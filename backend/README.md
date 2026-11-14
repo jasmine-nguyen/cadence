@@ -60,6 +60,44 @@ and allow `secretsmanager:GetSecretValue` on that ARN only (copy
 
 Never log or print the dict. Errors (`SecretsError`) carry no values.
 
+## Database (`db.py`)
+
+`backend.db.connect(get_secrets())` returns the database. It uses Turso whenever
+`TURSO_DATABASE_URL` is set, otherwise the local SQLite file
+`backend/.data/cadence.db` (gitignored). Both offer the same `execute` and `batch`,
+so code written on the Mac runs unchanged on Lambda.
+
+Turso is reached over HTTPS with the standard library (no libsql: it has no arm64
+wheel). A `libsql://` URL is rewritten to `https://`; any other non-https URL is
+refused. Errors never include the URL or token.
+
+### Turso setup
+
+```sh
+turso db create cadence --location syd
+turso db show cadence --url             # -> TURSO_DATABASE_URL
+turso db tokens create cadence          # -> TURSO_AUTH_TOKEN
+```
+
+You can give the token an expiry with `--expiration 90d`; then create a new one
+before it runs out and update `.env` and the secret. Put both values in `.env` and
+in `cadence/prod` (see Secrets above).
+
+### Migrations and the connection check
+
+Schema changes are numbered SQL files in `backend/migrations/` (rules in its
+README). Apply them, and check the connection, from the repo root:
+
+```sh
+backend/.venv/bin/python -m backend.db
+```
+
+It prints `database: turso` or `database: local`, then the files it applied or
+`up to date`, and exits 1 with a fixed message on error.
+
+On Lambda: the package must include `backend/migrations/*.sql`, and the Turso URL
+must be in the secret, or the local fallback fails on Lambda's read-only disk.
+
 ## Suggest a week (CAD-95)
 
 Reads your COROS data (last 28 days of activities, nightly sleep-HRV, resting
