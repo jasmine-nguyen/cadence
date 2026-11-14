@@ -247,6 +247,30 @@ def test_discovery_opens_json_wrapped_in_json_strings_and_calls_wrapped_prose_te
         assert leaked not in out
 
 
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ("", "not data (text, 0 chars)"),
+        ("81", "not data (text, 2 chars)"),
+        ("null", "not data (text, 4 chars)"),
+        (json.dumps(json.dumps("Luteal")), "not data (text, 12 chars)"),
+        (json.dumps(json.dumps([{"phase": "Luteal", "day": 81}])), 'JSON [{"phase": "str", "day": "int"}]'),
+    ],
+)
+def test_discovery_prints_empty_scalar_and_wrapped_replies_without_their_values(capsys, reply, expected):
+    # [A1] Empty, bare-number, null and wrapped-prose replies are "not data"; a wrapped list shows its layout only.
+    from datetime import date
+
+    from backend.coros_official_mcp import print_discovery
+
+    print_discovery(_sign_in(FakeHttp(reply_text=lambda name: reply)), date(2026, 11, 14))
+
+    lines = capsys.readouterr().out.splitlines()
+    assert f"querySleepOverview: {expected}" in lines
+    for leaked in ("Luteal", "81"):
+        assert not any(leaked in line for line in lines)
+
+
 @pytest.mark.parametrize("fail_at, exit_code", [(None, 0), ("/oauth2/token", 1)])
 def test_discovery_command_signs_in_with_secrets_and_never_prints_them(monkeypatch, capsys, fail_at, exit_code):
     # [A7] `python -m backend.coros_official_mcp` uses get_secrets(), exits 1 on a failed sign-in, never prints secrets.
