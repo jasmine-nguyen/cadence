@@ -12,5 +12,5 @@
     ".expo/types/**/*.ts",
     "expo-env.d.ts"
   ],
-  "exclude": ["node_modules", "design_handoff_core_flow"]
+  "exclude": ["node_modules", "design_handoff_core_flow", "build_guard.ts"]
 }

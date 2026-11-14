@@ -86,3 +86,32 @@ To run the same code in AWS, use the `plan` mode of the CAD-83/94 spike test
 function: see "CAD-95: suggested week" in `spikes/cad83_lambda_reachability/README.md`.
 The week comes back in the invoke response only; the logs keep status, timings and
 token counts.
+
+## COROS official server (`coros_official_mcp.py`)
+
+Cycle and sleep data come from COROS's official MCP server (`mcp.coros.com`).
+`OfficialCorosSession.sign_in(email, password)` logs in with the password
+OAuth + PKCE flow, which keeps the phone app logged in. It signs in fresh each
+run (about 10 seconds), and tokens stay in memory only: nothing is written to
+disk. `call_tool(name, arguments)` returns the reply parsed as JSON. Any reply
+that isn't JSON, or a tool error, raises `CorosMcpError`. Error messages never
+include the server's text.
+
+### List the tools (run once)
+
+From the repo root:
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.coros_official_mcp
+```
+
+It prints each tool's name and argument names. Then it shows how the cycle,
+sleep and sleep-HRV replies are laid out (key names and type names only, never
+values or tokens). Afterwards, check that the COROS phone app is still logged in.
+Paste the output below.
+
+### Recorded tools
+
+_Not recorded yet. Paste the discovery output here, and note whether
+`createScheduledWorkout` / `updateScheduledWorkout` exist. Run writes use
+coros-mcp either way._
