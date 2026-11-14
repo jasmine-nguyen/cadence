@@ -36,3 +36,6 @@ For the state alone (on top of what the resources themselves need):
 
 `.terraform.lock.hcl` is committed; state, `.terraform/` and `*.tfvars` are
 gitignored.
+
+CI (`.github/workflows/terraform-checks.yml`) runs `fmt -check` and
+`init -backend=false` + `validate` on every PR that touches `infra/`.

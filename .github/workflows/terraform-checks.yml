@@ -1,0 +1,56 @@
+name: Terraform checks
+
+# Checks every infra/ change is formatted and valid before it merges.
+# Trigger economy (keeps Actions minutes down):
+#   - push on `main` and pull_request, both path-filtered to infra/ and this file,
+#     so Expo-only and backend-only changes skip it.
+# No AWS credentials: `init -backend=false` never touches the S3 state bucket.
+# Caveat: if branch protection ever marks this a REQUIRED check, a path-skipped run
+# leaves the PR's check "pending" and can block merge — revisit paths if that's turned on.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform-checks.yml"
+  pull_request:
+    paths:
+      - "infra/**"
+      - ".github/workflows/terraform-checks.yml"
+
+# Cancel an in-progress run when a newer commit lands on the same branch/PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  terraform:
+    name: fmt and validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          # Matches `required_version` in infra/*/versions.tf: bump both together.
+          terraform_version: "1.11.x"
+          # The wrapper rewrites output and exit codes; keep them plain.
+          terraform_wrapper: false
+
+      # -diff prints what to fix in the log.
+      - name: Check formatting
+        run: terraform fmt -check -recursive -diff -no-color infra
+
+      # -lockfile=readonly fails if a provider change ships without an updated
+      # .terraform.lock.hcl.
+      - name: Validate infra/bootstrap
+        working-directory: infra/bootstrap
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly -no-color
+          terraform validate -no-color
+
+      - name: Validate infra/main
+        working-directory: infra/main
+        run: |
+          terraform init -backend=false -input=false -lockfile=readonly -no-color
+          terraform validate -no-color
