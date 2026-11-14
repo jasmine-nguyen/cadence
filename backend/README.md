@@ -89,7 +89,9 @@ token counts.
 
 ## COROS official server (`coros_official_mcp.py`)
 
-Cycle and sleep data come from COROS's official MCP server (`mcp.coros.com`).
+Cycle and sleep data are meant to come from COROS's official MCP server
+(`mcp.coros.com`). Its replies turned out to be prose (see "Recorded tools"), so
+nothing reads them yet.
 `OfficialCorosSession.sign_in(email, password)` logs in with the password
 OAuth + PKCE flow, which keeps the phone app logged in. It signs in fresh each
 run (about 10 seconds), and tokens stay in memory only: nothing is written to
@@ -107,14 +109,56 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m
 
 It prints each tool's name and argument names. Then it shows how the cycle,
 sleep and sleep-HRV replies are laid out (key names and type names only, never
-values or tokens). Afterwards, check that the COROS phone app is still logged in.
-Paste the output below.
+values or tokens). It opens JSON wrapped in a JSON string. A reply that isn't
+data prints as `not data (text, N chars)`. Afterwards, check that the COROS
+phone app is still logged in.
 
-### Recorded tools
+### Recorded tools (Jas, 2026-11-14)
 
-_Not recorded yet. Paste the discovery output here, and note whether
-`createScheduledWorkout` / `updateScheduledWorkout` exist. Run writes use
-coros-mcp either way._
+Sign-in worked and the phone app stayed logged in.
+
+**Every read reply is plain human-readable text, not JSON**, even after three
+rounds of JSON decoding: `queryMenstruationCycles` about 3218 chars,
+`querySleepOverview` 354, `querySleepHrv` 284, `queryRecoveryStatus` 97,
+`queryTrainingLoadAssessment` 658, `queryDailyHealthData` 190. Turning these into
+typed data means parsing prose, which is fragile and risky (this server once
+returned text that read like instructions). So no backend read uses the official
+server yet. A separate card decides how to read cycle and sleep data.
+
+Tools, `name(arguments)`:
+
+- Activities: `queryActivityLapData(labelId, sportType)`,
+  `queryCustomActivityLapData(endTimestamp, labelId, sportType, startTimestamp)`,
+  `getActivityDetail(labelId, sportType)`,
+  `querySportRecords(endDate, limit, locationKeyword, maxAveragePace, maxDistanceKm, maxDurationMinutes, minDistanceKm, minDurationMinutes, sportTypeCodes, startDate)`,
+  `downloadActivityFitFiles(endDate, labelId, limit, sportType, startDate)`,
+  `queryActivityFitFileDownloadUrls(endDate, labelId, limit, sportType, startDate)`
+- Health: `queryDailyHealthData(days)`, `querySleepOverview(days, endDate, startDate)`,
+  `querySleepHrv(days, endDate, startDate)`, `queryMenstruationCycles(endDay, startDay)`,
+  `queryRecoveryStatus()`, `queryTrainingLoadAssessment(days)`,
+  `queryFitnessAssessmentOverview()`, `queryAvgHeartRate(days, endDate, startDate)`,
+  `queryRestingHeartRate(days)`, `queryStressLevel(days)`,
+  `queryHealthCheckTimeSeries(days, endDate, startDate)`,
+  `queryStressTimeSeries(days, endDate, startDate)`
+- Calendar and workouts: `createScheduledWorkout(course, date)`,
+  `queryScheduledWorkoutDetails(date, idInPlan)`,
+  `updateScheduledWorkout(course, date, idInPlan)`, `queryTrainingSchedule(endDate, startDate)`,
+  `createSingleWorkout(course)`, `queryWorkoutDetails(workoutId)`,
+  `queryWorkoutLibrary(courseType, sportType)`, `scheduleWorkout(date, workoutId)`,
+  `updateWorkoutDetails(course, workoutId)`
+- Training plans: `createTrainingPlan(courseList, phaseInfo, planInfo)`,
+  `queryTrainingPlanDetails(endDay, planId, startDay)`,
+  `queryTrainingPlanLibrary(cursor, planType, statusList, weeks)`,
+  `updateTrainingPlan(courseList, phaseInfo, planInfo)`
+- Other: `queryDevices()`, `queryUserInfo()`,
+  `uploadRouteFile(fileContent, fileName, routeName, routeType)`
+
+Argument notes: `querySleepOverview` and `querySleepHrv` take `yyyyMMdd` date
+strings, counted by wake-up day, and `querySleepHrv` takes at most 7 days.
+`queryMenstruationCycles` takes `startDay` and `endDay` as `yyyyMMdd` integers
+(default: 30 days back to 365 days ahead). `createScheduledWorkout` and
+`updateScheduledWorkout` exist, but run writes stay on coros-mcp so removal finds
+what we added. There's no delete tool.
 
 ## Add and remove runs (`coros_client.py`)
 

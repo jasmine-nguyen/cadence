@@ -26,6 +26,8 @@ COROS_MCP_GATEWAY = "https://mcp.coros.com"
 COROS_MCP_SCOPES = "openid offline_access mcp.tools"
 COROS_MCP_REDIRECT = "http://127.0.0.1:43123/callback"  # never opened: the code is read from the redirect
 DISCOVERY_NIGHTS = 3
+CYCLE_DAYS_BACK, CYCLE_DAYS_AHEAD = 30, 365  # the server's own default window
+JSON_UNWRAP_ROUNDS = 3  # replies can arrive as a JSON string holding JSON
 
 
 class CorosMcpError(RuntimeError):
@@ -230,12 +232,27 @@ def describe_layout(value):
     return type(value).__name__
 
 
+def _decoded(text):
+    """The reply decoded as JSON, opening JSON strings that hold more JSON. Text that isn't JSON stays text."""
+    value = text
+    for _ in range(JSON_UNWRAP_ROUNDS):
+        if not isinstance(value, str):
+            break
+        try:
+            value = json.loads(value)
+        except ValueError:
+            break
+    return value
+
+
 def sample_reads(today):
     """The cycle and sleep reads the discovery command samples: (tool, arguments)."""
     start = (today - timedelta(days=DISCOVERY_NIGHTS - 1)).strftime("%Y%m%d")
     end = today.strftime("%Y%m%d")
+    cycle_start = int((today - timedelta(days=CYCLE_DAYS_BACK)).strftime("%Y%m%d"))
+    cycle_end = int((today + timedelta(days=CYCLE_DAYS_AHEAD)).strftime("%Y%m%d"))
     return (
-        ("queryMenstruationCycles", {}),
+        ("queryMenstruationCycles", {"startDay": cycle_start, "endDay": cycle_end}),
         ("querySleepOverview", {"startDate": start, "endDate": end}),
         ("querySleepHrv", {"startDate": start, "endDate": end, "days": DISCOVERY_NIGHTS}),
     )
@@ -251,12 +268,11 @@ def print_discovery(session, today):
         if reply["is_error"]:
             print(f"{name}: tool error")
             continue
-        try:
-            layout = describe_layout(json.loads(reply["text"]))
-        except ValueError:
-            print(f"{name}: reply is not JSON")
+        data = _decoded(reply["text"])
+        if not isinstance(data, (dict, list)):
+            print(f"{name}: not data (text, {len(reply['text'])} chars)")
             continue
-        print(f"{name}: JSON {json.dumps(layout)}")
+        print(f"{name}: JSON {json.dumps(describe_layout(data))}")
 
 
 def main() -> int:
