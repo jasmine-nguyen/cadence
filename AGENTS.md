@@ -131,6 +131,7 @@ Follow these for every Python file and environment variable you name:
 - Cycle data is sensitive: pass only what the planner needs, never log it.
 - `schedule_strength_workout` created two calendar entries from one call in testing — investigate before relying on it.
 - `remove_scheduled_workout` returns `None` on success.
+- Run writes go through coros-mcp (`backend/coros_client.py`). Cadence names its workouts `Cadence · <name>` and only ever matches or removes those.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).
 - Speediance details: see the Speediance GM2 Integration — Technical Findings page.

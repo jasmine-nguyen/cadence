@@ -115,3 +115,21 @@ Paste the output below.
 _Not recorded yet. Paste the discovery output here, and note whether
 `createScheduledWorkout` / `updateScheduledWorkout` exist. Run writes use
 coros-mcp either way._
+
+## Add and remove runs (`coros_client.py`)
+
+Writes go through coros-mcp's web login (never the mobile one), with credentials
+from `get_secrets()`:
+
+- `schedule_run(creds, day, name, steps)` adds a heart-rate run named
+  `Cadence · <name>` on `day` and returns `{date, name, planned_min}`. If that
+  name is already on that day, it returns it without writing, so a rerun never
+  adds a second copy. Two copies after one add raise `CorosWriteError`.
+- `remove_scheduled_workout(creds, day, name)` removes every `Cadence · <name>`
+  on `day` and returns how many. Workouts without the `Cadence · ` prefix
+  (Runna's, Jas's own) are never matched.
+
+On Lambda, coros-mcp keeps its tokens under `/tmp`.
+
+**Manual check (Mac, once):** schedule a test run 14+ days ahead twice, check
+COROS shows one entry, remove it, and check the calendar is clean.

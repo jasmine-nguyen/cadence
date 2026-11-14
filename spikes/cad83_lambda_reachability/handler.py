@@ -47,6 +47,18 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from backend.coros_client import (
+    COROS_HEART_RATE_TARGET,
+    COROS_RUN_SPORT_TYPE,
+    LAMBDA_HOME,
+    _import_coros_api,
+    _iso_from_ymd,
+    _minutes,
+    _pair_entities_with_programs,
+    _planned,
+    _remove_entities,
+)
+
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 DEFAULT_TOKEN_CACHE = "/tmp/speediance/token.json"
 STDERR_TAIL_CHARS = 500
@@ -55,8 +67,6 @@ TEST_WORKOUT_NAME = "CADENCE TEST – delete me"  # en dash, exactly as on CAD-9
 TEST_DAYS_AHEAD = 14
 # 10 min easy run with a heart-rate target kept below LTHR (153): conservative.
 TEST_WORKOUT_STEPS = [{"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 135}]
-COROS_RUN_SPORT_TYPE = 100  # coros-mcp rejects wire id 1 for runs
-COROS_HEART_RATE_TARGET = 2
 NIGHTLY_FIELDS = ("ok", "stage", "error_type", "duration_ms")
 WRITE_ERROR_TEXT = ("error", "cleanup_error")  # kept in the write response, never logged
 MODES = (None, "write", "contents", "nightly", "plan", "sleep", "corosmcp")
@@ -104,12 +114,8 @@ def _melbourne_today():
 
 
 def _coros_api():
-    # coros-mcp picks its token folder from HOME when first imported; only /tmp is
-    # writable on Lambda.
-    os.environ["HOME"] = "/tmp"
-    from coros_mcp import coros_api
-
-    return coros_api
+    # Always the Lambda folder, whether or not this runs on Lambda.
+    return _import_coros_api(home=LAMBDA_HOME)
 
 
 def _coros_login(coros_api, creds):
@@ -198,44 +204,23 @@ def _reachability(event, creds, secrets):
 # --- CAD-94: write test ------------------------------------------------------
 
 
-def _entities_with_programs(data, day=None):
-    """Pair each calendar entity with its program (joined on idInPlan)."""
-    data = data or {}
-    programs = {str(program.get("idInPlan")): program for program in data.get("programs") or []}
-    pairs = []
-    for entity in data.get("entities") or []:
-        # coros-mcp may give happenDay as an int; compare as YYYYMMDD text.
-        if day is not None and str(entity.get("happenDay")) != day:
-            continue
-        pairs.append((entity, programs.get(str(entity.get("idInPlan"))) or {}))
-    return pairs
-
-
 def _test_entries(data, day):
     """Entities on `day` whose program name is exactly the test name. Nothing else."""
     return [
-        entity for entity, program in _entities_with_programs(data, day) if program.get("name") == TEST_WORKOUT_NAME
+        entity
+        for entity, program in _pair_entities_with_programs(data, day, day)
+        if program.get("name") == TEST_WORKOUT_NAME
     ]
 
 
 def _other_count(data, day):
-    return sum(1 for _, program in _entities_with_programs(data, day) if program.get("name") != TEST_WORKOUT_NAME)
+    pairs = _pair_entities_with_programs(data, day, day)
+    return sum(1 for _, program in pairs if program.get("name") != TEST_WORKOUT_NAME)
 
 
 def _remove_entries(coros_api, auth, data, entries):
     """Remove each given test entity. Returns how many removals returned None (success)."""
-    returned_none = 0
-    for entity in entries:
-        outcome = asyncio.run(
-            coros_api.remove_scheduled_workout(
-                auth,
-                str(entity.get("planId") or data["id"]),
-                str(entity["idInPlan"]),
-                str(entity.get("planProgramId") or ""),
-            )
-        )
-        returned_none += outcome is None
-    return returned_none
+    return asyncio.run(_remove_entities(coros_api, auth, data, entries))
 
 
 def _coros_write_test(creds):
@@ -320,18 +305,6 @@ def _coros_write_test(creds):
 # --- CAD-94: contents check --------------------------------------------------
 
 
-def _seconds_to_minutes(seconds):
-    try:
-        return round(float(seconds) / 60) if seconds is not None else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _iso_from_ymd(value):
-    text = str(value)
-    return f"{text[:4]}-{text[4:6]}-{text[6:8]}" if len(text) == 8 and text.isdigit() else None
-
-
 def _coros_contents(creds):
     started = time.monotonic()
     stage = "import"
@@ -347,19 +320,7 @@ def _coros_contents(creds):
         data = asyncio.run(coros_api.fetch_schedule_raw(auth, first, last))
 
         stage = "summarise"
-        entries = []
-        for entity, program in _entities_with_programs(data):
-            happen_day = str(entity.get("happenDay"))
-            if not first <= happen_day <= last:
-                continue
-            entries.append(
-                {
-                    "date": _iso_from_ymd(happen_day),
-                    "name": program.get("name"),
-                    "planned_min": _seconds_to_minutes(program.get("duration") or program.get("estimatedTime")),
-                }
-            )
-        entries.sort(key=lambda entry: entry["date"] or "")
+        entries = _planned(data, first, last)
     except Exception as error:
         return {"ok": False, "stage": stage, "duration_ms": _elapsed_ms(started), **_error_fields(error)}
 
@@ -386,7 +347,7 @@ def _speediance_contents(creds, secrets):
             {
                 "date": workout.get("date"),
                 "name": workout.get("title"),
-                "duration_min": _seconds_to_minutes(workout.get("duration_secs")),
+                "duration_min": _minutes(workout.get("duration_secs")),
             }
             for workout in workouts
         ]
