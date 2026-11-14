@@ -54,9 +54,11 @@ from backend.coros_client import (
     _import_coros_api,
     _iso_from_ymd,
     _minutes,
+    _named,
     _pair_entities_with_programs,
     _planned,
     _remove_entities,
+    _web_login,
 )
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
@@ -119,14 +121,8 @@ def _coros_api():
 
 
 def _coros_login(coros_api, creds):
-    return asyncio.run(
-        coros_api.login(
-            creds["COROS_EMAIL"],
-            creds["COROS_PASSWORD"],
-            os.environ.get("COROS_REGION", "us"),
-            skip_mobile=True,  # the mobile login would log Jas's phone app out
-        )
-    )
+    # The spike reads the region from its environment, not its secret.
+    return asyncio.run(_web_login(coros_api, {**creds, "COROS_REGION": os.environ.get("COROS_REGION", "us")}))
 
 
 def _run_speediance(creds, args):
@@ -206,11 +202,7 @@ def _reachability(event, creds, secrets):
 
 def _test_entries(data, day):
     """Entities on `day` whose program name is exactly the test name. Nothing else."""
-    return [
-        entity
-        for entity, program in _pair_entities_with_programs(data, day, day)
-        if program.get("name") == TEST_WORKOUT_NAME
-    ]
+    return [entity for entity, _ in _named(data, day, TEST_WORKOUT_NAME)]
 
 
 def _other_count(data, day):

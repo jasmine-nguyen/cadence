@@ -102,3 +102,64 @@ def test_run_is_added_once_however_often_it_is_scheduled_and_removal_leaves_othe
     assert sorted(coros.names()) == ["Easy run", "Runna Long Run"]
     assert remove_scheduled_workout(CREDS, day, "Easy run") == 0
     assert sorted(coros.names()) == ["Easy run", "Runna Long Run"]
+
+
+def test_removal_matches_only_cadences_exact_name_on_that_day(monkeypatch):
+    # [A1] (P0) every Cadence copy of that name goes; near-names, others' and other days' stay
+    coros = FakeCorosCalendar()
+    coros.add_existing(DAYS_AHEAD, "Cadence · Easy run", 1800)
+    coros.add_existing(DAYS_AHEAD, "Cadence · Easy run", 1800)  # a leftover second copy
+    coros.add_existing(DAYS_AHEAD, "Cadence · Easy run long", 3600)
+    coros.add_existing(DAYS_AHEAD, "Easy run", 1800)
+    coros.add_existing(DAYS_AHEAD + 1, "Cadence · Easy run", 1800)
+    coros.install(monkeypatch)
+
+    from backend.coros_client import remove_scheduled_workout
+
+    assert remove_scheduled_workout(CREDS, _day(), "Easy run") == 2
+    assert sorted(coros.names()) == ["Cadence · Easy run", "Cadence · Easy run long", "Easy run"]
+    assert [entry["happenDay"] for entry in coros.entries if entry["name"] == "Cadence · Easy run"] == [
+        int((_day() + timedelta(days=1)).strftime("%Y%m%d"))
+    ]
+
+
+def test_a_name_already_carrying_cadences_prefix_is_not_prefixed_twice(monkeypatch):
+    # [A2] (P0) callers may pass the full name; the rerun still finds the entry
+    coros = FakeCorosCalendar()
+    coros.add_existing(DAYS_AHEAD, "Cadence · Easy run", 1800)
+    coros.install(monkeypatch)
+
+    from backend.coros_client import remove_scheduled_workout, schedule_run
+
+    entry = schedule_run(CREDS, _day(), "Cadence · Easy run", STEPS)
+
+    assert coros.add_calls == []
+    assert entry == {"date": _day().isoformat(), "name": "Cadence · Easy run", "planned_min": 30}
+    assert remove_scheduled_workout(CREDS, _day(), "Cadence · Easy run") == 1
+    assert coros.names() == []
+
+
+def test_a_run_coros_does_not_show_after_adding_is_reported(monkeypatch):
+    # [A3] (P1) e.g. COROS renamed or dropped it: a fixed-message error, not a crash or a fake success
+    coros = FakeCorosCalendar(copies=0)
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosWriteError, schedule_run
+
+    with pytest.raises(CorosWriteError, match="not found after adding"):
+        schedule_run(CREDS, _day(), "Easy run", STEPS)
+
+
+def test_off_lambda_home_is_left_alone_and_region_defaults_to_us(monkeypatch, tmp_path):
+    # [A4] (P1) on the Mac coros-mcp keeps its usual folder; [A5] (P1) region `us` when unset
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+
+    from backend.coros_client import schedule_run
+
+    schedule_run({**CREDS, "COROS_REGION": ""}, _day(), "Easy run", STEPS)
+
+    assert coros.env_at_login["HOME"] == str(tmp_path)
+    assert coros.login_calls[0]["region"] == "us"
