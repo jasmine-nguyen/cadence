@@ -1,16 +1,27 @@
-"""Read-only COROS reader, via the community library coros-mcp (used as a library).
+"""The COROS client: one place for COROS reads and writes.
 
-Reads the last 28 days of activities, the daily records (nightly sleep-HRV, its
-baseline, resting HR, training load) and the calendar plan for the coming 7 days.
-It never writes, never reads sleep and never uses the mobile login (which may log
-Jas's COROS phone app out).
+Uses the community library coros-mcp (as a library), always through its web
+login: the mobile login may log Jas's COROS phone app out.
+
+- `CorosReader.read(today)`: the last 28 days of activities, the daily records
+  (nightly sleep-HRV, its baseline, resting HR, training load) and the calendar
+  plan for the coming 7 days. Never reads sleep.
+- `schedule_run` / `remove_scheduled_workout`: add a heart-rate run on a day, or
+  remove it. Both only match workouts named with CADENCE_WORKOUT_PREFIX, so
+  Runna's or Jas's own entries are never touched, and a rerun never adds a copy.
 """
 
 import asyncio
+import os
 from datetime import date, datetime, timedelta
+from typing import TypedDict
 from zoneinfo import ZoneInfo
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
+CADENCE_WORKOUT_PREFIX = "Cadence · "
+COROS_RUN_SPORT_TYPE = 100  # coros-mcp rejects wire id 1 for runs
+COROS_HEART_RATE_TARGET = 2  # heart rate, not pace: threshold pace isn't calibrated yet
+LAMBDA_HOME = "/tmp"  # the only writable folder on Lambda
 HISTORY_DAYS = 28
 PLAN_DAYS = 7
 PAGE_SIZE = 30
@@ -65,25 +76,130 @@ def _daily(record) -> dict:
     }
 
 
-def _planned(schedule, first: str, last: str) -> list[dict]:
-    """Pair each calendar entity with its program (joined on idInPlan), within first..last."""
+class ScheduledEntry(TypedDict):
+    date: str | None  # ISO date
+    name: str | None
+    planned_min: int | None
+
+
+class CorosWriteError(Exception):
+    """A COROS write didn't do what it should. Fixed messages only, never server text."""
+
+
+def _import_coros_api(home: str | None = None):
+    """Import coros-mcp's API with its environment set first.
+
+    The null keyring stops its login hanging on a headless machine. It picks its
+    token folder from HOME when first imported, so on Lambda HOME points at /tmp.
+    """
+    os.environ.setdefault("PYTHON_KEYRING_BACKEND", "keyring.backends.null.Keyring")
+    if home is None and os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+        home = LAMBDA_HOME
+    if home is not None:
+        os.environ["HOME"] = home
+    from coros_mcp import coros_api
+
+    return coros_api
+
+
+def _pair_entities_with_programs(schedule, first: str, last: str) -> list[tuple[dict, dict]]:
+    """Each calendar entity in first..last (YYYYMMDD) with its program, joined on idInPlan."""
     schedule = schedule or {}
     programs = {str(program.get("idInPlan")): program for program in schedule.get("programs") or []}
-    entries = []
-    for entity in schedule.get("entities") or []:
-        happen_day = str(entity.get("happenDay"))  # may arrive as an int
-        if not first <= happen_day <= last:
-            continue
-        program = programs.get(str(entity.get("idInPlan"))) or {}
-        entries.append(
-            {
-                "date": _iso_from_ymd(happen_day),
-                "name": program.get("name"),
-                "planned_min": _minutes(program.get("duration") or program.get("estimatedTime")),
-            }
-        )
+    return [
+        (entity, programs.get(str(entity.get("idInPlan"))) or {})
+        for entity in schedule.get("entities") or []
+        if first <= str(entity.get("happenDay")) <= last  # happenDay may arrive as an int
+    ]
+
+
+def _entry(entity, program) -> ScheduledEntry:
+    return {
+        "date": _iso_from_ymd(entity.get("happenDay")),
+        "name": program.get("name"),
+        "planned_min": _minutes(program.get("duration") or program.get("estimatedTime")),
+    }
+
+
+def _planned(schedule, first: str, last: str) -> list[ScheduledEntry]:
+    entries = [_entry(entity, program) for entity, program in _pair_entities_with_programs(schedule, first, last)]
     entries.sort(key=lambda entry: entry["date"] or "")
     return entries
+
+
+def _cadence_name(name: str) -> str:
+    return name if name.startswith(CADENCE_WORKOUT_PREFIX) else CADENCE_WORKOUT_PREFIX + name
+
+
+def _named(schedule, day: str, name: str) -> list[tuple[dict, dict]]:
+    """Entities on `day` whose program name is exactly `name`. Nothing else."""
+    return [pair for pair in _pair_entities_with_programs(schedule, day, day) if pair[1].get("name") == name]
+
+
+async def _web_login(coros_api, creds: dict):
+    return await coros_api.login(
+        creds["COROS_EMAIL"],
+        creds["COROS_PASSWORD"],
+        creds.get("COROS_REGION") or "us",
+        skip_mobile=True,  # the mobile login would log Jas's phone app out
+    )
+
+
+async def _remove_entities(coros_api, auth, schedule, entities) -> int:
+    """Remove each given calendar entity. Returns how many removals returned None (success)."""
+    returned_none = 0
+    for entity in entities:
+        outcome = await coros_api.remove_scheduled_workout(
+            auth,
+            str(entity.get("planId") or schedule["id"]),
+            str(entity["idInPlan"]),
+            str(entity.get("planProgramId") or ""),
+        )
+        returned_none += outcome is None
+    return returned_none
+
+
+def schedule_run(creds: dict, day: date, name: str, steps: list[dict]) -> ScheduledEntry:
+    """Add a heart-rate run on `day` under Cadence's name for it, unless it's already there.
+
+    Same name on the same day counts as the same run, even if the steps differ:
+    to change a run, remove it first.
+    """
+    coros_api = _import_coros_api()
+    full_name, ymd = _cadence_name(name), _ymd(day)
+
+    async def run():
+        auth = await _web_login(coros_api, creds)
+        existing = _named(await coros_api.fetch_schedule_raw(auth, ymd, ymd), ymd, full_name)
+        if existing:
+            return _entry(*existing[0])
+        await coros_api.schedule_workout(
+            auth, full_name, steps, ymd, sport_type=COROS_RUN_SPORT_TYPE, intensity_type=COROS_HEART_RATE_TARGET
+        )
+        added = _named(await coros_api.fetch_schedule_raw(auth, ymd, ymd), ymd, full_name)
+        if len(added) > 1:
+            raise CorosWriteError("schedule_run: duplicate entries")
+        if not added:
+            raise CorosWriteError("schedule_run: not found after adding")
+        return _entry(*added[0])
+
+    return asyncio.run(run())
+
+
+def remove_scheduled_workout(creds: dict, day: date, name: str) -> int:
+    """Remove every workout on `day` under Cadence's name for `name`. Returns how many."""
+    coros_api = _import_coros_api()
+    full_name, ymd = _cadence_name(name), _ymd(day)
+
+    async def run():
+        auth = await _web_login(coros_api, creds)
+        schedule = await coros_api.fetch_schedule_raw(auth, ymd, ymd)
+        entities = [entity for entity, _ in _named(schedule, ymd, full_name)]
+        if await _remove_entities(coros_api, auth, schedule, entities) != len(entities):
+            raise CorosWriteError("remove_scheduled_workout: removal failed")
+        return len(entities)
+
+    return asyncio.run(run())
 
 
 class CorosReader:
@@ -94,12 +210,11 @@ class CorosReader:
 
     def read(self, today: date) -> dict:
         """Everything the planner needs, as JSON-safe dicts. `today` is Melbourne's date."""
-        from coros_mcp import coros_api
-
-        return asyncio.run(self._read(coros_api, today))
+        return asyncio.run(self._read(_import_coros_api(), today))
 
     async def _read(self, coros_api, today: date) -> dict:
-        auth = await coros_api.login(self.email, self.password, self.region, skip_mobile=True)
+        creds = {"COROS_EMAIL": self.email, "COROS_PASSWORD": self.password, "COROS_REGION": self.region}
+        auth = await _web_login(coros_api, creds)
 
         start, end = _ymd(today - timedelta(days=HISTORY_DAYS)), _ymd(today - timedelta(days=1))
         activities = []

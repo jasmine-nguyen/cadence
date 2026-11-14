@@ -12,11 +12,10 @@ speediance-cli subprocess and the Secrets Manager loader, as in the CAD-83 tests
 
 import json
 import subprocess
-import sys
-import types
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from tests.support.fake_coros_api import FakeCorosCalendar as _FakeCorosCalendar  # noqa: F401  (shared)
 from tests.test_cad83_spike import SECRETS, SPEEDIANCE_BIN
 from tests.test_cad83_spike import spike  # noqa: F401  (pytest fixture)
 
@@ -31,110 +30,6 @@ def _day(offset):
 
 def _ymd(offset):
     return _day(offset).strftime("%Y%m%d")
-
-
-class _FakeCorosCalendar:
-    """Stand-in for coros_mcp.coros_api with an in-memory calendar.
-
-    Raw schedule shape follows coros-mcp's fetch_schedule_raw: top-level `id`
-    (plan id), `entities[]` (happenDay, idInPlan, planProgramId, planId) and
-    `programs[]` (idInPlan, name, duration in seconds).
-    """
-
-    PLAN_ID = 987654
-
-    def __init__(self, copies=1):
-        self.copies = copies
-        self.entries = []  # dicts: happenDay(int), idInPlan(str), name, duration
-        self.next_id = 100
-        self.login_calls = []
-        self.schedule_calls = []
-        self.raw_calls = []
-        self.add_calls = []
-        self.remove_calls = []
-
-    def add_existing(self, offset, name, duration_secs):
-        self.next_id += 1
-        self.entries.append(
-            {"happenDay": int(_ymd(offset)), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs}
-        )
-
-    def names(self):
-        return [entry["name"] for entry in self.entries]
-
-    def install(self, monkeypatch):
-        for name in list(sys.modules):
-            if name == "coros_mcp" or name.startswith("coros_mcp."):
-                monkeypatch.delitem(sys.modules, name, raising=False)
-
-        fake = self
-
-        async def login(email, password, region="eu", *, skip_mobile=True):
-            fake.login_calls.append({"email": email, "region": region, "skip_mobile": skip_mobile})
-            return object()
-
-        def _raw(start_day, end_day):
-            low, high = int(start_day), int(end_day)
-            chosen = [e for e in fake.entries if low <= e["happenDay"] <= high]
-            return {
-                "id": fake.PLAN_ID,
-                "entities": [
-                    {
-                        "happenDay": e["happenDay"],
-                        "idInPlan": e["idInPlan"],
-                        "planProgramId": e["idInPlan"],
-                        "planId": fake.PLAN_ID,
-                    }
-                    for e in chosen
-                ],
-                "programs": [
-                    {"idInPlan": e["idInPlan"], "name": e["name"], "duration": e["duration"]} for e in chosen
-                ],
-            }
-
-        async def fetch_schedule(auth, start_day, end_day):
-            fake.schedule_calls.append((start_day, end_day))
-            return _raw(start_day, end_day)
-
-        async def fetch_schedule_raw(auth, start_day, end_day):
-            fake.raw_calls.append((start_day, end_day))
-            return _raw(start_day, end_day)
-
-        async def schedule_workout(auth, name, steps, happen_day, sport_type=2, intensity_type=None, sort_no=1):
-            fake.add_calls.append({"name": name, "steps": steps, "happen_day": happen_day, "sport_type": sport_type})
-            first_id = None
-            for _ in range(fake.copies):
-                fake.next_id += 1
-                first_id = first_id or str(fake.next_id)
-                minutes = sum(step.get("duration_minutes", 0) for step in steps)
-                fake.entries.append(
-                    {"happenDay": int(happen_day), "idInPlan": str(fake.next_id), "name": name, "duration": minutes * 60}
-                )
-            return {
-                "plan_id": str(fake.PLAN_ID),
-                "id_in_plan": first_id,
-                "plan_program_id": first_id,
-                "entity_id": first_id,
-                "enrichment_ok": True,
-            }
-
-        async def remove_scheduled_workout(auth, plan_id, id_in_plan, plan_program_id):
-            fake.remove_calls.append({"plan_id": plan_id, "id_in_plan": str(id_in_plan)})
-            fake.entries = [e for e in fake.entries if e["idInPlan"] != str(id_in_plan)]
-            return None
-
-        pkg = types.ModuleType("coros_mcp")
-        pkg.__path__ = []
-        api = types.ModuleType("coros_mcp.coros_api")
-        api.login = login
-        api.fetch_schedule = fetch_schedule
-        api.fetch_schedule_raw = fetch_schedule_raw
-        api.schedule_workout = schedule_workout
-        api.remove_scheduled_workout = remove_scheduled_workout
-        api.CorosAPIError = type("CorosAPIError", (Exception,), {})
-        pkg.coros_api = api
-        monkeypatch.setitem(sys.modules, "coros_mcp", pkg)
-        monkeypatch.setitem(sys.modules, "coros_mcp.coros_api", api)
 
 
 SPEEDIANCE_WORKOUTS = [

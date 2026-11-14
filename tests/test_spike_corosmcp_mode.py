@@ -5,60 +5,13 @@ reply, and that no token, password or tool text ever reaches the log line.
 """
 
 import json
-from email.message import Message
 
+from tests.support.fake_coros_official_mcp import ISSUER
+from tests.support.fake_coros_official_mcp import FakeHttp as _FakeHttp
 from tests.test_cad83_spike import SECRETS
 from tests.test_cad83_spike import spike  # noqa: F401  (pytest fixture)
 
-ISSUER = "https://mcpus.coros.com"
 STATUS_FIELDS = {"ok", "stage", "error_type", "duration_ms"}
-
-
-def _headers(**values):
-    message = Message()
-    for key, value in values.items():
-        message[key.replace("_", "-")] = value
-    return message
-
-
-class _FakeHttp:
-    def __init__(self, fail_at=None):
-        self.calls = []
-        self.fail_at = fail_at
-
-    def request(self, method, url, *, form=None, body=None, headers=None):
-        self.calls.append((method, url, form, body, headers))
-        path = url.split("?")[0]
-        if self.fail_at and self.fail_at in path:
-            return 401, _headers(), "secret server text: Sunday Long Run"
-        if path.endswith("/.well-known/openid-configuration"):
-            return 200, _headers(), json.dumps({"issuer": ISSUER})
-        if path.endswith("/connect/register"):
-            return 201, _headers(), json.dumps({"client_id": "client-1"})
-        if path.endswith("/oauth2/authorize"):
-            state = url.split("state=")[1].split("&")[0]
-            self.state = state
-            return 302, _headers(Location=f"https://accounts.coros.com/login?client_id=c&state={state}"), ""
-        if path == "https://accounts.coros.com/login":
-            return 302, _headers(Location=f"{ISSUER}/callback-1"), ""
-        if path.endswith("/callback-1"):
-            return 302, _headers(Location=f"{ISSUER}/resume-1"), ""
-        if path.endswith("/resume-1"):
-            return 302, _headers(Location=f"http://127.0.0.1:43123/callback?code=abc&state={self.state}"), ""
-        if path.endswith("/oauth2/token"):
-            if form["grant_type"] == "authorization_code":
-                return 200, _headers(), json.dumps(
-                    {"access_token": "AT-1", "refresh_token": "RT-1", "expires_in": 3600, "token_type": "Bearer"}
-                )
-            return 200, _headers(), json.dumps(
-                {"access_token": "AT-2", "refresh_token": "RT-2", "expires_in": 3600, "refresh_expires_in": 2592000}
-            )
-        if path.endswith("/mcp"):
-            if body["method"] == "initialize":
-                return 200, _headers(Content_Type="application/json"), json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}})
-            reply = {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": f"data for {body['params']['name']}"}]}}
-            return 200, _headers(Content_Type="text/event-stream"), "event: message\ndata: " + json.dumps(reply) + "\n\n"
-        raise AssertionError(f"unexpected call {method} {url}")
 
 
 def test_corosmcp_reads_tools_and_reports_token_renewal_without_tokens(spike):  # noqa: F811

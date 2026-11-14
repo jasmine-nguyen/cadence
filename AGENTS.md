@@ -128,9 +128,12 @@ Follow these for every Python file and environment variable you name:
 
 - COROS region `us`, endpoint `teamapi.coros.com`.
 - Cycle and sleep data: use COROS's **official** MCP server (`mcp.coros.com`, tools `queryMenstruationCycles`, `querySleepOverview`, `querySleepHrv`). Its password login (OAuth + PKCE) works from AWS and keeps the phone app logged in (tested 2026-10-03). Never use coros-mcp's mobile login: it logs the phone app out.
+- The official server's read replies are plain prose, not JSON (recorded 2026-11-14, tool list in `backend/README.md`). No backend read uses it yet: a separate card decides how to read cycle and sleep data. Its sign-in is fresh each run and never saved to disk.
+- Run writes (add, remove) go through coros-mcp. The official server has `createScheduledWorkout` and `updateScheduledWorkout` but no delete, and removal needs the ids coros-mcp returns.
 - Cycle data is sensitive: pass only what the planner needs, never log it.
 - `schedule_strength_workout` created two calendar entries from one call in testing — investigate before relying on it.
 - `remove_scheduled_workout` returns `None` on success.
+- Run writes go through coros-mcp (`backend/coros_client.py`). Cadence names its workouts `Cadence · <name>` and only ever matches or removes those.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).
 - Speediance details: see the Speediance GM2 Integration — Technical Findings page.

@@ -47,6 +47,20 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from backend.coros_client import (
+    COROS_HEART_RATE_TARGET,
+    COROS_RUN_SPORT_TYPE,
+    LAMBDA_HOME,
+    _import_coros_api,
+    _iso_from_ymd,
+    _minutes,
+    _named,
+    _pair_entities_with_programs,
+    _planned,
+    _remove_entities,
+    _web_login,
+)
+
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 DEFAULT_TOKEN_CACHE = "/tmp/speediance/token.json"
 STDERR_TAIL_CHARS = 500
@@ -55,8 +69,6 @@ TEST_WORKOUT_NAME = "CADENCE TEST – delete me"  # en dash, exactly as on CAD-9
 TEST_DAYS_AHEAD = 14
 # 10 min easy run with a heart-rate target kept below LTHR (153): conservative.
 TEST_WORKOUT_STEPS = [{"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 135}]
-COROS_RUN_SPORT_TYPE = 100  # coros-mcp rejects wire id 1 for runs
-COROS_HEART_RATE_TARGET = 2
 NIGHTLY_FIELDS = ("ok", "stage", "error_type", "duration_ms")
 WRITE_ERROR_TEXT = ("error", "cleanup_error")  # kept in the write response, never logged
 MODES = (None, "write", "contents", "nightly", "plan", "sleep", "corosmcp")
@@ -104,23 +116,13 @@ def _melbourne_today():
 
 
 def _coros_api():
-    # coros-mcp picks its token folder from HOME when first imported; only /tmp is
-    # writable on Lambda.
-    os.environ["HOME"] = "/tmp"
-    from coros_mcp import coros_api
-
-    return coros_api
+    # Always the Lambda folder, whether or not this runs on Lambda.
+    return _import_coros_api(home=LAMBDA_HOME)
 
 
 def _coros_login(coros_api, creds):
-    return asyncio.run(
-        coros_api.login(
-            creds["COROS_EMAIL"],
-            creds["COROS_PASSWORD"],
-            os.environ.get("COROS_REGION", "us"),
-            skip_mobile=True,  # the mobile login would log Jas's phone app out
-        )
-    )
+    # The spike reads the region from its environment, not its secret.
+    return asyncio.run(_web_login(coros_api, {**creds, "COROS_REGION": os.environ.get("COROS_REGION", "us")}))
 
 
 def _run_speediance(creds, args):
@@ -198,44 +200,19 @@ def _reachability(event, creds, secrets):
 # --- CAD-94: write test ------------------------------------------------------
 
 
-def _entities_with_programs(data, day=None):
-    """Pair each calendar entity with its program (joined on idInPlan)."""
-    data = data or {}
-    programs = {str(program.get("idInPlan")): program for program in data.get("programs") or []}
-    pairs = []
-    for entity in data.get("entities") or []:
-        # coros-mcp may give happenDay as an int; compare as YYYYMMDD text.
-        if day is not None and str(entity.get("happenDay")) != day:
-            continue
-        pairs.append((entity, programs.get(str(entity.get("idInPlan"))) or {}))
-    return pairs
-
-
 def _test_entries(data, day):
     """Entities on `day` whose program name is exactly the test name. Nothing else."""
-    return [
-        entity for entity, program in _entities_with_programs(data, day) if program.get("name") == TEST_WORKOUT_NAME
-    ]
+    return [entity for entity, _ in _named(data, day, TEST_WORKOUT_NAME)]
 
 
 def _other_count(data, day):
-    return sum(1 for _, program in _entities_with_programs(data, day) if program.get("name") != TEST_WORKOUT_NAME)
+    pairs = _pair_entities_with_programs(data, day, day)
+    return sum(1 for _, program in pairs if program.get("name") != TEST_WORKOUT_NAME)
 
 
 def _remove_entries(coros_api, auth, data, entries):
     """Remove each given test entity. Returns how many removals returned None (success)."""
-    returned_none = 0
-    for entity in entries:
-        outcome = asyncio.run(
-            coros_api.remove_scheduled_workout(
-                auth,
-                str(entity.get("planId") or data["id"]),
-                str(entity["idInPlan"]),
-                str(entity.get("planProgramId") or ""),
-            )
-        )
-        returned_none += outcome is None
-    return returned_none
+    return asyncio.run(_remove_entities(coros_api, auth, data, entries))
 
 
 def _coros_write_test(creds):
@@ -320,18 +297,6 @@ def _coros_write_test(creds):
 # --- CAD-94: contents check --------------------------------------------------
 
 
-def _seconds_to_minutes(seconds):
-    try:
-        return round(float(seconds) / 60) if seconds is not None else None
-    except (TypeError, ValueError):
-        return None
-
-
-def _iso_from_ymd(value):
-    text = str(value)
-    return f"{text[:4]}-{text[4:6]}-{text[6:8]}" if len(text) == 8 and text.isdigit() else None
-
-
 def _coros_contents(creds):
     started = time.monotonic()
     stage = "import"
@@ -347,19 +312,7 @@ def _coros_contents(creds):
         data = asyncio.run(coros_api.fetch_schedule_raw(auth, first, last))
 
         stage = "summarise"
-        entries = []
-        for entity, program in _entities_with_programs(data):
-            happen_day = str(entity.get("happenDay"))
-            if not first <= happen_day <= last:
-                continue
-            entries.append(
-                {
-                    "date": _iso_from_ymd(happen_day),
-                    "name": program.get("name"),
-                    "planned_min": _seconds_to_minutes(program.get("duration") or program.get("estimatedTime")),
-                }
-            )
-        entries.sort(key=lambda entry: entry["date"] or "")
+        entries = _planned(data, first, last)
     except Exception as error:
         return {"ok": False, "stage": stage, "duration_ms": _elapsed_ms(started), **_error_fields(error)}
 
@@ -386,7 +339,7 @@ def _speediance_contents(creds, secrets):
             {
                 "date": workout.get("date"),
                 "name": workout.get("title"),
-                "duration_min": _seconds_to_minutes(workout.get("duration_secs")),
+                "duration_min": _minutes(workout.get("duration_secs")),
             }
             for workout in workouts
         ]
@@ -537,188 +490,29 @@ def _coros_sleep(creds):
 
 
 # --- COROS official MCP (manual, run once) -----------------------------------
-# Same protocol as COROS's own helper (coroslab/COROS-MCP,
-# skill/coros_mcp_login_gateway/scripts/coros_mcp_login.py, legacy password login).
-
-COROS_MCP_GATEWAY = "https://mcp.coros.com"
-COROS_MCP_SCOPES = "openid offline_access mcp.tools"
-COROS_MCP_REDIRECT = "http://127.0.0.1:43123/callback"  # never opened: the code is read from the redirect
-COROS_MCP_NIGHTS = 3
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-class _McpHttp:
-    """Cookie-keeping HTTP client that hands redirects back instead of following them."""
-
-    def __init__(self):
-        import http.cookiejar
-
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), _NoRedirect()
-        )
-
-    def request(self, method, url, *, form=None, body=None, headers=None):
-        import urllib.error
-        import urllib.parse
-
-        headers = dict(headers or {})
-        data = None
-        if form is not None:
-            data = urllib.parse.urlencode(form).encode()
-            headers["Content-Type"] = "application/x-www-form-urlencoded"
-        if body is not None:
-            data = json.dumps(body).encode()
-            headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            response = self.opener.open(req, timeout=20)
-        except urllib.error.HTTPError as error:
-            response = error
-        return response.status, response.headers, response.read().decode("utf-8", "replace")
-
-
-class CorosMcpError(RuntimeError):
-    """Carries an HTTP status only, never the server's reply text."""
-
-
-def _mcp_json(headers, raw):
-    if "text/event-stream" in (headers.get("Content-Type") or ""):
-        events = [line[5:].strip() for line in raw.splitlines() if line.startswith("data:")]
-        raw = events[-1] if events else "{}"
-    return json.loads(raw) if raw else {}
-
-
-def _expect(status, headers, wanted, step):
-    if status not in wanted:
-        raise CorosMcpError(f"{step}: HTTP {status}")
-
-
-def _query(url):
-    import urllib.parse
-
-    return {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(url).query).items()}
-
-
-def _token_facts(payload):
-    """Lifetimes and field names only, never token values."""
-    return {
-        "expires_in": payload.get("expires_in"),
-        "has_refresh_token": bool(payload.get("refresh_token")),
-        "fields": sorted(payload),
-        **{k: payload[k] for k in payload if k.startswith("refresh") and k.endswith("expires_in")},
-    }
-
-
-def _coros_mcp_login(http, issuer, creds):
-    import base64
-    import hashlib
-    import secrets as pysecrets
-    import urllib.parse
-
-    status, headers, raw = http.request("POST", f"{issuer}/connect/register", body={
-        "client_name": "Cadence spike", "redirect_uris": [COROS_MCP_REDIRECT],
-        "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
-        "scope": COROS_MCP_SCOPES, "token_endpoint_auth_method": "none",
-    })
-    _expect(status, headers, (200, 201), "register")
-    client_id = _mcp_json(headers, raw)["client_id"]
-
-    verifier = pysecrets.token_urlsafe(64)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    state = pysecrets.token_urlsafe(24)
-    authorize = f"{issuer}/oauth2/authorize?" + urllib.parse.urlencode({
-        "response_type": "code", "client_id": client_id, "redirect_uri": COROS_MCP_REDIRECT,
-        "scope": COROS_MCP_SCOPES, "code_challenge": challenge, "code_challenge_method": "S256",
-        "resource": f"{issuer}/mcp", "state": state,
-    })
-    status, headers, _ = http.request("GET", authorize)
-    _expect(status, headers, (302, 303), "authorize")
-    coros_url = headers["Location"]
-    q = _query(coros_url)
-    status, headers, _ = http.request("POST", coros_url, form={
-        "client_id": q.get("client_id", ""), "redirect_uri": q.get("redirect_uri", ""),
-        "state": q.get("state", ""), "scope": q.get("scope", ""), "response_type": q.get("response_type", "code"),
-        "activityType": "", "language": "zh", "country": "CN",
-        "userName": creds["COROS_EMAIL"], "password": creds["COROS_PASSWORD"],
-        "checkStatus": "1", "getAllHistoryIn24Hours": "0",
-    })
-    _expect(status, headers, (302, 303), "coros_login")
-    for step in ("callback", "resume"):
-        status, headers, _ = http.request("GET", headers["Location"])
-        _expect(status, headers, (302, 303), step)
-    returned = _query(headers["Location"])
-    if returned.get("state") != state or not returned.get("code"):
-        raise CorosMcpError("state mismatch or missing code")
-
-    status, headers, raw = http.request("POST", f"{issuer}/oauth2/token", form={
-        "grant_type": "authorization_code", "client_id": client_id, "code": returned["code"],
-        "redirect_uri": COROS_MCP_REDIRECT, "code_verifier": verifier,
-    })
-    _expect(status, headers, (200,), "token")
-    return client_id, _mcp_json(headers, raw)
-
-
-def _coros_mcp_call(http, issuer, access_token, name, arguments):
-    headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json, text/event-stream"}
-    for request_id, method, params in (
-        (1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                           "clientInfo": {"name": "Cadence spike", "version": "0.1"}}),
-        (2, "tools/call", {"name": name, "arguments": arguments}),
-    ):
-        status, reply_headers, raw = http.request(
-            "POST", f"{issuer}/mcp", headers=headers,
-            body={"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
-        )
-        _expect(status, reply_headers, (200,), method)
-        payload = _mcp_json(reply_headers, raw)
-        if "error" in payload:
-            raise CorosMcpError(f"{method}: rpc error {payload['error'].get('code')}")
-    result = payload["result"]
-    text = "\n".join(part.get("text", "") for part in result.get("content", []) if part.get("type") == "text")
-    return {"is_error": bool(result.get("isError")), "text": text}
+# Sign-in, tool calls and token refresh live in backend/coros_official_mcp.py.
 
 
 def _coros_mcp(creds, http=None):
+    from backend.coros_official_mcp import (
+        CorosMcpError,
+        OfficialCorosSession,
+        sample_reads,
+    )
+
     started = time.monotonic()
-    stage = "discover"
-    http = http or _McpHttp()
+    stage = "login"
     try:
-        status, headers, raw = http.request("GET", f"{COROS_MCP_GATEWAY}/.well-known/openid-configuration")
-        _expect(status, headers, (200,), "discover")
-        issuer = _mcp_json(headers, raw).get("issuer", COROS_MCP_GATEWAY).rstrip("/")
-
-        stage = "login"
-        client_id, tokens = _coros_mcp_login(http, issuer, creds)
-        first = _token_facts(tokens)
-
-        today = _melbourne_today()
-        start = (today - timedelta(days=COROS_MCP_NIGHTS - 1)).strftime("%Y%m%d")
-        end = today.strftime("%Y%m%d")
+        session = OfficialCorosSession.sign_in(creds["COROS_EMAIL"], creds["COROS_PASSWORD"], http=http)
         tools = {}
-        for name, arguments in (
-            ("queryMenstruationCycles", {}),
-            ("querySleepOverview", {"startDate": start, "endDate": end}),
-            ("querySleepHrv", {"startDate": start, "endDate": end, "days": COROS_MCP_NIGHTS}),
-        ):
+        for name, arguments in sample_reads(_melbourne_today()):
             stage = f"call:{name}"
-            tools[name] = _coros_mcp_call(http, issuer, tokens["access_token"], name, arguments)
+            tools[name] = session.call_tool_raw(name, arguments)
 
         stage = "refresh"
-        status, headers, raw = http.request("POST", f"{issuer}/oauth2/token", form={
-            "grant_type": "refresh_token", "client_id": client_id, "refresh_token": tokens["refresh_token"],
-        })
-        _expect(status, headers, (200,), "refresh")
-        renewed = _mcp_json(headers, raw)
-        refresh = {
-            **_token_facts(renewed),
-            "refresh_token_rotated": renewed.get("refresh_token") not in (None, tokens["refresh_token"]),
-        }
+        refresh = session.refresh()
         stage = "call_after_refresh"
-        check = _coros_mcp_call(http, issuer, renewed["access_token"], "queryMenstruationCycles", {})
+        check = session.call_tool_raw("queryMenstruationCycles", {})
         refresh["works_after_refresh"] = not check["is_error"]
     except Exception as error:
         # Type and our own short message only: never the server's reply text.
@@ -727,8 +521,8 @@ def _coros_mcp(creds, http=None):
             failure["detail"] = str(error)
         return failure
     return {
-        "ok": True, "stage": "done", "duration_ms": _elapsed_ms(started), "issuer": issuer,
-        "first_token": first, "refresh": refresh, "tools": tools,
+        "ok": True, "stage": "done", "duration_ms": _elapsed_ms(started), "issuer": session.issuer,
+        "first_token": session.first_token_facts, "refresh": refresh, "tools": tools,
     }
 
 
