@@ -131,3 +131,48 @@ def test_split_statements_keeps_trigger_bodies_whole_and_drops_comment_only_part
         "CREATE TABLE a (x TEXT);",
         "CREATE TRIGGER t AFTER INSERT ON a BEGIN\n  UPDATE a SET x = 'one; two' WHERE x = NEW.x;\nEND;",
     ]
+
+
+def test_columns_with_the_same_name_come_back_the_same_on_both_backends(tmp_path, fake_turso):
+    # [A2] A join of two tables that both have `id` must not give a different row per back end.
+    url, _ = fake_turso(TOKEN)
+    local = db.connect({}, local_path=tmp_path / "cadence.db")
+    turso = db.connect({"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
+    sql = "SELECT 1 AS id, 2 AS id"
+    assert local.execute(sql) == turso.execute(sql)
+
+
+def test_a_new_connection_sees_migrations_applied_by_an_earlier_one(backend_db, tmp_path):
+    # [A3] What a run applied survives to the next run (a new process connects afresh).
+    database, backend_name, server, local_file = backend_db
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    (migrations / "0001_create_runs.sql").write_text(MIGRATION_0001, encoding="utf-8")
+    assert db.apply_migrations(database, migrations) == ["0001_create_runs.sql"]
+
+    secrets = {"TURSO_DATABASE_URL": server.url if server else "", "TURSO_AUTH_TOKEN": TOKEN}
+    again = db.connect(secrets, local_path=local_file)
+    assert db.apply_migrations(again, migrations) == []
+    assert again.execute("SELECT name FROM sqlite_master WHERE name = 'runs'") == [{"name": "runs"}]
+
+
+def test_cli_in_local_mode_lists_applied_files_then_reports_failures_with_exit_1(monkeypatch, capsys, tmp_path):
+    # [A4] `python -m backend.db` with no Turso URL: the local file, the applied names, then a broken file.
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    (migrations / "0001_create_runs.sql").write_text(MIGRATION_0001, encoding="utf-8")
+    (migrations / "0002_add_run_note.sql").write_text(MIGRATION_0002, encoding="utf-8")
+    monkeypatch.setattr(db.connect, "__defaults__", (tmp_path / "data" / "cadence.db",))
+    monkeypatch.setattr(db.apply_migrations, "__defaults__", (migrations,))
+
+    code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": ""})
+    assert code == 0, err
+    assert out.splitlines() == ["database: local", "applied: 0001_create_runs.sql, 0002_add_run_note.sql"]
+
+    code, out, _ = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": ""})
+    assert out.splitlines() == ["database: local", "up to date"]
+
+    (migrations / "0003_broken.sql").write_text(MIGRATION_0003_BROKEN, encoding="utf-8")
+    code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": ""})
+    assert code == 1
+    assert err.startswith("error: ") and "Traceback" not in err

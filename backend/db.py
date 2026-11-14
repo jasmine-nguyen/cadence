@@ -117,6 +117,24 @@ def _stmt(sql: str, params: Sequence) -> dict[str, Any]:
     return {"sql": sql, "args": [_to_hrana(v) for v in params]}
 
 
+def _row_dict(names: list[str], values: list[Any]) -> dict[str, Any]:
+    """Columns sharing a name keep the first value, as sqlite3.Row does locally."""
+    row: dict[str, Any] = {}
+    for name, value in zip(names, values):
+        row.setdefault(name, value)
+    return row
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would resend the bearer token to a host nobody checked, so refuse it."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None  # urllib then raises HTTPError with the 3xx code
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def _sql_error(error: dict[str, Any]) -> TursoError:
     # SQLite messages name tables and columns, never argument values.
     return TursoError(f"Turso SQL error: {error.get('code')}: {error.get('message')}")
@@ -140,7 +158,7 @@ class TursoDatabase:
             headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(http_request, timeout=self._timeout) as response:
+            with _opener.open(http_request, timeout=self._timeout) as response:
                 raw = response.read()
         except urllib.error.HTTPError as error:
             raise TursoError(f"Turso request failed: HTTP {error.code}") from None
@@ -159,7 +177,7 @@ class TursoDatabase:
         try:
             result = response["result"]
             names = [col["name"] for col in result["cols"]]
-            return [dict(zip(names, (_from_hrana(v) for v in row))) for row in result["rows"]]
+            return [_row_dict(names, [_from_hrana(v) for v in row]) for row in result["rows"]]
         except (KeyError, TypeError):
             raise TursoError("Turso returned an unexpected reply") from None
 

@@ -50,6 +50,8 @@ class FakeTursoServer:
         self.token = token
         self.requests = []  # decoded JSON bodies, in order
         self.reply_html = False  # True: answer every request with a 200 HTML page
+        self.redirect_to = None  # a URL: answer every POST with a 302 to it
+        self.authorizations = []  # the Authorization header of every request, any method
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler_class())
@@ -133,9 +135,20 @@ class FakeTursoServer:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def do_GET(self):
+                fake.authorizations.append(self.headers.get("Authorization"))
+                self._send(404, json.dumps({"error": "Not found"}))
+
             def do_POST(self):
+                fake.authorizations.append(self.headers.get("Authorization"))
                 length = int(self.headers.get("Content-Length", 0))
                 raw = self.rfile.read(length)
+                if fake.redirect_to:
+                    self.send_response(302)
+                    self.send_header("Location", fake.redirect_to)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 if fake.reply_html:
                     self._send(200, "<html><body>not turso</body></html>", "text/html")
                     return

@@ -79,6 +79,17 @@ def test_turso_non_json_reply_raises_fixed_error(fake_turso):
     assert str(caught.value) == "Turso returned an unexpected reply"
 
 
+def test_turso_redirect_is_not_followed_so_the_token_never_reaches_another_host(fake_turso):
+    # [A1] urllib follows a 302 on POST as a GET and keeps the Authorization header,
+    # so a redirect to any plain-http host would carry the token unencrypted.
+    _, elsewhere = fake_turso("someone-else")
+    url, server = fake_turso(TOKEN)
+    server.redirect_to = elsewhere.url + "/steal"
+    with pytest.raises(db.TursoError):
+        db.TursoDatabase(url, TOKEN).execute("SELECT 1")
+    assert all(TOKEN not in (header or "") for header in elsewhere.authorizations)
+
+
 @pytest.mark.parametrize(
     "names, expected",
     [
