@@ -54,6 +54,7 @@ cadence/
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
 │   ├── db.py
+│   ├── migrations/           # numbered SQL files, applied by python -m backend.db
 │   ├── secrets.py            # Secrets Manager in AWS, .env locally
 │   ├── config.yaml
 │   └── prompts/
@@ -127,6 +128,7 @@ Follow these for every Python file and environment variable you name:
 ## Known gotchas
 
 - COROS region `us`, endpoint `teamapi.coros.com`.
+- Turso is reached over HTTPS with the standard library (no libsql: no arm64 wheel); errors never include the URL or token.
 - Cycle and sleep data: use COROS's **official** MCP server (`mcp.coros.com`, tools `queryMenstruationCycles`, `querySleepOverview`, `querySleepHrv`). Its password login (OAuth + PKCE) works from AWS and keeps the phone app logged in (tested 2026-10-03). Never use coros-mcp's mobile login: it logs the phone app out.
 - The official server's read replies are plain prose, not JSON (recorded 2026-11-14, tool list in `backend/README.md`). No backend read uses it yet: a separate card decides how to read cycle and sleep data. Its sign-in is fresh each run and never saved to disk.
 - Run writes (add, remove) go through coros-mcp. The official server has `createScheduledWorkout` and `updateScheduledWorkout` but no delete, and removal needs the ids coros-mcp returns.

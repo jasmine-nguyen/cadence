@@ -58,6 +58,9 @@ backend/plans/
 /library.json
 /plans/
 
+# Local SQLite database (dev only; Turso in AWS)
+backend/.data/
+
 # Built Lambda artifacts
 *.zip
 backend/build/

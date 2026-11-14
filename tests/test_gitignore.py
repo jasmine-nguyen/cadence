@@ -20,6 +20,9 @@ MUST_BE_IGNORED = [
     "backend/plans/week-1.json",
     "library.json",
     "plans/week-1.json",
+    # Local SQLite database
+    "backend/.data/cadence.db",
+    "backend/.data/cadence.db-wal",
     # Built Lambda artifacts
     "build.zip",
     "backend/lambda.zip",
@@ -37,6 +40,7 @@ MUST_BE_COMMITTABLE = [
     ".env.example",
     "backend/nightly.py",
     "backend/requirements.txt",
+    "backend/migrations/0001_example.sql",
 ]
 
 
