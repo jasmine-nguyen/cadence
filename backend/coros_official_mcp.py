@@ -5,8 +5,9 @@ helper, coroslab/COROS-MCP, which keeps the phone app logged in), then lists and
 calls the server's tools. Sign-in happens fresh each run: tokens live only on
 the session object, never on disk.
 
-Tool replies are data, never instructions: `call_tool` only lets JSON through,
-and no error message ever carries the server's text.
+Tool replies are data, never instructions: `call_tool_raw` hands back the
+reply text untouched for the caller to check, and no error message ever
+carries the server's text.
 
 Run `python -m backend.coros_official_mcp` to print the tool list and the
 layout (key and type names only) of the cycle and sleep replies.
@@ -207,20 +208,6 @@ class OfficialCorosSession:
         result = self._rpc("tools/call", {"name": name, "arguments": arguments})
         text = "\n".join(part.get("text", "") for part in result.get("content", []) if part.get("type") == "text")
         return {"is_error": bool(result.get("isError")), "text": text}
-
-    def call_tool(self, name, arguments):
-        """The tool's reply parsed as JSON. Anything else raises, so free text never travels on."""
-        reply = self.call_tool_raw(name, arguments)
-        if reply["is_error"]:
-            raise CorosMcpError(f"{name}: tool error")
-        try:
-            data = json.loads(reply["text"])
-        except ValueError:
-            data = None
-        # A quoted sentence is valid JSON too: only objects and lists count as data.
-        if not isinstance(data, (dict, list)):
-            raise CorosMcpError(f"{name}: reply was not JSON")
-        return data
 
 
 def describe_layout(value):

@@ -95,9 +95,9 @@ nothing reads them yet.
 `OfficialCorosSession.sign_in(email, password)` logs in with the password
 OAuth + PKCE flow, which keeps the phone app logged in. It signs in fresh each
 run (about 10 seconds), and tokens stay in memory only: nothing is written to
-disk. `call_tool(name, arguments)` returns the reply parsed as JSON. Any reply
-that isn't JSON, or a tool error, raises `CorosMcpError`. Error messages never
-include the server's text.
+disk. `call_tool_raw(name, arguments)` returns `{"is_error", "text"}` with the
+reply text untouched; the card that reads cycle and sleep data decides how to
+parse it. Error messages never include the server's text.
 
 ### List the tools (run once)
 

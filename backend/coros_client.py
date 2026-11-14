@@ -160,7 +160,11 @@ async def _remove_entities(coros_api, auth, schedule, entities) -> int:
 
 
 def schedule_run(creds: dict, day: date, name: str, steps: list[dict]) -> ScheduledEntry:
-    """Add a heart-rate run on `day` under Cadence's name for it, unless it's already there."""
+    """Add a heart-rate run on `day` under Cadence's name for it, unless it's already there.
+
+    Same name on the same day counts as the same run, even if the steps differ:
+    to change a run, remove it first.
+    """
     coros_api = _import_coros_api()
     full_name, ymd = _cadence_name(name), _ymd(day)
 
