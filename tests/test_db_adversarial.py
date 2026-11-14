@@ -99,10 +99,20 @@ def test_turso_redirect_is_not_followed_so_the_token_never_reaches_another_host(
     ],
 )
 def test_misnamed_or_duplicate_migration_files_are_rejected_before_anything_runs(tmp_path, names, expected):
+    _assert_rejected_before_anything_runs(tmp_path, {name: "CREATE TABLE x (id INTEGER);" for name in names}, expected)
+
+
+@pytest.mark.parametrize("control", ["COMMIT;", "begin transaction;", "-- tidy up\nROLLBACK;", "SAVEPOINT s;"])
+def test_a_migration_that_manages_its_own_transaction_is_rejected_before_anything_runs(tmp_path, control):
+    files = {"0001_create_x.sql": "CREATE TABLE x (id INTEGER);", "0002_more.sql": f"CREATE TABLE y (id INTEGER);\n{control}"}
+    _assert_rejected_before_anything_runs(tmp_path, files, "must not manage transactions: 0002_more.sql")
+
+
+def _assert_rejected_before_anything_runs(tmp_path, files, expected):
     migrations = tmp_path / "migrations"
     migrations.mkdir()
-    for name in names:
-        (migrations / name).write_text("CREATE TABLE x (id INTEGER);", encoding="utf-8")
+    for name, sql in files.items():
+        (migrations / name).write_text(sql, encoding="utf-8")
     database = db.connect({}, local_path=tmp_path / "cadence.db")
     with pytest.raises(db.MigrationError, match=expected):
         db.apply_migrations(database, migrations)

@@ -33,6 +33,8 @@ MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 _MIGRATION_NAME = re.compile(r"^\d{4}_[a-z0-9_]+\.sql$")
 _LOCAL_HOSTS = {"127.0.0.1", "localhost"}
+_TRANSACTION_CONTROL = re.compile(r"^(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b", re.I)
+TURSO_TIMEOUT_SECONDS = 15
 
 
 class TursoError(Exception):
@@ -40,7 +42,7 @@ class TursoError(Exception):
 
 
 class MigrationError(Exception):
-    """A migration file is misnamed or duplicates another's number."""
+    """A migration file is misnamed, duplicates another's number, or manages its own transaction."""
 
 
 class Database(Protocol):
@@ -141,12 +143,11 @@ def _sql_error(error: dict[str, Any]) -> TursoError:
 
 
 class TursoDatabase:
-    def __init__(self, url: str, token: str, timeout: float = 15):
+    def __init__(self, url: str, token: str):
         self._endpoint = _turso_base_url(url) + "/v2/pipeline"
         if not token:
             raise TursoError("TURSO_AUTH_TOKEN is not set")
         self._token = token
-        self._timeout = timeout
 
     def _pipeline(self, request: dict[str, Any]) -> dict[str, Any]:
         """Send one request (plus close); return its `response`."""
@@ -158,7 +159,7 @@ class TursoDatabase:
             headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
         )
         try:
-            with _opener.open(http_request, timeout=self._timeout) as response:
+            with _opener.open(http_request, timeout=TURSO_TIMEOUT_SECONDS) as response:
                 raw = response.read()
         except urllib.error.HTTPError as error:
             raise TursoError(f"Turso request failed: HTTP {error.code}") from None
@@ -227,8 +228,11 @@ def split_statements(sql: str) -> list[str]:
 
 def _has_code(statement: str) -> bool:
     """False for parts that are only whitespace, comments or `;`."""
-    text = re.sub(r"--[^\n]*|/\*.*?\*/", "", statement, flags=re.S)
-    return bool(text.replace(";", "").strip())
+    return bool(_strip_comments(statement).replace(";", "").strip())
+
+
+def _strip_comments(statement: str) -> str:
+    return re.sub(r"--[^\n]*|/\*.*?\*/", "", statement, flags=re.S)
 
 
 def _migration_files(migrations_dir: Path) -> list[Path]:
@@ -247,6 +251,11 @@ def _migration_files(migrations_dir: Path) -> list[Path]:
 def apply_migrations(db: Database, migrations_dir: Path = MIGRATIONS_DIR) -> list[str]:
     """Apply numbered SQL files not yet applied, in order, each all-or-nothing. Return their names."""
     files = _migration_files(migrations_dir)
+    scripts = {path.name: split_statements(path.read_text(encoding="utf-8")) for path in files}
+    for name, statements in scripts.items():
+        # The runner wraps each file in one transaction; a COMMIT inside would keep half a file.
+        if any(_TRANSACTION_CONTROL.match(_strip_comments(stmt).strip()) for stmt in statements):
+            raise MigrationError(f"migration files must not manage transactions: {name}")
     db.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
     done = {row["name"] for row in db.execute("SELECT name FROM schema_migrations")}
     applied = []
@@ -254,7 +263,7 @@ def apply_migrations(db: Database, migrations_dir: Path = MIGRATIONS_DIR) -> lis
         if path.name in done:
             continue
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        statements = [(stmt, ()) for stmt in split_statements(path.read_text(encoding="utf-8"))]
+        statements = [(stmt, ()) for stmt in scripts[path.name]]
         db.batch(statements + [("INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)", (path.name, now))])
         applied.append(path.name)
     return applied
