@@ -212,9 +212,13 @@ class OfficialCorosSession:
         if reply["is_error"]:
             raise CorosMcpError(f"{name}: tool error")
         try:
-            return json.loads(reply["text"])
+            data = json.loads(reply["text"])
         except ValueError:
-            raise CorosMcpError(f"{name}: reply was not JSON") from None
+            data = None
+        # A quoted sentence is valid JSON too: only objects and lists count as data.
+        if not isinstance(data, (dict, list)):
+            raise CorosMcpError(f"{name}: reply was not JSON")
+        return data
 
 
 def describe_layout(value):
