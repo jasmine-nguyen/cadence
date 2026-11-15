@@ -45,4 +45,4 @@ npm install && npx expo start        # phone app (press i for the iOS simulator)
 python3 -m pytest                    # backend tests
 ```
 
-New decision records live in [`docs/adr/`](./docs/adr/); older ones and the backlog in Notion. Agent and contributor notes are in [`AGENTS.md`](./AGENTS.md).
+Decision records live in Jas's private Obsidian vault (`projects/cadence/adr/`); the backlog is in Linear. Agent and contributor notes are in [`AGENTS.md`](./AGENTS.md).

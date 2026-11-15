@@ -129,7 +129,7 @@ token counts.
 
 COROS's official MCP server (`mcp.coros.com`) answers in prose, not data, so
 Cadence doesn't use it and its sign-in code was removed. All COROS reads and
-writes go through coros-mcp. See `docs/adr/010-no-official-coros-server.md`.
+writes go through coros-mcp. See ADR-010 (decision records live in Jas's Obsidian vault, `projects/cadence/adr/`).
 
 ## Add and remove runs (`coros_client.py`)
 
