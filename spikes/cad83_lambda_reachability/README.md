@@ -375,17 +375,15 @@ REM and awake sleep **in the invoke response only**. The log line keeps just
 
 Delete `out.json` when you're done.
 
-**Result (2026-10-02):** it logged the phone app out. Use section 5 for sleep instead.
+**Result (2026-10-02):** it logged the phone app out. Sleep isn't read
+(`docs/adr/010-no-official-coros-server.md`).
 
-### 5. Official COROS MCP test (once, by hand)
+### 5. Official COROS MCP test (removed)
 
-`{"mode":"corosmcp"}` signs in to COROS's official MCP server (`mcp.coros.com`)
-with the email and password from the secret, reads cycle phases, sleep and
-sleep-HRV, then renews the token once. Data goes in the invoke response only;
-tokens are never returned or logged. Never scheduled.
-
-**Result (2026-10-03, Sydney):** worked in about 10 s. Phone app stayed logged in.
-Access token lasts 30 days; each renewal returns a new refresh token.
+**Result (2026-10-03, Sydney):** signing in to COROS's official MCP server
+(`mcp.coros.com`) worked in about 10 s, and the phone app stayed logged in.
+Cadence doesn't use that server, so this mode and its code were removed: see
+`docs/adr/010-no-official-coros-server.md`.
 
 ## Teardown
 
