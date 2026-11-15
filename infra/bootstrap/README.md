@@ -54,3 +54,6 @@ deleting it would lose the record of everything `infra/main` manages.
 
 `.terraform.lock.hcl` is committed; state, `.terraform/` and `*.tfvars` are
 gitignored.
+
+CI (`.github/workflows/terraform-checks.yml`) runs `fmt -check` and
+`init -backend=false` + `validate` on every PR that touches `infra/`.
