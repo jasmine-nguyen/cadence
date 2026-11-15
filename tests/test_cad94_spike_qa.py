@@ -527,7 +527,7 @@ def test_unknown_or_odd_modes_do_not_load_secrets_or_call_anything(spike, monkey
     loads = []
     monkeypatch.setattr(spike, "_load_secret", lambda: loads.append(1) or dict(SECRETS))
 
-    for mode in ("", "WRITE", "push", 0, ["write"]):
+    for mode in ("", "WRITE", "push", 0, ["write"], "corosmcp"):
         result = spike.handler({"mode": mode}, None)
         assert result["ok"] is False and result["error_type"] == "UnknownMode"
 

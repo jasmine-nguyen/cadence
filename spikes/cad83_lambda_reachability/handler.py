@@ -26,12 +26,6 @@ Modes, picked by `event["mode"]`:
   (phone-app style) login logs Jas's COROS phone app out. Mobile login only, then
   the last SLEEP_NIGHTS nights of sleep-stage minutes in the invoke response only;
   the log line keeps just ok/stage/error_type/duration_ms. Never scheduled.
-- `corosmcp` (manual, run once): can AWS use COROS's official MCP server
-  (mcp.coros.com) on its own? Logs in with the official helper's password flow
-  (OAuth + PKCE, no phone-app login), reads cycle phases, sleep and sleep-HRV,
-  then refreshes the token once to see how renewal behaves. Tool output goes in
-  the invoke response only; tokens are never returned or logged, and the log
-  line keeps just ok/stage/error_type/duration_ms. Never scheduled.
 
 Speediance is only ever asked to `login` or list `workouts`; nothing is pushed.
 """
@@ -71,7 +65,7 @@ TEST_DAYS_AHEAD = 14
 TEST_WORKOUT_STEPS = [{"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 135}]
 NIGHTLY_FIELDS = ("ok", "stage", "error_type", "duration_ms")
 WRITE_ERROR_TEXT = ("error", "cleanup_error")  # kept in the write response, never logged
-MODES = (None, "write", "contents", "nightly", "plan", "sleep", "corosmcp")
+MODES = (None, "write", "contents", "nightly", "plan", "sleep")
 SLEEP_NIGHTS = 3
 # Plan mode logs only these; the plan itself (dates, sessions, reasons) stays in the reply.
 PLAN_LOG_FIELDS = ("ok", "stage", "status", "error_type", "duration_ms", "coros_ms", "claude_ms", "usage")
@@ -489,43 +483,6 @@ def _coros_sleep(creds):
     return {"ok": True, "stage": stage, "duration_ms": _elapsed_ms(started), "nights": nights}
 
 
-# --- COROS official MCP (manual, run once) -----------------------------------
-# Sign-in, tool calls and token refresh live in backend/coros_official_mcp.py.
-
-
-def _coros_mcp(creds, http=None):
-    from backend.coros_official_mcp import (
-        CorosMcpError,
-        OfficialCorosSession,
-        sample_reads,
-    )
-
-    started = time.monotonic()
-    stage = "login"
-    try:
-        session = OfficialCorosSession.sign_in(creds["COROS_EMAIL"], creds["COROS_PASSWORD"], http=http)
-        tools = {}
-        for name, arguments in sample_reads(_melbourne_today()):
-            stage = f"call:{name}"
-            tools[name] = session.call_tool_raw(name, arguments)
-
-        stage = "refresh"
-        refresh = session.refresh()
-        stage = "call_after_refresh"
-        check = session.call_tool_raw("queryMenstruationCycles", {})
-        refresh["works_after_refresh"] = not check["is_error"]
-    except Exception as error:
-        # Type and our own short message only: never the server's reply text.
-        failure = {"ok": False, "stage": stage, "duration_ms": _elapsed_ms(started), "error_type": type(error).__name__}
-        if isinstance(error, CorosMcpError):
-            failure["detail"] = str(error)
-        return failure
-    return {
-        "ok": True, "stage": "done", "duration_ms": _elapsed_ms(started), "issuer": session.issuer,
-        "first_token": session.first_token_facts, "refresh": refresh, "tools": tools,
-    }
-
-
 # --- Entry point -------------------------------------------------------------
 
 
@@ -567,10 +524,6 @@ def handler(event, context):
         sleep = _coros_sleep(creds)
         result = {"mode": "sleep", "coros": sleep}
         log_line = {"mode": "sleep", "coros": _status_only(sleep)}
-    elif mode == "corosmcp":
-        official = _coros_mcp(creds)
-        result = {"mode": "corosmcp", "coros": official}
-        log_line = {"mode": "corosmcp", "coros": _status_only(official)}
     else:
         result = log_line = _nightly(creds)
 
