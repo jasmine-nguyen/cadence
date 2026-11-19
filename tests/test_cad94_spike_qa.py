@@ -9,13 +9,13 @@ import re
 import subprocess
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
 
+from tests.support.repo import REPO_ROOT
 from tests.test_cad83_spike import SECRETS, SPEEDIANCE_BIN
 from tests.test_cad83_spike import spike  # noqa: F401  (pytest fixture)
 from tests.test_cad94_spike import TEST_NAME, _FakeCorosCalendar, _FakeSpeedianceCli, _log_lines
 
-SPIKE_DIR = Path(__file__).resolve().parent.parent / "spikes" / "cad83_lambda_reachability"
+SPIKE_DIR = REPO_ROOT / "spikes" / "cad83_lambda_reachability"
 STATUS_FIELDS = {"ok", "stage", "error_type", "duration_ms"}
 
 # 2026-10-02 15:00Z is already 3 October (01:00) in Melbourne.
