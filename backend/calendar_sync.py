@@ -60,11 +60,24 @@ class _Desired:
     skipped: list[str] = field(default_factory=list)
 
 
+def _minutes(steps: list[dict]) -> float:
+    """Total minutes of coros-mcp steps, counting a repeat group ({"repeat": n, "steps": [...]}) n times."""
+    total = 0
+    for step in steps:
+        if "repeat" in step:
+            if type(step["repeat"]) is not int or step["repeat"] < 0:
+                raise ValueError("repeat must be a whole number")
+            total += step["repeat"] * _minutes(step["steps"])
+        else:
+            total += step["duration_minutes"]
+    return total
+
+
 def _parse_steps(steps_json) -> tuple[list[dict], float] | None:
     """The coros-mcp step list and its total minutes, or None if it's missing, unparseable or zero minutes long."""
     try:
         steps = json.loads(steps_json)
-        minutes = sum(step["duration_minutes"] for step in steps)
+        minutes = _minutes(steps)
     except (TypeError, ValueError, KeyError):
         return None
     return (steps, minutes) if isinstance(steps, list) and minutes > 0 else None

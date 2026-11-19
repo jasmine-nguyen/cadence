@@ -23,6 +23,19 @@ def easy_run_steps(minutes=30):
     return [{"name": "Easy run", "duration_minutes": minutes, "intensity_low": 100, "intensity_high": 135}]
 
 
+def walk_run_steps(repeats=6):
+    """A beginner walk-run: 5 min walk, `repeats` × (1 min run, 2 min walk), 5 min walk."""
+    walk = {"intensity_low": 90, "intensity_high": 120}
+    return [
+        {"name": "Warm-up walk", "duration_minutes": 5, **walk},
+        {"repeat": repeats, "steps": [
+            {"name": "Run", "duration_minutes": 1, "intensity_low": 120, "intensity_high": 145},
+            {"name": "Walk", "duration_minutes": 2, **walk},
+        ]},
+        {"name": "Cool-down walk", "duration_minutes": 5, **walk},
+    ]
+
+
 def _ymd(offset):
     return (datetime.now(MELBOURNE).date() + timedelta(days=offset)).strftime("%Y%m%d")
 

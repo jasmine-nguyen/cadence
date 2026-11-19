@@ -181,7 +181,8 @@ or ad-hoc runs). Runna's and Jas's own entries are never listed or removed.
   one is added back. A second run right after writes nothing.
 - **`steps_json`** holds the coros-mcp step list
   `[{"name", "duration_minutes", "intensity_low", "intensity_high"}]` (heart rate,
-  bpm). The planner card must write it. A planned run with no usable steps is
+  bpm), plus repeat groups `{"repeat": n, "steps": [...]}` for walk-runs and
+  intervals (counted n times in the name's minutes). The planner card must write it. A planned run with no usable steps is
   skipped, and its entry (if already synced) stays.
 - **Errors** stop the run; the writes already done are correct, and a rerun finishes.
 

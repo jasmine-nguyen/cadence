@@ -14,7 +14,7 @@ from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps, walk_run_steps
 
 
 def _today():
@@ -355,3 +355,38 @@ def test_cli_failures_exit_1_with_a_fixed_message(backend_db, monkeypatch, capsy
     assert capsys.readouterr().err.strip() == message
     if copies == 1:
         assert coros.login_calls == []  # stopped before reading COROS
+
+
+def test_a_walk_run_with_repeated_intervals_is_added_with_its_total_minutes(backend_db, monkeypatch):
+    database, user_id, _, coros = _setup(
+        backend_db,
+        monkeypatch,
+        [
+            dict(day=_day(1), title="Walk-run", steps_json=json.dumps(walk_run_steps(6))),
+            dict(day=_day(2), title="Walk-run", steps_json=json.dumps(walk_run_steps(0))),
+        ],
+    )
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, _today())
+
+    # 5 + 6 × (1 + 2) + 5 = 28 minutes. Zero repeats leaves only the walks, still a usable run.
+    assert sorted(changes.add) == [(_day(1), "Cadence · Walk-run · 28 min"), (_day(2), "Cadence · Walk-run · 10 min")]
+    # The repeat group reaches COROS as written, so the watch shows the intervals.
+    assert [call["steps"] for call in coros.add_calls if call["name"].endswith("28 min")] == [walk_run_steps(6)]
+    assert sync_calendar(database, CREDS, user_id, _today()).add == []
+
+
+@pytest.mark.parametrize("steps", [
+    [{"repeat": 3, "steps": []}],
+    [{"repeat": 0, "steps": [{"name": "Run", "duration_minutes": 1}]}],
+    [{"repeat": 2}],
+    [{"repeat": "six", "steps": [{"name": "Run", "duration_minutes": 1}]}],
+])
+def test_a_run_whose_repeats_add_up_to_nothing_or_are_malformed_is_skipped(backend_db, monkeypatch, steps):
+    database, user_id, _, coros = _setup(backend_db, monkeypatch, [dict(day=_day(1), steps_json=json.dumps(steps))])
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, _today())
+
+    assert changes.add == [] and coros.add_calls == []
