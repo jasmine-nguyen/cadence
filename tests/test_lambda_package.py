@@ -32,10 +32,15 @@ class _FakePip:
 
     def __init__(self):
         self.commands = []
+        self.requirement_files = []  # (path, text) of every -r file, read while it still exists
 
     def __call__(self, cmd):
         cmd = [str(part) for part in cmd]
         self.commands.append(cmd)
+        for i, part in enumerate(cmd):
+            if part == "-r":
+                path = Path(cmd[i + 1])
+                self.requirement_files.append((path, path.read_text(encoding="utf-8")))
         if "-t" not in cmd:
             return
         target = _arg_after(cmd, "-t")
@@ -157,3 +162,122 @@ def test_cli_returns_1_and_reports_error_when_pip_fails(tmp_path, monkeypatch, c
     assert lambda_package.main(["--output", str(tmp_path / "cadence-lambda.zip")]) == 1
     assert "failed" in capsys.readouterr().err
     assert not (tmp_path / "cadence-lambda.zip").exists()
+
+
+def _build(tmp_path, backend_dir, name="cadence-lambda.zip", pip=None):
+    return lambda_package.build_package(
+        output=tmp_path / "out" / name, backend_dir=backend_dir, run_pip=pip or _FakePip()
+    )
+
+
+def test_lambda_deps_come_from_the_backend_pins_minus_coros_mcp_plus_lambda_extras(tmp_path, backend_copy):
+    # [A1] the pin lives in backend/requirements.txt only: change it and the build follows
+    requirements = backend_copy / "requirements.txt"
+    new_pin = "coros-mcp @ git+https://github.com/cygnusb/coros-mcp@0000000000000000000000000000000000000000"
+    requirements.write_text(
+        "\n".join(new_pin if line.startswith("coros-mcp") else line
+                  for line in requirements.read_text(encoding="utf-8").splitlines()) + "\n",
+        encoding="utf-8",
+    )
+    pip = _FakePip()
+    _build(tmp_path, backend_copy, pip=pip)
+
+    wheel = next(c for c in pip.commands if "wheel" in c)
+    assert new_pin in wheel and COROS_MCP_LINE not in wheel
+
+    extras = backend_copy / "lambda-requirements.txt"
+    files = dict(pip.requirement_files)
+    assert extras in files, "Lambda extras not installed"
+    backend_reqs = [text for path, text in files.items() if path != extras]
+    assert len(backend_reqs) == 1
+    lines = backend_reqs[0].splitlines()
+    assert "anthropic==1.11.0" in lines
+    # a git URL under --only-binary=:all: --platform makes pip fail, so coros-mcp must not be here
+    assert not any("coros" in line for line in lines)
+
+
+def test_local_only_files_in_nested_folders_never_ship(tmp_path, backend_copy):
+    # [A2]
+    for planted in (
+        "prompts/.DS_Store",
+        "prompts/.cache/draft.md",
+        "workout_planners/.env",
+        "workout_planners/__pycache__/claude.cpython-312.pyc",
+        "migrations/.tokens/token.json",
+        "workout_planners/build/old.py",
+    ):
+        _write(backend_copy / planted, "secret")
+
+    with zipfile.ZipFile(_build(tmp_path, backend_copy)) as zf:
+        names = set(zf.namelist())
+
+    assert "backend/workout_planners/claude.py" in names
+    leaked = sorted(
+        n for n in names
+        if any(p.startswith(".") or p in ("__pycache__", "build") for p in n.split("/"))
+    )
+    assert leaked == []
+
+
+def test_fresh_checkout_with_new_mtimes_and_other_umask_gives_identical_zip(tmp_path, backend_copy):
+    # [A3] a new clone has new mtimes and maybe a different umask: Terraform must not redeploy
+    first = _build(tmp_path, backend_copy, "first.zip").read_bytes()
+
+    for path in backend_copy.rglob("*"):
+        if path.is_file():
+            os.utime(path, (1_900_000_000, 1_900_000_000))
+            os.chmod(path, 0o664)
+    os.chmod(backend_copy / "db.py", 0o600)
+
+    assert _build(tmp_path, backend_copy, "second.zip").read_bytes() == first
+
+
+def test_cli_builds_the_zip_and_reports_both_sizes(tmp_path, monkeypatch, capsys):
+    # [A4]
+    monkeypatch.setattr(lambda_package, "_run_pip", _FakePip())
+    output = tmp_path / "cadence-lambda.zip"
+
+    assert lambda_package.main(["--output", str(output)]) == 0
+
+    out = capsys.readouterr().out
+    assert f"Built {output}" in out and "MB zipped" in out and "MB unzipped" in out
+    with zipfile.ZipFile(output) as zf:
+        assert "backend/prompts/coach_system.md" in zf.namelist()
+
+
+def test_cli_returns_1_and_explains_when_the_package_is_too_large(tmp_path, monkeypatch, capsys):
+    # [A5]
+    monkeypatch.setattr(lambda_package, "_run_pip", _FakePip())
+    real_check = lambda_package.check_package_size
+    monkeypatch.setattr(
+        lambda_package, "check_package_size",
+        lambda zip_path, unzipped: real_check(zip_path, unzipped, max_zipped=1),
+    )
+
+    assert lambda_package.main(["--output", str(tmp_path / "cadence-lambda.zip")]) == 1
+    captured = capsys.readouterr()
+    assert "Lambda package failed" in captured.err and "S3" in captured.err
+    assert "Built" not in captured.out
+
+
+@pytest.mark.parametrize(
+    "zipped, unzipped, too_large",
+    [
+        (lambda_package.MAX_ZIPPED_BYTES, lambda_package.MAX_UNZIPPED_BYTES, False),
+        (lambda_package.MAX_ZIPPED_BYTES + 1, 1024, True),
+        (1024, lambda_package.MAX_UNZIPPED_BYTES + 1, True),
+    ],
+)
+def test_package_exactly_at_a_lambda_limit_is_allowed_one_byte_over_is_not(
+    tmp_path, zipped, unzipped, too_large
+):
+    # [A6]
+    zip_path = tmp_path / "cadence-lambda.zip"
+    with open(zip_path, "wb") as f:
+        f.truncate(zipped)
+
+    if too_large:
+        with pytest.raises(lambda_package.PackageTooLargeError):
+            lambda_package.check_package_size(zip_path, unzipped)
+    else:
+        lambda_package.check_package_size(zip_path, unzipped)

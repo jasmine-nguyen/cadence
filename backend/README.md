@@ -49,6 +49,18 @@ caches or `__pycache__`.
 - Rebuilding unchanged code gives the same zip, so Terraform doesn't redeploy.
   Identical output requires pip to resolve the same dependency versions; only
   direct deps are pinned, so a new transitive release changes the hash.
+- Smoke-check the imports before deploying, so a module missing from
+  `lambda-requirements.txt` shows up here, not on the first Lambda run. Compiled
+  deps only load on Linux arm64, so run it in Lambda's image; on the Mac it still
+  proves the pure-Python modules:
+
+  ```sh
+  rm -rf /tmp/cadence-smoke && unzip -q backend/build/cadence-lambda.zip -d /tmp/cadence-smoke
+  docker run --rm -v /tmp/cadence-smoke:/var/task -w /var/task \
+    -e PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring \
+    public.ecr.aws/sam/build-python3.12:latest-arm64 \
+    python -c "import backend.coros_client, coros_mcp.coros_api"
+  ```
 - If pip can't find an arm64 wheel, build inside Lambda's image instead:
   `docker run --rm -v "$PWD":/src -w /src public.ecr.aws/sam/build-python3.12:latest-arm64 python -m backend.lambda_package`.
 
