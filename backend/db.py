@@ -223,6 +223,12 @@ def connect(secrets: dict[str, str], local_path: Path = DEFAULT_LOCAL_PATH) -> D
     return LocalDatabase(local_path)
 
 
+def only_user_id(database: Database) -> str | None:
+    """The user's id if `users` holds exactly one row, else None."""
+    rows = database.execute("SELECT id FROM users LIMIT 2")
+    return rows[0]["id"] if len(rows) == 1 else None
+
+
 def split_statements(sql: str) -> list[str]:
     """Split a SQL script into statements, keeping `;` inside strings and trigger bodies."""
     statements, buffer = [], ""
