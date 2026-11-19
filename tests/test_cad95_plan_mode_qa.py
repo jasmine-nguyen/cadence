@@ -14,7 +14,6 @@ import subprocess
 import sys
 import types
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -22,9 +21,9 @@ import pytest
 from tests.test_cad83_spike import SECRETS, _FakeSpeediance
 from tests.test_cad83_spike import spike  # noqa: F401  (pytest fixture)
 from tests.test_cad95_plan_mode import _install_fake_coros, _last_log_line
+from tests.support.repo import REPO_ROOT
 
-REPO = Path(__file__).resolve().parent.parent
-SPIKE_DIR = REPO / "spikes" / "cad83_lambda_reachability"
+SPIKE_DIR = REPO_ROOT / "spikes" / "cad83_lambda_reachability"
 CLAUDE_KEY = "sk-claude-qa-K3y-n0t-real"
 SECRET_TEXT = "SECRET-TEXT-SENTINEL calendar note"
 LOG_FIELDS = {"mode", "ok", "stage", "status", "error_type", "duration_ms", "coros_ms", "claude_ms", "usage"}
@@ -301,7 +300,7 @@ def test_build_bundles_backend_sources_only_and_backend_wheels_for_arm64(tmp_pat
         shutil.copy(SPIKE_DIR / name, spike_dir / name)
     (spike_dir / "bin").mkdir()
     (spike_dir / "bin" / "speediance-cli").write_text("binary")
-    shutil.copytree(REPO / "backend", root / "backend", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(REPO_ROOT / "backend", root / "backend", ignore=shutil.ignore_patterns("__pycache__"))
     # Things that must never be bundled.
     (root / "backend" / ".env").write_text("CLAUDE_API_KEY=leak\n")
     (root / "backend" / ".venv").mkdir()

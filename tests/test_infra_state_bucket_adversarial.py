@@ -18,7 +18,8 @@ from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from tests.support.repo import REPO_ROOT
+
 BOOTSTRAP = REPO_ROOT / "infra" / "bootstrap"
 MAIN = REPO_ROOT / "infra" / "main"
 

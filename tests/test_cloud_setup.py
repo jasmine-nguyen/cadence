@@ -6,7 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from tests.support.repo import REPO_ROOT
+
 HOOK = REPO_ROOT / ".claude" / "hooks" / "cloud-setup.sh"
 
 # Stands in for the venv's pip (a system boundary: it would download packages).
@@ -67,3 +68,16 @@ def test_cloud_setup_installs_backend_and_test_tools_once(tmp_path):
     calls_after_first_run = len(_pip_calls(project))
     _run_hook(project)
     assert len(_pip_calls(project)) == calls_after_first_run, "second run reinstalled unchanged requirements"
+
+
+def test_cloud_setup_reinstalls_when_a_backend_requirements_file_changes(tmp_path):
+    # [A1] The install stamp must cover the backend files, or a new pin is never installed.
+    project = _project_copy(tmp_path)
+    _run_hook(project)
+
+    for changed in ("backend/requirements.txt", "backend/requirements-dev.txt"):
+        calls_before = len(_pip_calls(project))
+        with (project / changed).open("a") as requirements:
+            requirements.write("\n# bumped\n")
+        _run_hook(project)
+        assert len(_pip_calls(project)) == calls_before + 1, f"changing {changed} didn't reinstall"

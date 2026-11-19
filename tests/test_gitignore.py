@@ -2,9 +2,9 @@
 while still committing the Terraform lock file and the .env example."""
 
 import subprocess
-from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from tests.support.repo import REPO_ROOT
+
 
 MUST_BE_IGNORED = [
     # Secrets / env

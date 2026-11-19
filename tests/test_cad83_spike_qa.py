@@ -13,13 +13,12 @@ import subprocess
 import sys
 import urllib.request
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
 from tests.test_cad83_spike import SECRETS, SPEEDIANCE_BIN, _FakeCoros, _FakeSpeediance
+from tests.support.repo import REPO_ROOT
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 SPIKE_DIR = REPO_ROOT / "spikes" / "cad83_lambda_reachability"
 
 

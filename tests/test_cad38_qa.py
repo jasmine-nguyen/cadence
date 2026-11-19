@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+from tests.support.repo import REPO_ROOT
+
 
 # Python versions AWS Lambda currently offers as managed runtimes.
 LAMBDA_PYTHON_RUNTIMES = {"3.9", "3.10", "3.11", "3.12", "3.13"}
