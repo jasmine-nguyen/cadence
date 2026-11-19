@@ -3,7 +3,8 @@
 Shared by the database tests. It runs on 127.0.0.1 (plain http, which `backend.db`
 allows only for localhost), checks the bearer token (wrong token -> 401), records
 every request body, supports `execute`, `batch` (with ok/error/not/and/or
-conditions) and `close`, and sends blobs as unpadded base64 like a lenient server might.
+conditions) and `close`, starts every pipeline with foreign keys off (a fresh stream,
+like Turso), and sends blobs as unpadded base64 like a lenient server might.
 
 Use the `fake_turso` fixture: `url, server = fake_turso("token")`.
 """
@@ -161,6 +162,8 @@ class FakeTursoServer:
                 body = json.loads(raw)
                 with fake._lock:
                     fake.requests.append(body)
+                    # Each Turso pipeline is a fresh stream, so foreign keys start off (SQLite's default).
+                    fake._conn.execute("PRAGMA foreign_keys = OFF")
                     results = [fake._run_request(r) for r in body.get("requests", [])]
                 self._send(200, json.dumps({"baton": None, "base_url": None, "results": results}))
 

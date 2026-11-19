@@ -98,6 +98,23 @@ It prints `database: turso` or `database: local`, then the files it applied or
 On Lambda: the package must include `backend/migrations/*.sql`, and the Turso URL
 must be in the secret, or the local fallback fails on Lambda's read-only disk.
 
+### Tables
+
+`0001_create_core_tables.sql` creates: `users` → `plans` → `workouts` → `feedback`
+(easy / just_right / hard); `plans` → `adjustments` (what changed and the WHY TODAY
+`reason`); and `life_events` (sick, period, injury: kind and dates only). Every table
+has `user_id`. Allowed values are CHECK constraints, and foreign keys are enforced on
+both back ends.
+
+- **Replace, don't edit:** a plan change never edits a workout. The old row becomes
+  `replaced` and the new rows carry the `adjustment_id` that made them. Only one live
+  (`planned` or `done`) planned workout per user per day; ad-hoc runs (`plan_id` NULL)
+  are exempt.
+- Workouts keep `coros_name` and `coros_activity_id` so writes can be matched and rerun
+  safely.
+- Health readings (HRV, resting HR, training load) aren't stored: they're re-read from
+  COROS each night.
+
 ## Suggest a week (CAD-95)
 
 Reads your COROS data (last 28 days of activities, nightly sleep-HRV, resting
