@@ -165,3 +165,48 @@ On Lambda, coros-mcp keeps its tokens under `/tmp`.
 
 **Manual check (Mac, once):** schedule a test run 14+ days ahead twice, check
 COROS shows one entry, remove it, and check the calendar is clean.
+
+## Sync the plan to COROS (`calendar_sync.py`)
+
+`sync_calendar(database, creds, user_id, today, dry_run=False)` makes COROS's
+`Cadence · ` entries for tomorrow plus 6 days (Melbourne) match the `workouts` rows
+with status `planned` (of an active plan, a paused plan's runs after `paused_until`,
+or ad-hoc runs). Runna's and Jas's own entries are never listed or removed.
+
+- **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
+  `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
+  matched by (date, name). A run whose title and minutes stay the same but whose
+  heart-rate targets change isn't spotted.
+- **Order:** removals first, then adds. Copies of a planned run are all removed and
+  one is added back. A second run right after writes nothing.
+- **`steps_json`** holds the coros-mcp step list
+  `[{"name", "duration_minutes", "intensity_low", "intensity_high"}]` (heart rate,
+  bpm), plus repeat groups `{"repeat": n, "steps": [...]}` for walk-runs and
+  intervals (counted n times in the name's minutes). The planner card must write it. A planned run with no usable steps is
+  skipped, and its entry (if already synced) stays.
+- **Errors** stop the run; the writes already done are correct, and a rerun finishes.
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.calendar_sync --dry-run
+```
+
+`--user-id ID` picks the user (default: the only one). The first line says which
+database it used (`local` or `turso`). **Check it in the dry run:** if it's `local`
+while you meant Turso (Turso keys missing), the database has no planned runs and the
+sync removes every Cadence entry in the window.
+
+**Manual check (Mac, once):** apply migrations, then add a user, a plan and one
+planned run for tomorrow (`sqlite3 backend/.data/cadence.db`, or the Turso shell):
+
+```sql
+INSERT INTO users (id, email, created_at) VALUES ('jas', 'jas@example.com', datetime('now'));
+INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total, created_at)
+  VALUES ('plan1', 'jas', '5k', 4, 'active', date('now'), 8, datetime('now'));
+INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, steps_json, status, created_at)
+  VALUES ('run1', 'jas', 'plan1', date('now', '+1 day'), 'run', 'Easy run',
+  '[{"name":"Easy run","duration_minutes":30,"intensity_low":100,"intensity_high":135}]', 'planned', datetime('now'));
+```
+
+Run `--dry-run`, then for real, and check the PACE 4 shows `Cadence · Easy run · 30 min`.
+Rerun (expect `nothing to change`), `DELETE FROM workouts WHERE id = 'run1';`, rerun,
+and check the entry is gone.

@@ -15,6 +15,25 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
+COROS_CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
+
+
+def easy_run_steps(minutes=30):
+    """A one-step heart-rate run in coros-mcp's step format."""
+    return [{"name": "Easy run", "duration_minutes": minutes, "intensity_low": 100, "intensity_high": 135}]
+
+
+def walk_run_steps(repeats=6):
+    """A beginner walk-run: 5 min walk, `repeats` × (1 min run, 2 min walk), 5 min walk."""
+    walk = {"intensity_low": 90, "intensity_high": 120}
+    return [
+        {"name": "Warm-up walk", "duration_minutes": 5, **walk},
+        {"repeat": repeats, "steps": [
+            {"name": "Run", "duration_minutes": 1, "intensity_low": 120, "intensity_high": 145},
+            {"name": "Walk", "duration_minutes": 2, **walk},
+        ]},
+        {"name": "Cool-down walk", "duration_minutes": 5, **walk},
+    ]
 
 
 def _ymd(offset):
@@ -34,6 +53,7 @@ class FakeCorosCalendar:
         self.add_calls = []
         self.remove_calls = []
         self.strength_calls = []
+        self.calls = []  # ("add" | "remove", name), in the order COROS saw them
         self.env_at_login = {}
 
     def add_existing(self, offset, name, duration_secs):
@@ -89,6 +109,7 @@ class FakeCorosCalendar:
             return _raw(start_day, end_day)
 
         async def schedule_workout(auth, name, steps, happen_day, sport_type=2, intensity_type=None, sort_no=1):
+            fake.calls.append(("add", name))
             fake.add_calls.append(
                 {
                     "name": name,
@@ -120,6 +141,7 @@ class FakeCorosCalendar:
 
         async def remove_scheduled_workout(auth, plan_id, id_in_plan, plan_program_id):
             fake.remove_calls.append({"plan_id": plan_id, "id_in_plan": str(id_in_plan)})
+            fake.calls.extend(("remove", e["name"]) for e in fake.entries if e["idInPlan"] == str(id_in_plan))
             fake.entries = [e for e in fake.entries if e["idInPlan"] != str(id_in_plan)]
             return None
 

@@ -6,6 +6,7 @@ login: the mobile login may log Jas's COROS phone app out.
 - `CorosReader.read(today)`: the last 28 days of activities, the daily records
   (nightly sleep-HRV, its baseline, resting HR, training load) and the calendar
   plan for the coming 7 days. Never reads sleep.
+- `list_cadence_workouts`: Cadence's own calendar entries in a date range.
 - `schedule_run` / `remove_scheduled_workout`: add a heart-rate run on a day, or
   remove it. Both only match workouts named with CADENCE_WORKOUT_PREFIX, so
   Runna's or Jas's own entries are never touched, and a rerun never adds a copy.
@@ -127,7 +128,7 @@ def _planned(schedule, first: str, last: str) -> list[ScheduledEntry]:
     return entries
 
 
-def _cadence_name(name: str) -> str:
+def cadence_name(name: str) -> str:
     return name if name.startswith(CADENCE_WORKOUT_PREFIX) else CADENCE_WORKOUT_PREFIX + name
 
 
@@ -159,6 +160,18 @@ async def _remove_entities(coros_api, auth, schedule, entities) -> int:
     return returned_none
 
 
+def list_cadence_workouts(creds: dict, first_day: date, last_day: date) -> list[ScheduledEntry]:
+    """Calendar entries named with CADENCE_WORKOUT_PREFIX from first_day to last_day, by date."""
+    coros_api = _import_coros_api()
+    first, last = _ymd(first_day), _ymd(last_day)
+
+    async def run():
+        auth = await _web_login(coros_api, creds)
+        return _planned(await coros_api.fetch_schedule_raw(auth, first, last), first, last)
+
+    return [entry for entry in asyncio.run(run()) if (entry["name"] or "").startswith(CADENCE_WORKOUT_PREFIX)]
+
+
 def schedule_run(creds: dict, day: date, name: str, steps: list[dict]) -> ScheduledEntry:
     """Add a heart-rate run on `day` under Cadence's name for it, unless it's already there.
 
@@ -166,7 +179,7 @@ def schedule_run(creds: dict, day: date, name: str, steps: list[dict]) -> Schedu
     to change a run, remove it first.
     """
     coros_api = _import_coros_api()
-    full_name, ymd = _cadence_name(name), _ymd(day)
+    full_name, ymd = cadence_name(name), _ymd(day)
 
     async def run():
         auth = await _web_login(coros_api, creds)
@@ -189,7 +202,7 @@ def schedule_run(creds: dict, day: date, name: str, steps: list[dict]) -> Schedu
 def remove_scheduled_workout(creds: dict, day: date, name: str) -> int:
     """Remove every workout on `day` under Cadence's name for `name`. Returns how many."""
     coros_api = _import_coros_api()
-    full_name, ymd = _cadence_name(name), _ymd(day)
+    full_name, ymd = cadence_name(name), _ymd(day)
 
     async def run():
         auth = await _web_login(coros_api, creds)

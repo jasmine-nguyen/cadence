@@ -7,20 +7,18 @@ Only the system boundary is faked: coros-mcp, as an in-memory calendar put in
 
 import sys
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-
 import pytest
 
-from tests.support.fake_coros_api import FakeCorosCalendar
+from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
 
-CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
-STEPS = [{"name": "Easy run", "duration_minutes": 30, "intensity_low": 100, "intensity_high": 135}]
+STEPS = easy_run_steps()
 DAYS_AHEAD = 21
-SERVER_TEXT = "internal error for jas.coros@example.com"
+SERVER_TEXT = f"internal error for {CREDS['COROS_EMAIL']}"
 
 
 def _day():
-    return datetime.now(ZoneInfo("Australia/Melbourne")).date() + timedelta(days=DAYS_AHEAD)
+    return datetime.now(MELBOURNE).date() + timedelta(days=DAYS_AHEAD)
 
 
 def test_on_lambda_coros_mcp_keeps_its_tokens_in_the_writable_folder(monkeypatch):
@@ -72,7 +70,7 @@ def test_run_is_added_once_however_often_it_is_scheduled_and_removal_leaves_othe
     coros.add_existing(DAYS_AHEAD, "Easy run", 1800)  # same name, but not one of Cadence's
     coros.add_existing(DAYS_AHEAD, "Runna Long Run", 5400)
     coros.install(monkeypatch)
-    day = datetime.now(ZoneInfo("Australia/Melbourne")).date() + timedelta(days=DAYS_AHEAD)
+    day = _day()
 
     from backend.coros_client import remove_scheduled_workout, schedule_run
 
@@ -163,3 +161,24 @@ def test_off_lambda_home_is_left_alone_and_region_defaults_to_us(monkeypatch, tm
 
     assert coros.env_at_login["HOME"] == str(tmp_path)
     assert coros.login_calls[0]["region"] == "us"
+
+
+def test_listing_returns_only_cadence_entries_in_the_window(monkeypatch):
+    coros = FakeCorosCalendar()
+    coros.add_existing(DAYS_AHEAD - 1, "Cadence · Before the window · 30 min", 1800)
+    coros.add_existing(DAYS_AHEAD, "Cadence · Easy run · 30 min", 1800)
+    coros.add_existing(DAYS_AHEAD, "Runna Easy 5k", 1800)
+    coros.add_existing(DAYS_AHEAD + 2, "Easy run", 2400)  # Jas's own, same words without the prefix
+    coros.add_existing(DAYS_AHEAD + 6, "Cadence · Long run · 60 min", 3600)
+    coros.add_existing(DAYS_AHEAD + 7, "Cadence · After the window · 30 min", 1800)
+    coros.install(monkeypatch)
+
+    from backend.coros_client import list_cadence_workouts
+
+    entries = list_cadence_workouts(CREDS, _day(), _day() + timedelta(days=6))
+
+    assert entries == [
+        {"date": _day().isoformat(), "name": "Cadence · Easy run · 30 min", "planned_min": 30},
+        {"date": (_day() + timedelta(days=6)).isoformat(), "name": "Cadence · Long run · 60 min", "planned_min": 60},
+    ]
+    assert coros.login_calls[0]["skip_mobile"] is True
