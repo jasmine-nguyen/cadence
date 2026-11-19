@@ -15,6 +15,8 @@ python3.12 -m venv backend/.venv
 backend/.venv/bin/pip install -r backend/requirements.txt
 ```
 
+To run the tests from this venv too, also install `backend/requirements-dev.txt`.
+
 `backend/requirements.txt` holds the backend's dependencies only. The root
 `requirements.txt` is for the build-graph tooling; don't mix them.
 

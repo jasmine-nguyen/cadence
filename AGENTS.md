@@ -73,7 +73,8 @@ cadence/
 The build runs these after every implementation round and once more before it
 pushes, from the repo root, one per line. Any non-zero exit sends the work back
 to the implementer. The build won't start without this block. They mirror
-`client-tests.yml`. `npm run lint` isn't here yet: it fails on existing errors
+`client-tests.yml` and `python-tests.yml`. The backend tests run with the root
+`.venv` Python, where setup (CLAUDE.md) installs pytest. `npm run lint` isn't here yet: it fails on existing errors
 in `app/(tabs)/`, and without an ESLint config `expo lint` installs one and
 edits `package.json`.
 
@@ -84,7 +85,7 @@ CI never has it, so this matches CI.
 ```checks
 rm -rf .expo/types && npm run typecheck
 npx expo export -p ios --output-dir "$(mktemp -d)"
-# Once backend/ has tests: PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring python3 -m pytest
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m pytest
 ```
 
 Agents check screens in the Simulator with the `simulator-check` skill
