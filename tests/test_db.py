@@ -6,8 +6,7 @@ import sqlite3
 import pytest
 
 from backend import db
-
-TOKEN = "turso-secret-token-123"
+from tests.support.database import TOKEN
 
 MIGRATION_0001 = """
 -- the first table
@@ -23,18 +22,6 @@ MIGRATION_0003_BROKEN = """
 CREATE TABLE extra (id INTEGER PRIMARY KEY);
 INSERT INTO table_that_does_not_exist VALUES (1);
 """
-
-
-@pytest.fixture(params=["local", "turso"])
-def backend_db(request, tmp_path, fake_turso):
-    """Yield (database, name, fake server or None, local file path) for each back end, via `connect`."""
-    local_file = tmp_path / "data" / "cadence.db"
-    if request.param == "local":
-        database = db.connect({"TURSO_DATABASE_URL": "", "TURSO_AUTH_TOKEN": ""}, local_path=local_file)
-        return database, "local", None, local_file
-    url, server = fake_turso(TOKEN)
-    database = db.connect({"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN}, local_path=local_file)
-    return database, "turso", server, local_file
 
 
 def _applied_names(database):
@@ -99,11 +86,13 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
 ):
     url, server = fake_turso(TOKEN)
 
-    # The Mac connection check against Turso: the repo has no SQL migrations yet, so it's up to date.
+    # The Mac connection check against Turso: the first run applies the core tables, the next is up to date.
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
-    assert "database: turso" in out
-    assert "up to date" in out
+    assert out.splitlines() == ["database: turso", "applied: 0001_create_core_tables.sql"]
+    code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
+    assert code == 0, err
+    assert out.splitlines() == ["database: turso", "up to date"]
     assert server.requests, "the CLI should have reached the Turso server"
     for text in (out, err):
         assert url not in text and "127.0.0.1" not in text

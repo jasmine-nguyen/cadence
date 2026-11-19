@@ -7,6 +7,9 @@ Turso is reached with Hrana-over-HTTP (`POST /v2/pipeline`) using only the stand
 library: libsql has no linux/arm64 wheel for the Lambda. Errors never contain the
 URL, the token or SQL arguments.
 
+Foreign keys are enforced on both back ends: SQLite only checks them with
+`PRAGMA foreign_keys = ON`, so it is set at local connect and sent in every Turso pipeline.
+
 Migrations are numbered SQL files (`0001_create_runs.sql`) in `backend/migrations/`,
 applied in order, once each, each file all-or-nothing, recorded in `schema_migrations`.
 
@@ -35,6 +38,7 @@ _MIGRATION_NAME = re.compile(r"^\d{4}_[a-z0-9_]+\.sql$")
 _LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 _TRANSACTION_CONTROL = re.compile(r"^(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b", re.I)
 TURSO_TIMEOUT_SECONDS = 15
+_FOREIGN_KEYS_ON = "PRAGMA foreign_keys = ON"
 
 
 class TursoError(Exception):
@@ -58,6 +62,7 @@ class LocalDatabase:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path, isolation_level=None)  # autocommit; batch BEGINs itself
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute(_FOREIGN_KEYS_ON)  # per connection; no transaction is open yet
 
     def execute(self, sql: str, params: Sequence = ()) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute(sql, tuple(params)).fetchall()]
@@ -150,8 +155,11 @@ class TursoDatabase:
         self._token = token
 
     def _pipeline(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Send one request (plus close); return its `response`."""
-        body = json.dumps({"requests": [request, {"type": "close"}]}).encode()
+        """Send one request (after the foreign-keys pragma, before close); return its `response`."""
+        # Each HTTP pipeline is a fresh stream, and the pragma is a no-op inside BEGIN,
+        # so it goes as its own request ahead of every execute or batch.
+        pragma = {"type": "execute", "stmt": {"sql": _FOREIGN_KEYS_ON}}
+        body = json.dumps({"requests": [pragma, request, {"type": "close"}]}).encode()
         http_request = urllib.request.Request(
             self._endpoint,
             data=body,
@@ -166,9 +174,10 @@ class TursoDatabase:
         except (urllib.error.URLError, TimeoutError, OSError):
             raise TursoError("Turso unreachable") from None
         try:
-            result = json.loads(raw)["results"][0]
-            if result["type"] == "error":
-                raise _sql_error(result["error"])
+            pragma_result, result = json.loads(raw)["results"][:2]
+            for reply in (pragma_result, result):
+                if reply["type"] == "error":
+                    raise _sql_error(reply["error"])
             return result["response"]
         except (ValueError, KeyError, TypeError, IndexError):
             raise TursoError("Turso returned an unexpected reply") from None
