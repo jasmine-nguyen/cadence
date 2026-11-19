@@ -26,6 +26,32 @@ From the repo root, with the venv's interpreter:
 backend/.venv/bin/python -m backend.nightly
 ```
 
+## Lambda package
+
+From the repo root (needs network and pip):
+
+```sh
+backend/.venv/bin/python -m backend.lambda_package
+```
+
+It writes `backend/build/cadence-lambda.zip` (gitignored), the file Terraform
+deploys. Inside: `backend/` (`.py` source, `prompts/`, `migrations/*.sql`,
+`*.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
+caches or `__pycache__`.
+
+- Deps are installed as linux/arm64 (`manylinux2014_aarch64`) CPython 3.12
+  wheels, not the Mac's. coros-mcp is built from its pin in `requirements.txt`
+  and installed without its deps; the ones it needs are pinned in
+  `lambda-requirements.txt`. If Lambda reports an ImportError, add the module there.
+- boto3 isn't bundled: the Lambda runtime ships it.
+- The build fails if the zip is over 50 MB (direct upload) or over 250 MB
+  unzipped. Then upload via S3 or move deps into a Lambda layer.
+- Rebuilding unchanged code gives the same zip, so Terraform doesn't redeploy.
+  Identical output requires pip to resolve the same dependency versions; only
+  direct deps are pinned, so a new transitive release changes the hash.
+- If pip can't find an arm64 wheel, build inside Lambda's image instead:
+  `docker run --rm -v "$PWD":/src -w /src public.ecr.aws/sam/build-python3.12:latest-arm64 python -m backend.lambda_package`.
+
 ## Import gotcha
 
 Always import modules as `backend.x` and run from the repo root. Never put

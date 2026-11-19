@@ -1,0 +1,11 @@
+# Extra dependencies the Lambda package needs, on top of backend/requirements.txt.
+# coros-mcp is installed with --no-deps (its full tree pulls in MCP-server
+# packages, some sdist-only), so the modules its coros_api/auth code imports are
+# listed here. httpx, cryptography and pydantic match the resolved backend venv.
+# If the Lambda reports an ImportError, add the missing module here.
+# Pin exact versions (package==x.y.z).
+httpx==0.28.1
+cryptography==50.0.2
+keyring==25.7.0
+pydantic==2.14.4
+tzdata==2026.6
