@@ -90,18 +90,18 @@ def plan_calendar_changes(desired: set[Pair], actual: list[Pair], protected: set
     """The writes that make `actual` match `desired`. `protected` pairs are kept if present, never added.
 
     A desired pair present more than once is removed (that clears every copy) and added again.
+    A protected pair's copies stay: without usable steps it couldn't be added back.
     """
     counts = Counter(actual)
     changes = CalendarChanges()
     for pair, count in sorted(counts.items()):
-        if pair not in desired and pair not in protected:
+        if pair in desired and count > 1:
             changes.remove.append(pair)
-        elif count > 1:
-            changes.remove.append(pair)
-            if pair in desired:
-                changes.add.append(pair)
-        else:
+            changes.add.append(pair)
+        elif pair in desired or pair in protected:
             changes.keep.append(pair)
+        else:
+            changes.remove.append(pair)
     changes.add.extend(sorted(desired - counts.keys()))
     return changes
 

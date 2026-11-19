@@ -7,20 +7,18 @@ Only the system boundary is faked: coros-mcp, as an in-memory calendar put in
 
 import sys
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-
 import pytest
 
-from tests.support.fake_coros_api import FakeCorosCalendar
+from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar
 
-CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
 STEPS = [{"name": "Easy run", "duration_minutes": 30, "intensity_low": 100, "intensity_high": 135}]
 DAYS_AHEAD = 21
-SERVER_TEXT = "internal error for jas.coros@example.com"
+SERVER_TEXT = f"internal error for {CREDS['COROS_EMAIL']}"
 
 
 def _day():
-    return datetime.now(ZoneInfo("Australia/Melbourne")).date() + timedelta(days=DAYS_AHEAD)
+    return datetime.now(MELBOURNE).date() + timedelta(days=DAYS_AHEAD)
 
 
 def test_on_lambda_coros_mcp_keeps_its_tokens_in_the_writable_folder(monkeypatch):
@@ -72,7 +70,7 @@ def test_run_is_added_once_however_often_it_is_scheduled_and_removal_leaves_othe
     coros.add_existing(DAYS_AHEAD, "Easy run", 1800)  # same name, but not one of Cadence's
     coros.add_existing(DAYS_AHEAD, "Runna Long Run", 5400)
     coros.install(monkeypatch)
-    day = datetime.now(ZoneInfo("Australia/Melbourne")).date() + timedelta(days=DAYS_AHEAD)
+    day = _day()
 
     from backend.coros_client import remove_scheduled_workout, schedule_run
 

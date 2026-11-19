@@ -7,16 +7,22 @@ in-memory calendar) and Turso (the `backend_db` fixture runs each test on both b
 import json
 import sys
 from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import pytest
 
 from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
-from tests.support.fake_coros_api import FakeCorosCalendar
+from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar
 
-CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
+
+def _today():
+    return datetime.now(MELBOURNE).date()
+
+
+def _day(offset):
+    return (_today() + timedelta(days=offset)).isoformat()
 
 
 def _steps(minutes):
@@ -32,8 +38,8 @@ def _coros_names(database, *workout_ids):
 
 def test_calendar_gets_the_planned_runs_once_replaced_runs_go_first_and_other_entries_stay(backend_db, monkeypatch):
     database, backend_name, _, _ = backend_db
-    today = datetime.now(ZoneInfo("Australia/Melbourne")).date()
-    day1, day3 = (today + timedelta(days=1)).isoformat(), (today + timedelta(days=3)).isoformat()
+    today = _today()
+    day1, day3 = _day(1), _day(3)
 
     db.apply_migrations(database)
     user_id, plan_id = new_id(), new_id()
@@ -106,14 +112,6 @@ def _setup(backend_db, monkeypatch, workouts, existing=(), copies=1):
         coros.add_existing(offset, name, seconds)
     coros.install(monkeypatch)
     return database, user_id, plan_id, coros
-
-
-def _day(offset):
-    return (datetime.now(ZoneInfo("Australia/Melbourne")).date() + timedelta(days=offset)).isoformat()
-
-
-def _today():
-    return datetime.now(ZoneInfo("Australia/Melbourne")).date()
 
 
 def test_runs_no_longer_wanted_are_removed_and_duplicates_cleaned_to_one(backend_db, monkeypatch):
@@ -208,3 +206,152 @@ def test_cli_failure_exits_1_without_showing_the_error_text(monkeypatch, capsys,
     assert out.splitlines() == ["database: turso"]
     assert "RuntimeError" in err
     assert CREDS["COROS_EMAIL"] not in out + err and TOKEN not in out + err
+
+
+def _cadence(minutes, title="Easy run"):
+    return f"Cadence · {title} · {minutes} min"
+
+
+def test_only_tomorrow_to_tomorrow_plus_6_is_synced_and_todays_entry_is_left_alone(backend_db, monkeypatch):
+    # [A1]
+    database, user_id, _, coros = _setup(
+        backend_db,
+        monkeypatch,
+        [dict(day=_day(offset), steps_json=_steps(30)) for offset in (0, 1, 7, 8)],
+        existing=[(0, _cadence(20, "Today"), 1200), (8, _cadence(20, "Far"), 1200)],
+    )
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, _today())
+
+    assert changes.add == [(_day(1), _cadence(30)), (_day(7), _cadence(30))]
+    assert changes.remove == []
+    assert sorted(coros.names()) == sorted([_cadence(20, "Today"), _cadence(20, "Far"), _cadence(30), _cadence(30)])
+
+
+def test_only_this_users_runs_of_a_live_plan_or_ad_hoc_are_wanted(backend_db, monkeypatch):
+    # [A2] [A3]
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id, other_user = new_id(), new_id()
+    paused, finished, replaced, other_plan = new_id(), new_id(), new_id(), new_id()
+    database.batch([
+        user_row(user_id),
+        user_row(other_user),
+        plan_row(paused, user_id, status="paused"),
+        ("UPDATE plans SET paused_until = ? WHERE id = ?", (_day(3), paused)),
+        plan_row(finished, user_id, status="finished"),
+        plan_row(replaced, user_id, status="replaced"),
+        plan_row(other_plan, other_user),
+        workout_row(user_id, paused, day=_day(2), steps_json=_steps(30), coros_name=_cadence(30, "Paused")),
+        workout_row(user_id, paused, day=_day(3), title="On resume day", steps_json=_steps(30)),
+        workout_row(user_id, paused, day=_day(4), steps_json=_steps(30)),
+        workout_row(user_id, None, day=_day(4), title="Shakeout", steps_json=_steps(15)),
+        workout_row(user_id, finished, day=_day(5), steps_json=_steps(30), coros_name=_cadence(30, "Finished")),
+        workout_row(user_id, replaced, day=_day(6), steps_json=_steps(30), coros_name=_cadence(30, "Old plan")),
+        workout_row(other_user, other_plan, day=_day(1), title="Not Jas", steps_json=_steps(30)),
+    ])
+    coros = FakeCorosCalendar()
+    coros.add_existing(2, _cadence(30, "Paused"), 1800)
+    coros.add_existing(5, _cadence(30, "Finished"), 1800)
+    coros.add_existing(6, _cadence(30, "Old plan"), 1800)
+    coros.install(monkeypatch)
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, _today())
+
+    assert sorted(changes.add) == [(_day(4), _cadence(30)), (_day(4), _cadence(15, "Shakeout"))]
+    assert sorted(changes.remove) == [
+        (_day(2), _cadence(30, "Paused")),
+        (_day(5), _cadence(30, "Finished")),
+        (_day(6), _cadence(30, "Old plan")),
+    ]
+    assert sorted(coros.names()) == [_cadence(30), _cadence(15, "Shakeout")]
+
+
+def test_a_skipped_run_with_duplicate_entries_keeps_one_on_the_calendar(backend_db, monkeypatch):
+    # [A4] A planned run whose steps are unusable keeps its synced entry; copies must not wipe the day.
+    database, user_id, _, coros = _setup(
+        backend_db,
+        monkeypatch,
+        [dict(day=_day(1), steps_json=None, coros_name=_cadence(30))],
+        existing=[(1, _cadence(30), 1800), (1, _cadence(30), 1800)],
+    )
+    from backend.calendar_sync import sync_calendar
+
+    sync_calendar(database, CREDS, user_id, _today())
+
+    assert _cadence(30) in coros.names()
+
+
+def _install_cli(monkeypatch, database, argv):
+    from backend import calendar_sync
+
+    monkeypatch.setattr(calendar_sync, "connect", lambda secrets: database)
+    monkeypatch.setattr(calendar_sync, "get_secrets", lambda: dict(CREDS))
+    monkeypatch.setattr(sys, "argv", ["calendar_sync", *argv])
+    return calendar_sync
+
+
+def test_cli_dry_run_prints_the_back_end_then_each_change_and_writes_nothing(backend_db, monkeypatch, capsys):
+    # [A5]
+    database, user_id, _, coros = _setup(
+        backend_db,
+        monkeypatch,
+        [dict(day=_day(1), steps_json=_steps(30), workout_id="run-1")],
+        existing=[(2, _cadence(20, "Stale"), 1200)],
+    )
+    calendar_sync = _install_cli(monkeypatch, database, ["--dry-run"])
+
+    calendar_sync.main()
+
+    assert capsys.readouterr().out.splitlines() == [
+        f"database: {backend_db[1]}",
+        f"would remove {_day(2)} {_cadence(20, 'Stale')}",
+        f"would add {_day(1)} {_cadence(30)}",
+    ]
+    assert coros.calls == []
+    assert _coros_names(database, "run-1") == [None]
+
+
+def test_cli_user_id_syncs_only_that_users_runs(backend_db, monkeypatch, capsys):
+    # [A6]
+    database, _, _, coros = _setup(backend_db, monkeypatch, [dict(day=_day(1), steps_json=_steps(30))])
+    other_user, other_plan = new_id(), new_id()
+    database.batch([
+        user_row(other_user),
+        plan_row(other_plan, other_user),
+        workout_row(other_user, other_plan, day=_day(2), title="Other", steps_json=_steps(25)),
+    ])
+    calendar_sync = _install_cli(monkeypatch, database, ["--user-id", other_user])
+
+    calendar_sync.main()
+
+    assert coros.names() == [_cadence(25, "Other")]
+
+
+@pytest.mark.parametrize(
+    "extra_users, copies, message",
+    [
+        (-1, 1, "error: expected exactly one user; pass --user-id"),  # no users
+        (1, 1, "error: expected exactly one user; pass --user-id"),  # two users
+        (0, 2, "error: COROS write failed"),  # COROS made two copies of the add
+    ],
+)
+def test_cli_failures_exit_1_with_a_fixed_message(backend_db, monkeypatch, capsys, extra_users, copies, message):
+    # [A7]
+    database, user_id, _, coros = _setup(
+        backend_db, monkeypatch, [dict(day=_day(1), steps_json=_steps(30))], copies=copies
+    )
+    if extra_users < 0:
+        database.batch([("DELETE FROM workouts", ()), ("DELETE FROM plans", ()), ("DELETE FROM users", ())])
+    database.batch([user_row(new_id()) for _ in range(max(extra_users, 0))])
+    calendar_sync = _install_cli(monkeypatch, database, [])
+
+    with pytest.raises(SystemExit) as exit_info:
+        calendar_sync.main()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == message
+    if copies == 1:
+        assert coros.login_calls == []  # stopped before reading COROS
