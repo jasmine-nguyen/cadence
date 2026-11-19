@@ -127,7 +127,8 @@ Read-only: nothing is written to the database or COROS yet; the adjustment card 
 `done`/`missed` and `coros_activity_id`.
 
 - **Matching** (`workout_comparison.py`): by sport and date, never by name, so Runna's
-  names don't matter. Runs match Running, Trail and Track; walks match Walking and Hiking.
+  names don't matter. Runs match Running, Trail and Track; walks match those too (the sync sends
+  every workout to the watch as a run), plus Walking and Hiking.
   The activity closest to the planned minutes (or distance) wins.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover

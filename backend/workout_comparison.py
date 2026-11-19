@@ -16,7 +16,8 @@ from backend.planned_workouts import planned_minutes
 
 RUN_SPORT_TYPES = frozenset({100, 102, 103})  # Running, Trail, Track
 WALK_SPORT_TYPES = frozenset({900, 104})  # Walking, Hiking
-SPORTS_BY_WORKOUT_TYPE = {"run": RUN_SPORT_TYPES, "long": RUN_SPORT_TYPES, "walk": WALK_SPORT_TYPES}
+# The calendar sync sends every workout to the watch as a run, so a walk started there is saved as one.
+SPORTS_BY_WORKOUT_TYPE = {"run": RUN_SPORT_TYPES, "long": RUN_SPORT_TYPES, "walk": WALK_SPORT_TYPES | RUN_SPORT_TYPES}
 COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
 
 
@@ -32,7 +33,6 @@ class WorkoutOutcome:
 
 @dataclass
 class DayComparison:
-    day: str
     outcomes: list[WorkoutOutcome]
     extras: list[CompletedActivity]  # every unmatched activity, for reporting
 
@@ -74,8 +74,7 @@ def compare_day(planned: list[dict], activities: list[CompletedActivity]) -> Day
             outcome.status = "completed" if done else "partial"
             outcome.activity_id, outcome.actual_min = activity["activity_id"], activity["minutes"]
         outcomes[row["id"]] = outcome
-    day = planned[0]["scheduled_date"] if planned else (activities[0]["date"] if activities else "")
-    return DayComparison(day, [outcomes[row["id"]] for row in planned], unmatched)
+    return DayComparison([outcomes[row["id"]] for row in planned], unmatched)
 
 
 def needs_planner(comparison: DayComparison, today: date) -> bool:

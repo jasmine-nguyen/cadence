@@ -63,6 +63,9 @@ CASES = [
      [_activity("a1", sport_type=TRAIL, minutes=30)], {"w1": ("completed", "a1")}, [], False),
     ("planned walk done as a hike", [_planned("w1", minutes=40, workout_type="walk", title="Walk")],
      [_activity("a1", sport_type=HIKE, minutes=45)], {"w1": ("completed", "a1")}, [], False),
+    # The calendar sync sends every workout to the watch as a run, so a walk started there is saved as one.
+    ("planned walk-run done as a run", [_planned("w1", steps=walk_run_steps(6), workout_type="walk", title="Walk-run")],
+     [_activity("a1", minutes=28)], {"w1": ("completed", "a1")}, [], False),
     ("closest run is matched, the other run is an extra", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=12), _activity("a2", minutes=31)], {"w1": ("completed", "a2")}, ["a1"], True),
     ("distance-only plan, 90% of it done", [_planned("w1", distance_km=5.0)],
