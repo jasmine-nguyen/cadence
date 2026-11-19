@@ -85,6 +85,17 @@ CASES = [
      [_planned("short", minutes=20), _planned("long", minutes=60, workout_type="long", title="Long run")],
      [_activity("a1", minutes=21), _activity("a2", minutes=58)],
      {"short": ("completed", "a1"), "long": ("completed", "a2")}, [], False),
+    # [A7] COROS left out the activity's time or distance: not proof it was done, so partial (cautious).
+    ("activity with no minutes is partial", [_planned("w1", minutes=30)],
+     [_activity("a1", minutes=None)], {"w1": ("partial", "a1")}, [], True),
+    ("distance plan, activity with no distance is partial", [_planned("w1", distance_km=5.0)],
+     [_activity("a1", minutes=40, distance_km=None)], {"w1": ("partial", "a1")}, [], True),
+    ("just under 80% is partial", [_planned("w1", minutes=40)],
+     [_activity("a1", minutes=31)], {"w1": ("partial", "a1")}, [], True),
+    # [A8] One run for two planned runs: the longer plan gets it, the shorter is missed.
+    ("one run for two planned runs",
+     [_planned("short", minutes=20), _planned("long", minutes=60, workout_type="long", title="Long run")],
+     [_activity("a1", minutes=25)], {"short": ("missed", None), "long": ("partial", "a1")}, [], True),
 ]
 
 
