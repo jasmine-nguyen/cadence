@@ -10,9 +10,9 @@ from datetime import datetime, timedelta
 import pytest
 
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
 
-STEPS = [{"name": "Easy run", "duration_minutes": 30, "intensity_low": 100, "intensity_high": 135}]
+STEPS = easy_run_steps()
 DAYS_AHEAD = 21
 SERVER_TEXT = f"internal error for {CREDS['COROS_EMAIL']}"
 

@@ -14,7 +14,7 @@ from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
 
 
 def _today():
@@ -26,7 +26,7 @@ def _day(offset):
 
 
 def _steps(minutes):
-    return json.dumps([{"name": "Easy run", "duration_minutes": minutes, "intensity_low": 100, "intensity_high": 135}])
+    return json.dumps(easy_run_steps(minutes))
 
 
 def _coros_names(database, *workout_ids):

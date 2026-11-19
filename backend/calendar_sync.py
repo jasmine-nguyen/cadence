@@ -60,26 +60,26 @@ class _Desired:
     skipped: list[str] = field(default_factory=list)
 
 
-def _parse_steps(steps_json) -> list[dict] | None:
-    """The coros-mcp step list, or None if it's missing, unparseable or zero minutes long."""
+def _parse_steps(steps_json) -> tuple[list[dict], float] | None:
+    """The coros-mcp step list and its total minutes, or None if it's missing, unparseable or zero minutes long."""
     try:
         steps = json.loads(steps_json)
         minutes = sum(step["duration_minutes"] for step in steps)
     except (TypeError, ValueError, KeyError):
         return None
-    return steps if isinstance(steps, list) and minutes > 0 else None
+    return (steps, minutes) if isinstance(steps, list) and minutes > 0 else None
 
 
 def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
     desired = _Desired()
     for row in database.execute(_DESIRED_SQL, (user_id, dates[0], dates[-1])):
-        day, steps = row["scheduled_date"], _parse_steps(row["steps_json"])
-        if steps is None:
+        day, parsed = row["scheduled_date"], _parse_steps(row["steps_json"])
+        if parsed is None:
             desired.skipped.append(day)
             if row["coros_name"]:
                 desired.protected.add((day, row["coros_name"]))
             continue
-        minutes = sum(step["duration_minutes"] for step in steps)
+        steps, minutes = parsed
         pair = (day, row["coros_name"] or cadence_name(f"{row['title']} · {minutes:g} min"))
         desired.steps.setdefault(pair, steps)
         desired.row_ids.setdefault(pair, []).append(row["id"])

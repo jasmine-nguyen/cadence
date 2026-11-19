@@ -18,6 +18,11 @@ MELBOURNE = ZoneInfo("Australia/Melbourne")
 COROS_CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
 
 
+def easy_run_steps(minutes=30):
+    """A one-step heart-rate run in coros-mcp's step format."""
+    return [{"name": "Easy run", "duration_minutes": minutes, "intensity_low": 100, "intensity_high": 135}]
+
+
 def _ymd(offset):
     return (datetime.now(MELBOURNE).date() + timedelta(days=offset)).strftime("%Y%m%d")
 
