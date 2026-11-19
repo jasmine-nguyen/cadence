@@ -182,3 +182,19 @@ def test_listing_returns_only_cadence_entries_in_the_window(monkeypatch):
         {"date": (_day() + timedelta(days=6)).isoformat(), "name": "Cadence · Long run · 60 min", "planned_min": 60},
     ]
     assert coros.login_calls[0]["skip_mobile"] is True
+
+
+def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(monkeypatch):
+    coros = FakeCorosCalendar()
+    today = [coros.add_activity(0, minutes=20 + n % 5, hour=6 + n % 15) for n in range(35)]
+    coros.add_activity(-1, hour=23)  # late yesterday in Melbourne: same UTC date as this morning
+    coros.add_activity(1, hour=1)
+    coros.install(monkeypatch)
+
+    from backend.coros_client import list_activities
+
+    activities = list_activities(CREDS, datetime.now(MELBOURNE).date())
+
+    assert sorted(a["activity_id"] for a in activities) == sorted(today)
+    assert {a["sport_type"] for a in activities} == {100}
+    assert {page for _, _, page in coros.activity_calls} == {1, 2}

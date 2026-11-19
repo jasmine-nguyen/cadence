@@ -23,8 +23,11 @@ backend/.venv/bin/pip install -r backend/requirements.txt
 From the repo root, with the venv's interpreter:
 
 ```sh
-backend/.venv/bin/python -m backend.nightly
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.nightly
 ```
+
+It needs `COROS_EMAIL` and `COROS_PASSWORD` (see Secrets) and exactly one user in the
+database; otherwise it exits 1 with a fixed message. See "Nightly check" below.
 
 ## Import gotcha
 
@@ -114,6 +117,26 @@ both back ends.
   safely.
 - Health readings (HRV, resting HR, training load) aren't stored: they're re-read from
   COROS each night.
+
+## Nightly check (`nightly.py`)
+
+`run_nightly(database, creds, user_id, today)` compares today's planned workouts
+(the live `planned` rows, as the calendar sync reads them) with the activities COROS
+recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
+Read-only: nothing is written to the database or COROS yet; the adjustment card saves
+`done`/`missed` and `coros_activity_id`.
+
+- **Matching** (`workout_comparison.py`): by sport and date, never by name, so Runna's
+  names don't matter. Runs match Running, Trail and Track; walks match Walking and Hiking.
+  The activity closest to the planned minutes (or distance) wins.
+- **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
+  there are no minutes), `partial` below that, `missed` with no activity. Leftover
+  activities are listed as `extra`.
+- **Planner:** needed on Sundays, or when anything is partial or missed, or an
+  unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
+  Otherwise it prints `run_nightly: everything matches, no planner call`.
+- **22:00 cut-off:** an activity finished after the 22:00 run counts as missed. That's
+  the cautious side: the planner gets asked.
 
 ## Suggest a week (CAD-95)
 
