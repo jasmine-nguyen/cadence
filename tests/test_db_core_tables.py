@@ -2,50 +2,18 @@
 back ends: it applies once, and the schema's rules and foreign keys are enforced through `execute`/`batch`."""
 
 import sqlite3
-import uuid
 
 import pytest
 
 from backend import db
+from tests.support.core_rows import CREATED_AT, DAY
+from tests.support.core_rows import adjustment_row as _adjustment
+from tests.support.core_rows import new_id as _new_id
+from tests.support.core_rows import plan_row as _plan
+from tests.support.core_rows import user_row as _user
+from tests.support.core_rows import workout_row as _workout
 
 CORE_TABLES = {"users", "plans", "life_events", "adjustments", "workouts", "feedback"}
-CREATED_AT = "2026-11-19T10:00:00+00:00"
-DAY = "2026-11-20"
-
-
-def _new_id():
-    return str(uuid.uuid4())
-
-
-def _user(user_id):
-    return (
-        "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)",
-        (user_id, f"{user_id}@example.test", CREATED_AT),
-    )
-
-
-def _plan(plan_id, user_id, status="active"):
-    return (
-        "INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total, created_at)"
-        " VALUES (?, ?, '5k', 4, ?, '2026-11-16', 8, ?)",
-        (plan_id, user_id, status, CREATED_AT),
-    )
-
-
-def _workout(user_id, plan_id, day=DAY, status="planned", adjustment_id=None, coros_activity_id=None, workout_id=None):
-    return (
-        "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, status,"
-        " coros_activity_id, created_at) VALUES (?, ?, ?, ?, ?, 'run', 'Easy run', ?, ?, ?)",
-        (workout_id or _new_id(), user_id, plan_id, adjustment_id, day, status, coros_activity_id, CREATED_AT),
-    )
-
-
-def _adjustment(adjustment_id, user_id, plan_id):
-    return (
-        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-        " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Moved to rest after a short night.', 0, ?)",
-        (adjustment_id, user_id, plan_id, CREATED_AT),
-    )
 
 
 def _feedback(user_id, workout_id, felt):

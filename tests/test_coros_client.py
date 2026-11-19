@@ -163,3 +163,24 @@ def test_off_lambda_home_is_left_alone_and_region_defaults_to_us(monkeypatch, tm
 
     assert coros.env_at_login["HOME"] == str(tmp_path)
     assert coros.login_calls[0]["region"] == "us"
+
+
+def test_listing_returns_only_cadence_entries_in_the_window(monkeypatch):
+    coros = FakeCorosCalendar()
+    coros.add_existing(DAYS_AHEAD - 1, "Cadence · Before the window · 30 min", 1800)
+    coros.add_existing(DAYS_AHEAD, "Cadence · Easy run · 30 min", 1800)
+    coros.add_existing(DAYS_AHEAD, "Runna Easy 5k", 1800)
+    coros.add_existing(DAYS_AHEAD + 2, "Easy run", 2400)  # Jas's own, same words without the prefix
+    coros.add_existing(DAYS_AHEAD + 6, "Cadence · Long run · 60 min", 3600)
+    coros.add_existing(DAYS_AHEAD + 7, "Cadence · After the window · 30 min", 1800)
+    coros.install(monkeypatch)
+
+    from backend.coros_client import list_cadence_workouts
+
+    entries = list_cadence_workouts(CREDS, _day(), _day() + timedelta(days=6))
+
+    assert entries == [
+        {"date": _day().isoformat(), "name": "Cadence · Easy run · 30 min", "planned_min": 30},
+        {"date": (_day() + timedelta(days=6)).isoformat(), "name": "Cadence · Long run · 60 min", "planned_min": 60},
+    ]
+    assert coros.login_calls[0]["skip_mobile"] is True

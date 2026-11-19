@@ -34,6 +34,7 @@ class FakeCorosCalendar:
         self.add_calls = []
         self.remove_calls = []
         self.strength_calls = []
+        self.calls = []  # ("add" | "remove", name), in the order COROS saw them
         self.env_at_login = {}
 
     def add_existing(self, offset, name, duration_secs):
@@ -89,6 +90,7 @@ class FakeCorosCalendar:
             return _raw(start_day, end_day)
 
         async def schedule_workout(auth, name, steps, happen_day, sport_type=2, intensity_type=None, sort_no=1):
+            fake.calls.append(("add", name))
             fake.add_calls.append(
                 {
                     "name": name,
@@ -120,6 +122,7 @@ class FakeCorosCalendar:
 
         async def remove_scheduled_workout(auth, plan_id, id_in_plan, plan_program_id):
             fake.remove_calls.append({"plan_id": plan_id, "id_in_plan": str(id_in_plan)})
+            fake.calls.extend(("remove", e["name"]) for e in fake.entries if e["idInPlan"] == str(id_in_plan))
             fake.entries = [e for e in fake.entries if e["idInPlan"] != str(id_in_plan)]
             return None
 
