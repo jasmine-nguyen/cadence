@@ -1,6 +1,6 @@
 """A stand-in for coros-mcp's `coros_mcp.coros_api`, with an in-memory calendar.
 
-Shared by the spike tests and the backend COROS client tests. `install(monkeypatch)`
+Used by the backend COROS client tests. `install(monkeypatch)`
 puts it in `sys.modules`, so code that imports `coros_mcp.coros_api` gets this.
 
 Raw schedule shape follows coros-mcp's fetch_schedule_raw: top-level `id`
