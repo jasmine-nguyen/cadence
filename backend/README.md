@@ -2,7 +2,10 @@
 
 The Python nightly job. It runs on AWS Lambda, but all the logic lives in
 `run_nightly()` (`nightly.py`), which runs on a Mac with no AWS involved.
-`handler.py` (added later) is the only file that knows about Lambda.
+`handler.py` is the only file that knows about Lambda: `handler(event, context)`
+clears the secret cache (so a warm Lambda re-reads the secret each night), runs
+`nightly.main()`, and turns a failed run into a failed invocation with the fixed
+message `nightly run failed`. Deploy and invoke it: `infra/main/README.md`.
 
 ## Setup
 
@@ -97,8 +100,8 @@ aws secretsmanager put-secret-value --secret-id cadence/prod --secret-string fil
 rm creds.json   # creds.json is gitignored, but don't keep it around
 ```
 
-CAD-81 must set `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
-and allow `secretsmanager:GetSecretValue` on that ARN only.
+`infra/main` sets `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
+and allows `secretsmanager:GetSecretValue` on that ARN only.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values.
 

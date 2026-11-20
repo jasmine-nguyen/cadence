@@ -1,7 +1,7 @@
 """Secrets: one dict of credentials, from AWS Secrets Manager in Lambda or a local `.env`.
 
-`get_secrets()` reads Secrets Manager when `CADENCE_AWS_SECRET_ID` is set (CAD-81 sets it on
-the Lambda) and `.env` otherwise. Both give the same UPPER_SNAKE keys with string values.
+`get_secrets()` reads Secrets Manager when `CADENCE_AWS_SECRET_ID` is set (infra/main sets it
+on the Lambda) and `.env` otherwise. Both give the same UPPER_SNAKE keys with string values.
 
 Never log or print the returned dict. Error messages carry no secret values.
 Nothing here writes to `os.environ`.
