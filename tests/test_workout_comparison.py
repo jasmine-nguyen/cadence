@@ -23,8 +23,9 @@ WALKING = "Cadence · Walk · 40 min"
 
 
 def _planned(workout_id, minutes=None, steps=None, distance_km=None, workout_type="run", title="Easy run",
-             coros_name=EASY):
+             coros_name=EASY, coros_activity_id=None):
     return {
+        "coros_activity_id": coros_activity_id,
         "id": workout_id,
         "scheduled_date": DAY,
         "type": workout_type,
@@ -132,3 +133,43 @@ def test_each_planned_workout_is_completed_partial_or_missed_and_only_a_clean_we
     assert needs_planner(comparison, WEDNESDAY) is planner_on_wednesday
     # Sunday always asks the planner, even when everything matched.
     assert needs_planner(comparison, SUNDAY) is True
+
+
+# (case, planned, activities, linked, {workout_id: paired activity_id or None}, extra activity ids)
+SAVED_ID_CASES = [
+    ("a saved activity pairs without a link and isn't an extra",
+     [_planned("w1", minutes=30, coros_activity_id="a1")], [_activity("a1", minutes=31)], {},
+     {"w1": "a1"}, []),
+    ("a saved activity beats a link pointing elsewhere; the linked one is an extra",
+     [_planned("w1", minutes=30, coros_activity_id="a1")],
+     [_activity("a1", minutes=31), _activity("a2", minutes=25)], {EASY: "a2"},
+     {"w1": "a1"}, ["a2"]),
+    ("a later row's saved activity beats an earlier row's link to it",
+     [_planned("b", minutes=30), _planned("a", minutes=30, coros_name=None, coros_activity_id="a1")],
+     [_activity("a1", minutes=30)], A1,
+     {"b": None, "a": "a1"}, []),
+    ("a saved activity not in today's list falls back to the link",
+     [_planned("w1", minutes=30, coros_activity_id="gone")], [_activity("a1", minutes=30)], A1,
+     {"w1": "a1"}, []),
+    ("a numeric activity id pairs with its saved text id",
+     [_planned("w1", minutes=30, coros_activity_id="476193820551")], [_activity(476193820551, minutes=30)], {},
+     {"w1": 476193820551}, []),
+]
+
+
+@pytest.mark.parametrize(
+    "planned, activities, linked, expected, extras",
+    [case[1:] for case in SAVED_ID_CASES],
+    ids=[case[0] for case in SAVED_ID_CASES],
+)
+def test_an_activity_already_saved_on_a_workout_stays_with_it_and_the_outcome_carries_its_actuals(
+    planned, activities, linked, expected, extras
+):
+    comparison = compare_day(planned, activities, linked)
+
+    by_id = {str(a["activity_id"]): a for a in activities}
+    assert {o.workout_id: o.activity_id for o in comparison.outcomes} == expected
+    for o in comparison.outcomes:
+        assert o.activity == (by_id[str(o.activity_id)] if o.activity_id is not None else None)
+        assert o.status == ("missed" if o.activity_id is None else "completed")
+    assert sorted(a["activity_id"] for a in comparison.extras) == extras

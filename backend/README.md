@@ -162,25 +162,31 @@ both back ends.
 
 ## Nightly check (`nightly.py`)
 
-`run_nightly(database, creds, user_id, today)` compares today's planned workouts
-(the live `planned` rows, as the calendar sync reads them) with the activities COROS
+`run_nightly(database, creds, user_id, today)` compares today's live workouts (`planned`,
+plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
-Read-only: nothing is written to the database or COROS yet; the adjustment card saves
-`done`/`missed` and `coros_activity_id`.
+Nothing is written to COROS.
 
-- **Matching** (`workout_comparison.py`): by COROS's own link between the calendar entry and
-  the run started from it on the watch, never by length or name. Unlinked activities are extras.
-  Indoor runs count as runs. A workout started from Runna's entry (or never synced) shows missed
-  until Runna is disconnected. The adjustment card should land after Runna is disconnected, or
-  until then each night flags the planner.
+- **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
+  `coros_activity_id`, `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
+  = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
+  missed; skipped and replaced rows are never touched. A rerun writes the same values, and turns
+  missed into done if the activity has turned up.
+- **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
+  otherwise by COROS's own link between the calendar entry and the run started from it on the
+  watch, never by length or name. Unpaired activities are extras (printed, not saved).
+  Indoor runs count as runs. Until Runna is disconnected, a run started from Runna's entry (or a
+  workout never synced) is saved `missed` and stays missed; the run is only printed as an extra,
+  and each night flags the planner.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
 - **Planner:** needed on Sundays, or when anything is partial or missed, or an
   unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
-- **22:00 cut-off:** an activity finished after the 22:00 run counts as missed. That's
-  the cautious side: the planner gets asked.
+- **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
+  and stays missed unless the check is rerun for that day. That's the cautious side: the
+  planner gets asked.
 
 ## Suggest a week
 

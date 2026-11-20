@@ -1,8 +1,9 @@
 """Nightly run: all coaching logic lives here. No AWS knowledge (handler.py wraps it for Lambda).
 
 Compares today's (Melbourne) planned workouts with the activities COROS recorded today and the
-calendar links it made between them, and decides whether the planner is needed. Read-only:
-nothing is written to the database or COROS.
+calendar links it made between them, saves each workout's result (done with its actuals, or
+missed), and decides whether the planner is needed. Nothing is written to COROS. Today only: a run
+finished after the 22:00 check stays missed unless the check is rerun for that day.
 
 Run from the repo root:  python -m backend.nightly
 """
@@ -14,9 +15,10 @@ from datetime import date, datetime
 from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
-from backend.planned_workouts import read_planned_workouts
+from backend.planned_workouts import read_day_workouts
 from backend.secrets import get_secrets
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
+from backend.workout_results import save_day_results
 
 
 @dataclass
@@ -30,15 +32,21 @@ def _minutes(value) -> str:
 
 
 def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> NightlyResult:
-    """Compare today's plan with today's COROS activities. Prints one line per outcome and extra."""
-    day = today.isoformat()
-    planned = read_planned_workouts(database, user_id, day, day)
+    """Compare today's plan with today's COROS activities and save each workout's result.
+
+    Prints one line per outcome and extra, then the saved counts. Rerunning on the same day is safe:
+    it writes the same values, and only ever turns missed into done.
+    """
+    planned = read_day_workouts(database, user_id, today.isoformat())
     coros = CorosSession(creds)  # one sign-in for both reads
     comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
     for o in comparison.outcomes:
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
+    save_day_results(database, user_id, comparison)
+    missed = sum(o.status == "missed" for o in comparison.outcomes)
+    print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed")
 
     result = NightlyResult(comparison, needs_planner(comparison, today))
     if not result.needs_planner:

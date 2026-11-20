@@ -142,6 +142,7 @@ Follow these for every Python file and environment variable you name:
 - `remove_scheduled_workout` returns `None` on success.
 - Run writes go through coros-mcp (`backend/coros_client.py`). Cadence names its workouts `Cadence · <name>` and only ever matches or removes those.
 - A calendar entity started from the watch carries `labelId` = the activity id; the nightly check pairs by that, never by length. Indoor runs are `sportType` 101.
+- The nightly check saves today's results: done (+ activity id and actuals; partly done = done with fewer minutes) or missed. Done never goes back to missed; a run after 22:00 stays missed for now.
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).
