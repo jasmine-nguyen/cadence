@@ -1,8 +1,224 @@
-"""Acceptance test: the empty nightly job runs locally, with no AWS involved."""
+"""The nightly check (`backend/nightly.py`): today's planned workouts vs today's COROS activities.
 
-from backend.nightly import run_nightly
+Seam: `run_nightly(database, creds, user_id, today)`. Only the system boundaries are faked:
+coros-mcp (the shared in-memory COROS) and Turso (`backend_db` runs it on both back ends).
+"""
+
+import json
+import sys
+from datetime import datetime, timedelta
+
+import pytest
+
+from backend import db
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
 
 
-def test_run_nightly_runs_locally_and_returns_nothing():
-    # The skeleton nightly job does nothing yet, but it must run cleanly on a Mac/CI box.
-    assert run_nightly() is None
+def test_a_day_that_went_to_plan_stops_early_and_a_missed_run_asks_the_planner(backend_db, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    # A weekday as "today", so the Sunday rule doesn't apply.
+    now = datetime.now(MELBOURNE).date()
+    base = -1 if now.weekday() == 6 else 0
+    today = now + timedelta(days=base)
+    day = today.isoformat()
+
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    easy_run, shakeout = new_id(), new_id()
+    database.batch([
+        user_row(user_id),
+        plan_row(plan_id, user_id),
+        workout_row(user_id, plan_id, day=day, workout_id=easy_run, title="Easy run",
+                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+        workout_row(user_id, None, day=day, workout_id=shakeout, title="Shakeout",
+                    steps_json=json.dumps(easy_run_steps(20)), planned_duration_s=1200),  # ad-hoc
+        workout_row(user_id, plan_id, day=day, status="skipped", title="Skipped run", planned_duration_s=2400),
+    ])
+
+    coros = FakeCorosCalendar()
+    # 07:00 in Melbourne is the previous day in UTC: it still counts for today.
+    morning = coros.add_activity(base, sport_type=100, minutes=31, hour=7, name="Runna Easy 5k")
+    evening = coros.add_activity(base, sport_type=100, minutes=20, hour=18)
+    walk = coros.add_activity(base, sport_type=900, minutes=15, hour=12)  # unplanned walk: listed, no planner
+    coros.add_activity(base - 1, sport_type=100, minutes=45, hour=19)  # yesterday's run: not today's
+    coros.add_activity(base + 1, sport_type=100, minutes=45, hour=6)  # tomorrow's: not today's
+    coros.install(monkeypatch)
+
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, CREDS, user_id, today)
+
+    out = capsys.readouterr().out
+    assert result.needs_planner is False, backend_name
+    assert {o.workout_id: (o.status, o.activity_id) for o in result.comparison.outcomes} == {
+        easy_run: ("completed", morning),
+        shakeout: ("completed", evening),
+    }
+    assert [a["activity_id"] for a in result.comparison.extras] == [walk]
+    assert "run_nightly: everything matches, no planner call" in out
+    assert all(call["skip_mobile"] is True for call in coros.login_calls) and coros.login_calls
+
+    # Planned strides with no run left to match: missed, so the planner is needed.
+    strides = new_id()
+    database.execute(*workout_row(user_id, None, day=day, workout_id=strides, title="Strides",
+                                  steps_json=json.dumps(easy_run_steps(10)), planned_duration_s=600))
+
+    result = run_nightly(database, CREDS, user_id, today)
+
+    out = capsys.readouterr().out
+    assert result.needs_planner is True
+    assert {o.workout_id: o.status for o in result.comparison.outcomes} == {
+        easy_run: "completed",
+        shakeout: "completed",
+        strides: "missed",
+    }
+    assert any(line.startswith("missed Strides") for line in out.splitlines())
+    assert "run_nightly: planner needed" in out
+    assert "everything matches" not in out
+
+
+def _weekday_today():
+    """Melbourne's today, or yesterday if today is Sunday, so the Sunday rule doesn't apply."""
+    now = datetime.now(MELBOURNE).date()
+    return now - timedelta(days=1 if now.weekday() == 6 else 0)
+
+
+def _one_user_with_runs(database, *workouts):
+    """Migrate, add one user with an active plan, and insert `workout_row` kwargs for each workout."""
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    database.batch(
+        [user_row(user_id), plan_row(plan_id, user_id)] + [workout_row(user_id, plan_id, **w) for w in workouts]
+    )
+    return user_id, plan_id
+
+
+@pytest.mark.parametrize(
+    "paused_until_offset, expected",
+    [(0, []), (-1, [("run", "missed")])],
+    ids=["paused through today", "resumed today"],
+)
+def test_a_paused_plans_run_and_a_replaced_row_are_not_missed(backend_db, monkeypatch, paused_until_offset, expected):
+    # [A1] Only live planned rows count: a run of a plan paused through today and a replaced row aren't today's plan.
+    database = backend_db[0]
+    today = _weekday_today()
+    day = today.isoformat()
+    user_id, plan_id = _one_user_with_runs(
+        database,
+        dict(day=day, status="replaced", title="Old", planned_duration_s=1800),
+        dict(day=day, workout_id="run", planned_duration_s=1800),
+    )
+    paused_until = (today + timedelta(days=paused_until_offset)).isoformat()
+    database.execute("UPDATE plans SET status = 'paused', paused_until = ? WHERE id = ?", (paused_until, plan_id))
+    FakeCorosCalendar().install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, CREDS, user_id, today)
+
+    assert [(o.workout_id, o.status) for o in result.comparison.outcomes] == expected
+
+
+def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):
+    # [A2] run_nightly reads the `today` it's given and applies the Sunday rule to it.
+    database = backend_db[0]
+    now = datetime.now(MELBOURNE).date()
+    offset = (6 - now.weekday()) % 7
+    sunday = now + timedelta(days=offset)
+    user_id, _ = _one_user_with_runs(
+        database, dict(day=sunday.isoformat(), workout_id="sun", steps_json=json.dumps(easy_run_steps(30)))
+    )
+    coros = FakeCorosCalendar()
+    run = coros.add_activity(offset, minutes=30)
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, CREDS, user_id, sunday)
+
+    assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "completed", run)]
+    assert result.needs_planner is True
+    assert capsys.readouterr().out.splitlines()[-1] == "run_nightly: planner needed"
+
+
+def _install_cli(monkeypatch, database):
+    from backend import nightly
+
+    monkeypatch.setattr(nightly, "connect", lambda secrets: database)
+    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS))
+    return nightly
+
+
+def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_db, monkeypatch, capsys):
+    # [A3] `python -m backend.nightly`: the only user, Melbourne's today.
+    database, backend_name, _, _ = backend_db
+    today = datetime.now(MELBOURNE).date()
+    _one_user_with_runs(database, dict(day=today.isoformat(), title="Easy run", planned_duration_s=1800))
+    coros = FakeCorosCalendar()
+    coros.add_activity(0, minutes=31)
+    coros.install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+
+    nightly.main()
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == [f"database: {backend_name}", "completed Easy run (30 → 31 min)"]
+    sunday = today.weekday() == 6
+    assert lines[-1] == ("run_nightly: planner needed" if sunday else "run_nightly: everything matches, no planner call")
+
+
+@pytest.mark.parametrize("two_users", [False, True], ids=["no users", "two users"])
+def test_cli_without_exactly_one_user_exits_1_before_reading_coros(backend_db, monkeypatch, capsys, two_users):
+    # [A4]
+    database = backend_db[0]
+    _one_user_with_runs(database)
+    if two_users:
+        database.batch([user_row(new_id())])
+    else:
+        database.batch([("DELETE FROM plans", ()), ("DELETE FROM users", ())])
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == "error: run_nightly: expected exactly one user"
+    assert coros.login_calls == []
+
+
+def test_cli_coros_failure_exits_1_without_showing_the_error_text(backend_db, monkeypatch, capsys):
+    # [A5] coros-mcp errors may carry credentials: only the stage and the error type are shown.
+    database = backend_db[0]
+    _one_user_with_runs(database)
+    FakeCorosCalendar().install(monkeypatch)
+
+    async def failing_login(email, password, *args, **kwargs):
+        raise RuntimeError(f"login refused for {email} / {password}")
+
+    monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "login", failing_login)
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main()
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == "error: run_nightly: COROS read failed (RuntimeError)"
+    assert CREDS["COROS_EMAIL"] not in out + err and CREDS["COROS_PASSWORD"] not in out + err
+
+
+def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypatch, capsys):
+    # [A6] An unmigrated database makes the first query fail.
+    database = backend_db[0]
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main()
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == "error: run_nightly: database request failed"
+    assert coros.login_calls == []
