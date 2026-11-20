@@ -1,8 +1,9 @@
 """Today's planned workouts vs completed COROS activities.
 
 Each planned workout is paired with at most one activity of a matching sport, longest planned
-workout first, taking the activity closest to its planned minutes (or distance). Activity names
-are never used, so Runna's names don't matter. Leftover activities are extras.
+workout first. It takes the closest of the activities that reach COMPLETE_SHARE of its planned
+minutes (or distance), or the closest overall when none does. Activity names are never used, so
+Runna's names don't matter. Leftover activities are extras.
 
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
@@ -54,6 +55,11 @@ def _target(row: dict) -> tuple[str, float] | None:
     return None
 
 
+def _meets_target(activity: CompletedActivity, target: tuple[str, float]) -> bool:
+    key, goal = target
+    return (activity[key] or 0) >= COMPLETE_SHARE * goal
+
+
 def compare_day(planned: list[dict], activities: list[CompletedActivity]) -> DayComparison:
     """One outcome per planned workout (same order as `planned`), plus the unmatched activities."""
     unmatched = list(activities)
@@ -66,8 +72,8 @@ def compare_day(planned: list[dict], activities: list[CompletedActivity]) -> Day
         if candidates:
             if target:
                 key, goal = target
-                activity = min(candidates, key=lambda a: abs((a[key] or 0) - goal))
-                done = (activity[key] or 0) >= COMPLETE_SHARE * goal
+                activity = min(candidates, key=lambda a: (not _meets_target(a, target), abs((a[key] or 0) - goal)))
+                done = _meets_target(activity, target)
             else:
                 activity, done = candidates[0], True
             unmatched.remove(activity)

@@ -99,6 +99,12 @@ CASES = [
     ("one run for two planned runs",
      [_planned("short", minutes=20), _planned("long", minutes=60, workout_type="long", title="Long run")],
      [_activity("a1", minutes=25)], {"short": ("missed", None), "long": ("partial", "a1")}, [], True),
+    ("a run that meets the plan beats a closer short one", [_planned("w1", minutes=30)],
+     [_activity("a1", minutes=20), _activity("a2", minutes=42)], {"w1": ("completed", "a2")}, ["a1"], True),
+    ("two planned runs: the longer takes the run that meets it, the shorter is partial",
+     [_planned("w30", minutes=30), _planned("w25", minutes=25)],
+     [_activity("a26", minutes=26), _activity("a18", minutes=18)],
+     {"w30": ("completed", "a26"), "w25": ("partial", "a18")}, [], True),
 ]
 
 
