@@ -67,9 +67,8 @@ def compare_day(
     by_id = {str(a["activity_id"]): a for a in activities}
     paired: dict[str, str] = {}  # workout id → activity id
     for row in planned:
-        saved = row.get("coros_activity_id")
-        saved = str(saved) if saved is not None else None
-        if saved in by_id and saved not in paired.values():
+        saved = row.get("coros_activity_id")  # TEXT UNIQUE: a string or None, never on two rows
+        if saved in by_id:
             paired[row["id"]] = saved
     for row in planned:
         activity_id = linked.get(row.get("coros_name") or "")
