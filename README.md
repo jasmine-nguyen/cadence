@@ -34,7 +34,6 @@ COROS watch data ──▶ nightly check (AWS) ──▶ needs a change? ──n
 app/, src/   phone app (screens, components, state, theme)
 backend/     nightly job and planner (runs locally without AWS)
 infra/       Terraform
-spikes/      throwaway experiments
 tests/       Python tests
 ```
 

@@ -98,8 +98,7 @@ rm creds.json   # creds.json is gitignored, but don't keep it around
 ```
 
 CAD-81 must set `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
-and allow `secretsmanager:GetSecretValue` on that ARN only (copy
-`spikes/cad83_lambda_reachability/main.tf`).
+and allow `secretsmanager:GetSecretValue` on that ARN only.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values.
 
@@ -201,10 +200,7 @@ It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
 
 **Cost:** roughly US$0.13 per suggested week on Claude Opus 5.5 (an estimate).
 
-To run the same code in AWS, use the `plan` mode of the CAD-83/94 spike test
-function: see "CAD-95: suggested week" in `spikes/cad83_lambda_reachability/README.md`.
-The week comes back in the invoke response only; the logs keep status, timings and
-token counts.
+It runs on the Mac only until the nightly Lambda exists.
 
 ## COROS official server: not used
 

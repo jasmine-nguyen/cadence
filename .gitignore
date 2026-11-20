@@ -66,13 +66,8 @@ backend/.data/
 backend/build/
 backend/package/
 
-# CAD-83 spike build output, bundled binary and local credentials file
-spikes/**/package/
-spikes/**/build/
-spikes/**/bin/
-spikes/**/wheels/
+# Local credentials file
 creds.json
-out.json
 
 # Terraform (.terraform.lock.hcl IS committed)
 .terraform/

@@ -11,6 +11,8 @@ MUST_BE_IGNORED = [
     ".env.local",
     "backend/.env",
     "backend/.env.dev",
+    "creds.json",
+    "backend/creds.json",
     # COROS / Speediance token caches
     ".cache/coros/token.json",
     "backend/.tokens/coros.json",

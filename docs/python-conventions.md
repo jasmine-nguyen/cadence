@@ -1,6 +1,6 @@
 # Python conventions
 
-How Python in `backend/`, `tests/` and `spikes/` is named. Code outlives its card, so every name describes behaviour a reader can see without the board.
+How Python in `backend/` and `tests/` is named. Code outlives its card, so every name describes behaviour a reader can see without the board.
 
 ## Modules
 
