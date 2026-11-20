@@ -1,0 +1,142 @@
+# The nightly job: a Lambda run at 22:00 Australia/Melbourne by EventBridge Scheduler.
+# No VPC: the job only needs the public internet, and a NAT gateway would cost ~US$45/month.
+
+locals {
+  name       = "cadence-nightly"
+  lambda_zip = "${path.module}/../../backend/build/cadence-lambda.zip"
+}
+
+# Empty secret: the value is set by CLI/console so credentials never touch Terraform state.
+resource "aws_secretsmanager_secret" "cadence" {
+  name                    = "cadence/prod"
+  recovery_window_in_days = 7
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_cloudwatch_log_group" "nightly" {
+  name              = "/aws/lambda/${local.name}"
+  retention_in_days = 30
+}
+
+# --- Lambda execution role: write its own logs, read the one secret -----------
+
+data "aws_iam_policy_document" "lambda_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "nightly" {
+  name               = local.name
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
+}
+
+data "aws_iam_policy_document" "nightly" {
+  statement {
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.nightly.arn}:*"]
+  }
+
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.cadence.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "nightly" {
+  name   = local.name
+  role   = aws_iam_role.nightly.id
+  policy = data.aws_iam_policy_document.nightly.json
+}
+
+# --- Lambda --------------------------------------------------------------------
+
+resource "aws_lambda_function" "nightly" {
+  function_name = local.name
+  role          = aws_iam_role.nightly.arn
+  architectures = ["arm64"]
+  runtime       = "python3.12"
+  handler       = "backend.handler.handler"
+  timeout       = 600 # COROS reads plus one Claude call; the default 3 s is far too short
+  memory_size   = 512
+  filename      = local.lambda_zip
+  # Guarded so CI's `terraform validate` passes without the gitignored zip.
+  source_code_hash = fileexists(local.lambda_zip) ? filebase64sha256(local.lambda_zip) : null
+
+  environment {
+    variables = {
+      CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.cadence.arn
+      PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.nightly, aws_iam_role_policy.nightly]
+}
+
+# No retries: a retried run could write duplicate COROS workouts. A failed night is
+# skipped, the next night catches up, and Jas can invoke it by hand. Scheduler invokes
+# Lambda asynchronously, and Lambda's own async retry default is 2, so turn it off here too.
+resource "aws_lambda_function_event_invoke_config" "nightly" {
+  function_name                = aws_lambda_function.nightly.function_name
+  maximum_retry_attempts       = 0
+  maximum_event_age_in_seconds = 3600
+}
+
+# --- Scheduler: 22:00 Melbourne, daylight saving handled by the time zone -------
+
+data "aws_iam_policy_document" "scheduler_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "scheduler" {
+  name               = "${local.name}-scheduler"
+  assume_role_policy = data.aws_iam_policy_document.scheduler_assume.json
+}
+
+data "aws_iam_policy_document" "scheduler" {
+  statement {
+    actions   = ["lambda:InvokeFunction"]
+    resources = [aws_lambda_function.nightly.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "scheduler" {
+  name   = "${local.name}-scheduler"
+  role   = aws_iam_role.scheduler.id
+  policy = data.aws_iam_policy_document.scheduler.json
+}
+
+resource "aws_scheduler_schedule" "nightly" {
+  name                         = local.name
+  schedule_expression          = "cron(0 22 * * ? *)"
+  schedule_expression_timezone = "Australia/Melbourne"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.nightly.arn
+    role_arn = aws_iam_role.scheduler.arn
+    input    = jsonencode({ source = "schedule" })
+
+    # No retries: a retried run could write duplicate COROS workouts (see the invoke config above).
+    retry_policy {
+      maximum_retry_attempts       = 0
+      maximum_event_age_in_seconds = 3600
+    }
+  }
+}
