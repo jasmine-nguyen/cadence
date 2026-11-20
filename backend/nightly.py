@@ -1,7 +1,8 @@
 """Nightly run: all coaching logic lives here. No AWS knowledge (handler.py wraps it for Lambda).
 
-Compares today's (Melbourne) planned workouts with the activities COROS recorded today, and
-decides whether the planner is needed. Read-only: nothing is written to the database or COROS.
+Compares today's (Melbourne) planned workouts with the activities COROS recorded today and the
+calendar links it made between them, and decides whether the planner is needed. Read-only:
+nothing is written to the database or COROS.
 
 Run from the repo root:  python -m backend.nightly
 """
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from backend.cli_errors import fail
-from backend.coros_client import MELBOURNE, list_activities
+from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
 from backend.planned_workouts import read_planned_workouts
 from backend.secrets import get_secrets
@@ -32,7 +33,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
     """Compare today's plan with today's COROS activities. Prints one line per outcome and extra."""
     day = today.isoformat()
     planned = read_planned_workouts(database, user_id, day, day)
-    comparison = compare_day(planned, list_activities(creds, today))
+    coros = CorosSession(creds)  # one sign-in for both reads
+    comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
     for o in comparison.outcomes:
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:

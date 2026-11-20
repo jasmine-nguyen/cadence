@@ -165,10 +165,11 @@ recorded today (its activity list, not its calendar). "Today" is Melbourne's dat
 Read-only: nothing is written to the database or COROS yet; the adjustment card saves
 `done`/`missed` and `coros_activity_id`.
 
-- **Matching** (`workout_comparison.py`): by sport and date, never by name, so Runna's
-  names don't matter. Runs match Running, Trail and Track; walks match those too (the sync sends
-  every workout to the watch as a run), plus Walking and Hiking.
-  The activity closest to the planned minutes (or distance) wins.
+- **Matching** (`workout_comparison.py`): by COROS's own link between the calendar entry and
+  the run started from it on the watch, never by length or name. Unlinked activities are extras.
+  Indoor runs count as runs. A workout started from Runna's entry (or never synced) shows missed
+  until Runna is disconnected. The adjustment card should land after Runna is disconnected, or
+  until then each night flags the planner.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.

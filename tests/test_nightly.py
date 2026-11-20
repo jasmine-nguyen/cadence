@@ -19,7 +19,7 @@ from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_
 from tests.support.repo import REPO_ROOT
 
 
-def test_a_day_that_went_to_plan_stops_early_and_a_missed_run_asks_the_planner(backend_db, monkeypatch, capsys):
+def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_planner(backend_db, monkeypatch, capsys):
     database, backend_name, _, _ = backend_db
     # A weekday as "today", so the Sunday rule doesn't apply.
     now = datetime.now(MELBOURNE).date()
@@ -34,19 +34,25 @@ def test_a_day_that_went_to_plan_stops_early_and_a_missed_run_asks_the_planner(b
         user_row(user_id),
         plan_row(plan_id, user_id),
         workout_row(user_id, plan_id, day=day, workout_id=easy_run, title="Easy run",
-                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
+                    coros_name="Cadence · Easy run · 30 min"),
         workout_row(user_id, None, day=day, workout_id=shakeout, title="Shakeout",
-                    steps_json=json.dumps(easy_run_steps(20)), planned_duration_s=1200),  # ad-hoc
+                    steps_json=json.dumps(easy_run_steps(20)), planned_duration_s=1200,
+                    coros_name="Cadence · Shakeout · 20 min"),  # ad-hoc
         workout_row(user_id, plan_id, day=day, status="skipped", title="Skipped run", planned_duration_s=2400),
     ])
 
     coros = FakeCorosCalendar()
     # 07:00 in Melbourne is the previous day in UTC: it still counts for today.
     morning = coros.add_activity(base, sport_type=100, minutes=31, hour=7, name="Runna Easy 5k")
-    evening = coros.add_activity(base, sport_type=100, minutes=20, hour=18)
+    # COROS tied the shorter run to the 30-minute plan: the link beats closest length (25/30 is done).
+    evening = coros.add_activity(base, sport_type=101, minutes=25, hour=18)  # indoor run
     walk = coros.add_activity(base, sport_type=900, minutes=15, hour=12)  # unplanned walk: listed, no planner
     coros.add_activity(base - 1, sport_type=100, minutes=45, hour=19)  # yesterday's run: not today's
     coros.add_activity(base + 1, sport_type=100, minutes=45, hour=6)  # tomorrow's: not today's
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=evening)
+    coros.add_existing(base, "Cadence · Shakeout · 20 min", 1200, activity_id=morning)
+    coros.add_existing(base, "Cadence · Strides · 10 min", 600)  # on the watch, not started
     coros.install(monkeypatch)
 
     from backend.nightly import run_nightly
@@ -56,22 +62,25 @@ def test_a_day_that_went_to_plan_stops_early_and_a_missed_run_asks_the_planner(b
     out = capsys.readouterr().out
     assert result.needs_planner is False, backend_name
     assert {o.workout_id: (o.status, o.activity_id) for o in result.comparison.outcomes} == {
-        easy_run: ("completed", morning),
-        shakeout: ("completed", evening),
+        easy_run: ("completed", evening),
+        shakeout: ("completed", morning),
     }
     assert [a["activity_id"] for a in result.comparison.extras] == [walk]
     assert "run_nightly: everything matches, no planner call" in out
-    assert all(call["skip_mobile"] is True for call in coros.login_calls) and coros.login_calls
+    assert [call["skip_mobile"] for call in coros.login_calls] == [True]  # one sign-in for both reads
+    coros.login_calls.clear()
 
-    # Planned strides with no run left to match: missed, so the planner is needed.
+    # Planned strides that COROS never linked to a run: missed, so the planner is needed.
     strides = new_id()
     database.execute(*workout_row(user_id, None, day=day, workout_id=strides, title="Strides",
-                                  steps_json=json.dumps(easy_run_steps(10)), planned_duration_s=600))
+                                  steps_json=json.dumps(easy_run_steps(10)), planned_duration_s=600,
+                                  coros_name="Cadence · Strides · 10 min"))
 
     result = run_nightly(database, CREDS, user_id, today)
 
     out = capsys.readouterr().out
     assert result.needs_planner is True
+    assert len(coros.login_calls) == 1
     assert {o.workout_id: o.status for o in result.comparison.outcomes} == {
         easy_run: "completed",
         shakeout: "completed",
@@ -130,10 +139,12 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
     offset = (6 - now.weekday()) % 7
     sunday = now + timedelta(days=offset)
     user_id, _ = _one_user_with_runs(
-        database, dict(day=sunday.isoformat(), workout_id="sun", steps_json=json.dumps(easy_run_steps(30)))
+        database, dict(day=sunday.isoformat(), workout_id="sun", steps_json=json.dumps(easy_run_steps(30)),
+                       coros_name="Cadence · Easy run · 30 min")
     )
     coros = FakeCorosCalendar()
     run = coros.add_activity(offset, minutes=30)
+    coros.add_existing(offset, "Cadence · Easy run · 30 min", 1800, activity_id=run)
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
@@ -156,9 +167,11 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
     # [A3] `python -m backend.nightly`: the only user, Melbourne's today.
     database, backend_name, _, _ = backend_db
     today = datetime.now(MELBOURNE).date()
-    _one_user_with_runs(database, dict(day=today.isoformat(), title="Easy run", planned_duration_s=1800))
+    _one_user_with_runs(database, dict(day=today.isoformat(), title="Easy run", planned_duration_s=1800,
+                                       coros_name="Cadence · Easy run · 30 min"))
     coros = FakeCorosCalendar()
-    coros.add_activity(0, minutes=31)
+    run = coros.add_activity(0, minutes=31)
+    coros.add_existing(0, "Cadence · Easy run · 30 min", 1800, activity_id=run)
     coros.install(monkeypatch)
     nightly = _install_cli(monkeypatch, database)
 

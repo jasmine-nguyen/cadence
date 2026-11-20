@@ -4,7 +4,8 @@ Used by every test that reaches COROS. `install(monkeypatch)`
 puts it in `sys.modules`, so code that imports `coros_mcp.coros_api` gets this.
 
 Raw schedule shape follows coros-mcp's fetch_schedule_raw: top-level `id`
-(plan id), `entities[]` (happenDay, idInPlan, planProgramId, planId) and
+(plan id), `entities[]` (happenDay, idInPlan, planProgramId, planId, executeStatus, and
+`labelId` = the finished activity's id once a run was started from that entry) and
 `programs[]` (idInPlan, name, duration in seconds).
 
 Activities follow coros-mcp's ActivitySummary (activity_id, sport_type, start_time as a
@@ -41,7 +42,7 @@ def walk_run_steps(repeats=6):
     ]
 
 
-SPORT_NAMES = {100: "Running", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
+SPORT_NAMES = {100: "Running", 101: "Indoor Run", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
                402: "Strength"}
 
 
@@ -71,12 +72,17 @@ class FakeCorosCalendar:
         self.daily_calls = []  # (start, end)
         self.raw_schedule = None  # a fetch_schedule_raw reply to return as is
 
-    def add_existing(self, offset, name, duration_secs):
-        """Put an entry on the calendar `offset` days from Melbourne's today."""
+    def add_existing(self, offset, name, duration_secs, activity_id=None):
+        """Put an entry on the calendar `offset` days from Melbourne's today. Returns its idInPlan.
+
+        `activity_id`: the finished activity COROS tied to the entry (a run started from it on the watch).
+        """
         self.next_id += 1
         self.entries.append(
-            {"happenDay": int(_ymd(offset)), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs}
+            {"happenDay": int(_ymd(offset)), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs,
+             "activity_id": activity_id}
         )
+        return str(self.next_id)
 
     def add_activity(
         self, offset, sport_type=100, minutes=30, distance_km=None, hour=7, activity_id=None, name="Activity"
@@ -129,6 +135,8 @@ class FakeCorosCalendar:
                         "idInPlan": e["idInPlan"],
                         "planProgramId": e["idInPlan"],
                         "planId": fake.PLAN_ID,
+                        **({"labelId": e["activity_id"], "executeStatus": 2} if e.get("activity_id")
+                           else {"executeStatus": 0}),
                     }
                     for e in chosen
                 ],
