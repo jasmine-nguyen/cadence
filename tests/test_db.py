@@ -490,8 +490,7 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
     user_id, plan_id = _migrated_user_and_plan(database)
 
     def finished(days):  # a finished plan, so the one-active-plan rule doesn't interfere
-        sql, _ = _plan(None, None)
-        return sql.replace("'5k', 4,", "'5k', ?,"), (_new_id(), user_id, days, "finished", CREATED_AT)
+        return _plan(_new_id(), user_id, status="finished", days_per_week=days)
 
     database.batch([finished(1), finished(7)])
 
@@ -547,8 +546,11 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
     (only_0001 / core.name).write_text(core.read_text(encoding="utf-8"), encoding="utf-8")
     db.apply_migrations(database, only_0001)
     user_id, active_id, seven_id = _new_id(), _new_id(), _new_id()
-    sql, params = _plan(seven_id, user_id, status="finished")
-    database.batch([_user(user_id), _plan(active_id, user_id), (sql.replace("'5k', 4,", "'5k', 7,"), params)])
+    database.batch([
+        _user(user_id),
+        _plan(active_id, user_id),
+        _plan(seven_id, user_id, status="finished", days_per_week=7),
+    ])
 
     assert db.apply_migrations(database) == ["0002_add_strength_days_to_plans.sql"]
 
