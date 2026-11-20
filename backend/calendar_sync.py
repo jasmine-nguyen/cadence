@@ -18,14 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from backend.coros_client import (
-    MELBOURNE,
-    CorosWriteError,
-    cadence_name,
-    list_cadence_workouts,
-    remove_scheduled_workout,
-    schedule_run,
-)
+from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError, cadence_name
 from backend.cli_errors import fail
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
 from backend.planned_workouts import parse_steps, read_planned_workouts
@@ -90,7 +83,8 @@ def sync_calendar(database: Database, creds: dict, user_id: str, today: date, dr
     """Make COROS's Cadence entries for tomorrow plus 6 days match the planned runs. Prints each change."""
     dates = plan_dates(today)
     desired = _desired(database, user_id, dates)
-    actual = list_cadence_workouts(creds, date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
+    coros = CorosSession(creds)  # one sign-in for the read and every write
+    actual = coros.list_cadence_workouts(date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
     changes = plan_calendar_changes(
         set(desired.steps), [(entry["date"], entry["name"]) for entry in actual], desired.protected
     )
@@ -108,10 +102,10 @@ def sync_calendar(database: Database, creds: dict, user_id: str, today: date, dr
         return changes
 
     for day, name in changes.remove:
-        remove_scheduled_workout(creds, date.fromisoformat(day), name)
+        coros.remove_scheduled_workout(date.fromisoformat(day), name)
         print(f"removed {day} {name}")
     for day, name in changes.add:
-        schedule_run(creds, date.fromisoformat(day), name, desired.steps[(day, name)])
+        coros.schedule_run(date.fromisoformat(day), name, desired.steps[(day, name)])
         print(f"added {day} {name}")
 
     updates = [

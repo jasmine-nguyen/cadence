@@ -20,9 +20,59 @@ python -m backend.lambda_package   # from the repo root
 ```
 
 The Lambda resource points at it with
-`filename = "../../backend/build/cadence-lambda.zip"` and
-`source_code_hash = filebase64sha256("../../backend/build/cadence-lambda.zip")`.
-The zip is deterministic, so unchanged code doesn't redeploy.
+`filename = local.lambda_zip` and
+`source_code_hash = fileexists(local.lambda_zip) ? filebase64sha256(local.lambda_zip) : null`.
+The guard keeps CI's `terraform validate` passing without the gitignored zip;
+`terraform plan`/`apply` still need the zip built first. The zip is
+deterministic, so unchanged code doesn't redeploy.
+
+## Apply
+
+1. Build the zip (above). Create the Turso tables from the Mac first
+   (`python -m backend.db`, see `backend/README.md`): Lambda runs no migrations.
+2. `terraform plan`: check no secret value appears, there's no `vpc_config`,
+   and both retry settings are 0.
+3. `terraform apply`.
+4. Put the secret value (Secrets section of `backend/README.md`). It must
+   include `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is
+   read-only, so the local SQLite fallback can't work there.
+
+## Run it by hand and read the logs
+
+```sh
+aws lambda invoke --function-name cadence-nightly /tmp/out.json && cat /tmp/out.json
+aws logs tail /aws/lambda/cadence-nightly --since 10m
+```
+
+A good run returns `{"status": "ok"}`. A failed run shows as a function error,
+and the log has one fixed `error: run_nightly: …` line (never secret values).
+Logs are kept 30 days.
+
+## Schedule and daylight saving
+
+EventBridge Scheduler runs `cron(0 22 * * ? *)` in `Australia/Melbourne`, so it
+stays at 22:00 local across daylight saving (classic EventBridge cron rules are
+UTC-only). To check: open the `cadence-nightly` schedule in the Scheduler
+console and confirm the next trigger times read 22:00 AEDT/AEST, e.g. around
+2027-04-04, when Melbourne's daylight saving ends.
+
+## Why retries are off
+
+A retried run could write duplicate workouts to COROS. So a failed night is
+skipped, the next night catches up, and Jas can run it by hand. Retries are
+off in two places: the schedule's retry policy, and the Lambda's own async
+retries (Scheduler invokes Lambda asynchronously, and Lambda retries twice by
+default).
+
+## No VPC
+
+The job only reaches public endpoints (COROS, Claude, Turso, Secrets
+Manager). A VPC would need a NAT gateway, about US$45/month.
+
+## Cost
+
+Pennies a month: one Lambda run a night, one schedule, 30 days of logs.
+The secret is about US$0.40/month.
 
 ## State
 

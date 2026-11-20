@@ -2,7 +2,10 @@
 
 The Python nightly job. It runs on AWS Lambda, but all the logic lives in
 `run_nightly()` (`nightly.py`), which runs on a Mac with no AWS involved.
-`handler.py` (added later) is the only file that knows about Lambda.
+`handler.py` is the only file that knows about Lambda: `handler(event, context)`
+clears the secret cache (so a warm Lambda re-reads the secret each night), runs
+`nightly.main()`, and turns a failed run into a failed invocation with the fixed
+message `nightly run failed`. Deploy and invoke it: `infra/main/README.md`.
 
 ## Setup
 
@@ -97,8 +100,8 @@ aws secretsmanager put-secret-value --secret-id cadence/prod --secret-string fil
 rm creds.json   # creds.json is gitignored, but don't keep it around
 ```
 
-CAD-81 must set `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
-and allow `secretsmanager:GetSecretValue` on that ARN only.
+`infra/main` sets `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
+and allows `secretsmanager:GetSecretValue` on that ARN only.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values.
 
@@ -179,10 +182,11 @@ recorded today (its activity list, not its calendar). "Today" is Melbourne's dat
 Read-only: nothing is written to the database or COROS yet; the adjustment card saves
 `done`/`missed` and `coros_activity_id`.
 
-- **Matching** (`workout_comparison.py`): by sport and date, never by name, so Runna's
-  names don't matter. Runs match Running, Trail and Track; walks match those too (the sync sends
-  every workout to the watch as a run), plus Walking and Hiking.
-  The activity closest to the planned minutes (or distance) wins.
+- **Matching** (`workout_comparison.py`): by COROS's own link between the calendar entry and
+  the run started from it on the watch, never by length or name. Unlinked activities are extras.
+  Indoor runs count as runs. A workout started from Runna's entry (or never synced) shows missed
+  until Runna is disconnected. The adjustment card should land after Runna is disconnected, or
+  until then each night flags the planner.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
@@ -234,6 +238,9 @@ from `get_secrets()`:
 - `remove_scheduled_workout(creds, day, name)` removes every `Cadence · <name>`
   on `day` and returns how many. Workouts without the `Cadence · ` prefix
   (Runna's, Jas's own) are never matched.
+
+Each of these signs in to COROS. `CorosSession(creds)` has the same list, add
+and remove calls sharing one sign-in; the calendar sync uses one per run.
 
 On Lambda, coros-mcp keeps its tokens under `/tmp`.
 

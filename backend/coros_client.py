@@ -8,10 +8,15 @@ login: the mobile login may log Jas's COROS phone app out.
   plan for the coming 7 days. Never reads sleep.
 - `list_activities(creds, day)`: the activities completed on a Melbourne date,
   with their COROS id and sport type (the nightly check's input).
+- `CorosSession.list_linked_activity_ids(day)`: that day's Cadence entries that
+  COROS tied to a finished activity (entry name → activity id), so the nightly
+  check pairs runs with workouts the way COROS did.
 - `list_cadence_workouts`: Cadence's own calendar entries in a date range.
 - `schedule_run` / `remove_scheduled_workout`: add a heart-rate run on a day, or
   remove it. Both only match workouts named with CADENCE_WORKOUT_PREFIX, so
   Runna's or Jas's own entries are never touched, and a rerun never adds a copy.
+- `CorosSession(creds)`: these calls sharing one sign-in (the calendar sync and
+  the nightly check use one per run); the module-level functions sign in each time.
 """
 
 import asyncio
@@ -152,6 +157,19 @@ def _named(schedule, day: str, name: str) -> list[tuple[dict, dict]]:
     return [pair for pair in _pair_entities_with_programs(schedule, day, day) if pair[1].get("name") == name]
 
 
+def _linked(schedule, day: str) -> dict[str, str]:
+    """Cadence entries on `day` (YYYYMMDD) that carry a labelId: entry name → activity id as text.
+
+    If two entries share a name, the first linked one wins; the other activity is left as an extra.
+    """
+    linked: dict[str, str] = {}
+    for entity, program in _pair_entities_with_programs(schedule, day, day):
+        label, name = entity.get("labelId"), program.get("name") or ""
+        if label not in (None, "", 0) and name.startswith(CADENCE_WORKOUT_PREFIX):
+            linked.setdefault(name, str(label))
+    return linked
+
+
 async def _web_login(coros_api, creds: dict):
     return await coros_api.login(
         creds["COROS_EMAIL"],
@@ -186,75 +204,117 @@ async def _fetch_activities(coros_api, auth, start: str, end: str) -> list:
     return activities
 
 
+class CorosSession:
+    """Calendar reads and writes sharing one COROS sign-in, made on the first call."""
+
+    def __init__(self, creds: dict):
+        self._creds = creds
+        self._coros_api = _import_coros_api()
+        self._auth = None  # plain token data, so it survives across asyncio.run calls
+
+    async def _signed_in(self):
+        if self._auth is None:
+            self._auth = await _web_login(self._coros_api, self._creds)
+        return self._auth
+
+    def list_activities(self, day: date) -> list[CompletedActivity]:
+        """The activities completed on `day` (a Melbourne date)."""
+        coros_api = self._coros_api
+
+        async def run():
+            auth = await self._signed_in()
+            # COROS's day filter may not be Melbourne's, so fetch a day either side and filter here.
+            return await _fetch_activities(
+                coros_api, auth, _ymd(day - timedelta(days=1)), _ymd(day + timedelta(days=1))
+            )
+
+        activities = [
+            {**_activity(s), "activity_id": s.activity_id, "sport_type": s.sport_type} for s in asyncio.run(run())
+        ]
+        return [a for a in activities if a["date"] == day.isoformat()]
+
+    def list_linked_activity_ids(self, day: date) -> dict[str, str]:
+        """Today's Cadence entries that COROS tied to a finished activity: entry name → activity id."""
+        coros_api = self._coros_api
+        ymd = _ymd(day)
+
+        async def run():
+            auth = await self._signed_in()
+            return _linked(await coros_api.fetch_schedule_raw(auth, ymd, ymd), ymd)
+
+        return asyncio.run(run())
+
+    def list_cadence_workouts(self, first_day: date, last_day: date) -> list[ScheduledEntry]:
+        """Calendar entries named with CADENCE_WORKOUT_PREFIX from first_day to last_day, by date."""
+        coros_api = self._coros_api
+        first, last = _ymd(first_day), _ymd(last_day)
+
+        async def run():
+            auth = await self._signed_in()
+            return _planned(await coros_api.fetch_schedule_raw(auth, first, last), first, last)
+
+        return [entry for entry in asyncio.run(run()) if (entry["name"] or "").startswith(CADENCE_WORKOUT_PREFIX)]
+
+    def schedule_run(self, day: date, name: str, steps: list[dict]) -> ScheduledEntry:
+        """Add a heart-rate run on `day` under Cadence's name for it, unless it's already there.
+
+        Same name on the same day counts as the same run, even if the steps differ:
+        to change a run, remove it first.
+        """
+        coros_api = self._coros_api
+        full_name, ymd = cadence_name(name), _ymd(day)
+
+        async def run():
+            auth = await self._signed_in()
+            existing = _named(await coros_api.fetch_schedule_raw(auth, ymd, ymd), ymd, full_name)
+            if existing:
+                return _entry(*existing[0])
+            await coros_api.schedule_workout(
+                auth, full_name, steps, ymd, sport_type=COROS_RUN_SPORT_TYPE, intensity_type=COROS_HEART_RATE_TARGET
+            )
+            added = _named(await coros_api.fetch_schedule_raw(auth, ymd, ymd), ymd, full_name)
+            if len(added) > 1:
+                raise CorosWriteError("schedule_run: duplicate entries")
+            if not added:
+                raise CorosWriteError("schedule_run: not found after adding")
+            return _entry(*added[0])
+
+        return asyncio.run(run())
+
+    def remove_scheduled_workout(self, day: date, name: str) -> int:
+        """Remove every workout on `day` under Cadence's name for `name`. Returns how many."""
+        coros_api = self._coros_api
+        full_name, ymd = cadence_name(name), _ymd(day)
+
+        async def run():
+            auth = await self._signed_in()
+            schedule = await coros_api.fetch_schedule_raw(auth, ymd, ymd)
+            entities = [entity for entity, _ in _named(schedule, ymd, full_name)]
+            if await _remove_entities(coros_api, auth, schedule, entities) != len(entities):
+                raise CorosWriteError("remove_scheduled_workout: removal failed")
+            return len(entities)
+
+        return asyncio.run(run())
+
+
 def list_activities(creds: dict, day: date) -> list[CompletedActivity]:
-    """The activities completed on `day` (a Melbourne date)."""
-    coros_api = _import_coros_api()
-    iso = day.isoformat()
-
-    async def run():
-        auth = await _web_login(coros_api, creds)
-        # COROS's day filter may not be Melbourne's, so fetch a day either side and filter here.
-        return await _fetch_activities(coros_api, auth, _ymd(day - timedelta(days=1)), _ymd(day + timedelta(days=1)))
-
-    activities = [
-        {**_activity(s), "activity_id": s.activity_id, "sport_type": s.sport_type} for s in asyncio.run(run())
-    ]
-    return [a for a in activities if a["date"] == iso]
+    """One-call `CorosSession.list_activities`: signs in each time."""
+    return CorosSession(creds).list_activities(day)
 
 
 def list_cadence_workouts(creds: dict, first_day: date, last_day: date) -> list[ScheduledEntry]:
-    """Calendar entries named with CADENCE_WORKOUT_PREFIX from first_day to last_day, by date."""
-    coros_api = _import_coros_api()
-    first, last = _ymd(first_day), _ymd(last_day)
-
-    async def run():
-        auth = await _web_login(coros_api, creds)
-        return _planned(await coros_api.fetch_schedule_raw(auth, first, last), first, last)
-
-    return [entry for entry in asyncio.run(run()) if (entry["name"] or "").startswith(CADENCE_WORKOUT_PREFIX)]
+    """One-call `CorosSession.list_cadence_workouts`: signs in each time."""
+    return CorosSession(creds).list_cadence_workouts(first_day, last_day)
 
 
 def schedule_run(creds: dict, day: date, name: str, steps: list[dict]) -> ScheduledEntry:
-    """Add a heart-rate run on `day` under Cadence's name for it, unless it's already there.
-
-    Same name on the same day counts as the same run, even if the steps differ:
-    to change a run, remove it first.
-    """
-    coros_api = _import_coros_api()
-    full_name, ymd = cadence_name(name), _ymd(day)
-
-    async def run():
-        auth = await _web_login(coros_api, creds)
-        existing = _named(await coros_api.fetch_schedule_raw(auth, ymd, ymd), ymd, full_name)
-        if existing:
-            return _entry(*existing[0])
-        await coros_api.schedule_workout(
-            auth, full_name, steps, ymd, sport_type=COROS_RUN_SPORT_TYPE, intensity_type=COROS_HEART_RATE_TARGET
-        )
-        added = _named(await coros_api.fetch_schedule_raw(auth, ymd, ymd), ymd, full_name)
-        if len(added) > 1:
-            raise CorosWriteError("schedule_run: duplicate entries")
-        if not added:
-            raise CorosWriteError("schedule_run: not found after adding")
-        return _entry(*added[0])
-
-    return asyncio.run(run())
+    """One-call `CorosSession.schedule_run`: signs in each time."""
+    return CorosSession(creds).schedule_run(day, name, steps)
 
 
 def remove_scheduled_workout(creds: dict, day: date, name: str) -> int:
-    """Remove every workout on `day` under Cadence's name for `name`. Returns how many."""
-    coros_api = _import_coros_api()
-    full_name, ymd = cadence_name(name), _ymd(day)
-
-    async def run():
-        auth = await _web_login(coros_api, creds)
-        schedule = await coros_api.fetch_schedule_raw(auth, ymd, ymd)
-        entities = [entity for entity, _ in _named(schedule, ymd, full_name)]
-        if await _remove_entities(coros_api, auth, schedule, entities) != len(entities):
-            raise CorosWriteError("remove_scheduled_workout: removal failed")
-        return len(entities)
-
-    return asyncio.run(run())
+    """One-call `CorosSession.remove_scheduled_workout`: signs in each time."""
+    return CorosSession(creds).remove_scheduled_workout(day, name)
 
 
 class CorosReader:

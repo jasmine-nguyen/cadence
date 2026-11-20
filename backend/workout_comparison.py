@@ -1,8 +1,10 @@
 """Today's planned workouts vs completed COROS activities.
 
-Each planned workout is paired with at most one activity of a matching sport, longest planned
-workout first, taking the activity closest to its planned minutes (or distance). Activity names
-are never used, so Runna's names don't matter. Leftover activities are extras.
+Each planned workout gets the activity COROS linked to it: when a run is started from a calendar
+entry on the watch, COROS stores the finished activity's id on that entry (`labelId`). The entry is
+joined to the database row by `coros_name`. Never by length or activity name. Each activity pairs
+with at most one workout (first row in `planned` order wins); unlinked activities are extras. A
+workout never synced to the watch (no `coros_name`) can't be linked, so it reads missed.
 
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
@@ -14,10 +16,7 @@ from datetime import date
 from backend.coros_client import CompletedActivity
 from backend.planned_workouts import planned_minutes
 
-RUN_SPORT_TYPES = frozenset({100, 102, 103})  # Running, Trail, Track
-WALK_SPORT_TYPES = frozenset({900, 104})  # Walking, Hiking
-# The calendar sync sends every workout to the watch as a run, so a walk started there is saved as one.
-SPORTS_BY_WORKOUT_TYPE = {"run": RUN_SPORT_TYPES, "long": RUN_SPORT_TYPES, "walk": WALK_SPORT_TYPES | RUN_SPORT_TYPES}
+RUN_SPORT_TYPES = frozenset({100, 101, 102, 103})  # Running, Indoor, Trail, Track
 COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
 
 
@@ -54,27 +53,32 @@ def _target(row: dict) -> tuple[str, float] | None:
     return None
 
 
-def compare_day(planned: list[dict], activities: list[CompletedActivity]) -> DayComparison:
-    """One outcome per planned workout (same order as `planned`), plus the unmatched activities."""
-    unmatched = list(activities)
-    outcomes: dict[str, WorkoutOutcome] = {}
-    for row in sorted(planned, key=lambda r: planned_minutes(r) or 0, reverse=True):
-        target = _target(row)
-        sports = SPORTS_BY_WORKOUT_TYPE.get(row["type"], RUN_SPORT_TYPES)
-        candidates = [a for a in unmatched if a["sport_type"] in sports]
+def compare_day(
+    planned: list[dict], activities: list[CompletedActivity], linked: dict[str, str]
+) -> DayComparison:
+    """One outcome per planned workout (same order as `planned`), plus the unlinked activities.
+
+    `linked` maps a Cadence calendar entry name to the activity id COROS tied to it.
+    """
+    by_id = {str(a["activity_id"]): a for a in activities}
+    used: set[str] = set()
+    outcomes = []
+    for row in planned:
         outcome = WorkoutOutcome(row["id"], row["title"], "missed", None, planned_minutes(row), None)
-        if candidates:
+        activity_id = linked.get(row.get("coros_name") or "")
+        if activity_id in by_id and activity_id not in used:
+            used.add(activity_id)
+            activity = by_id[activity_id]
+            target = _target(row)
             if target:
                 key, goal = target
-                activity = min(candidates, key=lambda a: abs((a[key] or 0) - goal))
                 done = (activity[key] or 0) >= COMPLETE_SHARE * goal
             else:
-                activity, done = candidates[0], True
-            unmatched.remove(activity)
+                done = True
             outcome.status = "completed" if done else "partial"
             outcome.activity_id, outcome.actual_min = activity["activity_id"], activity["minutes"]
-        outcomes[row["id"]] = outcome
-    return DayComparison([outcomes[row["id"]] for row in planned], unmatched)
+        outcomes.append(outcome)
+    return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used])
 
 
 def needs_planner(comparison: DayComparison, today: date) -> bool:
