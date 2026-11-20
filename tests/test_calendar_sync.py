@@ -145,6 +145,23 @@ def test_runs_no_longer_wanted_are_removed_and_duplicates_cleaned_to_one(backend
     assert coros.names() == []
 
 
+def test_a_sync_with_removes_and_adds_signs_in_to_coros_once(backend_db, monkeypatch):
+    database, user_id, _, coros = _setup(
+        backend_db,
+        monkeypatch,
+        [dict(day=_day(3), steps_json=_steps(30)), dict(day=_day(5), steps_json=_steps(45))],
+        existing=[(1, "Cadence · Easy run · 20 min", 1200), (2, "Cadence · Easy run · 25 min", 1500)],
+    )
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, _today())
+
+    assert changes.remove == [(_day(1), "Cadence · Easy run · 20 min"), (_day(2), "Cadence · Easy run · 25 min")]
+    assert changes.add == [(_day(3), "Cadence · Easy run · 30 min"), (_day(5), "Cadence · Easy run · 45 min")]
+    assert sorted(coros.names()) == ["Cadence · Easy run · 30 min", "Cadence · Easy run · 45 min"]
+    assert len(coros.login_calls) == 1
+
+
 def test_a_planned_run_without_steps_is_skipped_and_its_existing_entry_kept(backend_db, monkeypatch):
     database, user_id, _, coros = _setup(
         backend_db,

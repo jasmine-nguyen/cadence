@@ -221,6 +221,9 @@ from `get_secrets()`:
   on `day` and returns how many. Workouts without the `Cadence · ` prefix
   (Runna's, Jas's own) are never matched.
 
+Each of these signs in to COROS. `CorosSession(creds)` has the same list, add
+and remove calls sharing one sign-in; the calendar sync uses one per run.
+
 On Lambda, coros-mcp keeps its tokens under `/tmp`.
 
 **Manual check (Mac, once):** schedule a test run 14+ days ahead twice, check
