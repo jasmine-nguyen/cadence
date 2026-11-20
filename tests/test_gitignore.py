@@ -10,6 +10,9 @@ MUST_BE_IGNORED = [
     # Secrets / env
     ".env",
     "backend/.env",
+    # [A3] Credentials file made by the backend README's secret steps
+    "creds.json",
+    "backend/creds.json",
     # Python
     "backend/__pycache__/nightly.cpython-312.pyc",
     "backend/venv/bin/python",
