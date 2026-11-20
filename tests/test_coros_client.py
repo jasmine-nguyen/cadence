@@ -233,9 +233,11 @@ def test_linked_activity_ids_come_from_todays_cadence_entries_only(monkeypatch):
     entities = [  # (idInPlan, happenDay, labelId or None for no key)
         ("1", ymd, 476193820551), ("2", ymd, "476193820552"), ("3", ymd, None), ("4", ymd, 0), ("5", ymd, ""),
         ("6", tomorrow, 476193820556),
+        ("7", ymd, 476193820557),  # a second entry with entry 1's name: the first link wins
     ]
     names = {"1": "Cadence · Easy run · 30 min", "2": "Runna Easy 5k", "3": "Cadence · Strides · 10 min",
-             "4": "Cadence · Walk · 40 min", "5": "Cadence · Hills · 25 min", "6": "Cadence · Long run · 60 min"}
+             "4": "Cadence · Walk · 40 min", "5": "Cadence · Hills · 25 min", "6": "Cadence · Long run · 60 min",
+             "7": "Cadence · Easy run · 30 min"}
     coros = FakeCorosCalendar()
     coros.raw_schedule = {
         "id": FakeCorosCalendar.PLAN_ID,

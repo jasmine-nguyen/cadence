@@ -104,6 +104,9 @@ CASES = [
      [_activity("a2", minutes=30)], A1, {"w1": ("missed", None)}, ["a2"], True),
     ("a row never synced to the watch is missed, the run is an extra", [_planned("w1", minutes=30, coros_name=None)],
      [_activity("a1", minutes=30)], A1, {"w1": ("missed", None)}, ["a1"], True),
+    # The link arrives as text; an activity id that comes back as a number still pairs, and isn't an extra.
+    ("a numeric activity id pairs with its text link", [_planned("w1", minutes=30)],
+     [_activity(476193820551, minutes=30)], {EASY: "476193820551"}, {"w1": ("completed", 476193820551)}, [], False),
     ("rest day, nothing done", [], [], {}, {}, [], False),
     ("unplanned walk and strength are listed, no planner", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=30), _activity("a2", sport_type=WALK, minutes=20),
