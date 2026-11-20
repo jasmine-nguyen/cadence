@@ -187,6 +187,30 @@ def test_listing_returns_only_cadence_entries_in_the_window(monkeypatch):
     assert coros.login_calls[0]["skip_mobile"] is True
 
 
+def test_one_session_signs_in_once_for_a_list_an_add_and_a_remove(monkeypatch):
+    coros = FakeCorosCalendar()
+    coros.add_existing(DAYS_AHEAD, "Cadence · Easy run · 30 min", 1800)
+    coros.add_existing(DAYS_AHEAD, "Runna Easy 5k", 1800)
+    coros.install(monkeypatch)
+    later = _day() + timedelta(days=1)
+
+    from backend.coros_client import CorosSession
+
+    session = CorosSession(CREDS)
+    listed = session.list_cadence_workouts(_day(), later)
+    added = session.schedule_run(later, "Easy run · 30 min", STEPS)
+    removed = session.remove_scheduled_workout(_day(), "Easy run · 30 min")
+
+    assert listed == [{"date": _day().isoformat(), "name": "Cadence · Easy run · 30 min", "planned_min": 30}]
+    assert added == {"date": later.isoformat(), "name": "Cadence · Easy run · 30 min", "planned_min": 30}
+    assert removed == 1
+    assert [(e["happenDay"], e["name"]) for e in sorted(coros.entries, key=lambda e: e["name"])] == [
+        (int(later.strftime("%Y%m%d")), "Cadence · Easy run · 30 min"),
+        (int(_day().strftime("%Y%m%d")), "Runna Easy 5k"),
+    ]
+    assert [call["skip_mobile"] for call in coros.login_calls] == [True]
+
+
 def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(monkeypatch):
     coros = FakeCorosCalendar()
     today = [coros.add_activity(0, minutes=20 + n % 5, hour=6 + n % 15) for n in range(35)]
