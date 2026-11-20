@@ -1,11 +1,12 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ValueField, Text } from '@/components';
+import { ValueField, FieldLabel, SegmentedControl, Text } from '@/components';
 import { Zap, Activity, Clock } from '@/components/icons';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
+import { MAX_TRAINING_DAYS, runDayChoices, strengthDayChoices } from '@/state/weeklySplit';
 import { colors, radius as radii, spacing, alpha } from '@/theme';
 
 type GoalDef = {
@@ -44,6 +45,19 @@ export default function OnboardingStep3() {
 
   const selectGoal = (type: GoalType) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, type } }));
+
+  const runDays = goal.runDaysPerWeek ?? 4;
+  const strengthDays = goal.strengthDaysPerWeek ?? 0;
+  // More run days can leave no room for the chosen strength days: lower them to fit.
+  const setRunDays = (run: number) =>
+    setOnboarding((prev) => ({
+      ...prev,
+      goal: {
+        ...prev.goal,
+        runDaysPerWeek: run,
+        strengthDaysPerWeek: Math.min(prev.goal.strengthDaysPerWeek ?? 0, MAX_TRAINING_DAYS - run),
+      },
+    }));
 
   return (
     <OnboardingChrome
@@ -91,18 +105,29 @@ export default function OnboardingStep3() {
         })}
       </View>
 
-      <View style={styles.twoUp}>
-        <ValueField
-          style={styles.half}
-          label="Target date"
-          optional
-          value={goal.targetDate ?? '—'}
-        />
-        <ValueField
-          style={styles.half}
-          label="Days / week"
-          value={`${goal.daysPerWeek ?? 4} days`}
-        />
+      <View style={styles.fields}>
+        <ValueField label="Target date" optional value={goal.targetDate ?? '—'} />
+        <View>
+          <FieldLabel label="Run days / week" />
+          <SegmentedControl
+            options={runDayChoices()}
+            value={String(runDays)}
+            onChange={(v) => setRunDays(Number(v))}
+          />
+        </View>
+        <View>
+          <FieldLabel label="Strength days / week" />
+          <SegmentedControl
+            options={strengthDayChoices(runDays)}
+            value={String(strengthDays)}
+            onChange={(v) =>
+              setOnboarding((prev) => ({
+                ...prev,
+                goal: { ...prev.goal, strengthDaysPerWeek: Number(v) },
+              }))
+            }
+          />
+        </View>
       </View>
     </OnboardingChrome>
   );
@@ -137,7 +162,6 @@ const styles = StyleSheet.create({
   iconTileSelected: { backgroundColor: colors.accentCyan },
   goalText: { flex: 1 },
   goalTitle: { marginBottom: 2 },
-  twoUp: { flexDirection: 'row', gap: 14, marginTop: spacing.xl },
-  half: { flex: 1 },
+  fields: { gap: 14, marginTop: spacing.xl },
   pressed: { opacity: 0.85 },
 });

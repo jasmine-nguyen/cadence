@@ -97,7 +97,10 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
     # The Mac connection check against Turso: the first run applies the core tables, the next is up to date.
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
-    assert out.splitlines() == ["database: turso", "applied: 0001_create_core_tables.sql"]
+    assert out.splitlines() == [
+        "database: turso",
+        "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql",
+    ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
     assert out.splitlines() == ["database: turso", "up to date"]
@@ -302,7 +305,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
     database, backend_name, _, _ = backend_db
 
     # The real migrations folder builds the six core tables, once.
-    assert db.apply_migrations(database) == ["0001_create_core_tables.sql"]
+    assert db.apply_migrations(database) == ["0001_create_core_tables.sql", "0002_add_strength_days_to_plans.sql"]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert CORE_TABLES <= tables
@@ -487,8 +490,7 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
     user_id, plan_id = _migrated_user_and_plan(database)
 
     def finished(days):  # a finished plan, so the one-active-plan rule doesn't interfere
-        sql, _ = _plan(None, None)
-        return sql.replace("'5k', 4,", "'5k', ?,"), (_new_id(), user_id, days, "finished", CREATED_AT)
+        return _plan(_new_id(), user_id, status="finished", days_per_week=days)
 
     database.batch([finished(1), finished(7)])
 
@@ -497,6 +499,11 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
     refused = {
         "days_per_week 0": finished(0),
         "days_per_week 8": finished(8),
+        "strength_days_per_week -1": ("UPDATE plans SET strength_days_per_week = -1 WHERE id = ?", (plan_id,)),
+        "run 5 + strength 3": (
+            "UPDATE plans SET days_per_week = 5, strength_days_per_week = 3 WHERE id = ?",
+            (plan_id,),
+        ),
         "goal_type marathon": (_plan(_new_id(), user_id)[0].replace("'5k'", "'marathon'"), _plan(_new_id(), user_id, "finished")[1]),
         "plan status archived": _plan(_new_id(), user_id, status="archived"),
         "workout type swim": (workout_sql.replace("'run'", "'swim'"), workout_params),
@@ -524,6 +531,34 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
             database.batch([statement])
             pytest.fail(f"{backend_name}: {case} was accepted")
     assert _count(database, "plans") == 3
+    # A plan saved without strength days has none.
+    assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_days_per_week": 0}
+    ]
+
+
+def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_path):
+    # Jas's Turso database already holds plans when 0002 lands; even a 7-run plan must survive it.
+    database = backend_db[0]
+    only_0001 = tmp_path / "migrations"
+    only_0001.mkdir()
+    core = db.MIGRATIONS_DIR / "0001_create_core_tables.sql"
+    (only_0001 / core.name).write_text(core.read_text(encoding="utf-8"), encoding="utf-8")
+    db.apply_migrations(database, only_0001)
+    user_id, active_id, seven_id = _new_id(), _new_id(), _new_id()
+    database.batch([
+        _user(user_id),
+        _plan(active_id, user_id),
+        _plan(seven_id, user_id, status="finished", days_per_week=7),
+    ])
+
+    assert db.apply_migrations(database) == ["0002_add_strength_days_to_plans.sql"]
+
+    rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
+    assert rows == [
+        {"id": active_id, "days_per_week": 4, "strength_days_per_week": 0},
+        {"id": seven_id, "days_per_week": 7, "strength_days_per_week": 0},
+    ]
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):
