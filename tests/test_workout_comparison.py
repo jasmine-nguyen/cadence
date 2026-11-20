@@ -105,6 +105,13 @@ CASES = [
      [_planned("w30", minutes=30), _planned("w25", minutes=25)],
      [_activity("a26", minutes=26), _activity("a18", minutes=18)],
      {"w30": ("completed", "a26"), "w25": ("partial", "a18")}, [], True),
+    # [A1] Among runs that meet the plan, the closest wins, not the longest.
+    ("of two runs that meet the plan, the closer is matched", [_planned("w1", minutes=30)],
+     [_activity("a50", minutes=50), _activity("a26", minutes=26)], {"w1": ("completed", "a26")}, ["a50"], True),
+    # [A2] Distance plans prefer a run that meets the plan too: 7 km beats a closer 3.5 km.
+    ("distance plan: a run that meets it beats a closer short one", [_planned("w1", distance_km=5.0)],
+     [_activity("a1", minutes=30, distance_km=3.5), _activity("a2", minutes=60, distance_km=7.0)],
+     {"w1": ("completed", "a2")}, ["a1"], True),
 ]
 
 
