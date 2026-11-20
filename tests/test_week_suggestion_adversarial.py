@@ -1,4 +1,4 @@
-"""QA tests for CAD-95 slice 1: adversarial edges of the suggested week.
+"""Adversarial edges of the suggested week.
 
 Covers what the acceptance and implementer tests don't: the real SDK request on
 the wire (when anthropic is installed), the CLAUDE_API_KEY wiring, Melbourne's

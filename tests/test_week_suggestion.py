@@ -1,4 +1,4 @@
-"""Finer CAD-95 slice 1 tests: schema limits, .env loader, CLI output, plan checks, COROS reader."""
+"""Suggested week: schema limits, .env loader, CLI output, plan checks, COROS reader."""
 
 import json
 import sys

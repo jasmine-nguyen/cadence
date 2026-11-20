@@ -6,6 +6,8 @@ login: the mobile login may log Jas's COROS phone app out.
 - `CorosReader.read(today)`: the last 28 days of activities, the daily records
   (nightly sleep-HRV, its baseline, resting HR, training load) and the calendar
   plan for the coming 7 days. Never reads sleep.
+- `list_activities(creds, day)`: the activities completed on a Melbourne date,
+  with their COROS id and sport type (the nightly check's input).
 - `list_cadence_workouts`: Cadence's own calendar entries in a date range.
 - `schedule_run` / `remove_scheduled_workout`: add a heart-rate run on a day, or
   remove it. Both only match workouts named with CADENCE_WORKOUT_PREFIX, so
@@ -81,6 +83,19 @@ class ScheduledEntry(TypedDict):
     date: str | None  # ISO date
     name: str | None
     planned_min: int | None
+
+
+class CompletedActivity(TypedDict):
+    date: str | None  # ISO date in Melbourne
+    sport_name: str | None
+    minutes: int | None
+    distance_km: float | None
+    avg_hr: int | None
+    max_hr: int | None
+    training_load: int | None
+    name: str | None
+    activity_id: str
+    sport_type: int | None
 
 
 class CorosWriteError(Exception):
@@ -160,6 +175,33 @@ async def _remove_entities(coros_api, auth, schedule, entities) -> int:
     return returned_none
 
 
+async def _fetch_activities(coros_api, auth, start: str, end: str) -> list:
+    """Every activity summary from start to end (YYYYMMDD), up to MAX_PAGES pages."""
+    activities = []
+    for page in range(1, MAX_PAGES + 1):
+        batch, total = await coros_api.fetch_activities(auth, start, end, page=page, size=PAGE_SIZE)
+        activities.extend(batch)
+        if not batch or len(activities) >= (total or 0):
+            break
+    return activities
+
+
+def list_activities(creds: dict, day: date) -> list[CompletedActivity]:
+    """The activities completed on `day` (a Melbourne date)."""
+    coros_api = _import_coros_api()
+    iso = day.isoformat()
+
+    async def run():
+        auth = await _web_login(coros_api, creds)
+        # COROS's day filter may not be Melbourne's, so fetch a day either side and filter here.
+        return await _fetch_activities(coros_api, auth, _ymd(day - timedelta(days=1)), _ymd(day + timedelta(days=1)))
+
+    activities = [
+        {**_activity(s), "activity_id": s.activity_id, "sport_type": s.sport_type} for s in asyncio.run(run())
+    ]
+    return [a for a in activities if a["date"] == iso]
+
+
 def list_cadence_workouts(creds: dict, first_day: date, last_day: date) -> list[ScheduledEntry]:
     """Calendar entries named with CADENCE_WORKOUT_PREFIX from first_day to last_day, by date."""
     coros_api = _import_coros_api()
@@ -230,12 +272,7 @@ class CorosReader:
         auth = await _web_login(coros_api, creds)
 
         start, end = _ymd(today - timedelta(days=HISTORY_DAYS)), _ymd(today - timedelta(days=1))
-        activities = []
-        for page in range(1, MAX_PAGES + 1):
-            batch, total = await coros_api.fetch_activities(auth, start, end, page=page, size=PAGE_SIZE)
-            activities.extend(batch)
-            if not batch or len(activities) >= (total or 0):
-                break
+        activities = await _fetch_activities(coros_api, auth, start, end)
 
         records = await coros_api.fetch_daily_records(auth, start, end)
 

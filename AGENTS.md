@@ -58,6 +58,8 @@ cadence/
 │   ├── migrations/           # numbered SQL files, applied by python -m backend.db
 │   ├── secrets.py            # Secrets Manager in AWS, .env locally
 │   ├── config.yaml
+│   ├── lambda_package.py     # builds the Lambda zip: python -m backend.lambda_package
+│   ├── lambda-requirements.txt  # pinned deps coros-mcp needs (installed --no-deps)
 │   └── prompts/
 └── infra/
     ├── bootstrap/            # S3 state bucket, run once

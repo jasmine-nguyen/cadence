@@ -1,4 +1,4 @@
-"""Acceptance test for CAD-38: .gitignore keeps secrets, state and build output out of git,
+""".gitignore keeps secrets, state and build output out of git,
 while still committing the Terraform lock file and the .env example."""
 
 import subprocess
