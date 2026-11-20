@@ -13,9 +13,7 @@ Run from the repo root:  python -m backend.calendar_sync [--dry-run] [--user-id 
 """
 
 import argparse
-import json
 import sqlite3
-import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -28,21 +26,13 @@ from backend.coros_client import (
     remove_scheduled_workout,
     schedule_run,
 )
-from backend.db import Database, TursoDatabase, TursoError, connect
+from backend.cli_errors import fail
+from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
+from backend.planned_workouts import parse_steps, read_planned_workouts
 from backend.secrets import get_secrets
 from backend.week_suggestion import plan_dates
 
 Pair = tuple[str, str]  # (ISO date, full COROS name)
-
-_DESIRED_SQL = (
-    "SELECT w.id, w.scheduled_date, w.title, w.steps_json, w.coros_name"
-    " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
-    " WHERE w.user_id = ? AND w.status = 'planned' AND w.scheduled_date BETWEEN ? AND ?"
-    " AND (w.plan_id IS NULL OR p.status = 'active'"
-    " OR (p.status = 'paused' AND p.paused_until IS NOT NULL AND w.scheduled_date > p.paused_until))"
-    " ORDER BY w.scheduled_date"
-)
-
 
 @dataclass
 class CalendarChanges:
@@ -60,33 +50,10 @@ class _Desired:
     skipped: list[str] = field(default_factory=list)
 
 
-def _minutes(steps: list[dict]) -> float:
-    """Total minutes of coros-mcp steps, counting a repeat group ({"repeat": n, "steps": [...]}) n times."""
-    total = 0
-    for step in steps:
-        if "repeat" in step:
-            if type(step["repeat"]) is not int or step["repeat"] < 0:
-                raise ValueError("repeat must be a whole number")
-            total += step["repeat"] * _minutes(step["steps"])
-        else:
-            total += step["duration_minutes"]
-    return total
-
-
-def _parse_steps(steps_json) -> tuple[list[dict], float] | None:
-    """The coros-mcp step list and its total minutes, or None if it's missing, unparseable or zero minutes long."""
-    try:
-        steps = json.loads(steps_json)
-        minutes = _minutes(steps)
-    except (TypeError, ValueError, KeyError):
-        return None
-    return (steps, minutes) if isinstance(steps, list) and minutes > 0 else None
-
-
 def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
     desired = _Desired()
-    for row in database.execute(_DESIRED_SQL, (user_id, dates[0], dates[-1])):
-        day, parsed = row["scheduled_date"], _parse_steps(row["steps_json"])
+    for row in read_planned_workouts(database, user_id, dates[0], dates[-1]):
+        day, parsed = row["scheduled_date"], parse_steps(row["steps_json"])
         if parsed is None:
             desired.skipped.append(day)
             if row["coros_name"]:
@@ -157,16 +124,11 @@ def sync_calendar(database: Database, creds: dict, user_id: str, today: date, dr
     return changes
 
 
-def _fail(message: str) -> None:
-    print(f"error: {message}", file=sys.stderr)
-    sys.exit(1)
-
-
 def _only_user_id(database: Database) -> str:
-    rows = database.execute("SELECT id FROM users")
-    if len(rows) != 1:
-        _fail("expected exactly one user; pass --user-id")
-    return rows[0]["id"]
+    user_id = only_user_id(database)
+    if user_id is None:
+        fail("expected exactly one user; pass --user-id")
+    return user_id
 
 
 def main() -> None:
@@ -185,11 +147,11 @@ def main() -> None:
         stage = "COROS sync"
         sync_calendar(database, secrets, user_id, datetime.now(MELBOURNE).date(), dry_run=args.dry_run)
     except (TursoError, sqlite3.Error):
-        _fail("database request failed")
+        fail("database request failed")
     except CorosWriteError:
-        _fail("COROS write failed")
+        fail("COROS write failed")
     except Exception as error:  # coros-mcp and network errors: their text may hold credentials
-        _fail(f"{stage} failed ({type(error).__name__})")
+        fail(f"{stage} failed ({type(error).__name__})")
 
 
 if __name__ == "__main__":

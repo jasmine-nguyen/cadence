@@ -1,10 +1,70 @@
-"""Nightly run: all coaching logic lives here. No AWS knowledge (handler.py wraps it for Lambda)."""
+"""Nightly run: all coaching logic lives here. No AWS knowledge (handler.py wraps it for Lambda).
+
+Compares today's (Melbourne) planned workouts with the activities COROS recorded today, and
+decides whether the planner is needed. Read-only: nothing is written to the database or COROS.
+
+Run from the repo root:  python -m backend.nightly
+"""
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, datetime
+
+from backend.cli_errors import fail
+from backend.coros_client import MELBOURNE, list_activities
+from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
+from backend.planned_workouts import read_planned_workouts
+from backend.secrets import get_secrets
+from backend.workout_comparison import DayComparison, compare_day, needs_planner
 
 
-def run_nightly() -> None:
-    """Empty for now. Later cards fill in: read COROS → plan → write back."""
-    print("run_nightly: nothing to do yet")
+@dataclass
+class NightlyResult:
+    comparison: DayComparison
+    needs_planner: bool
+
+
+def _minutes(value) -> str:
+    return "?" if value is None else f"{value:g}"
+
+
+def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> NightlyResult:
+    """Compare today's plan with today's COROS activities. Prints one line per outcome and extra."""
+    day = today.isoformat()
+    planned = read_planned_workouts(database, user_id, day, day)
+    comparison = compare_day(planned, list_activities(creds, today))
+    for o in comparison.outcomes:
+        print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
+    for a in comparison.extras:
+        print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
+
+    result = NightlyResult(comparison, needs_planner(comparison, today))
+    if not result.needs_planner:
+        print("run_nightly: everything matches, no planner call")
+        return result
+    print("run_nightly: planner needed")
+    # The adjustment card calls the planner here.
+    return result
+
+
+def main() -> None:
+    secrets = get_secrets()
+    if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
+        fail("run_nightly: COROS credentials missing")
+    stage = "database"
+    try:
+        database = connect(secrets)
+        print(f"database: {'turso' if isinstance(database, TursoDatabase) else 'local'}")
+        user_id = only_user_id(database)
+        if user_id is None:
+            fail("run_nightly: expected exactly one user")
+        stage = "COROS read"
+        run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
+    except (TursoError, sqlite3.Error):
+        fail("run_nightly: database request failed")
+    except Exception as error:  # coros-mcp and network errors: their text may hold credentials
+        fail(f"run_nightly: {stage} failed ({type(error).__name__})")
 
 
 if __name__ == "__main__":
-    run_nightly()
+    main()

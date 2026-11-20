@@ -6,12 +6,16 @@ puts it in `sys.modules`, so code that imports `coros_mcp.coros_api` gets this.
 Raw schedule shape follows coros-mcp's fetch_schedule_raw: top-level `id`
 (plan id), `entities[]` (happenDay, idInPlan, planProgramId, planId) and
 `programs[]` (idInPlan, name, duration in seconds).
+
+Activities follow coros-mcp's ActivitySummary (activity_id, sport_type, start_time as a
+UTC epoch string, duration_seconds, distance_meters, ...). `fetch_activities` filters
+by the UTC date, like a server that doesn't know Melbourne's day.
 """
 
 import os
 import sys
 import types
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
@@ -36,6 +40,10 @@ def walk_run_steps(repeats=6):
     ]
 
 
+SPORT_NAMES = {100: "Running", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
+               402: "Strength"}
+
+
 def _ymd(offset):
     return (datetime.now(MELBOURNE).date() + timedelta(days=offset)).strftime("%Y%m%d")
 
@@ -55,6 +63,8 @@ class FakeCorosCalendar:
         self.strength_calls = []
         self.calls = []  # ("add" | "remove", name), in the order COROS saw them
         self.env_at_login = {}
+        self.activities = []  # SimpleNamespace, shaped like coros-mcp's ActivitySummary
+        self.activity_calls = []  # (start, end, page)
 
     def add_existing(self, offset, name, duration_secs):
         """Put an entry on the calendar `offset` days from Melbourne's today."""
@@ -62,6 +72,28 @@ class FakeCorosCalendar:
         self.entries.append(
             {"happenDay": int(_ymd(offset)), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs}
         )
+
+    def add_activity(
+        self, offset, sport_type=100, minutes=30, distance_km=None, hour=7, activity_id=None, name="Activity"
+    ):
+        """A completed activity starting at `hour`:00 Melbourne time, `offset` days from Melbourne's today."""
+        day = datetime.now(MELBOURNE).date() + timedelta(days=offset)
+        start = datetime.combine(day, time(hour), MELBOURNE)
+        self.next_id += 1
+        activity = types.SimpleNamespace(
+            activity_id=activity_id or f"act-{self.next_id}",
+            name=name,
+            sport_type=sport_type,
+            sport_name=SPORT_NAMES.get(sport_type, "Other"),
+            start_time=str(int(start.timestamp())),
+            duration_seconds=minutes * 60,
+            distance_meters=distance_km * 1000 if distance_km is not None else None,
+            avg_hr=135,
+            max_hr=150,
+            training_load=30,
+        )
+        self.activities.append(activity)
+        return activity.activity_id
 
     def names(self):
         return [entry["name"] for entry in self.entries]
@@ -135,6 +167,15 @@ class FakeCorosCalendar:
                 "enrichment_ok": True,
             }
 
+        async def fetch_activities(auth, start_day, end_day, page=1, size=30):
+            fake.activity_calls.append((start_day, end_day, page))
+            low, high = int(start_day), int(end_day)
+            chosen = [
+                a for a in fake.activities
+                if low <= int(datetime.fromtimestamp(int(a.start_time), timezone.utc).strftime("%Y%m%d")) <= high
+            ]
+            return chosen[(page - 1) * size: page * size], len(chosen)
+
         async def schedule_strength_workout(*args, **kwargs):
             fake.strength_calls.append((args, kwargs))
             return {}
@@ -152,6 +193,7 @@ class FakeCorosCalendar:
         api.fetch_schedule = fetch_schedule
         api.fetch_schedule_raw = fetch_schedule_raw
         api.schedule_workout = schedule_workout
+        api.fetch_activities = fetch_activities
         api.schedule_strength_workout = schedule_strength_workout
         api.remove_scheduled_workout = remove_scheduled_workout
         api.CorosAPIError = type("CorosAPIError", (Exception,), {})

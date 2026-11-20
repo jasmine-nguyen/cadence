@@ -1,6 +1,7 @@
 """QA tests for CAD-38: backend skeleton runs from the CLI, the Python pin matches CI,
 and the new .gitignore rules cover the edge cases without hiding tracked files."""
 
+import os
 import re
 import subprocess
 import sys
@@ -23,17 +24,22 @@ def _is_ignored(path: str) -> bool:
     return result.returncode == 0
 
 
-# [A1] (P0) `python -m backend.nightly` from the repo root → exit 0, prints the placeholder line.
-def test_nightly_module_runs_from_cli():
+# [A1] (P0) `python -m backend.nightly` with no credentials → exit 1 with a fixed message, no traceback.
+def test_nightly_module_without_coros_credentials_exits_1_cleanly(tmp_path):
+    env = {k: v for k, v in os.environ.items() if k != "CADENCE_AWS_SECRET_ID"}
+    env["PYTHONPATH"] = str(REPO_ROOT)
     result = subprocess.run(
         [sys.executable, "-m", "backend.nightly"],
-        cwd=REPO_ROOT,
+        cwd=tmp_path,  # no .env here
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,
     )
-    assert result.returncode == 0, result.stderr
-    assert "run_nightly" in result.stdout
+    assert result.returncode == 1, result.stderr
+    assert "run_nightly" in result.stderr
+    assert "COROS credentials missing" in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 # [A2] (P0) No file already tracked in git is matched by the ignore rules
