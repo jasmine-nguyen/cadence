@@ -5,6 +5,8 @@ coros-mcp (the shared in-memory COROS) and Turso (`backend_db` runs it on both b
 """
 
 import json
+import os
+import subprocess
 import sys
 from datetime import datetime, timedelta
 
@@ -14,6 +16,7 @@ from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
+from tests.support.repo import REPO_ROOT
 
 
 def test_a_day_that_went_to_plan_stops_early_and_a_missed_run_asks_the_planner(backend_db, monkeypatch, capsys):
@@ -222,3 +225,16 @@ def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypat
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.strip() == "error: run_nightly: database request failed"
     assert coros.login_calls == []
+
+
+def test_cli_without_coros_credentials_exits_1_cleanly(tmp_path):
+    # A real `python -m backend.nightly` run with no .env and no AWS secret: fixed message, no traceback.
+    env = {k: v for k, v in os.environ.items() if k != "CADENCE_AWS_SECRET_ID"}
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    result = subprocess.run(
+        [sys.executable, "-m", "backend.nightly"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 1, result.stderr
+    assert "run_nightly" in result.stderr
+    assert "COROS credentials missing" in result.stderr
+    assert "Traceback" not in result.stderr

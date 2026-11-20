@@ -42,7 +42,7 @@ tests/       Python tests
 
 ```bash
 npm install && npx expo start        # phone app (press i for the iOS simulator)
-python3 -m pytest                    # backend tests
+.venv/bin/python -m pytest           # backend tests (setup: see CLAUDE.md)
 ```
 
 Decision records live in Jas's private Obsidian vault (`projects/cadence/adr/`); the backlog is in Linear. Agent and contributor notes are in [`AGENTS.md`](./AGENTS.md).

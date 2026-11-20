@@ -2,7 +2,7 @@
 
 # Setup
 
-Run `pip install -r requirements.txt` before using the build graph. If in a worktree, create a venv first: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`, then use `.venv/bin/python` to run the script.
+Create the root venv once (in a worktree too: each needs its own), and install again whenever a `requirements*.txt` changes: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r backend/requirements.txt -r backend/requirements-dev.txt`. Then use `.venv/bin/python` for the build graph and the backend tests. Cloud sessions do this automatically (`.claude/hooks/cloud-setup.sh`).
 
 # Architecture
 

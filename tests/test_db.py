@@ -1,11 +1,19 @@
 """The database module: one code path to Turso (over HTTPS) or a local SQLite file,
-plus numbered SQL migrations applied in order, once each, all-or-nothing per file."""
+numbered SQL migrations applied in order, once each, all-or-nothing per file, and the core
+tables migration's rules and foreign keys. Turso errors never carry the URL or token."""
 
+import socket
 import sqlite3
 
 import pytest
 
 from backend import db
+from tests.support.core_rows import CREATED_AT, DAY
+from tests.support.core_rows import adjustment_row as _adjustment
+from tests.support.core_rows import new_id as _new_id
+from tests.support.core_rows import plan_row as _plan
+from tests.support.core_rows import user_row as _user
+from tests.support.core_rows import workout_row as _workout
 from tests.support.database import TOKEN
 
 MIGRATION_0001 = """
@@ -165,3 +173,371 @@ def test_cli_in_local_mode_lists_applied_files_then_reports_failures_with_exit_1
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": ""})
     assert code == 1
     assert err.startswith("error: ") and "Traceback" not in err
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://evil.example", "http://evil.example:8080/db", "ftp://cadence.turso.io", "cadence.turso.io", "https://"],
+)
+def test_non_https_turso_url_is_refused_without_echoing_it(url):
+    with pytest.raises(db.TursoError) as caught:
+        db.connect({"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
+    assert str(caught.value) == "Turso URL must use https"
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("libsql://cadence-jas.turso.io", "https://cadence-jas.turso.io"),
+        ("https://cadence-jas.turso.io/", "https://cadence-jas.turso.io"),
+        ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+        ("http://localhost:8080/", "http://localhost:8080"),
+    ],
+)
+def test_libsql_is_rewritten_to_https_and_plain_http_allowed_only_for_localhost(raw, expected):
+    assert db._turso_base_url(raw) == expected
+
+
+def test_missing_token_is_refused_before_any_request(fake_turso):
+    url, server = fake_turso(TOKEN)
+    with pytest.raises(db.TursoError, match="TURSO_AUTH_TOKEN is not set"):
+        db.connect({"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": " "})
+    assert server.requests == []
+
+
+def _unused_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.mark.parametrize(
+    "case, sql, expected",
+    [
+        ("wrong_token", "SELECT 1", "Turso request failed: HTTP 401"),
+        ("unreachable", "SELECT 1", "Turso unreachable"),
+        ("sql_error", "SELECT * FROM no_such_table WHERE x = ?", "Turso SQL error"),
+    ],
+)
+def test_turso_errors_never_contain_token_url_or_arguments(fake_turso, case, sql, expected):
+    url, _ = fake_turso(TOKEN)
+    if case == "wrong_token":
+        database = db.TursoDatabase(url, "wrong-" + TOKEN)
+    elif case == "unreachable":
+        database = db.TursoDatabase(f"http://127.0.0.1:{_unused_port()}", TOKEN)
+    else:
+        database = db.TursoDatabase(url, TOKEN)
+    params = (TOKEN,) if "?" in sql else ()
+    with pytest.raises(db.TursoError) as caught:
+        database.execute(sql, params)
+    message = str(caught.value)
+    assert message.startswith(expected)
+    assert TOKEN not in message and "127.0.0.1" not in message
+    assert caught.value.__cause__ is None
+
+
+def test_turso_non_json_reply_raises_fixed_error(fake_turso):
+    url, server = fake_turso(TOKEN)
+    server.reply_html = True
+    with pytest.raises(db.TursoError) as caught:
+        db.TursoDatabase(url, TOKEN).execute("SELECT 1")
+    assert str(caught.value) == "Turso returned an unexpected reply"
+
+
+def test_turso_redirect_is_not_followed_so_the_token_never_reaches_another_host(fake_turso):
+    # [A1] urllib follows a 302 on POST as a GET and keeps the Authorization header,
+    # so a redirect to any plain-http host would carry the token unencrypted.
+    _, elsewhere = fake_turso("someone-else")
+    url, server = fake_turso(TOKEN)
+    server.redirect_to = elsewhere.url + "/steal"
+    with pytest.raises(db.TursoError):
+        db.TursoDatabase(url, TOKEN).execute("SELECT 1")
+    assert all(TOKEN not in (header or "") for header in elsewhere.authorizations)
+
+
+@pytest.mark.parametrize(
+    "names, expected",
+    [
+        (["0001_create_runs.sql", "create_more.sql"], "bad migration file name: create_more.sql"),
+        (["0001_Create-Runs.sql"], "bad migration file name: 0001_Create-Runs.sql"),
+        (["0001_create_runs.sql", "0001_create_plans.sql"], "duplicate migration number"),
+    ],
+)
+def test_misnamed_or_duplicate_migration_files_are_rejected_before_anything_runs(tmp_path, names, expected):
+    _assert_rejected_before_anything_runs(tmp_path, {name: "CREATE TABLE x (id INTEGER);" for name in names}, expected)
+
+
+@pytest.mark.parametrize("control", ["COMMIT;", "begin transaction;", "-- tidy up\nROLLBACK;", "SAVEPOINT s;"])
+def test_a_migration_that_manages_its_own_transaction_is_rejected_before_anything_runs(tmp_path, control):
+    files = {"0001_create_x.sql": "CREATE TABLE x (id INTEGER);", "0002_more.sql": f"CREATE TABLE y (id INTEGER);\n{control}"}
+    _assert_rejected_before_anything_runs(tmp_path, files, "must not manage transactions: 0002_more.sql")
+
+
+def _assert_rejected_before_anything_runs(tmp_path, files, expected):
+    migrations = tmp_path / "migrations"
+    migrations.mkdir()
+    for name, sql in files.items():
+        (migrations / name).write_text(sql, encoding="utf-8")
+    database = db.connect({}, local_path=tmp_path / "cadence.db")
+    with pytest.raises(db.MigrationError, match=expected):
+        db.apply_migrations(database, migrations)
+    assert database.execute("SELECT name FROM sqlite_master WHERE name = 'x'") == []
+
+
+CORE_TABLES = {"users", "plans", "life_events", "adjustments", "workouts", "feedback"}
+
+
+def _feedback(user_id, workout_id, felt):
+    return (
+        "INSERT INTO feedback (id, user_id, workout_id, felt, created_at) VALUES (?, ?, ?, ?, ?)",
+        (_new_id(), user_id, workout_id, felt, CREATED_AT),
+    )
+
+
+def _count(database, table):
+    return database.execute(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
+
+
+def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_and_bad_feedback(backend_db):
+    database, backend_name, _, _ = backend_db
+
+    # The real migrations folder builds the six core tables, once.
+    assert db.apply_migrations(database) == ["0001_create_core_tables.sql"]
+    assert db.apply_migrations(database) == []
+    tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert CORE_TABLES <= tables
+
+    user_id, plan_id = _new_id(), _new_id()
+    first_id, done_id = _new_id(), _new_id()
+    database.batch([
+        _user(user_id),
+        _plan(plan_id, user_id),
+        _workout(user_id, plan_id, workout_id=first_id),
+        # A done run on another day, carrying its COROS activity id.
+        _workout(user_id, plan_id, day="2026-11-18", status="done", coros_activity_id="coros-act-1", workout_id=done_id),
+        # Ad-hoc runs (no plan) on the same day as a planned one are exempt from one-per-day,
+        # and many workouts may have no COROS activity yet.
+        _workout(user_id, None),
+        _workout(user_id, None),
+    ])
+    # Feedback takes the app's three values.
+    for felt in ("easy", "just_right", "hard"):
+        workout_id = _new_id()
+        database.batch([_workout(user_id, None, day="2026-11-17", workout_id=workout_id), _feedback(user_id, workout_id, felt)])
+    database.batch([_feedback(user_id, done_id, "hard")])
+
+    missing = _new_id()
+    refused = {
+        "second live planned workout on the same day": ("workouts", _workout(user_id, plan_id)),
+        "workout for a missing user": ("workouts", _workout(missing, None, day="2026-11-25")),
+        "workout on a missing plan": ("workouts", _workout(user_id, missing, day="2026-11-25")),
+        "feedback on a missing workout": ("feedback", _feedback(user_id, missing, "easy")),
+        "feedback outside easy/just_right/hard": ("feedback", _feedback(user_id, first_id, "great")),
+        "second feedback for one workout": ("feedback", _feedback(user_id, done_id, "easy")),
+        "same COROS activity on two workouts": ("workouts", _workout(user_id, None, coros_activity_id="coros-act-1")),
+        "second active plan": ("plans", _plan(_new_id(), user_id)),
+    }
+    for case, (table, statement) in refused.items():
+        before = _count(database, table)
+        with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+            database.batch([statement])
+            pytest.fail(f"{backend_name}: {case} was accepted")
+        assert _count(database, table) == before, f"{backend_name}: {case} left a row behind"
+
+    # Plans change by replacing, never editing: the old row becomes `replaced`, the new one
+    # carries the adjustment that made it, and the day still has exactly one live workout.
+    adjustment_id = _new_id()
+    database.batch([
+        ("UPDATE workouts SET status = 'replaced' WHERE id = ?", (first_id,)),
+        _adjustment(adjustment_id, user_id, plan_id),
+        _workout(user_id, plan_id, adjustment_id=adjustment_id),
+    ])
+    live = database.execute(
+        "SELECT adjustment_id FROM workouts WHERE plan_id = ? AND scheduled_date = ? AND status = 'planned'",
+        (plan_id, DAY),
+    )
+    assert live == [{"adjustment_id": adjustment_id}]
+
+
+def _migrated_user_and_plan(database):
+    db.apply_migrations(database)
+    user_id, plan_id = _new_id(), _new_id()
+    database.batch([_user(user_id), _plan(plan_id, user_id)])
+    return user_id, plan_id
+
+
+def _life_event(user_id, kind="sick"):
+    return (
+        "INSERT INTO life_events (id, user_id, kind, start_date, created_at) VALUES (?, ?, ?, '2026-11-19', ?)",
+        (_new_id(), user_id, kind, CREATED_AT),
+    )
+
+
+def test_single_execute_calls_also_refuse_missing_references(backend_db):
+    # [A1] Foreign keys hold on a lone `execute`, not just inside `batch`.
+    database, backend_name, _, _ = backend_db
+    user_id, plan_id = _migrated_user_and_plan(database)
+    missing = _new_id()
+    for case, (sql, params) in {
+        "workout for a missing user": _workout(missing, None),
+        "workout on a missing adjustment": _workout(user_id, plan_id, adjustment_id=missing),
+        "feedback on a missing workout": _feedback(user_id, missing, "easy"),
+        "adjustment on a missing plan": _adjustment(_new_id(), user_id, missing),
+    }.items():
+        with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+            database.execute(sql, params)
+            pytest.fail(f"{backend_name}: {case} was accepted")
+    assert _count(database, "workouts") == 0 and _count(database, "feedback") == 0
+
+
+def test_a_batch_with_one_broken_link_saves_none_of_its_rows(backend_db):
+    # [A2] A user plus a workout on a missing plan, in one batch: the user isn't saved either.
+    database, _, _, _ = backend_db
+    db.apply_migrations(database)
+    user_id = _new_id()
+    with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+        database.batch([_user(user_id), _workout(user_id, _new_id())])
+    assert _count(database, "users") == 0
+    assert _count(database, "workouts") == 0
+
+
+def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(backend_db):
+    # [A3]
+    database, _, _, _ = backend_db
+    user_id, plan_id = _migrated_user_and_plan(database)
+    sql, params = _adjustment(_new_id(), user_id, plan_id)
+    linked_sql = sql.replace("(id, user_id,", "(life_event_id, id, user_id,").replace("VALUES (?,", "VALUES (?, ?,")
+    with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+        database.batch([(linked_sql, (_new_id(), *params))])
+    event_sql, event_params = _life_event(user_id)
+    database.batch([(event_sql, event_params), (linked_sql, (event_params[0], *_adjustment(_new_id(), user_id, plan_id)[1]))])
+    assert _count(database, "adjustments") == 1
+
+
+@pytest.mark.parametrize(
+    "first_status, second_status, accepted",
+    [
+        ("done", "planned", False),  # a done run is still the day's live workout
+        ("planned", "done", False),
+        ("skipped", "planned", True),  # skipped, missed and replaced days can be planned again
+        ("missed", "planned", True),
+        ("replaced", "planned", True),
+        ("planned", "skipped", True),
+    ],
+)
+def test_only_planned_or_done_count_as_the_days_live_workout(backend_db, first_status, second_status, accepted):
+    # [A4]
+    database, backend_name, _, _ = backend_db
+    user_id, plan_id = _migrated_user_and_plan(database)
+    database.batch([_workout(user_id, plan_id, status=first_status)])
+    second = _workout(user_id, plan_id, status=second_status)
+    if accepted:
+        database.batch([second])
+        assert _count(database, "workouts") == 2
+    else:
+        with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+            database.batch([second])
+        assert _count(database, "workouts") == 1, backend_name
+
+
+def test_two_users_can_each_have_an_active_plan_and_a_workout_on_the_same_day(backend_db):
+    # [A5] Both unique indexes are per user.
+    database, _, _, _ = backend_db
+    first_user, first_plan = _migrated_user_and_plan(database)
+    second_user, second_plan = _new_id(), _new_id()
+    database.batch([
+        _user(second_user),
+        _plan(second_plan, second_user),
+        _workout(first_user, first_plan),
+        _workout(second_user, second_plan),
+    ])
+    assert _count(database, "plans") == 2 and _count(database, "workouts") == 2
+
+
+@pytest.mark.parametrize(
+    "existing_status, new_status, accepted",
+    [
+        ("paused", "active", False),  # a paused plan still blocks a second live plan
+        ("active", "paused", False),
+        ("finished", "active", True),
+        ("replaced", "active", True),
+    ],
+)
+def test_a_paused_plan_blocks_a_new_one_but_a_finished_or_replaced_plan_does_not(
+    backend_db, existing_status, new_status, accepted
+):
+    # [A6]
+    database, _, _, _ = backend_db
+    db.apply_migrations(database)
+    user_id = _new_id()
+    database.batch([_user(user_id), _plan(_new_id(), user_id, status=existing_status)])
+    second = _plan(_new_id(), user_id, status=new_status)
+    if accepted:
+        database.batch([second])
+        assert _count(database, "plans") == 2
+    else:
+        with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+            database.batch([second])
+        assert _count(database, "plans") == 1
+
+
+def test_values_outside_the_allowed_lists_are_refused(backend_db):
+    # [A7] Each CHECK refuses a value the app never sends; the edges of days_per_week are kept.
+    database, backend_name, _, _ = backend_db
+    user_id, plan_id = _migrated_user_and_plan(database)
+
+    def finished(days):  # a finished plan, so the one-active-plan rule doesn't interfere
+        sql, _ = _plan(None, None)
+        return sql.replace("'5k', 4,", "'5k', ?,"), (_new_id(), user_id, days, "finished", CREATED_AT)
+
+    database.batch([finished(1), finished(7)])
+
+    workout_sql, workout_params = _workout(user_id, None)
+    adj_sql, adj_params = _adjustment(_new_id(), user_id, plan_id)
+    refused = {
+        "days_per_week 0": finished(0),
+        "days_per_week 8": finished(8),
+        "goal_type marathon": (_plan(_new_id(), user_id)[0].replace("'5k'", "'marathon'"), _plan(_new_id(), user_id, "finished")[1]),
+        "plan status archived": _plan(_new_id(), user_id, status="archived"),
+        "workout type swim": (workout_sql.replace("'run'", "'swim'"), workout_params),
+        "workout status cancelled": _workout(user_id, None, status="cancelled"),
+        "skip_reason lazy": (
+            workout_sql.replace("coros_activity_id,", "coros_activity_id, skip_reason,").replace("?, ?)", "?, ?, 'lazy')"),
+            workout_params,
+        ),
+        "life event kind cold": _life_event(user_id, kind="cold"),
+        "adjustment source manual": (adj_sql.replace("'app_edit'", "'manual'"), adj_params),
+        "adjustment kind holiday": (adj_sql.replace("'reschedule'", "'holiday'"), adj_params),
+        "used_ai 2": (adj_sql.replace(" 0, ?)", " 2, ?)"), adj_params),
+        "units m": (
+            "INSERT INTO users (id, email, units, created_at) VALUES (?, ?, 'm', ?)",
+            (_new_id(), "units@example.test", CREATED_AT),
+        ),
+        "sex other": (
+            "INSERT INTO users (id, email, sex, created_at) VALUES (?, ?, 'other', ?)",
+            (_new_id(), "sex@example.test", CREATED_AT),
+        ),
+        "duplicate email": _user(user_id)[0:1] + ((_new_id(), f"{user_id}@example.test", CREATED_AT),),
+    }
+    for case, statement in refused.items():
+        with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
+            database.batch([statement])
+            pytest.fail(f"{backend_name}: {case} was accepted")
+    assert _count(database, "plans") == 3
+
+
+def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):
+    # [A8] If Turso rejects the pragma, nothing is written with foreign keys silently off.
+    url, server = fake_turso(TOKEN)
+    database = db.connect({"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
+    db.apply_migrations(database)
+    real_run_stmt = server._run_stmt
+
+    def refuse_pragma(stmt):
+        if stmt["sql"].upper().startswith("PRAGMA FOREIGN_KEYS"):
+            return None, {"message": "pragma not allowed", "code": "SQLITE_AUTH"}
+        return real_run_stmt(stmt)
+
+    monkeypatch.setattr(server, "_run_stmt", refuse_pragma)
+    with pytest.raises(db.TursoError):
+        database.execute(*_workout(_new_id(), None))

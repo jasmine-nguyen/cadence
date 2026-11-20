@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 
 from backend import lambda_package
+from tests.support.repo import REPO_ROOT
 
-REAL_BACKEND = Path(__file__).resolve().parent.parent / "backend"
+REAL_BACKEND = REPO_ROOT / "backend"
 COROS_MCP_LINE = next(
     line.strip()
     for line in (REAL_BACKEND / "requirements.txt").read_text(encoding="utf-8").splitlines()

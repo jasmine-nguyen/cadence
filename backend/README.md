@@ -15,6 +15,8 @@ python3.12 -m venv backend/.venv
 backend/.venv/bin/pip install -r backend/requirements.txt
 ```
 
+To run the tests from this venv too, also install `backend/requirements-dev.txt`.
+
 `backend/requirements.txt` holds the backend's dependencies only. The root
 `requirements.txt` is for the build-graph tooling; don't mix them.
 
@@ -177,7 +179,7 @@ Read-only: nothing is written to the database or COROS yet; the adjustment card 
 - **22:00 cut-off:** an activity finished after the 22:00 run counts as missed. That's
   the cautious side: the planner gets asked.
 
-## Suggest a week (CAD-95)
+## Suggest a week
 
 Reads your COROS data (last 28 days of activities, nightly sleep-HRV, resting
 HR, training load, and what's already on the calendar for the next 7 days),
