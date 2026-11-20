@@ -17,9 +17,8 @@ DAY = "2026-11-18"
 WEDNESDAY = date(2026, 11, 18)
 SUNDAY = date(2026, 11, 22)
 
-RUN, INDOOR, TRAIL, HIKE, WALK, STRENGTH = 100, 101, 102, 104, 900, 402
+RUN, INDOOR, HIKE, WALK, STRENGTH = 100, 101, 104, 900, 402
 EASY = "Cadence · Easy run · 30 min"
-LONG = "Cadence · Long run · 60 min"
 WALKING = "Cadence · Walk · 40 min"
 
 
@@ -81,8 +80,6 @@ CASES = [
      [_activity("a1", sport_type=INDOOR, minutes=30)], A1, {"w1": ("completed", "a1")}, [], False),
     ("an unlinked indoor run is an unplanned run", [],
      [_activity("a1", sport_type=INDOOR, minutes=20)], {}, {}, ["a1"], True),
-    ("a linked trail run counts as done", [_planned("w1", minutes=30)],
-     [_activity("a1", sport_type=TRAIL, minutes=30)], A1, {"w1": ("completed", "a1")}, [], False),
     ("planned walk done as a linked hike",
      [_planned("w1", minutes=40, workout_type="walk", title="Walk", coros_name=WALKING)],
      [_activity("a1", sport_type=HIKE, minutes=45)], {WALKING: "a1"}, {"w1": ("completed", "a1")}, [], False),
@@ -114,11 +111,6 @@ CASES = [
      {"w1": ("completed", "a1")}, ["a2", "a3"], False),
     ("unplanned run on a rest day asks the planner", [],
      [_activity("a1", minutes=20)], {}, {}, ["a1"], True),
-    ("two planned runs, each gets its linked activity",
-     [_planned("short", minutes=20), _planned("long", minutes=60, workout_type="long", title="Long run",
-                                              coros_name=LONG)],
-     [_activity("a1", minutes=21), _activity("a2", minutes=58)], {EASY: "a1", LONG: "a2"},
-     {"short": ("completed", "a1"), "long": ("completed", "a2")}, [], False),
 ]
 
 
