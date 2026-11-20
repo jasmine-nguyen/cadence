@@ -32,6 +32,18 @@ MUST_BE_IGNORED = [
     "infra/main/terraform.tfstate",
     "infra/main/terraform.tfstate.backup",
     "infra/main/prod.tfvars",
+    "infra/main/terraform.tfvars.json",
+    "infra/main/nested/terraform.tfstate",
+    # Env variants, nested token caches, build and test output
+    ".env.local",
+    "backend/.env.dev",
+    "backend/.tokens/coros.json",
+    "backend/cache/token_coros.json",
+    "backend/build/nightly.py",
+    "backend/package/lib/x.py",
+    ".pytest_cache/v/cache",
+    ".coverage",
+    "backend/.venv/bin/python",
 ]
 
 MUST_BE_COMMITTABLE = [
@@ -60,3 +72,12 @@ def test_gitignore_keeps_secrets_state_and_build_output_out_but_commits_lock_fil
 
     assert not_ignored == [], f"these should be ignored: {not_ignored}"
     assert wrongly_ignored == [], f"these should be committable: {wrongly_ignored}"
+
+
+def test_no_tracked_file_is_ignored():
+    # e.g. `**/token*.json` or `*.zip` must not swallow an existing app file.
+    result = subprocess.run(
+        ["git", "ls-files", "--cached", "--ignored", "--exclude-standard"],
+        cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.strip() == "", f"tracked files now ignored:\n{result.stdout}"

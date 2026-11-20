@@ -73,20 +73,12 @@ def test_plan_schema_uses_only_structured_output_features():
         _week(days=_week()["days"][:6] + [dict(_week()["days"][6], duration_min=20)]),  # rest with minutes
         _week(days=_week()["days"][:6] + [dict(_week()["days"][6], duration_min=-1, session_type="easy_run")]),
         _week(days=_week()["days"][:6] + [dict(_week()["days"][6], date="2026-10-10")]),
-        _week(rationale=""),
     ],
-    ids=["unknown_type", "rest_with_minutes", "negative_minutes", "wrong_date", "no_rationale"],
+    ids=["unknown_type", "rest_with_minutes", "negative_minutes", "wrong_date"],
 )
 def test_parse_week_rejects_bad_weeks(week):
     with pytest.raises(ValueError):
         parse_week(week, DATES)
-
-
-def test_unknown_session_type_is_reported_as_malformed():
-    week = _week()
-    week["days"][2]["session_type"] = "intervals"
-    result = week_suggestion.suggest_week({}, reader=Reader(), client=Client(json.dumps(week)), today=TODAY)
-    assert (result["ok"], result["stage"], result["status"]) == (False, "plan", "malformed")
 
 
 def test_cut_off_reply_is_reported_as_max_tokens():

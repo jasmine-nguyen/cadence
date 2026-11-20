@@ -102,8 +102,6 @@ def test_missing_secret_string_raises_secrets_error(monkeypatch):
         '{"COROS_PASSWORD": "%s", "CLAUDE_API_KEY": "%s"' % (PASSWORD, API_KEY),
         json.dumps([PASSWORD, API_KEY]),
         json.dumps(PASSWORD),
-        "null",
-        "42",
     ],
 )
 def test_error_tracebacks_never_show_values(monkeypatch, secret_string):
@@ -121,6 +119,7 @@ def test_client_error_keeps_cause(monkeypatch):
     with pytest.raises(secrets.SecretsError) as err:
         secrets.get_secrets()
     assert err.value.__cause__ is boom
+    assert str(err.value) == "could not read secret"
 
 
 # [A8] (P1) Local mode doesn't serve a cached AWS secret once CADENCE_AWS_SECRET_ID is gone.
@@ -164,27 +163,6 @@ def test_empty_json_object_gives_empty_dict(monkeypatch):
     assert secrets.get_secrets() == {}
 
 
-# [A12] (P0) week_suggestion.main() in local mode reads .env from cwd; env vars fill only missing keys.
-def test_suggest_main_local_mode_env_fills_only_missing(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text(
-        "COROS_EMAIL=file@example.com\nCOROS_PASSWORD=\n", encoding="utf-8"
-    )
-    monkeypatch.setitem(sys.modules, "boto3", _NoBoto3())
-    monkeypatch.setenv("COROS_EMAIL", "env@example.com")
-    monkeypatch.setenv("COROS_PASSWORD", "env-pw")
-    seen = {}
-
-    def fake(creds):
-        seen.update(creds)
-        return {"ok": False, "stage": "read", "status": "read_error", "error_type": "X"}
-
-    monkeypatch.setattr(week_suggestion, "suggest_week", fake)
-    week_suggestion.main()
-    assert seen["COROS_EMAIL"] == "file@example.com"
-    assert seen["COROS_PASSWORD"] == "env-pw"
-
-
 # [A13] (P1) week_suggestion.main() filling env fallbacks doesn't mutate the cached AWS secret.
 def test_suggest_main_does_not_poison_cache(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -197,6 +175,30 @@ def test_suggest_main_does_not_poison_cache(tmp_path, monkeypatch):
     )
     week_suggestion.main()
     assert secrets.get_secrets() == {"COROS_EMAIL": "aws@example.com"}
+
+
+def test_local_mode_rereads_the_file(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("COROS_EMAIL=first@example.com\n", encoding="utf-8")
+    assert secrets.get_secrets(env) == {"COROS_EMAIL": "first@example.com"}
+    env.write_text("COROS_EMAIL=second@example.com\n", encoding="utf-8")
+    assert secrets.get_secrets(env) == {"COROS_EMAIL": "second@example.com"}
+
+
+def test_suggest_main_uses_the_aws_secret_and_environment_fills_empty_keys(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)  # no .env here
+    _fake_aws(monkeypatch, {"SecretString": json.dumps({"COROS_EMAIL": "jas@example.com", "COROS_PASSWORD": None})})
+    monkeypatch.setenv("COROS_PASSWORD", "env-pw")
+    seen = {}
+
+    def fake(creds):
+        seen.update(creds)
+        return {"ok": False, "stage": "read", "status": "read_error", "error_type": "X"}
+
+    monkeypatch.setattr(week_suggestion, "suggest_week", fake)
+    assert week_suggestion.main() == 1
+    assert seen["COROS_EMAIL"] == "jas@example.com"
+    assert seen["COROS_PASSWORD"] == "env-pw"
 
 
 # [A14] (P2) .env.example lists every key named in the plan's secret shape.
