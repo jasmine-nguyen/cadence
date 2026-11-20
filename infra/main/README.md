@@ -10,6 +10,20 @@ The main Terraform stack:
   Terraform, so they stay out of code and state.
 - CloudWatch logs.
 
+## Lambda code
+
+The Lambda deploys `backend/build/cadence-lambda.zip`. Build it before
+`terraform plan` (see `backend/README.md`):
+
+```sh
+python -m backend.lambda_package   # from the repo root
+```
+
+The Lambda resource points at it with
+`filename = "../../backend/build/cadence-lambda.zip"` and
+`source_code_hash = filebase64sha256("../../backend/build/cadence-lambda.zip")`.
+The zip is deterministic, so unchanged code doesn't redeploy.
+
 ## State
 
 State lives in the bucket created by `infra/bootstrap` (run that first), under
