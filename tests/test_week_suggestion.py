@@ -1,4 +1,4 @@
-"""Acceptance tests for CAD-95 slice 1: suggested week on the Mac.
+"""Acceptance tests: the suggested week on the Mac.
 
 Seam: `backend.week_suggestion.suggest_week(creds, reader=..., client=..., today=...)`.
 Stand-ins replace only the system boundaries: the COROS reader (network) and the

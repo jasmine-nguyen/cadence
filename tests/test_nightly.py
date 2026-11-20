@@ -1,4 +1,4 @@
-"""Acceptance test for CAD-38: the empty nightly job runs locally, with no AWS involved."""
+"""Acceptance test: the empty nightly job runs locally, with no AWS involved."""
 
 from backend.nightly import run_nightly
 

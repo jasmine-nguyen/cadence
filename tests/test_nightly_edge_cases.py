@@ -1,4 +1,4 @@
-"""QA tests for CAD-38: backend skeleton runs from the CLI, the Python pin matches CI,
+"""Edge cases of the backend skeleton: the nightly job runs from the CLI, the Python pin matches CI,
 and the new .gitignore rules cover the edge cases without hiding tracked files."""
 
 import re
