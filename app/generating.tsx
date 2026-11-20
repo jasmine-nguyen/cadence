@@ -88,6 +88,8 @@ export default function Generating() {
   const router = useRouter();
   const { onboarding, setOnboarding, activateNewPlan } = useStore();
   const goal = onboarding.goal.type ?? '5k';
+  const runDays = onboarding.goal.runDaysPerWeek ?? 4;
+  const strengthDays = onboarding.goal.strengthDaysPerWeek ?? 0;
   // number of completed steps; the next one is "active".
   const [done, setDone] = useState(2);
 
@@ -99,7 +101,7 @@ export default function Generating() {
       setTimeout(() => {
         setOnboarding((prev) => ({ ...prev, generating: false }));
         // A next plan (after Plan · Finished) must land on Today · Planned.
-        activateNewPlan(goal);
+        activateNewPlan(goal, runDays, strengthDays);
         // First run: (tabs) isn't in the stack yet, so this replaces Generating.
         // Next plan: pops back to the existing (tabs), clearing the
         // Plan · Finished modal and onboarding that were pushed on top of it.
@@ -107,7 +109,7 @@ export default function Generating() {
       }, 3800),
     );
     return () => timers.forEach(clearTimeout);
-  }, [router, setOnboarding, activateNewPlan, goal]);
+  }, [router, setOnboarding, activateNewPlan, goal, runDays, strengthDays]);
 
   return (
     <Screen>

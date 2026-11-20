@@ -7,7 +7,12 @@ export interface OnboardingState {
   step: 1 | 2 | 3;
   profile: { age?: number; weight?: number; height?: number; sex?: Sex };
   background: { ability?: Ability; frequency?: 0 | 1 | 2 | 3; injuries: Injury[] };
-  goal: { type?: GoalType; targetDate?: string; daysPerWeek?: number };
+  goal: {
+    type?: GoalType;
+    targetDate?: string;
+    runDaysPerWeek?: number;
+    strengthDaysPerWeek?: number;
+  };
   generating: boolean;
 }
 
@@ -46,6 +51,9 @@ export interface PlanState {
   /** The goal this plan was built for. Owned by the plan, not the onboarding
    *  answers, which "What's next?" rewrites for the next plan. */
   goalType: GoalType;
+  /** The weekly split this plan was built with (rules: `src/state/weeklySplit.ts`). */
+  runDaysPerWeek: number;
+  strengthDaysPerWeek: number;
   pausedAt: string | null;
   progress: PlanProgress;
   week: WeekDay[];
