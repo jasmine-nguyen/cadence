@@ -1,6 +1,6 @@
 """A stand-in for coros-mcp's `coros_mcp.coros_api`, with an in-memory calendar.
 
-Used by the backend COROS client tests. `install(monkeypatch)`
+Used by every test that reaches COROS. `install(monkeypatch)`
 puts it in `sys.modules`, so code that imports `coros_mcp.coros_api` gets this.
 
 Raw schedule shape follows coros-mcp's fetch_schedule_raw: top-level `id`
@@ -9,7 +9,8 @@ Raw schedule shape follows coros-mcp's fetch_schedule_raw: top-level `id`
 
 Activities follow coros-mcp's ActivitySummary (activity_id, sport_type, start_time as a
 UTC epoch string, duration_seconds, distance_meters, ...). `fetch_activities` filters
-by the UTC date, like a server that doesn't know Melbourne's day.
+by the UTC date, like a server that doesn't know Melbourne's day; one with no start
+time is always returned. `reported_total` and `raw_schedule` override what the server says.
 """
 
 import os
@@ -65,6 +66,10 @@ class FakeCorosCalendar:
         self.env_at_login = {}
         self.activities = []  # SimpleNamespace, shaped like coros-mcp's ActivitySummary
         self.activity_calls = []  # (start, end, page)
+        self.reported_total = None  # a total that disagrees with the activities, e.g. a runaway server
+        self.daily_records = []  # SimpleNamespace, shaped like coros-mcp's daily records
+        self.daily_calls = []  # (start, end)
+        self.raw_schedule = None  # a fetch_schedule_raw reply to return as is
 
     def add_existing(self, offset, name, duration_secs):
         """Put an entry on the calendar `offset` days from Melbourne's today."""
@@ -138,7 +143,7 @@ class FakeCorosCalendar:
 
         async def fetch_schedule_raw(auth, start_day, end_day):
             fake.raw_calls.append((start_day, end_day))
-            return _raw(start_day, end_day)
+            return fake.raw_schedule if fake.raw_schedule is not None else _raw(start_day, end_day)
 
         async def schedule_workout(auth, name, steps, happen_day, sport_type=2, intensity_type=None, sort_no=1):
             fake.calls.append(("add", name))
@@ -172,9 +177,15 @@ class FakeCorosCalendar:
             low, high = int(start_day), int(end_day)
             chosen = [
                 a for a in fake.activities
-                if low <= int(datetime.fromtimestamp(int(a.start_time), timezone.utc).strftime("%Y%m%d")) <= high
+                if a.start_time is None
+                or low <= int(datetime.fromtimestamp(int(a.start_time), timezone.utc).strftime("%Y%m%d")) <= high
             ]
-            return chosen[(page - 1) * size: page * size], len(chosen)
+            total = fake.reported_total if fake.reported_total is not None else len(chosen)
+            return chosen[(page - 1) * size: page * size], total
+
+        async def fetch_daily_records(auth, start_day, end_day):
+            fake.daily_calls.append((start_day, end_day))
+            return fake.daily_records
 
         async def schedule_strength_workout(*args, **kwargs):
             fake.strength_calls.append((args, kwargs))
@@ -194,6 +205,7 @@ class FakeCorosCalendar:
         api.fetch_schedule_raw = fetch_schedule_raw
         api.schedule_workout = schedule_workout
         api.fetch_activities = fetch_activities
+        api.fetch_daily_records = fetch_daily_records
         api.schedule_strength_workout = schedule_strength_workout
         api.remove_scheduled_workout = remove_scheduled_workout
         api.CorosAPIError = type("CorosAPIError", (Exception,), {})
