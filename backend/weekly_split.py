@@ -1,0 +1,55 @@
+"""The week's run / strength / rest split, stored with each plan.
+
+`plans.days_per_week` is run days and `plans.strength_days_per_week` is strength days; the rest
+are rest days. The app's matching rules are in `src/state/weeklySplit.ts`: change both together.
+"""
+
+from dataclasses import dataclass
+
+from backend.db import Database
+
+MAX_TRAINING_DAYS = 6  # at least one rest day
+
+
+class WeeklySplitError(ValueError):
+    """A week that can't work. The message holds only numbers, never secrets."""
+
+
+@dataclass(frozen=True)
+class WeeklySplit:
+    run_days: int
+    strength_days: int
+
+    @property
+    def rest_days(self) -> int:
+        return 7 - self.run_days - self.strength_days
+
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def check_weekly_split(run_days, strength_days) -> WeeklySplit:
+    """The split, or WeeklySplitError naming every problem at once."""
+    problems = []
+    if not _is_int(run_days) or not 1 <= run_days <= MAX_TRAINING_DAYS:
+        problems.append(f"run days must be 1–{MAX_TRAINING_DAYS} (got {run_days!r})")
+    if not _is_int(strength_days) or not 0 <= strength_days <= MAX_TRAINING_DAYS - 1:
+        problems.append(f"strength days must be 0–{MAX_TRAINING_DAYS - 1} (got {strength_days!r})")
+    if _is_int(run_days) and _is_int(strength_days) and run_days + strength_days > MAX_TRAINING_DAYS:
+        problems.append(f"run + strength days must leave a rest day (got {run_days + strength_days})")
+    if problems:
+        raise WeeklySplitError("weekly split: " + "; ".join(problems))
+    return WeeklySplit(run_days=run_days, strength_days=strength_days)
+
+
+def read_weekly_split(database: Database, user_id: str) -> WeeklySplit | None:
+    """The current (active or paused) plan's split, None without one. Raises WeeklySplitError if it's bad."""
+    rows = database.execute(
+        "SELECT days_per_week, strength_days_per_week FROM plans"
+        " WHERE user_id = ? AND status IN ('active', 'paused')",  # at most one: the one_active_plan index
+        (user_id,),
+    )
+    if not rows:
+        return None
+    return check_weekly_split(rows[0]["days_per_week"], rows[0]["strength_days_per_week"])
