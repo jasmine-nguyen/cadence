@@ -15,6 +15,8 @@ python3.12 -m venv backend/.venv
 backend/.venv/bin/pip install -r backend/requirements.txt
 ```
 
+To run the tests from this venv too, also install `backend/requirements-dev.txt`.
+
 `backend/requirements.txt` holds the backend's dependencies only. The root
 `requirements.txt` is for the build-graph tooling; don't mix them.
 
@@ -28,6 +30,44 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m
 
 It needs `COROS_EMAIL` and `COROS_PASSWORD` (see Secrets) and exactly one user in the
 database; otherwise it exits 1 with a fixed message. See "Nightly check" below.
+
+## Lambda package
+
+From the repo root (needs network and pip):
+
+```sh
+backend/.venv/bin/python -m backend.lambda_package
+```
+
+It writes `backend/build/cadence-lambda.zip` (gitignored), the file Terraform
+deploys. Inside: `backend/` (`.py` source, `prompts/`, `migrations/*.sql`,
+`*.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
+caches or `__pycache__`.
+
+- Deps are installed as linux/arm64 (`manylinux2014_aarch64`) CPython 3.12
+  wheels, not the Mac's. coros-mcp is built from its pin in `requirements.txt`
+  and installed without its deps; the ones it needs are pinned in
+  `lambda-requirements.txt`. If Lambda reports an ImportError, add the module there.
+- boto3 isn't bundled: the Lambda runtime ships it.
+- The build fails if the zip is over 50 MB (direct upload) or over 250 MB
+  unzipped. Then upload via S3 or move deps into a Lambda layer.
+- Rebuilding unchanged code gives the same zip, so Terraform doesn't redeploy.
+  Identical output requires pip to resolve the same dependency versions; only
+  direct deps are pinned, so a new transitive release changes the hash.
+- Smoke-check the imports before deploying, so a module missing from
+  `lambda-requirements.txt` shows up here, not on the first Lambda run. Compiled
+  deps only load on Linux arm64, so run it in Lambda's image; on the Mac it still
+  proves the pure-Python modules:
+
+  ```sh
+  rm -rf /tmp/cadence-smoke && unzip -q backend/build/cadence-lambda.zip -d /tmp/cadence-smoke
+  docker run --rm -v /tmp/cadence-smoke:/var/task -w /var/task \
+    -e PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring \
+    public.ecr.aws/sam/build-python3.12:latest-arm64 \
+    python -c "import backend.coros_client, coros_mcp.coros_api"
+  ```
+- If pip can't find an arm64 wheel, build inside Lambda's image instead:
+  `docker run --rm -v "$PWD":/src -w /src public.ecr.aws/sam/build-python3.12:latest-arm64 python -m backend.lambda_package`.
 
 ## Import gotcha
 

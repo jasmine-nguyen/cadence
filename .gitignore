@@ -66,9 +66,8 @@ backend/.data/
 backend/build/
 backend/package/
 
-# Local credentials file and command output
+# Local credentials file
 creds.json
-out.json
 
 # Terraform (.terraform.lock.hcl IS committed)
 .terraform/

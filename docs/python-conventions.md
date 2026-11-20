@@ -1,6 +1,6 @@
 # Python conventions
 
-How Python in `backend/`, `tests/` and `spikes/` is named. Code outlives its card, so every name describes behaviour a reader can see without the board.
+How Python in `backend/` and `tests/` is named. Code outlives its card, so every name describes behaviour a reader can see without the board.
 
 ## Modules
 
@@ -19,8 +19,10 @@ One exception: a comment may name the card that will finish pending work, e.g. `
 
 ## Tests
 
-- One file per module under test: `tests/test_<module>.py`, e.g. `tests/test_secrets.py` for `backend/secrets.py`.
-- Extra files for the same module take a suffix saying what kind of tests they hold: `test_secrets_edge_cases.py`, `test_secrets_adversarial.py`.
+- One file per module under test, and only one: `tests/test_<module>.py`, e.g. `tests/test_secrets.py` for `backend/secrets.py`. A module in a package takes what it is: `test_claude_planner.py` for `workout_planners/claude.py`.
+- Acceptance, edge-case and adversarial tests all go in that one file. Never add a second file for the same module (`_qa`, `_adversarial`, `_edge_cases`, `_acceptance`).
+- A test lives with the function it calls: a `suggest_week` test goes in `test_week_suggestion.py` even when it checks the Claude request.
+- Fakes and sample data used by more than one file live in `tests/support/`.
 - Test names say what happens and when: `test_local_mode_returns_env_file_credentials_without_aws`.
 
 ## Environment variables and secret keys

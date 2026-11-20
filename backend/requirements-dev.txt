@@ -1,0 +1,4 @@
+# Test-only tools for the backend; install alongside requirements.txt.
+# Pin exact versions (package==x.y.z).
+pytest==9.2.0
+pytest-cov==7.1.0

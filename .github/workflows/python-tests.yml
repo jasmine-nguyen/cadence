@@ -44,11 +44,13 @@ jobs:
           # Match the Lambda runtime once infra/main pins it.
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
 
       - name: Install dependencies
         if: hashFiles('backend/requirements.txt') != ''
-        run: python -m pip install -r backend/requirements.txt pytest pytest-cov
+        run: python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt
 
       # Prints the per-file coverage table into the Actions log. No --cov-fail-under
       # yet: add a floor once there are real tests, then ratchet it up.
