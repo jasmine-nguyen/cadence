@@ -227,6 +227,25 @@ def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(mo
     assert {page for _, _, page in coros.activity_calls} == {1, 2}
 
 
+UNNAMED_SPORTS = [(100, "Running"), (101, "Indoor run"), (9999, "Workout"), (None, "Workout")]
+
+
+def test_listed_activities_name_indoor_runs_and_fall_back_to_workout_for_unnamed_sports(monkeypatch):
+    # coros-mcp has no name for 101 and calls unknown types `Sport <n>`; Cadence names them.
+    coros = FakeCorosCalendar()
+    for hour, (sport_type, _) in enumerate(UNNAMED_SPORTS, start=6):
+        coros.add_activity(0, sport_type=sport_type, hour=hour, activity_id=f"act-{sport_type}")
+    coros.install(monkeypatch)
+
+    from backend.coros_client import list_activities
+
+    activities = list_activities(CREDS, datetime.now(MELBOURNE).date())
+
+    assert {a["activity_id"]: a["sport_name"] for a in activities} == {
+        f"act-{sport_type}": name for sport_type, name in UNNAMED_SPORTS
+    }
+
+
 @pytest.mark.parametrize(
     "duration_seconds, duration_s",
     [(1860, 1860), (1860.6, 1861), ("1799.4", 1799), (None, None), ("", None), ("n/a", None), (float("inf"), None),
@@ -325,6 +344,18 @@ def test_reader_reads_28_days_and_next_7_without_mobile_login(monkeypatch):
         "sleep_available": False,
     }
     json.dumps(data)  # JSON-safe
+
+
+def test_reader_names_indoor_runs_and_falls_back_to_workout_for_unnamed_sports(monkeypatch):
+    coros = FakeCorosCalendar()
+    for offset, (sport_type, _) in enumerate(UNNAMED_SPORTS, start=-len(UNNAMED_SPORTS)):
+        coros.add_activity(offset, sport_type=sport_type, name=f"activity {sport_type}")
+
+    data = _read(coros, monkeypatch)
+
+    assert {a["name"]: a["sport_name"] for a in data["activities"]} == {
+        f"activity {sport_type}": name for sport_type, name in UNNAMED_SPORTS
+    }
 
 
 def test_reader_follows_pages_until_total(monkeypatch):

@@ -9,7 +9,8 @@ Raw schedule shape follows coros-mcp's fetch_schedule_raw: top-level `id`
 `programs[]` (idInPlan, name, duration in seconds).
 
 Activities follow coros-mcp's ActivitySummary (activity_id, sport_type, start_time as a
-UTC epoch string, duration_seconds, distance_meters, ...). `fetch_activities` filters
+UTC epoch string, duration_seconds, distance_meters, ...). `sport_name` is named like
+coros-mcp does: its own table (no indoor run, 101), else `Sport <n>`, else None with no type. `fetch_activities` filters
 by the UTC date, like a server that doesn't know Melbourne's day; one with no start
 time is always returned. `reported_total` and `raw_schedule` override what the server says.
 """
@@ -42,7 +43,7 @@ def walk_run_steps(repeats=6):
     ]
 
 
-SPORT_NAMES = {100: "Running", 101: "Indoor Run", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
+SPORT_NAMES = {100: "Running", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
                402: "Strength"}
 
 
@@ -95,7 +96,7 @@ class FakeCorosCalendar:
             activity_id=activity_id or f"act-{self.next_id}",
             name=name,
             sport_type=sport_type,
-            sport_name=SPORT_NAMES.get(sport_type, "Other"),
+            sport_name=SPORT_NAMES.get(sport_type, f"Sport {sport_type}") if sport_type else None,
             start_time=str(int(start.timestamp())),
             duration_seconds=minutes * 60,
             distance_meters=distance_km * 1000 if distance_km is not None else None,

@@ -17,6 +17,9 @@ login: the mobile login may log Jas's COROS phone app out.
   Runna's or Jas's own entries are never touched, and a rerun never adds a copy.
 - `CorosSession(creds)`: these calls sharing one sign-in (the calendar sync and
   the nightly check use one per run); the module-level functions sign in each time.
+
+Activity names fill coros-mcp's gaps (sport type 101 is "Indoor run") and fall back
+to "Workout" for any sport the library can't name.
 """
 
 import asyncio
@@ -34,6 +37,9 @@ HISTORY_DAYS = 28
 PLAN_DAYS = 7
 PAGE_SIZE = 30
 MAX_PAGES = 10
+# Sport types coros-mcp doesn't name; add more here as they turn up.
+COROS_SPORT_NAMES_MISSING_FROM_LIBRARY = {101: "Indoor run"}
+FALLBACK_SPORT_NAME = "Workout"
 
 
 def _ymd(day: date) -> str:
@@ -64,11 +70,21 @@ def _melbourne_date(epoch_seconds):
         return None
 
 
+def _sport_name(summary) -> str:
+    sport_type = summary.sport_type
+    if sport_type in COROS_SPORT_NAMES_MISSING_FROM_LIBRARY:
+        return COROS_SPORT_NAMES_MISSING_FROM_LIBRARY[sport_type]
+    name = summary.sport_name
+    if name and name != f"Sport {sport_type}":  # coros-mcp's fallback for types it can't name
+        return name
+    return FALLBACK_SPORT_NAME
+
+
 def _activity(summary) -> dict:
     distance = summary.distance_meters
     return {
         "date": _melbourne_date(summary.start_time),
-        "sport_name": summary.sport_name,
+        "sport_name": _sport_name(summary),
         "minutes": _minutes(summary.duration_seconds),
         "distance_km": round(distance / 1000, 2) if distance is not None else None,
         "avg_hr": summary.avg_hr,
@@ -97,7 +113,7 @@ class ScheduledEntry(TypedDict):
 
 class CompletedActivity(TypedDict):
     date: str | None  # ISO date in Melbourne
-    sport_name: str | None
+    sport_name: str
     minutes: int | None
     distance_km: float | None
     avg_hr: int | None
