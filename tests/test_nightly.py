@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from backend import db
+from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
@@ -373,3 +374,27 @@ def test_cli_without_coros_credentials_exits_1_cleanly(tmp_path):
     assert "run_nightly" in result.stderr
     assert "COROS credentials missing" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def _outcome(status):
+    return WorkoutOutcome(new_id(), "Tempo", status, None, 30, None, None)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "extras", "planner", "expected"),
+    [
+        # [A1] an empty day the planner skips
+        ([], 0, False, "0 completed, 0 partial, 0 missed, 0 extra; planner not needed"),
+        # [A2] repeated statuses are counted, not just seen
+        (["completed", "missed", "completed", "partial", "completed"], 2, True,
+         "3 completed, 1 partial, 1 missed, 2 extra; planner needed"),
+    ],
+)
+def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_decision(
+    statuses, extras, planner, expected
+):
+    from backend.nightly import NightlyResult
+
+    walk = {"sport_name": "Walk", "minutes": 17, "sport_type": 900}
+    comparison = DayComparison([_outcome(s) for s in statuses], [walk] * extras)
+    assert NightlyResult(comparison, planner, None).summary() == expected

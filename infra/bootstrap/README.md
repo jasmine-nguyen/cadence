@@ -36,7 +36,8 @@ so no AWS key is stored in GitHub. Two roles:
 
 - **`cadence-github-plan`**, the preview role. Only a PR run can assume it. It
   reads only Cadence's own pieces (the `cadence-*` Lambda, schedule, roles and
-  log group, the `cadence/` secret's metadata) and the current state file. An
+  log group, the `cadence/` secret's metadata, the `cadence-*` alert topic,
+  alarm and budget) and the current state file. An
   explicit deny blocks secret values, log lines, table rows, old state versions,
   every other bucket's files, and any write or delete in S3, so the preview runs
   without taking the state lock. No ReadOnlyAccess: a PR runs the workflow from
@@ -44,8 +45,8 @@ so no AWS key is stored in GitHub. Two roles:
   is shared with Abundo.
 - **`cadence-github-apply`**, the release role. Only a push to `main` can assume
   it. It gets whole services on every resource (`lambda`, `iam`, `scheduler`,
-  `logs`, `secretsmanager`, `s3`, `tag`), like Abundo, so it never needs
-  widening (decision B). **In practice it is admin of the whole AWS account:**
+  `logs`, `secretsmanager`, `s3`, `tag`, `sns`, `cloudwatch`, `budgets`), like
+  Abundo, so it only needs widening for a new AWS service (decision B). **In practice it is admin of the whole AWS account:**
   with `iam:*` it can give itself any permission, and with `s3:*` and
   `secretsmanager:*` it can read every bucket and secret, including Abundo's
   Terraform state (its Google and Apple keys), one step from Abundo's bank data.
@@ -73,7 +74,7 @@ Other notes:
   works whichever form GitHub sends.
 - A new resource type in `infra/main` needs new reads in the preview role's
   policy here; until then its preview goes red (nothing changes in AWS). The
-  release role never needs widening.
+  release role needs adding to only for a new AWS service.
 
 ### Setting it up
 
