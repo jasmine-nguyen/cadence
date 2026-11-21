@@ -164,6 +164,9 @@ both back ends.
   COROS each night.
 - `plans.paused_on` (`0003_add_paused_on_to_plans.sql`): the first paused day, NULL when
   not paused. Set and cleared by `plan_pause.py`.
+- `plans.paused_until`: the last paused day when a return date was given (`pause --back`),
+  NULL when paused until resumed by hand. The plan stays paused until it's resumed; the
+  nightly check resumes it on that day.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -210,7 +213,11 @@ Nothing is written to COROS.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
   the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
-  Holiday runs are listed as extras.
+  Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
+  after a failed night) it resumes the plan from tomorrow, exactly like `plan_pause resume`,
+  prints `run_nightly: plan resumed from …: N runs moved D days later` and syncs COROS.
+  A failure there exits with `COROS write failed` or `COROS sync failed (…)`: the database
+  is already resumed, so rerun `python -m backend.calendar_sync`.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
@@ -287,8 +294,8 @@ COROS shows one entry, remove it, and check the calendar is clean.
 
 `sync_calendar(database, creds, user_id, today, dry_run=False)` makes COROS's
 `Cadence · ` entries for tomorrow plus 6 days (Melbourne) match the `workouts` rows
-with status `planned` (of an active plan, a paused plan's runs after `paused_until`,
-or ad-hoc runs). Runna's and Jas's own entries are never listed or removed.
+with status `planned` (of an active plan, or ad-hoc runs; a paused plan's runs only
+after it's resumed). Runna's and Jas's own entries are never listed or removed.
 
 - **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
@@ -331,17 +338,23 @@ and check the entry is gone.
 ## Pause and resume (`plan_pause.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause pause
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause pause [--back YYYY-MM-DD]
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause resume [--from YYYY-MM-DD]
 ```
 
 `--user-id ID` goes before `pause`/`resume` (default: the only user). No AI is called.
 
 - **Pause** (from today, Melbourne): the active plan becomes `paused` with `paused_on` =
-  today and `paused_until` NULL. It prints the week (counted from `start_date`, so earlier
-  pauses count too) and the runs done, then syncs COROS: Cadence entries from tomorrow on
-  are removed. Today's entry stays, and today's run isn't checked tonight (even if done):
-  it moves with the rest on resume.
+  today. It prints the week (counted from `start_date`, so earlier pauses count too) and
+  the runs done, then syncs COROS: Cadence entries from tomorrow on are removed. Today's
+  entry stays, and today's run isn't checked tonight (even if done): it moves with the
+  rest on resume.
+- **Return date** (`--back`, the first day back, tomorrow or later): stored as
+  `paused_until` = the day before, and printed as `, back on <date>`. The nightly check
+  resumes the plan on the night before the return date, the same way as `resume --from`
+  that date. If you pause after 22:00 with tomorrow as the return date, it resumes a day
+  later. Without `--back` the plan stays paused until you run `resume`, which also clears
+  a return date.
 - **Resume** (`--from` defaults to tomorrow; today or earlier is refused, as the run would
   be missed tonight without being on the watch): every `planned` run of the plan dated on
   or after `paused_on` moves later by the exact days paused (resume day − `paused_on`).

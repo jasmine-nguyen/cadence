@@ -274,13 +274,14 @@ def test_only_this_users_runs_of_a_live_plan_or_ad_hoc_are_wanted(backend_db, mo
 
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
-    assert sorted(changes.add) == [(melbourne_day(4), _cadence(30)), (melbourne_day(4), _cadence(15, "Shakeout"))]
+    # A paused plan's runs are never wanted, even after its paused_until: only a resume makes them live.
+    assert sorted(changes.add) == [(melbourne_day(4), _cadence(15, "Shakeout"))]
     assert sorted(changes.remove) == [
         (melbourne_day(2), _cadence(30, "Paused")),
         (melbourne_day(5), _cadence(30, "Finished")),
         (melbourne_day(6), _cadence(30, "Old plan")),
     ]
-    assert sorted(coros.names()) == [_cadence(30), _cadence(15, "Shakeout")]
+    assert sorted(coros.names()) == [_cadence(15, "Shakeout")]
 
 
 def test_a_skipped_run_with_duplicate_entries_keeps_one_on_the_calendar(backend_db, monkeypatch):

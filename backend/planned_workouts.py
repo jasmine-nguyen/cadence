@@ -1,7 +1,7 @@
 """Cadence's live workouts and their planned minutes.
 
-Live means either ad-hoc (`plan_id` NULL), of an active plan, or of a paused plan after its
-`paused_until`. The calendar sync reads live 'planned' rows; the nightly check reads today's live
+Live means either ad-hoc (`plan_id` NULL) or of an active plan: a paused plan's runs are live
+again only once it's resumed. The calendar sync reads live 'planned' rows; the nightly check reads today's live
 'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before. Neither reads the done one-offs the nightly
 check saves for unplanned runs.
 """
@@ -15,8 +15,7 @@ _LIVE_SELECT_SQL = (
     " w.planned_duration_s, w.planned_distance_km{extra_columns}"
     " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.user_id = ? AND w.status IN ({statuses}) AND w.scheduled_date BETWEEN ? AND ?"
-    " AND (w.plan_id IS NULL OR p.status = 'active'"
-    " OR (p.status = 'paused' AND p.paused_until IS NOT NULL AND w.scheduled_date > p.paused_until))"
+    " AND (w.plan_id IS NULL OR p.status = 'active')"
     # One-off runs the nightly check saved: a rerun sees their activities as extras again, so its
     # decision doesn't change.
     " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
