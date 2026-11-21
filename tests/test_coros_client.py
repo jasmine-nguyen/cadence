@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
+from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today
 
 STEPS = easy_run_steps()
 DAYS_AHEAD = 21
@@ -281,23 +281,15 @@ def test_linked_activity_ids_come_from_todays_cadence_entries_only(monkeypatch):
 # --- Reading for the planner (CorosReader) ---------------------------------------------
 
 
-def _today():
-    return datetime.now(MELBOURNE).date()
-
-
 def _ymd(offset):
-    return (_today() + timedelta(days=offset)).strftime("%Y%m%d")
-
-
-def _iso(offset):
-    return (_today() + timedelta(days=offset)).isoformat()
+    return (melbourne_today() + timedelta(days=offset)).strftime("%Y%m%d")
 
 
 def _read(coros, monkeypatch):
     from backend.coros_client import CorosReader
 
     coros.install(monkeypatch)
-    return CorosReader(CREDS["COROS_EMAIL"], CREDS["COROS_PASSWORD"], "us").read(_today())
+    return CorosReader(CREDS["COROS_EMAIL"], CREDS["COROS_PASSWORD"], "us").read(melbourne_today())
 
 
 def test_reader_reads_28_days_and_next_7_without_mobile_login(monkeypatch):
@@ -316,12 +308,12 @@ def test_reader_reads_28_days_and_next_7_without_mobile_login(monkeypatch):
     assert coros.raw_calls == [(_ymd(1), _ymd(7))]
     assert data == {
         "activities": [
-            {"date": _iso(-3), "sport_name": "Running", "minutes": 30, "distance_km": 2.4, "avg_hr": 135,
+            {"date": melbourne_day(-3),"sport_name": "Running", "minutes": 30, "distance_km": 2.4, "avg_hr": 135,
              "max_hr": 150, "training_load": 30, "name": "Morning run"}
         ],
-        "daily": [{"date": _iso(-1), "sleep_hrv": 48.0, "hrv_baseline": 52.0, "rhr": 58, "training_load": 31,
+        "daily": [{"date": melbourne_day(-1),"sleep_hrv": 48.0, "hrv_baseline": 52.0, "rhr": 58, "training_load": 31,
                    "load_ratio": 0.9}],
-        "planned": [{"date": _iso(2), "name": "Easy 30", "planned_min": 30}],
+        "planned": [{"date": melbourne_day(2),"name": "Easy 30", "planned_min": 30}],
         "sleep_available": False,
     }
     json.dumps(data)  # JSON-safe
@@ -374,7 +366,7 @@ def test_reader_calendar_window_join_and_estimated_time(monkeypatch):
     }
     data = _read(coros, monkeypatch)
     assert data["planned"] == [
-        {"date": _iso(1), "name": "Easy", "planned_min": 25},
-        {"date": _iso(3), "name": None, "planned_min": None},
-        {"date": _iso(7), "name": "Long", "planned_min": 45},
+        {"date": melbourne_day(1), "name": "Easy", "planned_min": 25},
+        {"date": melbourne_day(3), "name": None, "planned_min": None},
+        {"date": melbourne_day(7), "name": "Long", "planned_min": 45},
     ]

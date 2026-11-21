@@ -30,6 +30,8 @@ def melbourne_today():
 def melbourne_day(offset):
     """The ISO date `offset` days from Melbourne's today."""
     return (melbourne_today() + timedelta(days=offset)).isoformat()
+
+
 COROS_CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
 
 
