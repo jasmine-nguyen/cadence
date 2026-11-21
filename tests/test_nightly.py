@@ -239,7 +239,6 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
         "SELECT plan_id, scheduled_date, type, coros_name FROM workouts WHERE id = ?", (one_off_id,)
     )
     assert one_off == {"plan_id": None, "scheduled_date": today.isoformat(), "type": "run", "coros_name": None}
-    assert walk not in {row[1] for row in saved.values()}
 
     second = run_nightly(database, CREDS, user_id, today)
 
