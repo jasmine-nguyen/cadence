@@ -6,13 +6,14 @@ Seam: `adjust_plan(creds, situation, client=...)` and `format_adjustment(result)
 """
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from backend import plan_adjustment
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
+from tests.support.frozen_clock import frozen_datetime
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -102,6 +103,16 @@ def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cy
             assert sunday or missed, name
         assert all(night["today"] < item["date"] for item in night["upcoming"]), name
         assert all(outcome["workout_id"] for outcome in night["today_outcomes"]), name
+        # [A2] The coming week is tomorrow + 6 days, each item carries its week, and it keeps a rest day.
+        first = date.fromisoformat(night["today"])
+        days = [date.fromisoformat(item["date"]) for item in night["upcoming"]]
+        assert all(first < day <= first + timedelta(days=7) for day in days), name
+        assert all("week" in item for item in night["upcoming"]), name
+        assert len(set(days)) < 7, name
+        assert night["daily"][-1]["date"] == night["today"], name
+    # [A2] The cycle and recovery nights hold a hard session for the rule to ease.
+    for name in ("period_soon", "low_recovery"):
+        assert {"intervals", "fartlek"} & {item["session_type"] for item in nights[name]["upcoming"]}, name
     assert nights["period_soon"]["is_sunday"] and nights["sunday_review"]["is_sunday"]
     assert any(outcome["status"] == "missed" for outcome in nights["missed_run"]["today_outcomes"])
     assert any(outcome["status"] == "missed" for outcome in nights["low_recovery"]["today_outcomes"])
@@ -141,3 +152,43 @@ def test_main_all_asks_once_per_example_and_exits_by_result(fake_claude, capsys,
     assert len(calls) == 5
     assert {creds["CLAUDE_API_KEY"] for creds, _ in calls} == {"sk-from-env"}
     assert capsys.readouterr().out.count("Nothing was saved") == (5 if second_ok else 4)
+
+
+EASY_30 = {
+    "date": "2026-11-27", "week": 1, "session_type": "easy_run", "title": "Easy run 30 min", "duration_min": 30,
+    "hr_target": "below 140 bpm",
+    "blocks": [{"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]}],
+    "why_today": "Your period is due soon, so this stays easy.",
+}
+
+
+# [A1] An add or modify prints the new workout (minutes, HR target, title) and a "-" when there's no from date.
+def test_format_adjustment_prints_the_new_workout_for_an_add_or_modify():
+    adjustment = {"no_change": False, "summary": "Eased the week.", "changes": [
+        {"action": "modify", "kind": "period", "workout_id": "w-2", "from_date": "2026-11-27", "date": "2026-11-27",
+         "workout": EASY_30, "reason": EASY_30["why_today"]},
+        {"action": "add", "kind": "reschedule", "workout_id": "", "from_date": "", "date": "2026-11-28",
+         "workout": dict(EASY_30, date="2026-11-28"), "reason": "A short easy run keeps the week ticking."},
+    ]}
+
+    out = plan_adjustment.format_adjustment({"ok": True, "adjustment": adjustment, "usage": {}, "duration_ms": 1})
+
+    assert "modify period 2026-11-27 → 2026-11-27  w-2" in out
+    assert "add reschedule - → 2026-11-28" in out
+    assert "Fri 11-27" in out and "Sat 11-28" in out
+    assert out.count("below 140 bpm") == 2 and out.count("Easy run 30 min") == 2
+    assert "No change" not in out and "Summary: Eased the week." in out
+
+
+# [A3] One night by name: one call, for that night, dated from Melbourne's today (not UTC's).
+def test_main_with_one_name_asks_once_for_that_night_dated_in_melbourne(fake_claude, monkeypatch):
+    calls, replies = fake_claude
+    replies.append({"ok": True, "status": "ok", "adjustment": NO_CHANGE, "usage": {}, "duration_ms": 1})
+    # 14:30 UTC on Saturday 28 Nov is already Sunday 29 Nov in Melbourne.
+    monkeypatch.setattr(plan_adjustment, "datetime", frozen_datetime(datetime(2026, 11, 28, 14, 30, tzinfo=timezone.utc)))
+
+    assert plan_adjustment.main(["missed_run"]) == 0
+
+    (_, situation), = calls
+    assert situation == plan_adjustment.example_situations(date(2026, 11, 29))["missed_run"]
+    assert (situation["today"], situation["is_sunday"]) == ("2026-11-29", True)

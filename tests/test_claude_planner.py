@@ -44,6 +44,8 @@ def _property_names(node):
             yield name
             yield from _property_names(child)
         yield from _property_names(node.get("items"))
+        for option in node.get("anyOf") or []:  # [A5] e.g. an adjustment's workout, which may be null
+            yield from _property_names(option)
 
 
 def test_new_plan_request_carries_the_coaching_rules_and_the_plan_shape_and_fences_the_goal():
@@ -84,7 +86,9 @@ NIGHT = {
 
 
 def test_adjustment_request_carries_the_coaching_rules_and_the_reply_shape_and_fences_the_night():
-    from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
+    from backend.workout_planner import (
+        ADJUSTMENT_ACTIONS, ADJUSTMENT_JSON_SCHEMA, ADJUSTMENT_KINDS, NEW_PLAN_SESSION_TYPES, STEP_EFFORTS, STEP_KINDS,
+    )
 
     request = ClaudePlanner(client=None).build_adjustment_request(NIGHT)
     system = request["system"]
@@ -101,6 +105,9 @@ def test_adjustment_request_carries_the_coaching_rules_and_the_reply_shape_and_f
     assert {"no_change", "changes", "action", "kind", "workout_id", "from_date", "date", "workout", "reason",
             "summary"} <= names
     assert [name for name in sorted(names) if name not in system] == []
+    # [A4] Every allowed value (actions, kinds, session types, step kinds and efforts) is named for Claude.
+    values = {*ADJUSTMENT_ACTIONS, *ADJUSTMENT_KINDS, *NEW_PLAN_SESSION_TYPES, *STEP_KINDS, *STEP_EFFORTS}
+    assert [value for value in sorted(values) if f"`{value}`" not in system] == []
     assert request["output_config"]["format"] == {"type": "json_schema", "schema": ADJUSTMENT_JSON_SCHEMA}
     assert request["max_tokens"] == 16000
 

@@ -11,6 +11,7 @@ import pytest
 from backend import plan_generation, secrets
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
+from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
@@ -153,16 +154,9 @@ def test_main_uses_the_environment_key_and_exits_by_result(env_claude_key, monke
 # [A6] main counts "next Monday" from Melbourne's date, not UTC's.
 def test_main_starts_the_example_from_melbournes_date(tmp_path, monkeypatch):
     # 14:30 UTC on Sunday 22 Nov is already Monday 23 Nov in Melbourne → start the following Monday.
-    instant = datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc)
-
-    class FrozenDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
-
     monkeypatch.chdir(tmp_path)
     secrets.clear_cache()
-    monkeypatch.setattr(plan_generation, "datetime", FrozenDatetime)
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc)))
     seen = []
     monkeypatch.setattr(plan_generation, "generate_plan",
                         lambda creds, goal: seen.append(goal) or {"ok": False, "status": "x"})
