@@ -89,3 +89,28 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
     assert last_line == "nightly run: ok · 1 completed, 1 partial, 1 missed, 1 extra; planner needed"
     for leaked in ("Tempo sandwich", "Hill repeats", "Long slow run", "Walk", "41", "22", "75", "17"):
         assert leaked not in last_line
+
+
+def test_a_secret_that_cannot_be_read_still_logs_the_failed_line_and_raises_the_fixed_error(monkeypatch, capsys):
+    # [A3] e.g. the secret has no value yet after `terraform apply`: the log must still say the run failed.
+    fake_secrets_manager.install(monkeypatch, error=RuntimeError("ResourceNotFoundException"))
+
+    from backend.handler import handler
+
+    with pytest.raises(RuntimeError, match="^nightly run failed$"):
+        handler({}, None)
+
+    assert capsys.readouterr().err.strip().splitlines()[-1] == "nightly run: failed"
+
+
+def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
+    # [A4] main() exiting 0 gives no result to summarise; the run still reads as ok.
+    def exit_cleanly():
+        raise SystemExit(0)
+
+    monkeypatch.setattr(nightly, "main", exit_cleanly)
+
+    from backend.handler import handler
+
+    assert handler({}, None) == {"status": "ok"}
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "nightly run: ok"

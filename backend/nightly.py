@@ -16,7 +16,7 @@ from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
 from backend.planned_workouts import read_planned_workouts
-from backend.secrets import get_secrets
+from backend.secrets import SecretsError, get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 
@@ -65,7 +65,10 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
 
 
 def main() -> NightlyResult:
-    secrets = get_secrets()
+    try:
+        secrets = get_secrets()
+    except SecretsError:
+        fail("run_nightly: could not read secret")
     if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
         fail("run_nightly: COROS credentials missing")
     stage = "database"
