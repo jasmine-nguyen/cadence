@@ -2,6 +2,20 @@
 
 from types import SimpleNamespace
 
+import pytest
+
+from backend import secrets
+
+
+@pytest.fixture
+def env_claude_key(tmp_path, monkeypatch):
+    """An empty `CLAUDE_API_KEY=` in .env and `sk-from-env` in the environment. Returns the key."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("CLAUDE_API_KEY=\n")
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-from-env")
+    secrets.clear_cache()
+    return "sk-from-env"
+
 _THINKING_THEN_TEXT = object()
 
 

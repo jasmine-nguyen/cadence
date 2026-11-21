@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from backend import plan_adjustment, secrets
+from backend import plan_adjustment
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
 
@@ -110,12 +110,8 @@ def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cy
 
 
 @pytest.fixture
-def fake_claude(tmp_path, monkeypatch):
-    """main with an empty .env, CLAUDE_API_KEY from the environment, and adjust_plan recorded instead of sent."""
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text("CLAUDE_API_KEY=\n")
-    monkeypatch.setenv("CLAUDE_API_KEY", "sk-from-env")
-    secrets.clear_cache()
+def fake_claude(env_claude_key, monkeypatch):
+    """main with CLAUDE_API_KEY from the environment, and adjust_plan recorded instead of sent."""
     calls, replies = [], []
     monkeypatch.setattr(plan_adjustment, "adjust_plan",
                         lambda creds, situation: calls.append((creds, situation)) or replies.pop(0))

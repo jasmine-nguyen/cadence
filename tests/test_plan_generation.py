@@ -137,11 +137,7 @@ def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_save
     ({"ok": True, "status": "ok", "plan": PLAN, "usage": {}, "duration_ms": 1}, 0),
     ({"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}, 1),
 ], ids=["plan", "no_plan"])
-def test_main_uses_the_environment_key_and_exits_by_result(tmp_path, monkeypatch, capsys, result, code):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text("CLAUDE_API_KEY=\n")
-    monkeypatch.setenv("CLAUDE_API_KEY", "sk-from-env")
-    secrets.clear_cache()
+def test_main_uses_the_environment_key_and_exits_by_result(env_claude_key, monkeypatch, capsys, result, code):
     seen = []
     monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: seen.append((creds, goal)) or result)
 
