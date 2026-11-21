@@ -9,6 +9,7 @@ import json
 import pytest
 
 from backend import db, nightly
+from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, user_row
 from tests.support.fake_coros_api import COROS_CREDS
@@ -23,7 +24,12 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     database.batch([user_row(user_id)])
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     runs = []
-    monkeypatch.setattr(nightly, "run_nightly", lambda database, creds, uid, today: runs.append(uid))
+
+    def fake_run_nightly(database, creds, uid, today):
+        runs.append(uid)
+        return nightly.NightlyResult(DayComparison([], []), False, None)
+
+    monkeypatch.setattr(nightly, "run_nightly", fake_run_nightly)
 
     leftover_password = "old-secret-pw-not-in-coros"
     calls = fake_secrets_manager.install(monkeypatch, response=[
@@ -46,7 +52,40 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     out, err = capsys.readouterr()
     assert len(calls) == 3
     assert str(error_info.value) == "nightly run failed"
-    assert err.strip() == "error: run_nightly: COROS credentials missing"
+    assert err.strip().splitlines() == ["error: run_nightly: COROS credentials missing", "nightly run: failed"]
     shown = out + err + str(error_info.value)
     for value in (COROS_CREDS["COROS_EMAIL"], COROS_CREDS["COROS_PASSWORD"], leftover_password):
         assert value not in shown
+
+
+def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
+    backend_db, monkeypatch, capsys
+):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    database.batch([user_row(new_id())])
+    monkeypatch.setattr(nightly, "connect", lambda secrets: database)
+    comparison = DayComparison(
+        [
+            WorkoutOutcome("w1", "Tempo sandwich", "completed", "a1", 40, 41),
+            WorkoutOutcome("w2", "Hill repeats", "partial", "a2", 50, 22),
+            WorkoutOutcome("w3", "Long slow run", "missed", None, 75, None),
+        ],
+        [{"date": "2026-11-22", "sport_name": "Walk", "minutes": 17, "distance_km": 1.4, "avg_hr": 101,
+          "max_hr": 120, "training_load": 9, "name": "Evening walk", "activity_id": "a9", "sport_type": 900}],
+    )
+    monkeypatch.setattr(
+        nightly, "run_nightly",
+        lambda database, creds, uid, today: nightly.NightlyResult(comparison, True, None),
+    )
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(COROS_CREDS)}])
+
+    from backend.handler import handler
+
+    assert handler({"source": "schedule"}, None) == {"status": "ok"}
+
+    out, err = capsys.readouterr()
+    last_line = out.strip().splitlines()[-1]
+    assert last_line == "nightly run: ok · 1 completed, 1 partial, 1 missed, 1 extra; planner needed"
+    for leaked in ("Tempo sandwich", "Hill repeats", "Long slow run", "Walk", "41", "22", "75", "17"):
+        assert leaked not in last_line
