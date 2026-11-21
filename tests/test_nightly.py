@@ -16,7 +16,13 @@ from backend import db
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
+from tests.support.fake_coros_api import (
+    MELBOURNE,
+    FakeCorosCalendar,
+    activity_detail,
+    benchmark_run_laps,
+    easy_run_steps,
+)
 from tests.support.repo import REPO_ROOT
 
 
@@ -205,6 +211,45 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     coros.entries.clear()
     run_nightly(database, CREDS, user_id, today)
     assert _saved_results(database, user_id) == done
+
+
+def test_a_done_benchmark_saves_its_5_minute_distance_and_other_runs_are_untouched(backend_db, monkeypatch, capsys):
+    # The benchmark is marked by its stored session type, not its name; the distance never reaches the logs.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    day = today.isoformat()
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=day, workout_id="bench", title="5-min benchmark", planned_duration_s=1380,
+             coros_name="Cadence · 5-min benchmark · 23 min"),
+    )
+    database.execute(*workout_row(user_id, None, day=day, workout_id="easy", planned_duration_s=1800,
+                                  coros_name="Cadence · Easy run · 30 min"))  # ad-hoc: one plan row per day
+    database.execute("UPDATE workouts SET session_type = 'benchmark' WHERE id = 'bench'")
+    coros = FakeCorosCalendar()
+    bench = coros.add_activity(base, minutes=23, distance_km=2.62, hour=7)
+    easy = coros.add_activity(base, minutes=30, distance_km=3.4, hour=18)
+    coros.add_existing(base, "Cadence · 5-min benchmark · 23 min", 1380, activity_id=bench)
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
+    coros.activity_details[bench] = activity_detail(*benchmark_run_laps(783))
+    coros.activity_details[easy] = activity_detail((300, 600), (1200, 2200), (300, 600))
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    def saved():
+        rows = database.execute("SELECT id, status, benchmark_distance_m FROM workouts WHERE user_id = ?", (user_id,))
+        return {r["id"]: (r["status"], r["benchmark_distance_m"]) for r in rows}
+
+    run_nightly(database, CREDS, user_id, today)
+
+    assert saved() == {"bench": ("done", 783), "easy": ("done", None)}, backend_name
+    assert len(coros.login_calls) == 1  # the lap read shares the night's one sign-in
+    assert "783" not in capsys.readouterr().out
+
+    # A rerun on the same data writes the same value.
+    run_nightly(database, CREDS, user_id, today)
+    assert saved() == {"bench": ("done", 783), "easy": ("done", None)}
 
 
 def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):

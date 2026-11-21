@@ -2,7 +2,8 @@
 
 Reads the current plan's weekly split (stopping on a week with no rest day), then compares
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
-links it made between them, saves each workout's result (done with its actuals, or missed), and
+links it made between them, saves each workout's result (done with its actuals, or missed) and a
+done benchmark's 5-minute distance, and
 decides whether the planner is needed. Nothing is written to COROS. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
@@ -13,6 +14,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from backend.benchmark_results import save_benchmark_results
 from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
@@ -62,6 +64,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
     save_day_results(database, user_id, comparison)
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed")
+    for saved in save_benchmark_results(database, coros, user_id, planned, comparison):
+        print("benchmark: saved" if saved else "benchmark: no 5-min lap")  # never the distance
 
     result = NightlyResult(comparison, needs_planner(comparison, today), split)
     if not result.needs_planner:

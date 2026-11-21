@@ -13,6 +13,7 @@ UTC epoch string, duration_seconds, distance_meters, ...). `sport_name` is named
 coros-mcp does: its own table (no indoor run, 101), else `Sport <n>`, else None with no type. `fetch_activities` filters
 by the UTC date, like a server that doesn't know Melbourne's day; one with no start
 time is always returned. `reported_total` and `raw_schedule` override what the server says.
+`activity_details` holds each activity's `fetch_activity_detail` reply (laps), built with `activity_detail`.
 """
 
 import os
@@ -41,6 +42,27 @@ def walk_run_steps(repeats=6):
         ]},
         {"name": "Cool-down walk", "duration_minutes": 5, **walk},
     ]
+
+
+def activity_detail(*laps):
+    """A made-up, trimmed `fetch_activity_detail` reply: one `lapList` entry whose items are the laps.
+
+    Each lap is (duration_s, distance_m); a None distance leaves the key out. The item keys follow the
+    activity summary's (`totalTime` in seconds, `distance` in metres). Assumed until one real benchmark
+    run's detail is read: if COROS differs, change this one builder.
+    """
+    items = []
+    for index, (duration_s, distance_m) in enumerate(laps, start=1):
+        item = {"lapIndex": index, "totalTime": duration_s, "avgHr": 140}
+        if distance_m is not None:
+            item["distance"] = distance_m
+        items.append(item)
+    return {"summary": {"totalTime": sum(d for d, _ in laps)}, "lapList": [{"type": 1, "lapItemList": items}]}
+
+
+def benchmark_run_laps(benchmark_m=780):
+    """A benchmark run's laps: warm-up walk, easy, the 5-minute step, easy, cool-down walk."""
+    return [(300, 420), (240, 510), (300, benchmark_m), (240, 500), (300, 410)]
 
 
 SPORT_NAMES = {100: "Running", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
@@ -72,6 +94,8 @@ class FakeCorosCalendar:
         self.daily_records = []  # SimpleNamespace, shaped like coros-mcp's daily records
         self.daily_calls = []  # (start, end)
         self.raw_schedule = None  # a fetch_schedule_raw reply to return as is
+        self.activity_details = {}  # activity id → fetch_activity_detail reply (see `activity_detail`)
+        self.detail_calls = []  # (activity_id, sport_type)
 
     def add_existing(self, offset, name, duration_secs, activity_id=None):
         """Put an entry on the calendar `offset` days from Melbourne's today. Returns its idInPlan.
@@ -196,6 +220,10 @@ class FakeCorosCalendar:
             fake.daily_calls.append((start_day, end_day))
             return fake.daily_records
 
+        async def fetch_activity_detail(auth, activity_id, sport_type=0):
+            fake.detail_calls.append((activity_id, sport_type))
+            return fake.activity_details.get(activity_id, {"lapList": []})
+
         async def schedule_strength_workout(*args, **kwargs):
             fake.strength_calls.append((args, kwargs))
             return {}
@@ -215,6 +243,7 @@ class FakeCorosCalendar:
         api.schedule_workout = schedule_workout
         api.fetch_activities = fetch_activities
         api.fetch_daily_records = fetch_daily_records
+        api.fetch_activity_detail = fetch_activity_detail
         api.schedule_strength_workout = schedule_strength_workout
         api.remove_scheduled_workout = remove_scheduled_workout
         api.CorosAPIError = type("CorosAPIError", (Exception,), {})

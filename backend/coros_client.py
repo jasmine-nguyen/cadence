@@ -272,6 +272,16 @@ class CorosSession:
 
         return asyncio.run(run())
 
+    def read_activity_detail(self, activity_id: str, sport_type: int | None) -> dict:
+        """coros-mcp's raw detail of one finished activity, laps included (the benchmark reads its laps)."""
+        coros_api = self._coros_api
+
+        async def run():
+            auth = await self._signed_in()
+            return await coros_api.fetch_activity_detail(auth, str(activity_id), sport_type or 0)
+
+        return asyncio.run(run()) or {}
+
     def list_cadence_workouts(self, first_day: date, last_day: date) -> list[ScheduledEntry]:
         """Calendar entries named with CADENCE_WORKOUT_PREFIX from first_day to last_day, by date."""
         coros_api = self._coros_api

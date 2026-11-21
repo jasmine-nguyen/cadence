@@ -99,7 +99,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
     assert code == 0, err
     assert out.splitlines() == [
         "database: turso",
-        "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql",
+        "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql, 0004_add_benchmark_to_workouts.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -305,7 +305,11 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
     database, backend_name, _, _ = backend_db
 
     # The real migrations folder builds the six core tables, once.
-    assert db.apply_migrations(database) == ["0001_create_core_tables.sql", "0002_add_strength_days_to_plans.sql"]
+    assert db.apply_migrations(database) == [
+        "0001_create_core_tables.sql",
+        "0002_add_strength_days_to_plans.sql",
+        "0004_add_benchmark_to_workouts.sql",
+    ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert CORE_TABLES <= tables
@@ -552,7 +556,10 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         _plan(seven_id, user_id, status="finished", days_per_week=7),
     ])
 
-    assert db.apply_migrations(database) == ["0002_add_strength_days_to_plans.sql"]
+    assert db.apply_migrations(database) == [
+        "0002_add_strength_days_to_plans.sql",
+        "0004_add_benchmark_to_workouts.sql",
+    ]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [
