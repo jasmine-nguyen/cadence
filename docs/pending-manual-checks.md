@@ -31,6 +31,21 @@ https://github.com/jasmine-nguyen/cadence/pull/36
    - The run shows as an `extra` line and is saved as a done one-off workout (no plan).
    - That's expected until Runna is disconnected.
 
+## Pause and resume (CAD-34, PR #43)
+
+https://github.com/jasmine-nguyen/cadence/pull/43
+
+Needs a saved plan with upcoming runs. Commands from the main checkout:
+
+1. [ ] **Pause.** Run `python -m backend.plan_pause pause`.
+   - It prints `database: turso`, then `paused from <today>: week N of M, K runs done`.
+   - In COROS every `Cadence · ` entry from tomorrow on is gone; today's is still there.
+2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `python -m backend.nightly`. It ends with `run_nightly: plan paused since <date>, no planner call`.
+3. [ ] **Resume.** The next day run `python -m backend.plan_pause resume`.
+   - It prints `resumed from <tomorrow>: N runs moved D days later`.
+   - The watch calendar shows the moved `Cadence · …` entries on the new dates, no duplicates.
+4. [ ] **Nothing left to sync.** Run `python -m backend.calendar_sync` straight after. It prints `nothing to change`.
+
 ## Unplanned runs saved as one-off workouts (CAD-65)
 
 Don't need a saved plan.
@@ -89,6 +104,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Known gaps (not bugs, so don't fail a check on these)
 
+- Resuming more than a week away puts only the next 7 days on COROS. Later runs appear only when `python -m backend.calendar_sync` runs again: no nightly job runs the sync yet.
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.
