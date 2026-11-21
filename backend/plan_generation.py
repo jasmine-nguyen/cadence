@@ -65,6 +65,7 @@ def format_plan(result: dict) -> str:
             lines.append(
                 f"  {weekday} {workout['date'][5:]}  {workout.get('session_type', ''):<14}"
                 f"{workout.get('duration_min', ''):>4} min  {workout.get('hr_target') or '-':<20}{workout.get('title')}"
+                + (" ★ benchmark" if workout.get("session_type") == "benchmark" else "")
             )
             lines.append(f"      why: {workout.get('why_today')}")
     lines += ["", f"Why: {plan.get('rationale')}"]
