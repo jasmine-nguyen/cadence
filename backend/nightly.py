@@ -16,6 +16,7 @@ from datetime import date, datetime
 from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
+from backend.plan_pause import read_pause_state
 from backend.planned_workouts import read_day_workouts
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -45,6 +46,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         print("weekly split: no active plan")
     else:
         print(f"weekly split: {split.run_days} run, {split.strength_days} strength, {split.rest_days} rest")
+    pause = read_pause_state(database, user_id, today)
     planned = read_day_workouts(database, user_id, today.isoformat())
     coros = CorosSession(creds)  # one sign-in for both reads
     comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
@@ -56,7 +58,10 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed")
 
-    result = NightlyResult(comparison, needs_planner(comparison, today), split)
+    result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split)
+    if pause.paused:
+        print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
+        return result
     if not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
         return result

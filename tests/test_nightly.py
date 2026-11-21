@@ -229,6 +229,37 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
     assert capsys.readouterr().out.splitlines()[-1] == "run_nightly: planner needed"
 
 
+@pytest.mark.parametrize("paused_days_ago", [3, None], ids=["paused by the command", "paused by hand"])
+def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
+    backend_db, monkeypatch, capsys, paused_days_ago
+):
+    database = backend_db[0]
+    now = datetime.now(MELBOURNE).date()
+    offset = (6 - now.weekday()) % 7
+    sunday = now + timedelta(days=offset)
+    user_id, plan_id = _one_user_with_runs(
+        database, dict(day=sunday.isoformat(), workout_id="sun", steps_json=json.dumps(easy_run_steps(30)))
+    )
+    database.execute("UPDATE plans SET status = 'paused', paused_until = NULL WHERE id = ?", (plan_id,))
+    if paused_days_ago is not None:
+        paused_on = (sunday - timedelta(days=paused_days_ago)).isoformat()
+        database.execute("UPDATE plans SET paused_on = ? WHERE id = ?", (paused_on, plan_id))
+    coros = FakeCorosCalendar()
+    coros.add_activity(offset, minutes=40)  # a holiday run: an extra activity
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, CREDS, user_id, sunday)
+
+    assert result.needs_planner is False
+    assert result.comparison.outcomes == []
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1].startswith("run_nightly: plan paused")
+    assert "planner needed" not in out
+    [run] = database.execute("SELECT status FROM workouts WHERE id = 'sun'")
+    assert run["status"] == "planned"
+
+
 def _install_cli(monkeypatch, database):
     from backend import nightly
 
