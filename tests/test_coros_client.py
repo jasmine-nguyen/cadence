@@ -227,6 +227,27 @@ def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(mo
     assert {page for _, _, page in coros.activity_calls} == {1, 2}
 
 
+@pytest.mark.parametrize(
+    "duration_seconds, duration_s",
+    [(1860, 1860), (1860.6, 1861), ("1799.4", 1799), (None, None), ("", None), ("n/a", None), (float("inf"), None),
+     (float("nan"), None)],
+)
+def test_listed_activities_carry_whole_seconds_or_none_when_coros_sends_no_number(
+    monkeypatch, duration_seconds, duration_s
+):
+    # [A1] The nightly check saves these seconds as actual_duration_s; a bad value must not fail the read.
+    coros = FakeCorosCalendar()
+    coros.add_activity(0)
+    coros.activities[0].duration_seconds = duration_seconds
+    coros.install(monkeypatch)
+
+    from backend.coros_client import list_activities
+
+    [activity] = list_activities(CREDS, datetime.now(MELBOURNE).date())
+
+    assert activity["duration_s"] == duration_s
+
+
 def test_linked_activity_ids_come_from_todays_cadence_entries_only(monkeypatch):
     today = datetime.now(MELBOURNE).date()
     ymd, tomorrow = int(today.strftime("%Y%m%d")), int((today + timedelta(days=1)).strftime("%Y%m%d"))

@@ -1,0 +1,34 @@
+"""Saving the nightly results on today's workouts.
+
+A completed or partial workout is saved `done` with its COROS activity and actual seconds, km and
+average heart rate (partly done is done with fewer minutes than planned). A missed one is saved
+`missed`. Done never goes back to missed, and a row the app skipped or replaced in the meantime
+is never touched. Saving the same comparison twice writes the same values.
+"""
+
+from backend.db import Database
+from backend.workout_comparison import DayComparison
+
+# The NOT EXISTS guard keeps the UNIQUE coros_activity_id safe when the activity is already saved
+# on a row the nightly check doesn't read (skipped or replaced).
+_SAVE_DONE_SQL = (
+    "UPDATE workouts SET status = 'done', coros_activity_id = ?, actual_duration_s = ?,"
+    " actual_distance_km = ?, actual_avg_hr = ?"
+    " WHERE id = ? AND user_id = ? AND status IN ('planned', 'missed', 'done')"
+    " AND NOT EXISTS (SELECT 1 FROM workouts o WHERE o.coros_activity_id = ? AND o.id <> workouts.id)"
+)
+_SAVE_MISSED_SQL = "UPDATE workouts SET status = 'missed' WHERE id = ? AND user_id = ? AND status = 'planned'"
+
+
+def save_day_results(database: Database, user_id: str, comparison: DayComparison) -> None:
+    """Save each outcome on its workout, all in one transaction."""
+    statements = []
+    for o in comparison.outcomes:
+        if o.activity is None:
+            statements.append((_SAVE_MISSED_SQL, (o.workout_id, user_id)))
+            continue
+        activity_id = str(o.activity["activity_id"])
+        actuals = (o.activity["duration_s"], o.activity["distance_km"], o.activity["avg_hr"])
+        statements.append((_SAVE_DONE_SQL, (activity_id, *actuals, o.workout_id, user_id, activity_id)))
+    if statements:
+        database.batch(statements)

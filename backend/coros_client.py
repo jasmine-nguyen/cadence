@@ -45,11 +45,16 @@ def _iso_from_ymd(value):
     return f"{text[:4]}-{text[4:6]}-{text[6:8]}" if len(text) == 8 and text.isdigit() else None
 
 
-def _minutes(seconds):
+def _seconds(value, unit=1):
+    """`value` seconds as a whole number of `unit`-second units (rounded), or None if it isn't a number."""
     try:
-        return round(float(seconds) / 60) if seconds is not None else None
-    except (TypeError, ValueError):
+        return round(float(value) / unit)
+    except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _minutes(seconds):
+    return _seconds(seconds, 60)
 
 
 def _melbourne_date(epoch_seconds):
@@ -101,6 +106,7 @@ class CompletedActivity(TypedDict):
     name: str | None
     activity_id: str
     sport_type: int | None
+    duration_s: int | None
 
 
 class CorosWriteError(Exception):
@@ -229,7 +235,13 @@ class CorosSession:
             )
 
         activities = [
-            {**_activity(s), "activity_id": s.activity_id, "sport_type": s.sport_type} for s in asyncio.run(run())
+            {
+                **_activity(s),
+                "activity_id": s.activity_id,
+                "sport_type": s.sport_type,
+                "duration_s": _seconds(s.duration_seconds),
+            }
+            for s in asyncio.run(run())
         ]
         return [a for a in activities if a["date"] == day.isoformat()]
 

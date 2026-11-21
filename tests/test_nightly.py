@@ -130,6 +130,80 @@ def test_a_paused_plans_run_and_a_replaced_row_are_not_missed(backend_db, monkey
     result = run_nightly(database, CREDS, user_id, today)
 
     assert [(o.workout_id, o.status) for o in result.comparison.outcomes] == expected
+    # Only what was read is saved: a paused plan's run stays planned.
+    [run] = database.execute("SELECT status FROM workouts WHERE id = 'run'")
+    assert run["status"] == (expected[0][1] if expected else "planned")
+
+
+def _saved_results(database, user_id):
+    """workout id → (status, coros_activity_id, actual_duration_s, actual_distance_km, actual_avg_hr)."""
+    rows = database.execute(
+        "SELECT id, status, coros_activity_id, actual_duration_s, actual_distance_km, actual_avg_hr"
+        " FROM workouts WHERE user_id = ?",
+        (user_id,),
+    )
+    return {
+        r["id"]: (r["status"], r["coros_activity_id"], r["actual_duration_s"], r["actual_distance_km"],
+                  r["actual_avg_hr"])
+        for r in rows
+    }
+
+
+def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_missed_to_done(backend_db, monkeypatch):
+    # Done rows carry the paired activity and its actuals; partly done is done with fewer minutes.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    day = today.isoformat()
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=day, workout_id="easy", steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
+             coros_name="Cadence · Easy run · 30 min"),
+        dict(day=day, workout_id="skipped", status="skipped", planned_duration_s=2400),
+    )
+    database.batch([  # ad-hoc rows: one plan workout per day is live at a time
+        workout_row(user_id, None, day=day, workout_id="tempo", planned_duration_s=2400,
+                    coros_name="Cadence · Tempo · 40 min"),
+        workout_row(user_id, None, day=day, workout_id="strides", planned_duration_s=600,
+                    coros_name="Cadence · Strides · 10 min"),
+    ])
+    coros = FakeCorosCalendar()
+    easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
+    tempo = coros.add_activity(base, minutes=15, distance_km=2.5, hour=18)  # partly done
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
+    coros.add_existing(base, "Cadence · Tempo · 40 min", 2400, activity_id=tempo)
+    coros.add_existing(base, "Cadence · Strides · 10 min", 600)  # never started: missed
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    first = run_nightly(database, CREDS, user_id, today)
+
+    saved = _saved_results(database, user_id)
+    assert saved == {
+        "easy": ("done", easy, 1860, 5.2, 135),
+        "tempo": ("done", tempo, 900, 2.5, 135),
+        "strides": ("missed", None, None, None, None),
+        "skipped": ("skipped", None, None, None, None),
+    }, backend_name
+
+    # Running it again on the same data gives the same rows and the same decision.
+    second = run_nightly(database, CREDS, user_id, today)
+    assert _saved_results(database, user_id) == saved
+    assert second.needs_planner == first.needs_planner
+
+    # The strides turn up on a rerun for the same day: missed flips to done.
+    strides = coros.add_activity(base, minutes=10, distance_km=1.5, hour=20)
+    coros.entries = [e for e in coros.entries if e["name"] != "Cadence · Strides · 10 min"]
+    coros.add_existing(base, "Cadence · Strides · 10 min", 600, activity_id=strides)
+    run_nightly(database, CREDS, user_id, today)
+    assert _saved_results(database, user_id)["strides"] == ("done", strides, 600, 1.5, 135)
+    done = _saved_results(database, user_id)
+
+    # COROS then returns nothing for today: done rows never go back to missed.
+    coros.activities.clear()
+    coros.entries.clear()
+    run_nightly(database, CREDS, user_id, today)
+    assert _saved_results(database, user_id) == done
 
 
 def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):
