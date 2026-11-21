@@ -162,6 +162,8 @@ both back ends.
   safely.
 - Health readings (HRV, resting HR, training load) aren't stored: they're re-read from
   COROS each night.
+- `plans.paused_on` (`0003_add_paused_on_to_plans.sql`): the first paused day, NULL when
+  not paused. Set and cleared by `plan_pause.py`.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -201,6 +203,9 @@ Nothing is written to COROS.
 - **Planner:** needed on Sundays, or when anything is partial or missed, or an
   unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
+- **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
+  the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
+  Holiday runs are listed as extras.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
@@ -317,3 +322,29 @@ INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, steps_j
 Run `--dry-run`, then for real, and check the PACE 4 shows `Cadence · Easy run · 30 min`.
 Rerun (expect `nothing to change`), `DELETE FROM workouts WHERE id = 'run1';`, rerun,
 and check the entry is gone.
+
+## Pause and resume (`plan_pause.py`)
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause pause
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause resume [--from YYYY-MM-DD]
+```
+
+`--user-id ID` goes before `pause`/`resume` (default: the only user). No AI is called.
+
+- **Pause** (from today, Melbourne): the active plan becomes `paused` with `paused_on` =
+  today and `paused_until` NULL. It prints the week (counted from `start_date`, so earlier
+  pauses count too) and the runs done, then syncs COROS: Cadence entries from tomorrow on
+  are removed. Today's entry stays, and today's run isn't checked tonight (even if done):
+  it moves with the rest on resume.
+- **Resume** (`--from` defaults to tomorrow; today or earlier is refused, as the run would
+  be missed tonight without being on the watch): every `planned` run of the plan dated on
+  or after `paused_on` moves later by the exact days paused (resume day − `paused_on`).
+  Replace, don't edit: old rows become `replaced`, new rows carry one `pause` adjustment
+  (`used_ai` 0). Weekdays shift with the move; rounding up to whole weeks would keep them
+  but could start on a rest day. The plan is `active` again, and COROS is synced. Done,
+  skipped and missed rows never move. If the last run now falls after the plan's
+  `target_date`, it prints `warning: the plan now ends after its target date`.
+- **COROS write failed** after a pause or resume: the database is already right; rerun
+  `python -m backend.calendar_sync`.
+- The streak isn't stored here: completed runs stay as `done` rows for the app to count.

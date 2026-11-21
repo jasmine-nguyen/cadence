@@ -13,14 +13,13 @@ Run from the repo root:  python -m backend.calendar_sync [--dry-run] [--user-id 
 """
 
 import argparse
-import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError, cadence_name
-from backend.cli_errors import fail
-from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
+from backend.cli_errors import cli_failures, resolve_user_id
+from backend.coros_client import MELBOURNE, CorosSession, cadence_name
+from backend.db import Database, backend_name, connect
 from backend.planned_workouts import parse_steps, read_planned_workouts
 from backend.secrets import get_secrets
 from backend.week_suggestion import plan_dates
@@ -118,13 +117,6 @@ def sync_calendar(database: Database, creds: dict, user_id: str, today: date, dr
     return changes
 
 
-def _only_user_id(database: Database) -> str:
-    user_id = only_user_id(database)
-    if user_id is None:
-        fail("expected exactly one user; pass --user-id")
-    return user_id
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync the planned runs to the COROS calendar.")
     parser.add_argument("--dry-run", action="store_true", help="print the changes, write nothing")
@@ -132,20 +124,13 @@ def main() -> None:
     args = parser.parse_args()
 
     secrets = get_secrets()
-    stage = "database"
-    try:
+    with cli_failures() as stage:
         database = connect(secrets)
         # If this says local while you expected Turso, stop: an empty database removes every Cadence entry.
-        print(f"database: {'turso' if isinstance(database, TursoDatabase) else 'local'}")
-        user_id = args.user_id or _only_user_id(database)
-        stage = "COROS sync"
+        print(f"database: {backend_name(database)}")
+        user_id = resolve_user_id(database, args.user_id)
+        stage.name = "COROS sync"
         sync_calendar(database, secrets, user_id, datetime.now(MELBOURNE).date(), dry_run=args.dry_run)
-    except (TursoError, sqlite3.Error):
-        fail("database request failed")
-    except CorosWriteError:
-        fail("COROS write failed")
-    except Exception as error:  # coros-mcp and network errors: their text may hold credentials
-        fail(f"{stage} failed ({type(error).__name__})")
 
 
 if __name__ == "__main__":
