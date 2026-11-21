@@ -236,3 +236,15 @@ def test_env_example_lists_all_keys():
     ):
         assert f"{key}=" in text
     assert "chmod 600 .env" in text
+
+
+def test_fill_from_env_fills_only_empty_keys_that_the_environment_sets(monkeypatch):
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-from-env")
+    monkeypatch.setenv("COROS_EMAIL", "env@example.com")
+    monkeypatch.delenv("COROS_REGION", raising=False)
+    creds = {"CLAUDE_API_KEY": "", "COROS_EMAIL": "file@example.com"}
+
+    assert secrets.fill_from_env(creds, ("CLAUDE_API_KEY", "COROS_EMAIL", "COROS_REGION")) == {
+        "CLAUDE_API_KEY": "sk-from-env",  # empty in creds, set in the environment
+        "COROS_EMAIL": "file@example.com",  # already set: kept
+    }  # COROS_REGION is in neither: left out
