@@ -244,7 +244,8 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 Code counts the weeks (`weeks_between`); Claude follows
 `prompts/coaching_rules.md` (shared with the suggested week) plus
 `prompts/plan_generation.md`, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
-(`workout_planner.py`) sets. Days not listed are rest days.
+(`workout_planner.py`) sets. Days not listed are rest days. Every second week
+one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.
 
 ## COROS official server: not used
 
