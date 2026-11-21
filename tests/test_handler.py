@@ -78,9 +78,6 @@ class _BrokenDatabase:
     def execute(self, sql, params=()):
         raise sqlite3.OperationalError("disk I/O error")
 
-    def batch(self, statements):
-        raise sqlite3.OperationalError("disk I/O error")
-
 
 def test_api_handler_turns_an_http_api_event_into_a_json_response_and_never_shows_the_token(
     backend_db, monkeypatch, capsys

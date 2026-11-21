@@ -34,9 +34,6 @@ class Response:
     body: Any = None
 
 
-NOT_ALLOWED = Response(403, {"error": "not allowed"})
-
-
 def get_me(database: Database, request: Request) -> Response:
     """Jas's profile, created from her login on the first call."""
     clash = database.execute(
@@ -106,7 +103,7 @@ def handle_request(
     email = str(claims.get("email") or "")
     allowed = allowed_email.strip().lower()
     if not allowed or email.lower() != allowed or str(claims.get("email_verified")).lower() != "true":
-        return NOT_ALLOWED
+        return Response(403, {"error": "not allowed"})
     matched = _match(method.upper(), path)
     if matched is None:
         return Response(404, {"error": "not found"})
