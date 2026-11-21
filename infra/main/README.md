@@ -80,7 +80,9 @@ the newer release. Otherwise revert, or merge a fix.
 
 Only when GitHub can't release, and never while a GitHub release is running:
 build the zip (above), then `terraform plan` and `terraform apply` from
-`infra/main`, with the same checks as the preview comment.
+`infra/main`, with the same checks as the preview comment. Set the alert email
+in `infra/main/terraform.tfvars` (gitignored), `alert_email = "you@example.com"`,
+or `export TF_VAR_alert_email=…`.
 
 ## Run it by hand and read the logs
 

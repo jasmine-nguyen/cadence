@@ -1,6 +1,7 @@
 variable "alert_email" {
   type        = string
-  description = "Where nightly-failure and budget emails go. Set in terraform.tfvars (gitignored) or TF_VAR_alert_email; never committed."
+  description = "Where nightly-failure and budget emails go. GitHub passes the CADENCE_ALERT_EMAIL secret; by hand, terraform.tfvars (gitignored) or TF_VAR_alert_email. Never committed."
+  sensitive   = true
 
   validation {
     condition     = can(regex("@", var.alert_email))
