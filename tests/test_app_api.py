@@ -83,3 +83,18 @@ def test_a_route_with_a_named_segment_gets_it_as_a_path_param(backend_db, monkey
     assert seen == [({"id": "w-42"}, sub)]
     for path in ("/workouts", "/workouts/w-42/skip", "/workouts/"):
         assert handle_request(database, "GET", path, _claims(sub), None, JAS_EMAIL).status == 404, path
+
+
+def test_a_hand_made_row_whose_email_differs_only_in_case_gives_409_and_the_nightly_job_keeps_one_user(backend_db):
+    # [A1] SQLite's UNIQUE is case-sensitive, so only the clash check stops a second user here.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    database.execute(
+        "INSERT INTO users (id, email, created_at) VALUES ('jas', ?, '2026-11-19T10:00:00+00:00')",
+        ("Jas@Example.Test",),
+    )
+
+    response = handle_request(database, "GET", "/me", _claims(new_id()), None, JAS_EMAIL)
+
+    assert (response.status, response.body) == (409, {"error": "profile conflict"})
+    assert db.only_user_id(database) == "jas"

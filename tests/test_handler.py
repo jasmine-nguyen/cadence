@@ -4,12 +4,17 @@ Seam: `handler(event, context)`. Only the system boundaries are faked: Secrets M
 (`fake_secrets_manager`), the database (`backend_db`) and the nightly comparison itself.
 """
 
+import base64
 import json
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
-from backend import db, nightly
+from backend import app_api, db, nightly, secrets
+from backend.app_api import Response
+from backend.db import TursoError
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, user_row
 from tests.support.fake_coros_api import COROS_CREDS
@@ -75,8 +80,19 @@ def _api_event(claims, method="GET", path="/me", body=None):
 
 
 class _BrokenDatabase:
+    def __init__(self, error):
+        self._error = error
+
     def execute(self, sql, params=()):
-        raise sqlite3.OperationalError("disk I/O error")
+        raise self._error
+
+
+def _allowed_claims():
+    return {"sub": new_id(), "email": API_EMAIL, "email_verified": "true"}
+
+
+def _install_api_secret(monkeypatch, secret):
+    fake_secrets_manager.install(monkeypatch, response={"SecretString": json.dumps(secret)})
 
 
 def test_api_handler_turns_an_http_api_event_into_a_json_response_and_never_shows_the_token(
@@ -86,12 +102,10 @@ def test_api_handler_turns_an_http_api_event_into_a_json_response_and_never_show
 
     database = backend_db[0]
     db.apply_migrations(database)
-    fake_secrets_manager.install(
-        monkeypatch, response={"SecretString": json.dumps({"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})}
-    )
+    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    sub = new_id()
-    claims = {"sub": sub, "email": API_EMAIL, "email_verified": "true"}
+    claims = _allowed_claims()
+    sub = claims["sub"]
 
     ok = api_handler(_api_event(claims), None)
     assert ok["statusCode"] == 200
@@ -105,7 +119,8 @@ def test_api_handler_turns_an_http_api_event_into_a_json_response_and_never_show
     bad_body = api_handler(_api_event(claims, method="POST", body="{not json"), None)
     assert bad_body["statusCode"] == 400
 
-    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: _BrokenDatabase())
+    broken = _BrokenDatabase(sqlite3.OperationalError("disk I/O error"))
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: broken)
     down = api_handler(_api_event(claims), None)
     assert down["statusCode"] == 503
     assert json.loads(down["body"]) == {"error": "server unavailable"}
@@ -114,3 +129,76 @@ def test_api_handler_turns_an_http_api_event_into_a_json_response_and_never_show
     shown = out + err + json.dumps([ok, no_login, bad_body, down])
     assert ID_TOKEN not in shown
     assert "disk I/O error" not in shown
+
+
+def test_api_handler_gives_503_with_a_fixed_body_when_the_secret_or_turso_fails(monkeypatch):
+    # [A2] Same failure set as the nightly job; the cause's text never reaches the app.
+    from backend.handler import api_handler
+
+    def secret_unreadable():
+        fake_secrets_manager.install(monkeypatch, error=RuntimeError("AccessDenied"))
+
+    def turso_down():
+        _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+        down = _BrokenDatabase(TursoError("turso-detail-not-for-the-app"))
+        monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: down)
+
+    for arrange in (secret_unreadable, turso_down):
+        secrets.clear_cache()
+        arrange()
+        response = api_handler(_api_event(_allowed_claims()), None)
+        assert response["statusCode"] == 503, arrange.__name__
+        assert json.loads(response["body"]) == {"error": "server unavailable"}, arrange.__name__
+
+
+def test_api_handler_decodes_a_base64_body_and_refuses_bad_base64(backend_db, monkeypatch):
+    # [A3] API Gateway base64-encodes some bodies; the route must get the parsed JSON.
+    from backend.handler import api_handler
+
+    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: backend_db[0])
+    seen = []
+
+    def post_echo(database, request):
+        seen.append(request.body)
+        return Response(200, {})
+
+    monkeypatch.setitem(app_api.ROUTES, "POST /echo", post_echo)
+
+    encoded = _api_event(_allowed_claims(), method="POST", path="/echo", body=base64.b64encode(b'{"felt": "good"}').decode())
+    encoded["isBase64Encoded"] = True
+    assert api_handler(encoded, None)["statusCode"] == 200
+    assert seen == [{"felt": "good"}]
+
+    garbled = _api_event(_allowed_claims(), method="POST", path="/echo", body="%%%not-base64")
+    garbled["isBase64Encoded"] = True
+    assert api_handler(garbled, None)["statusCode"] == 400
+    assert seen == [{"felt": "good"}]
+
+
+def test_api_handler_refuses_everyone_and_writes_nothing_when_the_secret_has_no_allowed_email(
+    backend_db, monkeypatch
+):
+    # [A4] The key isn't in the secret yet: the safe side is 403, never "any verified login".
+    from backend.handler import api_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"TURSO_DATABASE_URL": ""})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+
+    response = api_handler(_api_event(_allowed_claims()), None)
+
+    assert response["statusCode"] == 403
+    assert database.execute("SELECT id FROM users") == []
+
+
+def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
+    # [A5] The API's cold start skips COROS and Claude: only `handler` imports the nightly job.
+    result = subprocess.run(
+        [sys.executable, "-c", "import sys, backend.handler; print('backend.nightly' in sys.modules)"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == "False"
