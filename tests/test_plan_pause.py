@@ -362,7 +362,7 @@ def test_read_pause_state_matches_the_live_filter_and_ignores_other_users(backen
     other_user = new_id()
     database.execute(*user_row(other_user))
 
-    state = read_pause_state(database, user_id, date(2026, 12, 1))
+    state = read_pause_state(database, user_id)
 
     assert (state.paused, state.paused_on) == expected
-    assert read_pause_state(database, other_user, date(2026, 12, 1)).paused is False
+    assert read_pause_state(database, other_user).paused is False

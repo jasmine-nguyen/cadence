@@ -59,7 +59,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         print("weekly split: no active plan")
     else:
         print(f"weekly split: {split.run_days} run, {split.strength_days} strength, {split.rest_days} rest")
-    pause = read_pause_state(database, user_id, today)
+    pause = read_pause_state(database, user_id)
     planned = read_day_workouts(database, user_id, today.isoformat())
     coros = CorosSession(creds)  # one sign-in for both reads
     comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))

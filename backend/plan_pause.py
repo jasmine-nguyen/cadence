@@ -58,7 +58,7 @@ class ResumeSummary:
     left_off: LeftOff
 
 
-def read_pause_state(database: Database, user_id: str, today: date) -> PauseState:
+def read_pause_state(database: Database, user_id: str) -> PauseState:
     """Whether the user's plan is paused. A paused plan stays paused until it's resumed, whatever `paused_until` says."""
     rows = database.execute(
         "SELECT paused_on, paused_until FROM plans WHERE user_id = ? AND status = 'paused'", (user_id,)
