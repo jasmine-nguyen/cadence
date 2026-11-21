@@ -31,7 +31,37 @@ https://github.com/jasmine-nguyen/cadence/pull/36
    - The run shows only as an `extra` line.
    - That's expected until Runna is disconnected.
 
+## Indoor runs named properly (CAD-66, PR #40)
+
+https://github.com/jasmine-nguyen/cadence/pull/40
+
+Don't need a saved plan: an unplanned run prints as an `extra` line.
+
+1. [ ] **Indoor run.** After a treadmill run with no workout planned, run the command. It says `extra Indoor run N min`, not `extra Sport 101 N min`.
+2. [ ] **Unknown sport.** If you ever log a sport COROS doesn't name (an unusual watch mode), run the command that day. It says `extra Workout N min`, not `Sport <n>` or `None`.
+
+## Failure alert emails (CAD-41, PR #37)
+
+https://github.com/jasmine-nguyen/cadence/pull/37
+
+These run in AWS, not against the database, so they don't need a saved plan. Run from `infra/main`.
+
+1. [ ] **The plan adds only the alert pieces.** With `TF_VAR_alert_email` set, run `terraform plan`.
+   - It adds 1 email topic (`cadence-nightly-alerts`), 1 email subscription, 1 alarm (`cadence-nightly-errors`) and 1 budget (`cadence-monthly-cost`, US$5).
+   - `git grep` finds your email address in no committed file.
+   - With `alert_email = "notanemail"` it fails with `alert_email must be an email address.`
+2. [ ] **Confirm the email.** After `terraform apply`, click the link in the AWS "Subscription Confirmation" email. In the SNS console the subscription shows Confirmed. No alerts arrive until you do this.
+3. [ ] **A test alarm emails you.** Run `aws cloudwatch set-alarm-state --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test`. An alarm email arrives within a few minutes, naming the `aws logs tail` command.
+4. [ ] **A good run logs a clean summary.** Run `aws lambda invoke --function-name cadence-nightly /tmp/out.json`, then `aws logs tail /aws/lambda/cadence-nightly --since 10m`.
+   - The last line is `nightly run: ok · N completed, N partial, N missed, N extra; planner …`.
+   - No workout titles, minutes or passwords anywhere in the log.
+5. [ ] **A real failure emails you.** Break the run on purpose (e.g. a wrong COROS password in the secret), invoke it, then put the secret back.
+   - The log ends with `error: run_nightly: …` then `nightly run: failed`.
+   - One alarm email arrives.
+6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - A run you start yourself (not from the plan) only prints as `extra` and isn't saved yet. Fixed by https://linear.app/hello-jasmine/issue/CAD-65/save-unplanned-runs-as-one-off-workouts
+- A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.
