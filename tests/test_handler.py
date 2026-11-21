@@ -100,7 +100,9 @@ def test_a_secret_that_cannot_be_read_still_logs_the_failed_line_and_raises_the_
     with pytest.raises(RuntimeError, match="^nightly run failed$"):
         handler({}, None)
 
-    assert capsys.readouterr().err.strip().splitlines()[-1] == "nightly run: failed"
+    err = capsys.readouterr().err
+    assert err.strip().splitlines() == ["error: run_nightly: could not read secret", "nightly run: failed"]
+    assert "ResourceNotFoundException" not in err
 
 
 def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
