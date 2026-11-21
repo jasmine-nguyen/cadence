@@ -48,6 +48,25 @@ def _object(properties: dict) -> dict:
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
+PLAN_WORKOUT_SCHEMA = _object({
+    "date": {"type": "string", "description": "YYYY-MM-DD"},
+    "week": {"type": "integer"},
+    "session_type": {"type": "string", "enum": list(NEW_PLAN_SESSION_TYPES)},
+    "title": {"type": "string"},
+    "duration_min": {"type": "integer"},
+    "hr_target": {"type": "string"},
+    "blocks": {"type": "array", "items": _object({
+        "repeat": {"type": "integer"},
+        "steps": {"type": "array", "items": _object({
+            "kind": {"type": "string", "enum": list(STEP_KINDS)},
+            "effort": {"type": "string", "enum": list(STEP_EFFORTS)},
+            "duration_s": {"type": "integer"},
+        })},
+    })},
+    "why_today": {"type": "string"},
+})
+
+
 NEW_PLAN_JSON_SCHEMA = _object({
     "weeks_total": {"type": "integer"},
     "weeks": {"type": "array", "items": _object({
@@ -58,24 +77,27 @@ NEW_PLAN_JSON_SCHEMA = _object({
         "focus": {"type": "string"},
     })},
     # Training days only: any date not listed is a rest day.
-    "workouts": {"type": "array", "items": _object({
-        "date": {"type": "string", "description": "YYYY-MM-DD"},
-        "week": {"type": "integer"},
-        "session_type": {"type": "string", "enum": list(NEW_PLAN_SESSION_TYPES)},
-        "title": {"type": "string"},
-        "duration_min": {"type": "integer"},
-        "hr_target": {"type": "string"},
-        "blocks": {"type": "array", "items": _object({
-            "repeat": {"type": "integer"},
-            "steps": {"type": "array", "items": _object({
-                "kind": {"type": "string", "enum": list(STEP_KINDS)},
-                "effort": {"type": "string", "enum": list(STEP_EFFORTS)},
-                "duration_s": {"type": "integer"},
-            })},
-        })},
-        "why_today": {"type": "string"},
-    })},
+    "workouts": {"type": "array", "items": PLAN_WORKOUT_SCHEMA},
     "rationale": {"type": "string"},
+})
+
+# Tonight's decision: no change, or a list of changes to the coming week, each with its WHY TODAY reason.
+# Like new plans, code-side validation comes with the card that saves adjustments.
+ADJUSTMENT_ACTIONS = ("add", "move", "remove", "modify")
+ADJUSTMENT_KINDS = ("missed", "fatigue", "period", "sick", "reschedule")  # a subset of adjustments.kind
+
+ADJUSTMENT_JSON_SCHEMA = _object({
+    "no_change": {"type": "boolean"},
+    "changes": {"type": "array", "items": _object({
+        "action": {"type": "string", "enum": list(ADJUSTMENT_ACTIONS)},
+        "kind": {"type": "string", "enum": list(ADJUSTMENT_KINDS)},
+        "workout_id": {"type": "string", "description": "Empty for add"},
+        "from_date": {"type": "string", "description": "YYYY-MM-DD, the workout's current date; empty for add"},
+        "date": {"type": "string", "description": "YYYY-MM-DD where it lands; for remove, the date removed"},
+        "workout": {"anyOf": [PLAN_WORKOUT_SCHEMA, {"type": "null"}]},
+        "reason": {"type": "string", "description": "The WHY TODAY line"},
+    })},
+    "summary": {"type": "string"},
 })
 
 

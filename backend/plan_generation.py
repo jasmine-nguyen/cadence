@@ -9,13 +9,12 @@ Cost: each run is one paid Claude call (Opus, likely under $1). The prompts are
 
 import math
 import sys
-import time
 from datetime import date, datetime, timedelta
 
 from backend.coros_client import MELBOURNE
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import check_weekly_split
-from backend.workout_planners.claude import ClaudePlanner, make_client
+from backend.workout_planners.claude import ask_claude
 
 
 def weeks_between(start: date, target: date) -> int:
@@ -40,14 +39,17 @@ def generate_plan(creds: dict, goal: dict, client=None) -> dict:
 
     Returns {ok, status, error_type?, usage, duration_ms, plan?}.
     """
-    started = time.monotonic()
-    try:
-        planner = ClaudePlanner(client if client is not None else make_client(creds["CLAUDE_API_KEY"]))
-        result = planner.generate_plan(goal)
-    except Exception as error:  # e.g. a missing key or SDK
-        result = {"ok": False, "status": "api_error", "error_type": type(error).__name__, "usage": {}}
-    result["duration_ms"] = int((time.monotonic() - started) * 1000)
-    return result
+    return ask_claude(creds, lambda planner: planner.generate_plan(goal), client)
+
+
+def format_workout_lines(workout: dict) -> list[str]:
+    """A workout's line (weekday, date, type, minutes, HR target, title) and its WHY TODAY line."""
+    weekday = date.fromisoformat(workout["date"]).strftime("%a")
+    return [
+        f"  {weekday} {workout['date'][5:]}  {workout.get('session_type', ''):<14}"
+        f"{workout.get('duration_min', ''):>4} min  {workout.get('hr_target') or '-':<20}{workout.get('title')}",
+        f"      why: {workout.get('why_today')}",
+    ]
 
 
 def format_plan(result: dict) -> str:
@@ -61,12 +63,7 @@ def format_plan(result: dict) -> str:
         for workout in plan.get("workouts", []):
             if workout.get("week") != week.get("week"):
                 continue
-            weekday = date.fromisoformat(workout["date"]).strftime("%a")
-            lines.append(
-                f"  {weekday} {workout['date'][5:]}  {workout.get('session_type', ''):<14}"
-                f"{workout.get('duration_min', ''):>4} min  {workout.get('hr_target') or '-':<20}{workout.get('title')}"
-            )
-            lines.append(f"      why: {workout.get('why_today')}")
+            lines += format_workout_lines(workout)
     lines += ["", f"Why: {plan.get('rationale')}"]
     usage = result.get("usage") or {}
     lines.append(

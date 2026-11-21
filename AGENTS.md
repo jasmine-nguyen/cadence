@@ -57,6 +57,7 @@ cadence/
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
 │   ├── plan_generation.py    # read-only preview of a new multi-week plan
+│   ├── plan_adjustment.py    # read-only preview of a nightly plan adjustment
 │   ├── db.py
 │   ├── migrations/           # numbered SQL files, applied by python -m backend.db
 │   ├── secrets.py            # Secrets Manager in AWS, .env locally
