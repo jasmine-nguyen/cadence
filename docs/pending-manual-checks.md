@@ -31,6 +31,15 @@ https://github.com/jasmine-nguyen/cadence/pull/36
    - The run shows only as an `extra` line.
    - That's expected until Runna is disconnected.
 
+## Indoor runs named properly (CAD-66, PR #40)
+
+https://github.com/jasmine-nguyen/cadence/pull/40
+
+Don't need a saved plan: an unplanned run prints as an `extra` line.
+
+1. [ ] **Indoor run.** After a treadmill run with no workout planned, run the command. It says `extra Indoor run N min`, not `extra Sport 101 N min`.
+2. [ ] **Unknown sport.** If you ever log a sport COROS doesn't name (an unusual watch mode), run the command that day. It says `extra Workout N min`, not `Sport <n>` or `None`.
+
 ## Failure alert emails (CAD-41, PR #37)
 
 https://github.com/jasmine-nguyen/cadence/pull/37
