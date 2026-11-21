@@ -144,7 +144,7 @@ locals {
   # What infra/main manages, so the preview role can read only Cadence's own pieces.
   cadence_lambda_arn    = "arn:aws:lambda:${local.region}:${local.account_id}:function:cadence-*"
   cadence_schedule_arn  = "arn:aws:scheduler:${local.region}:${local.account_id}:schedule/default/cadence-*"
-  cadence_role_arn      = "arn:aws:iam::${local.account_id}:role/cadence-nightly*"
+  cadence_role_arn      = "arn:aws:iam::${local.account_id}:role/cadence-*"
   cadence_log_group_arn = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/cadence-*"
   cadence_secret_arn    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/*"
 }
@@ -231,6 +231,25 @@ resource "aws_iam_role_policy" "github_plan_read" {
         Effect   = "Allow"
         Action   = ["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"]
         Resource = local.cadence_secret_arn
+      },
+      {
+        Sid      = "ReadHttpApis"
+        Effect   = "Allow"
+        Action   = "apigateway:GET"
+        Resource = ["arn:aws:apigateway:${local.region}::/apis", "arn:aws:apigateway:${local.region}::/apis/*"]
+      },
+      {
+        # Tag-scoped: Abundo's pools and their client secrets stay unreadable.
+        Sid    = "ReadCadenceUserPool"
+        Effect = "Allow"
+        Action = [
+          "cognito-idp:DescribeUserPool",
+          "cognito-idp:DescribeUserPoolClient",
+          "cognito-idp:GetUserPoolMfaConfig",
+          "cognito-idp:ListTagsForResource",
+        ]
+        Resource  = "arn:aws:cognito-idp:${local.region}:${local.account_id}:userpool/*"
+        Condition = { StringEquals = { "aws:ResourceTag/project" = "cadence" } }
       },
       {
         Sid      = "ListStateBucket"
@@ -361,6 +380,8 @@ resource "aws_iam_role_policy" "github_apply" {
           "secretsmanager:*",
           "s3:*",
           "tag:*",
+          "apigateway:*",
+          "cognito-idp:*",
         ]
         Resource = "*"
       },

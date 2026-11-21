@@ -31,6 +31,17 @@ https://github.com/jasmine-nguyen/cadence/pull/36
    - The run shows only as an `extra` line.
    - That's expected until Runna is disconnected.
 
+## Login and the app's server (CAD-35)
+
+After the release, follow "App server → First time" in `backend/README.md`.
+
+1. [ ] **Sign up.** `sign-up` with the AWS CLI sends an email code; `confirm-sign-up` with it succeeds.
+2. [ ] **Log in.** `initiate-auth --auth-flow USER_PASSWORD_AUTH` returns an ID token.
+3. [ ] **Your profile.** `curl` the `me` address with the ID token: 200 and your profile (your email, `Australia/Melbourne`, `km`).
+4. [ ] **No login.** The same `curl` without the `Authorization` header gives 401.
+5. [ ] **A stranger.** Sign up a second test account and call it with that token: 403, and `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
+6. [ ] **The nightly job still runs** (exactly one user).
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - A run you start yourself (not from the plan) only prints as `extra` and isn't saved yet. Fixed by https://linear.app/hello-jasmine/issue/CAD-65/save-unplanned-runs-as-one-off-workouts
