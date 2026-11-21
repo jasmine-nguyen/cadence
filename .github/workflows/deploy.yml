@@ -1,0 +1,155 @@
+name: Release nightly job
+
+# PRs get a comment previewing what they would change in AWS (nothing changes).
+# Every push to main that touches infra/ or backend/ releases infra/main to AWS
+# with no click, so a merge reaches tonight's 22:00 run: read the preview first.
+#
+# AWS login is GitHub OIDC (no stored keys), using the roles from infra/bootstrap/.
+# The apply role's trust policy, not the `if:` below, is what limits releases to
+# pushes to main. The apply job holds an admin-equivalent AWS token (see
+# infra/bootstrap/README.md), so review changes to this file,
+# backend/lambda_package.py, backend/requirements.txt and
+# backend/lambda-requirements.txt as carefully as the preview itself.
+#
+# The build job runs third-party build code (pip builds coros-mcp from git), so it
+# never gets a login token. Actions in the jobs that hold an AWS token are pinned
+# to commit SHAs so a moved tag can't reach the release login.
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+      - "backend/**"
+      - ".github/workflows/deploy.yml"
+      - "!**/*.md"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+      - "backend/**"
+      - ".github/workflows/deploy.yml"
+      - "!**/*.md"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the Lambda zip
+    # Skip fork PRs: they get no AWS login, so the preview could only fail.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # No id-token here, ever: this job runs third-party build code.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12" # matches the Lambda runtime in infra/main/main.tf
+      # Cross-builds linux/arm64 wheels, so it works on this x86 runner.
+      - name: Build
+        run: python -m backend.lambda_package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lambda-zip
+          path: backend/build/cadence-lambda.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  plan:
+    name: Preview AWS changes
+    needs: build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # log in to AWS with the preview role
+      contents: read
+      pull-requests: write # post the preview comment
+    # The preview takes no state lock, so cancelling an older one is safe.
+    concurrency:
+      group: aws-preview-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lambda-zip
+          path: backend/build
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          # Matches `required_version` in infra/*/versions.tf: bump both together.
+          terraform_version: "1.11.x"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Terraform init
+        run: terraform -chdir=infra/main init -input=false -lockfile=readonly -no-color
+      # -lock=false: the preview role can't write the lock file.
+      - name: Terraform plan
+        run: |
+          set -o pipefail
+          terraform -chdir=infra/main plan -lock=false -no-color -input=false 2>&1 | tee plan.txt
+      - name: Post or update the preview comment
+        if: always()
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        with:
+          script: |
+            const fs = require('fs');
+            const MARKER = '<!-- cadence-aws-preview -->';
+            let plan = '_No plan output was produced: see the Terraform steps in the Actions log._';
+            try { plan = fs.readFileSync('plan.txt', 'utf8'); } catch (e) {}
+            const MAX = 60000;
+            if (plan.length > MAX) {
+              plan = plan.slice(0, MAX) + '\n\n…truncated: see the Terraform plan step in the Actions log for the full output.';
+            }
+            const body = [
+              MARKER,
+              '### AWS changes this PR would release',
+              'Merging this PR releases these changes to AWS automatically, before tonight\'s 22:00 run.',
+              '```',
+              plan,
+              '```',
+            ].join('\n');
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const existing = comments.find((c) => c.body && c.body.includes(MARKER));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+  apply:
+    name: Release to AWS
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # log in to AWS with the release role
+      contents: read
+    # One release at a time, and never cancel a running one: a killed apply can
+    # leave the state locked or half-applied.
+    concurrency:
+      group: aws-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lambda-zip
+          path: backend/build
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.11.x"
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Terraform init
+        run: terraform -chdir=infra/main init -input=false -lockfile=readonly -no-color
+      - name: Terraform apply
+        run: terraform -chdir=infra/main apply -auto-approve -input=false -lock-timeout=5m -no-color
