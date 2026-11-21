@@ -193,10 +193,15 @@ Nothing is written to COROS.
   missed into done if the activity has turned up.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
-  watch, never by length or name. Unpaired activities are extras (printed, not saved).
+  watch, never by length or name. Unpaired activities are extras (printed).
   Indoor runs count as runs. Until Runna is disconnected, a run started from Runna's entry (or a
-  workout never synced) is saved `missed` and stays missed; the run is only printed as an extra,
-  and each night flags the planner.
+  workout never synced) is saved `missed` and stays missed; the run is saved as a one-off, and
+  each night flags the planner.
+- **Unplanned runs:** each extra that's a run is saved once as a `done` one-off workout
+  (`plan_id` NULL, no `coros_name`) with its activity and actuals. The day read leaves these out,
+  so a rerun sees the run as an extra again and decides the same. Walks and strength aren't saved.
+  If a run is saved as a one-off and is linked to its calendar entry only later the same day, the
+  planned workout stays missed. The one-off keeps the run.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.

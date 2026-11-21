@@ -2,7 +2,8 @@
 
 Live means either ad-hoc (`plan_id` NULL), of an active plan, or of a paused plan after its
 `paused_until`. The calendar sync reads live 'planned' rows; the nightly check reads today's live
-'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before.
+'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before. Neither reads the done one-offs the nightly
+check saves for unplanned runs.
 """
 
 import json
@@ -16,6 +17,9 @@ _LIVE_SELECT_SQL = (
     " WHERE w.user_id = ? AND w.status IN ({statuses}) AND w.scheduled_date BETWEEN ? AND ?"
     " AND (w.plan_id IS NULL OR p.status = 'active'"
     " OR (p.status = 'paused' AND p.paused_until IS NOT NULL AND w.scheduled_date > p.paused_until))"
+    # One-off runs the nightly check saved: a rerun sees their activities as extras again, so its
+    # decision doesn't change.
+    " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
     " ORDER BY {order}"
 )
 _LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(extra_columns="", statuses="'planned'", order="w.scheduled_date")
