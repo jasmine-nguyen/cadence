@@ -207,6 +207,49 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     assert _saved_results(database, user_id) == done
 
 
+def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db, monkeypatch):
+    # The unplanned run is saved as a done one-off (no plan); the walk isn't. A rerun adds no row and
+    # still sees the run as an unplanned extra, so the planner decision and the log line don't change.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
+             planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
+    )
+    coros = FakeCorosCalendar()
+    easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
+    extra_run = coros.add_activity(base, sport_type=100, minutes=20, distance_km=3.1, hour=17)
+    walk = coros.add_activity(base, sport_type=900, minutes=15, distance_km=1.2, hour=12)
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    first = run_nightly(database, CREDS, user_id, today)
+
+    assert first.needs_planner is True, backend_name
+    saved = _saved_results(database, user_id)
+    [one_off_id] = [i for i in saved if i != "easy"]
+    assert saved == {
+        "easy": ("done", easy, 1860, 5.2, 135),
+        one_off_id: ("done", extra_run, 1200, 3.1, 135),
+    }
+    [one_off] = database.execute(
+        "SELECT plan_id, scheduled_date, type, coros_name FROM workouts WHERE id = ?", (one_off_id,)
+    )
+    assert one_off == {"plan_id": None, "scheduled_date": today.isoformat(), "type": "run", "coros_name": None}
+    assert walk not in {row[1] for row in saved.values()}
+
+    second = run_nightly(database, CREDS, user_id, today)
+
+    assert _saved_results(database, user_id) == saved
+    assert second.needs_planner == first.needs_planner
+    assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "completed")]
+    assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk])
+    assert second.summary() == first.summary()
+
+
 def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):
     # [A2] run_nightly reads the `today` it's given and applies the Sunday rule to it.
     database = backend_db[0]

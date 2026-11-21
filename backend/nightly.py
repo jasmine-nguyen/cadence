@@ -2,8 +2,8 @@
 
 Reads the current plan's weekly split (stopping on a week with no rest day), then compares
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
-links it made between them, saves each workout's result (done with its actuals, or missed), and
-decides whether the planner is needed. Nothing is written to COROS. Today only: a run finished
+links it made between them, saves each workout's result (done with its actuals, or missed) and
+each unplanned run as a done one-off workout, and decides whether the planner is needed. Nothing is written to COROS. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
 Run from the repo root:  python -m backend.nightly
@@ -59,9 +59,10 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
-    save_day_results(database, user_id, comparison)
+    save_day_results(database, user_id, comparison, today)
     missed = sum(o.status == "missed" for o in comparison.outcomes)
-    print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed")
+    runs = len(comparison.unplanned_runs)
+    print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
 
     result = NightlyResult(comparison, needs_planner(comparison, today), split)
     if not result.needs_planner:

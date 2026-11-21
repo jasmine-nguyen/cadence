@@ -20,7 +20,7 @@ https://github.com/jasmine-nguyen/cadence/pull/36
 
 1. [ ] **A planned run is saved as done.** On a day you finish a run you started from Cadence's calendar entry on the watch, run the command.
    - The output starts with `database: turso`.
-   - It ends with `saved: 1 done, 0 missed`, before the planner line.
+   - It ends with `saved: 1 done, 0 missed, 0 unplanned run(s)`, before the planner line.
    - That day's workout reads `done` in the database, with the same time, distance and average heart rate as the COROS app.
 2. [ ] **Running it twice changes nothing.** Run the command again the same evening.
    - No error.
@@ -28,8 +28,17 @@ https://github.com/jasmine-nguyen/cadence/pull/36
    - The last line (planner needed or not) is the same.
 3. [ ] **A run started from Runna's entry doesn't count.** On a day you start the run from Runna's calendar entry, not Cadence's:
    - Cadence's workout is saved `missed`.
-   - The run shows only as an `extra` line.
+   - The run shows as an `extra` line and is saved as a done one-off workout (no plan).
    - That's expected until Runna is disconnected.
+
+## Unplanned runs saved as one-off workouts (CAD-65)
+
+Don't need a saved plan.
+
+1. [ ] **An unplanned run is saved once.** On a day you do a run that isn't on the plan, run the command twice.
+   - Both runs end with `saved: … 1 unplanned run(s)` and the same planner line.
+   - The database has exactly one `workouts` row for that run: `plan_id` empty, `status` done, with the same time, distance and average heart rate as the COROS app.
+   - A walk that day isn't saved.
 
 ## Indoor runs named properly (CAD-66, PR #40)
 
@@ -62,6 +71,6 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
 
 ## Known gaps (not bugs, so don't fail a check on these)
 
-- A run you start yourself (not from the plan) only prints as `extra` and isn't saved yet. Fixed by https://linear.app/hello-jasmine/issue/CAD-65/save-unplanned-runs-as-one-off-workouts
+- If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.
