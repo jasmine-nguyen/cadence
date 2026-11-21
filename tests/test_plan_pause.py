@@ -31,6 +31,19 @@ def _calendar(coros):
                    e["name"]) for e in coros.entries)
 
 
+def _seed(database, *workouts, status="active", paused_on=None, target_date=None):
+    """Migrate, add one user with a plan (starts 2026-11-16, 8 weeks), and insert `workout_row` kwargs."""
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    database.batch([
+        user_row(user_id),
+        plan_row(plan_id, user_id, status=status),
+        ("UPDATE plans SET paused_on = ?, target_date = ? WHERE id = ?", (paused_on, target_date, plan_id)),
+        *[workout_row(user_id, plan_id, **w) for w in workouts],
+    ])
+    return user_id, plan_id
+
+
 def _plan(database, plan_id):
     [row] = database.execute("SELECT status, paused_on FROM plans WHERE id = ?", (plan_id,))
     return row["status"], row["paused_on"]
@@ -38,21 +51,15 @@ def _plan(database, plan_id):
 
 def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(backend_db, monkeypatch, capsys):
     database, backend_name, _, _ = backend_db
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
     easy_steps, long_steps = json.dumps(easy_run_steps(30)), json.dumps(easy_run_steps(45))
-    database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id),
-        workout_row(user_id, plan_id, day=melbourne_day(-1), status="done", workout_id="yesterday",
-                    steps_json=easy_steps, planned_duration_s=1800),
-        workout_row(user_id, plan_id, day=melbourne_day(1), workout_id="easy", title="Easy run",
-                    steps_json=easy_steps, planned_duration_s=1800),
-        workout_row(user_id, plan_id, day=melbourne_day(2), status="skipped", workout_id="skipped",
-                    steps_json=easy_steps, planned_duration_s=1800),
-        workout_row(user_id, plan_id, day=melbourne_day(3), workout_id="long", title="Long run",
-                    steps_json=long_steps, planned_duration_s=2700),
-    ])
+    easy = dict(steps_json=easy_steps, planned_duration_s=1800)
+    user_id, plan_id = _seed(
+        database,
+        dict(day=melbourne_day(-1), status="done", workout_id="yesterday", **easy),
+        dict(day=melbourne_day(1), workout_id="easy", title="Easy run", **easy),
+        dict(day=melbourne_day(2), status="skipped", workout_id="skipped", **easy),
+        dict(day=melbourne_day(3), workout_id="long", title="Long run", steps_json=long_steps, planned_duration_s=2700),
+    )
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     from backend.calendar_sync import sync_calendar
@@ -122,18 +129,15 @@ def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(ba
 def test_pause_on_a_day_already_run_moves_that_days_run_too_and_resume_warns_past_the_target_date(backend_db):
     # Pausing on a run day: tonight's check skips the paused plan, so today's run isn't saved and moves on resume.
     database = backend_db[0]
-    db.apply_migrations(database)
     from backend.plan_pause import LeftOff, pause_plan, resume_plan
 
-    user_id, plan_id = new_id(), new_id()
-    database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id),  # starts 2026-11-16, 8 weeks
-        ("UPDATE plans SET target_date = '2026-12-05' WHERE id = ?", (plan_id,)),
-        workout_row(user_id, plan_id, day="2026-11-29", status="done"),
-        workout_row(user_id, plan_id, day="2026-11-30", workout_id="today"),
-        workout_row(user_id, plan_id, day="2026-12-02", workout_id="later"),
-    ])
+    user_id, plan_id = _seed(
+        database,
+        dict(day="2026-11-29", status="done"),
+        dict(day="2026-11-30", workout_id="today"),
+        dict(day="2026-12-02", workout_id="later"),
+        target_date="2026-12-05",
+    )
 
     paused = pause_plan(database, user_id, date(2026, 11, 30))
     assert (paused.paused_on, paused.left_off) == ("2026-11-30", LeftOff(week=3, weeks_total=8, done=1))
@@ -146,19 +150,6 @@ def test_pause_on_a_day_already_run_moves_that_days_run_too_and_resume_warns_pas
     assert [(r["scheduled_date"], r["status"]) for r in rows] == [
         ("2026-11-30", "replaced"), ("2026-12-02", "replaced"), ("2026-12-07", "planned"), ("2026-12-09", "planned"),
     ]
-
-
-def _seed(database, *workouts, status="active", paused_on=None, target_date=None):
-    """Migrate, add one user with a plan (starts 2026-11-16, 8 weeks), and insert `workout_row` kwargs."""
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id, status=status),
-        ("UPDATE plans SET paused_on = ?, target_date = ? WHERE id = ?", (paused_on, target_date, plan_id)),
-        *[workout_row(user_id, plan_id, **w) for w in workouts],
-    ])
-    return user_id, plan_id
 
 
 def _live_dates(database, plan_id):
