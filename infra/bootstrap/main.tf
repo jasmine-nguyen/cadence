@@ -115,3 +115,262 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
 
   depends_on = [aws_s3_bucket_versioning.state]
 }
+
+# --- GitHub Actions login --------------------------------------------------------
+# GitHub swaps a signed login token for short-lived AWS credentials, so no AWS key is
+# stored in GitHub. .github/workflows/deploy.yml assumes the two roles below.
+
+# Abundo created this provider, and AWS allows only one per URL per account, so look
+# it up instead of creating a second.
+data "aws_iam_openid_connect_provider" "github" {
+  url = "https://token.actions.githubusercontent.com"
+}
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+  region     = "ap-southeast-2"
+
+  # GitHub mints the login subject in one of two forms: the plain repo name, or the
+  # immutable form with the owner and repo ids (this account's GitHub OIDC setting
+  # uses use_immutable_subject). Trusting both keeps the login working either way.
+  github_sub_prefixes = [
+    "repo:jasmine-nguyen/cadence",
+    "repo:jasmine-nguyen@14210106/cadence@1301578324",
+  ]
+
+  # Must match the backend key in infra/main/versions.tf.
+  state_key = "main/terraform.tfstate"
+
+  # What infra/main manages, so the preview role can read only Cadence's own pieces.
+  cadence_lambda_arn    = "arn:aws:lambda:${local.region}:${local.account_id}:function:cadence-*"
+  cadence_schedule_arn  = "arn:aws:scheduler:${local.region}:${local.account_id}:schedule/default/cadence-*"
+  cadence_role_arn      = "arn:aws:iam::${local.account_id}:role/cadence-nightly*"
+  cadence_log_group_arn = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/cadence-*"
+  cadence_secret_arn    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/*"
+}
+
+# Who may assume each role: GitHub's login token for this repo, with the subject
+# ending in the given suffix (a PR run, or a push to main).
+data "aws_iam_policy_document" "github_trust" {
+  for_each = {
+    plan  = "pull_request"
+    apply = "ref:refs/heads/main"
+  }
+
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [for p in local.github_sub_prefixes : "${p}:${each.value}"]
+    }
+  }
+}
+
+# --- Preview role: assumed by PR runs, reads Cadence only ----------------------------
+
+# Trust is pinned to the pull_request subject, so only a PR run can assume it.
+resource "aws_iam_role" "github_plan" {
+  name               = "cadence-github-plan"
+  assume_role_policy = data.aws_iam_policy_document.github_trust["plan"].json
+}
+
+# No ReadOnlyAccess: the account is shared with Abundo, and a PR runs the workflow
+# file from its own branch, so a branch can print anything this role can read. It
+# gets only what `terraform plan -lock=false` needs to refresh infra/main.
+resource "aws_iam_role_policy" "github_plan_read" {
+  name = "cadence-github-plan-read"
+  role = aws_iam_role.github_plan.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ReadLambda"
+        Effect   = "Allow"
+        Action   = ["lambda:Get*", "lambda:List*"]
+        Resource = local.cadence_lambda_arn
+      },
+      {
+        Sid      = "ReadSchedule"
+        Effect   = "Allow"
+        Action   = ["scheduler:Get*", "scheduler:List*"]
+        Resource = local.cadence_schedule_arn
+      },
+      {
+        Sid      = "ReadRoles"
+        Effect   = "Allow"
+        Action   = ["iam:Get*", "iam:List*"]
+        Resource = local.cadence_role_arn
+      },
+      {
+        Sid      = "DescribeLogGroups"
+        Effect   = "Allow"
+        Action   = "logs:DescribeLogGroups"
+        Resource = "*"
+      },
+      {
+        Sid      = "ReadLogGroupTags"
+        Effect   = "Allow"
+        Action   = ["logs:ListTagsForResource", "logs:ListTagsLogGroup"]
+        Resource = [local.cadence_log_group_arn, "${local.cadence_log_group_arn}:*"]
+      },
+      {
+        Sid      = "DescribeSecret"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"]
+        Resource = local.cadence_secret_arn
+      },
+      {
+        Sid      = "ListStateBucket"
+        Effect   = "Allow"
+        Action   = "s3:ListBucket"
+        Resource = aws_s3_bucket.state.arn
+      },
+      {
+        Sid      = "ReadCurrentState"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "${aws_s3_bucket.state.arn}/${local.state_key}"
+      },
+    ]
+  })
+}
+
+# Belt and braces: an explicit Deny wins over any Allow, so a later widening of the
+# read policy still can't expose secret values, logs, table rows, old state
+# versions or other buckets, and the preview can never write or delete state or lock.
+resource "aws_iam_role_policy" "github_plan_deny_data_reads" {
+  name = "cadence-github-plan-deny-data-reads"
+  role = aws_iam_role.github_plan.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "DenySecretValues"
+        Effect   = "Deny"
+        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]
+        Resource = "*"
+      },
+      {
+        Sid    = "DenyLogReads"
+        Effect = "Deny"
+        Action = [
+          "logs:GetLogEvents",
+          "logs:FilterLogEvents",
+          "logs:StartQuery",
+          "logs:GetQueryResults",
+          "logs:StartLiveTail",
+          "logs:GetLogRecord",
+          "logs:Unmask",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid      = "DenyParameterReads"
+        Effect   = "Deny"
+        Action   = "ssm:GetParameter*"
+        Resource = "*"
+      },
+      {
+        Sid    = "DenyTableReads"
+        Effect = "Deny"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:BatchGetItem",
+          "dynamodb:Query",
+          "dynamodb:Scan",
+          "dynamodb:PartiQLSelect",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid      = "DenyOldStateVersions"
+        Effect   = "Deny"
+        Action   = "s3:GetObjectVersion"
+        Resource = "*"
+      },
+      {
+        Sid         = "DenyOtherObjects"
+        Effect      = "Deny"
+        Action      = "s3:GetObject"
+        NotResource = "${aws_s3_bucket.state.arn}/${local.state_key}"
+      },
+      {
+        Sid      = "DenyObjectWrites"
+        Effect   = "Deny"
+        Action   = ["s3:PutObject", "s3:DeleteObject"]
+        Resource = "*"
+      },
+      {
+        Sid    = "DenyUserDirectoryReads"
+        Effect = "Deny"
+        Action = [
+          "cognito-idp:ListUsers",
+          "cognito-idp:ListUsersInGroup",
+          "cognito-idp:AdminGetUser",
+        ]
+        Resource = "*"
+      },
+    ]
+  })
+}
+
+# --- Release role: assumed only by a push to main ------------------------------------
+
+# Trust is pinned to the main-branch push subject, so a PR or any other branch can
+# never assume it. This, not the workflow's `if:`, is what keeps releases main-only.
+resource "aws_iam_role" "github_apply" {
+  name               = "cadence-github-apply"
+  assume_role_policy = data.aws_iam_policy_document.github_trust["apply"].json
+}
+
+# Whole services on every resource, like Abundo's apply_scoped (decision B).
+#
+# In practice this role is admin of the whole AWS account. With iam:* it can attach
+# AdministratorAccess to itself. With s3:* and secretsmanager:* it can read every
+# bucket and secret, including Abundo's Terraform state (its Google and Apple keys),
+# and it is one step from Abundo's bank data. Anything that runs in the plan or apply
+# jobs of a main-branch run holds it. Chosen for zero upkeep (decision B); the build
+# job has no login for this reason.
+resource "aws_iam_role_policy" "github_apply" {
+  name = "cadence-github-apply"
+  role = aws_iam_role.github_apply.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "ManageCadenceServices"
+        Effect = "Allow"
+        Action = [
+          "lambda:*",
+          "iam:*",
+          "scheduler:*",
+          "logs:*",
+          "secretsmanager:*",
+          "s3:*",
+          "tag:*",
+        ]
+        Resource = "*"
+      },
+      {
+        # Stops mistakes only: iam:* above can remove this Deny.
+        Sid      = "DenySecretValues"
+        Effect   = "Deny"
+        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "secretsmanager:PutSecretValue"]
+        Resource = "*"
+      },
+    ]
+  })
+}

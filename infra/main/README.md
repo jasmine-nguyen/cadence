@@ -28,20 +28,59 @@ The guard keeps CI's `terraform validate` passing without the gitignored zip;
 `terraform plan`/`apply` still need the zip built first. The zip is
 deterministic, so unchanged code doesn't redeploy.
 
-## Apply
+## Releases
 
-1. Build the zip (above). Create the Turso tables from the Mac first
-   (`python -m backend.db`, see `backend/README.md`): Lambda runs no migrations.
-2. Set the alert email, either in `infra/main/terraform.tfvars` (gitignored):
-   `alert_email = "you@example.com"`, or `export TF_VAR_alert_email=…`.
-   It's never committed.
-3. `terraform plan`: check no secret value appears, there's no `vpc_config`,
-   and both retry settings are 0.
-4. `terraform apply`, then click the confirmation link AWS emails: no alert
-   is delivered until it's clicked.
-5. Put the secret value (Secrets section of `backend/README.md`). It must
-   include `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is
-   read-only, so the local SQLite fallback can't work there.
+GitHub releases this stack (`.github/workflows/deploy.yml`):
+
+1. A PR that touches `infra/` or `backend/` (not just `*.md` files, though the
+   coach prompts in `backend/prompts/` count) gets a comment, "AWS changes this PR would release". Nothing changes in AWS.
+2. Merging it to `main` releases it: GitHub builds the zip fresh on Linux and
+   runs `terraform apply`. No click needed, and that night's 22:00 run uses it.
+   App-only and docs-only merges release nothing.
+
+Read the comment before merging. Check that:
+
+- no secret value appears;
+- there's no `vpc_config`;
+- both retry settings stay 0;
+- nothing is destroyed or replaced that you didn't expect.
+
+The first CI preview shows a code update to the Lambda even with no backend
+change: the zip built on Linux differs from the one built on the Mac.
+
+To check a release worked: the "Release to AWS" job in the Actions run is green,
+then run the job by hand and read its logs (below).
+
+First time only: create the Turso tables from the Mac (`python -m backend.db`,
+see `backend/README.md`), since Lambda runs no migrations, and put the secret
+value (Secrets section of `backend/README.md`). It must include
+`TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is read-only, so the
+local SQLite fallback can't work there. Set the alert email as the
+`CADENCE_ALERT_EMAIL` GitHub secret (it's never committed), and after the first
+release click the confirmation link AWS emails: no alert is delivered until
+it's clicked.
+
+## If a release fails
+
+The run shows red. A failed `terraform apply` may have applied some changes
+before it stopped; the rest keep their old version, and the previous code keeps
+running at 22:00 unless the Lambda update itself went through. Check which code
+is live and compare it with the `source_code_hash` in the run's output:
+
+```sh
+aws lambda get-function --function-name cadence-nightly --query Configuration.CodeSha256
+```
+
+Fix it by re-running the failed job from the Actions run, or by reverting the
+merge (the revert releases the old version). Re-run only if that run is for the
+latest commit on `main`: re-running an older one releases its older code over
+the newer release. Otherwise revert, or merge a fix.
+
+## Releasing by hand (fallback)
+
+Only when GitHub can't release, and never while a GitHub release is running:
+build the zip (above), then `terraform plan` and `terraform apply` from
+`infra/main`, with the same checks as the preview comment.
 
 ## Run it by hand and read the logs
 
@@ -114,7 +153,9 @@ ends. No DynamoDB table.
 
 ## IAM for whoever runs Terraform
 
-For the state alone (on top of what the resources themselves need):
+GitHub uses the preview and release roles from `infra/bootstrap` (see its
+README for exactly what each can reach). Someone releasing by hand needs, for
+the state alone (on top of what the resources themselves need):
 
 - `s3:ListBucket` on the bucket.
 - `s3:GetObject`, `s3:PutObject` on `main/terraform.tfstate`.
@@ -130,3 +171,4 @@ gitignored.
 
 CI (`.github/workflows/terraform-checks.yml`) runs `fmt -check` and
 `init -backend=false` + `validate` on every PR that touches `infra/`.
+`.github/workflows/deploy.yml` previews and releases (see Releases).
