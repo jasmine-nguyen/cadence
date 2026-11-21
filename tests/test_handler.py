@@ -67,9 +67,9 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     comparison = DayComparison(
         [
-            WorkoutOutcome("w1", "Tempo sandwich", "completed", "a1", 40, 41),
-            WorkoutOutcome("w2", "Hill repeats", "partial", "a2", 50, 22),
-            WorkoutOutcome("w3", "Long slow run", "missed", None, 75, None),
+            WorkoutOutcome("w1", "Tempo sandwich", "completed", "a1", 40, 41, None),
+            WorkoutOutcome("w2", "Hill repeats", "partial", "a2", 50, 22, None),
+            WorkoutOutcome("w3", "Long slow run", "missed", None, 75, None, None),
         ],
         [{"date": "2026-11-22", "sport_name": "Walk", "minutes": 17, "distance_km": 1.4, "avg_hr": 101,
           "max_hr": 120, "training_load": 9, "name": "Evening walk", "activity_id": "a9", "sport_type": 900}],

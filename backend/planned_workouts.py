@@ -1,27 +1,39 @@
-"""Cadence's live planned workouts and their planned minutes.
+"""Cadence's live workouts and their planned minutes.
 
-Live means status 'planned' and either ad-hoc (`plan_id` NULL), of an active plan, or of a
-paused plan after its `paused_until`. Shared by the calendar sync and the nightly check.
+Live means either ad-hoc (`plan_id` NULL), of an active plan, or of a paused plan after its
+`paused_until`. The calendar sync reads live 'planned' rows; the nightly check reads today's live
+'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before.
 """
 
 import json
 
 from backend.db import Database
 
-_LIVE_PLANNED_SQL = (
+_LIVE_SELECT_SQL = (
     "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.coros_name,"
-    " w.planned_duration_s, w.planned_distance_km"
+    " w.planned_duration_s, w.planned_distance_km{extra_columns}"
     " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
-    " WHERE w.user_id = ? AND w.status = 'planned' AND w.scheduled_date BETWEEN ? AND ?"
+    " WHERE w.user_id = ? AND w.status IN ({statuses}) AND w.scheduled_date BETWEEN ? AND ?"
     " AND (w.plan_id IS NULL OR p.status = 'active'"
     " OR (p.status = 'paused' AND p.paused_until IS NOT NULL AND w.scheduled_date > p.paused_until))"
-    " ORDER BY w.scheduled_date"
+    " ORDER BY {order}"
+)
+_LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(extra_columns="", statuses="'planned'", order="w.scheduled_date")
+_LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
+    extra_columns=", w.status, w.coros_activity_id",
+    statuses="'planned', 'done', 'missed'",
+    order="w.created_at, w.id",
 )
 
 
 def read_planned_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live planned workouts from first_day to last_day (ISO dates), by date."""
     return database.execute(_LIVE_PLANNED_SQL, (user_id, first_day, last_day))
+
+
+def read_day_workouts(database: Database, user_id: str, day: str) -> list[dict]:
+    """The user's live workouts on `day` (ISO date) still planned or already saved done/missed, oldest first."""
+    return database.execute(_LIVE_DAY_SQL, (user_id, day, day))
 
 
 def _step_minutes(steps: list[dict]) -> float:
