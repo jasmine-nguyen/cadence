@@ -189,10 +189,6 @@ Nothing is written to COROS.
   = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
   missed; skipped and replaced rows are never touched. A rerun writes the same values, and turns
   missed into done if the activity has turned up.
-- **Benchmark result** (`benchmark_results.py`): for a done workout with `session_type = 'benchmark'`,
-  it reads the activity's laps and saves the metres of the one 5-minute lap between the first and
-  last (the 5-minute walks) as `benchmark_distance_m`. None or two such laps saves nothing. Logs say
-  `benchmark: saved` or `benchmark: no 5-min lap`, never the distance.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed, not saved).

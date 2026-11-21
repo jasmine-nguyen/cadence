@@ -20,7 +20,7 @@ _LIVE_SELECT_SQL = (
 )
 _LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(extra_columns="", statuses="'planned'", order="w.scheduled_date")
 _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
-    extra_columns=", w.status, w.coros_activity_id, w.session_type",
+    extra_columns=", w.status, w.coros_activity_id",
     statuses="'planned', 'done', 'missed'",
     order="w.created_at, w.id",
 )
