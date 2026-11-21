@@ -149,25 +149,42 @@ locals {
   cadence_secret_arn    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/*"
 }
 
+# Who may assume each role: GitHub's login token for this repo, with the subject
+# ending in the given suffix (a PR run, or a push to main).
+data "aws_iam_policy_document" "github_trust" {
+  for_each = {
+    plan  = "pull_request"
+    apply = "ref:refs/heads/main"
+  }
+
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [data.aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [for p in local.github_sub_prefixes : "${p}:${each.value}"]
+    }
+  }
+}
+
 # --- Preview role: assumed by PR runs, reads Cadence only ----------------------------
 
 # Trust is pinned to the pull_request subject, so only a PR run can assume it.
 resource "aws_iam_role" "github_plan" {
-  name = "cadence-github-plan"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn }
-      Action    = "sts:AssumeRoleWithWebIdentity"
-      Condition = {
-        StringEquals = {
-          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = [for p in local.github_sub_prefixes : "${p}:pull_request"]
-        }
-      }
-    }]
-  })
+  name               = "cadence-github-plan"
+  assume_role_policy = data.aws_iam_policy_document.github_trust["plan"].json
 }
 
 # No ReadOnlyAccess: the account is shared with Abundo, and a PR runs the workflow
@@ -315,21 +332,8 @@ resource "aws_iam_role_policy" "github_plan_deny_data_reads" {
 # Trust is pinned to the main-branch push subject, so a PR or any other branch can
 # never assume it. This, not the workflow's `if:`, is what keeps releases main-only.
 resource "aws_iam_role" "github_apply" {
-  name = "cadence-github-apply"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn }
-      Action    = "sts:AssumeRoleWithWebIdentity"
-      Condition = {
-        StringEquals = {
-          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = [for p in local.github_sub_prefixes : "${p}:ref:refs/heads/main"]
-        }
-      }
-    }]
-  })
+  name               = "cadence-github-apply"
+  assume_role_policy = data.aws_iam_policy_document.github_trust["apply"].json
 }
 
 # Whole services on every resource, like Abundo's apply_scoped (decision B).

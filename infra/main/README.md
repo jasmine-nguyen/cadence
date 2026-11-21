@@ -30,8 +30,8 @@ deterministic, so unchanged code doesn't redeploy.
 
 GitHub releases this stack (`.github/workflows/deploy.yml`):
 
-1. A PR that touches `infra/` or `backend/` (not just `*.md` files) gets a
-   comment, "AWS changes this PR would release". Nothing changes in AWS.
+1. A PR that touches `infra/` or `backend/` (not just `*.md` files, though the
+   coach prompts in `backend/prompts/` count) gets a comment, "AWS changes this PR would release". Nothing changes in AWS.
 2. Merging it to `main` releases it: GitHub builds the zip fresh on Linux and
    runs `terraform apply`. No click needed, and that night's 22:00 run uses it.
    App-only and docs-only merges release nothing.
@@ -67,7 +67,9 @@ aws lambda get-function --function-name cadence-nightly --query Configuration.Co
 ```
 
 Fix it by re-running the failed job from the Actions run, or by reverting the
-merge (the revert releases the old version).
+merge (the revert releases the old version). Re-run only if that run is for the
+latest commit on `main`: re-running an older one releases its older code over
+the newer release. Otherwise revert, or merge a fix.
 
 ## Releasing by hand (fallback)
 
