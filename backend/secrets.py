@@ -81,6 +81,14 @@ def get_secrets(env_path: Path = Path(".env")) -> dict[str, str]:
     return dict(_cache)
 
 
+def fill_from_env(creds: dict[str, str], keys) -> dict[str, str]:
+    """Fill each of `keys` that's empty in `creds` from the environment, when set there. Returns `creds`."""
+    for key in keys:
+        if not creds.get(key) and os.environ.get(key):
+            creds[key] = os.environ[key]
+    return creds
+
+
 def clear_cache() -> None:
     """Forget the saved secret so the next `get_secrets()` reads it again."""
     global _cache

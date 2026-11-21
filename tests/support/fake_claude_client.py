@@ -1,0 +1,41 @@
+"""A pretend anthropic client for planner tests: no network, records every request."""
+
+from types import SimpleNamespace
+
+_THINKING_THEN_TEXT = object()
+
+
+def text_block(text):
+    return SimpleNamespace(type="text", text=text)
+
+
+class FakeClient:
+    """Pretend anthropic client: records `beta.messages.create(**kwargs)`.
+
+    Replies with a thinking block then `text`, or with `content` exactly as given."""
+
+    def __init__(self, text=None, stop_reason="end_turn", error=None, content=_THINKING_THEN_TEXT):
+        self.text = text
+        self.stop_reason = stop_reason
+        self.error = error
+        self.content = content
+        self.calls = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+        self.messages = SimpleNamespace(create=self._unexpected)
+
+    def _unexpected(self, **kwargs):
+        raise AssertionError("expected client.beta.messages.create (server-side fallbacks)")
+
+    def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        content = self.content
+        if content is _THINKING_THEN_TEXT:
+            content = [SimpleNamespace(type="thinking", thinking="considering HRV", signature="sig")]
+            if self.text is not None:
+                content.append(text_block(self.text))
+        return SimpleNamespace(
+            id="msg_test", type="message", role="assistant", model="claude-opus-5-5", stop_reason=self.stop_reason,
+            content=content, usage=SimpleNamespace(input_tokens=4200, output_tokens=1900),
+        )

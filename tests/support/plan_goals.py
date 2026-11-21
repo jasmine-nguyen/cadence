@@ -1,0 +1,10 @@
+"""A sample new-plan goal (what `build_plan_request` sends), for the planner and plan generation tests."""
+
+
+def sample_goal(**overrides) -> dict:
+    """Run 5K continuously: 10 weeks from Monday 23 Nov 2026, 4 run days, no strength."""
+    goal = {
+        "goal_type": "5k", "start_date": "2026-11-23", "target_date": "2027-01-31", "weeks_total": 10,
+        "run_days": 4, "strength_days": 0, "ability": "getting-back", "runs_per_week_now": 2, "injuries": [],
+    }
+    return {**goal, **overrides}

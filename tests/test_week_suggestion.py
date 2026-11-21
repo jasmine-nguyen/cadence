@@ -17,6 +17,7 @@ import pytest
 
 from backend import secrets, week_suggestion
 from tests.support import fake_secrets_manager
+from tests.support.fake_claude_client import FakeClient, text_block
 from tests.support.fake_coros_api import FakeCorosCalendar
 from tests.support.week_plans import PLAN_DATES, TODAY, sample_week
 
@@ -60,45 +61,6 @@ class FakeReader:
 
     def __getattr__(self, name):
         raise AssertionError(f"suggest_week touched COROS reader attribute {name!r}")
-
-
-_THINKING_THEN_TEXT = object()
-
-
-class FakeClient:
-    """Pretend anthropic client: records `beta.messages.create(**kwargs)`.
-
-    Replies with a thinking block then `text`, or with `content` exactly as given."""
-
-    def __init__(self, text=None, stop_reason="end_turn", error=None, content=_THINKING_THEN_TEXT):
-        self.text = text
-        self.stop_reason = stop_reason
-        self.error = error
-        self.content = content
-        self.calls = []
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
-        self.messages = SimpleNamespace(create=self._unexpected)
-
-    def _unexpected(self, **kwargs):
-        raise AssertionError("expected client.beta.messages.create (server-side fallbacks)")
-
-    def _create(self, **kwargs):
-        self.calls.append(kwargs)
-        if self.error:
-            raise self.error
-        content = self.content
-        if content is _THINKING_THEN_TEXT:
-            content = [SimpleNamespace(type="thinking", thinking="considering HRV", signature="sig")]
-            if self.text is not None:
-                content.append(_text(self.text))
-        return SimpleNamespace(
-            id="msg_test", type="message", role="assistant", model="claude-opus-5-5", stop_reason=self.stop_reason,
-            content=content, usage=SimpleNamespace(input_tokens=4200, output_tokens=1900),
-        )
-
-
-def _text(text):
-    return SimpleNamespace(type="text", text=text)
 
 
 def _text_of(value):
@@ -231,7 +193,7 @@ def test_refusal_with_no_content_is_refusal():
 def test_text_split_across_blocks_is_joined_and_thinking_ignored():
     text = json.dumps(sample_week())
     blocks = [SimpleNamespace(type="thinking", thinking="{not json", text="{not json", signature="s"),
-              _text(text[:40]), _text(text[40:])]
+              text_block(text[:40]), text_block(text[40:])]
     assert _suggest(FakeClient(content=blocks))["ok"] is True
 
 
