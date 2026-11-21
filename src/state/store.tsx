@@ -26,7 +26,7 @@ const initialOnboarding: OnboardingState = {
   step: 1,
   profile: { age: 34, weight: 72, height: 178, sex: 'female' },
   background: { ability: 'getting-back', frequency: 1, injuries: ['none'] },
-  goal: { type: '5k', targetDate: '9 Aug 2026', daysPerWeek: 4 },
+  goal: { type: '5k', targetDate: '9 Aug 2026', runDaysPerWeek: 4, strengthDaysPerWeek: 0 },
   generating: false,
 };
 
@@ -68,7 +68,7 @@ interface Store {
   /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
   beginNextPlan: (goal: GoalType) => void;
   /** A newly generated plan becomes the active one (seeded until CAD-48). */
-  activateNewPlan: (goal: GoalType) => void;
+  activateNewPlan: (goal: GoalType, runDaysPerWeek: number, strengthDaysPerWeek: number) => void;
 
   setSettings: React.Dispatch<React.SetStateAction<SettingsState>>;
   setInsightsReady: (ready: boolean) => void;
@@ -144,16 +144,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setOnboarding((prev) => ({
       ...prev,
       step: 3,
-      // Keep profile, background and days/week; the old target date has passed.
+      // Keep profile, background and run/strength days; the old target date has passed.
       goal: { ...prev.goal, type: goal, targetDate: undefined },
     }));
   }, []);
 
-  const activateNewPlan = useCallback((goal: GoalType) => {
-    setPlan({ ...seedPlan, goalType: goal });
-    setTodayState('planned');
-    setCelebrationSeen(false);
-  }, []);
+  const activateNewPlan = useCallback(
+    (goal: GoalType, runDaysPerWeek: number, strengthDaysPerWeek: number) => {
+      setPlan({ ...seedPlan, goalType: goal, runDaysPerWeek, strengthDaysPerWeek });
+      setTodayState('planned');
+      setCelebrationSeen(false);
+    },
+    [],
+  );
 
   const value = useMemo<Store>(
     () => ({

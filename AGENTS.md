@@ -38,6 +38,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **AI: Claude API behind a swappable planner interface** so another provider can be added later.
 - **When Claude is called (ADR-009):** only for a new plan (new goal or block) and for adjustments. The nightly check is plain code; most nights change nothing. Jas's edits (sick, period, skip, pause) come from the app; skip and pause need no AI. Claude Code Routines only for optional jobs, never the nightly check.
 - **Strength content: pending ADR-007** (Fitbod vs Cadence-generated workouts pushed to the GM2). Cards marked "pending ADR-007" must not start until it's decided.
+- **Weekly split is per plan,** chosen in the app (run days + strength days, at least one rest day). Jas: 4 run, 0 strength until ADR-007. Which weekday gets what is up to the planner.
 
 ## Repo layout
 
@@ -133,7 +134,7 @@ Follow these for every Python file and environment variable you name:
 
 - COROS region `us`, endpoint `teamapi.coros.com`.
 - Turso is reached over HTTPS with the standard library (no libsql: no arm64 wheel); errors never include the URL or token.
-- Core tables exist (`backend/migrations/0001_create_core_tables.sql`). Plan changes never edit a workout: the old row becomes `replaced`, new rows carry the `adjustment_id`.
+- Core tables exist (`backend/migrations/0001_create_core_tables.sql`). Plan changes never edit a workout: the old row becomes `replaced`, new rows carry the `adjustment_id`. `plans.days_per_week` means run days; `plans.strength_days_per_week` (migration 0002) holds strength days.
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.
 - Run writes (add, remove) go through coros-mcp.
@@ -155,7 +156,6 @@ Follow these for every Python file and environment variable you name:
 ## Open questions (not yet decided)
 
 - Threshold pace calibration for pace-targeted runs.
-- Base weekly split (run / strength / rest days): decide once the app works. Until then: 4 run days, no strength.
 
 ## Outdated documents — don't follow these parts
 

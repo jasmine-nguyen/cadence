@@ -1,9 +1,10 @@
 """Nightly run: all coaching logic lives here. No AWS knowledge (handler.py wraps it for Lambda).
 
-Compares today's (Melbourne) planned workouts with the activities COROS recorded today and the
-calendar links it made between them, saves each workout's result (done with its actuals, or
-missed), and decides whether the planner is needed. Nothing is written to COROS. Today only: a run
-finished after the 22:00 check stays missed unless the check is rerun for that day.
+Reads the current plan's weekly split (stopping on a week with no rest day), then compares
+today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
+links it made between them, saves each workout's result (done with its actuals, or missed), and
+decides whether the planner is needed. Nothing is written to COROS. Today only: a run finished
+after the 22:00 check stays missed unless the check is rerun for that day.
 
 Run from the repo root:  python -m backend.nightly
 """
@@ -17,6 +18,7 @@ from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
 from backend.planned_workouts import read_day_workouts
 from backend.secrets import get_secrets
+from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 from backend.workout_results import save_day_results
 
@@ -25,6 +27,7 @@ from backend.workout_results import save_day_results
 class NightlyResult:
     comparison: DayComparison
     needs_planner: bool
+    weekly_split: WeeklySplit | None
 
 
 def _minutes(value) -> str:
@@ -34,9 +37,14 @@ def _minutes(value) -> str:
 def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> NightlyResult:
     """Compare today's plan with today's COROS activities and save each workout's result.
 
-    Prints one line per outcome and extra, then the saved counts. Rerunning on the same day is safe:
-    it writes the same values, and only ever turns missed into done.
+    Prints the weekly split, one line per outcome and extra, then the saved counts. Rerunning on the
+    same day is safe: it writes the same values, and only ever turns missed into done.
     """
+    split = read_weekly_split(database, user_id)
+    if split is None:
+        print("weekly split: no active plan")
+    else:
+        print(f"weekly split: {split.run_days} run, {split.strength_days} strength, {split.rest_days} rest")
     planned = read_day_workouts(database, user_id, today.isoformat())
     coros = CorosSession(creds)  # one sign-in for both reads
     comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
@@ -48,7 +56,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed")
 
-    result = NightlyResult(comparison, needs_planner(comparison, today))
+    result = NightlyResult(comparison, needs_planner(comparison, today), split)
     if not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
         return result
@@ -72,6 +80,8 @@ def main() -> None:
         run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
     except (TursoError, sqlite3.Error):
         fail("run_nightly: database request failed")
+    except WeeklySplitError as error:  # only numbers, no secrets
+        fail(f"run_nightly: {error}")
     except Exception as error:  # coros-mcp and network errors: their text may hold credentials
         fail(f"run_nightly: {stage} failed ({type(error).__name__})")
 

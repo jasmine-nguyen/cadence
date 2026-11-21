@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ValueField, SegmentedControl, Text } from '@/components';
+import { ValueField, SegmentedControl, FieldLabel } from '@/components';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { useStore } from '@/state/store';
 import { Sex } from '@/state/types';
@@ -46,14 +46,7 @@ export default function OnboardingStep1() {
         </View>
 
         <View>
-          <View style={styles.sexLabel}>
-            <Text variant="meta" weight="500" color="textSecondary">
-              Sex
-            </Text>
-            <Text variant="meta" weight="500" color="textMuted">
-              {'  ·  optional'}
-            </Text>
-          </View>
+          <FieldLabel label="Sex" optional />
           <SegmentedControl
             options={SEX_OPTIONS}
             value={profile.sex ?? null}
@@ -71,5 +64,4 @@ const styles = StyleSheet.create({
   fields: { gap: spacing.lg },
   twoUp: { flexDirection: 'row', gap: 14 },
   half: { flex: 1 },
-  sexLabel: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
 });

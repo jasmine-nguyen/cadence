@@ -252,7 +252,11 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
     nightly.main()
 
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:2] == [f"database: {backend_name}", "completed Easy run (30 → 31 min)"]
+    assert lines[:3] == [
+        f"database: {backend_name}",
+        "weekly split: 4 run, 0 strength, 3 rest",
+        "completed Easy run (30 → 31 min)",
+    ]
     sunday = today.weekday() == 6
     assert lines[-1] == ("run_nightly: planner needed" if sunday else "run_nightly: everything matches, no planner call")
 
@@ -275,6 +279,50 @@ def test_cli_without_exactly_one_user_exits_1_before_reading_coros(backend_db, m
 
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.strip() == "error: run_nightly: expected exactly one user"
+    assert coros.login_calls == []
+
+
+def test_nightly_reads_the_current_plans_weekly_split_and_stops_on_a_week_with_no_rest_day(
+    backend_db, monkeypatch, capsys
+):
+    # The split is stored with the plan (`days_per_week` = run days); a finished plan isn't the current one.
+    database = backend_db[0]
+    today = _weekday_today()
+    user_id, plan_id = _one_user_with_runs(database)
+    database.batch([
+        ("UPDATE plans SET days_per_week = 3, strength_days_per_week = 2 WHERE id = ?", (plan_id,)),
+        plan_row(new_id(), user_id, status="finished"),
+    ])
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+    from backend.weekly_split import WeeklySplit
+
+    result = run_nightly(database, CREDS, user_id, today)
+
+    assert result.weekly_split == WeeklySplit(run_days=3, strength_days=2)
+    assert "weekly split: 3 run, 2 strength, 2 rest" in capsys.readouterr().out.splitlines()
+
+    # No current plan: the run goes on and says so.
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    result = run_nightly(database, CREDS, user_id, today)
+    assert result.weekly_split is None
+    assert "weekly split: no active plan" in capsys.readouterr().out.splitlines()
+
+    # A stored 7-run week (the database allows it) stops `python -m backend.nightly` before COROS is read.
+    database.execute(
+        "UPDATE plans SET status = 'active', days_per_week = 7, strength_days_per_week = 0 WHERE id = ?", (plan_id,)
+    )
+    coros.login_calls.clear()
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main()
+
+    err = capsys.readouterr().err.strip()
+    assert exit_info.value.code == 1
+    assert err.startswith("error: run_nightly: weekly split: ")
+    assert "rest day" in err
     assert coros.login_calls == []
 
 

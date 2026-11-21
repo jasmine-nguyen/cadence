@@ -17,11 +17,11 @@ def user_row(user_id):
     )
 
 
-def plan_row(plan_id, user_id, status="active"):
+def plan_row(plan_id, user_id, status="active", days_per_week=4):
     return (
         "INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total, created_at)"
-        " VALUES (?, ?, '5k', 4, ?, '2026-11-16', 8, ?)",
-        (plan_id, user_id, status, CREATED_AT),
+        " VALUES (?, ?, '5k', ?, ?, '2026-11-16', 8, ?)",
+        (plan_id, user_id, days_per_week, status, CREATED_AT),
     )
 
 

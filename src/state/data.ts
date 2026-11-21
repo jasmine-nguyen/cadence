@@ -25,6 +25,8 @@ export const seedPlan: PlanState = {
   totalWeeks: 4,
   status: 'active',
   goalType: '5k',
+  runDaysPerWeek: 4,
+  strengthDaysPerWeek: 0,
   pausedAt: null,
   progress: {
     workoutsDone: 1,

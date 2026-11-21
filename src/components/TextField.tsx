@@ -12,7 +12,7 @@ import { Text } from './Text';
 import { Eye, EyeOff, CheckDisc, AlertTriangle } from './icons';
 import { colors, radius as radii } from '@/theme';
 
-function FieldLabel({ label, optional }: { label: string; optional?: boolean }) {
+export function FieldLabel({ label, optional }: { label: string; optional?: boolean }) {
   return (
     <View style={styles.labelRow}>
       <Text variant="meta" weight="500" color="textSecondary">
