@@ -280,7 +280,7 @@ class CorosSession:
             auth = await self._signed_in()
             return await coros_api.fetch_activity_detail(auth, str(activity_id), sport_type or 0)
 
-        return asyncio.run(run()) or {}
+        return asyncio.run(run())
 
     def list_cadence_workouts(self, first_day: date, last_day: date) -> list[ScheduledEntry]:
         """Calendar entries named with CADENCE_WORKOUT_PREFIX from first_day to last_day, by date."""
