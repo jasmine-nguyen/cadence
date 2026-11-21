@@ -9,6 +9,8 @@ The main Terraform stack:
 - An empty Secrets Manager secret. Values are set via CLI/console, never in
   Terraform, so they stay out of code and state.
 - CloudWatch logs.
+- Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5
+  monthly AWS budget (see Alerts).
 
 ## Lambda code
 
@@ -53,7 +55,10 @@ First time only: create the Turso tables from the Mac (`python -m backend.db`,
 see `backend/README.md`), since Lambda runs no migrations, and put the secret
 value (Secrets section of `backend/README.md`). It must include
 `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is read-only, so the
-local SQLite fallback can't work there.
+local SQLite fallback can't work there. Set the alert email as the
+`CADENCE_ALERT_EMAIL` GitHub secret (it's never committed), and after the first
+release click the confirmation link AWS emails: no alert is delivered until
+it's clicked.
 
 ## If a release fails
 
@@ -75,7 +80,9 @@ the newer release. Otherwise revert, or merge a fix.
 
 Only when GitHub can't release, and never while a GitHub release is running:
 build the zip (above), then `terraform plan` and `terraform apply` from
-`infra/main`, with the same checks as the preview comment.
+`infra/main`, with the same checks as the preview comment. Set the alert email
+in `infra/main/terraform.tfvars` (gitignored), `alert_email = "you@example.com"`,
+or `export TF_VAR_alert_email=…`.
 
 ## Run it by hand and read the logs
 
@@ -84,9 +91,25 @@ aws lambda invoke --function-name cadence-nightly /tmp/out.json && cat /tmp/out.
 aws logs tail /aws/lambda/cadence-nightly --since 10m
 ```
 
-A good run returns `{"status": "ok"}`. A failed run shows as a function error,
-and the log has one fixed `error: run_nightly: …` line (never secret values).
+A good run returns `{"status": "ok"}` and its log ends with one summary line,
+counts only, e.g. `nightly run: ok · 1 completed, 0 partial, 1 missed, 0 extra;
+planner not needed`. A failed run shows as a function error, and the log has
+one fixed `error: run_nightly: …` line (never secret values) followed by
+`nightly run: failed`.
 Logs are kept 30 days.
+
+## Alerts
+
+- One email per failed run, timeouts included (alarm `cadence-nightly-errors`).
+  No "OK" email follows.
+- No email when the job doesn't start at all: a deliberate choice.
+- Budget: an email when the month's actual AWS cost goes over US$5 (whole
+  account). Cost data lags 8–24h.
+- To test the alarm email:
+
+  ```sh
+  aws cloudwatch set-alarm-state --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test
+  ```
 
 ## Schedule and daylight saving
 
@@ -112,7 +135,8 @@ Manager). A VPC would need a NAT gateway, about US$45/month.
 ## Cost
 
 Pennies a month: one Lambda run a night, one schedule, 30 days of logs.
-The secret is about US$0.40/month.
+The secret is about US$0.40/month; the alarm about US$0.10/month. SNS email
+and the first two budgets are free.
 
 ## State
 
@@ -139,6 +163,10 @@ the state alone (on top of what the resources themselves need):
 - `s3:GetObject`, `s3:PutObject` on `main/terraform.tfstate`.
 - `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` on
   `main/terraform.tfstate.tflock`.
+
+The alerts also need SNS topic and subscription (`sns:*` on the topic),
+CloudWatch alarm (`cloudwatch:PutMetricAlarm`, `DescribeAlarms`,
+`DeleteAlarms`, tagging) and Budgets (`budgets:*Budget*`) permissions.
 
 `.terraform.lock.hcl` is committed; state, `.terraform/` and `*.tfvars` are
 gitignored.

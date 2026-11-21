@@ -17,7 +17,7 @@ from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
 from backend.planned_workouts import read_day_workouts
-from backend.secrets import get_secrets
+from backend.secrets import SecretsError, get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 from backend.workout_results import save_day_results
@@ -28,6 +28,13 @@ class NightlyResult:
     comparison: DayComparison
     needs_planner: bool
     weekly_split: WeeklySplit | None
+
+    def summary(self) -> str:
+        """Counts and the planner decision only: no titles, minutes or health data (it goes to the logs)."""
+        statuses = [o.status for o in self.comparison.outcomes]
+        counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("completed", "partial", "missed"))
+        planner = "planner needed" if self.needs_planner else "planner not needed"
+        return f"{counts}, {len(self.comparison.extras)} extra; {planner}"
 
 
 def _minutes(value) -> str:
@@ -65,8 +72,11 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
     return result
 
 
-def main() -> None:
-    secrets = get_secrets()
+def main() -> NightlyResult:
+    try:
+        secrets = get_secrets()
+    except SecretsError:
+        fail("run_nightly: could not read secret")
     if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
         fail("run_nightly: COROS credentials missing")
     stage = "database"
@@ -77,7 +87,7 @@ def main() -> None:
         if user_id is None:
             fail("run_nightly: expected exactly one user")
         stage = "COROS read"
-        run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
+        return run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
     except (TursoError, sqlite3.Error):
         fail("run_nightly: database request failed")
     except WeeklySplitError as error:  # only numbers, no secrets

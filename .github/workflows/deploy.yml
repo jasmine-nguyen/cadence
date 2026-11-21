@@ -95,6 +95,8 @@ jobs:
         run: terraform -chdir=infra/main init -input=false -lockfile=readonly -no-color
       # -lock=false: the preview role can't write the lock file.
       - name: Terraform plan
+        env:
+          TF_VAR_alert_email: ${{ secrets.CADENCE_ALERT_EMAIL }}
         run: |
           set -o pipefail
           terraform -chdir=infra/main plan -lock=false -no-color -input=false 2>&1 | tee plan.txt
@@ -154,4 +156,6 @@ jobs:
       - name: Terraform init
         run: terraform -chdir=infra/main init -input=false -lockfile=readonly -no-color
       - name: Terraform apply
+        env:
+          TF_VAR_alert_email: ${{ secrets.CADENCE_ALERT_EMAIL }}
         run: terraform -chdir=infra/main apply -auto-approve -input=false -lock-timeout=5m -no-color
