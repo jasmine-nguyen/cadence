@@ -19,7 +19,7 @@ from datetime import date, datetime
 
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, cadence_name
-from backend.db import Database, TursoDatabase, connect
+from backend.db import Database, backend_name, connect
 from backend.planned_workouts import parse_steps, read_planned_workouts
 from backend.secrets import get_secrets
 from backend.week_suggestion import plan_dates
@@ -127,7 +127,7 @@ def main() -> None:
     with cli_failures() as stage:
         database = connect(secrets)
         # If this says local while you expected Turso, stop: an empty database removes every Cadence entry.
-        print(f"database: {'turso' if isinstance(database, TursoDatabase) else 'local'}")
+        print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
         stage.name = "COROS sync"
         sync_calendar(database, secrets, user_id, datetime.now(MELBOURNE).date(), dry_run=args.dry_run)

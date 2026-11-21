@@ -223,6 +223,11 @@ def connect(secrets: dict[str, str], local_path: Path = DEFAULT_LOCAL_PATH) -> D
     return LocalDatabase(local_path)
 
 
+def backend_name(database: Database) -> str:
+    """`turso` or `local`: which back end the tools print first."""
+    return "turso" if isinstance(database, TursoDatabase) else "local"
+
+
 def only_user_id(database: Database) -> str | None:
     """The user's id if `users` holds exactly one row, else None."""
     rows = database.execute("SELECT id FROM users LIMIT 2")
@@ -288,7 +293,7 @@ def main() -> None:
     try:
         secrets = get_secrets()
         db = connect(secrets)
-        backend = "turso" if isinstance(db, TursoDatabase) else "local"
+        backend = backend_name(db)
         applied = apply_migrations(db)
     except (TursoError, MigrationError, sqlite3.Error) as error:
         print(f"error: {error}", file=sys.stderr)

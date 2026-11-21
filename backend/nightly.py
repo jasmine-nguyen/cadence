@@ -15,7 +15,7 @@ from datetime import date, datetime
 
 from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE, CorosSession
-from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
+from backend.db import Database, TursoError, backend_name, connect, only_user_id
 from backend.plan_pause import read_pause_state
 from backend.planned_workouts import read_day_workouts
 from backend.secrets import get_secrets
@@ -77,7 +77,7 @@ def main() -> None:
     stage = "database"
     try:
         database = connect(secrets)
-        print(f"database: {'turso' if isinstance(database, TursoDatabase) else 'local'}")
+        print(f"database: {backend_name(database)}")
         user_id = only_user_id(database)
         if user_id is None:
             fail("run_nightly: expected exactly one user")

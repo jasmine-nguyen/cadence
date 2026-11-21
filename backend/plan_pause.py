@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
-from backend.db import Database, TursoDatabase, connect
+from backend.db import Database, backend_name, connect
 from backend.secrets import get_secrets
 
 
@@ -142,7 +142,7 @@ def main() -> None:
     secrets = get_secrets()
     with cli_failures((PlanPauseError,)) as stage:
         database = connect(secrets)
-        print(f"database: {'turso' if isinstance(database, TursoDatabase) else 'local'}")
+        print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
         if args.command == "pause":
             paused = pause_plan(database, user_id, today)

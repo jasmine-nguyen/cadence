@@ -21,6 +21,15 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
+
+
+def melbourne_today():
+    return datetime.now(MELBOURNE).date()
+
+
+def melbourne_day(offset):
+    """The ISO date `offset` days from Melbourne's today."""
+    return (melbourne_today() + timedelta(days=offset)).isoformat()
 COROS_CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
 
 
