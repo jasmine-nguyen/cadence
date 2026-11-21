@@ -34,5 +34,4 @@ https://github.com/jasmine-nguyen/cadence/pull/36
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - A run you start yourself (not from the plan) only prints as `extra` and isn't saved yet. Fixed by https://linear.app/hello-jasmine/issue/CAD-65/save-unplanned-runs-as-one-off-workouts
-- Indoor runs print as `Sport 101`. Fixed by https://linear.app/hello-jasmine/issue/CAD-66/indoor-runs-show-as-sport-101-instead-of-indoor-run
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.

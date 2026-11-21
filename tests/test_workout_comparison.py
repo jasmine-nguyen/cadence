@@ -40,7 +40,7 @@ def _planned(workout_id, minutes=None, steps=None, distance_km=None, workout_typ
 def _activity(activity_id, sport_type=RUN, minutes=30, distance_km=None):
     return {
         "date": DAY,
-        "sport_name": SPORT_NAMES[sport_type],
+        "sport_name": SPORT_NAMES.get(sport_type, "Workout"),
         "minutes": minutes,
         "distance_km": distance_km,
         "avg_hr": 135,
