@@ -37,6 +37,47 @@ PLAN_JSON_SCHEMA = {
     "additionalProperties": False,
 }
 
+# A new multi-week plan. Same structured-output limits as above; CAD-19 adds its parse/validation.
+NEW_PLAN_SESSION_TYPES = ("walk_run", "easy_run", "long_easy_run", "strides", "fartlek", "intervals", "strength")
+PLAN_PHASES = ("walk_run", "build", "intervals", "goal")
+STEP_KINDS = ("walk", "run")
+STEP_EFFORTS = ("easy", "steady", "hard")
+
+
+def _object(properties: dict) -> dict:
+    return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+
+NEW_PLAN_JSON_SCHEMA = _object({
+    "weeks_total": {"type": "integer"},
+    "weeks": {"type": "array", "items": _object({
+        "week": {"type": "integer"},
+        "phase": {"type": "string", "enum": list(PLAN_PHASES)},
+        "deload": {"type": "boolean"},
+        "weekly_run_min": {"type": "integer"},
+        "focus": {"type": "string"},
+    })},
+    # Training days only: any date not listed is a rest day.
+    "workouts": {"type": "array", "items": _object({
+        "date": {"type": "string", "description": "YYYY-MM-DD"},
+        "week": {"type": "integer"},
+        "session_type": {"type": "string", "enum": list(NEW_PLAN_SESSION_TYPES)},
+        "title": {"type": "string"},
+        "duration_min": {"type": "integer"},
+        "hr_target": {"type": "string"},
+        "blocks": {"type": "array", "items": _object({
+            "repeat": {"type": "integer"},
+            "steps": {"type": "array", "items": _object({
+                "kind": {"type": "string", "enum": list(STEP_KINDS)},
+                "effort": {"type": "string", "enum": list(STEP_EFFORTS)},
+                "duration_s": {"type": "integer"},
+            })},
+        })},
+        "why_today": {"type": "string"},
+    })},
+    "rationale": {"type": "string"},
+})
+
 
 @dataclass
 class PlannedDay:

@@ -3,7 +3,7 @@ and `parse_week`, which turns a decoded reply into a week or refuses it."""
 
 import pytest
 
-from backend.workout_planner import PLAN_JSON_SCHEMA, parse_week
+from backend.workout_planner import NEW_PLAN_JSON_SCHEMA, PLAN_JSON_SCHEMA, parse_week
 from tests.support.week_plans import PLAN_DATES, sample_week, week_with
 
 
@@ -17,12 +17,14 @@ def _walk(node):
             yield from _walk(value)
 
 
-def test_plan_schema_uses_only_structured_output_features():
-    for node in _walk(PLAN_JSON_SCHEMA):
+@pytest.mark.parametrize("schema", [PLAN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA], ids=["week", "new_plan"])
+def test_plan_schema_uses_only_structured_output_features(schema):
+    for node in _walk(schema):
         assert "minimum" not in node and "maximum" not in node and "maxItems" not in node
         assert node.get("minItems", 0) <= 1
         if node.get("type") == "object":
             assert node.get("additionalProperties") is False
+            assert set(node.get("required", [])) == set(node["properties"])
 
 
 @pytest.mark.parametrize(

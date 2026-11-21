@@ -229,6 +229,23 @@ It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
 
 It runs on the Mac only until the nightly Lambda exists.
 
+## Plan generation preview
+
+Asks Claude for a new multi-week plan for a fixed example goal (5K, 10 weeks
+from next Monday, 4 run days, no strength) and prints it week by week.
+**Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`.
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+```
+
+**Cost:** one paid Claude Opus call per run, likely under US$1.
+
+Code counts the weeks (`weeks_between`); Claude follows
+`prompts/coaching_rules.md` (shared with the suggested week) plus
+`prompts/plan_generation.md`, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
+(`workout_planner.py`) sets. Days not listed are rest days.
+
 ## COROS official server: not used
 
 COROS's official MCP server (`mcp.coros.com`) answers in prose, not data, so
