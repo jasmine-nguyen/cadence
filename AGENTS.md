@@ -33,6 +33,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **IaC: Terraform.** State in S3 with native locking (`use_lockfile = true`). **No DynamoDB** — DynamoDB locking is deprecated. A one-time `infra/bootstrap` config creates the state bucket (versioning + encryption + block public access); `infra/main` names it in its backend block.
 - **AWS region: Sydney (`ap-southeast-2`)**, where the spike runs succeeded (Jas, 2026-10-03).
 - **Secrets: AWS Secrets Manager**, one secret holding a JSON object with all keys (COROS, Speediance, Claude, Turso). Terraform creates the empty secret only; values are set via CLI/console so they never appear in code or Terraform state.
+- **Releases: GitHub Actions** (`.github/workflows/deploy.yml`). Merges to `main` touching `infra/` or `backend/` apply `infra/main` via OIDC roles from `infra/bootstrap`; PRs get a plan comment. The build job has no AWS login. The plan role is Cadence-scoped; the apply role is service-wide and admin-equivalent.
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
 - **AI: Claude API behind a swappable planner interface** so another provider can be added later.

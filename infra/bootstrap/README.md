@@ -1,7 +1,8 @@
 # infra/bootstrap
 
 One-time Terraform config: the S3 bucket that holds Terraform state for
-`infra/main`, in Sydney (`ap-southeast-2`). The bucket has versioning,
+`infra/main`, in Sydney (`ap-southeast-2`), and the two roles GitHub logs in
+with to preview and release it (see GitHub release logins). The bucket has versioning,
 Amazon-managed encryption (SSE-S3), all public access blocked, HTTPS-only
 access, and old state versions expire after 90 days (the newest 10 are kept).
 Locking is native S3 locking (`use_lockfile = true` in `infra/main`), no DynamoDB.
@@ -19,7 +20,7 @@ the bucket is free.
 ```sh
 cd infra/bootstrap
 terraform init
-terraform plan    # only S3 resources in ap-southeast-2, no DynamoDB
+terraform plan    # S3 and IAM only, in ap-southeast-2, no DynamoDB
 terraform apply
 terraform output -raw state_bucket_name
 ```
@@ -27,6 +28,69 @@ terraform output -raw state_bucket_name
 The output must equal `bucket` in the `backend "s3"` block of
 `infra/main/versions.tf`. The name includes the AWS account ID, so it's written
 there by hand.
+
+## GitHub release logins
+
+`.github/workflows/deploy.yml` logs in to AWS with GitHub's login token (OIDC),
+so no AWS key is stored in GitHub. Two roles:
+
+- **`cadence-github-plan`**, the preview role. Only a PR run can assume it. It
+  reads only Cadence's own pieces (the `cadence-*` Lambda, schedule, roles and
+  log group, the `cadence/` secret's metadata) and the current state file. An
+  explicit deny blocks secret values, log lines, table rows, old state versions,
+  every other bucket's files, and any write or delete in S3, so the preview runs
+  without taking the state lock. No ReadOnlyAccess: a PR runs the workflow from
+  its own branch, so it could print anything the role can read, and the account
+  is shared with Abundo.
+- **`cadence-github-apply`**, the release role. Only a push to `main` can assume
+  it. It gets whole services on every resource (`lambda`, `iam`, `scheduler`,
+  `logs`, `secretsmanager`, `s3`, `tag`), like Abundo, so it never needs
+  widening (decision B). **In practice it is admin of the whole AWS account:**
+  with `iam:*` it can give itself any permission, and with `s3:*` and
+  `secretsmanager:*` it can read every bucket and secret, including Abundo's
+  Terraform state (its Google and Apple keys), one step from Abundo's bank data.
+  Its deny on reading secret values only stops mistakes, since `iam:*` can
+  remove it.
+
+Anything that runs in the preview or release job of a `main` run holds that
+token. So review a change to any of these as carefully as the preview comment:
+
+- `.github/workflows/deploy.yml`
+- `backend/lambda_package.py`
+- `backend/requirements.txt`
+- `backend/lambda-requirements.txt`
+
+The build job runs third-party build code (pip builds coros-mcp from git), so
+it has no AWS login at all; it hands the zip to the other jobs. Actions in the
+jobs that log in are pinned to commit SHAs.
+
+Other notes:
+
+- GitHub's login provider is looked up, not created: Abundo created it, and AWS
+  allows only one per URL per account.
+- Both login subject forms are trusted (`repo:jasmine-nguyen/cadence:…` and the
+  immutable `repo:jasmine-nguyen@14210106/cadence@1301578324:…`), so the login
+  works whichever form GitHub sends.
+- A new resource type in `infra/main` needs new reads in the preview role's
+  policy here; until then its preview goes red (nothing changes in AWS). The
+  release role never needs widening.
+
+### Setting it up
+
+Apply from the main checkout (`~/src/cadence`), where the local state file
+lives, not from a worktree:
+
+```sh
+cd ~/src/cadence/infra/bootstrap
+terraform plan    # 2 roles and their policies; no change to the bucket
+terraform apply
+gh variable set AWS_PLAN_ROLE_ARN --body "$(terraform output -raw github_plan_role_arn)"
+gh variable set AWS_APPLY_ROLE_ARN --body "$(terraform output -raw github_apply_role_arn)"
+gh variable set AWS_REGION --body ap-southeast-2
+```
+
+These are repository variables, not secrets: role ARNs aren't secret. Until
+they're set, the preview job fails at login.
 
 ## The local state file
 

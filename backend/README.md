@@ -6,6 +6,8 @@ The Python nightly job. It runs on AWS Lambda, but all the logic lives in
 clears the secret cache (so a warm Lambda re-reads the secret each night), runs
 `nightly.main()`, and turns a failed run into a failed invocation with the fixed
 message `nightly run failed`. Deploy and invoke it: `infra/main/README.md`.
+GitHub builds the package and releases it on every merge to `main` that touches
+`backend/` (see `infra/main/README.md`).
 
 ## Setup
 
@@ -43,7 +45,8 @@ backend/.venv/bin/python -m backend.lambda_package
 ```
 
 It writes `backend/build/cadence-lambda.zip` (gitignored), the file Terraform
-deploys. Inside: `backend/` (`.py` source, `prompts/`, `migrations/*.sql`,
+deploys. GitHub builds this zip itself, in a job with no AWS login, and releases
+it on merge (see `infra/main/README.md`). Inside: `backend/` (`.py` source, `prompts/`, `migrations/*.sql`,
 `*.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
 caches or `__pycache__`.
 
