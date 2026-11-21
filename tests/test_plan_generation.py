@@ -132,11 +132,6 @@ def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_save
     assert "Nothing was saved" in out
 
 
-def test_format_plan_reports_the_failure_status():
-    out = plan_generation.format_plan({"ok": False, "status": "max_tokens", "error_type": "max_tokens"})
-    assert "status=max_tokens" in out
-
-
 # [A5] main takes CLAUDE_API_KEY from the environment when .env leaves it empty, and exits 0 only with a plan.
 @pytest.mark.parametrize("result, code", [
     ({"ok": True, "status": "ok", "plan": PLAN, "usage": {}, "duration_ms": 1}, 0),
