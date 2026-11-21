@@ -38,11 +38,14 @@ class DayComparison:
     extras: list[CompletedActivity]  # every unmatched activity, for reporting
 
     @property
+    def unplanned_runs(self) -> list[CompletedActivity]:
+        """Extras that are runs (any RUN_SPORT_TYPES). Walks and strength aren't."""
+        return [a for a in self.extras if a["sport_type"] in RUN_SPORT_TYPES]
+
+    @property
     def all_matched(self) -> bool:
         """Every workout completed and no unplanned run. Unplanned walks or strength don't count."""
-        return all(o.status == "completed" for o in self.outcomes) and not any(
-            a["sport_type"] in RUN_SPORT_TYPES for a in self.extras
-        )
+        return all(o.status == "completed" for o in self.outcomes) and not self.unplanned_runs
 
 
 def _target(row: dict) -> tuple[str, float] | None:

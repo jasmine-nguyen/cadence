@@ -36,8 +36,9 @@ so no AWS key is stored in GitHub. Two roles:
 
 - **`cadence-github-plan`**, the preview role. Only a PR run can assume it. It
   reads only Cadence's own pieces (the `cadence-*` Lambdas, schedule, roles and
-  log groups, the `cadence/` secret's metadata, the HTTP APIs, and user pools
-  tagged `project = cadence`) and the current state file. An
+  log groups, the `cadence/` secret's metadata, the `cadence-*` alert topic,
+  alarm and budget, the HTTP APIs, and user pools tagged `project = cadence`)
+  and the current state file. An
   explicit deny blocks secret values, log lines, table rows, old state versions,
   every other bucket's files, and any write or delete in S3, so the preview runs
   without taking the state lock. No ReadOnlyAccess: a PR runs the workflow from
@@ -45,9 +46,9 @@ so no AWS key is stored in GitHub. Two roles:
   is shared with Abundo.
 - **`cadence-github-apply`**, the release role. Only a push to `main` can assume
   it. It gets whole services on every resource (`lambda`, `iam`, `scheduler`,
-  `logs`, `secretsmanager`, `s3`, `tag`, `apigateway`, `cognito-idp`), like
-  Abundo (decision B), so it needs widening only when `infra/main` uses a new
-  AWS service (the app's server added `apigateway` and `cognito-idp`). **In practice it is admin of the whole AWS account:**
+  `logs`, `secretsmanager`, `s3`, `tag`, `sns`, `cloudwatch`, `budgets`,
+  `apigateway`, `cognito-idp`), like Abundo (decision B), so it needs widening
+  only when `infra/main` uses a new AWS service. **In practice it is admin of the whole AWS account:**
   with `iam:*` it can give itself any permission, and with `s3:*` and
   `secretsmanager:*` it can read every bucket and secret, including Abundo's
   Terraform state (its Google and Apple keys), one step from Abundo's bank data.

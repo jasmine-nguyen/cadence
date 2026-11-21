@@ -1,0 +1,335 @@
+"""Pause and resume (`backend/plan_pause.py`): a paused plan leaves COROS, a resumed one comes back later.
+
+The seam is the command `main()` (pause / resume). Only the system boundaries are faked: coros-mcp
+(the shared in-memory calendar) and Turso (`backend_db` runs each test on both back ends).
+"""
+
+import json
+import sys
+from datetime import date
+
+import pytest
+
+from backend import db
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today
+
+
+def _run_command(monkeypatch, database, *argv):
+    from backend import plan_pause
+
+    monkeypatch.setattr(plan_pause, "connect", lambda secrets: database)
+    monkeypatch.setattr(plan_pause, "get_secrets", lambda: dict(CREDS))
+    monkeypatch.setattr(sys, "argv", ["plan_pause", *argv])
+    plan_pause.main()
+
+
+def _calendar(coros):
+    """(date, name) of every entry on the fake COROS calendar, sorted."""
+    return sorted((date(e["happenDay"] // 10000, e["happenDay"] // 100 % 100, e["happenDay"] % 100).isoformat(),
+                   e["name"]) for e in coros.entries)
+
+
+def _seed(database, *workouts, status="active", paused_on=None, target_date=None):
+    """Migrate, add one user with a plan (starts 2026-11-16, 8 weeks), and insert `workout_row` kwargs."""
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    database.batch([
+        user_row(user_id),
+        plan_row(plan_id, user_id, status=status),
+        ("UPDATE plans SET paused_on = ?, target_date = ? WHERE id = ?", (paused_on, target_date, plan_id)),
+        *[workout_row(user_id, plan_id, **w) for w in workouts],
+    ])
+    return user_id, plan_id
+
+
+def _plan(database, plan_id):
+    [row] = database.execute("SELECT status, paused_on FROM plans WHERE id = ?", (plan_id,))
+    return row["status"], row["paused_on"]
+
+
+def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(backend_db, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    easy_steps, long_steps = json.dumps(easy_run_steps(30)), json.dumps(easy_run_steps(45))
+    easy = dict(steps_json=easy_steps, planned_duration_s=1800)
+    user_id, plan_id = _seed(
+        database,
+        dict(day=melbourne_day(-1), status="done", workout_id="yesterday", **easy),
+        dict(day=melbourne_day(1), workout_id="easy", title="Easy run", **easy),
+        dict(day=melbourne_day(2), status="skipped", workout_id="skipped", **easy),
+        dict(day=melbourne_day(3), workout_id="long", title="Long run", steps_json=long_steps, planned_duration_s=2700),
+    )
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    from backend.calendar_sync import sync_calendar
+
+    sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert _calendar(coros) == [(melbourne_day(1), "Cadence · Easy run · 30 min"), (melbourne_day(3), "Cadence · Long run · 45 min")]
+
+    # Pause from today: the plan is paused with today's date and its runs leave COROS.
+    _run_command(monkeypatch, database, "pause")
+    assert _plan(database, plan_id) == ("paused", melbourne_day(0)), backend_name
+    assert coros.names() == []
+
+    # A second pause is refused: there's no active plan left.
+    with pytest.raises(SystemExit) as exit_info:
+        _run_command(monkeypatch, database, "pause")
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == "error: no active plan"
+
+    # Resume from today is refused: the run would be missed tonight without being on the watch.
+    with pytest.raises(SystemExit) as exit_info:
+        _run_command(monkeypatch, database, "resume", "--from", melbourne_day(0))
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == "error: resume from tomorrow or later"
+    assert _plan(database, plan_id) == ("paused", melbourne_day(0))
+
+    # Resume two days later: the remaining planned runs move 2 days later, replace-don't-edit.
+    _run_command(monkeypatch, database, "resume", "--from", melbourne_day(2))
+    assert _plan(database, plan_id) == ("active", None)
+
+    rows = database.execute(
+        "SELECT id, scheduled_date, status, title, steps_json, planned_duration_s, adjustment_id"
+        " FROM workouts WHERE plan_id = ?",
+        (plan_id,),
+    )
+    by_id = {r["id"]: r for r in rows}
+    assert {i: (by_id[i]["scheduled_date"], by_id[i]["status"]) for i in ("yesterday", "easy", "skipped", "long")} == {
+        "yesterday": (melbourne_day(-1), "done"),
+        "easy": (melbourne_day(1), "replaced"),
+        "skipped": (melbourne_day(2), "skipped"),
+        "long": (melbourne_day(3), "replaced"),
+    }
+    moved = sorted(
+        (r["scheduled_date"], r["status"], r["title"], r["steps_json"], r["planned_duration_s"])
+        for i, r in by_id.items() if i not in ("yesterday", "easy", "skipped", "long")
+    )
+    assert moved == [
+        (melbourne_day(3), "planned", "Easy run", easy_steps, 1800),
+        (melbourne_day(5), "planned", "Long run", long_steps, 2700),
+    ]
+    adjustment_ids = {r["adjustment_id"] for i, r in by_id.items() if i not in ("yesterday", "easy", "skipped", "long")}
+    [adjustment] = database.execute(
+        "SELECT id, source, kind, used_ai FROM adjustments WHERE plan_id = ?", (plan_id,)
+    )
+    assert adjustment_ids == {adjustment["id"]}
+    assert (adjustment["kind"], adjustment["used_ai"]) == ("pause", 0)
+
+    # COROS has the runs again, at the moved dates.
+    assert _calendar(coros) == [(melbourne_day(3), "Cadence · Easy run · 30 min"), (melbourne_day(5), "Cadence · Long run · 45 min")]
+
+    # A sync right after has nothing to do: the resume's write was complete and idempotent.
+    calls_before = list(coros.calls)
+    again = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert again.add == [] and again.remove == []
+    assert coros.calls == calls_before
+
+
+def test_pause_on_a_day_already_run_moves_that_days_run_too_and_resume_warns_past_the_target_date(backend_db):
+    # Pausing on a run day: tonight's check skips the paused plan, so today's run isn't saved and moves on resume.
+    database = backend_db[0]
+    from backend.plan_pause import LeftOff, pause_plan, resume_plan
+
+    user_id, plan_id = _seed(
+        database,
+        dict(day="2026-11-29", status="done"),
+        dict(day="2026-11-30", workout_id="today"),
+        dict(day="2026-12-02", workout_id="later"),
+        target_date="2026-12-05",
+    )
+
+    paused = pause_plan(database, user_id, date(2026, 11, 30))
+    assert (paused.paused_on, paused.left_off) == ("2026-11-30", LeftOff(week=3, weeks_total=8, done=1))
+
+    resumed = resume_plan(database, user_id, date(2026, 12, 5), date(2026, 12, 7))
+
+    assert (resumed.shift_days, resumed.moved, resumed.past_target) == (7, 2, True)
+    rows = database.execute("SELECT id, scheduled_date, status FROM workouts WHERE plan_id = ? AND status != 'done'"
+                            " ORDER BY scheduled_date", (plan_id,))
+    assert [(r["scheduled_date"], r["status"]) for r in rows] == [
+        ("2026-11-30", "replaced"), ("2026-12-02", "replaced"), ("2026-12-07", "planned"), ("2026-12-09", "planned"),
+    ]
+
+
+def _live_dates(database, plan_id):
+    rows = database.execute(
+        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,)
+    )
+    return [r["scheduled_date"] for r in rows]
+
+
+def test_resume_moves_only_this_plans_planned_runs_from_the_pause_day_and_a_second_pause_moves_them_again(backend_db):
+    # [A1] Rows before the pause day, missed rows, ad-hoc runs and another user's plan never move.
+    database = backend_db[0]
+    from backend.plan_pause import pause_plan, resume_plan
+
+    user_id, plan_id = _seed(
+        database,
+        dict(day="2026-11-27", workout_id="unchecked"),  # still planned, before the pause: stays
+        dict(day="2026-11-30", status="missed", workout_id="missed"),
+        dict(day="2026-12-01", workout_id="a"),
+        dict(day="2026-12-03", workout_id="b"),
+    )
+    other_user, other_plan = new_id(), new_id()
+    database.batch([
+        workout_row(user_id, None, day="2026-12-01", workout_id="adhoc"),
+        user_row(other_user),
+        plan_row(other_plan, other_user, status="paused"),
+        ("UPDATE plans SET paused_on = '2026-11-29' WHERE id = ?", (other_plan,)),
+        workout_row(other_user, other_plan, day="2026-12-01", workout_id="other"),
+    ])
+
+    pause_plan(database, user_id, date(2026, 11, 28))
+    first = resume_plan(database, user_id, date(2026, 12, 1), date(2026, 12, 2))  # 4 days
+    assert (first.shift_days, first.moved) == (4, 2)
+    assert _live_dates(database, plan_id) == ["2026-11-27", "2026-12-05", "2026-12-07"]
+
+    # A second holiday: shifted from its own pause day, and the first move's rows move again.
+    pause_plan(database, user_id, date(2026, 12, 6))
+    second = resume_plan(database, user_id, date(2026, 12, 6), date(2026, 12, 9))  # 3 days
+    assert (second.shift_days, second.moved) == (3, 1)
+    assert _live_dates(database, plan_id) == ["2026-11-27", "2026-12-05", "2026-12-10"]
+    assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 2
+
+    untouched = database.execute(
+        "SELECT id, scheduled_date, status, plan_id FROM workouts WHERE id IN ('unchecked', 'missed', 'adhoc', 'other')"
+    )
+    assert {r["id"]: (r["scheduled_date"], r["status"]) for r in untouched} == {
+        "unchecked": ("2026-11-27", "planned"),
+        "missed": ("2026-11-30", "missed"),
+        "adhoc": ("2026-12-01", "planned"),
+        "other": ("2026-12-01", "planned"),
+    }
+    [other] = database.execute("SELECT status, paused_on FROM plans WHERE id = ?", (other_plan,))
+    assert (other["status"], other["paused_on"]) == ("paused", "2026-11-29")
+
+
+@pytest.mark.parametrize(
+    "plan_status, paused_on, first_day, message",
+    [
+        ("active", None, date(2026, 12, 2), "no paused plan"),
+        ("paused", None, date(2026, 12, 2), "paused without a pause date: set status by hand"),
+        ("finished", None, None, "no active plan"),  # pause with nothing live
+    ],
+)
+def test_refused_pause_or_resume_says_why_and_changes_nothing(backend_db, plan_status, paused_on, first_day, message):
+    # [A2] first_day None = a pause attempt.
+    database = backend_db[0]
+    from backend.plan_pause import PlanPauseError, pause_plan, resume_plan
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-03"), status=plan_status, paused_on=paused_on)
+    today = date(2026, 12, 1)
+
+    with pytest.raises(PlanPauseError) as error:
+        if first_day is None:
+            pause_plan(database, user_id, today)
+        else:
+            resume_plan(database, user_id, today, first_day)
+
+    assert str(error.value) == message
+    [plan] = database.execute("SELECT status, paused_on FROM plans WHERE id = ?", (plan_id,))
+    assert (plan["status"], plan["paused_on"]) == (plan_status, paused_on)
+    assert _live_dates(database, plan_id) == ["2026-12-03"]
+    assert database.execute("SELECT id FROM adjustments") == []
+
+
+def test_a_resume_that_fails_part_way_writes_nothing_and_the_command_says_database_failed(
+    backend_db, monkeypatch, capsys
+):
+    # [A3] One transaction: a refused insert (a done row already on the moved day) leaves the plan paused.
+    database = backend_db[0]
+    user_id, plan_id = _seed(
+        database, dict(day=melbourne_day(1), workout_id="tomorrow"), status="paused", paused_on=melbourne_day(0)
+    )
+    database.execute(*workout_row(user_id, plan_id, day=melbourne_day(3), status="done", workout_id="clash"))
+    FakeCorosCalendar().install(monkeypatch)
+
+    with pytest.raises(SystemExit) as exit_info:
+        _run_command(monkeypatch, database, "resume", "--from", melbourne_day(2))
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == "error: database request failed"
+    assert _plan(database, plan_id) == ("paused", melbourne_day(0))
+    [row] = database.execute("SELECT scheduled_date, status FROM workouts WHERE id = 'tomorrow'")
+    assert (row["scheduled_date"], row["status"]) == (melbourne_day(1), "planned")
+    assert database.execute("SELECT id FROM adjustments") == []
+    assert len(database.execute("SELECT id FROM workouts WHERE plan_id = ?", (plan_id,))) == 2
+
+
+def test_resume_defaults_to_tomorrow_and_keeps_the_database_when_the_coros_write_fails(
+    backend_db, monkeypatch, capsys
+):
+    # [A4] The database is the source of truth: a failed COROS write after resume leaves the plan resumed.
+    database = backend_db[0]
+    user_id, plan_id = _seed(
+        database, dict(day=melbourne_day(1), steps_json=json.dumps(easy_run_steps(30))), status="paused", paused_on=melbourne_day(-2)
+    )
+    FakeCorosCalendar(copies=2).install(monkeypatch)  # COROS makes two copies: the sync refuses it
+
+    with pytest.raises(SystemExit) as exit_info:
+        _run_command(monkeypatch, database, "resume")
+
+    assert exit_info.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "error: COROS write failed"
+    assert f"resumed from {melbourne_day(1)}: 1 runs moved 3 days later" in captured.out
+    assert _plan(database, plan_id) == ("active", None)
+    assert _live_dates(database, plan_id) == [melbourne_day(4)]
+
+
+def test_where_jas_left_off_counts_the_plan_week_from_its_start_within_its_length(backend_db):
+    # [A5] Plan starts 2026-11-16, 8 weeks.
+    database = backend_db[0]
+    from backend.plan_pause import pause_plan
+
+    user_id, plan_id = _seed(database)
+    cases = [("2026-11-10", 1), ("2026-11-16", 1), ("2026-11-22", 1), ("2026-11-23", 2),
+             ("2027-01-10", 8), ("2027-06-01", 8)]
+    weeks = []
+    for day, _ in cases:
+        weeks.append(pause_plan(database, user_id, date.fromisoformat(day)).left_off.week)
+        database.execute("UPDATE plans SET status = 'active', paused_on = NULL WHERE id = ?", (plan_id,))
+    assert weeks == [week for _, week in cases]
+
+
+@pytest.mark.parametrize(
+    "target_date, workout_day, expected",
+    [
+        (None, "2026-12-03", (1, False)),  # no target
+        ("2026-12-10", "2026-12-03", (1, False)),  # moved to 12-10: on the target is fine
+        ("2026-12-01", None, (0, False)),  # nothing left to move
+    ],
+)
+def test_resume_warns_only_when_a_moved_run_lands_after_the_target_date(backend_db, target_date, workout_day, expected):
+    # [A6] Shift is 7 days.
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    workouts = [dict(day=workout_day)] if workout_day else []
+    user_id, _ = _seed(database, *workouts, status="paused", paused_on="2026-12-01", target_date=target_date)
+
+    resumed = resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    assert (resumed.moved, resumed.past_target) == expected
+
+
+@pytest.mark.parametrize(
+    "paused_until, expected",
+    [(None, (True, "2026-11-28")), ("2026-12-01", (True, "2026-11-28")), ("2026-11-30", (False, None))],
+    ids=["until resumed", "paused through today", "paused through yesterday"],
+)
+def test_read_pause_state_matches_the_live_filter_and_ignores_other_users(backend_db, paused_until, expected):
+    # [A7]
+    database = backend_db[0]
+    from backend.plan_pause import read_pause_state
+
+    user_id, plan_id = _seed(database, status="paused", paused_on="2026-11-28")
+    database.execute("UPDATE plans SET paused_until = ? WHERE id = ?", (paused_until, plan_id))
+    other_user = new_id()
+    database.execute(*user_row(other_user))
+
+    state = read_pause_state(database, user_id, date(2026, 12, 1))
+
+    assert (state.paused, state.paused_on) == expected
+    assert read_pause_state(database, other_user, date(2026, 12, 1)).paused is False

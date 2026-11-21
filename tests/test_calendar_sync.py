@@ -6,7 +6,6 @@ in-memory calendar) and Turso (the `backend_db` fixture runs each test on both b
 
 import json
 import sys
-from datetime import datetime, timedelta
 
 import pytest
 
@@ -14,15 +13,13 @@ from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps, walk_run_steps
-
-
-def _today():
-    return datetime.now(MELBOURNE).date()
-
-
-def _day(offset):
-    return (_today() + timedelta(days=offset)).isoformat()
+from tests.support.fake_coros_api import (
+    FakeCorosCalendar,
+    easy_run_steps,
+    melbourne_day,
+    melbourne_today,
+    walk_run_steps,
+)
 
 
 def _steps(minutes):
@@ -38,8 +35,8 @@ def _coros_names(database, *workout_ids):
 
 def test_calendar_gets_the_planned_runs_once_replaced_runs_go_first_and_other_entries_stay(backend_db, monkeypatch):
     database, backend_name, _, _ = backend_db
-    today = _today()
-    day1, day3 = _day(1), _day(3)
+    today = melbourne_today()
+    day1, day3 = melbourne_day(1), melbourne_day(3)
 
     db.apply_migrations(database)
     user_id, plan_id = new_id(), new_id()
@@ -119,9 +116,9 @@ def test_runs_no_longer_wanted_are_removed_and_duplicates_cleaned_to_one(backend
         backend_db,
         monkeypatch,
         [
-            dict(day=_day(1), status="skipped", steps_json=_steps(30), coros_name="Cadence · Easy run · 30 min"),
-            dict(day=_day(2), steps_json=_steps(25)),
-            dict(day=_day(4), steps_json=_steps(40), coros_name="Cadence · Easy run · 40 min"),
+            dict(day=melbourne_day(1), status="skipped", steps_json=_steps(30), coros_name="Cadence · Easy run · 30 min"),
+            dict(day=melbourne_day(2), steps_json=_steps(25)),
+            dict(day=melbourne_day(4), steps_json=_steps(40), coros_name="Cadence · Easy run · 40 min"),
         ],
         existing=[
             (1, "Cadence · Easy run · 30 min", 1800),
@@ -132,16 +129,16 @@ def test_runs_no_longer_wanted_are_removed_and_duplicates_cleaned_to_one(backend
     )
     from backend.calendar_sync import sync_calendar
 
-    changes = sync_calendar(database, CREDS, user_id, _today())
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
-    assert changes.remove == [(_day(1), "Cadence · Easy run · 30 min"), (_day(2), "Cadence · Easy run · 25 min")]
-    assert changes.add == [(_day(2), "Cadence · Easy run · 25 min")]
+    assert changes.remove == [(melbourne_day(1), "Cadence · Easy run · 30 min"), (melbourne_day(2), "Cadence · Easy run · 25 min")]
+    assert changes.add == [(melbourne_day(2), "Cadence · Easy run · 25 min")]
     assert sorted(coros.names()) == ["Cadence · Easy run · 25 min", "Cadence · Easy run · 40 min"]
 
     # Pausing the plan with no end date takes its runs off the calendar.
     database.execute("UPDATE plans SET status = 'paused', paused_until = NULL WHERE id = ?", (plan_id,))
-    paused = sync_calendar(database, CREDS, user_id, _today())
-    assert sorted(paused.remove) == [(_day(2), "Cadence · Easy run · 25 min"), (_day(4), "Cadence · Easy run · 40 min")]
+    paused = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert sorted(paused.remove) == [(melbourne_day(2), "Cadence · Easy run · 25 min"), (melbourne_day(4), "Cadence · Easy run · 40 min")]
     assert coros.names() == []
 
 
@@ -149,15 +146,15 @@ def test_a_sync_with_removes_and_adds_signs_in_to_coros_once(backend_db, monkeyp
     database, user_id, _, coros = _setup(
         backend_db,
         monkeypatch,
-        [dict(day=_day(3), steps_json=_steps(30)), dict(day=_day(5), steps_json=_steps(45))],
+        [dict(day=melbourne_day(3), steps_json=_steps(30)), dict(day=melbourne_day(5), steps_json=_steps(45))],
         existing=[(1, "Cadence · Easy run · 20 min", 1200), (2, "Cadence · Easy run · 25 min", 1500)],
     )
     from backend.calendar_sync import sync_calendar
 
-    changes = sync_calendar(database, CREDS, user_id, _today())
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
-    assert changes.remove == [(_day(1), "Cadence · Easy run · 20 min"), (_day(2), "Cadence · Easy run · 25 min")]
-    assert changes.add == [(_day(3), "Cadence · Easy run · 30 min"), (_day(5), "Cadence · Easy run · 45 min")]
+    assert changes.remove == [(melbourne_day(1), "Cadence · Easy run · 20 min"), (melbourne_day(2), "Cadence · Easy run · 25 min")]
+    assert changes.add == [(melbourne_day(3), "Cadence · Easy run · 30 min"), (melbourne_day(5), "Cadence · Easy run · 45 min")]
     assert sorted(coros.names()) == ["Cadence · Easy run · 30 min", "Cadence · Easy run · 45 min"]
     assert len(coros.login_calls) == 1
 
@@ -167,34 +164,34 @@ def test_a_planned_run_without_steps_is_skipped_and_its_existing_entry_kept(back
         backend_db,
         monkeypatch,
         [
-            dict(day=_day(1), steps_json=None, coros_name="Cadence · Easy run · 30 min"),
-            dict(day=_day(2), steps_json="not json"),
-            dict(day=_day(3), steps_json=_steps(0)),
+            dict(day=melbourne_day(1), steps_json=None, coros_name="Cadence · Easy run · 30 min"),
+            dict(day=melbourne_day(2), steps_json="not json"),
+            dict(day=melbourne_day(3), steps_json=_steps(0)),
         ],
         existing=[(1, "Cadence · Easy run · 30 min", 1800)],
     )
     from backend.calendar_sync import sync_calendar
 
-    changes = sync_calendar(database, CREDS, user_id, _today())
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
-    assert changes.skipped == [_day(1), _day(2), _day(3)]
-    assert changes.keep == [(_day(1), "Cadence · Easy run · 30 min")]
+    assert changes.skipped == [melbourne_day(1), melbourne_day(2), melbourne_day(3)]
+    assert changes.keep == [(melbourne_day(1), "Cadence · Easy run · 30 min")]
     assert changes.add == [] and changes.remove == []
     assert coros.calls == []
 
 
 def test_a_failed_add_raises_and_a_rerun_finishes_the_sync(backend_db, monkeypatch):
-    database, user_id, _, coros = _setup(backend_db, monkeypatch, [dict(day=_day(1), steps_json=_steps(30))], copies=2)
+    database, user_id, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=_steps(30))], copies=2)
     from backend.calendar_sync import sync_calendar
     from backend.coros_client import CorosWriteError
 
     with pytest.raises(CorosWriteError):
-        sync_calendar(database, CREDS, user_id, _today())
+        sync_calendar(database, CREDS, user_id, melbourne_today())
 
     coros.copies = 1
-    sync_calendar(database, CREDS, user_id, _today())
+    sync_calendar(database, CREDS, user_id, melbourne_today())
     assert coros.names() == ["Cadence · Easy run · 30 min"]
-    assert sync_calendar(database, CREDS, user_id, _today()).keep == [(_day(1), "Cadence · Easy run · 30 min")]
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).keep == [(melbourne_day(1), "Cadence · Easy run · 30 min")]
 
 
 def test_cli_failure_exits_1_without_showing_the_error_text(monkeypatch, capsys, fake_turso):
@@ -234,14 +231,14 @@ def test_only_tomorrow_to_tomorrow_plus_6_is_synced_and_todays_entry_is_left_alo
     database, user_id, _, coros = _setup(
         backend_db,
         monkeypatch,
-        [dict(day=_day(offset), steps_json=_steps(30)) for offset in (0, 1, 7, 8)],
+        [dict(day=melbourne_day(offset), steps_json=_steps(30)) for offset in (0, 1, 7, 8)],
         existing=[(0, _cadence(20, "Today"), 1200), (8, _cadence(20, "Far"), 1200)],
     )
     from backend.calendar_sync import sync_calendar
 
-    changes = sync_calendar(database, CREDS, user_id, _today())
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
-    assert changes.add == [(_day(1), _cadence(30)), (_day(7), _cadence(30))]
+    assert changes.add == [(melbourne_day(1), _cadence(30)), (melbourne_day(7), _cadence(30))]
     assert changes.remove == []
     assert sorted(coros.names()) == sorted([_cadence(20, "Today"), _cadence(20, "Far"), _cadence(30), _cadence(30)])
 
@@ -256,17 +253,17 @@ def test_only_this_users_runs_of_a_live_plan_or_ad_hoc_are_wanted(backend_db, mo
         user_row(user_id),
         user_row(other_user),
         plan_row(paused, user_id, status="paused"),
-        ("UPDATE plans SET paused_until = ? WHERE id = ?", (_day(3), paused)),
+        ("UPDATE plans SET paused_until = ? WHERE id = ?", (melbourne_day(3), paused)),
         plan_row(finished, user_id, status="finished"),
         plan_row(replaced, user_id, status="replaced"),
         plan_row(other_plan, other_user),
-        workout_row(user_id, paused, day=_day(2), steps_json=_steps(30), coros_name=_cadence(30, "Paused")),
-        workout_row(user_id, paused, day=_day(3), title="On resume day", steps_json=_steps(30)),
-        workout_row(user_id, paused, day=_day(4), steps_json=_steps(30)),
-        workout_row(user_id, None, day=_day(4), title="Shakeout", steps_json=_steps(15)),
-        workout_row(user_id, finished, day=_day(5), steps_json=_steps(30), coros_name=_cadence(30, "Finished")),
-        workout_row(user_id, replaced, day=_day(6), steps_json=_steps(30), coros_name=_cadence(30, "Old plan")),
-        workout_row(other_user, other_plan, day=_day(1), title="Not Jas", steps_json=_steps(30)),
+        workout_row(user_id, paused, day=melbourne_day(2), steps_json=_steps(30), coros_name=_cadence(30, "Paused")),
+        workout_row(user_id, paused, day=melbourne_day(3), title="On resume day", steps_json=_steps(30)),
+        workout_row(user_id, paused, day=melbourne_day(4), steps_json=_steps(30)),
+        workout_row(user_id, None, day=melbourne_day(4), title="Shakeout", steps_json=_steps(15)),
+        workout_row(user_id, finished, day=melbourne_day(5), steps_json=_steps(30), coros_name=_cadence(30, "Finished")),
+        workout_row(user_id, replaced, day=melbourne_day(6), steps_json=_steps(30), coros_name=_cadence(30, "Old plan")),
+        workout_row(other_user, other_plan, day=melbourne_day(1), title="Not Jas", steps_json=_steps(30)),
     ])
     coros = FakeCorosCalendar()
     coros.add_existing(2, _cadence(30, "Paused"), 1800)
@@ -275,13 +272,13 @@ def test_only_this_users_runs_of_a_live_plan_or_ad_hoc_are_wanted(backend_db, mo
     coros.install(monkeypatch)
     from backend.calendar_sync import sync_calendar
 
-    changes = sync_calendar(database, CREDS, user_id, _today())
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
-    assert sorted(changes.add) == [(_day(4), _cadence(30)), (_day(4), _cadence(15, "Shakeout"))]
+    assert sorted(changes.add) == [(melbourne_day(4), _cadence(30)), (melbourne_day(4), _cadence(15, "Shakeout"))]
     assert sorted(changes.remove) == [
-        (_day(2), _cadence(30, "Paused")),
-        (_day(5), _cadence(30, "Finished")),
-        (_day(6), _cadence(30, "Old plan")),
+        (melbourne_day(2), _cadence(30, "Paused")),
+        (melbourne_day(5), _cadence(30, "Finished")),
+        (melbourne_day(6), _cadence(30, "Old plan")),
     ]
     assert sorted(coros.names()) == [_cadence(30), _cadence(15, "Shakeout")]
 
@@ -291,12 +288,12 @@ def test_a_skipped_run_with_duplicate_entries_keeps_one_on_the_calendar(backend_
     database, user_id, _, coros = _setup(
         backend_db,
         monkeypatch,
-        [dict(day=_day(1), steps_json=None, coros_name=_cadence(30))],
+        [dict(day=melbourne_day(1), steps_json=None, coros_name=_cadence(30))],
         existing=[(1, _cadence(30), 1800), (1, _cadence(30), 1800)],
     )
     from backend.calendar_sync import sync_calendar
 
-    sync_calendar(database, CREDS, user_id, _today())
+    sync_calendar(database, CREDS, user_id, melbourne_today())
 
     assert _cadence(30) in coros.names()
 
@@ -315,7 +312,7 @@ def test_cli_dry_run_prints_the_back_end_then_each_change_and_writes_nothing(bac
     database, user_id, _, coros = _setup(
         backend_db,
         monkeypatch,
-        [dict(day=_day(1), steps_json=_steps(30), workout_id="run-1")],
+        [dict(day=melbourne_day(1), steps_json=_steps(30), workout_id="run-1")],
         existing=[(2, _cadence(20, "Stale"), 1200)],
     )
     calendar_sync = _install_cli(monkeypatch, database, ["--dry-run"])
@@ -324,8 +321,8 @@ def test_cli_dry_run_prints_the_back_end_then_each_change_and_writes_nothing(bac
 
     assert capsys.readouterr().out.splitlines() == [
         f"database: {backend_db[1]}",
-        f"would remove {_day(2)} {_cadence(20, 'Stale')}",
-        f"would add {_day(1)} {_cadence(30)}",
+        f"would remove {melbourne_day(2)} {_cadence(20, 'Stale')}",
+        f"would add {melbourne_day(1)} {_cadence(30)}",
     ]
     assert coros.calls == []
     assert _coros_names(database, "run-1") == [None]
@@ -333,12 +330,12 @@ def test_cli_dry_run_prints_the_back_end_then_each_change_and_writes_nothing(bac
 
 def test_cli_user_id_syncs_only_that_users_runs(backend_db, monkeypatch, capsys):
     # [A6]
-    database, _, _, coros = _setup(backend_db, monkeypatch, [dict(day=_day(1), steps_json=_steps(30))])
+    database, _, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=_steps(30))])
     other_user, other_plan = new_id(), new_id()
     database.batch([
         user_row(other_user),
         plan_row(other_plan, other_user),
-        workout_row(other_user, other_plan, day=_day(2), title="Other", steps_json=_steps(25)),
+        workout_row(other_user, other_plan, day=melbourne_day(2), title="Other", steps_json=_steps(25)),
     ])
     calendar_sync = _install_cli(monkeypatch, database, ["--user-id", other_user])
 
@@ -358,7 +355,7 @@ def test_cli_user_id_syncs_only_that_users_runs(backend_db, monkeypatch, capsys)
 def test_cli_failures_exit_1_with_a_fixed_message(backend_db, monkeypatch, capsys, extra_users, copies, message):
     # [A7]
     database, user_id, _, coros = _setup(
-        backend_db, monkeypatch, [dict(day=_day(1), steps_json=_steps(30))], copies=copies
+        backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=_steps(30))], copies=copies
     )
     if extra_users < 0:
         database.batch([("DELETE FROM workouts", ()), ("DELETE FROM plans", ()), ("DELETE FROM users", ())])
@@ -379,19 +376,19 @@ def test_a_walk_run_with_repeated_intervals_is_added_with_its_total_minutes(back
         backend_db,
         monkeypatch,
         [
-            dict(day=_day(1), title="Walk-run", steps_json=json.dumps(walk_run_steps(6))),
-            dict(day=_day(2), title="Walk-run", steps_json=json.dumps(walk_run_steps(0))),
+            dict(day=melbourne_day(1), title="Walk-run", steps_json=json.dumps(walk_run_steps(6))),
+            dict(day=melbourne_day(2), title="Walk-run", steps_json=json.dumps(walk_run_steps(0))),
         ],
     )
     from backend.calendar_sync import sync_calendar
 
-    changes = sync_calendar(database, CREDS, user_id, _today())
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
     # 5 + 6 × (1 + 2) + 5 = 28 minutes. Zero repeats leaves only the walks, still a usable run.
-    assert sorted(changes.add) == [(_day(1), "Cadence · Walk-run · 28 min"), (_day(2), "Cadence · Walk-run · 10 min")]
+    assert sorted(changes.add) == [(melbourne_day(1), "Cadence · Walk-run · 28 min"), (melbourne_day(2), "Cadence · Walk-run · 10 min")]
     # The repeat group reaches COROS as written, so the watch shows the intervals.
     assert [call["steps"] for call in coros.add_calls if call["name"].endswith("28 min")] == [walk_run_steps(6)]
-    assert sync_calendar(database, CREDS, user_id, _today()).add == []
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
 
 
 @pytest.mark.parametrize("steps", [
@@ -401,9 +398,9 @@ def test_a_walk_run_with_repeated_intervals_is_added_with_its_total_minutes(back
     [{"repeat": "six", "steps": [{"name": "Run", "duration_minutes": 1}]}],
 ])
 def test_a_run_whose_repeats_add_up_to_nothing_or_are_malformed_is_skipped(backend_db, monkeypatch, steps):
-    database, user_id, _, coros = _setup(backend_db, monkeypatch, [dict(day=_day(1), steps_json=json.dumps(steps))])
+    database, user_id, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=json.dumps(steps))])
     from backend.calendar_sync import sync_calendar
 
-    changes = sync_calendar(database, CREDS, user_id, _today())
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
     assert changes.add == [] and coros.add_calls == []

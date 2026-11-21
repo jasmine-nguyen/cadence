@@ -2,8 +2,8 @@
 
 Reads the current plan's weekly split (stopping on a week with no rest day), then compares
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
-links it made between them, saves each workout's result (done with its actuals, or missed), and
-decides whether the planner is needed. Nothing is written to COROS. Today only: a run finished
+links it made between them, saves each workout's result (done with its actuals, or missed) and
+each unplanned run as a done one-off workout, and decides whether the planner is needed. Nothing is written to COROS. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
 Run from the repo root:  python -m backend.nightly
@@ -15,9 +15,10 @@ from datetime import date, datetime
 
 from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE, CorosSession
-from backend.db import Database, TursoDatabase, TursoError, connect, only_user_id
+from backend.db import Database, TursoError, backend_name, connect, only_user_id
+from backend.plan_pause import read_pause_state
 from backend.planned_workouts import read_day_workouts
-from backend.secrets import get_secrets
+from backend.secrets import SecretsError, get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 from backend.workout_results import save_day_results
@@ -28,6 +29,13 @@ class NightlyResult:
     comparison: DayComparison
     needs_planner: bool
     weekly_split: WeeklySplit | None
+
+    def summary(self) -> str:
+        """Counts and the planner decision only: no titles, minutes or health data (it goes to the logs)."""
+        statuses = [o.status for o in self.comparison.outcomes]
+        counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("completed", "partial", "missed"))
+        planner = "planner needed" if self.needs_planner else "planner not needed"
+        return f"{counts}, {len(self.comparison.extras)} extra; {planner}"
 
 
 def _minutes(value) -> str:
@@ -45,6 +53,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         print("weekly split: no active plan")
     else:
         print(f"weekly split: {split.run_days} run, {split.strength_days} strength, {split.rest_days} rest")
+    pause = read_pause_state(database, user_id, today)
     planned = read_day_workouts(database, user_id, today.isoformat())
     coros = CorosSession(creds)  # one sign-in for both reads
     comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
@@ -52,11 +61,15 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
-    save_day_results(database, user_id, comparison)
+    save_day_results(database, user_id, comparison, today)
     missed = sum(o.status == "missed" for o in comparison.outcomes)
-    print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed")
+    runs = len(comparison.unplanned_runs)
+    print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
 
-    result = NightlyResult(comparison, needs_planner(comparison, today), split)
+    result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split)
+    if pause.paused:
+        print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
+        return result
     if not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
         return result
@@ -65,19 +78,22 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
     return result
 
 
-def main() -> None:
-    secrets = get_secrets()
+def main() -> NightlyResult:
+    try:
+        secrets = get_secrets()
+    except SecretsError:
+        fail("run_nightly: could not read secret")
     if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
         fail("run_nightly: COROS credentials missing")
     stage = "database"
     try:
         database = connect(secrets)
-        print(f"database: {'turso' if isinstance(database, TursoDatabase) else 'local'}")
+        print(f"database: {backend_name(database)}")
         user_id = only_user_id(database)
         if user_id is None:
             fail("run_nightly: expected exactly one user")
         stage = "COROS read"
-        run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
+        return run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
     except (TursoError, sqlite3.Error):
         fail("run_nightly: database request failed")
     except WeeklySplitError as error:  # only numbers, no secrets

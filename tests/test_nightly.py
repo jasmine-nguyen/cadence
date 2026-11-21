@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from backend import db
+from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
@@ -206,6 +207,48 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     assert _saved_results(database, user_id) == done
 
 
+def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db, monkeypatch):
+    # The unplanned run is saved as a done one-off (no plan); the walk isn't. A rerun adds no row and
+    # still sees the run as an unplanned extra, so the planner decision and the log line don't change.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
+             planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
+    )
+    coros = FakeCorosCalendar()
+    easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
+    extra_run = coros.add_activity(base, sport_type=100, minutes=20, distance_km=3.1, hour=17)
+    walk = coros.add_activity(base, sport_type=900, minutes=15, distance_km=1.2, hour=12)
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    first = run_nightly(database, CREDS, user_id, today)
+
+    assert first.needs_planner is True, backend_name
+    saved = _saved_results(database, user_id)
+    [one_off_id] = [i for i in saved if i != "easy"]
+    assert saved == {
+        "easy": ("done", easy, 1860, 5.2, 135),
+        one_off_id: ("done", extra_run, 1200, 3.1, 135),
+    }
+    [one_off] = database.execute(
+        "SELECT plan_id, scheduled_date, type, coros_name FROM workouts WHERE id = ?", (one_off_id,)
+    )
+    assert one_off == {"plan_id": None, "scheduled_date": today.isoformat(), "type": "run", "coros_name": None}
+
+    second = run_nightly(database, CREDS, user_id, today)
+
+    assert _saved_results(database, user_id) == saved
+    assert second.needs_planner == first.needs_planner
+    assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "completed")]
+    assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk])
+    assert second.summary() == first.summary()
+
+
 def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):
     # [A2] run_nightly reads the `today` it's given and applies the Sunday rule to it.
     database = backend_db[0]
@@ -227,6 +270,37 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
     assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "completed", run)]
     assert result.needs_planner is True
     assert capsys.readouterr().out.splitlines()[-1] == "run_nightly: planner needed"
+
+
+@pytest.mark.parametrize("paused_days_ago", [3, None], ids=["paused by the command", "paused by hand"])
+def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
+    backend_db, monkeypatch, capsys, paused_days_ago
+):
+    database = backend_db[0]
+    now = datetime.now(MELBOURNE).date()
+    offset = (6 - now.weekday()) % 7
+    sunday = now + timedelta(days=offset)
+    user_id, plan_id = _one_user_with_runs(
+        database, dict(day=sunday.isoformat(), workout_id="sun", steps_json=json.dumps(easy_run_steps(30)))
+    )
+    database.execute("UPDATE plans SET status = 'paused', paused_until = NULL WHERE id = ?", (plan_id,))
+    if paused_days_ago is not None:
+        paused_on = (sunday - timedelta(days=paused_days_ago)).isoformat()
+        database.execute("UPDATE plans SET paused_on = ? WHERE id = ?", (paused_on, plan_id))
+    coros = FakeCorosCalendar()
+    coros.add_activity(offset, minutes=40)  # a holiday run: an extra activity
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, CREDS, user_id, sunday)
+
+    assert result.needs_planner is False
+    assert result.comparison.outcomes == []
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1].startswith("run_nightly: plan paused")
+    assert "planner needed" not in out
+    [run] = database.execute("SELECT status FROM workouts WHERE id = 'sun'")
+    assert run["status"] == "planned"
 
 
 def _install_cli(monkeypatch, database):
@@ -373,3 +447,27 @@ def test_cli_without_coros_credentials_exits_1_cleanly(tmp_path):
     assert "run_nightly" in result.stderr
     assert "COROS credentials missing" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def _outcome(status):
+    return WorkoutOutcome(new_id(), "Tempo", status, None, 30, None, None)
+
+
+@pytest.mark.parametrize(
+    ("statuses", "extras", "planner", "expected"),
+    [
+        # [A1] an empty day the planner skips
+        ([], 0, False, "0 completed, 0 partial, 0 missed, 0 extra; planner not needed"),
+        # [A2] repeated statuses are counted, not just seen
+        (["completed", "missed", "completed", "partial", "completed"], 2, True,
+         "3 completed, 1 partial, 1 missed, 2 extra; planner needed"),
+    ],
+)
+def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_decision(
+    statuses, extras, planner, expected
+):
+    from backend.nightly import NightlyResult
+
+    walk = {"sport_name": "Walk", "minutes": 17, "sport_type": 900}
+    comparison = DayComparison([_outcome(s) for s in statuses], [walk] * extras)
+    assert NightlyResult(comparison, planner, None).summary() == expected

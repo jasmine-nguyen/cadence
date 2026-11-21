@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 
 from backend.coros_client import MELBOURNE, CorosReader
 from backend.workout_planners.claude import ClaudePlanner, make_client
-from backend.secrets import get_secrets
+from backend.secrets import fill_from_env, get_secrets
 
 KEYS = ("COROS_EMAIL", "COROS_PASSWORD", "COROS_REGION", "CLAUDE_API_KEY")
 
@@ -89,10 +89,7 @@ def format_week(result: dict) -> str:
 
 
 def main() -> int:
-    creds = get_secrets()
-    for key in KEYS:
-        if not creds.get(key) and os.environ.get(key):
-            creds[key] = os.environ[key]
+    creds = fill_from_env(get_secrets(), KEYS)
     result = suggest_week(creds)
     print(format_week(result))
     return 0 if result["ok"] else 1

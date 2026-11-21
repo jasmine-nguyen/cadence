@@ -7,6 +7,7 @@
 import base64
 import json
 import sqlite3
+import sys
 
 from backend import app_api, db, secrets
 from backend.db import TursoError
@@ -19,11 +20,15 @@ def handler(event, context):
 
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
     try:
-        nightly.main()
+        result = nightly.main()
     except SystemExit as exit_:
         if exit_.code not in (None, 0):
             # fail() already printed the fixed reason to stderr (CloudWatch); mark the run failed.
+            print("nightly run: failed", file=sys.stderr)
             raise RuntimeError("nightly run failed") from None
+        print("nightly run: ok")
+    else:
+        print(f"nightly run: ok · {result.summary()}")
     return {"status": "ok"}
 
 

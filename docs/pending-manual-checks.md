@@ -20,7 +20,7 @@ https://github.com/jasmine-nguyen/cadence/pull/36
 
 1. [ ] **A planned run is saved as done.** On a day you finish a run you started from Cadence's calendar entry on the watch, run the command.
    - The output starts with `database: turso`.
-   - It ends with `saved: 1 done, 0 missed`, before the planner line.
+   - It ends with `saved: 1 done, 0 missed, 0 unplanned run(s)`, before the planner line.
    - That day's workout reads `done` in the database, with the same time, distance and average heart rate as the COROS app.
 2. [ ] **Running it twice changes nothing.** Run the command again the same evening.
    - No error.
@@ -28,7 +28,7 @@ https://github.com/jasmine-nguyen/cadence/pull/36
    - The last line (planner needed or not) is the same.
 3. [ ] **A run started from Runna's entry doesn't count.** On a day you start the run from Runna's calendar entry, not Cadence's:
    - Cadence's workout is saved `missed`.
-   - The run shows only as an `extra` line.
+   - The run shows as an `extra` line and is saved as a done one-off workout (no plan).
    - That's expected until Runna is disconnected.
 
 ## Login and the app's server (CAD-35)
@@ -42,8 +42,64 @@ After the release, follow "App server → First time" in `backend/README.md`.
 5. [ ] **A stranger.** Sign up a second test account and call it with that token: 403, and `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
 6. [ ] **The nightly job still runs** (exactly one user).
 
+## Unplanned runs saved as one-off workouts (CAD-65)
+
+Don't need a saved plan.
+
+1. [ ] **An unplanned run is saved once.** On a day you do a run that isn't on the plan, run the command twice.
+   - Both runs end with `saved: … 1 unplanned run(s)` and the same planner line.
+   - The database has exactly one `workouts` row for that run: `plan_id` empty, `status` done, with the same time, distance and average heart rate as the COROS app.
+   - A walk that day isn't saved.
+
+## Indoor runs named properly (CAD-66, PR #40)
+
+https://github.com/jasmine-nguyen/cadence/pull/40
+
+Don't need a saved plan: an unplanned run prints as an `extra` line.
+
+1. [ ] **Indoor run.** After a treadmill run with no workout planned, run the command. It says `extra Indoor run N min`, not `extra Sport 101 N min`.
+2. [ ] **Unknown sport.** If you ever log a sport COROS doesn't name (an unusual watch mode), run the command that day. It says `extra Workout N min`, not `Sport <n>` or `None`.
+
+## Failure alert emails (CAD-41, PR #37)
+
+https://github.com/jasmine-nguyen/cadence/pull/37
+
+These run in AWS, not against the database, so they don't need a saved plan. Run from `infra/main`.
+
+1. [ ] **The plan adds only the alert pieces.** With `TF_VAR_alert_email` set, run `terraform plan`.
+   - It adds 1 email topic (`cadence-nightly-alerts`), 1 email subscription, 1 alarm (`cadence-nightly-errors`) and 1 budget (`cadence-monthly-cost`, US$5).
+   - `git grep` finds your email address in no committed file.
+   - With `alert_email = "notanemail"` it fails with `alert_email must be an email address.`
+2. [ ] **Confirm the email.** After `terraform apply`, click the link in the AWS "Subscription Confirmation" email. In the SNS console the subscription shows Confirmed. No alerts arrive until you do this.
+3. [ ] **A test alarm emails you.** Run `aws cloudwatch set-alarm-state --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test`. An alarm email arrives within a few minutes, naming the `aws logs tail` command.
+4. [ ] **A good run logs a clean summary.** Run `aws lambda invoke --function-name cadence-nightly /tmp/out.json`, then `aws logs tail /aws/lambda/cadence-nightly --since 10m`.
+   - The last line is `nightly run: ok · N completed, N partial, N missed, N extra; planner …`.
+   - No workout titles, minutes or passwords anywhere in the log.
+5. [ ] **A real failure emails you.** Break the run on purpose (e.g. a wrong COROS password in the secret), invoke it, then put the secret back.
+   - The log ends with `error: run_nightly: …` then `nightly run: failed`.
+   - One alarm email arrives.
+6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
+
+## Review a generated 5K plan (CAD-15)
+
+One paid Claude call (likely under US$1). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`. It saves nothing.
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+```
+
+1. [ ] **Three phases.** Weeks 1–4 are walk/run and easy runs only; weeks 5–7 add longer easy runs and strides (at most one fartlek); weeks 8–10 have one simple interval session a week.
+2. [ ] **Slow growth.** Each week's running minutes are at most 10% above the week before (15–20% only while under about 60 min).
+3. [ ] **A deload week** every 3–5 weeks, with fewer minutes and no hard work.
+4. [ ] **5-minute walks.** Every run starts and ends with a 5-minute walk.
+5. [ ] **At most one interval or fartlek session a week.**
+6. [ ] **4 runs a week**, never more than two days in a row.
+7. [ ] **No pace targets**: time and heart rate only.
+8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
+9. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
-- A run you start yourself (not from the plan) only prints as `extra` and isn't saved yet. Fixed by https://linear.app/hello-jasmine/issue/CAD-65/save-unplanned-runs-as-one-off-workouts
-- Indoor runs print as `Sport 101`. Fixed by https://linear.app/hello-jasmine/issue/CAD-66/indoor-runs-show-as-sport-101-instead-of-indoor-run
+- If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
+- A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.

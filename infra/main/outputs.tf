@@ -14,6 +14,10 @@ output "log_group_name" {
   value = aws_cloudwatch_log_group.nightly.name
 }
 
+output "alerts_topic_arn" {
+  value = aws_sns_topic.nightly_alerts.arn
+}
+
 # None of these is secret; the app's config needs them (CAD-11).
 output "api_url" {
   value = aws_apigatewayv2_stage.default.invoke_url

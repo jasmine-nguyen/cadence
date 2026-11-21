@@ -147,6 +147,9 @@ locals {
   cadence_role_arn      = "arn:aws:iam::${local.account_id}:role/cadence-*"
   cadence_log_group_arn = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/cadence-*"
   cadence_secret_arn    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/*"
+  cadence_topic_arn     = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
+  cadence_alarm_arn     = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"
+  cadence_budget_arn    = "arn:aws:budgets::${local.account_id}:budget/cadence-*"
 }
 
 # Who may assume each role: GitHub's login token for this repo, with the subject
@@ -262,6 +265,24 @@ resource "aws_iam_role_policy" "github_plan_read" {
         Effect   = "Allow"
         Action   = "s3:GetObject"
         Resource = "${aws_s3_bucket.state.arn}/${local.state_key}"
+      },
+      {
+        Sid      = "ReadAlertTopic"
+        Effect   = "Allow"
+        Action   = ["sns:Get*", "sns:List*"]
+        Resource = local.cadence_topic_arn
+      },
+      {
+        Sid      = "ReadAlarm"
+        Effect   = "Allow"
+        Action   = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]
+        Resource = local.cadence_alarm_arn
+      },
+      {
+        Sid      = "ReadBudget"
+        Effect   = "Allow"
+        Action   = ["budgets:ViewBudget", "budgets:ListTagsForResource"]
+        Resource = local.cadence_budget_arn
       },
     ]
   })
@@ -380,6 +401,9 @@ resource "aws_iam_role_policy" "github_apply" {
           "secretsmanager:*",
           "s3:*",
           "tag:*",
+          "sns:*",
+          "cloudwatch:*",
+          "budgets:*",
           "apigateway:*",
           "cognito-idp:*",
         ]
