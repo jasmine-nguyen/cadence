@@ -10,14 +10,13 @@ after the 22:00 check stays missed unless the check is rerun for that day.
 Run from the repo root:  python -m backend.nightly
 """
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from backend.cli_errors import fail
 from backend.calendar_sync import sync_calendar
+from backend.cli_errors import CliError, cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
-from backend.db import Database, TursoError, backend_name, connect, only_user_id
+from backend.db import Database, backend_name, connect
 from backend.plan_pause import read_pause_state, resume_if_due
 from backend.planned_workouts import read_day_workouts
 from backend.secrets import SecretsError, get_secrets
@@ -27,7 +26,7 @@ from backend.workout_results import save_day_results
 
 
 class CorosSyncError(Exception):
-    """The calendar sync after an automatic resume failed. Holds only the original error's type name."""
+    """The calendar sync after an automatic resume failed. Its message names only the original error's type."""
 
 
 @dataclass
@@ -85,7 +84,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
             except CorosWriteError:
                 raise
             except Exception as error:  # coros-mcp login or list errors: name the stage, keep their text out
-                raise CorosSyncError(type(error).__name__) from error
+                raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
         return result
     if not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
@@ -96,31 +95,18 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
 
 
 def main() -> NightlyResult:
-    try:
-        secrets = get_secrets()
-    except SecretsError:
-        fail("run_nightly: could not read secret")
-    if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
-        fail("run_nightly: COROS credentials missing")
-    stage = "database"
-    try:
+    with cli_failures((WeeklySplitError, CorosSyncError), prefix="run_nightly: ") as stage:  # neither holds secrets
+        try:
+            secrets = get_secrets()
+        except SecretsError:  # its text varies; the nightly message doesn't
+            raise CliError("could not read secret") from None
+        if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
+            raise CliError("COROS credentials missing")
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
-        user_id = only_user_id(database)
-        if user_id is None:
-            fail("run_nightly: expected exactly one user")
-        stage = "COROS read"
+        user_id = resolve_user_id(database, None, hint=None)  # no --user-id flag on the nightly run
+        stage.name = "COROS read"
         return run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
-    except (TursoError, sqlite3.Error):
-        fail("run_nightly: database request failed")
-    except WeeklySplitError as error:  # only numbers, no secrets
-        fail(f"run_nightly: {error}")
-    except CorosWriteError:
-        fail("run_nightly: COROS write failed")
-    except CorosSyncError as error:  # only the original error's type name
-        fail(f"run_nightly: COROS sync failed ({error})")
-    except Exception as error:  # coros-mcp and network errors: their text may hold credentials
-        fail(f"run_nightly: {stage} failed ({type(error).__name__})")
 
 
 if __name__ == "__main__":

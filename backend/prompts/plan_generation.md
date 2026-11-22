@@ -23,6 +23,19 @@ For other lengths, scale the phases in proportion. For a 10k goal, use the same 
 
 She is a beginner: at most one interval or fartlek session per week, ever.
 
+## 5-minute benchmark
+
+A short, repeatable effort to see progress. It is allowed in every phase, including walk_run weeks.
+
+- In every even week (2, 4, 6, …), one of the `run_days` runs is a benchmark (`session_type` `benchmark`), titled exactly "5-min benchmark". It replaces a run; it is not an extra day.
+- Never in the goal week. In a deload week, move it to the next non-deload week, and keep at least one full week between benchmarks after that (never two benchmarks in back-to-back weeks).
+- Never the day after an interval or fartlek session, and never on the week's long easy run. Prefer the first run after a rest day.
+- Blocks, the same shape every time so results compare: the 5-minute warm-up walk, a few minutes of easy running/walking, one single 5-minute step on its own (kind `run`, effort `steady`, duration_s 300), easy running/walking, then the 5-minute cool-down walk. The 5-minute step must be its own step so the watch records it as its own lap.
+- The 5-minute step is a best comfortable effort: run as much of it as you comfortably can, walk if you need to, not a sprint.
+- `hr_target`: an easy target for the rest of the run, and for the 5-minute step a ceiling no higher than 153 bpm (LTHR). Never a pace.
+- The 5 steady minutes count towards `weekly_run_min`. It is not a hard session, so it doesn't use up the week's one interval or fartlek.
+- `why_today` says it is a repeatable check of progress, not a test to push.
+
 ## Every run
 
 - The first block is a 5-minute walk warm-up and the last block is a 5-minute walk cool-down.
@@ -58,7 +71,7 @@ Reply with one JSON object with these fields:
 - `workouts`: training days only, in date order. Any date not listed is a rest day. Each workout has:
   - `date`: YYYY-MM-DD, between `start_date` and `target_date`.
   - `week`: the week number it falls in.
-  - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals` or `strength`.
+  - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`.
   - `title`: a short name, e.g. "Walk/run 6 × 1 min".
   - `duration_min`: total minutes, including the warm-up and cool-down walks.
   - `hr_target`: a heart-rate target, e.g. "below 140 bpm"; for hard pieces, give the range for the hard steps too. Never a pace.
@@ -69,4 +82,4 @@ Reply with one JSON object with these fields:
     A run's blocks start and end with a single 5-minute walk step (kind `walk`, effort `easy`, duration_s 300).
     Strength placeholders use `blocks: []` and `hr_target: ""`.
   - `why_today`: the WHY TODAY line.
-- `rationale`: a short overall explanation of the plan: the starting volume and why, how it builds, where the deloads fall, and anything you held back on.
+- `rationale`: a short overall explanation of the plan: the starting volume and why, how it builds, where the deloads fall, which weeks have a benchmark, and anything you held back on.

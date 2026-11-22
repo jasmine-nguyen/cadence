@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from backend import db
+from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
@@ -609,6 +610,35 @@ def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypat
 
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.strip() == "error: run_nightly: database request failed"
+    assert coros.login_calls == []
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        # Every SecretsError reads the same, whatever its own text says.
+        (SecretsError("secret is not valid JSON"), "error: run_nightly: could not read secret"),
+        # Anything else is masked like any other unexpected error: type only, no text.
+        (RuntimeError(f"token {CREDS['COROS_PASSWORD']} rejected"), "error: run_nightly: database failed (RuntimeError)"),
+    ],
+)
+def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypatch, capsys, error, message):
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    nightly = _install_cli(monkeypatch, backend_db[0])
+
+    def unreadable_secret():
+        raise error
+
+    monkeypatch.setattr(nightly, "get_secrets", unreadable_secret)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main()
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == message
+    assert CREDS["COROS_PASSWORD"] not in out + err
     assert coros.login_calls == []
 
 
