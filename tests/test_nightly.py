@@ -308,8 +308,9 @@ def _fail_the_calendar_week_read(monkeypatch):
 @pytest.mark.parametrize(
     "failure, message",
     [("duplicate", "run_nightly: COROS write failed"),
-     ("calendar read", "run_nightly: COROS sync failed (RuntimeError)")],
-    ids=["COROS makes two copies", "the sync's calendar read fails"],
+     ("calendar read", "run_nightly: COROS sync failed (RuntimeError)"),
+     ("database write", "run_nightly: database request failed")],
+    ids=["COROS makes two copies", "the sync's calendar read fails", "the sync's database write fails"],
 )
 def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_results(
     backend_db, monkeypatch, capsys, failure, message
@@ -329,6 +330,11 @@ def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_resul
     coros.install(monkeypatch)
     if failure == "calendar read":
         _fail_the_calendar_week_read(monkeypatch)
+    if failure == "database write":  # saving the synced name fails
+        database.execute(
+            "CREATE TRIGGER refuse_coros_name BEFORE UPDATE OF coros_name ON workouts"
+            " BEGIN SELECT RAISE(ABORT, 'database refused'); END"
+        )
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
@@ -339,38 +345,6 @@ def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_resul
     assert err.strip() == f"error: {message}"
     assert CREDS["COROS_PASSWORD"] not in out + err
     # The check saved today's result before the sync started: the failure doesn't undo it.
-    [today] = database.execute("SELECT status FROM workouts WHERE id = 'today'")
-    assert today["status"] == "missed"
-
-
-def test_cli_database_failure_in_the_sync_exits_1_as_a_database_failure_not_a_coros_one(
-    backend_db, monkeypatch, capsys
-):
-    # [A4] The sync's own database write (saving the synced name) fails: reported as the database, results kept.
-    database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
-
-    _one_user_with_runs(
-        database,
-        dict(day=melbourne_day(0), workout_id="today", title="Easy run", planned_duration_s=1800,
-             steps_json=json.dumps(easy_run_steps(30)), coros_name="Cadence · Easy run · 30 min"),
-        dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run", planned_duration_s=2700,
-             steps_json=json.dumps(easy_run_steps(45))),
-    )
-    database.execute(
-        "CREATE TRIGGER refuse_coros_name BEFORE UPDATE OF coros_name ON workouts"
-        " BEGIN SELECT RAISE(ABORT, 'database refused'); END"
-    )
-    coros = FakeCorosCalendar()
-    coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)
-    coros.install(monkeypatch)
-    nightly = _install_cli(monkeypatch, database)
-
-    with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
-
-    assert exit_info.value.code == 1
-    assert capsys.readouterr().err.strip() == "error: run_nightly: database request failed"
     [today] = database.execute("SELECT status FROM workouts WHERE id = 'today'")
     assert today["status"] == "missed"
 
