@@ -57,6 +57,13 @@ Needs a saved plan with upcoming runs. Commands from the main checkout:
    - The watch calendar shows the moved `Cadence · …` entries from the return date, no duplicates.
    - `python -m backend.calendar_sync` straight after prints `nothing to change`.
 
+## The coming week on the watch every night (CAD-71)
+
+Needs a saved plan with upcoming runs. Commands from the main checkout:
+
+1. [ ] **Synced after the check.** After a nightly run (22:00, or `python -m backend.nightly`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
+2. [ ] **A rerun writes nothing.** Run `python -m backend.nightly` again. Its sync prints `nothing to change`.
+
 ## Unplanned runs saved as one-off workouts (CAD-65)
 
 Don't need a saved plan.
@@ -133,7 +140,6 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Known gaps (not bugs, so don't fail a check on these)
 
-- Resuming more than a week away puts only the next 7 days on COROS. Later runs appear only when `python -m backend.calendar_sync` runs again: no nightly job runs the sync yet.
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.

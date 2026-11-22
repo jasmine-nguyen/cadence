@@ -3,20 +3,22 @@
 Reads the current plan's weekly split (stopping on a week with no rest day), then compares
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
 links it made between them, saves each workout's result (done with its actuals, or missed) and
-each unplanned run as a done one-off workout, and decides whether the planner is needed. Nothing is written to COROS, except on the night a pause
-ends: it resumes the plan and syncs the calendar. Today only: a run finished
+each unplanned run as a done one-off workout, and decides whether the planner is needed. Every night
+that isn't paused (including the night a pause ends, after resuming the plan) then syncs the COROS
+calendar for tomorrow plus 6 days; a paused night writes nothing to COROS. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
 Run from the repo root:  python -m backend.nightly
 """
 
+import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime
 
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliError, cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
-from backend.db import Database, backend_name, connect
+from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_pause import read_pause_state, resume_if_due
 from backend.planned_workouts import read_day_workouts
 from backend.secrets import SecretsError, get_secrets
@@ -26,7 +28,7 @@ from backend.workout_results import save_day_results
 
 
 class CorosSyncError(Exception):
-    """The calendar sync after an automatic resume failed. Its message names only the original error's type."""
+    """The nightly calendar sync failed. Its message names only the original error's type."""
 
 
 @dataclass
@@ -75,23 +77,27 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
     if pause.paused:
         print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
         resumed = resume_if_due(database, user_id, today, pause)
-        if resumed:
-            print(f"run_nightly: plan resumed from {resumed.first_day}: {resumed.moved} runs moved {resumed.shift_days} days later")
-            if resumed.past_target:
-                print("warning: the plan now ends after its target date")
-            try:
-                sync_calendar(database, creds, user_id, today)
-            except CorosWriteError:
-                raise
-            except Exception as error:  # coros-mcp login or list errors: name the stage, keep their text out
-                raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
-        return result
-    if not result.needs_planner:
+        if not resumed:
+            return result  # a paused plan's runs stay off COROS: no sync
+        print(f"run_nightly: plan resumed from {resumed.first_day}: {resumed.moved} runs moved {resumed.shift_days} days later")
+        if resumed.past_target:
+            print("warning: the plan now ends after its target date")
+    elif not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
-        return result
-    print("run_nightly: planner needed")
-    # The adjustment card calls the planner here.
+    else:
+        print("run_nightly: planner needed")
+        # The adjustment card calls the planner here, before the sync, so the watch gets the adjusted runs.
+    _sync_calendar(database, creds, user_id, today, coros)
     return result
+
+
+def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession) -> None:
+    try:
+        sync_calendar(database, creds, user_id, today, coros=coros)
+    except (CorosWriteError, TursoError, sqlite3.Error):  # main reports these with their own fixed messages
+        raise
+    except Exception as error:  # coros-mcp login or list errors: name the stage, keep their text out
+        raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
 
 
 def main() -> NightlyResult:

@@ -78,11 +78,22 @@ def plan_calendar_changes(desired: set[Pair], actual: list[Pair], protected: set
     return changes
 
 
-def sync_calendar(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False) -> CalendarChanges:
-    """Make COROS's Cadence entries for tomorrow plus 6 days match the planned runs. Prints each change."""
+def sync_calendar(
+    database: Database,
+    creds: dict,
+    user_id: str,
+    today: date,
+    dry_run: bool = False,
+    *,
+    coros: CorosSession | None = None,
+) -> CalendarChanges:
+    """Make COROS's Cadence entries for tomorrow plus 6 days match the planned runs. Prints each change.
+
+    A passed `coros` session's sign-in is reused; otherwise one sign-in covers the read and every write.
+    """
     dates = plan_dates(today)
     desired = _desired(database, user_id, dates)
-    coros = CorosSession(creds)  # one sign-in for the read and every write
+    coros = coros or CorosSession(creds)
     actual = coros.list_cadence_workouts(date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
     changes = plan_calendar_changes(
         set(desired.steps), [(entry["date"], entry["name"]) for entry in actual], desired.protected
