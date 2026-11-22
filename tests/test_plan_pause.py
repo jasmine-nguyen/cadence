@@ -126,6 +126,39 @@ def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(ba
     assert coros.calls == calls_before
 
 
+def _paused_until(database, plan_id):
+    [row] = database.execute("SELECT status, paused_until FROM plans WHERE id = ?", (plan_id,))
+    return row["status"], row["paused_until"]
+
+
+def test_pause_with_a_return_date_stores_the_last_day_off_refuses_today_or_earlier_and_resume_clears_it(
+    backend_db, monkeypatch, capsys
+):
+    database = backend_db[0]
+    user_id, plan_id = _seed(database, dict(day=melbourne_day(2), steps_json=json.dumps(easy_run_steps(30))))
+    FakeCorosCalendar().install(monkeypatch)
+
+    # Back today or earlier: refused before anything is written.
+    for back in (melbourne_day(0), melbourne_day(-1)):
+        with pytest.raises(SystemExit) as exit_info:
+            _run_command(monkeypatch, database, "pause", "--back", back)
+        assert exit_info.value.code == 1
+        assert capsys.readouterr().err.strip() == "error: come back from tomorrow or later"
+        assert _paused_until(database, plan_id) == ("active", None)
+
+    # Back in 3 days: paused from today through the day before, and the command says when she's back.
+    _run_command(monkeypatch, database, "pause", "--back", melbourne_day(3))
+    assert _paused_until(database, plan_id) == ("paused", melbourne_day(2))
+    assert _plan(database, plan_id) == ("paused", melbourne_day(0))
+    [line] = [l for l in capsys.readouterr().out.splitlines() if l.startswith("paused from ")]
+    assert line.startswith(f"paused from {melbourne_day(0)}: week ")
+    assert line.endswith(f", back on {melbourne_day(3)}")
+
+    # A manual resume before then still works and clears the return date.
+    _run_command(monkeypatch, database, "resume")
+    assert _paused_until(database, plan_id) == ("active", None)
+
+
 def test_pause_on_a_day_already_run_moves_that_days_run_too_and_resume_warns_past_the_target_date(backend_db):
     # Pausing on a run day: tonight's check skips the paused plan, so today's run isn't saved and moves on resume.
     database = backend_db[0]
@@ -316,8 +349,8 @@ def test_resume_warns_only_when_a_moved_run_lands_after_the_target_date(backend_
 
 @pytest.mark.parametrize(
     "paused_until, expected",
-    [(None, (True, "2026-11-28")), ("2026-12-01", (True, "2026-11-28")), ("2026-11-30", (False, None))],
-    ids=["until resumed", "paused through today", "paused through yesterday"],
+    [(None, (True, "2026-11-28")), ("2026-12-01", (True, "2026-11-28")), ("2026-11-30", (True, "2026-11-28"))],
+    ids=["until resumed", "paused through today", "past its last day off: paused until resumed"],
 )
 def test_read_pause_state_matches_the_live_filter_and_ignores_other_users(backend_db, paused_until, expected):
     # [A7]
@@ -329,7 +362,7 @@ def test_read_pause_state_matches_the_live_filter_and_ignores_other_users(backen
     other_user = new_id()
     database.execute(*user_row(other_user))
 
-    state = read_pause_state(database, user_id, date(2026, 12, 1))
+    state = read_pause_state(database, user_id)
 
     assert (state.paused, state.paused_on) == expected
-    assert read_pause_state(database, other_user, date(2026, 12, 1)).paused is False
+    assert read_pause_state(database, other_user).paused is False

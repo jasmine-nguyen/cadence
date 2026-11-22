@@ -165,6 +165,9 @@ both back ends.
   COROS each night.
 - `plans.paused_on` (`0003_add_paused_on_to_plans.sql`): the first paused day, NULL when
   not paused. Set and cleared by `plan_pause.py`.
+- `plans.paused_until`: the last paused day when a return date was given (`pause --back`),
+  NULL when paused until resumed by hand. The plan stays paused until it's resumed; the
+  nightly check resumes it on that day.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -185,7 +188,10 @@ The app's picker rules (`src/state/weeklySplit.ts`) must change with `weekly_spl
 `run_nightly(database, creds, user_id, today)` compares today's live workouts (`planned`,
 plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
-Nothing is written to COROS.
+Every night that isn't paused ends with the calendar sync (`calendar_sync.py`): COROS gets
+tomorrow plus 6 days, sharing the check's sign-in. A rerun prints `nothing to change`.
+A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
+are already saved, so rerun `python -m backend.calendar_sync`.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
   `coros_activity_id`, `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
@@ -211,7 +217,11 @@ Nothing is written to COROS.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
   the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
-  Holiday runs are listed as extras.
+  Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
+  after a failed night) it resumes the plan from tomorrow, exactly like `plan_pause resume`,
+  prints `run_nightly: plan resumed from …: N runs moved D days later` and syncs COROS
+  (a failure leaves the database resumed). A paused night that doesn't resume writes nothing
+  to COROS.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
@@ -332,7 +342,34 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 Code counts the weeks (`weeks_between`); Claude follows
 `prompts/coaching_rules.md` (shared with the suggested week) plus
 `prompts/plan_generation.md`, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
-(`workout_planner.py`) sets. Days not listed are rest days.
+(`workout_planner.py`) sets. Days not listed are rest days. Every second week
+one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.
+
+## Plan adjustment preview
+
+Asks Claude whether tonight's plan needs changing for five fixed example nights
+(`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`) and
+prints each decision: no change, or each change with its WHY TODAY reason.
+**Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
+job doesn't use it yet.
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
+```
+
+Give one night's name instead of `all` to run just that one; with no name it
+lists them and calls nothing. **Cost:** one paid Claude Opus call per night, so
+`all` is five.
+
+Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
+and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets.
+Add a night as one entry in `example_situations` (`plan_adjustment.py`).
+
+Before the nightly job uses it: `needs_planner` only asks on Sundays and on days
+that didn't go to plan, so a completed weekday with falling HRV or a period due
+never reaches this prompt; decide whether to widen it. Also check the reply in
+code (no change means no changes, dates are in the coming week, add/modify carry
+a workout).
 
 ## COROS official server: not used
 
@@ -354,7 +391,8 @@ from `get_secrets()`:
   (Runna's, Jas's own) are never matched.
 
 Each of these signs in to COROS. `CorosSession(creds)` has the same list, add
-and remove calls sharing one sign-in; the calendar sync uses one per run.
+and remove calls sharing one sign-in; the calendar sync uses one per run (the nightly
+check passes it its own, so both share one sign-in).
 
 On Lambda, coros-mcp keeps its tokens under `/tmp`.
 
@@ -365,8 +403,8 @@ COROS shows one entry, remove it, and check the calendar is clean.
 
 `sync_calendar(database, creds, user_id, today, dry_run=False)` makes COROS's
 `Cadence · ` entries for tomorrow plus 6 days (Melbourne) match the `workouts` rows
-with status `planned` (of an active plan, a paused plan's runs after `paused_until`,
-or ad-hoc runs). Runna's and Jas's own entries are never listed or removed.
+with status `planned` (of an active plan, or ad-hoc runs; a paused plan's runs only
+after it's resumed). Runna's and Jas's own entries are never listed or removed.
 
 - **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
@@ -409,17 +447,23 @@ and check the entry is gone.
 ## Pause and resume (`plan_pause.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause pause
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause pause [--back YYYY-MM-DD]
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause resume [--from YYYY-MM-DD]
 ```
 
 `--user-id ID` goes before `pause`/`resume` (default: the only user). No AI is called.
 
 - **Pause** (from today, Melbourne): the active plan becomes `paused` with `paused_on` =
-  today and `paused_until` NULL. It prints the week (counted from `start_date`, so earlier
-  pauses count too) and the runs done, then syncs COROS: Cadence entries from tomorrow on
-  are removed. Today's entry stays, and today's run isn't checked tonight (even if done):
-  it moves with the rest on resume.
+  today. It prints the week (counted from `start_date`, so earlier pauses count too) and
+  the runs done, then syncs COROS: Cadence entries from tomorrow on are removed. Today's
+  entry stays, and today's run isn't checked tonight (even if done): it moves with the
+  rest on resume.
+- **Return date** (`--back`, the first day back, tomorrow or later): stored as
+  `paused_until` = the day before, and printed as `, back on <date>`. The nightly check
+  resumes the plan on the night before the return date, the same way as `resume --from`
+  that date. If you pause after 22:00 with tomorrow as the return date, it resumes a day
+  later. Without `--back` the plan stays paused until you run `resume`, which also clears
+  a return date.
 - **Resume** (`--from` defaults to tomorrow; today or earlier is refused, as the run would
   be missed tonight without being on the watch): every `planned` run of the plan dated on
   or after `paused_on` moves later by the exact days paused (resume day − `paused_on`).

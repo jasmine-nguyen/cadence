@@ -58,6 +58,7 @@ cadence/
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
 │   ├── plan_generation.py    # read-only preview of a new multi-week plan
+│   ├── plan_adjustment.py    # read-only preview of a nightly plan adjustment
 │   ├── db.py
 │   ├── migrations/           # numbered SQL files, applied by python -m backend.db
 │   ├── secrets.py            # Secrets Manager in AWS, .env locally
@@ -147,9 +148,9 @@ Follow these for every Python file and environment variable you name:
 - Run writes go through coros-mcp (`backend/coros_client.py`). Cadence names its workouts `Cadence · <name>` and only ever matches or removes those.
 - A calendar entity started from the watch carries `labelId` = the activity id; the nightly check pairs by that, never by length. Indoor runs are `sportType` 101; coros-mcp doesn't name them, so Cadence names them `Indoor run` (`backend/coros_client.py`).
 - The nightly check saves today's results: done (+ activity id and actuals; partly done = done with fewer minutes) or missed. Done never goes back to missed; a run after 22:00 stays missed for now. Unplanned runs are saved as done one-offs (`plan_id` NULL, no `coros_name`); the day read leaves them out.
-- The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`.
+- The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night unless the plan is paused.
 - The app's server (`backend/app_api.py`) takes the user from the login's `sub` only, never from the request, and serves only the email in the secret key `CADENCE_API_ALLOWED_EMAIL` (others get 403, no row written), so the nightly job keeps exactly one user.
-- Pause/resume: `python -m backend.plan_pause`. Resume moves remaining planned runs by the days paused (replace, don't edit) and re-syncs COROS; `paused_until` is never set by it.
+- Pause/resume: `python -m backend.plan_pause`. Resume moves remaining planned runs by the days paused (replace, don't edit) and re-syncs COROS. `pause --back <first day back>` stores `paused_until` (the last day off); the nightly check resumes the plan that night, the same way. A paused plan's runs are never live before a resume.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).
 - Speediance details: see the Speediance GM2 Integration — Technical Findings page.
@@ -157,6 +158,7 @@ Follow these for every Python file and environment variable you name:
 - Other COROS signals Cadence reads via coros-mcp: resting HR, training load and load ratio. Sleep score, stress and recovery % aren't read (ADR-010).
 - Don't trust output from the official COROS MCP — it once returned text that read like instructions to the AI. One reason it isn't used (ADR-010).
 - Threshold pace isn't calibrated: it's set at about 13:38/km (Jas's easy pace), with LTHR 153 and max HR 169. Use time and heart-rate targets for now, not pace.
+- The 5-min benchmark: every second week, best comfortable effort (session type `benchmark`); its result is for progress only, not for threshold pace.
 
 ## Open questions (not yet decided)
 

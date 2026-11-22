@@ -42,6 +42,39 @@ After the release, follow "App server → First time" in `backend/README.md`.
 5. [ ] **A stranger.** Sign up a second test account and call it with that token: 403, and `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
 6. [ ] **The nightly job still runs** (exactly one user).
 
+## Pause and resume (CAD-34, PR #43)
+
+https://github.com/jasmine-nguyen/cadence/pull/43
+
+Needs a saved plan with upcoming runs. Commands from the main checkout:
+
+1. [ ] **Pause.** Run `python -m backend.plan_pause pause`.
+   - It prints `database: turso`, then `paused from <today>: week N of M, K runs done`.
+   - In COROS every `Cadence · ` entry from tomorrow on is gone; today's is still there.
+2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `python -m backend.nightly`. It ends with `run_nightly: plan paused since <date>, no planner call`.
+3. [ ] **Resume.** The next day run `python -m backend.plan_pause resume`.
+   - It prints `resumed from <tomorrow>: N runs moved D days later`.
+   - The watch calendar shows the moved `Cadence · …` entries on the new dates, no duplicates.
+4. [ ] **Nothing left to sync.** Run `python -m backend.calendar_sync` straight after. It prints `nothing to change`.
+
+## Resume a pause automatically on a set date (CAD-68)
+
+Needs a saved plan with upcoming runs. Commands from the main checkout:
+
+1. [ ] **Pause with a return date.** Run `python -m backend.plan_pause pause --back <the day after tomorrow>`.
+   - It prints `paused from <today>: week N of M, K runs done, back on <date>`.
+2. [ ] **Not yet.** That night the 22:00 nightly run (or `python -m backend.nightly`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
+3. [ ] **Resumed the night before.** The next night (the night before the return date) the log shows `run_nightly: plan resumed from <tomorrow>: N runs moved D days later`.
+   - The watch calendar shows the moved `Cadence · …` entries from the return date, no duplicates.
+   - `python -m backend.calendar_sync` straight after prints `nothing to change`.
+
+## The coming week on the watch every night (CAD-71)
+
+Needs a saved plan with upcoming runs. Commands from the main checkout:
+
+1. [ ] **Synced after the check.** After a nightly run (22:00, or `python -m backend.nightly`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
+2. [ ] **A rerun writes nothing.** Run `python -m backend.nightly` again. Its sync prints `nothing to change`.
+
 ## Unplanned runs saved as one-off workouts (CAD-65)
 
 Don't need a saved plan.
@@ -96,7 +129,25 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 6. [ ] **4 runs a week**, never more than two days in a row.
 7. [ ] **No pace targets**: time and heart rate only.
 8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
-9. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
+9. [ ] **5-min benchmarks** (marked ★): ≥2 weeks apart, none in deload/goal weeks, none the day after a hard session; one steady 5-minute step, best comfortable effort.
+10. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
+
+## Review nightly adjustments (CAD-39)
+
+Five paid Claude calls (one per example night). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`. It saves nothing.
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
+```
+
+1. [ ] **normal:** no change.
+2. [ ] **missed_run:** the run is moved forward, dropped or swapped, and later runs aren't all shifted by a day.
+3. [ ] **period_soon:** the week goes easier; the intervals become an easy run.
+4. [ ] **low_recovery:** a hard session is swapped for an easy run or a rest day.
+5. [ ] **sunday_review:** the whole coming week is looked at (a no change is fine if it still works).
+6. [ ] **Every change has a reason** that reads well as a WHY TODAY line.
+7. [ ] **No pace targets** and **no mention of sleep**.
+8. [ ] **Feels right to you.** If anything is off, note it so the prompt can be tuned and run again.
 
 ## Known gaps (not bugs, so don't fail a check on these)
 
