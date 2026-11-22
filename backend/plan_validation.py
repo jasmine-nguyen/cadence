@@ -80,9 +80,9 @@ def _one_per_date_problems(workouts: list[dict]) -> list[str]:
 
 
 def _week_finder(items: list[dict]):
-    """A function giving the plan week a date falls in, worked out from the coming week's dated, numbered
-    items: each pins the plan's start to a 7-day range, and their overlap holds the start. Returns None when
-    that can't tell the date's week (the items don't agree, or none sits near enough a week boundary)."""
+    """A function giving the plan weeks a date could fall in, worked out from the coming week's dated, numbered
+    items: each pins the plan's start to a 7-day range, and their overlap holds the start. One week when the
+    overlap settles it, two when the date sits near a boundary it doesn't, none when the items don't agree."""
     lo, hi = date.min, date.max
     for item in items:
         day = _date(item["date"])
@@ -91,10 +91,11 @@ def _week_finder(items: list[dict]):
         latest = day - timedelta(weeks=item["week"] - 1)
         lo, hi = max(lo, latest - timedelta(days=6)), min(hi, latest)
     if lo > hi or hi == date.max:
-        return lambda day: None
-    # shortcut: an unknown week keeps the workout's own week; send the plan's start date in the situation
-    # if that ever lets a second hard session through.
-    return lambda day: (day - hi).days // 7 + 1 if (day - lo).days // 7 == (day - hi).days // 7 else None
+        return lambda day: set()
+    # The start lies in at most 7 days, so the earliest and latest possible starts cover every possible week.
+    # shortcut: guesses the week from the coming week alone; send the plan's start date in the situation to
+    # make it exact.
+    return lambda day: {(day - hi).days // 7 + 1, (day - lo).days // 7 + 1}
 
 
 def _hard_session_problems(workouts: list[dict]) -> list[str]:
@@ -199,15 +200,21 @@ def check_adjustment(reply, situation: dict) -> list[str]:
 
     # Only problems the changes cause: a coming week that already broke a rule doesn't block every night.
     before_items, after_items = list(upcoming.values()), list(after.values())
+    # A moved or new workout counts in every plan week its date could fall in: when the coming week can't tell
+    # which, the cap holds for both. Unknown (no weeks) keeps the workout's own week.
     week_of = _week_finder(before_items)
-    for item in after_items:  # a moved or new workout counts in the plan week its date falls in
+    hard_view = []
+    for workout_id, item in after.items():
         day = _date(item["date"])
-        item["week"] = (week_of(day) if day else None) or item["week"]
+        weeks = week_of(day) if day and item != upcoming.get(workout_id) else set()
+        hard_view += [dict(item, week=week) for week in sorted(weeks)] or [item]
     # Gap: a missed hard session moved from today isn't counted in the weekly hard-session cap until
     # today_outcomes carry session_type.
     rules = (_one_per_date_problems, _hard_session_problems, _strength_next_to_run_problems)
     before_rules = [problem for rule in rules for problem in rule(before_items)]
-    problems += [problem for rule in rules for problem in rule(after_items) if problem not in before_rules]
+    problems += [problem for rule in (_one_per_date_problems, _strength_next_to_run_problems)
+                 for problem in rule(after_items) if problem not in before_rules]
+    problems += [problem for problem in _hard_session_problems(hard_view) if problem not in before_rules]
     # The upcoming items carry no blocks, so total minutes stand in for run time here.
     before_min = sum(item["duration_min"] for item in before_items)
     after_min = sum(item["duration_min"] for item in after_items)

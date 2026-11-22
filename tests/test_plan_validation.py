@@ -107,9 +107,9 @@ COMING_WEEK_CASES = {
     # [A10] A modify that makes a second hard session in a week.
     "modify_makes_a_second_hard_session": (
         sample_adjustment(change("modify", "w-e", "2026-11-30", "2026-11-30", workout=FARTLEK_ON_MONDAY)), False),
-    # [A11] Moving Sunday's intervals into Monday puts two hard sessions in plan week 2 (and on back-to-back days).
+    # [A11] Moving Sunday's intervals (week 1) to a free Wednesday puts two hard sessions in plan week 2.
     "move_hard_session_into_a_week_that_has_one": (
-        sample_adjustment(change("move", "w-a", "2026-11-29", "2026-11-30")), False),
+        sample_adjustment(change("move", "w-a", "2026-11-29", "2026-12-02")), False),
     # [A12] A move onto a date that already has a workout makes two workouts on one date.
     "move_onto_a_date_that_has_a_workout": (
         sample_adjustment(change("move", "w-e", "2026-11-30", "2026-12-01")), False),
@@ -145,3 +145,19 @@ MORE_PLAN_CASES = {
 @pytest.mark.parametrize("reply", MORE_PLAN_CASES.values(), ids=MORE_PLAN_CASES)
 def test_a_plan_with_an_unknown_field_a_bad_date_or_out_of_order_entries_gets_problems(reply):
     assert check_new_plan(reply, sample_goal())
+
+
+# Jas's usual Tue/Thu/Sat/Sun runs, plan starting Mon 23 Nov. Saturday 28 Nov: no workout sits on a Monday, so
+# the coming week alone can't tell whether week 2 starts on Mon 30 Nov or Tue 1 Dec.
+TUE_THU_SAT_SUN = dict(sample_situation(), today="2026-11-28", today_outcomes=[], upcoming=[
+    _upcoming("w-a", "2026-11-29", 1, "intervals"), _upcoming("w-b", "2026-12-01", 2, "intervals"),
+    _upcoming("w-c", "2026-12-03", 2, "easy_run"), _upcoming("w-d", "2026-12-05", 2, "easy_run"),
+])
+
+
+def test_a_hard_session_moved_onto_a_monday_next_to_the_next_weeks_hard_session_gets_a_problem():
+    # [A13] Sunday's intervals moved to Monday sit in the same 7 days as Tuesday's, back to back: when the
+    # week a date falls in can't be told, the cap must still hold rather than let both through.
+    reply = sample_adjustment(change("move", "w-a", "2026-11-29", "2026-11-30"))
+
+    assert check_adjustment(reply, TUE_THU_SAT_SUN)
