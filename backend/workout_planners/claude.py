@@ -8,6 +8,7 @@ import json
 import time
 from pathlib import Path
 
+from backend import plan_validation
 from backend.workout_planner import (
     ADJUSTMENT_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA, PLAN_JSON_SCHEMA, PlanResult, parse_week,
 )
@@ -109,30 +110,66 @@ class ClaudePlanner:
             return PlanResult(ok=False, status="malformed", error_type=type(error).__name__, usage=usage)
         return PlanResult(ok=True, status="ok", plan=plan, usage=usage)
 
-    def _ask_json(self, request: dict, key: str) -> dict:
-        """Send the request and decode a JSON object reply. Returns {ok, status, <key>?, error_type?, usage}."""
-        status, text, usage, error_type = self._call(request)
-        if status:
-            return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
+    def _check_reply(self, request: dict, text: str, check):
+        """Decode and check a reply. Returns (reply, status, problems); status is None when it passes."""
         try:
             reply = json.loads(text)
-        except ValueError as error:  # json.JSONDecodeError is a ValueError
-            return {"ok": False, "status": "malformed", "error_type": type(error).__name__, "usage": usage}
+        except ValueError:  # json.JSONDecodeError is a ValueError
+            reply = None
         if not isinstance(reply, dict):
-            return {"ok": False, "status": "malformed", "error_type": "TypeError", "usage": usage}
+            return None, "malformed", ["reply is not a JSON object"]
+        problems = plan_validation.check_shape(reply, request["output_config"]["format"]["schema"])
+        if problems:
+            return None, "malformed", problems
+        problems = check(reply)
+        return (None, "invalid", problems) if problems else (reply, None, [])
+
+    def _ask_json(self, request: dict, key: str, check) -> dict:
+        """Send the request, decode a JSON object reply and `check` it. A reply that fails is sent back once
+        with its problems. Returns {ok, status, <key>?, error_type?, problems?, usage}; no <key> unless ok."""
+        status, text, usage, error_type = self._call(request)
+        if status:  # refusal, max_tokens and API errors aren't retried: only a bad reply is
+            return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
+        reply, status, problems = self._check_reply(request, text, check)
+        if status:
+            status, text, retry_usage, error_type = self._call(_retry_request(request, text, problems))
+            usage = _add_usage(usage, retry_usage)
+            if status:
+                return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
+            reply, status, problems = self._check_reply(request, text, check)
+        if status:
+            return {"ok": False, "status": status, "error_type": status, "problems": problems, "usage": usage}
         return {"ok": True, "status": "ok", key: reply, "usage": usage}
 
     def generate_plan(self, goal: dict) -> dict:
-        """Ask for a new plan. Returns {ok, status, plan?, error_type?, usage}.
+        """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage}.
 
-        The plan is the decoded reply as-is; CAD-19 adds its validation."""
-        return self._ask_json(self.build_plan_request(goal), "plan")
+        The plan has passed `plan_validation.check_new_plan`, after at most one retry."""
+        return self._ask_json(self.build_plan_request(goal), "plan",
+                              lambda reply: plan_validation.check_new_plan(reply, goal))
 
     def adjust_plan(self, situation: dict) -> dict:
-        """Ask whether tonight's plan needs changing. Returns {ok, status, adjustment?, error_type?, usage}.
+        """Ask whether tonight's plan needs changing. Returns {ok, status, adjustment?, error_type?, problems?, usage}.
 
-        The adjustment is the decoded reply as-is; validation comes with the card that saves it."""
-        return self._ask_json(self.build_adjustment_request(situation), "adjustment")
+        The adjustment has passed `plan_validation.check_adjustment`, after at most one retry."""
+        return self._ask_json(self.build_adjustment_request(situation), "adjustment",
+                              lambda reply: plan_validation.check_adjustment(reply, situation))
+
+
+def _retry_request(request: dict, bad_text: str, problems: list[str]) -> dict:
+    """The request again, plus the bad reply and what was wrong with it. Earlier thinking blocks can be
+    left out: this isn't a tool turn."""
+    feedback = "Your reply failed these checks:\n" + "\n".join(f"- {problem}" for problem in problems)
+    return dict(request, messages=request["messages"] + [
+        {"role": "assistant", "content": bad_text if bad_text and bad_text.strip() else "(empty reply)"},
+        {"role": "user", "content": feedback + "\nReply again with the whole corrected JSON object."},
+    ])
+
+
+def _add_usage(first: dict, second: dict) -> dict:
+    """Token counts of two calls added up; None only where neither call reported one."""
+    return {key: None if first.get(key) is None and second.get(key) is None
+            else (first.get(key) or 0) + (second.get(key) or 0) for key in {**first, **second}}
 
 
 def ask_claude(creds: dict, ask, client=None) -> dict:

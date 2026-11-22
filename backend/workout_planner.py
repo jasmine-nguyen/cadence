@@ -8,8 +8,8 @@ from typing import Optional, Protocol
 
 SESSION_TYPES = ("rest", "easy_run", "walk_run", "long_easy_run", "strides", "cross_training")
 
-# Statuses a planner can report.
-STATUSES = ("ok", "refusal", "api_error", "malformed", "max_tokens")
+# Statuses a planner can report. `malformed`: not JSON or the wrong shape; `invalid`: breaks a coaching rule.
+STATUSES = ("ok", "refusal", "api_error", "malformed", "invalid", "max_tokens")
 
 # Structured-output schema. Keep to what structured outputs support: no numeric
 # minimum/maximum and no maxItems; parse_week enforces counts and ranges.
@@ -37,7 +37,7 @@ PLAN_JSON_SCHEMA = {
     "additionalProperties": False,
 }
 
-# A new multi-week plan. Same structured-output limits as above; CAD-19 adds its parse/validation.
+# A new multi-week plan. Same structured-output limits as above; `backend/plan_validation.py` checks replies.
 NEW_PLAN_SESSION_TYPES = ("walk_run", "easy_run", "long_easy_run", "strides", "fartlek", "intervals", "benchmark", "strength")
 PLAN_PHASES = ("walk_run", "build", "intervals", "goal")
 STEP_KINDS = ("walk", "run")
@@ -82,7 +82,7 @@ NEW_PLAN_JSON_SCHEMA = _object({
 })
 
 # Tonight's decision: no change, or a list of changes to the coming week, each with its WHY TODAY reason.
-# Like new plans, code-side validation comes with the card that saves adjustments.
+# Like new plans, replies are checked by `backend/plan_validation.py`.
 ADJUSTMENT_ACTIONS = ("add", "move", "remove", "modify")
 ADJUSTMENT_KINDS = ("missed", "fatigue", "period", "sick", "reschedule")  # a subset of adjustments.kind
 

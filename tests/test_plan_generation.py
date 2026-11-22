@@ -13,6 +13,7 @@ from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
+from tests.support.plan_replies import plan_with_workout, sample_plan
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -40,7 +41,7 @@ PLAN = {
 @pytest.mark.parametrize(
     "client_kwargs, ok, status",
     [
-        ({"text": json.dumps(PLAN)}, True, "ok"),
+        ({"text": json.dumps(sample_plan())}, True, "ok"),
         ({"stop_reason": "refusal", "content": []}, False, "refusal"),
         ({"text": "{", "stop_reason": "max_tokens"}, False, "max_tokens"),
         ({"text": "{not json"}, False, "malformed"),
@@ -55,16 +56,70 @@ def test_generate_plan_returns_the_plan_or_a_failure_status_without_raising(clie
 
     assert result["ok"] is ok, result
     assert result["status"] == status
-    # One request, shaped by the new-plan schema, carrying the goal.
-    assert len(client.calls) == 1
+    # One request (two when a bad reply is retried), shaped by the new-plan schema, carrying the goal.
+    assert len(client.calls) == (2 if status == "malformed" else 1)
     request = client.calls[0]
     assert request["output_config"]["format"]["schema"] == NEW_PLAN_JSON_SCHEMA
     assert "<plan_request>" in request["messages"][0]["content"]
     if ok:
-        assert result["plan"] == PLAN
+        assert result["plan"] == sample_plan()
         assert result["usage"] == {"input_tokens": 4200, "output_tokens": 1900}
     else:
         assert "plan" not in result
+
+
+BROKEN_PLAN = json.dumps(plan_with_workout(0, date="2026-11-22"))  # a workout before the start date
+
+
+@pytest.mark.parametrize(
+    "texts, ok, status",
+    [
+        (["{not json", json.dumps(sample_plan())], True, "ok"),
+        ([BROKEN_PLAN, BROKEN_PLAN], False, "invalid"),
+        ([json.dumps({"weeks_total": 10})] * 2, False, "malformed"),
+    ],
+    ids=["bad_json_then_good", "rule_broken_twice", "shape_broken_twice"],
+)
+def test_generate_plan_retries_a_bad_reply_once_with_its_problems_then_fails_without_a_plan(texts, ok, status):
+    client = FakeClient(texts=texts)
+
+    result = plan_generation.generate_plan(CREDS, GOAL, client=client)
+
+    assert (result["ok"], result["status"]) == (ok, status), result
+    assert len(client.calls) == 2
+    first, retry = client.calls
+    # The retry is the first request plus the bad reply and a message listing what failed.
+    assert retry["messages"][0] == first["messages"][0]
+    assert retry["messages"][1] == {"role": "assistant", "content": texts[0]}
+    feedback = retry["messages"][2]
+    assert feedback["role"] == "user"
+    assert result["usage"] == {"input_tokens": 8400, "output_tokens": 3800}
+    if ok:
+        assert result["plan"] == sample_plan()
+        assert "reply is not a JSON object" in feedback["content"]
+    else:
+        assert "plan" not in result
+        assert result["problems"] and all(problem in feedback["content"] for problem in result["problems"])
+        assert all(problem in plan_generation.format_plan(result) for problem in result["problems"])
+
+
+def test_generate_plan_retries_an_empty_reply_with_a_placeholder_and_adds_up_missing_usage():
+    client = FakeClient(texts=[None, json.dumps(sample_plan())])  # the first reply has no text block
+    create = client.beta.messages.create
+
+    def create_without_first_usage(**kwargs):
+        response = create(**kwargs)
+        if len(client.calls) == 1:
+            response.usage = None
+        return response
+
+    client.beta.messages.create = create_without_first_usage
+
+    result = plan_generation.generate_plan(CREDS, GOAL, client=client)
+
+    assert (result["ok"], len(client.calls)) == (True, 2)
+    assert client.calls[1]["messages"][1] == {"role": "assistant", "content": "(empty reply)"}
+    assert result["usage"] == {"input_tokens": 4200, "output_tokens": 1900}
 
 
 @pytest.mark.parametrize(
@@ -81,14 +136,14 @@ def test_weeks_between_counts_both_ends_and_rounds_a_part_week_up(start, target,
     assert plan_generation.weeks_between(start, target) == weeks
 
 
-# [A1] A reply that is valid JSON but not a plan object is malformed, not a plan.
+# [A1] A reply that is valid JSON but not a plan object is malformed, not a plan (after its one retry).
 @pytest.mark.parametrize("reply", ["[]", "null", '"a plan"', "42"])
 def test_generate_plan_treats_a_non_object_reply_as_malformed(reply):
     result = plan_generation.generate_plan(CREDS, GOAL, client=FakeClient(text=reply))
 
     assert (result["ok"], result["status"]) == (False, "malformed")
     assert "plan" not in result
-    assert result["usage"] == {"input_tokens": 4200, "output_tokens": 1900}
+    assert result["usage"] == {"input_tokens": 8400, "output_tokens": 3800}
 
 
 # [A2] No Claude key and no client: reported, not raised, and timed.

@@ -249,13 +249,29 @@ from next Monday, 4 run days, no strength) and prints it week by week.
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
 ```
 
-**Cost:** one paid Claude Opus call per run, likely under US$1.
+**Cost:** one paid Claude Opus call per run, likely under US$1; two if the
+first reply fails the checks below.
 
 Code counts the weeks (`weeks_between`); Claude follows
 `prompts/coaching_rules.md` (shared with the suggested week) plus
 `prompts/plan_generation.md`, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
 (`workout_planner.py`) sets. Days not listed are rest days. Every second week
 one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.
+
+### Reply checks
+
+`plan_validation.py` checks every new plan and adjustment before anything can
+use it: the shape first (status `malformed`, like bad JSON), then the coaching
+rules (status `invalid`). New plan: dates inside the plan and in the right week,
+one workout a date, at most one interval or fartlek a week, no leg strength next
+to a run day (its title must say upper or core), and weekly run minutes within
+10% (20% under 60 min; the week after a deload may climb back). Adjustment:
+dates from tomorrow to today + 7, each change fits its action and the coming
+week, and the week after the changes keeps the same rules. A failing reply is
+sent back to Claude once with its problems; if it fails again the result is
+`ok: False` with `problems` and no plan, and the preview prints them. Turning
+that into a non-zero Lambda exit, so the failure alarm emails, is up to the
+card that wires `adjust_plan` into `run_nightly` (`nightly.py`).
 
 ## Plan adjustment preview
 
@@ -270,12 +286,12 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 ```
 
 Give one night's name instead of `all` to run just that one; with no name it
-lists them and calls nothing. **Cost:** one paid Claude Opus call per night, so
-`all` is five.
+lists them and calls nothing. **Cost:** one paid Claude Opus call per night,
+two if the first reply fails the checks, so `all` is five to ten.
 
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
-and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets.
-Add a night as one entry in `example_situations` (`plan_adjustment.py`).
+and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;
+the reply passes the same checks (see Reply checks). Add a night as one entry in `example_situations` (`plan_adjustment.py`).
 
 Before the nightly job uses it: `needs_planner` only asks on Sundays and on days
 that didn't go to plan, so a completed weekday with falling HRV or a period due

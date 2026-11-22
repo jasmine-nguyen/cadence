@@ -4,15 +4,15 @@ Run from the repo root with one example name, or `all`:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
 
 With no name it lists the examples and calls nothing. Cost: one paid Claude call (Opus) per example night,
-so `all` is five calls. The prompts are `backend/prompts/coaching_rules.md` +
-`backend/prompts/nightly_adjustment.md`. The nightly job doesn't use this yet.
+two if the first reply fails the checks, so `all` is five to ten calls. The prompts are
+`backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`. The nightly job doesn't use this yet.
 """
 
 import sys
 from datetime import date, datetime, timedelta
 
 from backend.coros_client import MELBOURNE
-from backend.plan_generation import format_workout_lines
+from backend.plan_generation import format_failure, format_workout_lines
 from backend.secrets import fill_from_env, get_secrets
 from backend.workout_planners.claude import ask_claude
 
@@ -78,7 +78,7 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
 
 def format_adjustment(result: dict) -> str:
     if not result.get("ok"):
-        return f"No decision: status={result.get('status')} error_type={result.get('error_type')}"
+        return format_failure("No decision", result)
     adjustment = result["adjustment"]
     lines = []
     if adjustment.get("no_change"):
