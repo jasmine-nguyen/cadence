@@ -6,7 +6,10 @@ every planned run dated on or after the pause day by (resume day - pause day) da
 become 'replaced' and new rows carry a 'pause' adjustment (no AI). Weekdays shift with them. Then
 the plan is active again and the sync puts the runs back on COROS. Both re-sync COROS straight away.
 
-Run from the repo root:  python -m backend.plan_pause pause | resume [--from YYYY-MM-DD] [--user-id ID]
+Pause can take a return date (`--back`, the first day back): it's stored as `paused_until` (the
+last day off), and the nightly check resumes the plan from that day the same way (`resume_if_due`).
+
+Run from the repo root:  python -m backend.plan_pause pause [--back YYYY-MM-DD] | resume [--from YYYY-MM-DD] [--user-id ID]
 """
 
 import argparse
@@ -29,6 +32,7 @@ class PlanPauseError(ValueError):
 class PauseState:
     paused: bool
     paused_on: str | None  # None when not paused, or paused by hand without a date
+    paused_until: str | None  # the last day off; None when paused until resumed by hand
 
 
 @dataclass
@@ -42,6 +46,7 @@ class LeftOff:
 class PauseSummary:
     paused_on: str
     left_off: LeftOff
+    back_on: str | None  # first day back, when a return date was given
 
 
 @dataclass
@@ -53,14 +58,12 @@ class ResumeSummary:
     left_off: LeftOff
 
 
-def read_pause_state(database: Database, user_id: str, today: date) -> PauseState:
-    """Whether the user's plan is paused today. A plan paused through `paused_until` is live after it."""
+def read_pause_state(database: Database, user_id: str) -> PauseState:
+    """Whether the user's plan is paused. A paused plan stays paused until it's resumed, whatever `paused_until` says."""
     rows = database.execute(
-        "SELECT paused_on FROM plans WHERE user_id = ? AND status = 'paused'"
-        " AND (paused_until IS NULL OR ? <= paused_until)",
-        (user_id, today.isoformat()),
+        "SELECT paused_on, paused_until FROM plans WHERE user_id = ? AND status = 'paused'", (user_id,)
     )
-    return PauseState(True, rows[0]["paused_on"]) if rows else PauseState(False, None)
+    return PauseState(True, rows[0]["paused_on"], rows[0]["paused_until"]) if rows else PauseState(False, None, None)
 
 
 def _plan(database: Database, user_id: str, status: str) -> dict:
@@ -80,14 +83,20 @@ def _left_off(database: Database, plan: dict, day: date) -> LeftOff:
     return LeftOff(week, plan["weeks_total"], row["done"])
 
 
-def pause_plan(database: Database, user_id: str, today: date) -> PauseSummary:
-    """Pause the active plan from today. Today's planned run (done or not) moves with the rest on resume."""
+def pause_plan(database: Database, user_id: str, today: date, back_on: date | None = None) -> PauseSummary:
+    """Pause the active plan from today, until `back_on` (first day back) or until resumed by hand.
+
+    Today's planned run (done or not) moves with the rest on resume.
+    """
+    if back_on is not None and back_on <= today:
+        raise PlanPauseError("come back from tomorrow or later")
     plan = _plan(database, user_id, "active")
+    paused_until = (back_on - timedelta(days=1)).isoformat() if back_on else None
     database.execute(
-        "UPDATE plans SET status = 'paused', paused_on = ?, paused_until = NULL WHERE id = ? AND status = 'active'",
-        (today.isoformat(), plan["id"]),
+        "UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ? AND status = 'active'",
+        (today.isoformat(), paused_until, plan["id"]),
     )
-    return PauseSummary(today.isoformat(), _left_off(database, plan, today))
+    return PauseSummary(today.isoformat(), _left_off(database, plan, today), back_on.isoformat() if back_on else None)
 
 
 def resume_plan(database: Database, user_id: str, today: date, first_day: date) -> ResumeSummary:
@@ -129,11 +138,26 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     return ResumeSummary(first_day.isoformat(), shift, len(moved), past_target, _left_off(database, plan, paused_on))
 
 
+def resume_if_due(database: Database, user_id: str, today: date, state: PauseState) -> ResumeSummary | None:
+    """Resume from tomorrow when today is the pause's last day off (or later: a missed night), else None.
+
+    An overdue resume still starts tomorrow, so the runs move further: the conservative choice.
+    """
+    if not (state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until):
+        return None
+    return resume_plan(database, user_id, today, today + timedelta(days=1))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Pause the plan, or resume it with the remaining runs moved later.")
     parser.add_argument("--user-id", help="whose plan (default: the only user)")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("pause", help="pause from today: no runs on COROS from tomorrow")
+    pause = commands.add_parser("pause", help="pause from today: no runs on COROS from tomorrow")
+    pause.add_argument(
+        "--back", dest="back_on", type=date.fromisoformat,
+        help="first day back: the nightly check resumes the plan the night before (pausing after 22:00"
+        " with tomorrow as the return date resumes a day later)",
+    )
     resume = commands.add_parser("resume", help="resume: the remaining runs move later by the days paused")
     resume.add_argument("--from", dest="first_day", type=date.fromisoformat, help="first day back (default: tomorrow)")
     args = parser.parse_args()
@@ -145,9 +169,10 @@ def main() -> None:
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
         if args.command == "pause":
-            paused = pause_plan(database, user_id, today)
+            paused = pause_plan(database, user_id, today, args.back_on)
             left = paused.left_off
-            print(f"paused from {paused.paused_on}: week {left.week} of {left.weeks_total}, {left.done} runs done")
+            back = f", back on {paused.back_on}" if paused.back_on else ""
+            print(f"paused from {paused.paused_on}: week {left.week} of {left.weeks_total}, {left.done} runs done{back}")
         else:
             resumed = resume_plan(database, user_id, today, args.first_day or today + timedelta(days=1))
             print(f"resumed from {resumed.first_day}: {resumed.moved} runs moved {resumed.shift_days} days later")

@@ -46,6 +46,17 @@ Needs a saved plan with upcoming runs. Commands from the main checkout:
    - The watch calendar shows the moved `Cadence · …` entries on the new dates, no duplicates.
 4. [ ] **Nothing left to sync.** Run `python -m backend.calendar_sync` straight after. It prints `nothing to change`.
 
+## Resume a pause automatically on a set date (CAD-68)
+
+Needs a saved plan with upcoming runs. Commands from the main checkout:
+
+1. [ ] **Pause with a return date.** Run `python -m backend.plan_pause pause --back <the day after tomorrow>`.
+   - It prints `paused from <today>: week N of M, K runs done, back on <date>`.
+2. [ ] **Not yet.** That night the 22:00 nightly run (or `python -m backend.nightly`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
+3. [ ] **Resumed the night before.** The next night (the night before the return date) the log shows `run_nightly: plan resumed from <tomorrow>: N runs moved D days later`.
+   - The watch calendar shows the moved `Cadence · …` entries from the return date, no duplicates.
+   - `python -m backend.calendar_sync` straight after prints `nothing to change`.
+
 ## Unplanned runs saved as one-off workouts (CAD-65)
 
 Don't need a saved plan.
