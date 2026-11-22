@@ -18,6 +18,7 @@ import pytest
 from backend import secrets, week_suggestion
 from tests.support import fake_secrets_manager
 from tests.support.fake_claude_client import FakeClient, text_block
+from tests.support.frozen_clock import frozen_datetime
 from tests.support.fake_coros_api import FakeCorosCalendar
 from tests.support.week_plans import PLAN_DATES, TODAY, sample_week
 
@@ -289,14 +290,7 @@ def test_missing_claude_key_is_reported_not_raised(monkeypatch):
 
 def test_default_today_is_melbournes_date_not_utc(monkeypatch):
     # 14:30 UTC on 2 Oct is already 3 Oct in Melbourne → week starts 4 Oct
-    instant = datetime(2026, 10, 2, 14, 30, tzinfo=timezone.utc)
-
-    class FrozenDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
-
-    monkeypatch.setattr(week_suggestion, "datetime", FrozenDatetime)
+    monkeypatch.setattr(week_suggestion, "datetime", frozen_datetime(datetime(2026, 10, 2, 14, 30, tzinfo=timezone.utc)))
     reader = FakeReader()
     expected = [(date(2026, 10, 3) + timedelta(days=i)).isoformat() for i in range(1, 8)]
     client = FakeClient(json.dumps(sample_week(expected)))

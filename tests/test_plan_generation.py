@@ -11,6 +11,7 @@ import pytest
 from backend import plan_generation, secrets
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
+from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
@@ -154,11 +155,7 @@ def test_format_plan_marks_benchmark_workouts():
     ({"ok": True, "status": "ok", "plan": PLAN, "usage": {}, "duration_ms": 1}, 0),
     ({"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}, 1),
 ], ids=["plan", "no_plan"])
-def test_main_uses_the_environment_key_and_exits_by_result(tmp_path, monkeypatch, capsys, result, code):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text("CLAUDE_API_KEY=\n")
-    monkeypatch.setenv("CLAUDE_API_KEY", "sk-from-env")
-    secrets.clear_cache()
+def test_main_uses_the_environment_key_and_exits_by_result(env_claude_key, monkeypatch, capsys, result, code):
     seen = []
     monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: seen.append((creds, goal)) or result)
 
@@ -174,16 +171,9 @@ def test_main_uses_the_environment_key_and_exits_by_result(tmp_path, monkeypatch
 # [A6] main counts "next Monday" from Melbourne's date, not UTC's.
 def test_main_starts_the_example_from_melbournes_date(tmp_path, monkeypatch):
     # 14:30 UTC on Sunday 22 Nov is already Monday 23 Nov in Melbourne → start the following Monday.
-    instant = datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc)
-
-    class FrozenDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
-
     monkeypatch.chdir(tmp_path)
     secrets.clear_cache()
-    monkeypatch.setattr(plan_generation, "datetime", FrozenDatetime)
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc)))
     seen = []
     monkeypatch.setattr(plan_generation, "generate_plan",
                         lambda creds, goal: seen.append(goal) or {"ok": False, "status": "x"})

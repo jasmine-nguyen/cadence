@@ -257,6 +257,32 @@ Code counts the weeks (`weeks_between`); Claude follows
 (`workout_planner.py`) sets. Days not listed are rest days. Every second week
 one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.
 
+## Plan adjustment preview
+
+Asks Claude whether tonight's plan needs changing for five fixed example nights
+(`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`) and
+prints each decision: no change, or each change with its WHY TODAY reason.
+**Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
+job doesn't use it yet.
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
+```
+
+Give one night's name instead of `all` to run just that one; with no name it
+lists them and calls nothing. **Cost:** one paid Claude Opus call per night, so
+`all` is five.
+
+Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
+and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets.
+Add a night as one entry in `example_situations` (`plan_adjustment.py`).
+
+Before the nightly job uses it: `needs_planner` only asks on Sundays and on days
+that didn't go to plan, so a completed weekday with falling HRV or a period due
+never reaches this prompt; decide whether to widen it. Also check the reply in
+code (no change means no changes, dates are in the coming week, add/modify carry
+a workout).
+
 ## COROS official server: not used
 
 COROS's official MCP server (`mcp.coros.com`) answers in prose, not data, so
