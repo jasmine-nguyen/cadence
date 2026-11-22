@@ -22,7 +22,7 @@ SITUATION = sample_situation()
 
 MOVED = sample_adjustment()
 
-NO_CHANGE = {"no_change": True, "changes": [], "summary": "All on track."}
+NO_CHANGE = dict(sample_adjustment(no_change=True), summary="All on track.")
 
 
 @pytest.mark.parametrize(
@@ -68,6 +68,19 @@ def test_adjust_plan_returns_the_decision_or_a_failure_status_and_prints_it_with
         assert "adjustment" not in result
         assert status in out
         assert all(problem in out for problem in result.get("problems", []))
+
+
+# [A6] A retry that ends on a stop (refusal, max_tokens) reports that stop, not the first reply's problems,
+# with both calls' usage and no adjustment.
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+def test_adjust_plan_reports_a_stop_on_its_retry_and_returns_no_adjustment(stop):
+    client = FakeClient(texts=[json.dumps(dict(MOVED, no_change=True)), "{"], stop_reasons=["end_turn", stop])
+
+    result = plan_adjustment.adjust_plan(CREDS, SITUATION, client=client)
+
+    assert (result["ok"], result["status"], len(client.calls)) == (False, stop, 2), result
+    assert "adjustment" not in result
+    assert result["usage"] == {"input_tokens": 8400, "output_tokens": 3800}
 
 
 def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():

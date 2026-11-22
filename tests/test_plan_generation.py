@@ -13,30 +13,11 @@ from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
-from tests.support.plan_replies import plan_with_workout, sample_plan
+from tests.support.plan_replies import plan_with_strength, plan_with_workout, sample_plan
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
 GOAL = sample_goal()
-
-WALK_5 = {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]}
-
-PLAN = {
-    "weeks_total": 10,
-    "weeks": [{"week": 1, "phase": "walk_run", "deload": False, "weekly_run_min": 40, "focus": "Ease in"}],
-    "workouts": [
-        {
-            "date": "2026-11-23", "week": 1, "session_type": "walk_run", "title": "Walk/run", "duration_min": 30,
-            "hr_target": "below 140 bpm",
-            "blocks": [WALK_5, {"repeat": 5, "steps": [{"kind": "run", "effort": "easy", "duration_s": 60},
-                                                       {"kind": "walk", "effort": "easy", "duration_s": 120}]},
-                       WALK_5],
-            "why_today": "Short run pieces rebuild the habit without loading your legs too soon.",
-        }
-    ],
-    "rationale": "Ten weeks from two runs a week: start with walk/run and rise slowly.",
-}
-
 
 @pytest.mark.parametrize(
     "client_kwargs, ok, status",
@@ -168,33 +149,25 @@ def test_example_goal_is_ten_weeks_from_the_coming_monday(today):
 
 # [A4] The printout groups workouts under their week, flags deloads, and says nothing was saved.
 def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_saved():
-    plan = json.loads(json.dumps(PLAN))
-    plan["weeks"].append({"week": 2, "phase": "walk_run", "deload": True, "weekly_run_min": 32, "focus": "Recover"})
-    plan["workouts"].append({
-        "date": "2026-12-01", "week": 2, "session_type": "strength", "title": "Upper body/core", "duration_min": 20,
-        "hr_target": "", "blocks": [], "why_today": "Keeps your core strong between runs.",
-    })
+    plan = plan_with_strength("2026-11-24", "Upper body/core")
+    strength = next(w for w in plan["workouts"] if w["session_type"] == "strength")
+    strength.update(hr_target="", why_today="Keeps your core strong between runs.")
 
     out = plan_generation.format_plan({"ok": True, "status": "ok", "plan": plan, "usage": {}, "duration_ms": 5})
     lines = out.splitlines()
 
     week1 = next(i for i, line in enumerate(lines) if line.startswith("Week 1"))
-    week2 = next(i for i, line in enumerate(lines) if line.startswith("Week 2"))
-    assert "deload" not in lines[week1] and "deload" in lines[week2] and "32 run min" in lines[week2]
+    week4 = next(i for i, line in enumerate(lines) if line.startswith("Week 4"))
+    assert "deload" not in lines[week1] and "deload" in lines[week4] and "44 run min" in lines[week4]
     assert lines[week1 + 1].startswith("  Mon 11-23") and "below 140 bpm" in lines[week1 + 1]
-    assert lines[week2 + 1].startswith("  Tue 12-01") and " - " in lines[week2 + 1]
-    assert "why: Keeps your core strong" in lines[week2 + 2]
-    assert f"Why: {PLAN['rationale']}" in out
+    assert lines[week1 + 3].startswith("  Tue 11-24") and " - " in lines[week1 + 3]
+    assert "why: Keeps your core strong" in lines[week1 + 4]
+    assert f"Why: {plan['rationale']}" in out
     assert "Nothing was saved" in out
 
 
 def test_format_plan_marks_benchmark_workouts():
-    plan = json.loads(json.dumps(PLAN))
-    plan["workouts"].append({
-        "date": "2026-11-25", "week": 1, "session_type": "benchmark", "title": "5-min benchmark", "duration_min": 25,
-        "hr_target": "below 140 bpm; 5-min step no higher than 153 bpm", "blocks": [WALK_5],
-        "why_today": "A repeatable check of progress, not a test to push.",
-    })
+    plan = plan_with_workout(2, session_type="benchmark", title="5-min benchmark")
 
     out = plan_generation.format_plan({"ok": True, "status": "ok", "plan": plan, "usage": {}, "duration_ms": 5})
     workout_lines = [line for line in out.splitlines() if line.startswith("  ") and "why:" not in line]
@@ -207,7 +180,7 @@ def test_format_plan_marks_benchmark_workouts():
 
 # [A5] main takes CLAUDE_API_KEY from the environment when .env leaves it empty, and exits 0 only with a plan.
 @pytest.mark.parametrize("result, code", [
-    ({"ok": True, "status": "ok", "plan": PLAN, "usage": {}, "duration_ms": 1}, 0),
+    ({"ok": True, "status": "ok", "plan": sample_plan(), "usage": {}, "duration_ms": 1}, 0),
     ({"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}, 1),
 ], ids=["plan", "no_plan"])
 def test_main_uses_the_environment_key_and_exits_by_result(env_claude_key, monkeypatch, capsys, result, code):
