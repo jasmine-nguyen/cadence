@@ -20,7 +20,7 @@ https://github.com/jasmine-nguyen/cadence/pull/36
 
 1. [ ] **A planned run is saved as done.** On a day you finish a run you started from Cadence's calendar entry on the watch, run the command.
    - The output starts with `database: turso`.
-   - It ends with `saved: 1 done, 0 missed`, before the planner line.
+   - It ends with `saved: 1 done, 0 missed, 0 unplanned run(s)`, before the planner line.
    - That day's workout reads `done` in the database, with the same time, distance and average heart rate as the COROS app.
 2. [ ] **Running it twice changes nothing.** Run the command again the same evening.
    - No error.
@@ -28,8 +28,32 @@ https://github.com/jasmine-nguyen/cadence/pull/36
    - The last line (planner needed or not) is the same.
 3. [ ] **A run started from Runna's entry doesn't count.** On a day you start the run from Runna's calendar entry, not Cadence's:
    - Cadence's workout is saved `missed`.
-   - The run shows only as an `extra` line.
+   - The run shows as an `extra` line and is saved as a done one-off workout (no plan).
    - That's expected until Runna is disconnected.
+
+## Pause and resume (CAD-34, PR #43)
+
+https://github.com/jasmine-nguyen/cadence/pull/43
+
+Needs a saved plan with upcoming runs. Commands from the main checkout:
+
+1. [ ] **Pause.** Run `python -m backend.plan_pause pause`.
+   - It prints `database: turso`, then `paused from <today>: week N of M, K runs done`.
+   - In COROS every `Cadence · ` entry from tomorrow on is gone; today's is still there.
+2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `python -m backend.nightly`. It ends with `run_nightly: plan paused since <date>, no planner call`.
+3. [ ] **Resume.** The next day run `python -m backend.plan_pause resume`.
+   - It prints `resumed from <tomorrow>: N runs moved D days later`.
+   - The watch calendar shows the moved `Cadence · …` entries on the new dates, no duplicates.
+4. [ ] **Nothing left to sync.** Run `python -m backend.calendar_sync` straight after. It prints `nothing to change`.
+
+## Unplanned runs saved as one-off workouts (CAD-65)
+
+Don't need a saved plan.
+
+1. [ ] **An unplanned run is saved once.** On a day you do a run that isn't on the plan, run the command twice.
+   - Both runs end with `saved: … 1 unplanned run(s)` and the same planner line.
+   - The database has exactly one `workouts` row for that run: `plan_id` empty, `status` done, with the same time, distance and average heart rate as the COROS app.
+   - A walk that day isn't saved.
 
 ## Indoor runs named properly (CAD-66, PR #40)
 
@@ -76,7 +100,8 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 6. [ ] **4 runs a week**, never more than two days in a row.
 7. [ ] **No pace targets**: time and heart rate only.
 8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
-9. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
+9. [ ] **5-min benchmarks** (marked ★): ≥2 weeks apart, none in deload/goal weeks, none the day after a hard session; one steady 5-minute step, best comfortable effort.
+10. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
 
 ## Review nightly adjustments (CAD-39)
 
@@ -97,6 +122,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Known gaps (not bugs, so don't fail a check on these)
 
-- A run you start yourself (not from the plan) only prints as `extra` and isn't saved yet. Fixed by https://linear.app/hello-jasmine/issue/CAD-65/save-unplanned-runs-as-one-off-workouts
+- Resuming more than a week away puts only the next 7 days on COROS. Later runs appear only when `python -m backend.calendar_sync` runs again: no nightly job runs the sync yet.
+- If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.

@@ -116,3 +116,19 @@ def test_adjustment_request_carries_the_coaching_rules_and_the_reply_shape_and_f
     assert user.count("<nightly_data>") == 1 and user.count("</nightly_data>") == 1
     block = re.search(r"<nightly_data>(.*?)</nightly_data>", user, re.S).group(1)
     assert json.loads(block) == NIGHT
+
+
+def test_new_plan_request_allows_a_benchmark_session_and_carries_the_benchmark_rule():
+    request = ClaudePlanner(client=None).build_plan_request(PLAN_GOAL)
+    system = request["system"].lower()
+    workout = request["output_config"]["format"]["schema"]["properties"]["workouts"]["items"]
+
+    assert "benchmark" in workout["properties"]["session_type"]["enum"]
+    # Every second week, under a fixed title so the activity can be recognised afterwards.
+    assert "5-min benchmark" in system and "2, 4, 6" in system
+    # Never in back-to-back weeks once a deload moves it, and allowed in walk/run weeks too.
+    assert "back-to-back" in system
+    assert "allowed in every phase" in system
+    # Beginner effort: one steady 5-minute step, best comfortable effort, capped at LTHR.
+    assert "best comfortable effort" in system and "not a sprint" in system
+    assert "no higher than 153 bpm" in system

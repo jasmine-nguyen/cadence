@@ -38,7 +38,7 @@ PLAN_JSON_SCHEMA = {
 }
 
 # A new multi-week plan. Same structured-output limits as above; CAD-19 adds its parse/validation.
-NEW_PLAN_SESSION_TYPES = ("walk_run", "easy_run", "long_easy_run", "strides", "fartlek", "intervals", "strength")
+NEW_PLAN_SESSION_TYPES = ("walk_run", "easy_run", "long_easy_run", "strides", "fartlek", "intervals", "benchmark", "strength")
 PLAN_PHASES = ("walk_run", "build", "intervals", "goal")
 STEP_KINDS = ("walk", "run")
 STEP_EFFORTS = ("easy", "steady", "hard")

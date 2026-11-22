@@ -47,7 +47,8 @@ def format_workout_lines(workout: dict) -> list[str]:
     weekday = date.fromisoformat(workout["date"]).strftime("%a")
     return [
         f"  {weekday} {workout['date'][5:]}  {workout.get('session_type', ''):<14}"
-        f"{workout.get('duration_min', ''):>4} min  {workout.get('hr_target') or '-':<20}{workout.get('title')}",
+        f"{workout.get('duration_min', ''):>4} min  {workout.get('hr_target') or '-':<20}{workout.get('title')}"
+        + (" ★ benchmark" if workout.get("session_type") == "benchmark" else ""),
         f"      why: {workout.get('why_today')}",
     ]
 

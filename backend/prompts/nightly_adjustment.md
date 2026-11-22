@@ -60,7 +60,7 @@ Reply with one JSON object with these fields:
   - `from_date`: YYYY-MM-DD, the workout's current date; empty for `add`.
   - `date`: YYYY-MM-DD, where it lands; for `remove`, the date removed.
   - `workout`: the full new workout for `add` and `modify`; null for `move` and `remove`. Its `date` must equal the change's `date`, its `why_today` must equal the change's `reason`, and its `week` is copied from the matching `upcoming` item. It has:
-    - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals` or `strength`.
+    - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`. A `benchmark` is the plan's 5-min progress check: move or drop it like an easy run, and never turn another run into one.
     - `title`: a short name, e.g. "Easy run 30 min".
     - `duration_min`: total minutes, including the warm-up and cool-down walks.
     - `hr_target`: a heart-rate target, e.g. "below 140 bpm". Never a pace.

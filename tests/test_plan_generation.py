@@ -133,6 +133,23 @@ def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_save
     assert "Nothing was saved" in out
 
 
+def test_format_plan_marks_benchmark_workouts():
+    plan = json.loads(json.dumps(PLAN))
+    plan["workouts"].append({
+        "date": "2026-11-25", "week": 1, "session_type": "benchmark", "title": "5-min benchmark", "duration_min": 25,
+        "hr_target": "below 140 bpm; 5-min step no higher than 153 bpm", "blocks": [WALK_5],
+        "why_today": "A repeatable check of progress, not a test to push.",
+    })
+
+    out = plan_generation.format_plan({"ok": True, "status": "ok", "plan": plan, "usage": {}, "duration_ms": 5})
+    workout_lines = [line for line in out.splitlines() if line.startswith("  ") and "why:" not in line]
+
+    benchmark, = [line for line in workout_lines if "5-min benchmark" in line]
+    others = [line for line in workout_lines if line is not benchmark]
+    assert "★" in benchmark
+    assert others and not any("★" in line for line in others)
+
+
 # [A5] main takes CLAUDE_API_KEY from the environment when .env leaves it empty, and exits 0 only with a plan.
 @pytest.mark.parametrize("result, code", [
     ({"ok": True, "status": "ok", "plan": PLAN, "usage": {}, "duration_ms": 1}, 0),
