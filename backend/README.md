@@ -187,7 +187,10 @@ The app's picker rules (`src/state/weeklySplit.ts`) must change with `weekly_spl
 `run_nightly(database, creds, user_id, today)` compares today's live workouts (`planned`,
 plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
-Nothing is written to COROS.
+Every night that isn't paused ends with the calendar sync (`calendar_sync.py`): COROS gets
+tomorrow plus 6 days, sharing the check's sign-in. A rerun prints `nothing to change`.
+A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
+are already saved, so rerun `python -m backend.calendar_sync`.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
   `coros_activity_id`, `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
@@ -215,9 +218,9 @@ Nothing is written to COROS.
   the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
   Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
   after a failed night) it resumes the plan from tomorrow, exactly like `plan_pause resume`,
-  prints `run_nightly: plan resumed from …: N runs moved D days later` and syncs COROS.
-  A failure there exits with `COROS write failed` or `COROS sync failed (…)`: the database
-  is already resumed, so rerun `python -m backend.calendar_sync`.
+  prints `run_nightly: plan resumed from …: N runs moved D days later` and syncs COROS
+  (a failure leaves the database resumed). A paused night that doesn't resume writes nothing
+  to COROS.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
@@ -310,7 +313,8 @@ from `get_secrets()`:
   (Runna's, Jas's own) are never matched.
 
 Each of these signs in to COROS. `CorosSession(creds)` has the same list, add
-and remove calls sharing one sign-in; the calendar sync uses one per run.
+and remove calls sharing one sign-in; the calendar sync uses one per run (the nightly
+check passes it its own, so both share one sign-in).
 
 On Lambda, coros-mcp keeps its tokens under `/tmp`.
 

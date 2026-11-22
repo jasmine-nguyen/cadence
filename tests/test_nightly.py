@@ -250,6 +250,99 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
     assert second.summary() == first.summary()
 
 
+def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rerun_writes_nothing(
+    backend_db, monkeypatch, capsys
+):
+    # Every night that isn't paused ends with the calendar sync: tomorrow plus 6 days, nothing further out.
+    database, backend_name, _, _ = backend_db
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=melbourne_day(1), workout_id="tomorrow", title="Easy run",
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+        dict(day=melbourne_day(7), workout_id="seventh", title="Long run",
+             steps_json=json.dumps(easy_run_steps(45)), planned_duration_s=2700),
+        dict(day=melbourne_day(8), workout_id="eighth", title="Tempo",
+             steps_json=json.dumps(easy_run_steps(40)), planned_duration_s=2400),
+    )
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    def calendar():
+        return sorted((e["happenDay"], e["name"]) for e in coros.entries)
+
+    run_nightly(database, CREDS, user_id, melbourne_today())
+
+    expected = [
+        (int(melbourne_day(1).replace("-", "")), "Cadence · Easy run · 30 min"),
+        (int(melbourne_day(7).replace("-", "")), "Cadence · Long run · 45 min"),
+    ]
+    assert calendar() == expected, backend_name
+    assert len(coros.login_calls) == 1  # the sync reuses the check's sign-in
+    capsys.readouterr()
+    writes = (len(coros.add_calls), len(coros.remove_calls))
+
+    # A rerun the same night: same calendar, no COROS writes.
+    run_nightly(database, CREDS, user_id, melbourne_today())
+
+    assert calendar() == expected
+    assert (len(coros.add_calls), len(coros.remove_calls)) == writes
+    assert "nothing to change" in capsys.readouterr().out.splitlines()
+
+
+def _fail_the_calendar_week_read(monkeypatch):
+    """The sync's read of tomorrow plus 6 days fails, with the password in its text; today's reads still work."""
+    api = sys.modules["coros_mcp.coros_api"]
+    day_read = api.fetch_schedule_raw
+
+    async def fetch_schedule_raw(auth, start_day, end_day):
+        if start_day != end_day:
+            raise RuntimeError(f"schedule refused for {CREDS['COROS_PASSWORD']}")
+        return await day_read(auth, start_day, end_day)
+
+    monkeypatch.setattr(api, "fetch_schedule_raw", fetch_schedule_raw)
+
+
+@pytest.mark.parametrize(
+    "failure, message",
+    [("duplicate", "run_nightly: COROS write failed"),
+     ("calendar read", "run_nightly: COROS sync failed (RuntimeError)")],
+    ids=["COROS makes two copies", "the sync's calendar read fails"],
+)
+def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_results(
+    backend_db, monkeypatch, capsys, failure, message
+):
+    database = backend_db[0]
+    from tests.support.fake_coros_api import melbourne_day
+
+    _one_user_with_runs(
+        database,
+        dict(day=melbourne_day(0), workout_id="today", title="Easy run", planned_duration_s=1800,
+             steps_json=json.dumps(easy_run_steps(30)), coros_name="Cadence · Easy run · 30 min"),
+        dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run", planned_duration_s=2700,
+             steps_json=json.dumps(easy_run_steps(45))),
+    )
+    coros = FakeCorosCalendar(copies=2 if failure == "duplicate" else 1)
+    coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)  # on the watch, never started: missed
+    coros.install(monkeypatch)
+    if failure == "calendar read":
+        _fail_the_calendar_week_read(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main()
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == f"error: {message}"
+    assert CREDS["COROS_PASSWORD"] not in out + err
+    # The check saved today's result before the sync started: the failure doesn't undo it.
+    [today] = database.execute("SELECT status FROM workouts WHERE id = 'today'")
+    assert today["status"] == "missed"
+
+
 def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):
     # [A2] run_nightly reads the `today` it's given and applies the Sunday rule to it.
     database = backend_db[0]
@@ -270,7 +363,7 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
 
     assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "completed", run)]
     assert result.needs_planner is True
-    assert capsys.readouterr().out.splitlines()[-1] == "run_nightly: planner needed"
+    assert "run_nightly: planner needed" in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.parametrize("paused_days_ago", [3, None], ids=["paused by the command", "paused by hand"])
@@ -290,6 +383,8 @@ def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
         database.execute("UPDATE plans SET paused_on = ? WHERE id = ?", (paused_on, plan_id))
     coros = FakeCorosCalendar()
     coros.add_activity(offset, minutes=40)  # a holiday run: an extra activity
+    # A Cadence entry no planned row matches: a calendar sync would remove it, a paused night writes nothing.
+    coros.add_existing(offset + 2, "Cadence · Old run · 30 min", 1800)
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
@@ -300,6 +395,8 @@ def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
     out = capsys.readouterr().out
     assert out.splitlines()[-1].startswith("run_nightly: plan paused")
     assert "planner needed" not in out
+    assert coros.names() == ["Cadence · Old run · 30 min"]
+    assert (coros.add_calls, coros.remove_calls) == ([], [])
     [run] = database.execute("SELECT status FROM workouts WHERE id = 'sun'")
     assert run["status"] == "planned"
 
@@ -442,8 +539,9 @@ def test_a_past_return_date_resumes_from_tomorrow_unless_the_plan_has_no_pause_d
 
 @pytest.mark.parametrize(
     "failure, message",
-    [("duplicate", "run_nightly: COROS write failed"), ("sign-in", "run_nightly: COROS sync failed (RuntimeError)")],
-    ids=["COROS makes two copies", "the sync's sign-in fails"],
+    [("duplicate", "run_nightly: COROS write failed"),
+     ("calendar read", "run_nightly: COROS sync failed (RuntimeError)")],
+    ids=["COROS makes two copies", "the sync's calendar read fails"],
 )
 def test_cli_coros_failure_on_a_resume_night_exits_1_with_a_fixed_message_after_resuming(
     backend_db, monkeypatch, capsys, failure, message
@@ -456,16 +554,8 @@ def test_cli_coros_failure_on_a_resume_night_exits_1_with_a_fixed_message_after_
                      (melbourne_day(-2), melbourne_day(0), plan_id))
     coros = FakeCorosCalendar(copies=2 if failure == "duplicate" else 1)
     coros.install(monkeypatch)
-    if failure == "sign-in":
-        api = sys.modules["coros_mcp.coros_api"]
-        first_login = api.login
-
-        async def login_once(email, password, *args, **kwargs):
-            if coros.login_calls:  # the nightly read signed in; the sync's sign-in fails
-                raise RuntimeError(f"login refused for {email} / {password}")
-            return await first_login(email, password, *args, **kwargs)
-
-        monkeypatch.setattr(api, "login", login_once)
+    if failure == "calendar read":
+        _fail_the_calendar_week_read(monkeypatch)
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
@@ -509,7 +599,7 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
         "completed Easy run (30 → 31 min)",
     ]
     sunday = today.weekday() == 6
-    assert lines[-1] == ("run_nightly: planner needed" if sunday else "run_nightly: everything matches, no planner call")
+    assert ("run_nightly: planner needed" if sunday else "run_nightly: everything matches, no planner call") in lines
 
 
 @pytest.mark.parametrize("two_users", [False, True], ids=["no users", "two users"])
