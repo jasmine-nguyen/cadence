@@ -364,6 +364,49 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
     assert "planner needed" not in out
 
 
+def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothing(backend_db, monkeypatch, capsys):
+    # [A1] The stored return date and the nightly's due check agree: back tomorrow → resumed tonight, 1 day later.
+    # [A2] A retried run that night finds the plan active: no second move, adjustment or COROS entry.
+    database = backend_db[0]
+    from backend.plan_pause import pause_plan
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    today = melbourne_today()
+    user_id, plan_id = _one_user_with_runs(
+        database,
+        dict(day=melbourne_day(0), workout_id="today", title="Easy run",
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+        dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run",
+             steps_json=json.dumps(easy_run_steps(45)), planned_duration_s=2700),
+    )
+    pause_plan(database, user_id, today, today + timedelta(days=1))
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    def state():
+        planned = database.execute(
+            "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date",
+            (plan_id,),
+        )
+        [plan] = database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,))
+        adjustments = database.execute("SELECT id FROM adjustments WHERE plan_id = ?", (plan_id,))
+        entries = sorted((e["happenDay"], e["name"]) for e in coros.entries)
+        return plan["status"], [r["scheduled_date"] for r in planned], len(adjustments), entries
+
+    expected = ("active", [melbourne_day(1), melbourne_day(2)], 1, [
+        (int(melbourne_day(1).replace("-", "")), "Cadence · Easy run · 30 min"),
+        (int(melbourne_day(2).replace("-", "")), "Cadence · Long run · 45 min"),
+    ])
+    for _ in range(2):
+        run_nightly(database, CREDS, user_id, today)
+        assert state() == expected
+    out = capsys.readouterr().out
+    assert out.count("run_nightly: plan resumed from") == 1
+    # Today's paused run wasn't marked missed: it moved to tomorrow instead.
+    assert database.execute("SELECT id FROM workouts WHERE status = 'missed'") == []
+
+
 @pytest.mark.parametrize(
     "paused_on, expected_day",
     [(-3, 3), (None, None)],
