@@ -155,9 +155,19 @@ TUE_THU_SAT_SUN = dict(sample_situation(), today="2026-11-28", today_outcomes=[]
 ])
 
 
-def test_a_hard_session_moved_onto_a_monday_next_to_the_next_weeks_hard_session_gets_a_problem():
+TUE_THU_SAT_SUN_CASES = {
     # [A13] Sunday's intervals moved to Monday sit in the same 7 days as Tuesday's, back to back: when the
     # week a date falls in can't be told, the cap must still hold rather than let both through.
-    reply = sample_adjustment(change("move", "w-a", "2026-11-29", "2026-11-30"))
+    "hard_session_moved_onto_the_unsettled_monday": (
+        sample_adjustment(change("move", "w-a", "2026-11-29", "2026-11-30")), False),
+    # [A14] Tuesday's intervals moved to Wednesday stay in plan week 2, which the coming week settles: no false alarm.
+    "hard_session_moved_within_its_settled_week": (
+        sample_adjustment(change("move", "w-b", "2026-12-01", "2026-12-02")), True),
+}
 
-    assert check_adjustment(reply, TUE_THU_SAT_SUN)
+
+@pytest.mark.parametrize("reply, passes", TUE_THU_SAT_SUN_CASES.values(), ids=TUE_THU_SAT_SUN_CASES)
+def test_a_moved_hard_session_is_capped_in_every_week_it_could_fall_in_without_false_alarms(reply, passes):
+    problems = check_adjustment(reply, TUE_THU_SAT_SUN)
+
+    assert (problems == []) is passes, problems
