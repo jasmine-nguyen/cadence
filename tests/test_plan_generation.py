@@ -144,34 +144,64 @@ TODAY = date(2026, 11, 25)
 HEALTH = {"age": 47, "health_conditions": ["asthma"]}
 
 
-@pytest.mark.parametrize("changes, expected", [
-    ({}, sample_goal(start_date="2026-11-30", target_date="2027-02-07", **HEALTH)),  # 5K: 10 weeks
-    ({"goal": "habit"}, sample_goal(goal_type="habit", start_date="2026-11-30", target_date="2027-01-24",
-                                    weeks_total=8, **HEALTH)),
-    ({"goal": "10k"}, sample_goal(goal_type="10k", start_date="2026-11-30", target_date="2027-02-21",
-                                  weeks_total=12, **HEALTH)),
-    ({"target_date": date(2027, 2, 28), "injuries": ["left knee"], "age": None, "health_conditions": []},
+# Boundaries: the start is always the next Monday (a Monday moves a full week on), the target may be the start day
+# itself or exactly 26 weeks on, age 10 and 100 are allowed, and yes/no or fractional numbers are refused. Rows with a
+# (start_date, weeks_total) pair check only those two fields.
+@pytest.mark.parametrize("today, changes, expected", [
+    (TODAY, {}, sample_goal(start_date="2026-11-30", target_date="2027-02-07", **HEALTH)),  # 5K: 10 weeks
+    (TODAY, {"goal": "habit"}, sample_goal(goal_type="habit", start_date="2026-11-30", target_date="2027-01-24",
+                                           weeks_total=8, **HEALTH)),
+    (TODAY, {"goal": "10k"}, sample_goal(goal_type="10k", start_date="2026-11-30", target_date="2027-02-21",
+                                         weeks_total=12, **HEALTH)),
+    (TODAY, {"target_date": date(2027, 2, 28), "injuries": ["left knee"], "age": None, "health_conditions": []},
      sample_goal(start_date="2026-11-30", target_date="2027-02-28", weeks_total=13, injuries=["left knee"],
                  age=None, health_conditions=[])),
-    ({"strength_days": 2}, "ADR-007"),
-    ({"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
-    ({"target_date": date(2027, 6, 6)}, "target_date"),  # 27 weeks: over the 26-week limit
-    ({"running_background": "elite"}, "running_background"),
-    ({"runs_per_week_now": 9}, "runs_per_week_now"),
-    ({"age": 140}, "age"),
-    ({"health_conditions": "asthma"}, "health_conditions"),
-    ({"injuries": "left knee"}, "injuries"),
-], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "strength_waits",
-        "target_before_start", "target_too_far", "bad_background", "bad_runs_now", "bad_age",
-        "conditions_not_a_list", "injuries_not_a_list"])
-def test_goal_from_inputs_builds_the_planner_goal_from_settings_or_refuses_without_health_values(changes, expected):
+    (date(2026, 11, 29), {}, ("2026-11-30", 10)),  # Sunday: tomorrow
+    (date(2026, 11, 30), {}, ("2026-12-07", 10)),  # Monday: next week's Monday, not today
+    (TODAY, {"target_date": date(2026, 11, 30)}, ("2026-11-30", 1)),
+    (TODAY, {"target_date": "2027-05-30"}, ("2026-11-30", 26)),  # a quoted date, exactly 26 weeks
+    (TODAY, {"age": 10}, ("2026-11-30", 10)),
+    (TODAY, {"age": 100}, ("2026-11-30", 10)),
+    (TODAY, {"runs_per_week_now": 0}, ("2026-11-30", 10)),
+    (TODAY, {"strength_days": 2}, "ADR-007"),
+    (TODAY, {"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
+    (TODAY, {"target_date": "2027-05-31"}, "target_date"),  # one day into week 27: over the 26-week limit
+    (TODAY, {"target_date": "next spring"}, "target_date"),
+    (TODAY, {"target_date": 2027}, "target_date"),
+    (TODAY, {"running_background": "elite"}, "running_background"),
+    (TODAY, {"runs_per_week_now": 9}, "runs_per_week_now"),
+    (TODAY, {"runs_per_week_now": True}, "runs_per_week_now"),  # YAML "yes" is not 1
+    (TODAY, {"runs_per_week_now": 2.5}, "runs_per_week_now"),
+    (TODAY, {"runs_per_week_now": None}, "runs_per_week_now"),
+    (TODAY, {"age": 140}, "age"),
+    (TODAY, {"age": 9}, "age"),
+    (TODAY, {"age": 47.5}, "age"),
+    (TODAY, {"health_conditions": "asthma"}, "health_conditions"),
+    (TODAY, {"health_conditions": ["asthma", 3]}, "health_conditions"),
+    (TODAY, {"injuries": "left knee"}, "injuries"),
+    (TODAY, {"run_days": 7}, "run days"),  # no rest day
+    (TODAY, {"run_days": None}, "run days"),
+    (TODAY, {"goal": "5K"}, "goal"),
+    (TODAY, {"goal": None}, "goal"),
+], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "sunday", "monday", "target_is_start",
+        "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_waits", "target_before_start",
+        "target_27th_week", "target_not_a_date", "target_a_number", "bad_background", "bad_runs_now", "runs_now_yes",
+        "runs_now_fraction", "runs_now_blank", "bad_age", "age_9", "age_fraction", "conditions_not_a_list",
+        "condition_not_text", "injuries_not_a_list", "no_rest_day", "run_days_blank", "goal_capitalised",
+        "goal_blank"])
+def test_goal_from_inputs_builds_the_planner_goal_from_settings_or_refuses_without_health_values(today, changes,
+                                                                                                 expected):
     inputs = {**SETTINGS, **changes}
 
     if isinstance(expected, dict):
-        assert plan_generation.goal_from_inputs(inputs, TODAY) == expected
+        assert plan_generation.goal_from_inputs(inputs, today) == expected
+        return
+    if isinstance(expected, tuple):
+        goal = plan_generation.goal_from_inputs(inputs, today)
+        assert (goal["start_date"], goal["weeks_total"]) == expected
         return
     with pytest.raises(plan_generation.PlanInputsError) as refused:
-        plan_generation.goal_from_inputs(inputs, TODAY)
+        plan_generation.goal_from_inputs(inputs, today)
     message = str(refused.value)
     assert expected in message
     for health_value in ("asthma", "140", "47"):
@@ -261,7 +291,11 @@ def test_main_dry_run_asks_with_the_settings_goal_and_writes_nothing(env_claude_
 @pytest.mark.parametrize("text, message", [
     (None, "no settings file at"),
     ("age: 47\nhealth_conditions: [asthma\n", "isn't valid YAML"),
-], ids=["missing", "broken_yaml"])
+    # [A8] Empty, a list or plain text: not one setting per line.
+    ("", "one setting per line"),
+    ("- goal: 5k\n", "one setting per line"),
+    ("asthma\n", "one setting per line"),
+], ids=["missing", "broken_yaml", "empty", "a_list", "plain_text"])
 def test_main_refuses_a_missing_or_broken_settings_file_without_asking(tmp_path, monkeypatch, capsys, text, message):
     config = tmp_path / "config.yaml"
     if text is not None:
@@ -274,3 +308,26 @@ def test_main_refuses_a_missing_or_broken_settings_file_without_asking(tmp_path,
     assert exited.value.code == 1
     err = capsys.readouterr().err
     assert message in err and "asthma" not in err
+
+
+# [A7] Without --dry-run (saving isn't built yet) the command refuses before reading secrets or asking Claude.
+def test_main_without_dry_run_refuses_before_any_paid_call(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "config.yaml"
+    config.write_text(SETTINGS_YAML)
+    monkeypatch.setattr(plan_generation, "generate_plan", _must_not_run)
+    monkeypatch.setattr(plan_generation, "get_secrets", _must_not_run)
+
+    with pytest.raises(SystemExit) as exited:
+        plan_generation.main(["--config", str(config)])
+
+    assert exited.value.code == 1
+    assert "--dry-run" in capsys.readouterr().err
+
+
+# [A5] The committed template, copied as-is (age blank), makes a valid 10-week 5K goal: Jas's first run works.
+def test_the_settings_template_builds_a_goal_as_copied():
+    template = plan_generation.CONFIG_PATH.with_name("config.example.yaml")
+
+    goal = plan_generation.goal_from_inputs(plan_generation.load_plan_inputs(template), TODAY)
+
+    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=None, health_conditions=[])
