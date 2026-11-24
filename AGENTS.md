@@ -32,7 +32,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **Runtime: AWS Lambda**, triggered by **EventBridge Scheduler** at 22:00 **`Australia/Melbourne`** (Scheduler supports time zones; classic EventBridge cron rules are UTC-only). The Pi is no longer the runtime. To be recorded in ADR-008.
 - **IaC: Terraform.** State in S3 with native locking (`use_lockfile = true`). **No DynamoDB** — DynamoDB locking is deprecated. A one-time `infra/bootstrap` config creates the state bucket (versioning + encryption + block public access); `infra/main` names it in its backend block.
 - **AWS region: Sydney (`ap-southeast-2`)**, where the spike runs succeeded (Jas, 2026-10-03).
-- **Secrets: AWS Secrets Manager**, one secret holding a JSON object with all keys (COROS, Speediance, Claude, Turso). Terraform creates the empty secret only; values are set via CLI/console so they never appear in code or Terraform state.
+- **Secrets: AWS Secrets Manager**, two secrets, each a JSON object: `cadence/prod` (all keys, nightly job) and `cadence/api` (only TURSO_DATABASE_URL, TURSO_AUTH_TOKEN and CADENCE_API_ALLOWED_EMAIL, app server only). Terraform creates the empty secrets only; values are set via CLI/console so they never appear in code or Terraform state.
 - **Releases: GitHub Actions** (`.github/workflows/deploy.yml`). Merges to `main` touching `infra/` or `backend/` apply `infra/main` via OIDC roles from `infra/bootstrap`; PRs get a plan comment. The build job has no AWS login. The plan role is Cadence-scoped; the apply role is service-wide and admin-equivalent.
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
@@ -69,7 +69,7 @@ cadence/
 │   └── prompts/
 └── infra/
     ├── bootstrap/            # S3 state bucket, run once
-    └── main/                 # Lambdas, Scheduler, IAM, secret, logs; api.tf: Cognito + HTTP API
+    └── main/                 # Lambdas, Scheduler, IAM, secrets, logs; api.tf: Cognito + HTTP API
 ```
 
 `app/` belongs to Expo Router (file-based routing), so all Python code lives in `backend/`.
