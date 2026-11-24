@@ -14,27 +14,15 @@ from backend import plan_adjustment
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
 from tests.support.frozen_clock import frozen_datetime
+from tests.support.plan_replies import sample_adjustment, sample_situation
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
-SITUATION = {
-    "today": "2026-11-24", "is_sunday": False,
-    "today_outcomes": [{"workout_id": "w-1", "date": "2026-11-24", "status": "missed", "title": "Easy run"}],
-    "upcoming": [{"workout_id": "w-2", "date": "2026-11-26", "week": 1, "session_type": "easy",
-                  "title": "Easy run", "duration_min": 30}],
-    "daily": [], "life_events": [],
-}
+SITUATION = sample_situation()
 
-MOVED = {
-    "no_change": False,
-    "changes": [{
-        "action": "move", "kind": "missed", "workout_id": "w-1", "from_date": "2026-11-24", "date": "2026-11-25",
-        "workout": None, "reason": "Shifted from yesterday — no stress, the week still works.",
-    }],
-    "summary": "Moved the missed easy run to tomorrow.",
-}
+MOVED = sample_adjustment()
 
-NO_CHANGE = {"no_change": True, "changes": [], "summary": "All on track."}
+NO_CHANGE = dict(sample_adjustment(no_change=True), summary="All on track.")
 
 
 @pytest.mark.parametrize(
@@ -46,9 +34,10 @@ NO_CHANGE = {"no_change": True, "changes": [], "summary": "All on track."}
         ({"text": "{", "stop_reason": "max_tokens"}, False, "max_tokens", None),
         ({"text": "{not json"}, False, "malformed", None),
         ({"text": "[]"}, False, "malformed", None),
+        ({"text": json.dumps(dict(MOVED, no_change=True))}, False, "invalid", None),
         ({"error": RuntimeError("boom")}, False, "api_error", None),
     ],
-    ids=["moved", "no_change", "refusal", "max_tokens", "bad_json", "non_object", "api_error"],
+    ids=["moved", "no_change", "refusal", "max_tokens", "bad_json", "non_object", "rule_broken", "api_error"],
 )
 def test_adjust_plan_returns_the_decision_or_a_failure_status_and_prints_it_without_raising(
         client_kwargs, ok, status, adjustment):
@@ -58,8 +47,8 @@ def test_adjust_plan_returns_the_decision_or_a_failure_status_and_prints_it_with
 
     assert (result["ok"], result["status"]) == (ok, status), result
     assert isinstance(result["duration_ms"], int)
-    # One request, shaped by the adjustment schema, carrying tonight's data.
-    assert len(client.calls) == 1
+    # One request (two when a bad reply is retried), shaped by the adjustment schema, carrying tonight's data.
+    assert len(client.calls) == (2 if status in ("malformed", "invalid") else 1)
     request = client.calls[0]
     assert request["output_config"]["format"]["schema"] == ADJUSTMENT_JSON_SCHEMA
     assert "<nightly_data>" in request["messages"][0]["content"]
@@ -78,6 +67,20 @@ def test_adjust_plan_returns_the_decision_or_a_failure_status_and_prints_it_with
     else:
         assert "adjustment" not in result
         assert status in out
+        assert all(problem in out for problem in result.get("problems", []))
+
+
+# [A6] A retry that ends on a stop (refusal, max_tokens) reports that stop, not the first reply's problems,
+# with both calls' usage and no adjustment.
+@pytest.mark.parametrize("stop", ["refusal", "max_tokens"])
+def test_adjust_plan_reports_a_stop_on_its_retry_and_returns_no_adjustment(stop):
+    client = FakeClient(texts=[json.dumps(dict(MOVED, no_change=True)), "{"], stop_reasons=["end_turn", stop])
+
+    result = plan_adjustment.adjust_plan(CREDS, SITUATION, client=client)
+
+    assert (result["ok"], result["status"], len(client.calls)) == (False, stop, 2), result
+    assert "adjustment" not in result
+    assert result["usage"] == {"input_tokens": 8400, "output_tokens": 3800}
 
 
 def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():

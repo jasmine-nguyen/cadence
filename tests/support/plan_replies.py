@@ -1,0 +1,106 @@
+"""Valid planner replies shaped like Claude's, for the plan validation, generation and adjustment tests.
+
+`sample_plan()` is a whole 10-week plan for `sample_goal()` that passes every check; the helpers break one
+thing at a time. `sample_situation()` / `sample_adjustment()` are one night and a decision that passes.
+"""
+
+import copy
+from datetime import date, timedelta
+
+START = date(2026, 11, 23)  # sample_goal()'s start_date, a Monday
+RUN_OFFSETS = (0, 2, 4, 6)  # Mon, Wed, Fri, Sun
+# Run minutes of each run, per week: +20% while under 60 min a week, a deload in week 4, then within 10%.
+RUN_MINUTES = (10, 12, 14, 11, 16, 17, 18, 19, 20, 20)
+PHASES = ("walk_run", "walk_run", "build", "build", "build", "build", "build", "intervals", "intervals", "goal")
+INTERVAL_WEEK = 8
+
+
+def _walk(seconds):
+    return {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": seconds}]}
+
+
+def _workout(day, week, session_type, title, run_s, blocks):
+    return {
+        "date": day.isoformat(), "week": week, "session_type": session_type, "title": title,
+        "duration_min": (run_s + 600) // 60, "hr_target": "below 140 bpm", "blocks": blocks,
+        "why_today": "Builds the habit gently.",
+    }
+
+
+def _run_workout(day, week, session_type, run_min):
+    run_s = run_min * 60
+    if session_type == "intervals":
+        middle = {"repeat": 4, "steps": [{"kind": "run", "effort": "hard", "duration_s": run_s // 4},
+                                         {"kind": "walk", "effort": "easy", "duration_s": 120}]}
+        title = "Intervals"
+    else:
+        middle = {"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": run_s}]}
+        title = "Long easy run" if session_type == "long_easy_run" else "Easy run"
+    return _workout(day, week, session_type, title, run_s, [_walk(300), middle, _walk(300)])
+
+
+def sample_plan(run_minutes=RUN_MINUTES) -> dict:
+    """A valid 10-week plan: 4 runs a week, a deload in week 4, one interval session in week 8."""
+    weeks, workouts = [], []
+    for index, minutes in enumerate(run_minutes):
+        week = index + 1
+        weeks.append({"week": week, "phase": PHASES[index], "deload": week == 4,
+                      "weekly_run_min": minutes * len(RUN_OFFSETS), "focus": "Steady build"})
+        for offset in RUN_OFFSETS:
+            session_type = {0: "easy_run", 2: "easy_run", 4: "easy_run", 6: "long_easy_run"}[offset]
+            if week == INTERVAL_WEEK and offset == 2:
+                session_type = "intervals"
+            day = START + timedelta(days=index * 7 + offset)
+            workouts.append(_run_workout(day, week, session_type, minutes))
+    return {"weeks_total": len(run_minutes), "weeks": weeks, "workouts": workouts,
+            "rationale": "Ten weeks from two runs a week: rise slowly, deload in week 4."}
+
+
+def plan_with_workout(index, **changes) -> dict:
+    """The sample plan with one workout changed."""
+    plan = sample_plan()
+    plan["workouts"][index] = dict(plan["workouts"][index], **changes)
+    return plan
+
+
+def plan_with_strength(day: str, title: str) -> dict:
+    """The sample plan with a strength workout added on `day`, kept in date order."""
+    plan = sample_plan()
+    week = (date.fromisoformat(day) - START).days // 7 + 1
+    plan["workouts"].append(_workout(date.fromisoformat(day), week, "strength", title, 0, []))
+    plan["workouts"].sort(key=lambda workout: workout["date"])
+    return plan
+
+
+def plan_with(**changes) -> dict:
+    """The sample plan with top-level fields changed."""
+    return dict(sample_plan(), **changes)
+
+
+def plan_without(field: str) -> dict:
+    plan = sample_plan()
+    del plan[field]
+    return plan
+
+
+def sample_situation() -> dict:
+    """Tuesday 24 Nov: today's easy run was missed, one easy run left in the coming week."""
+    return {
+        "today": "2026-11-24", "is_sunday": False,
+        "today_outcomes": [{"workout_id": "w-1", "date": "2026-11-24", "status": "missed", "title": "Easy run"}],
+        "upcoming": [{"workout_id": "w-2", "date": "2026-11-26", "week": 1, "session_type": "easy",
+                      "title": "Easy run", "duration_min": 30}],
+        "daily": [], "life_events": [],
+    }
+
+
+def sample_adjustment(*changes, no_change=False) -> dict:
+    """An adjustment for `sample_situation()`; with no changes given, today's missed run moves to tomorrow."""
+    if not changes and not no_change:
+        changes = (change("move", workout_id="w-1", from_date="2026-11-24", date="2026-11-25"),)
+    return {"no_change": no_change, "changes": list(changes), "summary": "Moved the missed easy run to tomorrow."}
+
+
+def change(action, workout_id="", from_date="", date="", workout=None, kind="missed") -> dict:
+    return {"action": action, "kind": kind, "workout_id": workout_id, "from_date": from_date, "date": date,
+            "workout": copy.deepcopy(workout), "reason": "Shifted from yesterday — no stress, the week still works."}
