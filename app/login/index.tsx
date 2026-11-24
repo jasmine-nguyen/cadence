@@ -9,7 +9,7 @@ import {
   forgotPassword,
   resendCode,
   signUp,
-  SOMETHING_WENT_WRONG,
+  errorMessage,
   WRONG_CREDENTIALS,
 } from '@/auth/cognito';
 import { isConfigured } from '@/config';
@@ -41,7 +41,7 @@ export default function Login() {
     try {
       await step();
     } catch (e) {
-      setError(e instanceof Error ? e.message : SOMETHING_WENT_WRONG);
+      setError(errorMessage(e));
     }
     setLoading(false);
   };

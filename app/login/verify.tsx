@@ -9,7 +9,7 @@ import {
   confirmSignUp,
   forgotPassword,
   resendCode,
-  SOMETHING_WENT_WRONG,
+  errorMessage,
 } from '@/auth/cognito';
 import { restoreSession } from '@/auth/session';
 import { useStore } from '@/state/store';
@@ -43,7 +43,7 @@ export default function Verify() {
     return () => clearInterval(id);
   }, [countdown]);
 
-  const showError = (e: unknown) => setError(e instanceof Error ? e.message : SOMETHING_WENT_WRONG);
+  const showError = (e: unknown) => setError(errorMessage(e));
 
   const onVerify = async () => {
     setError(null);
