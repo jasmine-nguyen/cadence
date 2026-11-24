@@ -120,6 +120,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
 9. [ ] **5-min benchmarks** (marked ★): ≥2 weeks apart, none in deload/goal weeks, none the day after a hard session; one steady 5-minute step, best comfortable effort.
 10. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
+11. [ ] **Saved and on the watch.** Once the dry run looks right, run it again without `--dry-run` against the local database (a second paid call). It prints `saved: N weeks, M runs`, then the COROS sync adds tomorrow plus 6 days. Check the `Cadence · …` entries on the COROS calendar have walk and run steps with heart-rate targets, and that `python -m backend.calendar_sync --dry-run` right after says `nothing to change`.
 
 ## Review nightly adjustments (CAD-39)
 

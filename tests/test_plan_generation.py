@@ -1,6 +1,7 @@
-"""The new-plan preview (`backend/plan_generation.py`): ask Claude for a multi-week plan and report.
+"""Plan generation (`backend/plan_generation.py`): settings → Claude's multi-week plan → saved → COROS week.
 
-Seam: `generate_plan(creds, goal, client=...)`. Only the Claude client (network) is faked.
+Seams: `generate_plan`, `goal_from_inputs`, `save_plan` and the command `main(argv)`. Only the system boundaries are
+faked: the Claude client (or `generate_plan` itself in `main`), COROS (`sync_calendar`) and Turso (`backend_db`).
 """
 
 import json
@@ -9,7 +10,9 @@ from datetime import date, datetime, timezone
 import pytest
 
 from backend import calendar_sync, db, plan_generation
+from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
@@ -310,20 +313,6 @@ def test_main_refuses_a_missing_or_broken_settings_file_without_asking(tmp_path,
     assert message in err and "asthma" not in err
 
 
-# [A7] Without --dry-run (saving isn't built yet) the command refuses before reading secrets or asking Claude.
-def test_main_without_dry_run_refuses_before_any_paid_call(tmp_path, monkeypatch, capsys):
-    config = tmp_path / "config.yaml"
-    config.write_text(SETTINGS_YAML)
-    monkeypatch.setattr(plan_generation, "generate_plan", _must_not_run)
-    monkeypatch.setattr(plan_generation, "get_secrets", _must_not_run)
-
-    with pytest.raises(SystemExit) as exited:
-        plan_generation.main(["--config", str(config)])
-
-    assert exited.value.code == 1
-    assert "--dry-run" in capsys.readouterr().err
-
-
 # [A5] The committed template, copied as-is (age blank), makes a valid 10-week 5K goal: Jas's first run works.
 def test_the_settings_template_builds_a_goal_as_copied():
     template = plan_generation.CONFIG_PATH.with_name("config.example.yaml")
@@ -331,3 +320,159 @@ def test_the_settings_template_builds_a_goal_as_copied():
     goal = plan_generation.goal_from_inputs(plan_generation.load_plan_inputs(template), TODAY)
 
     assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=None, health_conditions=[])
+
+
+def _seed_user(database):
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    return user_id
+
+
+def _saved_workouts(database, user_id):
+    return database.execute(
+        "SELECT plan_id, scheduled_date, type, title, steps_json, planned_duration_s, session_type, why_today, status,"
+        " adjustment_id FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))
+
+
+PLAN_RESULT = {"ok": True, "status": "ok", "plan": sample_plan(), "usage": {}, "duration_ms": 1}
+
+
+def _wire_main(database, tmp_path, monkeypatch, result, sync_error=None):
+    """Point `main` at `database`, a fake planner returning `result` and a fake sync. Returns (config, asked, synced)."""
+    config = tmp_path / "config.yaml"
+    config.write_text(SETTINGS_YAML)
+    # 14:30 UTC on Tuesday 17 Nov is Wednesday 18 Nov in Melbourne: the plan starts Monday 23 Nov, like sample_plan.
+    monkeypatch.setattr(plan_generation, "datetime",
+                        frozen_datetime(datetime(2026, 11, 17, 14, 30, tzinfo=timezone.utc)))
+    monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
+    asked, synced = [], []
+    monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: asked.append(goal) or result)
+
+    def fake_sync(database, creds, user_id, today, *args, **kwargs):
+        synced.append((user_id, today, len(_saved_workouts(database, user_id))))
+        if sync_error:
+            raise sync_error
+
+    monkeypatch.setattr(plan_generation, "sync_calendar", fake_sync)
+    return config, asked, synced
+
+
+def _exit_code(argv):
+    try:
+        return plan_generation.main(argv)
+    except SystemExit as exited:
+        return exited.code
+
+
+# A checked plan is saved in one go: one active plan with its split and rationale, and one planned row per run with
+# heart-rate watch steps the calendar sync can read. Strength sessions wait for ADR-007, so they're left out.
+def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_leaving_strength_out(backend_db):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    plan = plan_with_strength("2026-11-24", "Upper body/core")
+
+    plan_id, saved, skipped_strength = plan_generation.save_plan(
+        database, user_id, sample_goal(), plan, datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+
+    assert (saved, skipped_strength) == (40, 1), backend_name
+    [row] = database.execute(
+        "SELECT id, goal_type, target_date, days_per_week, strength_days_per_week, status, start_date, weeks_total,"
+        " rationale FROM plans WHERE user_id = ?", (user_id,))
+    assert row == {"id": plan_id, "goal_type": "5k", "target_date": "2027-01-31", "days_per_week": 4,
+                   "strength_days_per_week": 0, "status": "active", "start_date": "2026-11-23", "weeks_total": 10,
+                   "rationale": sample_plan()["rationale"]}
+
+    workouts = _saved_workouts(database, user_id)
+    assert len(workouts) == 40
+    assert "2026-11-24" not in {w["scheduled_date"] for w in workouts}  # the strength day
+    assert all((w["plan_id"], w["status"], w["adjustment_id"]) == (plan_id, "planned", None) for w in workouts)
+    by_day = {w["scheduled_date"]: w for w in workouts}
+
+    easy_walk = {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 80, "intensity_high": 125}
+    first = by_day["2026-11-23"]  # week 1, Monday: walk 5, easy run 10, walk 5
+    assert (first["type"], first["title"], first["session_type"]) == ("run", "Easy run", "easy_run")
+    assert first["why_today"] == "Builds the habit gently."
+    assert first["planned_duration_s"] == 1200
+    assert json.loads(first["steps_json"]) == [
+        easy_walk, {"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 140},
+        easy_walk]
+    assert parse_steps(first["steps_json"])[1] == 20
+
+    long_run = by_day["2026-11-29"]  # week 1, Sunday
+    assert (long_run["type"], long_run["session_type"]) == ("long", "long_easy_run")
+
+    intervals = by_day["2027-01-13"]  # week 8, Wednesday: walk 5, 4 × (hard 4.75 min, walk 2), walk 5
+    assert (intervals["type"], intervals["session_type"]) == ("run", "intervals")
+    assert json.loads(intervals["steps_json"])[1] == {"repeat": 4, "steps": [
+        {"name": "Hard run", "duration_minutes": 4.75, "intensity_low": 145, "intensity_high": 165},
+        {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 80, "intensity_high": 125}]}
+    assert intervals["planned_duration_s"] == 2220
+    assert parse_steps(intervals["steps_json"])[1] == 37
+
+
+# Without --dry-run the command saves the checked plan, then puts the coming week on COROS through the calendar
+# sync (once, after the save). Run again, it stops at the existing plan before asking Claude: a refusal costs nothing.
+def test_main_saves_the_plan_then_syncs_the_week_and_a_second_run_refuses_before_asking(
+        backend_db, env_claude_key, tmp_path, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
+
+    assert plan_generation.main(["--config", str(config)]) == 0, backend_name
+
+    assert len(asked) == 1
+    assert synced == [(user_id, date(2026, 11, 18), 40)]  # the runs were saved before the sync
+    [plan] = database.execute("SELECT status, start_date FROM plans WHERE user_id = ?", (user_id,))
+    assert plan == {"status": "active", "start_date": "2026-11-23"}
+    out = capsys.readouterr().out
+    assert "40 runs" in out
+    assert "asthma" not in out
+
+    with pytest.raises(SystemExit) as exited:
+        plan_generation.main(["--config", str(config)])
+
+    assert exited.value.code == 1
+    assert "a plan already exists" in capsys.readouterr().err
+    assert len(asked) == 1 and len(synced) == 1
+    assert len(database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,))) == 1
+
+
+# Nothing is saved or synced when the plan can't be saved cleanly: an old plan finished by hand that still has
+# planned runs from the start date on (refused before the paid call), or a reply that failed the checks.
+@pytest.mark.parametrize("old_plan_runs, result, asks, message", [
+    (True, PLAN_RESULT, 0, "an old plan still has planned runs; nothing was asked or saved"),
+    (False, {"ok": False, "status": "invalid", "error_type": "invalid", "usage": {}, "duration_ms": 1}, 1, ""),
+], ids=["old_plan_runs", "failed_reply"])
+def test_main_saves_and_syncs_nothing_when_an_old_plan_has_runs_or_the_reply_fails(
+        backend_db, env_claude_key, tmp_path, monkeypatch, capsys, old_plan_runs, result, asks, message):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    if old_plan_runs:
+        old_plan = new_id()
+        database.batch([plan_row(old_plan, user_id, status="finished"),
+                        workout_row(user_id, old_plan, day="2026-11-25")])
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, result)
+
+    assert _exit_code(["--config", str(config)]) == 1, backend_name
+
+    assert len(asked) == asks and synced == []
+    assert message in capsys.readouterr().err
+    assert database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,)) == []
+    assert len(_saved_workouts(database, user_id)) == (1 if old_plan_runs else 0)
+
+
+# A COROS sync that fails leaves the saved plan in place (the nightly check adds the week) and exits 1 with a fixed
+# message that never quotes the error.
+def test_main_keeps_the_saved_plan_when_the_coros_sync_fails(backend_db, env_claude_key, tmp_path, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    config, _, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT,
+                                   sync_error=RuntimeError("secret-token"))
+
+    assert _exit_code(["--config", str(config)]) == 1, backend_name
+
+    assert len(synced) == 1
+    assert len(_saved_workouts(database, user_id)) == 40
+    err = capsys.readouterr().err
+    assert "error: COROS sync failed (RuntimeError)" in err and "secret-token" not in err

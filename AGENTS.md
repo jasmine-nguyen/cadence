@@ -56,7 +56,8 @@ cadence/
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
-│   ├── plan_generation.py    # new multi-week plan from config.yaml (--dry-run prints it)
+│   ├── plan_generation.py    # new plan from config.yaml: saved, then COROS week (--dry-run prints it)
+│   ├── workout_steps.py      # planner blocks → coros-mcp heart-rate steps
 │   ├── plan_adjustment.py    # read-only preview of a nightly plan adjustment
 │   ├── plan_validation.py    # checks planner replies (shape + coaching rules)
 │   ├── db.py

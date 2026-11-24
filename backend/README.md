@@ -167,6 +167,9 @@ both back ends.
 - `plans.paused_until`: the last paused day when a return date was given (`pause --back`),
   NULL when paused until resumed by hand. The plan stays paused until it's resumed; the
   nightly check resumes it on that day.
+- `0004_add_plan_reasons.sql`: `workouts.why_today` and `workouts.session_type` (the
+  planner's kind of run, finer than `type`), `plans.rationale`. Written by
+  `plan_generation.py`; a resume copies them to the moved runs.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -258,11 +261,23 @@ health conditions. Those go to Claude only, and are never printed. Bad settings
 are refused before the paid call. The plan starts next Monday (Melbourne date);
 with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
 `--dry-run` writes nothing (no database, no COROS) and needs only
-`CLAUDE_API_KEY`. Saving isn't built yet, so the command needs `--dry-run` for now.
+`CLAUDE_API_KEY`.
+
+Without `--dry-run` it saves the checked plan and its runs in one transaction
+(`plans.rationale`; each run's `why_today`, `session_type` and heart-rate watch
+steps from `workout_steps.py`), then the calendar sync puts tomorrow plus 6 days
+on COROS; the nightly check adds the rest night by night. Strength sessions are
+left out until ADR-007. It refuses before the paid call when a plan already
+exists (active or paused) or an old plan still has planned runs from the start
+date on. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation [--user-id ID]
 ```
+
+Watch heart-rate bands (LTHR 153, max 169): walk 80–125, easy run 100–140,
+steady 130–153, hard 145–165.
 
 **Cost:** one paid Claude Opus call per run, likely under US$1; two if the
 first reply fails the checks below.

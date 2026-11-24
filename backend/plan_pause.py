@@ -109,7 +109,8 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     paused_on = date.fromisoformat(plan["paused_on"])
     shift = (first_day - paused_on).days  # at least 1: paused_on <= today < first_day
     rows = database.execute(
-        "SELECT id, type, title, steps_json, planned_duration_s, planned_distance_km, scheduled_date FROM workouts"
+        "SELECT id, type, title, steps_json, planned_duration_s, planned_distance_km, session_type, why_today,"
+        " scheduled_date FROM workouts"
         " WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ? ORDER BY scheduled_date",
         (plan["id"], plan["paused_on"]),
     )
@@ -126,9 +127,10 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     statements += [("UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (row["id"],)) for row, _ in moved]
     statements += [(
         "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
-        " planned_duration_s, planned_distance_km, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)",
+        " planned_duration_s, planned_distance_km, session_type, why_today, status, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)",
         (str(uuid.uuid4()), user_id, plan["id"], adjustment_id, day, row["type"], row["title"], row["steps_json"],
-         row["planned_duration_s"], row["planned_distance_km"], now),
+         row["planned_duration_s"], row["planned_distance_km"], row["session_type"], row["why_today"], now),
     ) for row, day in moved]
     statements.append(("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL WHERE id = ?", (plan["id"],)))
     database.batch(statements)  # one transaction on both back ends
