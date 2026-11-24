@@ -210,8 +210,8 @@ def test_the_suggested_week_is_asked_for_and_held_to_the_plans_weekly_split(spli
     req = client.calls[0]
     user_text = _text_of(req["messages"][-1]["content"])
     outside = re.sub(r"<coros_data>.*?</coros_data>", "", user_text, flags=re.S)
-    assert re.search(rf"\b{split.run_days} run days\b", outside), outside
-    assert re.search(rf"\b{split.strength_days} strength days?\b", outside), outside
+    assert re.search(rf"\b{split.run_days} run\b", outside), outside
+    assert re.search(rf"\b{split.strength_days} strength\b", outside), outside
     assert not re.search(r"\b(4|four) run days\b", _text_of(req["system"]).lower())
 
     # A week that breaks the split or a placement rule comes back invalid, with its problems.

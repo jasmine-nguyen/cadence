@@ -121,7 +121,7 @@ def _weekly_split_problems(week: str, workouts: list[dict], run_days: int, stren
     """`week`'s run and strength days against the split: exactly `run_days` runs (at most, in a part week) and
     at most `strength_days` strength days. Cross training counts as one of those strength days, so rest days
     are never fewer than the split leaves."""
-    kinds = Counter(w["session_type"] for w in workouts if w["session_type"] != "rest")
+    kinds = Counter(w["session_type"] for w in workouts)
     runs = sum(count for kind, count in kinds.items() if kind not in NON_RUN_SESSION_TYPES)
     problems = []
     if runs > run_days or (full and runs < run_days):

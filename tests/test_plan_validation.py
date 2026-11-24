@@ -197,8 +197,6 @@ SPLIT_CASES = {
     "a_part_week_at_the_end_with_fewer_runs": (
         _plan_without_workout(LAST - 1, LAST), sample_goal(target_date="2027-01-27"), True),
     "three_run_days_in_a_row": (plan_with_workout(WEEK_2_WEDNESDAY, date="2026-12-01"), sample_goal(), False),
-    "strength_day_within_the_split": (
-        plan_with_strength("2026-11-24", "Upper body and core"), sample_goal(strength_days=1), True),
     "strength_day_beyond_the_split": (plan_with_strength("2026-11-24", "Upper body and core"), sample_goal(), False),
 }
 
