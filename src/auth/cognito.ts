@@ -55,7 +55,8 @@ async function callCognito<T>(action: string, body: object): Promise<T> {
         'Content-Type': 'application/x-amz-json-1.1',
         'X-Amz-Target': `AWSCognitoIdentityProviderService.${action}`,
       },
-      body: JSON.stringify(body),
+      // Every call is for the app's login client.
+      body: JSON.stringify({ ClientId: cadenceConfig.userPoolClientId, ...body }),
     });
   } catch {
     throw new AuthError('offline', OFFLINE_MESSAGE);
@@ -95,7 +96,6 @@ function readTokens(reply: AuthResult, refreshToken?: string): Tokens {
 export async function signIn(email: string, password: string): Promise<Tokens> {
   const reply = await callCognito<AuthResult>('InitiateAuth', {
     AuthFlow: 'USER_PASSWORD_AUTH',
-    ClientId: cadenceConfig.userPoolClientId,
     AuthParameters: { USERNAME: email, PASSWORD: password },
   });
   return readTokens(reply);
@@ -105,7 +105,6 @@ export async function signIn(email: string, password: string): Promise<Tokens> {
 export async function refresh(refreshToken: string): Promise<Tokens> {
   const reply = await callCognito<AuthResult>('InitiateAuth', {
     AuthFlow: 'REFRESH_TOKEN_AUTH',
-    ClientId: cadenceConfig.userPoolClientId,
     AuthParameters: { REFRESH_TOKEN: refreshToken },
   });
   return readTokens(reply, refreshToken);
@@ -114,7 +113,6 @@ export async function refresh(refreshToken: string): Promise<Tokens> {
 /** Creates an unconfirmed account; Cognito emails a code to confirm it. */
 export async function signUp(email: string, password: string): Promise<void> {
   await callCognito('SignUp', {
-    ClientId: cadenceConfig.userPoolClientId,
     Username: email,
     Password: password,
     UserAttributes: [{ Name: 'email', Value: email }],
@@ -123,7 +121,6 @@ export async function signUp(email: string, password: string): Promise<void> {
 
 export async function confirmSignUp(email: string, code: string): Promise<void> {
   await callCognito('ConfirmSignUp', {
-    ClientId: cadenceConfig.userPoolClientId,
     Username: email,
     ConfirmationCode: code,
   });
@@ -132,7 +129,6 @@ export async function confirmSignUp(email: string, code: string): Promise<void> 
 /** Emails a new code to confirm the account. */
 export async function resendCode(email: string): Promise<void> {
   await callCognito('ResendConfirmationCode', {
-    ClientId: cadenceConfig.userPoolClientId,
     Username: email,
   });
 }
@@ -140,7 +136,6 @@ export async function resendCode(email: string): Promise<void> {
 /** Emails a code to reset the password. An unknown email looks like it worked. */
 export async function forgotPassword(email: string): Promise<void> {
   await callCognito('ForgotPassword', {
-    ClientId: cadenceConfig.userPoolClientId,
     Username: email,
   });
 }
@@ -151,7 +146,6 @@ export async function confirmForgotPassword(
   newPassword: string,
 ): Promise<void> {
   await callCognito('ConfirmForgotPassword', {
-    ClientId: cadenceConfig.userPoolClientId,
     Username: email,
     ConfirmationCode: code,
     Password: newPassword,

@@ -145,23 +145,25 @@ export default function Verify() {
             </View>
           )}
 
-          {countdown > 0 ? (
-            <Text variant="bodySmall" color="textMuted" center style={styles.resend}>
+          <Pressable
+            hitSlop={8}
+            disabled={countdown > 0}
+            onPress={onResend}
+            style={styles.resend}
+          >
+            <Text variant="bodySmall" color="textMuted" center>
               Resend code in{' '}
-              <Text variant="bodySmall" color="textSecondary">
-                {mmss}
-              </Text>
-            </Text>
-          ) : (
-            <Pressable hitSlop={8} onPress={onResend} style={styles.resend}>
-              <Text variant="bodySmall" color="textMuted" center>
-                Resend code in{' '}
+              {countdown > 0 ? (
+                <Text variant="bodySmall" color="textSecondary">
+                  {mmss}
+                </Text>
+              ) : (
                 <Text variant="bodySmall" weight="600" color="accentCyan">
                   Resend now
                 </Text>
-              </Text>
-            </Pressable>
-          )}
+              )}
+            </Text>
+          </Pressable>
         </View>
 
         <View style={styles.footer}>
