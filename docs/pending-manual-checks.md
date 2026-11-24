@@ -42,6 +42,17 @@ After the release, follow "App server → First time" in `backend/README.md`.
 5. [ ] **A stranger.** Sign up a second test account and call it with that token: 403, and `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
 6. [ ] **The nightly job still runs** (exactly one user).
 
+## Auth screens (CAD-11)
+
+The login uses secure storage (a native add-on), so test on a new TestFlight build, not an old one.
+
+1. [ ] **Wrong password.** Log in with your email and a wrong password: the password field turns red with "Incorrect email or password. Try again."
+2. [ ] **Real login.** Log in with your real password: Today opens, and Settings shows your email.
+3. [ ] **Stay logged in.** Close the app fully and reopen it: it opens on Today, not Login.
+4. [ ] **Offline start.** Turn on airplane mode, close and reopen the app: still on Today, not Login.
+5. [ ] **Sign out.** Settings → Sign out: back on Login. Close and reopen: still on Login.
+6. [ ] **A stranger.** Log in with a second test account (confirmed with the AWS CLI): "This account can't use Cadence." under the password field, and reopening the app stays on Login. `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
+
 ## Pause and resume (CAD-34, PR #43)
 
 https://github.com/jasmine-nguyen/cadence/pull/43

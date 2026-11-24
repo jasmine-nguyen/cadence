@@ -15,7 +15,10 @@
         "ITSAppUsesNonExemptEncryption": false
       }
     },
-    "plugins": ["expo-router"],
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
     "experiments": {
       "typedRoutes": true
     },
@@ -25,6 +28,11 @@
       },
       "eas": {
         "projectId": "5e7c5651-f70a-4930-928c-12a221766336"
+      },
+      "cadence": {
+        "apiUrl": "https://kufrfqcl74.execute-api.ap-southeast-2.amazonaws.com",
+        "userPoolId": "ap-southeast-2_8rdLEqOc7",
+        "userPoolClientId": "6d7lknc2h4gkof1vb9mcbbm3bo"
       }
     },
     "owner": "ramen_broth"
