@@ -47,8 +47,8 @@ backend/.venv/bin/python -m backend.lambda_package
 It writes `backend/build/cadence-lambda.zip` (gitignored), the file Terraform
 deploys. GitHub builds this zip itself, in a job with no AWS login, and releases
 it on merge (see `infra/main/README.md`). Inside: `backend/` (`.py` source, `prompts/`, `migrations/*.sql`,
-`*.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
-caches or `__pycache__`.
+`*.yaml` except `config.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
+caches, `__pycache__` or `config.yaml` (it holds health data; the Lambda doesn't read it).
 
 - Deps are installed as linux/arm64 (`manylinux2014_aarch64`) CPython 3.12
   wheels, not the Mac's. coros-mcp is built from its pin in `requirements.txt`
@@ -249,14 +249,19 @@ It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
 
 It runs on the Mac only until the nightly Lambda exists.
 
-## Plan generation preview
+## Plan generation
 
-Asks Claude for a new multi-week plan for a fixed example goal (5K, 10 weeks
-from next Monday, 4 run days, no strength) and prints it week by week.
-**Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`.
+Asks Claude for a new multi-week plan for the goal in `backend/config.yaml`
+and prints it week by week. Copy `config.example.yaml` to `config.yaml` first:
+it's gitignored and never ships in the Lambda zip, because it holds age and
+health conditions. Those go to Claude only, and are never printed. Bad settings
+are refused before the paid call. The plan starts next Monday (Melbourne date);
+with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
+`--dry-run` writes nothing (no database, no COROS) and needs only
+`CLAUDE_API_KEY`. Saving isn't built yet, so the command needs `--dry-run` for now.
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
 ```
 
 **Cost:** one paid Claude Opus call per run, likely under US$1; two if the

@@ -4,11 +4,11 @@ Seam: `generate_plan(creds, goal, client=...)`. Only the Claude client (network)
 """
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
-from backend import plan_generation, secrets
+from backend import calendar_sync, db, plan_generation
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.fake_claude_client import FakeClient
 from tests.support.frozen_clock import frozen_datetime
@@ -135,20 +135,51 @@ def test_generate_plan_without_a_claude_key_is_an_api_error_not_a_crash():
     assert isinstance(result["duration_ms"], int)
 
 
-# [A3] The example goal always starts on the coming Monday (never today) and lasts exactly ten weeks.
-@pytest.mark.parametrize("today", [date(2026, 11, 23) + timedelta(days=offset) for offset in range(7)],
-                         ids=["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
-def test_example_goal_is_ten_weeks_from_the_coming_monday(today):
-    goal = plan_generation.example_goal(today)
-
-    start, target = date.fromisoformat(goal["start_date"]), date.fromisoformat(goal["target_date"])
-    assert start.weekday() == 0 and 1 <= (start - today).days <= 7
-    assert target.weekday() == 6 and (target - start).days == 69
-    assert (goal["goal_type"], goal["weeks_total"], goal["run_days"], goal["strength_days"]) == ("5k", 10, 4, 0)
+# Jas's settings (`backend/config.yaml`, as yaml.safe_load reads it). Wednesday 25 Nov 2026 → start Monday 30 Nov.
+SETTINGS = {
+    "goal": "5k", "target_date": None, "run_days": 4, "strength_days": 0, "running_background": "getting-back",
+    "runs_per_week_now": 2, "injuries": [], "age": 47, "health_conditions": ["asthma"],
+}
+TODAY = date(2026, 11, 25)
+HEALTH = {"age": 47, "health_conditions": ["asthma"]}
 
 
-# [A4] The printout groups workouts under their week, flags deloads, and says nothing was saved.
-def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_saved():
+@pytest.mark.parametrize("changes, expected", [
+    ({}, sample_goal(start_date="2026-11-30", target_date="2027-02-07", **HEALTH)),  # 5K: 10 weeks
+    ({"goal": "habit"}, sample_goal(goal_type="habit", start_date="2026-11-30", target_date="2027-01-24",
+                                    weeks_total=8, **HEALTH)),
+    ({"goal": "10k"}, sample_goal(goal_type="10k", start_date="2026-11-30", target_date="2027-02-21",
+                                  weeks_total=12, **HEALTH)),
+    ({"target_date": date(2027, 2, 28), "injuries": ["left knee"], "age": None, "health_conditions": []},
+     sample_goal(start_date="2026-11-30", target_date="2027-02-28", weeks_total=13, injuries=["left knee"],
+                 age=None, health_conditions=[])),
+    ({"strength_days": 2}, "ADR-007"),
+    ({"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
+    ({"target_date": date(2027, 6, 6)}, "target_date"),  # 27 weeks: over the 26-week limit
+    ({"running_background": "elite"}, "running_background"),
+    ({"runs_per_week_now": 9}, "runs_per_week_now"),
+    ({"age": 140}, "age"),
+    ({"health_conditions": "asthma"}, "health_conditions"),
+    ({"injuries": "left knee"}, "injuries"),
+], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "strength_waits",
+        "target_before_start", "target_too_far", "bad_background", "bad_runs_now", "bad_age",
+        "conditions_not_a_list", "injuries_not_a_list"])
+def test_goal_from_inputs_builds_the_planner_goal_from_settings_or_refuses_without_health_values(changes, expected):
+    inputs = {**SETTINGS, **changes}
+
+    if isinstance(expected, dict):
+        assert plan_generation.goal_from_inputs(inputs, TODAY) == expected
+        return
+    with pytest.raises(plan_generation.PlanInputsError) as refused:
+        plan_generation.goal_from_inputs(inputs, TODAY)
+    message = str(refused.value)
+    assert expected in message
+    for health_value in ("asthma", "140", "47"):
+        assert health_value not in message
+
+
+# [A4] The printout groups workouts under their week and flags deloads.
+def test_format_plan_lists_each_week_with_its_workouts():
     plan = plan_with_strength("2026-11-24", "Upper body/core")
     strength = next(w for w in plan["workouts"] if w["session_type"] == "strength")
     strength.update(hr_target="", why_today="Keeps your core strong between runs.")
@@ -163,7 +194,6 @@ def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_save
     assert lines[week1 + 3].startswith("  Tue 11-24") and " - " in lines[week1 + 3]
     assert "why: Keeps your core strong" in lines[week1 + 4]
     assert f"Why: {plan['rationale']}" in out
-    assert "Nothing was saved" in out
 
 
 def test_format_plan_marks_benchmark_workouts():
@@ -178,34 +208,69 @@ def test_format_plan_marks_benchmark_workouts():
     assert others and not any("★" in line for line in others)
 
 
-# [A5] main takes CLAUDE_API_KEY from the environment when .env leaves it empty, and exits 0 only with a plan.
+SETTINGS_YAML = """\
+goal: 5k
+target_date:
+run_days: 4
+strength_days: 0
+running_background: getting-back
+runs_per_week_now: 2
+injuries: []
+age: 47
+health_conditions: [asthma]
+"""
+
+
+def _must_not_run(*args, **kwargs):
+    raise AssertionError("a dry run must not touch the database or COROS")
+
+
+# A dry run reads the settings file, asks the planner with the goal from it (age and health included, next Monday
+# counted from Melbourne's date, the Claude key taken from the environment when .env leaves it empty), prints the
+# plan and writes nothing. It exits 0 only with a plan.
 @pytest.mark.parametrize("result, code", [
     ({"ok": True, "status": "ok", "plan": sample_plan(), "usage": {}, "duration_ms": 1}, 0),
     ({"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}, 1),
 ], ids=["plan", "no_plan"])
-def test_main_uses_the_environment_key_and_exits_by_result(env_claude_key, monkeypatch, capsys, result, code):
+def test_main_dry_run_asks_with_the_settings_goal_and_writes_nothing(env_claude_key, tmp_path, monkeypatch, capsys,
+                                                                    result, code):
+    config = tmp_path / "config.yaml"
+    config.write_text(SETTINGS_YAML)
+    # 14:30 UTC on Tuesday 24 Nov is already Wednesday 25 Nov in Melbourne.
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc)))
+    for module, name in ((plan_generation, "connect"), (plan_generation, "sync_calendar"),
+                         (db, "connect"), (calendar_sync, "sync_calendar")):
+        monkeypatch.setattr(module, name, _must_not_run, raising=False)
     seen = []
     monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: seen.append((creds, goal)) or result)
 
-    assert plan_generation.main() == code
+    assert plan_generation.main(["--dry-run", "--config", str(config)]) == code
 
     (creds, goal), = seen
     assert creds["CLAUDE_API_KEY"] == "sk-from-env"
+    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=47, health_conditions=["asthma"])
     out = capsys.readouterr().out
-    assert f"({goal['weeks_total']} weeks)" in out
+    assert "(10 weeks)" in out
+    assert "asthma" not in out
     assert ("Week 1" in out) is (code == 0)
+    if code == 0:
+        assert "Dry run: nothing was saved." in out
 
 
-# [A6] main counts "next Monday" from Melbourne's date, not UTC's.
-def test_main_starts_the_example_from_melbournes_date(tmp_path, monkeypatch):
-    # 14:30 UTC on Sunday 22 Nov is already Monday 23 Nov in Melbourne → start the following Monday.
-    monkeypatch.chdir(tmp_path)
-    secrets.clear_cache()
-    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc)))
-    seen = []
-    monkeypatch.setattr(plan_generation, "generate_plan",
-                        lambda creds, goal: seen.append(goal) or {"ok": False, "status": "x"})
+# A missing or broken settings file is a fixed error before any paid call; it never quotes the file.
+@pytest.mark.parametrize("text, message", [
+    (None, "no settings file at"),
+    ("age: 47\nhealth_conditions: [asthma\n", "isn't valid YAML"),
+], ids=["missing", "broken_yaml"])
+def test_main_refuses_a_missing_or_broken_settings_file_without_asking(tmp_path, monkeypatch, capsys, text, message):
+    config = tmp_path / "config.yaml"
+    if text is not None:
+        config.write_text(text)
+    monkeypatch.setattr(plan_generation, "generate_plan", _must_not_run)
 
-    plan_generation.main()
+    with pytest.raises(SystemExit) as exited:
+        plan_generation.main(["--dry-run", "--config", str(config)])
 
-    assert seen[0]["start_date"] == "2026-11-30"
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert message in err and "asthma" not in err

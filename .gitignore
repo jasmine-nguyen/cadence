@@ -66,6 +66,9 @@ backend/.data/
 backend/build/
 backend/package/
 
+# Plan-generation goal settings (age, health conditions); config.example.yaml is committed
+backend/config.yaml
+
 # Local credentials file
 creds.json
 

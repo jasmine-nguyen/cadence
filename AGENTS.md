@@ -56,13 +56,13 @@ cadence/
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
-│   ├── plan_generation.py    # read-only preview of a new multi-week plan
+│   ├── plan_generation.py    # new multi-week plan from config.yaml (--dry-run prints it)
 │   ├── plan_adjustment.py    # read-only preview of a nightly plan adjustment
 │   ├── plan_validation.py    # checks planner replies (shape + coaching rules)
 │   ├── db.py
 │   ├── migrations/           # numbered SQL files, applied by python -m backend.db
 │   ├── secrets.py            # Secrets Manager in AWS, .env locally
-│   ├── config.yaml
+│   ├── config.yaml           # goal settings (gitignored; copy config.example.yaml)
 │   ├── lambda_package.py     # builds the Lambda zip: python -m backend.lambda_package
 │   ├── lambda-requirements.txt  # pinned deps coros-mcp needs (installed --no-deps)
 │   └── prompts/
@@ -151,6 +151,7 @@ Follow these for every Python file and environment variable you name:
 - The nightly check saves today's results: done (+ activity id and actuals; partly done = done with fewer minutes) or missed. Done never goes back to missed; a run after 22:00 stays missed for now. Unplanned runs are saved as done one-offs (`plan_id` NULL, no `coros_name`); the day read leaves them out.
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night unless the plan is paused.
 - Pause/resume: `python -m backend.plan_pause`. Resume moves remaining planned runs by the days paused (replace, don't edit) and re-syncs COROS. `pause --back <first day back>` stores `paused_until` (the last day off); the nightly check resumes the plan that night, the same way. A paused plan's runs are never live before a resume.
+- `backend/config.yaml` (the plan-generation goal settings) holds age and health conditions: it's gitignored, left out of the Lambda zip, and its values go to Claude only, never into output, logs or error messages.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).
 - Speediance details: see the Speediance GM2 Integration — Technical Findings page.
