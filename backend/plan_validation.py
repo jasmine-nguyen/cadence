@@ -1,0 +1,224 @@
+"""Checks a planner reply (a new plan or a nightly adjustment) before anything uses it: its shape first,
+then the coaching rules. Each check returns a list of plain problems, empty when the reply passes.
+
+Problems name only dates, workout ids, session types, minutes and rules, never health or cycle data,
+because they are sent back to the planner for its one retry.
+"""
+
+from collections import Counter, defaultdict
+from datetime import date, timedelta
+
+from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
+
+HARD_SESSION_TYPES = ("intervals", "fartlek")
+
+_TYPES = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool, "null": type(None)}
+
+
+def check_shape(value, schema: dict, path: str = "reply") -> list[str]:
+    """Problems with `value` against a structured-output schema (type, enum, required, additionalProperties,
+    items, anyOf: the only features the planner schemas use)."""
+    if "anyOf" in schema:
+        options = [check_shape(value, option, path) for option in schema["anyOf"]]
+        return [] if any(not problems for problems in options) else min(options, key=len)
+    expected = schema.get("type")
+    if expected and (not isinstance(value, _TYPES[expected]) or (expected == "integer" and isinstance(value, bool))):
+        return [f"{path}: expected {expected}, got {type(value).__name__}"]
+    if "enum" in schema and value not in schema["enum"]:
+        return [f"{path}: {value!r} is not one of {', '.join(schema['enum'])}"]
+    problems = []
+    if expected == "object":
+        properties = schema.get("properties", {})
+        problems += [f"{path}.{name}: missing" for name in schema.get("required", []) if name not in value]
+        if schema.get("additionalProperties") is False:
+            problems += [f"{path}.{name}: not an allowed field" for name in value if name not in properties]
+        for name, child in properties.items():
+            if name in value:
+                problems += check_shape(value[name], child, f"{path}.{name}")
+    if expected == "array" and "items" in schema:
+        for index, item in enumerate(value):
+            problems += check_shape(item, schema["items"], f"{path}[{index}]")
+    return problems
+
+
+def _date(text):
+    try:
+        return date.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def _run_seconds(workout: dict) -> int:
+    return sum(block["repeat"] * sum(step["duration_s"] for step in block["steps"] if step["kind"] == "run")
+               for block in workout["blocks"])
+
+
+def _volume_limit(baseline_s: float) -> float:
+    """The most a week may hold after `baseline_s`: +20% while under 60 min, else +10%, plus a minute
+    for whole-minute rounding."""
+    return baseline_s * (1.20 if baseline_s < 3600 else 1.10) + 60
+
+
+def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
+    """Leg strength (a strength title without "upper" or "core") the day before or after a run."""
+    run_dates = {_date(w["date"]) for w in workouts if w["session_type"] != "strength"}
+    problems = []
+    for workout in workouts:
+        title = workout["title"].lower()
+        if workout["session_type"] != "strength" or "upper" in title or "core" in title:
+            continue
+        day = _date(workout["date"])
+        if day and {day - timedelta(days=1), day + timedelta(days=1)} & run_dates:
+            problems.append(f"{workout['date']}: leg strength next to a run day; make it upper-body/core "
+                            "(say so in its title) or move it")
+    return problems
+
+
+def _one_per_date_problems(workouts: list[dict]) -> list[str]:
+    dates = Counter(w["date"] for w in workouts if _date(w["date"]))
+    return [f"{day}: more than one workout on one date" for day, count in dates.items() if count > 1]
+
+
+def _week_finder(items: list[dict]):
+    """A function giving the plan weeks a date could fall in, worked out from the coming week's dated, numbered
+    items: each pins the plan's start to a 7-day range, and their overlap holds the start. One week when the
+    overlap settles it, two when the date sits near a boundary it doesn't, none when the items don't agree."""
+    lo, hi = date.min, date.max
+    for item in items:
+        day = _date(item["date"])
+        if day is None:
+            continue
+        latest = day - timedelta(weeks=item["week"] - 1)
+        lo, hi = max(lo, latest - timedelta(days=6)), min(hi, latest)
+    if lo > hi or hi == date.max:
+        return lambda day: set()
+    # The start lies in at most 7 days, so the earliest and latest possible starts cover every possible week.
+    # shortcut: guesses the week from the coming week alone; send the plan's start date in the situation to
+    # make it exact.
+    return lambda day: {(day - hi).days // 7 + 1, (day - lo).days // 7 + 1}
+
+
+def _hard_session_problems(workouts: list[dict]) -> list[str]:
+    hard = Counter(w["week"] for w in workouts if w["session_type"] in HARD_SESSION_TYPES)
+    return [f"week {week}: {count} interval/fartlek sessions; at most one a week" for week, count in
+            sorted(hard.items()) if count > 1]
+
+
+def check_new_plan(reply, goal: dict) -> list[str]:
+    """Problems with a new plan for `goal`: its shape, then dates, weeks, hard sessions, leg strength and
+    the 10% rule."""
+    problems = check_shape(reply, NEW_PLAN_JSON_SCHEMA)
+    if problems:
+        return problems
+    start, target, weeks_total = _date(goal["start_date"]), _date(goal["target_date"]), goal["weeks_total"]
+    if reply["weeks_total"] != weeks_total:
+        problems.append(f"weeks_total is {reply['weeks_total']}; the goal has {weeks_total} weeks")
+    if [week["week"] for week in reply["weeks"]] != list(range(1, weeks_total + 1)):
+        problems.append(f"weeks must be numbered 1 to {weeks_total}, in order")
+
+    workouts = reply["workouts"]
+    dates = [_date(w["date"]) for w in workouts]
+    for workout, day in zip(workouts, dates):
+        if day is None:
+            problems.append(f"{workout['date']!r}: not a YYYY-MM-DD date")
+        elif not start <= day <= target:
+            problems.append(f"{workout['date']}: outside the plan ({goal['start_date']} to {goal['target_date']})")
+        elif workout["week"] != (day - start).days // 7 + 1:
+            problems.append(f"{workout['date']}: is in week {(day - start).days // 7 + 1}, not week {workout['week']}")
+    known = [day for day in dates if day]
+    if known != sorted(known):
+        problems.append("workouts must be in date order")
+    problems += _one_per_date_problems(workouts)
+    problems += _hard_session_problems(workouts)
+    problems += _strength_next_to_run_problems(workouts)
+
+    run_s = defaultdict(int)
+    for workout in workouts:
+        run_s[workout["week"]] += _run_seconds(workout)
+    deload = {week["week"]: week["deload"] for week in reply["weeks"]}
+    last_full = None  # the last non-deload week's run seconds, so the week after a deload may rebound
+    for week in range(1, weeks_total + 1):
+        if week > 1:
+            baseline = max(run_s[week - 1], last_full or 0)
+            if run_s[week] > _volume_limit(baseline):
+                problems.append(f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over the 10% rule "
+                                "(20% while under 60 min a week)")
+        if not deload.get(week):
+            last_full = run_s[week]
+    return problems
+
+
+def check_adjustment(reply, situation: dict) -> list[str]:
+    """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week,
+    then the week after the changes (hard sessions, leg strength, minutes)."""
+    problems = check_shape(reply, ADJUSTMENT_JSON_SCHEMA)
+    if problems:
+        return problems
+    changes, today = reply["changes"], situation["today"]
+    if reply["no_change"] != (not changes):
+        problems.append("no_change must be true exactly when changes is empty")
+    upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
+    missed_today = {o["workout_id"] for o in situation["today_outcomes"]}
+    first, last = _date(today) + timedelta(days=1), _date(today) + timedelta(days=7)
+    ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
+    problems += [f"{workout_id}: changed more than once" for workout_id, count in ids.items() if count > 1]
+
+    # Today's outcomes carry no session_type or minutes, so the week view holds only `upcoming` items: a missed
+    # workout moved from today adds 0 minutes and isn't counted in the hard-session cap or the leg-strength rule.
+    after = {workout_id: dict(item) for workout_id, item in upcoming.items()}
+    for index, change in enumerate(changes):
+        action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
+        where = f"change {index + 1} ({action} {workout_id or 'new'})"
+        day = _date(change["date"])
+        if day is None or not first <= day <= last:
+            problems.append(f"{where}: date {change['date']!r} must be from {first} to {last}")
+        if action == "add":
+            if workout_id or change["from_date"]:
+                problems.append(f"{where}: an add has an empty workout_id and from_date")
+        elif workout_id in upcoming:
+            if change["from_date"] != upcoming[workout_id]["date"]:
+                problems.append(f"{where}: from_date must be its current date {upcoming[workout_id]['date']}")
+        elif not (action == "move" and workout_id in missed_today and change["from_date"] == today):
+            problems.append(f"{where}: not a workout in the coming week (or today's, for a move)")
+            continue
+        if action in ("move", "remove") and workout is not None:
+            problems.append(f"{where}: workout must be null for a {action}")
+        if action in ("add", "modify"):
+            if workout is None:
+                problems.append(f"{where}: an {action} needs the new workout")
+            elif workout["date"] != change["date"]:
+                problems.append(f"{where}: workout date {workout['date']} isn't the change date {change['date']}")
+        if action == "remove" and change["date"] != change["from_date"]:
+            problems.append(f"{where}: a remove's date must be its from_date")
+
+        if action == "remove":
+            after.pop(workout_id, None)
+        elif action == "move" and workout_id in after:
+            after[workout_id]["date"] = change["date"]
+        elif workout is not None:
+            after[workout_id or f"new-{index}"] = dict(workout)
+
+    # Only problems the changes cause: a coming week that already broke a rule doesn't block every night.
+    before_items, after_items = list(upcoming.values()), list(after.values())
+    # A moved or new workout counts in every plan week its date could fall in: when the coming week can't tell
+    # which, the cap holds for both. Unknown (no weeks) keeps the workout's own week.
+    week_of = _week_finder(before_items)
+    hard_view = []
+    for workout_id, item in after.items():
+        day = _date(item["date"])
+        weeks = week_of(day) if day and item != upcoming.get(workout_id) else set()
+        hard_view += [dict(item, week=week) for week in sorted(weeks)] or [item]
+    # Gap: a missed hard session moved from today isn't counted in the weekly hard-session cap until
+    # today_outcomes carry session_type.
+    rules = (_one_per_date_problems, _hard_session_problems, _strength_next_to_run_problems)
+    before_rules = [problem for rule in rules for problem in rule(before_items)]
+    problems += [problem for rule in (_one_per_date_problems, _strength_next_to_run_problems)
+                 for problem in rule(after_items) if problem not in before_rules]
+    problems += [problem for problem in _hard_session_problems(hard_view) if problem not in before_rules]
+    # The upcoming items carry no blocks, so total minutes stand in for run time here.
+    before_min = sum(item["duration_min"] for item in before_items)
+    after_min = sum(item["duration_min"] for item in after_items)
+    if after_min * 60 > _volume_limit(before_min * 60):
+        problems.append(f"coming week: {after_min} min after {before_min}; over the 10% rule "
+                        "(20% while under 60 min a week)")
+    return problems

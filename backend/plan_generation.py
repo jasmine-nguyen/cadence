@@ -3,7 +3,7 @@
 Run from the repo root:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
 
-Cost: each run is one paid Claude call (Opus, likely under $1). The prompts are
+Cost: each run is one paid Claude call (Opus, likely under $1), two if the first reply fails the checks. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/plan_generation.md`.
 """
 
@@ -53,9 +53,15 @@ def format_workout_lines(workout: dict) -> list[str]:
     ]
 
 
+def format_failure(label: str, result: dict) -> str:
+    """A failed result's line (e.g. "No plan: status=..."), then any problems its reply failed."""
+    return "\n".join([f"{label}: status={result.get('status')} error_type={result.get('error_type')}"]
+                     + [f"  - {problem}" for problem in result.get("problems", [])])
+
+
 def format_plan(result: dict) -> str:
     if not result.get("ok"):
-        return f"No plan: status={result.get('status')} error_type={result.get('error_type')}"
+        return format_failure("No plan", result)
     plan = result["plan"]
     lines = []
     for week in plan.get("weeks", []):

@@ -25,11 +25,15 @@ def text_block(text):
 class FakeClient:
     """Pretend anthropic client: records `beta.messages.create(**kwargs)`.
 
-    Replies with a thinking block then `text`, or with `content` exactly as given."""
+    Replies with a thinking block then `text`, or with `content` exactly as given. `texts` gives one reply
+    text per call instead (the last one repeats), and `stop_reasons` one stop reason per call likewise."""
 
-    def __init__(self, text=None, stop_reason="end_turn", error=None, content=_THINKING_THEN_TEXT):
+    def __init__(self, text=None, stop_reason="end_turn", error=None, content=_THINKING_THEN_TEXT, texts=None,
+                 stop_reasons=None):
         self.text = text
+        self.texts = list(texts) if texts else None
         self.stop_reason = stop_reason
+        self.stop_reasons = list(stop_reasons) if stop_reasons else None
         self.error = error
         self.content = content
         self.calls = []
@@ -43,12 +47,15 @@ class FakeClient:
         self.calls.append(kwargs)
         if self.error:
             raise self.error
+        text = self.texts[min(len(self.calls), len(self.texts)) - 1] if self.texts else self.text
+        stop_reason = (self.stop_reasons[min(len(self.calls), len(self.stop_reasons)) - 1] if self.stop_reasons
+                       else self.stop_reason)
         content = self.content
         if content is _THINKING_THEN_TEXT:
             content = [SimpleNamespace(type="thinking", thinking="considering HRV", signature="sig")]
-            if self.text is not None:
-                content.append(text_block(self.text))
+            if text is not None:
+                content.append(text_block(text))
         return SimpleNamespace(
-            id="msg_test", type="message", role="assistant", model="claude-opus-5-5", stop_reason=self.stop_reason,
+            id="msg_test", type="message", role="assistant", model="claude-opus-5-5", stop_reason=stop_reason,
             content=content, usage=SimpleNamespace(input_tokens=4200, output_tokens=1900),
         )

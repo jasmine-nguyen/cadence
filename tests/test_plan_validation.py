@@ -1,0 +1,173 @@
+"""Planner reply checks (`backend/plan_validation.py`): a new plan or a nightly adjustment is checked for
+shape, then for the coaching rules, before anything can use it.
+
+Seam: `check_new_plan(reply, goal)` and `check_adjustment(reply, situation)`, which return a list of
+problems (empty when the reply passes).
+"""
+
+import pytest
+
+from backend.plan_validation import check_adjustment, check_new_plan
+from tests.support.plan_goals import sample_goal
+from tests.support.plan_replies import (
+    RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, sample_adjustment,
+    sample_plan, sample_situation,
+)
+
+LAST = len(sample_plan()["workouts"]) - 1
+WEEK_8_MONDAY = next(i for i, w in enumerate(sample_plan()["workouts"]) if w["week"] == 8)
+EASY_RUN = dict(sample_plan()["workouts"][0], date="2026-11-27")  # 20 min, 10 of them running
+
+
+def _minutes(week, per_run):
+    minutes = list(RUN_MINUTES)
+    minutes[week - 1] = per_run
+    return sample_plan(run_minutes=tuple(minutes))
+
+
+PLAN_CASES = {
+    # Good: +20% while under 60 min a week, and the rebound after the week-4 deload.
+    "valid": (sample_plan(), True),
+    "upper_body_strength_next_to_a_run": (plan_with_strength("2026-11-24", "Upper body and core"), True),
+    # Shape.
+    "missing_field": (plan_without("rationale"), False),
+    "bool_as_integer": (plan_with(weeks_total=True), False),
+    "unknown_session_type": (plan_with_workout(0, session_type="tempo"), False),
+    "string_for_an_array": (plan_with(workouts="none"), False),
+    # Coaching rules.
+    "weeks_total_not_the_goal": (plan_with(weeks_total=9), False),
+    "workout_after_target_date": (plan_with_workout(LAST, date="2027-02-01"), False),
+    "workout_before_start_date": (plan_with_workout(0, date="2026-11-22"), False),
+    "week_wrong_for_its_date": (plan_with_workout(0, week=2), False),
+    "two_workouts_on_one_date": (plan_with_workout(1, date="2026-11-23"), False),
+    "intervals_and_fartlek_in_one_week": (plan_with_workout(WEEK_8_MONDAY, session_type="fartlek"), False),
+    "leg_strength_next_to_a_run": (plan_with_strength("2026-11-24", "Legs and glutes"), False),
+    "over_10_percent_above_60_min": (_minutes(6, 18), False),  # 64 → 72 min
+    "over_20_percent_under_60_min": (_minutes(2, 13), False),  # 40 → 52 min
+}
+
+ADJUSTMENT_CASES = {
+    "move_missed_run_from_today": (sample_adjustment(), True),
+    "no_change": (sample_adjustment(no_change=True), True),
+    "no_change_with_changes": (dict(sample_adjustment(), no_change=True), False),
+    "changes_without_no_change": (dict(sample_adjustment(), changes=[]), False),
+    "date_on_today": (sample_adjustment(change("move", "w-2", "2026-11-26", "2026-11-24")), False),
+    "date_beyond_the_week": (sample_adjustment(change("move", "w-2", "2026-11-26", "2026-12-02")), False),
+    "unknown_workout_id": (sample_adjustment(change("move", "w-9", "2026-11-26", "2026-11-27")), False),
+    "move_carrying_a_workout": (
+        sample_adjustment(change("move", "w-2", "2026-11-26", "2026-11-27", workout=EASY_RUN)), False),
+    "remove_with_a_different_date": (sample_adjustment(change("remove", "w-2", "2026-11-26", "2026-11-27")), False),
+    "workout_date_not_the_change_date": (  # a modify of w-2 on the 26th whose workout says the 27th
+        sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", workout=EASY_RUN)), False),
+    "same_workout_changed_twice": (sample_adjustment(change("move", "w-2", "2026-11-26", "2026-11-27"),
+                                                     change("remove", "w-2", "2026-11-26", "2026-11-26")), False),
+    "add_pushes_minutes_past_the_limit": (  # 30 → 50 min in the coming week
+        sample_adjustment(change("add", date="2026-11-27", workout=EASY_RUN)), False),
+}
+
+
+@pytest.mark.parametrize(
+    "check, reply, context, passes",
+    [(check_new_plan, reply, sample_goal(), passes) for reply, passes in PLAN_CASES.values()]
+    + [(check_adjustment, reply, sample_situation(), passes) for reply, passes in ADJUSTMENT_CASES.values()],
+    ids=[f"plan-{name}" for name in PLAN_CASES] + [f"adjustment-{name}" for name in ADJUSTMENT_CASES],
+)
+def test_replies_that_break_the_shape_or_a_coaching_rule_get_problems_and_good_ones_get_none(
+        check, reply, context, passes):
+    problems = check(reply, context)
+
+    assert isinstance(problems, list) and all(isinstance(problem, str) for problem in problems)
+    if passes:
+        assert problems == []
+    else:
+        assert problems, "a broken reply must be reported"
+
+
+def _upcoming(workout_id, day, week, session_type, minutes=30):
+    title = {"intervals": "Intervals", "fartlek": "Fartlek"}.get(session_type, "Easy run")
+    return {"workout_id": workout_id, "date": day, "week": week, "session_type": session_type, "title": title,
+            "duration_min": minutes}
+
+
+# Saturday 28 Nov: plan week 1 ends Sunday 29 Nov, week 2 starts Monday 30 Nov.
+WEEK_EDGE = dict(sample_situation(), today="2026-11-28", today_outcomes=[], upcoming=[
+    _upcoming("w-a", "2026-11-29", 1, "intervals"), _upcoming("w-e", "2026-11-30", 2, "easy_run"),
+    _upcoming("w-b", "2026-12-01", 2, "intervals"),
+])
+FARTLEK_ON_MONDAY = dict(sample_plan()["workouts"][0], date="2026-11-30", week=2, session_type="fartlek",
+                         title="Fartlek", duration_min=30)
+
+COMING_WEEK_CASES = {
+    # [A7] A move within its week that keeps the rules passes.
+    "move_easy_run_within_its_week": (sample_adjustment(change("move", "w-e", "2026-11-30", "2026-12-02")), True),
+    # [A8] Nothing before today may change.
+    "date_before_today": (sample_adjustment(change("move", "w-e", "2026-11-30", "2026-11-27")), False),
+    # [A9] from_date must be the workout's current date.
+    "from_date_not_its_current_date": (sample_adjustment(change("move", "w-e", "2026-12-02", "2026-12-03")), False),
+    # [A10] A modify that makes a second hard session in a week.
+    "modify_makes_a_second_hard_session": (
+        sample_adjustment(change("modify", "w-e", "2026-11-30", "2026-11-30", workout=FARTLEK_ON_MONDAY)), False),
+    # [A11] Moving Sunday's intervals (week 1) to a free Wednesday puts two hard sessions in plan week 2.
+    "move_hard_session_into_a_week_that_has_one": (
+        sample_adjustment(change("move", "w-a", "2026-11-29", "2026-12-02")), False),
+    # [A12] A move onto a date that already has a workout makes two workouts on one date.
+    "move_onto_a_date_that_has_a_workout": (
+        sample_adjustment(change("move", "w-e", "2026-11-30", "2026-12-01")), False),
+    # Strength added the day after Tuesday's run: leg strength fails, upper body passes.
+    "add_leg_strength_next_to_a_run": (sample_adjustment(change("add", date="2026-12-02", workout=dict(
+        FARTLEK_ON_MONDAY, date="2026-12-02", session_type="strength", title="Legs", duration_min=10))), False),
+    "add_upper_body_strength_next_to_a_run": (sample_adjustment(change("add", date="2026-12-02", workout=dict(
+        FARTLEK_ON_MONDAY, date="2026-12-02", session_type="strength", title="Upper body", duration_min=10))), True),
+}
+
+
+@pytest.mark.parametrize("reply, passes", COMING_WEEK_CASES.values(), ids=COMING_WEEK_CASES)
+def test_adjustment_changes_are_checked_against_the_coming_week_across_a_plan_week_boundary(reply, passes):
+    problems = check_adjustment(reply, WEEK_EDGE)
+
+    assert (problems == []) is passes, problems
+
+
+def _reordered(plan, field, i, j):
+    plan[field][i], plan[field][j] = plan[field][j], plan[field][i]
+    return plan
+
+
+MORE_PLAN_CASES = {
+    "extra_field": plan_with(notes="extra"),  # [A3]
+    "not_a_date": plan_with_workout(0, date="23/11/2026"),  # [A4]
+    "workouts_out_of_date_order": _reordered(sample_plan(), "workouts", 0, 1),  # [A5]
+    "weeks_out_of_order": _reordered(sample_plan(), "weeks", 0, 1),  # [A5]
+    "too_few_weeks_listed": plan_with(weeks=sample_plan()["weeks"][:9]),  # [A5]
+}
+
+
+@pytest.mark.parametrize("reply", MORE_PLAN_CASES.values(), ids=MORE_PLAN_CASES)
+def test_a_plan_with_an_unknown_field_a_bad_date_or_out_of_order_entries_gets_problems(reply):
+    assert check_new_plan(reply, sample_goal())
+
+
+# Jas's usual Tue/Thu/Sat/Sun runs, plan starting Mon 23 Nov. Saturday 28 Nov: no workout sits on a Monday, so
+# the coming week alone can't tell whether week 2 starts on Mon 30 Nov or Tue 1 Dec.
+TUE_THU_SAT_SUN = dict(sample_situation(), today="2026-11-28", today_outcomes=[], upcoming=[
+    _upcoming("w-a", "2026-11-29", 1, "intervals"), _upcoming("w-b", "2026-12-01", 2, "intervals"),
+    _upcoming("w-c", "2026-12-03", 2, "easy_run"), _upcoming("w-d", "2026-12-05", 2, "easy_run"),
+])
+
+
+TUE_THU_SAT_SUN_CASES = {
+    # [A13] Sunday's intervals moved to Monday sit in the same 7 days as Tuesday's, back to back: when the
+    # week a date falls in can't be told, the cap must still hold rather than let both through.
+    "hard_session_moved_onto_the_unsettled_monday": (
+        sample_adjustment(change("move", "w-a", "2026-11-29", "2026-11-30")), False),
+    # [A14] Tuesday's intervals moved to Wednesday stay in plan week 2, which the coming week settles: no false alarm.
+    "hard_session_moved_within_its_settled_week": (
+        sample_adjustment(change("move", "w-b", "2026-12-01", "2026-12-02")), True),
+}
+
+
+@pytest.mark.parametrize("reply, passes", TUE_THU_SAT_SUN_CASES.values(), ids=TUE_THU_SAT_SUN_CASES)
+def test_a_moved_hard_session_is_capped_in_every_week_it_could_fall_in_without_false_alarms(reply, passes):
+    problems = check_adjustment(reply, TUE_THU_SAT_SUN)
+
+    assert (problems == []) is passes, problems
