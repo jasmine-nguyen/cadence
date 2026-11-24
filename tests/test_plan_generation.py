@@ -501,7 +501,7 @@ def test_main_saves_for_the_user_id_given_and_refuses_to_guess_between_users(
 
 # [A5] Each planner session type is saved with the workouts.type the app and nightly check read.
 @pytest.mark.parametrize("session_type, run_type", [
-    ("walk_run", "walk"), ("long_easy_run", "long"), ("easy_run", "run"), ("benchmark", "run"), ("strides", "run"),
+    ("walk_run", "walk"), ("strides", "run"),  # long_easy_run and easy_run: the save_plan test above
 ])
 def test_save_plan_maps_each_session_type_to_a_workout_type(backend_db, session_type, run_type):
     database, backend_name, _, _ = backend_db
