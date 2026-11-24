@@ -195,6 +195,12 @@ SPLIT_WEEKS = {
         WeeklySplit(3, 1), week_of(RUN, UPPER, RUN, REST, RUN, REST, REST), True),
     "leg_strength_the_day_after_a_run": (WeeklySplit(3, 1), week_of(RUN, LEGS, RUN, REST, RUN, REST, REST), False),
     "three_run_days_in_a_row": (WeeklySplit(4, 0), week_of(RUN, RUN, RUN, REST, RUN, REST, REST), False),
+    # [A2] Boundaries: two runs in a row is fine, fewer strength days than the split is fine, and leg strength
+    # between rest days is fine (a rest day isn't a run).
+    "two_runs_in_a_row": (WeeklySplit(4, 0), week_of(RUN, RUN, REST, RUN, RUN, REST, REST), True),
+    "fewer_strength_days_than_the_split": (WeeklySplit(3, 1), week_of(RUN, REST, RUN, REST, RUN, REST, REST), True),
+    "leg_strength_between_rest_days": (WeeklySplit(3, 1), week_of(RUN, REST, LEGS, REST, RUN, REST, RUN), True),
+    "strength_on_a_4_0_split": (WeeklySplit(4, 0), week_of(RUN, REST, RUN, UPPER, RUN, REST, RUN), False),
     "cross_training_on_a_rest_day": (
         WeeklySplit(4, 0), week_of(RUN, REST, RUN, ("cross_training", "Swim"), RUN, REST, RUN), False),
 }

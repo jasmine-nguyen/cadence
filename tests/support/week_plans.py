@@ -13,40 +13,29 @@ def sample_split():
     return WeeklySplit(run_days=4, strength_days=0)
 
 
-def sample_week(dates=PLAN_DATES):
-    pattern = ["walk_run", "rest", "easy_run", "rest", "walk_run", "rest", "long_easy_run"]
+def _day(d, kind, title):
     return {
-        "days": [
-            {
-                "date": d,
-                "session_type": kind,
-                "title": kind.replace("_", " ").capitalize(),
-                "duration_min": 0 if kind == "rest" else 30,
-                "hr_target": "" if kind == "rest" else "below 140 bpm",
-                "reason": f"{kind} keeps the load gentle",
-            }
-            for d, kind in zip(dates, pattern)
-        ],
+        "date": d,
+        "session_type": kind,
+        "title": title,
+        "duration_min": 0 if kind == "rest" else 30,
+        "hr_target": "below 140 bpm" if kind.endswith("run") else "",
+        "reason": f"{title} keeps the load gentle",
+    }
+
+
+def week_of(*days, dates=PLAN_DATES):
+    """A suggested week for `dates` from (session_type, title) pairs, one per day."""
+    return {
+        "days": [_day(d, kind, title) for d, (kind, title) in zip(dates, days)],
         "rationale": "Sleep-HRV is 48 against a baseline of 52 and recent weekly running is 55 min, so hold steady.",
     }
 
 
-def week_of(*days):
-    """A suggested week for PLAN_DATES from (session_type, title) pairs, one per day."""
-    return {
-        "days": [
-            {
-                "date": d,
-                "session_type": kind,
-                "title": title,
-                "duration_min": 0 if kind == "rest" else 30,
-                "hr_target": "below 140 bpm" if kind.endswith("run") else "",
-                "reason": f"{title} fits the week",
-            }
-            for d, (kind, title) in zip(PLAN_DATES, days)
-        ],
-        "rationale": "Sleep-HRV is steady, so hold the load.",
-    }
+def sample_week(dates=PLAN_DATES):
+    """Four runs with rest between: fits `sample_split()`."""
+    pattern = ["walk_run", "rest", "easy_run", "rest", "walk_run", "rest", "long_easy_run"]
+    return week_of(*[(kind, kind.replace("_", " ").capitalize()) for kind in pattern], dates=dates)
 
 
 def week_with(index, **changes):

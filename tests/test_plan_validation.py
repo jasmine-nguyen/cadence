@@ -5,10 +5,14 @@ Seam: `check_new_plan(reply, goal)` and `check_adjustment(reply, situation)`, wh
 problems (empty when the reply passes).
 """
 
+import itertools
+
 import pytest
 
-from backend.plan_validation import check_adjustment, check_new_plan
+from backend.plan_validation import check_adjustment, check_new_plan, check_suggested_week
+from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplitError, check_weekly_split
 from tests.support.plan_goals import sample_goal
+from tests.support.week_plans import PLAN_DATES
 from tests.support.plan_replies import (
     RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, sample_adjustment,
     sample_plan, sample_situation,
@@ -206,3 +210,23 @@ def test_a_new_plan_must_follow_the_goals_weekly_split_and_never_run_three_days_
     problems = check_new_plan(reply, goal)
 
     assert (problems == []) is passes, problems
+
+
+def _splits_the_app_offers():
+    for run_days, strength_days in itertools.product(range(1, MAX_TRAINING_DAYS + 1), range(MAX_TRAINING_DAYS)):
+        try:
+            yield check_weekly_split(run_days, strength_days)
+        except WeeklySplitError:
+            continue
+
+
+# [A1] Every split the app lets Jas save must have at least one suggested week the checks accept; otherwise every
+# paid suggestion for that plan comes back invalid.
+@pytest.mark.parametrize("split", list(_splits_the_app_offers()), ids=lambda split: split.describe())
+def test_every_weekly_split_the_app_offers_has_a_suggested_week_that_passes(split):
+    kinds = [("easy_run", "Easy run"), ("strength", "Upper body and core"), ("rest", "Rest")]
+    for pattern in itertools.product(kinds, repeat=7):
+        days = [{"date": d, "session_type": kind, "title": title} for d, (kind, title) in zip(PLAN_DATES, pattern)]
+        if not check_suggested_week(days, split):
+            return
+    pytest.fail(f"no 7-day week passes for {split.describe()}")

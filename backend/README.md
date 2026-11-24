@@ -172,8 +172,8 @@ both back ends.
 
 Each plan stores its week: `days_per_week` (run days, despite the name) and
 `strength_days_per_week` (0 by default, added by `0002_add_strength_days_to_plans.sql`);
-the rest are rest days. `check_weekly_split` is the one rule check: run days 1–6, strength
-days 0–5, and at least one rest day. The database refuses only weeks over 7 days, so the
+the rest are rest days. `check_weekly_split` is the one rule check: run days 1–4 (more can't
+avoid three runs in a row), strength days 0–5, and at least one rest day. The database refuses only weeks over 7 days, so the
 nightly job checks the current (active or paused) plan, prints
 `weekly split: 4 run, 0 strength, 3 rest` (or `weekly split: no active plan`), and stops
 with `run_nightly: weekly split: …` on a bad one, before COROS is read.
