@@ -9,6 +9,13 @@ The main Terraform stack:
 - An empty Secrets Manager secret. Values are set via CLI/console, never in
   Terraform, so they stay out of code and state.
 - CloudWatch logs.
+- The app's server (`api.tf`): a Cognito user pool (email + password, emailed
+  code; deletion-protected) and its app client (no secret), an HTTP API whose
+  single `$default` route has a JWT authorizer, and a second Lambda,
+  `cadence-api` (same zip, handler `backend.handler.api_handler`). Outputs
+  `api_url`, `user_pool_id` and `user_pool_client_id` aren't secret; the app's
+  config needs them (CAD-11). See "App server" in `backend/README.md`.
+
 - Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5
   monthly AWS budget (see Alerts).
 
@@ -43,6 +50,9 @@ Read the comment before merging. Check that:
 - no secret value appears;
 - there's no `vpc_config`;
 - both retry settings stay 0;
+- the `$default` route keeps `authorization_type = "JWT"` and its authorizer;
+- the user pool keeps `deletion_protection = "ACTIVE"`;
+- the app client keeps `generate_secret = false`;
 - nothing is destroyed or replaced that you didn't expect.
 
 The first CI preview shows a code update to the Lambda even with no backend

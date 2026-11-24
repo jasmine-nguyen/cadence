@@ -94,7 +94,8 @@ returns a `dict[str, str]`:
 
 The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
 `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `CLAUDE_API_KEY`,
-`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and (pending ADR-007)
+`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_API_ALLOWED_EMAIL` (the only
+login the app's server serves), and (pending ADR-007)
 `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION`,
 `SPEEDIANCE_DEVICE_TYPE`. Terraform creates it empty; set the value yourself:
 
@@ -224,6 +225,83 @@ are already saved, so rerun `python -m backend.calendar_sync`.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
+
+## App server (`app_api.py`)
+
+The app calls one HTTP API (API Gateway). Its JWT authorizer checks the Cognito
+login and refuses anything else with 401 before any code runs. Every request then
+goes to the `cadence-api` Lambda (same zip as the nightly job):
+`handler.api_handler` reads the login's claims, `db.connect(get_secrets())` opens
+the same database, and `app_api.handle_request` runs the route.
+
+- **The user is the login.** `user_id` is always the login's `sub`; a `user_id` in
+  the request is ignored.
+- **Only Jas.** Only a verified login whose email equals `CADENCE_API_ALLOWED_EMAIL`
+  (any case) is served. Anyone else gets 403 and nothing is written: the nightly job
+  needs exactly one user. A missing key refuses everyone.
+- **First `GET /me`** creates the `users` row from the login. If a row already has
+  that email under another id (a hand-made test user), it returns 409 and changes nothing.
+- **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
+  The event (which holds the token) is never logged.
+- The secret is read once per warm Lambda, so a changed allowed email takes effect
+  after the next cold start (or a config update to `cadence-api`).
+
+**Adding an address:** write one function `def get_thing(database, request) -> Response`
+in `app_api.py`, add one line to `ROUTES` (`"GET /workouts/{id}": get_workout`; the
+`{id}` segment arrives in `request.path_params`), and test it in `tests/test_app_api.py`.
+The API has one `$default` route, so there's no Terraform change.
+
+### First time
+
+1. Add `CADENCE_API_ALLOWED_EMAIL` (Jas's login email) to the `cadence/prod` secret
+   (see Secrets).
+2. Remove any hand-made test user (like the `'jas'` row in the calendar-sync check
+   below). First check it has no plans:
+
+   ```sql
+   SELECT COUNT(*) FROM plans WHERE user_id = 'jas';
+   ```
+
+   If that isn't 0, stop and ask: foreign keys are on, so the delete fails while
+   the user has plans. If it is 0:
+
+   ```sql
+   DELETE FROM users WHERE id = 'jas';
+   ```
+
+3. Sign up, confirm with the emailed code, log in and call the server:
+
+   ```sh
+   CLIENT_ID=$(terraform -chdir=infra/main output -raw user_pool_client_id)
+   API_URL=$(terraform -chdir=infra/main output -raw api_url)
+   aws cognito-idp sign-up --client-id "$CLIENT_ID" --username "$EMAIL" --password "$PASSWORD"
+   aws cognito-idp confirm-sign-up --client-id "$CLIENT_ID" --username "$EMAIL" --confirmation-code 123456
+   ID_TOKEN=$(aws cognito-idp initiate-auth --client-id "$CLIENT_ID" --auth-flow USER_PASSWORD_AUTH \
+     --auth-parameters USERNAME="$EMAIL",PASSWORD="$PASSWORD" --query AuthenticationResult.IdToken --output text)
+   curl -H "Authorization: Bearer $ID_TOKEN" "${API_URL%/}/me"
+   ```
+
+   Send the **ID token**, not the access token: the authorizer checks its audience
+   (the client id), and only the ID token carries the email.
+
+### Addresses the screens need
+
+Each screen card builds its own; the shapes are in `src/state/types.ts`.
+
+| Address | Shape (`types.ts`) | Card |
+| --- | --- | --- |
+| `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
+| `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
+| `GET /today` | `TodayState`, `Workout` | CAD-37 |
+| `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
+| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
+| `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
+| `GET /insights` | `InsightsData` | CAD-9 |
+| `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
+| `POST /check-in` | `CheckinReason` | CAD-44 |
+| `GET /settings`, `PATCH /settings` | `SettingsState` | CAD-10 |
+
+The app's login screens are CAD-11.
 
 ## Suggest a week
 

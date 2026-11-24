@@ -1,0 +1,111 @@
+"""The app's server addresses: one function per address, listed in `ROUTES`. No AWS knowledge.
+
+`handle_request` checks the login, then calls the route. The user always comes from the
+login's `sub`, never from the request. Only the allowed, verified email is served: the
+nightly job needs exactly one user, so a stranger's login must never create a row.
+
+To add an address: write `def get_thing(database, request) -> Response`, add one line to
+`ROUTES` (e.g. `"GET /workouts/{id}": get_workout`; `{id}` lands in `request.path_params`),
+and test it in `tests/test_app_api.py`. The API Gateway route is `$default`, so no
+Terraform change is needed.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from backend.db import Database
+
+
+@dataclass(frozen=True)
+class Request:
+    method: str
+    path: str
+    user_id: str  # the login's `sub`
+    email: str
+    body: Any
+    path_params: dict[str, str]
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    body: Any = None
+
+
+def get_me(database: Database, request: Request) -> Response:
+    """Jas's profile, created from her login on the first call."""
+    clash = database.execute(
+        "SELECT id FROM users WHERE lower(email) = lower(?) AND id != ?", (request.email, request.user_id)
+    )
+    if clash:
+        return Response(409, {"error": "profile conflict"})
+    database.execute(
+        "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
+        (request.user_id, request.email, datetime.now(timezone.utc).isoformat()),
+    )
+    row = database.execute(
+        "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex"
+        " FROM users WHERE id = ?",
+        (request.user_id,),
+    )[0]
+    return Response(
+        200,
+        {
+            "id": row["id"],
+            "email": row["email"],
+            "timezone": row["timezone"],
+            "units": row["units"],
+            "reminderTime": row["reminder_time"],
+            "shoeThresholdKm": row["shoe_threshold_km"],
+            "age": row["age"],
+            "weightKg": row["weight_kg"],
+            "heightCm": row["height_cm"],
+            "sex": row["sex"],
+        },
+    )
+
+
+Handler = Callable[[Database, Request], Response]
+
+ROUTES: dict[str, Handler] = {
+    "GET /me": get_me,
+}
+
+
+def _match(method: str, path: str) -> tuple[Handler, dict[str, str]] | None:
+    """The route for `method` + `path`, with `{name}` segments filled in, or None."""
+    segments = path.strip("/").split("/")
+    for key, route in ROUTES.items():
+        route_method, pattern = key.split(" ", 1)
+        parts = pattern.strip("/").split("/")
+        if route_method != method or len(parts) != len(segments):
+            continue
+        params = {}
+        for part, segment in zip(parts, segments):
+            if part.startswith("{") and part.endswith("}") and segment:
+                params[part[1:-1]] = segment
+            elif part != segment:
+                break
+        else:
+            return route, params
+    return None
+
+
+def handle_request(
+    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str
+) -> Response:
+    """Check the login's claims, then run the matching route."""
+    user_id = str(claims.get("sub") or "")
+    if not user_id:
+        return Response(401, {"error": "not logged in"})
+    email = str(claims.get("email") or "")
+    allowed = allowed_email.strip().lower()
+    if not allowed or email.lower() != allowed or str(claims.get("email_verified")).lower() != "true":
+        return Response(403, {"error": "not allowed"})
+    matched = _match(method.upper(), path)
+    if matched is None:
+        return Response(404, {"error": "not found"})
+    route, params = matched
+    return route(database, Request(method.upper(), path, user_id, email, body, params))
