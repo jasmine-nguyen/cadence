@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen, ScreenScroll, Text, Button, TextField } from '@/components';
 import { BrandMark } from '@/components/icons';
-import { signIn, WRONG_CREDENTIALS } from '@/auth/cognito';
+import { signIn, SOMETHING_WENT_WRONG, WRONG_CREDENTIALS } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, ServerError } from '@/api/server';
 import { isConfigured } from '@/config';
@@ -42,7 +42,7 @@ export default function Login() {
     } catch (e) {
       // Only Jas's account is let in: don't keep anyone else's login.
       if (e instanceof ServerError && e.kind === 'notAllowed') await clearSession();
-      setError(e instanceof Error ? e.message : 'Something went wrong. Try again.');
+      setError(e instanceof Error ? e.message : SOMETHING_WENT_WRONG);
       setLoading(false);
     }
   };

@@ -19,7 +19,7 @@ export class AuthError extends Error {
 }
 
 export const WRONG_CREDENTIALS = 'Incorrect email or password. Try again.';
-const SOMETHING_WENT_WRONG = 'Something went wrong. Try again.';
+export const SOMETHING_WENT_WRONG = 'Something went wrong. Try again.';
 const TOO_MANY_TRIES = 'Too many tries. Wait a few minutes and try again.';
 
 /** Cognito's error `__type` → what the screen shows. The one place this lives. */

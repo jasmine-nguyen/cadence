@@ -1,5 +1,5 @@
 import { cadenceConfig } from '@/config';
-import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
+import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
@@ -11,7 +11,7 @@ export class ServerError extends Error {
   readonly kind: 'notAllowed' | 'other';
 
   constructor(readonly status: number) {
-    super(status === 403 ? NOT_ALLOWED_MESSAGE : 'Something went wrong. Try again.');
+    super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
     this.name = 'ServerError';
     this.kind = status === 403 ? 'notAllowed' : 'other';
   }
