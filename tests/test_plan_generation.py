@@ -209,3 +209,22 @@ def test_main_starts_the_example_from_melbournes_date(tmp_path, monkeypatch):
     plan_generation.main()
 
     assert seen[0]["start_date"] == "2026-11-30"
+
+
+# The preview takes an optional split for a goal other than 4 run days and no strength; a split with no rest day
+# stops before any paid call.
+@pytest.mark.parametrize("argv, split", [([], (4, 0)), (["3", "1"], (3, 1)), (["6", "1"], None), (["3"], None)],
+                         ids=["default", "three_and_one", "no_rest_day", "one_number"])
+def test_main_takes_an_optional_weekly_split(env_claude_key, monkeypatch, capsys, argv, split):
+    seen = []
+    monkeypatch.setattr(plan_generation, "generate_plan",
+                        lambda creds, goal: seen.append(goal) or {"ok": False, "status": "x"})
+
+    if split is None:
+        with pytest.raises(SystemExit) as exit_info:
+            plan_generation.main(argv)
+        assert exit_info.value.code == 1 and seen == []
+        assert capsys.readouterr().err.startswith("error: ")
+    else:
+        plan_generation.main(argv)
+        assert [(goal["run_days"], goal["strength_days"]) for goal in seen] == [split]

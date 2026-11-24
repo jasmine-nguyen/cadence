@@ -63,12 +63,18 @@ ADJUSTMENT_CASES = {
                                                      change("remove", "w-2", "2026-11-26", "2026-11-26")), False),
     "add_pushes_minutes_past_the_limit": (  # 30 → 50 min in the coming week
         sample_adjustment(change("add", date="2026-11-27", workout=EASY_RUN)), False),
+    # The day after an upcoming run the database types `easy`: still a run, so only upper-body strength fits.
+    "add_leg_strength_after_an_upcoming_easy_run": (sample_adjustment(change("add", date="2026-11-27", workout=dict(
+        EASY_RUN, session_type="strength", title="Legs", duration_min=0))), False),
+    "add_upper_body_strength_after_an_upcoming_easy_run": (sample_adjustment(change("add", date="2026-11-27", workout=dict(
+        EASY_RUN, session_type="strength", title="Upper body", duration_min=0))), True),
 }
 
 
 @pytest.mark.parametrize(
     "check, reply, context, passes",
-    [(check_new_plan, reply, sample_goal(), passes) for reply, passes in PLAN_CASES.values()]
+    # Room for one strength day, so the strength cases test placement, not the split.
+    [(check_new_plan, reply, sample_goal(strength_days=1), passes) for reply, passes in PLAN_CASES.values()]
     + [(check_adjustment, reply, sample_situation(), passes) for reply, passes in ADJUSTMENT_CASES.values()],
     ids=[f"plan-{name}" for name in PLAN_CASES] + [f"adjustment-{name}" for name in ADJUSTMENT_CASES],
 )
@@ -169,5 +175,36 @@ TUE_THU_SAT_SUN_CASES = {
 @pytest.mark.parametrize("reply, passes", TUE_THU_SAT_SUN_CASES.values(), ids=TUE_THU_SAT_SUN_CASES)
 def test_a_moved_hard_session_is_capped_in_every_week_it_could_fall_in_without_false_alarms(reply, passes):
     problems = check_adjustment(reply, TUE_THU_SAT_SUN)
+
+    assert (problems == []) is passes, problems
+
+
+def _plan_without_workout(*indexes):
+    plan = sample_plan()
+    for index in sorted(indexes, reverse=True):
+        del plan["workouts"][index]
+    return plan
+
+
+WEEK_10_WEDNESDAY = LAST - 2
+WEEK_2_WEDNESDAY = 5  # moved to Tue 1 Dec: Sun 29 Nov, Mon 30 Nov and Tue 1 Dec run in a row
+
+SPLIT_CASES = {
+    "four_runs_a_week_for_a_4_0_split": (sample_plan(), sample_goal(), True),
+    "four_runs_a_week_for_a_3_run_split": (sample_plan(), sample_goal(run_days=3), False),
+    "a_full_week_one_run_short": (_plan_without_workout(WEEK_10_WEDNESDAY), sample_goal(), False),
+    # Target Wednesday 27 Jan: week 10 is a part week, so its Mon and Wed runs are enough.
+    "a_part_week_at_the_end_with_fewer_runs": (
+        _plan_without_workout(LAST - 1, LAST), sample_goal(target_date="2027-01-27"), True),
+    "three_run_days_in_a_row": (plan_with_workout(WEEK_2_WEDNESDAY, date="2026-12-01"), sample_goal(), False),
+    "strength_day_within_the_split": (
+        plan_with_strength("2026-11-24", "Upper body and core"), sample_goal(strength_days=1), True),
+    "strength_day_beyond_the_split": (plan_with_strength("2026-11-24", "Upper body and core"), sample_goal(), False),
+}
+
+
+@pytest.mark.parametrize("reply, goal, passes", SPLIT_CASES.values(), ids=SPLIT_CASES)
+def test_a_new_plan_must_follow_the_goals_weekly_split_and_never_run_three_days_in_a_row(reply, goal, passes):
+    problems = check_new_plan(reply, goal)
 
     assert (problems == []) is passes, problems

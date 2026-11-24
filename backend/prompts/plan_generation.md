@@ -43,6 +43,8 @@ A short, repeatable effort to see progress. It is allowed in every phase, includ
 
 ## Weekly split
 
+Code checks the run and strength counts, two-in-a-row and leg-strength rules below.
+
 - Exactly `run_days` runs and `strength_days` strength days each week, with at least one rest day.
 - Never more than two run days in a row.
 - No leg-focused strength the day before or after a run day. A strength day next to a run day must be upper-body/core only (say so in its title).

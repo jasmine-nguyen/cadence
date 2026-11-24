@@ -24,6 +24,10 @@ class WeeklySplit:
     def rest_days(self) -> int:
         return 7 - self.run_days - self.strength_days
 
+    def describe(self) -> str:
+        """e.g. `4 run, 0 strength, 3 rest`, as the tools print it."""
+        return f"{self.run_days} run, {self.strength_days} strength, {self.rest_days} rest"
+
 
 def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)

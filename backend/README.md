@@ -232,6 +232,13 @@ HR, training load, and what's already on the calendar for the next 7 days),
 asks Claude for a suggested week (tomorrow plus 6 days) and prints it.
 **Nothing is written to COROS.** Sleep isn't used yet.
 
+It asks for the current plan's weekly split (read from the database like the
+nightly check, so it needs a plan: no plan stops with `error: no active plan`).
+Claude picks the weekdays; code then checks the week holds exactly the plan's
+run days, at most its strength days (cross training counts as one, so rest days
+never drop below the split's), never three runs in a row, and no leg strength
+next to a run. A week that fails gets status `invalid` with its problems (no retry).
+
 1. Copy `.env.example` (repo root) to `.env` and fill in `COROS_EMAIL`,
    `COROS_PASSWORD`, `COROS_REGION` (`us`) and `CLAUDE_API_KEY`. Name the
    Claude key `CLAUDE_API_KEY`, never `ANTHROPIC_API_KEY`. `.env` is gitignored.
@@ -243,7 +250,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m
 
 The keyring setting stops the COROS login trying to use the system keyring.
 It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
-(`refusal`, `api_error`, `malformed`, `max_tokens`) if something failed.
+(`refusal`, `api_error`, `malformed`, `invalid`, `max_tokens`) if something failed.
 
 **Cost:** roughly US$0.13 per suggested week on Claude Opus 5.5 (an estimate).
 
@@ -259,6 +266,9 @@ from next Monday, 4 run days, no strength) and prints it week by week.
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
 ```
 
+Add `run_days strength_days` (e.g. `3 1`) to try another split; a split with no
+rest day stops before any Claude call.
+
 **Cost:** one paid Claude Opus call per run, likely under US$1; two if the
 first reply fails the checks below.
 
@@ -273,7 +283,9 @@ one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked â
 `plan_validation.py` checks every new plan and adjustment before anything can
 use it: the shape first (status `malformed`, like bad JSON), then the coaching
 rules (status `invalid`). New plan: dates inside the plan and in the right week,
-one workout a date, at most one interval or fartlek a week, no leg strength next
+one workout a date, exactly `run_days` runs a week (at most, in a part week at
+the end) and at most `strength_days` strength days, never three runs in a row,
+at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming

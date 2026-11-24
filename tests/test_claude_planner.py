@@ -7,11 +7,11 @@ import re
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners.claude import ClaudePlanner
 from tests.support.plan_goals import sample_goal
-from tests.support.week_plans import PLAN_DATES
+from tests.support.week_plans import PLAN_DATES, sample_split
 
 
 def _data_block(data):
-    user = ClaudePlanner(client=None).build_request(data, PLAN_DATES)["messages"][0]["content"]
+    user = ClaudePlanner(client=None).build_request(data, PLAN_DATES, sample_split())["messages"][0]["content"]
     return user, re.search(r"<coros_data>(.*?)</coros_data>", user, re.S).group(1)
 
 

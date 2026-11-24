@@ -1,7 +1,9 @@
 """Preview a new multi-week plan from Claude for a fixed example goal. Read-only: no database, no COROS.
 
 Run from the repo root:
-    PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+    PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation [run_days strength_days]
+
+The split defaults to 4 run days and no strength.
 
 Cost: each run is one paid Claude call (Opus, likely under $1), two if the first reply fails the checks. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/plan_generation.md`.
@@ -11,9 +13,10 @@ import math
 import sys
 from datetime import date, datetime, timedelta
 
+from backend.cli_errors import fail
 from backend.coros_client import MELBOURNE
 from backend.secrets import fill_from_env, get_secrets
-from backend.weekly_split import check_weekly_split
+from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_planners.claude import ask_claude
 
 
@@ -22,9 +25,10 @@ def weeks_between(start: date, target: date) -> int:
     return math.ceil(((target - start).days + 1) / 7)
 
 
-def example_goal(today: date) -> dict:
-    """Run 5K continuously: 10 weeks from next Monday, 4 run days and no strength."""
-    split = check_weekly_split(4, 0)
+def example_goal(today: date, run_days: int = 4, strength_days: int = 0) -> dict:
+    """Run 5K continuously: 10 weeks from next Monday, 4 run days and no strength unless given.
+    Raises WeeklySplitError for a split that can't work."""
+    split = check_weekly_split(run_days, strength_days)
     start = today + timedelta(days=7 - today.weekday())
     target = start + timedelta(weeks=10, days=-1)
     return {
@@ -80,9 +84,24 @@ def format_plan(result: dict) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
+def _split_args(argv: list[str]) -> tuple[int, int]:
+    if not argv:
+        return 4, 0
+    if len(argv) != 2:
+        fail("usage: python -m backend.plan_generation [run_days strength_days]")
+    try:
+        return int(argv[0]), int(argv[1])
+    except ValueError:
+        fail("run_days and strength_days must be whole numbers")
+
+
+def main(argv: list[str] | None = None) -> int:
+    run_days, strength_days = _split_args(argv or [])
+    try:
+        goal = example_goal(datetime.now(MELBOURNE).date(), run_days, strength_days)
+    except WeeklySplitError as error:  # its text holds only numbers
+        fail(str(error))
     creds = fill_from_env(get_secrets(), ("CLAUDE_API_KEY",))
-    goal = example_goal(datetime.now(MELBOURNE).date())
     print(f"Goal: {goal['goal_type']}, {goal['start_date']} to {goal['target_date']} ({goal['weeks_total']} weeks)")
     result = generate_plan(creds, goal)
     print(format_plan(result))
@@ -90,4 +109,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
