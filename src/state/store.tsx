@@ -124,7 +124,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const checkAccount = useCallback(async () => {
     try {
       const me = await fetchMe();
-      setAuth((a) => ({ ...a, email: me.email }));
+      // Signed out while waiting: keep the email cleared.
+      setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
     } catch (e) {
       const refused = e instanceof ServerError && e.kind === 'notAllowed';
       const signedOut = e instanceof AuthError && e.kind === 'signedOut';
