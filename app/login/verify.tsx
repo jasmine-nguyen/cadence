@@ -1,21 +1,41 @@
-import React, { useEffect, useState } from 'react';
-import { View, KeyboardAvoidingView, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
-import { Screen, Text, Button, BackButton, CodeInput } from '@/components';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, KeyboardAvoidingView, Pressable, StyleSheet } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Screen, Text, Button, BackButton, CodeInput, TextField } from '@/components';
 import { Lock } from '@/components/icons';
+import {
+  AuthError,
+  confirmForgotPassword,
+  confirmSignUp,
+  forgotPassword,
+  resendCode,
+  SOMETHING_WENT_WRONG,
+} from '@/auth/cognito';
+import { restoreSession } from '@/auth/session';
 import { useStore } from '@/state/store';
 import { colors, spacing } from '@/theme';
 
 const CODE_LENGTH = 6;
+const RESEND_SECONDS = 24;
 
-/** Login · 2-step verification. */
+/**
+ * The emailed code: confirms a new account (`purpose=signup`) or, with a new
+ * password, resets one (`purpose=reset`). Logging in never asks for it (MFA is off).
+ */
 export default function Verify() {
   const router = useRouter();
-  const { auth } = useStore();
+  const { purpose } = useLocalSearchParams<{ purpose?: 'signup' | 'reset' }>();
+  const reset = purpose === 'reset';
+  const { auth, setAuth, logIn } = useStore();
+  const { email, pendingPassword } = auth;
 
   const [code, setCode] = useState('');
-  const [countdown, setCountdown] = useState(24);
+  const [newPassword, setNewPassword] = useState('');
+  const [countdown, setCountdown] = useState(RESEND_SECONDS);
   const [verifying, setVerifying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // A code works once: a retry after a failed login must not send it again.
+  const codeUsed = useRef(false);
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -23,13 +43,53 @@ export default function Verify() {
     return () => clearInterval(id);
   }, [countdown]);
 
-  const onVerify = () => {
+  const showError = (e: unknown) => setError(e instanceof Error ? e.message : SOMETHING_WENT_WRONG);
+
+  const onVerify = async () => {
+    setError(null);
     setVerifying(true);
-    setTimeout(() => router.replace('/(tabs)'), 500);
+    try {
+      if (reset) {
+        if (!codeUsed.current) await confirmForgotPassword(email, code, newPassword);
+        codeUsed.current = true;
+        await logIn(email, newPassword);
+        router.replace('/(tabs)');
+        return;
+      }
+      if (!codeUsed.current) await confirmSignUp(email, code);
+      codeUsed.current = true;
+      // No password to hand (the app was restarted): she logs in herself.
+      if (!pendingPassword) {
+        router.replace('/login');
+        return;
+      }
+      try {
+        await logIn(email, pendingPassword);
+      } catch (e) {
+        // Logged in but offline for the account check: onboarding doesn't need the server yet.
+        const offline = e instanceof AuthError && e.kind === 'offline';
+        if (!offline || !(await restoreSession())) throw e;
+        setAuth({ status: 'signedIn', email });
+      }
+      router.replace('/onboarding');
+    } catch (e) {
+      showError(e);
+      setVerifying(false);
+    }
+  };
+
+  const onResend = async () => {
+    setError(null);
+    setCountdown(RESEND_SECONDS);
+    try {
+      await (reset ? forgotPassword(email) : resendCode(email));
+    } catch (e) {
+      showError(e);
+    }
   };
 
   const mmss = `0:${String(countdown).padStart(2, '0')}`;
-  const email = auth.email || 'jasmine@gmail.com';
+  const ready = code.length === CODE_LENGTH && (!reset || newPassword.length > 0);
 
   return (
     <Screen>
@@ -54,26 +114,58 @@ export default function Verify() {
           </Text>
 
           <View style={styles.codeWrap}>
-            <CodeInput length={CODE_LENGTH} value={code} onChange={setCode} />
+            <CodeInput
+              length={CODE_LENGTH}
+              value={code}
+              onChange={(c) => {
+                setCode(c);
+                setError(null);
+              }}
+            />
           </View>
 
-          <Text variant="bodySmall" color="textMuted" center style={styles.resend}>
-            Resend code in{' '}
-            {countdown > 0 ? (
+          {error && (
+            <Text variant="bodySmall" color="red" center style={styles.error}>
+              {error}
+            </Text>
+          )}
+
+          {reset && (
+            <View style={styles.newPassword}>
+              <TextField
+                label="New password"
+                value={newPassword}
+                onChangeText={(t) => {
+                  setNewPassword(t);
+                  setError(null);
+                }}
+                secure
+                placeholder="••••••••"
+              />
+            </View>
+          )}
+
+          {countdown > 0 ? (
+            <Text variant="bodySmall" color="textMuted" center style={styles.resend}>
+              Resend code in{' '}
               <Text variant="bodySmall" color="textSecondary">
                 {mmss}
               </Text>
-            ) : (
-              <Text variant="bodySmall" weight="600" color="accentCyan">
-                Resend now
+            </Text>
+          ) : (
+            <Pressable hitSlop={8} onPress={onResend} style={styles.resend}>
+              <Text variant="bodySmall" color="textMuted" center>
+                Resend code in{' '}
+                <Text variant="bodySmall" weight="600" color="accentCyan">
+                  Resend now
+                </Text>
               </Text>
-            )}
-          </Text>
+            </Pressable>
+          )}
         </View>
 
         <View style={styles.footer}>
-          {/* No backend to send a code yet, so Verify works with any (or no) code. */}
-          <Button label="Verify" onPress={onVerify} loading={verifying} />
+          <Button label="Verify" onPress={onVerify} loading={verifying} disabled={!ready} />
         </View>
       </KeyboardAvoidingView>
     </Screen>
@@ -95,6 +187,8 @@ const styles = StyleSheet.create({
   },
   title: { marginBottom: 10 },
   codeWrap: { marginTop: 36 },
+  error: { marginTop: 14 },
+  newPassword: { marginTop: 22, alignSelf: 'stretch' },
   resend: { marginTop: 26 },
   footer: {
     paddingHorizontal: 32,

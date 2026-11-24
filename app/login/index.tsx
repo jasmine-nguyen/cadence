@@ -4,47 +4,92 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen, ScreenScroll, Text, Button, TextField } from '@/components';
 import { BrandMark } from '@/components/icons';
-import { signIn, SOMETHING_WENT_WRONG, WRONG_CREDENTIALS } from '@/auth/cognito';
-import { clearSession, saveSession } from '@/auth/session';
-import { fetchMe, ServerError } from '@/api/server';
+import {
+  AuthError,
+  forgotPassword,
+  resendCode,
+  signUp,
+  SOMETHING_WENT_WRONG,
+  WRONG_CREDENTIALS,
+} from '@/auth/cognito';
 import { isConfigured } from '@/config';
 import { useStore } from '@/state/store';
 import { spacing } from '@/theme';
 
-/** Login: email + password against the Cognito login, with the inline error. */
+type Purpose = 'signup' | 'reset';
+
+/** Login, or sign-up after "Create account": email + password against the Cognito login. */
 export default function Login() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { setAuth } = useStore();
+  const { setAuth, logIn } = useStore();
 
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const onContinue = async () => {
+  /** Runs one Cognito step with the spinner, showing any failure as the inline error. */
+  const attempt = async (step: () => Promise<void>) => {
     if (!isConfigured()) {
       setError("Cadence isn't set up yet.");
-      return;
-    }
-    const trimmed = email.trim();
-    if (!trimmed || !password) {
-      setError(WRONG_CREDENTIALS);
       return;
     }
     setError(null);
     setLoading(true);
     try {
-      await saveSession(trimmed, await signIn(trimmed, password));
-      const me = await fetchMe();
-      setAuth({ status: 'signedIn', email: me.email });
-      router.replace('/(tabs)');
+      await step();
     } catch (e) {
-      // Only Jas's account is let in: don't keep anyone else's login.
-      if (e instanceof ServerError && e.kind === 'notAllowed') await clearSession();
       setError(e instanceof Error ? e.message : SOMETHING_WENT_WRONG);
-      setLoading(false);
     }
+    setLoading(false);
+  };
+
+  /** The code screen, remembering the email (and the password to log in after confirming). */
+  const openCodeScreen = (trimmed: string, purpose: Purpose, pendingPassword?: string) => {
+    setAuth((a) => ({ ...a, email: trimmed, pendingPassword }));
+    router.push({ pathname: '/login/verify', params: { purpose } });
+  };
+
+  const onContinue = () => {
+    const trimmed = email.trim();
+    if (!trimmed || !password) {
+      setError(mode === 'login' ? WRONG_CREDENTIALS : 'Enter your email and a password.');
+      return;
+    }
+    return attempt(async () => {
+      if (mode === 'signup') {
+        await signUp(trimmed, password);
+        return openCodeScreen(trimmed, 'signup', password);
+      }
+      try {
+        await logIn(trimmed, password);
+        router.replace('/(tabs)');
+      } catch (e) {
+        if (!(e instanceof AuthError && e.kind === 'notConfirmed')) throw e;
+        // Never confirmed: send a fresh code and confirm it now.
+        await resendCode(trimmed);
+        openCodeScreen(trimmed, 'signup', password);
+      }
+    });
+  };
+
+  const onForgot = () => {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setError('Enter your email first.');
+      return;
+    }
+    return attempt(async () => {
+      await forgotPassword(trimmed);
+      openCodeScreen(trimmed, 'reset');
+    });
+  };
+
+  const switchMode = () => {
+    setMode((m) => (m === 'login' ? 'signup' : 'login'));
+    setError(null);
   };
 
   return (
@@ -84,22 +129,29 @@ export default function Login() {
             placeholder="••••••••"
             error={error ?? undefined}
           />
-          <Pressable style={styles.forgot} hitSlop={8}>
-            <Text variant="meta" weight="500" color="accentCyan">
-              Forgot password?
-            </Text>
-          </Pressable>
-          <Button label="Continue" onPress={onContinue} loading={loading} style={styles.cta} />
+          {mode === 'login' && (
+            <Pressable style={styles.forgot} hitSlop={8} onPress={onForgot} disabled={loading}>
+              <Text variant="meta" weight="500" color="accentCyan">
+                Forgot password?
+              </Text>
+            </Pressable>
+          )}
+          <Button
+            label={mode === 'login' ? 'Continue' : 'Create account'}
+            onPress={onContinue}
+            loading={loading}
+            style={styles.cta}
+          />
         </View>
       </ScreenScroll>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
         <Text variant="bodySmall" color="textSecondary">
-          New here?{' '}
+          {mode === 'login' ? 'New here? ' : 'Have an account? '}
         </Text>
-        <Pressable hitSlop={8} onPress={() => router.push('/onboarding')}>
+        <Pressable hitSlop={8} onPress={switchMode}>
           <Text variant="bodySmall" weight="600" color="accentCyan">
-            Create account
+            {mode === 'login' ? 'Create account' : 'Log in'}
           </Text>
         </Pressable>
       </View>

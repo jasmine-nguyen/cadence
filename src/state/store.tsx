@@ -21,8 +21,8 @@ import {
   planGoalTitle,
 } from './data';
 import { buildJourneySummary } from './journey';
-import { AuthError } from '@/auth/cognito';
-import { clearSession } from '@/auth/session';
+import { AuthError, signIn } from '@/auth/cognito';
+import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, ServerError } from '@/api/server';
 
 const initialOnboarding: OnboardingState = {
@@ -57,6 +57,11 @@ interface Store {
   signOut: () => Promise<void>;
   /** Fetch `/me` to refresh the email; a refused account or login signs out. */
   checkAccount: () => Promise<void>;
+  /**
+   * Log in, keep the login and check the account with `/me`. Throws the error
+   * to show; a refused account (`notAllowed`) is signed out again first.
+   */
+  logIn: (email: string, password: string) => Promise<void>;
 
   setTodayState: (s: TodayState) => void;
   pausePlan: () => void;
@@ -134,6 +139,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [signOut]);
 
+  const logIn = useCallback(
+    async (email: string, password: string) => {
+      await saveSession(email, await signIn(email, password));
+      try {
+        const me = await fetchMe();
+        setAuth({ status: 'signedIn', email: me.email });
+      } catch (e) {
+        // Only Jas's account is let in: don't keep anyone else's login.
+        if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();
+        throw e;
+      }
+    },
+    [signOut],
+  );
+
   const pausePlan = useCallback(() => {
     setPlan((p) => ({ ...p, status: 'paused', pausedAt: '15 Jul' }));
     setTodayState('paused');
@@ -193,6 +213,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setAuth,
       signOut,
       checkAccount,
+      logIn,
       setTodayState,
       pausePlan,
       resumePlan,
@@ -217,6 +238,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       toggleInjury,
       signOut,
       checkAccount,
+      logIn,
       pausePlan,
       resumePlan,
       retrySync,

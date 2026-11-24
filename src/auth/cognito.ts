@@ -110,3 +110,50 @@ export async function refresh(refreshToken: string): Promise<Tokens> {
   });
   return readTokens(reply, refreshToken);
 }
+
+/** Creates an unconfirmed account; Cognito emails a code to confirm it. */
+export async function signUp(email: string, password: string): Promise<void> {
+  await callCognito('SignUp', {
+    ClientId: cadenceConfig.userPoolClientId,
+    Username: email,
+    Password: password,
+    UserAttributes: [{ Name: 'email', Value: email }],
+  });
+}
+
+export async function confirmSignUp(email: string, code: string): Promise<void> {
+  await callCognito('ConfirmSignUp', {
+    ClientId: cadenceConfig.userPoolClientId,
+    Username: email,
+    ConfirmationCode: code,
+  });
+}
+
+/** Emails a new code to confirm the account. */
+export async function resendCode(email: string): Promise<void> {
+  await callCognito('ResendConfirmationCode', {
+    ClientId: cadenceConfig.userPoolClientId,
+    Username: email,
+  });
+}
+
+/** Emails a code to reset the password. An unknown email looks like it worked. */
+export async function forgotPassword(email: string): Promise<void> {
+  await callCognito('ForgotPassword', {
+    ClientId: cadenceConfig.userPoolClientId,
+    Username: email,
+  });
+}
+
+export async function confirmForgotPassword(
+  email: string,
+  code: string,
+  newPassword: string,
+): Promise<void> {
+  await callCognito('ConfirmForgotPassword', {
+    ClientId: cadenceConfig.userPoolClientId,
+    Username: email,
+    ConfirmationCode: code,
+    Password: newPassword,
+  });
+}

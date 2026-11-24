@@ -52,6 +52,11 @@ The login uses secure storage (a native add-on), so test on a new TestFlight bui
 4. [ ] **Offline start.** Turn on airplane mode, close and reopen the app: still on Today, not Login.
 5. [ ] **Sign out.** Settings → Sign out: back on Login. Close and reopen: still on Login.
 6. [ ] **A stranger.** Log in with a second test account (confirmed with the AWS CLI): "This account can't use Cadence." under the password field, and reopening the app stays on Login. `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
+7. [ ] **Create account.** On Login tap "Create account", enter a new test email and password, tap "Create account": the code screen opens, and "Resend now" can't be tapped until the countdown reaches 0:00.
+8. [ ] **Wrong code.** Enter six wrong digits and tap Verify: "That code isn't right. Check the email and try again." in red under the boxes.
+9. [ ] **A stranger signs up.** Enter the emailed code: "This account can't use Cadence." under the boxes, and reopening the app stays on Login. Delete that account afterwards.
+10. [ ] **Unconfirmed account.** Sign up another test email, go back without entering the code, then log in with it: a new code is emailed and the code screen opens. Delete that account afterwards.
+11. [ ] **Forgot password.** On Login type your email, tap "Forgot password?": the code screen shows a "New password" field. Enter the emailed code and a new password: Today opens.
 
 ## Pause and resume (CAD-34, PR #43)
 

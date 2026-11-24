@@ -20,6 +20,8 @@ export interface AuthState {
   /** `checking` until the stored login has been looked up on start. */
   status: 'checking' | 'signedOut' | 'signedIn';
   email: string;
+  /** Memory only: the password typed at sign-up, to log in once the code confirms the account. */
+  pendingPassword?: string;
 }
 
 /** The designed Today variants. `finished` = the plan's final session is done. */
