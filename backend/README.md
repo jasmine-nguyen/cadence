@@ -293,6 +293,7 @@ one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked â
 `plan_validation.py` checks every new plan and adjustment before anything can
 use it: the shape first (status `malformed`, like bad JSON), then the coaching
 rules (status `invalid`). New plan: dates inside the plan and in the right week,
+every run has watch steps (blocks repeated at least once, steps over 0 seconds),
 one workout a date, at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:

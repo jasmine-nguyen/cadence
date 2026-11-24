@@ -438,20 +438,24 @@ def test_main_saves_the_plan_then_syncs_the_week_and_a_second_run_refuses_before
     assert len(database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,))) == 1
 
 
-# Nothing is saved or synced when the plan can't be saved cleanly: an old plan finished by hand that still has
-# planned runs from the start date on (refused before the paid call), or a reply that failed the checks.
-@pytest.mark.parametrize("old_plan_runs, result, asks, message", [
-    (True, PLAN_RESULT, 0, "an old plan still has planned runs; nothing was asked or saved"),
-    (False, {"ok": False, "status": "invalid", "error_type": "invalid", "usage": {}, "duration_ms": 1}, 1, ""),
-], ids=["old_plan_runs", "failed_reply"])
+# Nothing is saved or synced when the plan can't be saved cleanly: a paused plan or an old plan finished by hand
+# that still has a planned run on the start date (both refused before the paid call), or a reply that failed the checks.
+# [A1] [A2]
+@pytest.mark.parametrize("seed, result, asks, message, old_runs", [
+    ("old_plan_run_on_start", PLAN_RESULT, 0, "an old plan still has planned runs; nothing was asked or saved", 1),
+    ("paused_plan", PLAN_RESULT, 0, "a plan already exists (active or paused)", 0),
+    (None, {"ok": False, "status": "invalid", "error_type": "invalid", "usage": {}, "duration_ms": 1}, 1, "", 0),
+], ids=["old_plan_run_on_start", "paused_plan", "failed_reply"])
 def test_main_saves_and_syncs_nothing_when_an_old_plan_has_runs_or_the_reply_fails(
-        backend_db, env_claude_key, tmp_path, monkeypatch, capsys, old_plan_runs, result, asks, message):
+        backend_db, env_claude_key, tmp_path, monkeypatch, capsys, seed, result, asks, message, old_runs):
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
-    if old_plan_runs:
-        old_plan = new_id()
+    old_plan = new_id()
+    if seed == "old_plan_run_on_start":
         database.batch([plan_row(old_plan, user_id, status="finished"),
-                        workout_row(user_id, old_plan, day="2026-11-25")])
+                        workout_row(user_id, old_plan, day="2026-11-23")])  # the new plan's first day
+    elif seed == "paused_plan":
+        database.batch([plan_row(old_plan, user_id, status="paused")])
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, result)
 
     assert _exit_code(["--config", str(config)]) == 1, backend_name
@@ -459,7 +463,68 @@ def test_main_saves_and_syncs_nothing_when_an_old_plan_has_runs_or_the_reply_fai
     assert len(asked) == asks and synced == []
     assert message in capsys.readouterr().err
     assert database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,)) == []
-    assert len(_saved_workouts(database, user_id)) == (1 if old_plan_runs else 0)
+    assert len(_saved_workouts(database, user_id)) == old_runs
+
+
+# [A3] An old plan's leftover run before the new start date doesn't clash, so it doesn't block a new plan.
+def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start(
+        backend_db, env_claude_key, tmp_path, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    old_plan = new_id()
+    database.batch([plan_row(old_plan, user_id, status="finished"),
+                    workout_row(user_id, old_plan, day="2026-11-22")])  # the Sunday before the start
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
+
+    assert _exit_code(["--config", str(config)]) == 0, backend_name
+
+    assert len(asked) == 1 and len(synced) == 1
+    assert len(database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))) == 1
+
+
+# [A4] --user-id picks whose plan is saved and synced when there's more than one user; without it, nothing is asked.
+def test_main_saves_for_the_user_id_given_and_refuses_to_guess_between_users(
+        backend_db, env_claude_key, tmp_path, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    _seed_user(database)
+    other = new_id()
+    database.batch([user_row(other)])
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
+
+    assert _exit_code(["--config", str(config)]) == 1, backend_name
+    assert asked == [] and "expected exactly one user" in capsys.readouterr().err
+
+    assert _exit_code(["--config", str(config), "--user-id", other]) == 0
+    assert [user for user, _, _ in synced] == [other]
+    assert database.execute("SELECT user_id FROM plans") == [{"user_id": other}]
+
+
+# [A5] Each planner session type is saved with the workouts.type the app and nightly check read.
+@pytest.mark.parametrize("session_type, run_type", [
+    ("walk_run", "walk"), ("long_easy_run", "long"), ("easy_run", "run"), ("benchmark", "run"), ("strides", "run"),
+])
+def test_save_plan_maps_each_session_type_to_a_workout_type(backend_db, session_type, run_type):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+
+    plan_generation.save_plan(database, user_id, sample_goal(), plan_with_workout(0, session_type=session_type),
+                              datetime(2026, 11, 18, tzinfo=timezone.utc))
+
+    first = _saved_workouts(database, user_id)[0]
+    assert (first["scheduled_date"], first["type"], first["session_type"]) == ("2026-11-23", run_type, session_type)
+
+
+# [A6] One transaction: when any row can't be saved (here two runs on one day), no plan and no runs are left behind.
+def test_save_plan_saves_nothing_when_one_row_fails(backend_db):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+
+    with pytest.raises(Exception):
+        plan_generation.save_plan(database, user_id, sample_goal(), plan_with_workout(1, date="2026-11-23"),
+                                  datetime(2026, 11, 18, tzinfo=timezone.utc))
+
+    assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == [], backend_name
+    assert _saved_workouts(database, user_id) == []
 
 
 # A COROS sync that fails leaves the saved plan in place (the nightly check adds the week) and exits 1 with a fixed
