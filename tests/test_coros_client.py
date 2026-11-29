@@ -211,6 +211,26 @@ def test_one_session_signs_in_once_for_a_list_an_add_and_a_remove(monkeypatch):
     assert [call["skip_mobile"] for call in coros.login_calls] == [True]
 
 
+
+def test_a_session_reads_daily_records_for_the_days_asked_on_its_one_sign_in(monkeypatch):
+    # [A10] The nightly adjustment reads the last 7 days' signals on the same sign-in as the calendar.
+    coros = FakeCorosCalendar()
+    coros.daily_records = [SimpleNamespace(date=_day().strftime("%Y%m%d"), avg_sleep_hrv=48.0, baseline=52.0,
+                                           rhr=58, training_load=31, training_load_ratio=0.9)]
+    coros.install(monkeypatch)
+    first = _day() - timedelta(days=6)
+
+    from backend.coros_client import CorosSession
+
+    session = CorosSession(CREDS)
+    session.list_cadence_workouts(first, _day())
+    daily = session.list_daily_records(first, _day())
+
+    assert coros.daily_calls == [(first.strftime("%Y%m%d"), _day().strftime("%Y%m%d"))]
+    assert daily == [{"date": _day().isoformat(), "sleep_hrv": 48.0, "hrv_baseline": 52.0, "rhr": 58,
+                      "training_load": 31, "load_ratio": 0.9}]
+    assert len(coros.login_calls) == 1
+
 def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(monkeypatch):
     coros = FakeCorosCalendar()
     today = [coros.add_activity(0, minutes=20 + n % 5, hour=6 + n % 15) for n in range(35)]

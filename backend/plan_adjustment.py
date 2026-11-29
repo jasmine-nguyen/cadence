@@ -122,7 +122,10 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     tomorrow, yesterday = today + timedelta(days=1), today - timedelta(days=1)
     upcoming = [item(row) for row in read_planned_workouts(
         database, user_id, tomorrow.isoformat(), (today + timedelta(days=7)).isoformat()) if row["plan_id"] == plan["id"]]
-    week_start = start + timedelta(weeks=week(today.isoformat()) - 1)
+    # This plan week so far for the hard-session cap, and always yesterday (whatever its plan week) for three runs
+    # in a row: changes land from tomorrow, so yesterday-today-tomorrow is the only run of three reaching back.
+    # Each item carries its own week, so last week's run doesn't count in this week's cap.
+    week_start = min(start + timedelta(weeks=week(today.isoformat()) - 1), yesterday)
     week_so_far = [{key: item(row)[key] for key in ("date", "week", "session_type")}
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] == plan["id"]]

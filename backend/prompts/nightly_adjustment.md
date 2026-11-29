@@ -8,7 +8,7 @@ The `<nightly_data>` block holds:
 - `is_sunday`: true on Sunday, the weekly review.
 - `plan_start_date`: the plan's first day (YYYY-MM-DD). Plan week 1 is its first 7 days, week 2 the next 7, and so on.
 - `today_outcomes`: today's planned workouts and how they went. Each has `workout_id`, `date`, `title`, `status` (`done` or `missed`; a done run may have fewer minutes than planned), `session_type`, `duration_min` (planned minutes) and `actual_min` (minutes run, empty when missed).
-- `week_so_far`: this plan week's workouts before today that are done or still planned. Each has `date`, `week` and `session_type`. They count for the weekly rules.
+- `week_so_far`: workouts before today that are done or still planned: this plan week's, and always yesterday's (which may be in last week). Each has `date`, `week` and `session_type`. They count for the weekly rules and for run days in a row.
 - `unplanned_runs`: runs she did today that weren't from a Cadence entry. Each has `date`, `sport_name` and `minutes`.
 - `upcoming`: the planned workouts for tomorrow plus 6 days, in date order. Each has `workout_id`, `date`, `week`, `session_type`, `title` and `duration_min`. Any date with no workout is a rest day.
 - `daily`: recent daily signals, one per day: `sleep_hrv` (nightly sleep HRV), `hrv_baseline` (her own HRV baseline), `rhr` (resting heart rate), `training_load` and `load_ratio`.
