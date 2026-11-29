@@ -23,7 +23,7 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
   try {
     return await fetch(`${cadenceConfig.apiUrl}${path}`, {
       ...init,
-      headers: { ...init.headers, Authorization: idToken },
+      headers: { ...init.headers, Authorization: `Bearer ${idToken}` },
     });
   } catch {
     throw new AuthError('offline', OFFLINE_MESSAGE);
