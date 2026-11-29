@@ -42,6 +42,7 @@ tests/       Python tests
 ```bash
 npm install && npx expo start        # phone app (press i for the iOS simulator)
 .venv/bin/python -m pytest           # backend tests (setup: see CLAUDE.md)
+npm test                             # app tests
 ```
 
 The app's server address and login IDs live in `app.json` (`expo.extra.cadence`), copied from `terraform -chdir=infra/main output` (`api_url`, `user_pool_id`, `user_pool_client_id`). None is secret.
