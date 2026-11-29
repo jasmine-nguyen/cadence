@@ -37,11 +37,12 @@ def workout_row(
     steps_json=None,
     planned_duration_s=None,
     coros_name=None,
+    session_type=None,
 ):
     return (
         "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
-        " planned_duration_s, coros_name, status, coros_activity_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, 'run', ?, ?, ?, ?, ?, ?, ?)",
+        " planned_duration_s, coros_name, session_type, status, coros_activity_id, created_at)"
+        " VALUES (?, ?, ?, ?, ?, 'run', ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             workout_id or new_id(),
             user_id,
@@ -52,6 +53,7 @@ def workout_row(
             steps_json,
             planned_duration_s,
             coros_name,
+            session_type,
             status,
             coros_activity_id,
             CREATED_AT,

@@ -87,10 +87,11 @@ def sample_situation() -> dict:
     """Tuesday 24 Nov: today's easy run was missed, one easy run left in the coming week."""
     return {
         "today": "2026-11-24", "is_sunday": False,
-        "today_outcomes": [{"workout_id": "w-1", "date": "2026-11-24", "status": "missed", "title": "Easy run"}],
+        "today_outcomes": [{"workout_id": "w-1", "date": "2026-11-24", "status": "missed", "title": "Easy run",
+                            "session_type": "easy_run", "duration_min": 30, "actual_min": None}],
         "upcoming": [{"workout_id": "w-2", "date": "2026-11-26", "week": 1, "session_type": "easy",
                       "title": "Easy run", "duration_min": 30}],
-        "daily": [], "life_events": [],
+        "daily": [], "life_events": [], "unplanned_runs": [],
     }
 
 

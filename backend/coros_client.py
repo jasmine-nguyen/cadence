@@ -261,6 +261,16 @@ class CorosSession:
         ]
         return [a for a in activities if a["date"] == day.isoformat()]
 
+    def list_daily_records(self, first_day: date, last_day: date) -> list[dict]:
+        """Daily signals (sleep HRV and its baseline, resting HR, training load and load ratio), one per day."""
+        coros_api = self._coros_api
+
+        async def run():
+            auth = await self._signed_in()
+            return await coros_api.fetch_daily_records(auth, _ymd(first_day), _ymd(last_day))
+
+        return [_daily(record) for record in asyncio.run(run())]
+
     def list_linked_activity_ids(self, day: date) -> dict[str, str]:
         """Today's Cadence entries that COROS tied to a finished activity: entry name → activity id."""
         coros_api = self._coros_api

@@ -1,20 +1,28 @@
-"""The nightly adjustment preview (`backend/plan_adjustment.py`): ask Claude whether tonight's plan needs
-changing, and print the decision. Read-only: nothing is saved or written to COROS.
+"""The nightly adjustment (`backend/plan_adjustment.py`): ask Claude whether tonight's plan needs changing.
+The preview prints the decision for example nights; `adjust_tonight` builds tonight's data from the database
+and COROS and saves the checked changes.
 
-Seam: `adjust_plan(creds, situation, client=...)` and `format_adjustment(result)`. Only the Claude client
-(network) is faked.
+Seam: `adjust_plan(creds, situation, client=...)`, `format_adjustment(result)` and
+`adjust_tonight(database, creds, user_id, today, comparison, coros, client=..., now=...)`. Only the system
+boundaries are faked: the Claude client, coros-mcp and Turso.
 """
 
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
-from backend import plan_adjustment
+from backend import db, plan_adjustment
+from backend.coros_client import CorosSession
+from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient
+from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
-from tests.support.plan_replies import sample_adjustment, sample_situation
+from tests.support.plan_replies import change, sample_adjustment, sample_situation
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -195,3 +203,86 @@ def test_main_with_one_name_asks_once_for_that_night_dated_in_melbourne(fake_cla
     (_, situation), = calls
     assert situation == plan_adjustment.example_situations(date(2026, 11, 29))["missed_run"]
     assert (situation["today"], situation["is_sunday"]) == ("2026-11-29", True)
+
+
+def _nightly_data(request: dict) -> dict:
+    content = request["messages"][0]["content"]
+    return json.loads(re.search(r"<nightly_data>(.*?)</nightly_data>", content, re.S).group(1))
+
+
+def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_replacing_old_runs(
+        backend_db, monkeypatch):
+    # Tuesday 24 Nov, plan week 2 (the plan starts Mon 16 Nov): today's easy run was missed, and she ran 30 min
+    # from another entry. The coach moves today's run to Wednesday and Thursday's run to Friday.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id, plan_id, today_run, thursday_run = new_id(), new_id(), new_id(), new_id()
+    steps = json.dumps(easy_run_steps(30))
+    database.batch([
+        user_row(user_id), plan_row(plan_id, user_id),
+        workout_row(user_id, plan_id, day="2026-11-24", status="missed", workout_id=today_run, title="Easy run",
+                    steps_json=steps, planned_duration_s=1800, session_type="easy_run",
+                    coros_name="Cadence · Easy run · 30 min"),
+        workout_row(user_id, plan_id, day="2026-11-26", workout_id=thursday_run, title="Easy run",
+                    steps_json=steps, planned_duration_s=1800, session_type="easy_run",
+                    coros_name="Cadence · Easy run · 30 min"),
+    ])
+    coros_fake = FakeCorosCalendar()
+    coros_fake.daily_records = [SimpleNamespace(date="20261124", avg_sleep_hrv=56, baseline=55, rhr=58,
+                                                training_load=35, training_load_ratio=1.0)]
+    coros_fake.install(monkeypatch)
+    comparison = DayComparison(
+        outcomes=[WorkoutOutcome(today_run, "Easy run", "missed", None, 30.0, None, None)],
+        extras=[{"date": "2026-11-24", "sport_name": "Running", "minutes": 30, "distance_km": 3.1, "avg_hr": 141,
+                 "max_hr": 155, "training_load": 30, "name": "Runna Easy", "activity_id": "act-77",
+                 "sport_type": 100, "duration_s": 1800}],
+    )
+    moved_reason = "Shifted from yesterday — no stress, the week still works."
+    rest_reason = "Keeps a rest day after Wednesday."
+    reply = {"no_change": False, "summary": "Moved the missed run.", "changes": [
+        dict(change("move", today_run, "2026-11-24", "2026-11-25"), reason=moved_reason),
+        dict(change("move", thursday_run, "2026-11-26", "2026-11-27"), reason=rest_reason),
+    ]}
+    client = FakeClient(text=json.dumps(reply))
+
+    outcome = plan_adjustment.adjust_tonight(
+        database, dict(COROS_CREDS, **CREDS), user_id, date(2026, 11, 24), comparison, CorosSession(COROS_CREDS),
+        client=client, now=datetime(2026, 11, 24, 11, 0, tzinfo=timezone.utc))  # 22:00 in Melbourne
+
+    assert (outcome.ok, outcome.status, len(outcome.changes)) == (True, "ok", 2), outcome
+
+    # Tonight's data: how today went, the coming week with plan weeks, recent health signals and the extra run
+    # (date, sport and minutes only: no heart rate or activity id). No cycle source yet.
+    (request,) = client.calls
+    data = _nightly_data(request)
+    assert (data["today"], data["is_sunday"], data["plan_start_date"]) == ("2026-11-24", False, "2026-11-16")
+    (today_outcome,) = data["today_outcomes"]
+    assert {key: today_outcome.get(key) for key in ("workout_id", "date", "status", "session_type", "duration_min")} \
+        == {"workout_id": today_run, "date": "2026-11-24", "status": "missed", "session_type": "easy_run",
+            "duration_min": 30}
+    (upcoming,) = data["upcoming"]
+    assert {key: upcoming.get(key) for key in ("workout_id", "date", "week", "session_type", "duration_min")} == {
+        "workout_id": thursday_run, "date": "2026-11-26", "week": 2, "session_type": "easy_run", "duration_min": 30}
+    assert [day["sleep_hrv"] for day in data["daily"]] == [56]
+    assert data["unplanned_runs"] == [{"date": "2026-11-24", "sport_name": "Running", "minutes": 30}]
+    assert "cycle" not in data and "act-77" not in request["messages"][0]["content"]
+    # The signed-off rule: a missed run she ran about as long anyway counts as done.
+    assert "ran anyway" in request["system"]
+
+    # Saved, replacing rather than editing: today's row stays missed, Thursday's is replaced, and each moved run
+    # is a new row carrying its own adjustment, with the change's reason as WHY TODAY.
+    rows = database.execute(
+        "SELECT scheduled_date, status, title, steps_json, session_type, why_today, adjustment_id, plan_id"
+        " FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))
+    assert [(r["scheduled_date"], r["status"]) for r in rows] == [
+        ("2026-11-24", "missed"), ("2026-11-25", "planned"), ("2026-11-26", "replaced"), ("2026-11-27", "planned")]
+    adjustments = {a["id"]: a for a in database.execute(
+        "SELECT id, plan_id, source, kind, reason, used_ai FROM adjustments WHERE user_id = ?", (user_id,))}
+    assert len(adjustments) == 2
+    for row, why in ((rows[1], moved_reason), (rows[3], rest_reason)):
+        assert (row["title"], row["steps_json"], row["session_type"], row["plan_id"], row["why_today"]) == (
+            "Easy run", steps, "easy_run", plan_id, why)
+        saved = adjustments[row["adjustment_id"]]
+        assert (saved["plan_id"], saved["source"], saved["kind"], saved["reason"], saved["used_ai"]) == (
+            plan_id, "nightly", "missed", why, 1)
+    assert rows[1]["adjustment_id"] != rows[3]["adjustment_id"]

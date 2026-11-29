@@ -70,8 +70,6 @@ ADJUSTMENT_CASES = {
     # The day after an upcoming run the database types `easy`: still a run, so only upper-body strength fits.
     "add_leg_strength_after_an_upcoming_easy_run": (sample_adjustment(change("add", date="2026-11-27", workout=dict(
         EASY_RUN, session_type="strength", title="Legs", duration_min=0))), False),
-    "add_upper_body_strength_after_an_upcoming_easy_run": (sample_adjustment(change("add", date="2026-11-27", workout=dict(
-        EASY_RUN, session_type="strength", title="Upper body", duration_min=0))), True),
 }
 
 
@@ -123,11 +121,9 @@ COMING_WEEK_CASES = {
     # [A12] A move onto a date that already has a workout makes two workouts on one date.
     "move_onto_a_date_that_has_a_workout": (
         sample_adjustment(change("move", "w-e", "2026-11-30", "2026-12-01")), False),
-    # Strength added the day after Tuesday's run: leg strength fails, upper body passes.
+    # Strength added the day after Tuesday's run fails (and no strength can be added yet).
     "add_leg_strength_next_to_a_run": (sample_adjustment(change("add", date="2026-12-02", workout=dict(
         FARTLEK_ON_MONDAY, date="2026-12-02", session_type="strength", title="Legs", duration_min=10))), False),
-    "add_upper_body_strength_next_to_a_run": (sample_adjustment(change("add", date="2026-12-02", workout=dict(
-        FARTLEK_ON_MONDAY, date="2026-12-02", session_type="strength", title="Upper body", duration_min=10))), True),
 }
 
 
@@ -186,6 +182,63 @@ TUE_THU_SAT_SUN_CASES = {
 @pytest.mark.parametrize("reply, passes", TUE_THU_SAT_SUN_CASES.values(), ids=TUE_THU_SAT_SUN_CASES)
 def test_a_moved_hard_session_is_capped_in_every_week_it_could_fall_in_without_false_alarms(reply, passes):
     problems = check_adjustment(reply, TUE_THU_SAT_SUN)
+
+    assert (problems == []) is passes, problems
+
+
+def _today(workout_id, status, session_type="easy_run", day="2026-11-24"):
+    """One of today's outcomes, shaped like the nightly data: status done or missed, with its session and minutes."""
+    return {"workout_id": workout_id, "date": day, "title": "Intervals" if session_type == "intervals" else "Easy run",
+            "status": status, "session_type": session_type, "duration_min": 30,
+            "actual_min": 30 if status == "done" else None}
+
+
+def _tonight(today_outcomes, upcoming, today="2026-11-24", week_so_far=()):
+    """A night in plan week 1 (the plan starts Mon 23 Nov), with the plan's start and this plan week so far."""
+    return dict(sample_situation(), today=today, plan_start_date="2026-11-23", today_outcomes=today_outcomes,
+                upcoming=upcoming, week_so_far=list(week_so_far), unplanned_runs=[])
+
+
+TONIGHT_CASES = {
+    "move_missed_run_to_a_free_day": (
+        _tonight([_today("w-1", "missed")], [_upcoming("w-2", "2026-11-26", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-1", "2026-11-24", "2026-11-25")), True),
+    # Today's missed intervals count once moved: plan week 1 already holds Thursday's.
+    "missed_intervals_moved_into_a_week_with_intervals": (
+        _tonight([_today("w-1", "missed", "intervals")],
+                 [_upcoming("w-2", "2026-11-26", 1, "intervals"), _upcoming("w-3", "2026-11-28", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-1", "2026-11-24", "2026-11-25")), False),
+    # Only a missed workout from today can move: a done one already happened.
+    "move_of_a_done_run_from_today": (
+        _tonight([_today("w-1", "done")], [_upcoming("w-2", "2026-11-27", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-1", "2026-11-24", "2026-11-26")), False),
+    # Wed, Thu (today's missed run moved there) and Fri.
+    "move_makes_three_run_days_in_a_row": (
+        _tonight([_today("w-1", "missed")],
+                 [_upcoming("w-2", "2026-11-25", 1, "easy_run"), _upcoming("w-3", "2026-11-27", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-1", "2026-11-24", "2026-11-26")), False),
+    # Today's done run counts: Tue (done), Wed and Thu (Saturday's run moved there).
+    "move_next_to_todays_done_run_makes_three_in_a_row": (
+        _tonight([_today("w-0", "done")],
+                 [_upcoming("w-2", "2026-11-25", 1, "easy_run"), _upcoming("w-3", "2026-11-28", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-3", "2026-11-28", "2026-11-26")), False),
+    # workouts.type has no strength yet, so even upper-body strength can't be added.
+    "add_upper_body_strength": (
+        _tonight([_today("w-1", "missed")], [_upcoming("w-2", "2026-11-27", 1, "easy_run")]),
+        sample_adjustment(change("add", date="2026-11-25", workout=dict(
+            EASY_RUN, date="2026-11-25", session_type="strength", title="Upper body", duration_min=0))), False),
+    # Thursday 26 Nov: Tuesday's intervals earlier this plan week count, so Saturday can't become a fartlek.
+    "hard_session_earlier_this_plan_week_counts": (
+        _tonight([], [_upcoming("w-2", "2026-11-28", 1, "easy_run")], today="2026-11-26",
+                 week_so_far=[{"date": "2026-11-24", "week": 1, "session_type": "intervals"}]),
+        sample_adjustment(change("modify", "w-2", "2026-11-28", "2026-11-28", workout=dict(
+            FARTLEK_ON_MONDAY, date="2026-11-28", week=1))), False),
+}
+
+
+@pytest.mark.parametrize("situation, reply, passes", TONIGHT_CASES.values(), ids=TONIGHT_CASES)
+def test_an_adjustment_counts_todays_outcomes_and_this_plan_week_for_the_weekly_rules(situation, reply, passes):
+    problems = check_adjustment(reply, situation)
 
     assert (problems == []) is passes, problems
 
