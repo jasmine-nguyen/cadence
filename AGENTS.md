@@ -54,6 +54,7 @@ cadence/
 │   ├── nightly.py            # run_nightly() — all logic, no AWS knowledge
 │   ├── handler.py            # thin Lambda handlers: handler (nightly) and api_handler (app's server)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
+│   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py

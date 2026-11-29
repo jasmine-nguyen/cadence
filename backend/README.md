@@ -302,7 +302,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | --- | --- | --- |
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
-| `GET /today` | `TodayState`, `Workout` | CAD-37 |
+| `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built: planned and empty) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
 | `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
@@ -312,6 +312,20 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /settings`, `PATCH /settings` | `SettingsState` | CAD-10 |
 
 The app's login screens are CAD-11.
+
+**`GET /today`** (`backend/today_summary.py`) reads only; it writes nothing, not even the
+user row. "Today" is her date in `users.timezone` (Melbourne when unset or unknown).
+
+- No user row, or no active or paused plan: `{"state": "empty"}`.
+- Otherwise `{"state": "planned", "week", "strip", "workout"}`, for the Monday-to-Sunday
+  week holding today. `week` = `{number, total}` (the plan week, clamped to the plan) plus
+  `workoutsDone/workoutsTotal` and `minutesDone/minutesPlanned` over that week's runs that
+  aren't replaced (missed and skipped count in the totals). Done minutes are the actuals.
+- `strip`: 7 × `{date, dot}`; `dot` is `done`, `today`, `scheduled` (a planned run after
+  today) or null.
+- `workout`: today's run (done, else planned, else missed) as `{id, title, sessionType,
+  date, minutes, why, status}`; `why` is `why_today`, else the linked adjustment's
+  reason. Null on a rest day.
 
 ## Suggest a week
 

@@ -54,3 +54,37 @@ export interface Me {
 export function fetchMe(): Promise<Me> {
   return serverFetch<Me>('/me');
 }
+
+export interface TodayWorkout {
+  id: string;
+  title: string;
+  sessionType: string | null;
+  /** ISO date. */
+  date: string;
+  minutes: number | null;
+  /** The WHY TODAY briefing; null when none was saved. */
+  why: string | null;
+  status: 'planned' | 'done' | 'missed';
+}
+
+/** `GET /today`: 'empty' without a plan, else this Mon–Sun week and today's run (null on a rest day). */
+export type TodayReply =
+  | { state: 'empty' }
+  | {
+      state: 'planned';
+      week: {
+        number: number;
+        total: number;
+        workoutsDone: number;
+        workoutsTotal: number;
+        minutesDone: number;
+        minutesPlanned: number;
+      };
+      /** Monday first; dates are ISO. */
+      strip: { date: string; dot: 'done' | 'today' | 'scheduled' | null }[];
+      workout: TodayWorkout | null;
+    };
+
+export function fetchToday(): Promise<TodayReply> {
+  return serverFetch<TodayReply>('/today');
+}

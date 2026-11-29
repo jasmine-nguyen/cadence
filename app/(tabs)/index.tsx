@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useEffect } from 'react';
+import { View, StyleSheet, ActivityIndicator } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll } from '@/components';
 import { Cloud, User, CalendarPlus } from '@/components/icons';
@@ -18,11 +18,14 @@ import {
   WhereYouLeftOff,
   RestNote,
   SyncErrorBanner,
+  COROS_SYNC_ERROR,
+  SERVER_ERROR,
 } from '@/features/today/TodayBlocks';
+import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { useStore } from '@/state/store';
-import { seedWorkout, seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
+import { seedWorkout, seedResult, seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
@@ -59,8 +62,24 @@ function SimpleHeader({ topInset }: { topInset: number }) {
 export default function Today() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { plan, todayState, resumePlan, retrySync, journey, celebrationSeen, markCelebrationSeen } =
-    useStore();
+  const {
+    plan,
+    todayState,
+    today,
+    todayLoadFailed,
+    loadToday,
+    resumePlan,
+    retrySync,
+    journey,
+    celebrationSeen,
+    markCelebrationSeen,
+  } = useStore();
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadToday();
+    }, [loadToday]),
+  );
 
   // Present Plan · Finished once when the plan is done; the card below reopens it.
   useEffect(() => {
@@ -72,6 +91,22 @@ export default function Today() {
   const bodyPad = { paddingBottom: 130 + insets.bottom };
   const openWorkout = () => router.push('/workout');
 
+  // Real data when the chosen state is the server's (or its load failed). Otherwise the dev
+  // switcher is previewing a state the data doesn't have, so the seed data renders.
+  const real = (todayState === 'error' && todayLoadFailed) || (today !== null && todayState === today.state);
+  const hasPlan = today !== null && today.state !== 'empty';
+  const view: TodayView = real && hasPlan ? todayViewFromReply(today) : todayViewFromSeed();
+  // A real error with no earlier reply knows no run.
+  const errorWorkout = real && !hasPlan ? null : view.workout;
+
+  if (today === null && !todayLoadFailed) {
+    return (
+      <View style={[styles.root, styles.loading]}>
+        <ActivityIndicator color={colors.textSecondary} />
+      </View>
+    );
+  }
+
   let content: React.ReactNode;
 
   switch (todayState) {
@@ -80,15 +115,22 @@ export default function Today() {
         <>
           <TodayHeader
             variant="planned"
-            week={plan.week}
-            weekLabel={`Week ${plan.currentWeek}/${plan.totalWeeks}`}
+            week={view.strip}
+            weekLabel={view.weekLabel}
+            progress={view.progress}
             onBell={() => router.push('/checkin')}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-            <SectionHeader temp={seedWorkout.weather.temp} />
-            <PlannedWorkoutCard workout={seedWorkout} onOpen={openWorkout} />
-            <WatchGuidance style={styles.watchHint} />
-            <WeekOverviewCard week={plan.currentWeek} progress={plan.progress} />
+            <SectionHeader />
+            {view.workout ? (
+              <>
+                <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />
+                <WatchGuidance style={styles.watchHint} />
+              </>
+            ) : (
+              <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
+            )}
+            <WeekOverviewCard week={view.weekNumber} progress={view.overview} />
           </ScreenScroll>
         </>
       );
@@ -97,7 +139,7 @@ export default function Today() {
     case 'paused':
       content = (
         <>
-          <TodayHeader variant="paused" week={plan.week} weekLabel="Paused" onBell={() => router.push('/checkin')} />
+          <TodayHeader variant="paused" week={view.strip} weekLabel="Paused" onBell={() => router.push('/checkin')} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             <PausedBanner pausedAt={plan.pausedAt} onResume={resumePlan} />
             <WhereYouLeftOff week={plan.currentWeek} totalWeeks={plan.totalWeeks} progress={plan.progress} />
@@ -108,17 +150,17 @@ export default function Today() {
       break;
 
     case 'completed': {
-      const completedProgress = { ...plan.progress, workoutsDone: 2, distanceDone: 5 };
+      const completedProgress = { ...view.overview, workoutsDone: 2, minutesDone: 48 };
       content = (
         <>
-          <TodayHeader variant="completed" week={plan.week} weekLabel={`Week ${plan.currentWeek}/${plan.totalWeeks}`} />
+          <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>
-            <CompletedWorkoutCard workout={seedWorkout} />
+            <CompletedWorkoutCard workout={seedWorkout} result={seedResult} />
             <NiceWorkCard onFeedback={() => router.push('/feedback')} />
-            <WeekOverviewCard week={plan.currentWeek} progress={completedProgress} showChevron={false} />
+            <WeekOverviewCard week={view.weekNumber} progress={completedProgress} showChevron={false} />
           </ScreenScroll>
         </>
       );
@@ -178,11 +220,11 @@ export default function Today() {
         <>
           <SimpleHeader topInset={insets.top} />
           <ScreenScroll contentContainerStyle={[styles.body, styles.errorBody, bodyPad]}>
-            <SyncErrorBanner onRetry={retrySync} />
+            <SyncErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={retrySync} />
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>
-            <ErrorWorkoutCard workout={seedWorkout} />
+            <ErrorWorkoutCard workout={errorWorkout} />
           </ScreenScroll>
         </>
       );
@@ -199,6 +241,7 @@ export default function Today() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  loading: { alignItems: 'center', justifyContent: 'center' },
   body: { paddingHorizontal: screenPadding.content },
   errorBody: { paddingTop: 20 },
   section: {

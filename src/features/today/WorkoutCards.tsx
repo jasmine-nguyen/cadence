@@ -5,6 +5,7 @@ import { Text, Button } from '@/components';
 import { Lightbulb, AlignLeft, ChevronRight, Check, Clock, Trophy } from '@/components/icons';
 import { Workout } from '@/state/types';
 import { seedResult } from '@/state/data';
+import type { TodayCard } from './todayView';
 import { colors, radius as radii, alpha } from '@/theme';
 
 /** Green→transparent accent rail down the left edge of the workout card. */
@@ -20,12 +21,17 @@ function AccentRail({ solid = false }: { solid?: boolean }) {
   );
 }
 
-/** Today · Planned — workout card with the "why today" briefing. */
+/** "Wednesday 25 Nov · ~40 min", or just the date when there are no minutes. */
+function metaLine(workout: TodayCard): string {
+  return workout.metaLabel ? `${workout.dateLabel} · ${workout.metaLabel}` : workout.dateLabel;
+}
+
+/** Today · Planned — workout card with the "why today" briefing (hidden when there's none). */
 export function PlannedWorkoutCard({
   workout,
   onOpen,
 }: {
-  workout: Workout;
+  workout: TodayCard;
   onOpen: () => void;
 }) {
   return (
@@ -35,18 +41,20 @@ export function PlannedWorkoutCard({
         <View style={styles.checkbox} />
         <Text variant="cardTitleLarge">{workout.title}</Text>
         <Text variant="body" color="textSecondary" style={styles.meta}>
-          {workout.dateLabel} · {workout.distanceLabel}
+          {metaLine(workout)}
         </Text>
 
-        <View style={styles.whyPanel}>
-          <View style={styles.whyHeader}>
-            <Lightbulb size={16} color={colors.accentCyan} strokeWidth={1.9} />
-            <Text variant="overline" color="accentCyan" style={styles.whyLabel}>
-              Why today
-            </Text>
+        {workout.why ? (
+          <View style={styles.whyPanel}>
+            <View style={styles.whyHeader}>
+              <Lightbulb size={16} color={colors.accentCyan} strokeWidth={1.9} />
+              <Text variant="overline" color="accentCyan" style={styles.whyLabel}>
+                Why today
+              </Text>
+            </View>
+            <Text variant="bodySmall">{workout.why}</Text>
           </View>
-          <Text variant="bodySmall">{workout.why}</Text>
-        </View>
+        ) : null}
 
         <Pressable
           onPress={onOpen}
@@ -68,10 +76,10 @@ type WorkoutResult = { distance: string; time: string; pace: string };
 /** Today · Completed — green rail, completed chip, result stats. */
 export function CompletedWorkoutCard({
   workout,
-  result = seedResult,
+  result,
 }: {
-  workout: Workout;
-  result?: WorkoutResult;
+  workout: Pick<Workout, 'title' | 'dateLabel'>;
+  result: WorkoutResult;
 }) {
   return (
     <View style={styles.cardRow}>
@@ -112,20 +120,24 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Today · Error — dimmed card, briefing unavailable offline. */
-export function ErrorWorkoutCard({ workout }: { workout: Workout }) {
+/** Today · Error — dimmed card, briefing unavailable offline. No run known yet: just a note. */
+export function ErrorWorkoutCard({ workout }: { workout: TodayCard | null }) {
   return (
     <View style={[styles.cardRow, styles.dimmed]}>
       <AccentRail />
       <View style={styles.cardBody}>
-        <Text variant="cardTitleLarge">{workout.title}</Text>
-        <Text variant="body" color="textSecondary" style={styles.meta}>
-          {workout.dateLabel} · {workout.distanceLabel}
-        </Text>
-        <View style={styles.offlineRow}>
+        {workout ? (
+          <>
+            <Text variant="cardTitleLarge">{workout.title}</Text>
+            <Text variant="body" color="textSecondary" style={styles.meta}>
+              {metaLine(workout)}
+            </Text>
+          </>
+        ) : null}
+        <View style={[styles.offlineRow, !workout && styles.offlineOnly]}>
           <Clock size={16} color={colors.textMuted} strokeWidth={1.8} />
           <Text variant="meta" color="textMuted">
-            Briefing unavailable offline
+            {workout ? 'Briefing unavailable offline' : "Today's workout shows once Cadence is reachable"}
           </Text>
         </View>
       </View>
@@ -246,6 +258,7 @@ const styles = StyleSheet.create({
   statLabel: { fontSize: 12 },
   statValue: { fontSize: 18, marginTop: 2 },
   offlineRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 16 },
+  offlineOnly: { marginTop: 0 },
   niceCard: {
     marginTop: 14,
     backgroundColor: colors.card,

@@ -5,14 +5,14 @@ import { ChevronRight, Pause, AlertTriangle, RefreshCw, Zap } from '@/components
 import { PlanProgress } from '@/state/types';
 import { colors, radius as radii, alpha } from '@/theme';
 
-/** Week overview card — 4-segment progress + workouts/distance summary. */
+/** Week overview card — segmented progress + workouts/minutes summary (plans set time, not distance). */
 export function WeekOverviewCard({
   week,
   progress,
   showChevron = true,
 }: {
   week: number;
-  progress: PlanProgress;
+  progress: { workoutsDone: number; workoutsTotal: number; minutesDone: number; minutesPlanned: number };
   showChevron?: boolean;
 }) {
   return (
@@ -39,9 +39,9 @@ export function WeekOverviewCard({
           </Text>
         </Text>
         <Text variant="bodySmall" color="textSecondary">
-          Distance{' '}
+          Time{' '}
           <Text variant="bodySmall" weight="600">
-            {progress.distanceDone}/{progress.distanceTotal} km
+            {progress.minutesDone}/{progress.minutesPlanned} min
           </Text>
         </Text>
       </View>
@@ -103,34 +103,62 @@ function LeftStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Today · Paused — calm rest illustration note. */
-export function RestNote() {
+/** Today · Paused (and rest days) — calm rest illustration note. */
+export function RestNote({
+  message = "Rest is part of training.\nWe'll be here when you're ready.",
+}: {
+  message?: string;
+}) {
   return (
     <View style={styles.restNote}>
       <View style={styles.restTile}>
         <Zap size={26} color={colors.textMuted} strokeWidth={1.8} />
       </View>
       <Text variant="bodySmall" color="textMuted" center>
-        Rest is part of training.{'\n'}We'll be here when you're ready.
+        {message}
       </Text>
     </View>
   );
 }
 
-/** Today · Error — red-tinted COROS sync banner with Retry sync. */
-export function SyncErrorBanner({ onRetry }: { onRetry: () => void }) {
+/** Designed copy (COROS sync), kept for the preview until CAD-17 records the last sync. */
+export const COROS_SYNC_ERROR = {
+  title: "Couldn't sync with COROS",
+  message: 'Last synced 2 days ago. Your workout is still here — metrics may be out of date.',
+  retryLabel: 'Retry sync',
+};
+
+/** The server couldn't be reached: what the error view means on real data for now. */
+export const SERVER_ERROR = {
+  title: "Couldn't reach Cadence",
+  message: 'Check your connection and try again.',
+  retryLabel: 'Try again',
+};
+
+/** Today · Error — red-tinted error banner with a retry button. */
+export function SyncErrorBanner({
+  title,
+  message,
+  retryLabel,
+  onRetry,
+}: {
+  title: string;
+  message: string;
+  retryLabel: string;
+  onRetry: () => void;
+}) {
   return (
     <View style={styles.errorBanner}>
       <AlertTriangle size={22} color={colors.red} strokeWidth={1.9} style={styles.errorIcon} />
       <View style={styles.errorBody}>
         <Text variant="cardTitle" weight="600" style={styles.errorTitle}>
-          Couldn't sync with COROS
+          {title}
         </Text>
         <Text variant="meta" color="textSecondary" style={styles.errorCopy}>
-          Last synced 2 days ago. Your workout is still here — metrics may be out of date.
+          {message}
         </Text>
         <Button
-          label="Retry sync"
+          label={retryLabel}
           variant="destructive"
           full={false}
           onPress={onRetry}

@@ -23,7 +23,15 @@ import {
 import { buildJourneySummary } from './journey';
 import { AuthError, signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
-import { fetchMe, ServerError } from '@/api/server';
+import { fetchMe, fetchToday, ServerError, TodayReply } from '@/api/server';
+
+/** A server call failed because the login isn't Jas's or has expired: sign out, don't retry. */
+function loginRefused(e: unknown): boolean {
+  return (
+    (e instanceof ServerError && e.kind === 'notAllowed') ||
+    (e instanceof AuthError && e.kind === 'signedOut')
+  );
+}
 
 const initialOnboarding: OnboardingState = {
   step: 1,
@@ -41,6 +49,12 @@ interface Store {
   plan: PlanState;
   /** Which of the designed Today variants to render. */
   todayState: TodayState;
+  /** The last `GET /today` reply; null until the first one arrives. */
+  today: TodayReply | null;
+  /** The last `GET /today` failed (not a refused login): the error view is real, not a preview. */
+  todayLoadFailed: boolean;
+  /** Fetch `/today` and show its state; a failure shows the error view, a refused login signs out. */
+  loadToday: () => Promise<void>;
   settings: SettingsState;
   insights: InsightsData;
   activities: Activity[];
@@ -86,6 +100,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [auth, setAuth] = useState(initialAuth);
   const [plan, setPlan] = useState(seedPlan);
   const [todayState, setTodayState] = useState<TodayState>('planned');
+  const [today, setToday] = useState<TodayReply | null>(null);
+  const [todayLoadFailed, setTodayLoadFailed] = useState(false);
   const [settings, setSettings] = useState(seedSettings);
   const [insights, setInsights] = useState(seedInsights);
   const [activities] = useState(seedActivities);
@@ -132,10 +148,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // Signed out while waiting: keep the email cleared.
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
     } catch (e) {
-      const refused = e instanceof ServerError && e.kind === 'notAllowed';
-      const signedOut = e instanceof AuthError && e.kind === 'signedOut';
       // Offline or a server hiccup keeps her logged in.
-      if (refused || signedOut) await signOut();
+      if (loginRefused(e)) await signOut();
+    }
+  }, [signOut]);
+
+  const loadToday = useCallback(async () => {
+    try {
+      const reply = await fetchToday();
+      setToday(reply);
+      setTodayLoadFailed(false);
+      setTodayState(reply.state);
+    } catch (e) {
+      if (loginRefused(e)) {
+        await signOut();
+        return;
+      }
+      // Keep the last reply: the error view still shows today's run from it.
+      setTodayLoadFailed(true);
+      setTodayState('error');
     }
   }, [signOut]);
 
@@ -164,7 +195,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setTodayState('planned');
   }, []);
 
-  const retrySync = useCallback(() => setTodayState('planned'), []);
+  const retrySync = useCallback(() => {
+    void loadToday();
+  }, [loadToday]);
 
   const finishPlan = useCallback(() => {
     setPlan((p) => ({
@@ -203,6 +236,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       auth,
       plan,
       todayState,
+      today,
+      todayLoadFailed,
+      loadToday,
       settings,
       insights,
       activities,
@@ -230,6 +266,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       auth,
       plan,
       todayState,
+      today,
+      todayLoadFailed,
+      loadToday,
       settings,
       insights,
       activities,
