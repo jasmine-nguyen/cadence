@@ -31,7 +31,7 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     runs = []
 
-    def fake_run_nightly(database, creds, uid, today):
+    def fake_run_nightly(database, creds, uid, today, **kwargs):
         runs.append(uid)
         return nightly.NightlyResult(DayComparison([], []), False, None)
 
@@ -82,7 +82,7 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
     )
     monkeypatch.setattr(
         nightly, "run_nightly",
-        lambda database, creds, uid, today: nightly.NightlyResult(comparison, True, None),
+        lambda database, creds, uid, today, **kwargs: nightly.NightlyResult(comparison, True, None),
     )
     fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(COROS_CREDS)}])
 

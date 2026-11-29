@@ -16,9 +16,16 @@ from backend import db
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.fake_claude_client import FakeClient, tagged_block
+from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
 from tests.support.repo import REPO_ROOT
+
+
+def _no_change_coach():
+    """The coach for flagged nights these tests aren't about: it leaves the week as it is."""
+    return FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
 
 
 def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_planner(backend_db, monkeypatch, capsys):
@@ -59,7 +66,7 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_plann
 
     from backend.nightly import run_nightly
 
-    result = run_nightly(database, CREDS, user_id, today)
+    result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
     out = capsys.readouterr().out
     assert result.needs_planner is False, backend_name
@@ -78,7 +85,7 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_plann
                                   steps_json=json.dumps(easy_run_steps(10)), planned_duration_s=600,
                                   coros_name="Cadence · Strides · 10 min"))
 
-    result = run_nightly(database, CREDS, user_id, today)
+    result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
     out = capsys.readouterr().out
     assert result.needs_planner is True
@@ -178,7 +185,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
-    first = run_nightly(database, CREDS, user_id, today)
+    first = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
     saved = _saved_results(database, user_id)
     assert saved == {
@@ -189,7 +196,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     }, backend_name
 
     # Running it again on the same data gives the same rows and the same decision.
-    second = run_nightly(database, CREDS, user_id, today)
+    second = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
     assert _saved_results(database, user_id) == saved
     assert second.needs_planner == first.needs_planner
 
@@ -197,14 +204,14 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     strides = coros.add_activity(base, minutes=10, distance_km=1.5, hour=20)
     coros.entries = [e for e in coros.entries if e["name"] != "Cadence · Strides · 10 min"]
     coros.add_existing(base, "Cadence · Strides · 10 min", 600, activity_id=strides)
-    run_nightly(database, CREDS, user_id, today)
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
     assert _saved_results(database, user_id)["strides"] == ("done", strides, 600, 1.5, 135)
     done = _saved_results(database, user_id)
 
     # COROS then returns nothing for today: done rows never go back to missed.
     coros.activities.clear()
     coros.entries.clear()
-    run_nightly(database, CREDS, user_id, today)
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
     assert _saved_results(database, user_id) == done
 
 
@@ -227,7 +234,7 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
-    first = run_nightly(database, CREDS, user_id, today)
+    first = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
     assert first.needs_planner is True, backend_name
     saved = _saved_results(database, user_id)
@@ -241,7 +248,7 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
     )
     assert one_off == {"plan_id": None, "scheduled_date": today.isoformat(), "type": "run", "coros_name": None}
 
-    second = run_nightly(database, CREDS, user_id, today)
+    second = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
     assert _saved_results(database, user_id) == saved
     assert second.needs_planner == first.needs_planner
@@ -349,6 +356,111 @@ def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_resul
     assert today["status"] == "missed"
 
 
+MOVED_REASON = change("move")["reason"]
+
+
+def _missed_today_and_a_run_in_three_days(database):
+    """Today's 30-min easy run is on the watch but was never started (missed); another waits 3 days out."""
+    from tests.support.fake_coros_api import melbourne_day
+
+    steps = json.dumps(easy_run_steps(30))
+    user_id, plan_id = _one_user_with_runs(
+        database,
+        dict(day=melbourne_day(0), workout_id="today", title="Easy run", steps_json=steps, planned_duration_s=1800,
+             session_type="easy_run", coros_name="Cadence · Easy run · 30 min"),
+        dict(day=melbourne_day(3), workout_id="later", title="Easy run", steps_json=steps, planned_duration_s=1800,
+             session_type="easy_run"),
+    )
+    coros = FakeCorosCalendar()
+    coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)
+    return user_id, plan_id, coros
+
+
+def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_and_a_rerun_asks_again_never(
+    backend_db, monkeypatch, capsys
+):
+    # The coach moves today's missed run to tomorrow: saved (replace, don't edit) before the watch sync.
+    database, backend_name, _, _ = backend_db
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    user_id, plan_id, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.install(monkeypatch)
+    reply = sample_adjustment(change("move", workout_id="today", from_date=melbourne_day(0), date=melbourne_day(1)))
+    client = FakeClient(text=json.dumps(reply))
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, melbourne_today(),
+                         client=client)
+
+    out = capsys.readouterr().out
+    assert len(client.calls) == 1, backend_name
+    data = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "nightly_data"))
+    assert [o["workout_id"] for o in data["today_outcomes"]] == ["today"]
+    assert [u["workout_id"] for u in data["upcoming"]] == ["later"]
+    assert result.changes == 1
+    assert f"adjusted: move missed {melbourne_day(0)} → {melbourne_day(1)}" in out.splitlines()
+    assert MOVED_REASON not in out  # reasons stay out of the logs
+
+    rows = database.execute(
+        "SELECT id, scheduled_date, status, why_today, adjustment_id FROM workouts WHERE user_id = ?"
+        " ORDER BY scheduled_date", (user_id,))
+    assert [(r["scheduled_date"], r["status"]) for r in rows] == [
+        (melbourne_day(0), "missed"), (melbourne_day(1), "planned"), (melbourne_day(3), "planned")]
+    moved = rows[1]
+    assert moved["why_today"] == MOVED_REASON
+    [adjustment] = database.execute(
+        "SELECT id, plan_id, source, kind, reason, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
+    assert (adjustment["id"], adjustment["plan_id"], adjustment["source"], adjustment["kind"],
+            adjustment["reason"], adjustment["used_ai"]) == (moved["adjustment_id"], plan_id, "nightly", "missed",
+                                                             MOVED_REASON, 1)
+    # The sync ran after the save: the watch has the moved run tomorrow and the later run.
+    week = sorted((e["happenDay"], e["name"]) for e in coros.entries if e["happenDay"] > int(melbourne_day(0).replace("-", "")))
+    assert week == [(int(melbourne_day(1).replace("-", "")), "Cadence · Easy run · 30 min"),
+                    (int(melbourne_day(3).replace("-", "")), "Cadence · Easy run · 30 min")]
+    writes = (len(coros.add_calls), len(coros.remove_calls))
+
+    # A rerun the same night: no second coach call, nothing new saved or written to COROS.
+    run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, melbourne_today(), client=client)
+
+    assert len(client.calls) == 1
+    assert "run_nightly: already adjusted tonight, no planner call" in capsys.readouterr().out.splitlines()
+    assert len(database.execute("SELECT id FROM workouts WHERE user_id = ?", (user_id,))) == 3
+    assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
+    assert (len(coros.add_calls), len(coros.remove_calls)) == writes
+
+
+def test_cli_failed_planner_syncs_the_unchanged_week_then_exits_1_with_a_fixed_message(
+    backend_db, monkeypatch, capsys
+):
+    # A reply that breaks the rules twice (one retry): nothing saved, the week still goes on COROS, the night fails.
+    import anthropic
+
+    database = backend_db[0]
+    from tests.support.fake_coros_api import melbourne_day
+
+    user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.install(monkeypatch)
+    client = FakeClient(text=json.dumps(dict(sample_adjustment(), no_change=True)))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)  # the Claude API boundary
+    nightly = _install_cli(monkeypatch, database)
+    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main()
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == "error: run_nightly: planner failed (status=invalid)"
+    assert len(client.calls) == 2
+    assert MOVED_REASON not in out + err
+    assert database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,)) == []
+    assert [(r["id"], r["status"]) for r in database.execute(
+        "SELECT id, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))] == [
+        ("today", "missed"), ("later", "planned")]
+    assert (int(melbourne_day(3).replace("-", "")), "Cadence · Easy run · 30 min") in [
+        (e["happenDay"], e["name"]) for e in coros.entries]
+
+
 def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):
     # [A2] run_nightly reads the `today` it's given and applies the Sunday rule to it.
     database = backend_db[0]
@@ -365,7 +477,7 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
-    result = run_nightly(database, CREDS, user_id, sunday)
+    result = run_nightly(database, CREDS, user_id, sunday, client=_no_change_coach())
 
     assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "completed", run)]
     assert result.needs_planner is True
