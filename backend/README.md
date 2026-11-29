@@ -211,7 +211,8 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   missed into done if the activity has turned up.
 - **Splits:** each done or unplanned run's per-km splits are saved in `actual_splits_json`
   (`[{"km", "seconds"}]`), read from the watch's automatic 1 km laps (COROS sends cm and
-  hundredths of a second, pauses left out). A failed lap read prints `splits: not available
+  hundredths of a second, pauses left out). A run without them (e.g. a structured workout's
+  per-step laps) has its other laps cut into km, assuming even pace inside a lap. A failed lap read prints `splits: not available
   for one run`, saves the run without splits and never fails the night; a rerun fills them
   in, and never clears saved ones.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;

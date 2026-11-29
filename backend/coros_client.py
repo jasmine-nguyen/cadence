@@ -43,6 +43,7 @@ MAX_PAGES = 10
 COROS_SPORT_NAMES_MISSING_FROM_LIBRARY = {101: "Indoor run"}
 FALLBACK_SPORT_NAME = "Workout"
 COROS_KM_LAP_CM = 100_000  # an activity's automatic lap length for 1 km laps
+COROS_WHOLE_RUN_LAP_TYPE = -1  # the lap group holding the whole run as one lap
 
 
 def _ymd(day: date) -> str:
@@ -115,21 +116,37 @@ def _daily(record) -> dict:
 
 
 def _km_splits(detail) -> list[dict]:
-    """The watch's automatic 1 km laps as [{"km", "seconds"}], the last one possibly shorter.
+    """Per-km splits as [{"km", "seconds"}], the last one possibly shorter.
 
-    COROS gives lap distance in cm and lap time in hundredths of a second, pauses left out.
+    COROS gives lap distance in cm and lap time in hundredths of a second, pauses left out. The
+    watch's automatic 1 km laps are used as they are. Without them (a structured workout's
+    per-step laps, or laps set in miles) the first other lap group, never the whole-run lap
+    (`type` -1), is cut into km; a lap a km ends inside shares its time out by distance.
     """
-    # shortcut: only the automatic 1 km lap group is read; a run without one (e.g. laps set in
-    # miles) gets no splits. Sum other laps into km if that ever turns up.
-    for group in (detail or {}).get("lapList") or []:
-        if group.get("lapDistance") != COROS_KM_LAP_CM:
-            continue
-        return [
-            {"km": round(lap["distance"] / 100_000, 2), "seconds": round(lap["time"] / 100)}
-            for lap in group.get("lapItemList") or []
-            if lap.get("distance") and lap.get("time")
-        ]
-    return []
+    groups = [g for g in (detail or {}).get("lapList") or [] if g.get("type") != COROS_WHOLE_RUN_LAP_TYPE]
+    if not groups:
+        return []
+    km_groups = [g for g in groups if g.get("lapDistance") == COROS_KM_LAP_CM]
+    laps = [
+        (lap["distance"] / 100_000, lap["time"] / 100)
+        for lap in (km_groups or groups)[0].get("lapItemList") or []
+        if lap.get("distance") and lap.get("time")
+    ]
+    if km_groups:
+        return [{"km": round(km, 2), "seconds": round(seconds)} for km, seconds in laps]
+    # shortcut: assumes an even pace inside each lap; good enough for per-step laps of a few minutes.
+    splits, km, seconds = [], 0.0, 0.0
+    for lap_km, lap_s in laps:
+        pace = lap_s / lap_km
+        while km + lap_km >= 1 - 1e-9:
+            share = 1 - km
+            splits.append({"km": 1.0, "seconds": round(seconds + share * pace)})
+            lap_km -= share
+            km, seconds = 0.0, 0.0
+        km, seconds = km + lap_km, seconds + lap_km * pace
+    if round(km, 2) > 0:
+        splits.append({"km": round(km, 2), "seconds": round(seconds)})
+    return splits
 
 
 class ScheduledEntry(TypedDict):

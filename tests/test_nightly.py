@@ -329,6 +329,34 @@ def test_done_and_unplanned_runs_get_their_per_km_splits_and_a_failed_lap_read_n
     assert splits() == {easy: RUN_LAP_SPLITS, extra_run: RUN_LAP_SPLITS}
 
 
+def test_one_runs_failed_lap_read_keeps_the_other_runs_splits_and_a_run_without_km_laps_keeps_saved_ones(
+    backend_db, monkeypatch, capsys
+):
+    # [A2] Each run's lap read stands alone: one failing doesn't drop the other's splits.
+    # [A3] A rerun that finds no 1 km laps (empty splits) never clears splits saved before.
+    database, backend_name, _, _ = backend_db
+    user_id, today, coros, easy, extra_run = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    from backend.nightly import run_nightly
+
+    def splits():
+        saved = _saved_by_activity(database, user_id, "actual_splits_json")
+        return {activity_id: value and json.loads(value) for activity_id, value in saved.items()}
+
+    coros.activity_details[easy] = RuntimeError("lap read failed")
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: None, extra_run: RUN_LAP_SPLITS}, backend_name
+    assert capsys.readouterr().out.count("splits: not available for one run") == 1
+
+    whole_run_only = {"lapList": [{"lapDistance": 220000, "type": -1, "lapItemList": [{"distance": 220000, "time": 1}]}]}
+    coros.activity_details = {extra_run: whole_run_only}
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: RUN_LAP_SPLITS, extra_run: RUN_LAP_SPLITS}
+
+    coros.activity_details = {easy: whole_run_only}
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: RUN_LAP_SPLITS, extra_run: RUN_LAP_SPLITS}
+
+
 def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rerun_writes_nothing(
     backend_db, monkeypatch, capsys
 ):

@@ -15,7 +15,8 @@ by the UTC date, like a server that doesn't know Melbourne's day; one with no st
 time is always returned. `reported_total` and `raw_schedule` override what the server says.
 
 `fetch_activity_detail` returns RUN_LAP_DETAIL (a real reply's laps) for any activity, unless
-`activity_details` holds one for that id or `activity_detail_error` is set (then it raises that).
+`activity_details` holds one for that id (an exception there is raised for that id only) or
+`activity_detail_error` is set (then it raises that for every id).
 """
 
 import copy
@@ -233,7 +234,10 @@ class FakeCorosCalendar:
             fake.detail_calls.append((activity_id, sport_type))
             if fake.activity_detail_error is not None:
                 raise fake.activity_detail_error
-            return copy.deepcopy(fake.activity_details.get(activity_id, RUN_LAP_DETAIL))
+            reply = fake.activity_details.get(activity_id, RUN_LAP_DETAIL)
+            if isinstance(reply, Exception):
+                raise reply
+            return copy.deepcopy(reply)
 
         async def fetch_daily_records(auth, start_day, end_day):
             fake.daily_calls.append((start_day, end_day))
