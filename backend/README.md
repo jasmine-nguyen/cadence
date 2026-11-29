@@ -257,6 +257,30 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
 
+### Practice run
+
+A practice run reads COROS and the database and decides like a real run, then prints
+what a real run would change and changes nothing: no rows saved, nothing added to or
+removed from COROS. Its first line is `PRACTICE RUN: nothing is saved and COROS isn't changed`.
+
+```sh
+# On the Mac
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --practice
+# On AWS (an on-demand run; the 10pm schedule's event can't turn it on)
+aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+  --payload '{"practice_run": true}' /tmp/out.json && cat /tmp/out.json
+```
+
+- `would save: N done, M missed, K unplanned run(s)` replaces `saved: …` (no splits are read).
+- Claude is never asked: a flagged night prints `would ask the planner …` (or the same skip
+  line a real run would print), and the calendar preview after it is the week before any change.
+  To see Claude's decisions, use the plan adjustment preview below.
+- The calendar preview is `would add …` / `would remove …` lines, as `calendar_sync --dry-run`.
+- A resume night prints `would resume the plan from <tomorrow>` and skips the calendar preview
+  (the runs would move first).
+- On AWS the log's last line is `nightly practice run: ok · …`. A failed practice run still
+  fails the invocation, so the failure alarm emails.
+
 ## App server (`app_api.py`)
 
 The app calls one HTTP API (API Gateway). Its JWT authorizer checks the Cognito

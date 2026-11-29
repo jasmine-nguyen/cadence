@@ -113,7 +113,7 @@ def test_a_secret_that_cannot_be_read_still_logs_the_failed_line_and_raises_the_
 
 def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
     # [A4] main() exiting 0 gives no result to summarise; the run still reads as ok.
-    def exit_cleanly():
+    def exit_cleanly(argv=None):
         raise SystemExit(0)
 
     monkeypatch.setattr(nightly, "main", exit_cleanly)
@@ -122,6 +122,38 @@ def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
 
     assert handler({}, None) == {"status": "ok"}
     assert capsys.readouterr().out.strip().splitlines()[-1] == "nightly run: ok"
+
+
+@pytest.mark.parametrize(
+    "event, practice",
+    [
+        ({"practice_run": True}, True),
+        ({"source": "schedule", "practice_run": True}, False),  # the 10pm schedule can't turn it on
+        ({"source": "schedule"}, False),
+        ({}, False),
+        ({"practice_run": "yes"}, False),  # only a real true turns it on
+    ],
+    ids=["manual practice", "schedule with the flag", "schedule", "manual run", "flag not true"],
+)
+def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_says_so(
+    monkeypatch, capsys, event, practice
+):
+    seen = []
+
+    def fake_main(argv=None):
+        seen.append(argv)
+        return nightly.NightlyResult(DayComparison([], []), False, None)
+
+    monkeypatch.setattr(nightly, "main", fake_main)
+
+    from backend.handler import handler
+
+    assert handler(event, None) == {"status": "ok"}
+
+    assert seen == [["--practice"] if practice else []]  # always an explicit argv, never Lambda's sys.argv
+    last_line = capsys.readouterr().out.strip().splitlines()[-1]
+    prefix = "nightly practice run: ok · " if practice else "nightly run: ok · "
+    assert last_line == prefix + "0 completed, 0 partial, 0 missed, 0 extra; planner not needed"
 
 
 API_EMAIL = "jas@example.test"
