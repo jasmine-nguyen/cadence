@@ -63,11 +63,17 @@ def _minutes(seconds):
     return _seconds(seconds, 60)
 
 
-def _melbourne_date(epoch_seconds):
+def _melbourne_datetime(epoch_seconds):
+    """ISO Melbourne datetime with its UTC offset, or None on bad input."""
     try:
-        return datetime.fromtimestamp(int(epoch_seconds), MELBOURNE).date().isoformat()
+        return datetime.fromtimestamp(int(epoch_seconds), MELBOURNE).isoformat()
     except (TypeError, ValueError, OverflowError, OSError):
         return None
+
+
+def _melbourne_date(epoch_seconds):
+    started_at = _melbourne_datetime(epoch_seconds)
+    return started_at[:10] if started_at else None
 
 
 def _sport_name(summary) -> str:
@@ -113,6 +119,7 @@ class ScheduledEntry(TypedDict):
 
 class CompletedActivity(TypedDict):
     date: str | None  # ISO date in Melbourne
+    started_at: str | None  # ISO datetime in Melbourne, with its UTC offset
     sport_name: str
     minutes: int | None
     distance_km: float | None
@@ -254,6 +261,7 @@ class CorosSession:
             {
                 **_activity(s),
                 "activity_id": s.activity_id,
+                "started_at": _melbourne_datetime(s.start_time),
                 "sport_type": s.sport_type,
                 "duration_s": _seconds(s.duration_seconds),
             }

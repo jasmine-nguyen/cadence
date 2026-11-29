@@ -1,6 +1,7 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
+import type { Activity, ActivityHistory } from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -53,4 +54,12 @@ export interface Me {
 
 export function fetchMe(): Promise<Me> {
   return serverFetch<Me>('/me');
+}
+
+export function fetchActivities(): Promise<ActivityHistory> {
+  return serverFetch<ActivityHistory>('/activities');
+}
+
+export function fetchActivity(id: string): Promise<Activity> {
+  return serverFetch<Activity>(`/activities/${encodeURIComponent(id)}`);
 }

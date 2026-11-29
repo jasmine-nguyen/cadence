@@ -7,7 +7,6 @@ import {
   TodayState,
   SettingsState,
   InsightsData,
-  Activity,
   GoalType,
   JourneySummary,
 } from './types';
@@ -15,7 +14,6 @@ import {
   seedPlan,
   seedSettings,
   seedInsights,
-  seedActivities,
   seedFinishedWeeks,
   seedFinalWeek,
   planGoalTitle,
@@ -43,7 +41,6 @@ interface Store {
   todayState: TodayState;
   settings: SettingsState;
   insights: InsightsData;
-  activities: Activity[];
   /** Summary of the finished plan (Plan · Finished), derived from the plan weeks. */
   journey: JourneySummary;
   /** Plan · Finished has been auto-presented once for this plan. */
@@ -88,7 +85,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [todayState, setTodayState] = useState<TodayState>('planned');
   const [settings, setSettings] = useState(seedSettings);
   const [insights, setInsights] = useState(seedInsights);
-  const [activities] = useState(seedActivities);
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
@@ -205,7 +201,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       todayState,
       settings,
       insights,
-      activities,
       journey,
       celebrationSeen,
       setOnboarding,
@@ -232,7 +227,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       todayState,
       settings,
       insights,
-      activities,
       journey,
       celebrationSeen,
       toggleInjury,

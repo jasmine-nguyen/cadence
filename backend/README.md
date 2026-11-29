@@ -204,7 +204,8 @@ A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; t
 are already saved, so rerun `python -m backend.calendar_sync`.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
-  `coros_activity_id`, `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
+  `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),
+  `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
   = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
   missed; skipped and replaced rows are never touched. A rerun writes the same values, and turns
   missed into done if the activity has turned up.
@@ -251,6 +252,13 @@ the same database, and `app_api.handle_request` runs the route.
   needs exactly one user. A missing key refuses everyone.
 - **First `GET /me`** creates the `users` row from the login. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
+- **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
+  moving h:mm) and the user's `done` workouts grouped by month, newest first;
+  `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
+  Both read saved workouts only, never COROS: a run shows the morning after the nightly
+  check saved it, and runs it never saved (after 22:00, failed nights, walks outside the
+  plan) don't show. Older runs saved before start times show the date alone. "Moving time"
+  is COROS's total duration, pauses included.
 - **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
   The event (which holds the token) is never logged.
 - The secret is read once per warm Lambda, so a changed allowed email takes effect
@@ -305,7 +313,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /today` | `TodayState`, `Workout` | CAD-37 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
-| `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
+| `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
 | `POST /check-in` | `CheckinReason` | CAD-44 |

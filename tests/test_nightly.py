@@ -8,7 +8,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytest
 
@@ -248,6 +248,43 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
     assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "completed")]
     assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk])
     assert second.summary() == first.summary()
+
+
+def test_a_done_run_and_an_unplanned_run_are_saved_with_their_melbourne_start_time_and_a_rerun_keeps_it(
+    backend_db, monkeypatch
+):
+    # The Activities screens show when each run started: Melbourne time, with its UTC offset.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
+             planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
+    )
+    coros = FakeCorosCalendar()
+    easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)  # 07:00 Melbourne: yesterday in UTC
+    extra_run = coros.add_activity(base, sport_type=100, minutes=20, distance_km=3.1, hour=17)
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    def started_at():
+        rows = database.execute(
+            "SELECT coros_activity_id, actual_started_at FROM workouts WHERE user_id = ?", (user_id,)
+        )
+        return {r["coros_activity_id"]: r["actual_started_at"] for r in rows}
+
+    expected = {
+        easy: datetime.combine(today, time(7), MELBOURNE).isoformat(),
+        extra_run: datetime.combine(today, time(17), MELBOURNE).isoformat(),
+    }
+
+    run_nightly(database, CREDS, user_id, today)
+    assert started_at() == expected, backend_name
+
+    run_nightly(database, CREDS, user_id, today)
+    assert started_at() == expected
 
 
 def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rerun_writes_nothing(

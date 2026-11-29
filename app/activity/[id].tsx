@@ -3,9 +3,10 @@ import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, ScreenScroll } from '@/components';
+import { Text, BackButton, Button, ScreenScroll } from '@/components';
 import { Share, Check } from '@/components/icons';
-import { useStore } from '@/state/store';
+import { fetchActivity } from '@/api/server';
+import { useServerData } from '@/api/useServerData';
 import { Activity, Split } from '@/state/types';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
@@ -17,12 +18,29 @@ const FELT_LABEL: Record<NonNullable<Activity['felt']>, string> = {
   hard: 'Felt hard',
 };
 
-/** Activity detail — stats grid + felt tag + splits. */
+/** Activity detail — stats grid + felt tag + splits, from the server. */
 export default function ActivityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { activities } = useStore();
-  const activity = activities.find((a) => a.id === id) ?? activities[0];
+  const { data: activity, error, loading, reload } = useServerData(() => fetchActivity(id));
+
+  if (!activity) {
+    return (
+      <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
+        <View style={styles.topBar}>
+          <BackButton color={colors.text} />
+        </View>
+        {error ? (
+          <View style={styles.errorWrap}>
+            <Text variant="h2" center>
+              Couldn't load this run
+            </Text>
+            <Button label="Try again" full={false} loading={loading} onPress={reload} style={styles.errorCta} />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
 
   const feltIsHard = activity.felt === 'hard';
   const feltColor = feltIsHard ? colors.gold : colors.accentGreen;
@@ -67,16 +85,18 @@ export default function ActivityDetail() {
           <StatCell label="Avg heart rate" value={activity.avgHr} unit="bpm" />
         </View>
 
-        <View style={styles.splitsCard}>
-          <Text variant="bodySmall" weight="600" style={styles.splitsTitle}>
-            Splits
-          </Text>
-          <View style={styles.splits}>
-            {activity.splits.map((s, i) => (
-              <SplitRow key={i} split={s} />
-            ))}
+        {activity.splits.length > 0 ? (
+          <View style={styles.splitsCard}>
+            <Text variant="bodySmall" weight="600" style={styles.splitsTitle}>
+              Splits
+            </Text>
+            <View style={styles.splits}>
+              {activity.splits.map((s, i) => (
+                <SplitRow key={i} split={s} />
+              ))}
+            </View>
           </View>
-        </View>
+        ) : null}
       </ScreenScroll>
     </View>
   );
@@ -129,6 +149,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingTop: 12,
   },
+  errorWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 44, gap: 20 },
+  errorCta: { paddingHorizontal: 34 },
   titleBlock: { paddingHorizontal: 22, paddingTop: 22 },
   date: { letterSpacing: 0.4 },
   title: { marginTop: 8, marginBottom: 6 },

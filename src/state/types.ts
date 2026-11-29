@@ -157,6 +157,12 @@ export interface Activity {
   splits: Split[];
 }
 
+/** The Activities list from the server: totals, then done runs by month, newest first. */
+export interface ActivityHistory {
+  summary: { runs: number; totalKm: string; movingTime: string };
+  months: { label: string; activities: Activity[] }[];
+}
+
 // --- Insights ----------------------------------------------------------------
 export interface InsightsData {
   ready: boolean;

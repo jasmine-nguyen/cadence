@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from backend import activity_history
 from backend.db import Database
 
 
@@ -67,10 +68,23 @@ def get_me(database: Database, request: Request) -> Response:
     )
 
 
+def get_activities(database: Database, request: Request) -> Response:
+    """The Activities list: totals and done runs by month, newest first."""
+    return Response(200, activity_history.list_activities(database, request.user_id))
+
+
+def get_activity(database: Database, request: Request) -> Response:
+    """One done run's page. Another user's, a not-done or an unknown id is 404."""
+    activity = activity_history.get_activity(database, request.user_id, request.path_params["id"])
+    return Response(200, activity) if activity else Response(404, {"error": "not found"})
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
     "GET /me": get_me,
+    "GET /activities": get_activities,
+    "GET /activities/{id}": get_activity,
 }
 
 
