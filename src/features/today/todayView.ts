@@ -50,7 +50,7 @@ function cardFromReply(workout: TodayWorkout): TodayCard {
 
 /** The real-data view. Only for a reply with a plan ('empty' has nothing to show). */
 export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }>): TodayView {
-  const { week } = reply;
+  const { number, total, ...overview } = reply.week;
   return {
     strip: reply.strip.map((day) => {
       const d = calendarDay(day.date);
@@ -61,15 +61,10 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
         isToday: day.dot === 'today',
       };
     }),
-    weekLabel: `Week ${week.number}/${week.total}`,
-    weekNumber: week.number,
-    progress: week.workoutsTotal ? week.workoutsDone / week.workoutsTotal : 0,
-    overview: {
-      workoutsDone: week.workoutsDone,
-      workoutsTotal: week.workoutsTotal,
-      minutesDone: week.minutesDone,
-      minutesPlanned: week.minutesPlanned,
-    },
+    weekLabel: `Week ${number}/${total}`,
+    weekNumber: number,
+    progress: overview.workoutsTotal ? overview.workoutsDone / overview.workoutsTotal : 0,
+    overview,
     workout: reply.workout ? cardFromReply(reply.workout) : null,
   };
 }

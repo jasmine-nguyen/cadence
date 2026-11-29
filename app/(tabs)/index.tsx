@@ -69,7 +69,6 @@ export default function Today() {
     todayLoadFailed,
     loadToday,
     resumePlan,
-    retrySync,
     journey,
     celebrationSeen,
     markCelebrationSeen,
@@ -220,7 +219,7 @@ export default function Today() {
         <>
           <SimpleHeader topInset={insets.top} />
           <ScreenScroll contentContainerStyle={[styles.body, styles.errorBody, bodyPad]}>
-            <SyncErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={retrySync} />
+            <SyncErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>

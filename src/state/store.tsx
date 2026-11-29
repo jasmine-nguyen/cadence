@@ -80,7 +80,6 @@ interface Store {
   setTodayState: (s: TodayState) => void;
   pausePlan: () => void;
   resumePlan: () => void;
-  retrySync: () => void;
   /** The plan's final session is done → Today · Finished. */
   finishPlan: () => void;
   markCelebrationSeen: () => void;
@@ -195,9 +194,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setTodayState('planned');
   }, []);
 
-  const retrySync = useCallback(() => {
-    void loadToday();
-  }, [loadToday]);
 
   const finishPlan = useCallback(() => {
     setPlan((p) => ({
@@ -253,7 +249,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTodayState,
       pausePlan,
       resumePlan,
-      retrySync,
       finishPlan,
       markCelebrationSeen,
       beginNextPlan,
@@ -280,7 +275,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       logIn,
       pausePlan,
       resumePlan,
-      retrySync,
       finishPlan,
       markCelebrationSeen,
       beginNextPlan,
