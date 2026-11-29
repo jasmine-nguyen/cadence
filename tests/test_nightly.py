@@ -535,6 +535,14 @@ def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_
     assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
     assert (len(coros.add_calls), len(coros.remove_calls)) == writes
 
+    # [A5] A practice run after tonight's adjustment prints the same skip a real run would, not "would ask".
+    run_nightly(database, CREDS, user_id, melbourne_today(), client=client, practice=True)
+
+    out = capsys.readouterr().out.splitlines()
+    assert "run_nightly: already adjusted tonight, no planner call" in out
+    assert not any(line.startswith("would ask the planner") for line in out)
+    assert len(client.calls) == 1
+
 
 def _all_rows(database):
     """Every row of the tables a nightly run writes: compared before and after a practice run."""

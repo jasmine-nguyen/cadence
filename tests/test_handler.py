@@ -132,8 +132,9 @@ def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
         ({"source": "schedule"}, False),
         ({}, False),
         ({"practice_run": "yes"}, False),  # only a real true turns it on
+        (None, False),  # [A6] a non-dict event runs for real instead of crashing
     ],
-    ids=["manual practice", "schedule with the flag", "schedule", "manual run", "flag not true"],
+    ids=["manual practice", "schedule with the flag", "schedule", "manual run", "flag not true", "no event"],
 )
 def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_says_so(
     monkeypatch, capsys, event, practice
@@ -154,6 +155,21 @@ def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_say
     last_line = capsys.readouterr().out.strip().splitlines()[-1]
     prefix = "nightly practice run: ok · " if practice else "nightly run: ok · "
     assert last_line == prefix + "0 completed, 0 partial, 0 missed, 0 extra; planner not needed"
+
+
+def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_practice_run(monkeypatch, capsys):
+    # [A7] The alarm still emails, and the log tells Jas it was only a practice run.
+    def failing_main(argv=None):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(nightly, "main", failing_main)
+
+    from backend.handler import handler
+
+    with pytest.raises(RuntimeError, match="^nightly run failed$"):
+        handler({"practice_run": True}, None)
+
+    assert capsys.readouterr().err.strip().splitlines()[-1] == "nightly practice run: failed"
 
 
 API_EMAIL = "jas@example.test"
