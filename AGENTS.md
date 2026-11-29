@@ -60,7 +60,7 @@ cadence/
 │   ├── workout_planner.py + workout_planners/claude.py
 │   ├── plan_generation.py    # new plan from config.yaml: saved, then COROS week (--dry-run prints it)
 │   ├── workout_steps.py      # planner blocks → coros-mcp heart-rate steps
-│   ├── plan_adjustment.py    # read-only preview of a nightly plan adjustment
+│   ├── plan_adjustment.py    # nightly plan adjustment: ask Claude, save the changes (+ example preview)
 │   ├── plan_validation.py    # checks planner replies (shape + coaching rules)
 │   ├── db.py
 │   ├── migrations/           # numbered SQL files, applied by python -m backend.db
@@ -150,7 +150,7 @@ Follow these for every Python file and environment variable you name:
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.
 - Run writes (add, remove) go through coros-mcp.
-- Planner replies (new plan, adjustment) pass `backend/plan_validation.py` (one retry, then `ok: False`). New plans and the suggested week are held to the plan's weekly split there; adjustments aren't yet. A caller that saves must treat not-ok as a failed run; turning it into a non-zero Lambda exit so the CAD-41 alarm emails belongs to the card that wires `adjust_plan` into `run_nightly` (`backend/nightly.py`).
+- Planner replies (new plan, adjustment) pass `backend/plan_validation.py` (one retry, then `ok: False`). New plans and the suggested week are held to the plan's weekly split there; adjustments aren't yet (run days per week: CAD-76). The nightly check asks the planner on flagged nights (once a night), saves the changes before the COROS sync, and treats not-ok as a failed night: it syncs the unchanged week, then exits non-zero so the CAD-41 alarm emails.
 - Cycle data is sensitive: pass only what the planner needs, never log it.
 - `schedule_strength_workout` created two calendar entries from one call in testing — investigate before relying on it.
 - `remove_scheduled_workout` returns `None` on success.

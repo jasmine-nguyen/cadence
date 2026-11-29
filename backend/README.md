@@ -196,7 +196,7 @@ The app's picker rules (`src/state/weeklySplit.ts`) must change with `weekly_spl
 
 ## Nightly check (`nightly.py`)
 
-`run_nightly(database, creds, user_id, today)` compares today's live workouts (`planned`,
+`run_nightly(database, creds, user_id, today, client=None)` compares today's live workouts (`planned`,
 plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
 Every night that isn't paused ends with the calendar sync (`calendar_sync.py`): COROS gets
@@ -233,6 +233,19 @@ are already saved, so rerun `python -m backend.calendar_sync`.
 - **Planner:** needed on Sundays, or when anything is partial or missed, or an
   unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
+  When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude
+  today's outcomes, this plan week so far, the coming 7 days, the last 7 days of COROS signals,
+  today's life events and today's unplanned runs (date, sport, minutes only). A missed run with
+  an unplanned run of about the same length counts as done ("ran anyway": a prompt rule, so a
+  run started from Runna's entry isn't reshuffled). The checked changes are saved in one
+  transaction (old rows `replaced`, one `nightly` adjustment per change with its kind and reason,
+  the reason becoming the new row's WHY TODAY), then the sync puts them on COROS. It prints one
+  `adjusted: <action> <kind> <from> → <date>` line per change, or `run_nightly: no change`;
+  reasons never go to the logs. Once a night: after a saved nightly adjustment the same
+  (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
+  (a no-change night asks again). A failed planner call or an unreadable COROS daily read saves
+  nothing, still syncs the unchanged week, then exits 1 with
+  `run_nightly: planner failed (status=…)` so the failure alarm emails.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
   the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
   Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
@@ -430,11 +443,14 @@ at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
-week, and the week after the changes keeps the same rules. A failing reply is
+week, only today's missed workouts can be moved from today, no strength adds,
+and the week after the changes (counting this plan week so far and today's
+moved run) causes no new break of one workout a date, the interval/fartlek
+limit, three runs in a row or leg strength next to a run. Run days per week
+aren't held for adjustments yet (CAD-76). A failing reply is
 sent back to Claude once with its problems; if it fails again the result is
-`ok: False` with `problems` and no plan, and the preview prints them. Turning
-that into a non-zero Lambda exit, so the failure alarm emails, is up to the
-card that wires `adjust_plan` into `run_nightly` (`nightly.py`).
+`ok: False` with `problems` and no plan: the preview prints them, and the
+nightly check fails the night (see Nightly check).
 
 ## Plan adjustment preview
 
@@ -442,7 +458,7 @@ Asks Claude whether tonight's plan needs changing for five fixed example nights
 (`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
-job doesn't use it yet.
+check asks the same prompt with real data (see Nightly check).
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
@@ -455,12 +471,6 @@ two if the first reply fails the checks, so `all` is five to ten.
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;
 the reply passes the same checks (see Reply checks). Add a night as one entry in `example_situations` (`plan_adjustment.py`).
-
-Before the nightly job uses it: `needs_planner` only asks on Sundays and on days
-that didn't go to plan, so a completed weekday with falling HRV or a period due
-never reaches this prompt; decide whether to widen it. Also check the reply in
-code (no change means no changes, dates are in the coming week, add/modify carry
-a workout).
 
 ## COROS official server: not used
 
