@@ -159,3 +159,49 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     for workout_id in ("theirs", "missed", "planned", "nope"):
         refused = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, JAS_EMAIL)
         assert (refused.status, refused.body) == (404, {"error": "not found"}), workout_id
+
+
+def test_a_user_with_no_done_runs_gets_zero_totals_and_no_months(backend_db):
+    # [A1] The app shows its empty state from this reply.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, plan_id = new_id(), new_id()
+    database.batch([user_row(sub), plan_row(plan_id, sub), workout_row(sub, plan_id, workout_id="planned")])
+
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL)
+
+    assert (listed.status, listed.body) == (
+        200, {"summary": {"runs": 0, "totalKm": "0.0", "movingTime": "0:00"}, "months": []})
+
+
+def test_activity_times_paces_and_months_are_right_at_their_boundaries(backend_db):
+    # [A2] 12am/12pm, exactly an hour, rounding to the second and minute, zero distance, a year boundary.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    rows = [
+        # (id, started_at, seconds, km, hr, expected (dateLabel, distance, movingTime, avgPace, avgHr))
+        ("new-year", "2027-01-01T00:00:00+11:00", 3600, 6.0, None,
+         ("Fri 1 Jan · 12:00am", "6.00 km", "1:00:00", "10:00", "–")),
+        ("noon", "2026-12-31T12:59:00+11:00", 3599, 4.0, 139,
+         ("Thu 31 Dec · 12:59pm", "4.00 km", "59:59", "15:00", "139")),
+        ("morning", "2026-12-31T09:07:00+11:00", 1830, 3.0, 130,
+         ("Thu 31 Dec · 9:07am", "3.00 km", "30:30", "10:10", "130")),
+        ("no-gps", "2026-12-30T18:00:00+11:00", 600, 0.0, 120,
+         ("Wed 30 Dec · 6:00pm", "0.00 km", "10:00", "–", "120")),
+    ]
+    database.batch([user_row(sub)] + [
+        workout_row(sub, None, day=started[:10], status="done", workout_id=wid, coros_activity_id=f"act-{wid}",
+                    actual_started_at=started, actual_duration_s=seconds, actual_distance_km=km, actual_avg_hr=hr)
+        for wid, started, seconds, km, hr, _ in rows
+    ])
+
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL).body
+
+    # 3600 + 3599 + 1830 + 600 s = 9629 s = 160.48 min, shown as 2:40.
+    assert listed["summary"] == {"runs": 4, "totalKm": "13.0", "movingTime": "2:40"}
+    assert [(m["label"], [a["id"] for a in m["activities"]]) for m in listed["months"]] == [
+        ("January 2027", ["new-year"]), ("December 2026", ["noon", "morning", "no-gps"])]
+    shown = {a["id"]: tuple(a[k] for k in ("dateLabel", "distance", "movingTime", "avgPace", "avgHr"))
+             for m in listed["months"] for a in m["activities"]}
+    assert shown == {wid: expected for wid, *_, expected in rows}
