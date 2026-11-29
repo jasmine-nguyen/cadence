@@ -8,6 +8,7 @@ because they are sent back to the planner for its one retry.
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
+from backend.planned_workouts import plan_week
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
@@ -91,7 +92,7 @@ def _week_finder(items: list[dict], plan_start: str | None = None):
     settles it, two when the date sits near a boundary it doesn't, none when the items don't agree."""
     start = _date(plan_start)
     if start is not None:
-        return lambda day: {(day - start).days // 7 + 1}
+        return lambda day: {plan_week(start, day)}
     lo, hi = date.min, date.max
     for item in items:
         day = _date(item["date"])
@@ -102,7 +103,7 @@ def _week_finder(items: list[dict], plan_start: str | None = None):
     if lo > hi or hi == date.max:
         return lambda day: set()
     # The start lies in at most 7 days, so the earliest and latest possible starts cover every possible week.
-    return lambda day: {(day - hi).days // 7 + 1, (day - lo).days // 7 + 1}
+    return lambda day: {plan_week(hi, day), plan_week(lo, day)}
 
 
 def _watch_steps_problems(workouts: list[dict]) -> list[str]:
@@ -175,8 +176,8 @@ def check_new_plan(reply, goal: dict) -> list[str]:
             problems.append(f"{workout['date']!r}: not a YYYY-MM-DD date")
         elif not start <= day <= target:
             problems.append(f"{workout['date']}: outside the plan ({goal['start_date']} to {goal['target_date']})")
-        elif workout["week"] != (day - start).days // 7 + 1:
-            problems.append(f"{workout['date']}: is in week {(day - start).days // 7 + 1}, not week {workout['week']}")
+        elif workout["week"] != plan_week(start, day):
+            problems.append(f"{workout['date']}: is in week {plan_week(start, day)}, not week {workout['week']}")
     known = [day for day in dates if day]
     if known != sorted(known):
         problems.append("workouts must be in date order")
@@ -210,7 +211,8 @@ def check_new_plan(reply, goal: dict) -> list[str]:
 def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed workouts, for a move), then the week after the changes (one workout a date, hard sessions,
-    three runs in a row, leg strength, minutes). Today's done workouts and this plan week so far count too."""
+    the weekly split per plan week, three runs in a row, leg strength, minutes). Today's done workouts, this plan
+    week so far and the rest of a plan week past the coming 7 days count too."""
     problems = check_shape(reply, ADJUSTMENT_JSON_SCHEMA)
     if problems:
         return problems
@@ -275,8 +277,11 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     # Runs she did today from another app's entry (Runna) are run days too.
     held += [{"date": run["date"], "session_type": "run", "week": week}
              for run in situation.get("unplanned_runs", []) for week in sorted(week_of(_date(run["date"]))) or [None]]
+    # The rest of a plan week past the coming 7 days, so a run moved into next week counts against all of it.
+    held += list(situation.get("later_in_plan_week", []))
+    split = situation["weekly_split"]
 
-    def hard_view(items: dict) -> list[dict]:
+    def week_view(items: dict) -> list[dict]:
         # A moved or new workout counts in every plan week its date could fall in: when the coming week can't
         # tell which, the cap holds for both. Unknown (no weeks) keeps the workout's own week.
         view = list(held)
@@ -286,9 +291,20 @@ def check_adjustment(reply, situation: dict) -> list[str]:
             view += [dict(item, week=week) for week in sorted(weeks)] or [item]
         return view
 
+    def split_problems(view: list[dict]) -> list[str]:
+        # One entry per date and kind: a done planned run and a done one-off on one day are one run day.
+        days = defaultdict(dict)
+        for workout in view:
+            if workout.get("week") is not None:
+                key = (workout["date"], workout["session_type"] not in NON_RUN_SESSION_TYPES)
+                days[workout["week"]].setdefault(key, workout)
+        return [problem for week, workouts in sorted(days.items())
+                for problem in _weekly_split_problems(f"week {week}", list(workouts.values()), split["run_days"],
+                                                      split["strength_days"], full=False)]
+
     def week_problems(items: dict) -> list[str]:
-        workouts = list(items.values())
-        return (_one_per_date_problems(workouts) + _hard_session_problems(hard_view(items))
+        workouts, view = list(items.values()), week_view(items)
+        return (_one_per_date_problems(workouts) + _hard_session_problems(view) + split_problems(view)
                 + _three_runs_in_a_row_problems(workouts + held) + _strength_next_to_run_problems(workouts + held))
 
     before_problems = week_problems(upcoming)

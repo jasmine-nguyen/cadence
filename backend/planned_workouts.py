@@ -94,10 +94,14 @@ def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
     return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
 
 
+def plan_week(start: date, day: date) -> int:
+    """The plan week `day` falls in, week 1 being the 7 days from `start`; 0 or less before the plan starts."""
+    return (day - start).days // 7 + 1
+
+
 def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     """The plan week `day` falls in, counted from `start_date` (ISO) and clamped to 1..weeks_total."""
-    elapsed = (day - date.fromisoformat(start_date)).days
-    return min(max(elapsed // 7 + 1, 1), weeks_total)
+    return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)
 
 
 def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:

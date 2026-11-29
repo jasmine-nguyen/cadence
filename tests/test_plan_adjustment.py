@@ -549,3 +549,43 @@ def test_a_move_after_an_unplanned_run_yesterday_and_a_run_today_making_three_in
 
     assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
     assert ("2026-11-24", "planned") not in _workouts(database, user_id)
+
+
+@pytest.mark.parametrize("today, later", [
+    # The coming 7 days end Tue 1 Dec, mid plan week 3 (Mon 30 Nov to Sun 6 Dec): Wednesday's run is past them.
+    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run"}]),
+    # They end Sun 6 Dec, the last day of plan week 3: nothing is past them.
+    (date(2026, 11, 29), []),
+], ids=["window_ends_mid_week", "window_ends_on_the_last_day"])
+def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_past_the_coming_7_days(
+        backend_db, monkeypatch, today, later):
+    # Ad-hoc runs and next plan week's runs stay out.
+    database, user_id, plan_id, _ = _seeded(
+        backend_db, ("wed", "2026-12-02", "planned"), ("adhoc", "2026-12-03", "planned", "easy_run", False),
+        ("next_week", "2026-12-07", "planned"))
+    database.execute("UPDATE plans SET days_per_week = 3, strength_days_per_week = 1 WHERE id = ?", (plan_id,))
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    assert _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client, monkeypatch, today=today).ok
+    data = _nightly_data(client.calls[0])
+
+    assert (data["weekly_split"], data["later_in_plan_week"]) == ({"run_days": 3, "strength_days": 1}, later)
+
+
+def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_with_nothing_saved(
+        backend_db, monkeypatch):
+    # Plan week 2 holds Mon (done), Thu, Sat and Sun: the plan's 4 run days. Today's missed run moved to
+    # Wednesday makes 5, on the first reply and the retry.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("monday", "2026-11-23", "done"), ("today", "2026-11-24", "missed"),
+        ("thu", "2026-11-26", "planned"), ("sat", "2026-11-28", "planned"), ("sun", "2026-11-29", "planned"))
+    client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25"))))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, len(client.calls)) == (False, "invalid", 2), outcome
+    assert "week 2: 5 run days; the plan has 4" in json.dumps(client.calls[1]["messages"])
+    assert _workouts(database, user_id) == [("2026-11-23", "done"), ("2026-11-24", "missed"),
+                                            ("2026-11-26", "planned"), ("2026-11-28", "planned"),
+                                            ("2026-11-29", "planned")]
+    assert database.execute("SELECT id FROM adjustments") == []
