@@ -48,6 +48,7 @@ afterEach(() => {
 });
 
 const WRONG_CODE = "That code isn't right. Check the email and try again.";
+const TOO_MANY_TRIES = 'Too many tries. Wait a few minutes and try again.';
 
 describe('login error messages', () => {
   const signInCall = () => signIn('jas@example.com', 'secret-pass');
@@ -65,13 +66,13 @@ describe('login error messages', () => {
     ['expired sign-up code', confirmSignUpCall, () => replyWith(400, { __type: 'ExpiredCodeException' }), 'other', 'That code has expired. Tap Resend for a new one.'],
     ['wrong password-reset code', confirmForgotCall, () => replyWith(400, { __type: 'CodeMismatchException' }), 'other', WRONG_CODE],
     ['prefixed error type is still recognised', confirmSignUpCall, () => replyWith(400, { __type: 'com.amazonaws.cognito.identity.idp.model#CodeMismatchException' }), 'other', WRONG_CODE],
-    ['too many resend tries', resendCall, () => replyWith(400, { __type: 'LimitExceededException' }), 'other', 'Too many tries. Wait a few minutes and try again.'],
+    ['too many resend tries', resendCall, () => replyWith(400, { __type: 'LimitExceededException' }), 'other', TOO_MANY_TRIES],
     ['weak new password shows the pool policy', confirmForgotCall, () => replyWith(400, { __type: 'InvalidPasswordException', message: 'Password must have numeric characters' }), 'other', 'Password must have numeric characters'],
     ['unknown error type', signInCall, () => replyWith(400, { __type: 'SomethingNewException' }), 'other', SOMETHING_WENT_WRONG],
     ['ok reply without tokens', signInCall, () => replyWith(200, {}), 'other', SOMETHING_WENT_WRONG],
     ['no connection', signInCall, failToConnect, 'offline', OFFLINE_MESSAGE],
     //forgotPassword is a public login call nothing else exercises.
-    ['too many password-reset requests', forgotCall, () => replyWith(400, { __type: 'TooManyRequestsException' }), 'other', 'Too many tries. Wait a few minutes and try again.'],
+    ['too many password-reset requests', forgotCall, () => replyWith(400, { __type: 'TooManyRequestsException' }), 'other', TOO_MANY_TRIES],
     //sign-up with an email that already has an account.
     ['sign-up with an existing account', signUpCall, () => replyWith(400, { __type: 'UsernameExistsException' }), 'other', 'An account with this email already exists. Log in instead.'],
     //InvalidPasswordException with no message of its own falls back to the generic text.
