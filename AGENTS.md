@@ -54,6 +54,7 @@ cadence/
 │   ├── nightly.py            # run_nightly() — all logic, no AWS knowledge
 │   ├── handler.py            # thin Lambda handlers: handler (nightly) and api_handler (app's server)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
+│   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
@@ -91,9 +92,14 @@ The typecheck clears `.expo/types` first. That cache of route types is only
 refreshed by the dev server, so it goes stale whenever a build adds a screen;
 CI never has it, so this matches CI.
 
+App tests (Jest, `jest-expo` preset) live next to their module as
+`src/<path>/<module>.test.ts`, never under `app/` (Expo Router would treat them
+as screens) and never in `tests/` (that's pytest's).
+
 ```checks
 rm -rf .expo/types && npm run typecheck
 npx expo export -p ios --output-dir "$(mktemp -d)"
+npm test -- --ci
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m pytest
 ```
 
@@ -151,6 +157,8 @@ Follow these for every Python file and environment variable you name:
 - Run writes go through coros-mcp (`backend/coros_client.py`). Cadence names its workouts `Cadence · <name>` and only ever matches or removes those.
 - A calendar entity started from the watch carries `labelId` = the activity id; the nightly check pairs by that, never by length. Indoor runs are `sportType` 101; coros-mcp doesn't name them, so Cadence names them `Indoor run` (`backend/coros_client.py`).
 - The nightly check saves today's results: done (+ activity id and actuals; partly done = done with fewer minutes) or missed. Done never goes back to missed; a run after 22:00 stays missed for now. Unplanned runs are saved as done one-offs (`plan_id` NULL, no `coros_name`); the day read leaves them out.
+- The Activities screens (`backend/activity_history.py`) read saved `done` workouts only: the app server never calls COROS. The nightly check saves each run's Melbourne start time (`actual_started_at`) and per-km splits (`actual_splits_json`). "Moving time" is COROS's total duration, pauses included.
+- Splits come from `fetch_activity_detail`'s lap group with `lapDistance` 100000 (the watch's automatic 1 km laps; `type` -1 is the whole run). Lap distances are in cm and lap `time` in hundredths of a second with pauses left out. Without a 1 km group (a structured workout's per-step laps aren't confirmed to have one), the first other non-whole-run group is cut into km, assuming even pace inside a lap.
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night unless the plan is paused.
 - The app's server (`backend/app_api.py`) takes the user from the login's `sub` only, never from the request, and serves only the email in the secret key `CADENCE_API_ALLOWED_EMAIL` (others get 403, no row written), so the nightly job keeps exactly one user.
 - The app logs in with plain HTTPS calls to Cognito (`src/auth/cognito.ts`, no Amplify). The refresh token and email live in the iOS keychain (`expo-secure-store`); the ID token stays in memory. Server calls go through `src/api/server.ts`, which sends the **ID token** (the server refuses the access token). MFA is off, so emailed codes are only for confirming a new account or resetting a password.

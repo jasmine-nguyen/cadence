@@ -262,9 +262,10 @@ def test_api_handler_refuses_everyone_and_writes_nothing_when_the_secret_has_no_
 def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
     # [A5] The API's cold start skips COROS and Claude: only `handler` imports the nightly job.
     result = subprocess.run(
-        [sys.executable, "-c", "import sys, backend.handler; print('backend.nightly' in sys.modules)"],
+        [sys.executable, "-c",
+         "import sys, backend.handler; print({'backend.nightly', 'backend.coros_client'} & set(sys.modules))"],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert result.stdout.strip() == "False"
+    assert result.stdout.strip() == "set()"

@@ -1,12 +1,14 @@
 """Saving the nightly results on today's workouts.
 
-A completed or partial workout is saved `done` with its COROS activity and actual seconds, km and
-average heart rate (partly done is done with fewer minutes than planned). A missed one is saved
+A completed or partial workout is saved `done` with its COROS activity, Melbourne start time and
+actual seconds, km, average heart rate and per-km splits (partly done is done with fewer minutes than
+planned). A rerun that couldn't read a start time or splits keeps the saved ones. A missed one is saved
 `missed`. Done never goes back to missed, and a row the app skipped or replaced in the meantime
 is never touched. Each unplanned run is saved once per activity as a done one-off workout (no
 plan, no calendar entry). Saving the same comparison twice writes the same values.
 """
 
+import json
 import uuid
 from datetime import date, datetime, timezone
 
@@ -17,7 +19,8 @@ from backend.workout_comparison import DayComparison
 # on a row the nightly check doesn't read (skipped or replaced).
 _SAVE_DONE_SQL = (
     "UPDATE workouts SET status = 'done', coros_activity_id = ?, actual_duration_s = ?,"
-    " actual_distance_km = ?, actual_avg_hr = ?"
+    " actual_distance_km = ?, actual_avg_hr = ?, actual_started_at = COALESCE(?, actual_started_at),"
+    " actual_splits_json = COALESCE(?, actual_splits_json)"
     " WHERE id = ? AND user_id = ? AND status IN ('planned', 'missed', 'done')"
     " AND NOT EXISTS (SELECT 1 FROM workouts o WHERE o.coros_activity_id = ? AND o.id <> workouts.id)"
 )
@@ -26,26 +29,49 @@ _SAVE_MISSED_SQL = "UPDATE workouts SET status = 'missed' WHERE id = ? AND user_
 # replaced) means the run is saved, so the insert is skipped.
 _SAVE_UNPLANNED_RUN_SQL = (
     "INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, status, coros_activity_id,"
-    " actual_duration_s, actual_distance_km, actual_avg_hr, created_at)"
-    " VALUES (?, ?, NULL, ?, 'run', ?, 'done', ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+    " actual_duration_s, actual_distance_km, actual_avg_hr, actual_started_at, created_at)"
+    " VALUES (?, ?, NULL, ?, 'run', ?, 'done', ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+)
+# Splits for an unplanned run, on its first save or a rerun after a night that couldn't read them;
+# saved splits are never overwritten.
+_FILL_UNPLANNED_SPLITS_SQL = (
+    "UPDATE workouts SET actual_splits_json = ?"
+    " WHERE coros_activity_id = ? AND user_id = ? AND plan_id IS NULL AND actual_splits_json IS NULL"
 )
 
 
-def save_day_results(database: Database, user_id: str, comparison: DayComparison, day: date) -> None:
-    """Save each outcome on its workout and each unplanned run on `day`, all in one transaction."""
+def save_day_results(
+    database: Database, user_id: str, comparison: DayComparison, day: date, splits: dict | None = None
+) -> None:
+    """Save each outcome on its workout and each unplanned run on `day`, all in one transaction.
+
+    `splits` maps an activity id to its per-km splits ([{"km", "seconds"}]). An activity without
+    them keeps whatever splits were saved before (NULL on a first save).
+    """
+    splits = splits or {}
+
+    def splits_json(activity_id: str):
+        return json.dumps(splits[activity_id]) if splits.get(activity_id) else None
+
     statements = []
     for o in comparison.outcomes:
         if o.activity is None:
             statements.append((_SAVE_MISSED_SQL, (o.workout_id, user_id)))
             continue
         activity_id = str(o.activity["activity_id"])
-        actuals = (o.activity["duration_s"], o.activity["distance_km"], o.activity["avg_hr"])
-        statements.append((_SAVE_DONE_SQL, (activity_id, *actuals, o.workout_id, user_id, activity_id)))
+        actuals = (o.activity["duration_s"], o.activity["distance_km"], o.activity["avg_hr"], o.activity["started_at"])
+        statements.append((_SAVE_DONE_SQL, (
+            activity_id, *actuals, splits_json(activity_id), o.workout_id, user_id, activity_id,
+        )))
     created_at = datetime.now(timezone.utc).isoformat()
     for a in comparison.unplanned_runs:
+        activity_id = str(a["activity_id"])
         statements.append((_SAVE_UNPLANNED_RUN_SQL, (
-            str(uuid.uuid4()), user_id, day.isoformat(), a["sport_name"], str(a["activity_id"]),
-            a["duration_s"], a["distance_km"], a["avg_hr"], created_at,
+            str(uuid.uuid4()), user_id, day.isoformat(), a["sport_name"], activity_id,
+            a["duration_s"], a["distance_km"], a["avg_hr"], a["started_at"], created_at,
         )))
+        run_splits = splits_json(activity_id)
+        if run_splits:
+            statements.append((_FILL_UNPLANNED_SPLITS_SQL, (run_splits, activity_id, user_id)))
     if statements:
         database.batch(statements)

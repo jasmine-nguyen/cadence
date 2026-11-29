@@ -8,6 +8,7 @@ check saves for unplanned runs; the held read of past days (for the planner's we
 
 import json
 import uuid
+from datetime import date
 
 from backend.db import Database
 from backend.workout_steps import block_seconds, coros_steps
@@ -91,6 +92,26 @@ def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment
 def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
     """Mark a planned workout replaced. A done or missed one keeps its result."""
     return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
+
+
+def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
+    """The plan week `day` falls in, counted from `start_date` (ISO) and clamped to 1..weeks_total."""
+    elapsed = (day - date.fromisoformat(start_date)).days
+    return min(max(elapsed // 7 + 1, 1), weeks_total)
+
+
+def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:
+    """The plan's runs from first_day to last_day (ISO dates) that aren't replaced, with their WHY TODAY
+    (`why_today`, else the linked adjustment's `reason`) and actuals; by date, oldest row first."""
+    return database.execute(
+        "SELECT w.id, w.scheduled_date, w.title, w.steps_json, w.planned_duration_s, w.status, w.session_type,"
+        " w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
+        " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
+        " WHERE w.user_id = ? AND w.plan_id = ? AND w.scheduled_date BETWEEN ? AND ?"
+        " AND w.status IN ('planned', 'done', 'missed', 'skipped')"
+        " ORDER BY w.scheduled_date, w.created_at, w.id",
+        (user_id, plan_id, first_day, last_day),
+    )
 
 
 def _step_minutes(steps: list[dict]) -> float:

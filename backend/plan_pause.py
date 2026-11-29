@@ -22,6 +22,7 @@ from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.planned_workouts import COPY_COLUMNS, copied_workout_insert, replace_workout_update
+from backend.planned_workouts import plan_week_number
 from backend.secrets import get_secrets
 
 
@@ -78,8 +79,7 @@ def _plan(database: Database, user_id: str, status: str) -> dict:
 
 
 def _left_off(database: Database, plan: dict, day: date) -> LeftOff:
-    elapsed = (day - date.fromisoformat(plan["start_date"])).days
-    week = min(max(elapsed // 7 + 1, 1), plan["weeks_total"])
+    week = plan_week_number(plan["start_date"], plan["weeks_total"], day)
     [row] = database.execute("SELECT COUNT(*) AS done FROM workouts WHERE plan_id = ? AND status = 'done'", (plan["id"],))
     return LeftOff(week, plan["weeks_total"], row["done"])
 
@@ -160,8 +160,8 @@ def main() -> None:
     args = parser.parse_args()
 
     today = datetime.now(MELBOURNE).date()
-    secrets = get_secrets()
     with cli_failures((PlanPauseError,)) as stage:
+        secrets = get_secrets()
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)

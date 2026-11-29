@@ -2,9 +2,10 @@
 
 Reads the current plan's weekly split (stopping on a week with no rest day), then compares
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
-links it made between them, saves each workout's result (done with its actuals, or missed) and
-each unplanned run as a done one-off workout, and decides whether the planner is needed. On a flagged
-night with an active plan it asks the planner and saves its checked changes (once a night). Every night
+links it made between them, saves each workout's result (done with its actuals, start time and per-km
+splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
+without splits), and decides whether the planner is needed. On a flagged night with an active plan it
+asks the planner and saves its checked changes (once a night). Every night
 that isn't paused (including the night a pause ends, after resuming the plan) then syncs the COROS
 calendar for tomorrow plus 6 days; a paused night writes nothing to COROS. A failed planner call still
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. Today only: a run finished
@@ -24,7 +25,7 @@ from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_adjustment import adjust_tonight
 from backend.plan_pause import read_pause_state, resume_if_due
 from backend.planned_workouts import read_day_workouts
-from backend.secrets import SecretsError, get_secrets
+from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 from backend.workout_results import save_day_results
@@ -79,7 +80,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
-    save_day_results(database, user_id, comparison, today)
+    save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     runs = len(comparison.unplanned_runs)
     print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
@@ -124,6 +125,19 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
     return None
 
 
+def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, list[dict]]:
+    """Per-km splits for each done and unplanned run: activity id → splits. A failed read is left out."""
+    runs = [o.activity for o in comparison.outcomes if o.activity] + list(comparison.unplanned_runs)
+    splits = {}
+    for activity in runs:
+        try:
+            activity_id = str(activity["activity_id"])
+            splits[activity_id] = coros.list_activity_splits(activity_id, activity["sport_type"])
+        except Exception:  # never fails the night; COROS text and split data stay out of the logs
+            print("splits: not available for one run")
+    return splits
+
+
 def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession) -> None:
     try:
         sync_calendar(database, creds, user_id, today, coros=coros)
@@ -134,11 +148,8 @@ def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, c
 
 
 def main() -> NightlyResult:
-    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError), prefix="run_nightly: ") as stage:  # neither holds secrets
-        try:
-            secrets = get_secrets()
-        except SecretsError:  # its text varies; the nightly message doesn't
-            raise CliError("could not read secret") from None
+    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError), prefix="run_nightly: ") as stage:  # none holds secrets
+        secrets = get_secrets()
         if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
             raise CliError("COROS credentials missing")
         database = connect(secrets)
