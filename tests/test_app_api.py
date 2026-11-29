@@ -136,9 +136,8 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
         "distance": "6.50 km", "movingTime": "1:05:00", "avgPace": "10:00", "avgHr": "150", "felt": "hard",
         "splits": [],
     }
-    list_path = "/" + "activities"
 
-    listed = handle_request(database, "GET", list_path, _claims(sub), None, JAS_EMAIL)
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL)
 
     assert listed.status == 200, backend_name
     assert listed.body["summary"] == {"runs": 3, "totalKm": "9.5", "movingTime": "1:53"}
@@ -155,8 +154,8 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     }
 
     # A run's page: the same row (no splits saved yet). Another user's, a not-done or an unknown id is 404.
-    detail = handle_request(database, "GET", f"{list_path}/aug-easy", _claims(sub), None, JAS_EMAIL)
+    detail = handle_request(database, "GET", "/activities/aug-easy", _claims(sub), None, JAS_EMAIL)
     assert (detail.status, detail.body) == (200, aug_easy)
     for workout_id in ("theirs", "missed", "planned", "nope"):
-        refused = handle_request(database, "GET", f"{list_path}/{workout_id}", _claims(sub), None, JAS_EMAIL)
+        refused = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, JAS_EMAIL)
         assert (refused.status, refused.body) == (404, {"error": "not found"}), workout_id

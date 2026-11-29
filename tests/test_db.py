@@ -10,6 +10,7 @@ import pytest
 from backend import db
 from tests.support.core_rows import CREATED_AT, DAY
 from tests.support.core_rows import adjustment_row as _adjustment
+from tests.support.core_rows import feedback_row as _feedback
 from tests.support.core_rows import new_id as _new_id
 from tests.support.core_rows import plan_row as _plan
 from tests.support.core_rows import user_row as _user
@@ -289,13 +290,6 @@ def _assert_rejected_before_anything_runs(tmp_path, files, expected):
 
 
 CORE_TABLES = {"users", "plans", "life_events", "adjustments", "workouts", "feedback"}
-
-
-def _feedback(user_id, workout_id, felt):
-    return (
-        "INSERT INTO feedback (id, user_id, workout_id, felt, created_at) VALUES (?, ?, ?, ?, ?)",
-        (_new_id(), user_id, workout_id, felt, CREATED_AT),
-    )
 
 
 def _count(database, table):
