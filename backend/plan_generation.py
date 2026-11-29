@@ -135,7 +135,7 @@ RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type; ever
 
 
 def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
-    """Save a checked plan and its runs in one transaction. Returns (plan id, runs saved, strength sessions left out).
+    """Save a checked plan, its weeks and its runs in one transaction. Returns (plan id, runs saved, strength sessions left out).
 
     Strength sessions wait for ADR-007: workouts.type has no strength, so they're counted and skipped.
     """
@@ -154,6 +154,10 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
          workout["title"], json.dumps(coros_steps(workout["blocks"])), block_seconds(workout["blocks"]),
          workout["session_type"], workout["why_today"], created_at),
     ) for workout in runs]
+    statements += [(
+        "INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)",
+        (plan_id, week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]),
+    ) for week in plan["weeks"]]
     database.batch(statements)  # one transaction on both back ends: a failure saves nothing
     return plan_id, len(runs), len(plan["workouts"]) - len(runs)
 
@@ -183,7 +187,7 @@ def format_plan(result: dict) -> str:
     plan = result["plan"]
     lines = []
     for week in plan.get("weeks", []):
-        lines += ["", f"Week {week.get('week')} · {week.get('phase')}{' · deload' if week.get('deload') else ''}"
+        lines += ["", f"Week {week.get('week')} · {week.get('title')} · {week.get('phase')}{' · deload' if week.get('deload') else ''}"
                       f" · {week.get('weekly_run_min')} run min · {week.get('focus')}"]
         for workout in plan.get("workouts", []):
             if workout.get("week") != week.get("week"):

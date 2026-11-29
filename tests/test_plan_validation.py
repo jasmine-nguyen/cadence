@@ -14,8 +14,8 @@ from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplitError, check_week
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES
 from tests.support.plan_replies import (
-    RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, sample_adjustment,
-    sample_plan, sample_situation,
+    RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, plan_without_week_field,
+    sample_adjustment, sample_plan, sample_situation,
 )
 
 LAST = len(sample_plan()["workouts"]) - 1
@@ -38,6 +38,7 @@ PLAN_CASES = {
     "bool_as_integer": (plan_with(weeks_total=True), False),
     "unknown_session_type": (plan_with_workout(0, session_type="tempo"), False),
     "string_for_an_array": (plan_with(workouts="none"), False),
+    "week_without_a_title": (plan_without_week_field(2, "title"), False),
     # Coaching rules.
     "weeks_total_not_the_goal": (plan_with(weeks_total=9), False),
     "workout_after_target_date": (plan_with_workout(LAST, date="2027-02-01"), False),

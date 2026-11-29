@@ -69,6 +69,7 @@ Reply with one JSON object with these fields:
 - `weeks_total`: the number of weeks, the same as in the request.
 - `weeks`: one entry per week, in order:
   - `week`: the week number, starting at 1.
+  - `title`: a 2–4 word name for the week, shown in the app, e.g. "Ease back in", "Build the base", "Run 5K". No medical claims.
   - `phase`: `walk_run`, `build`, `intervals` or `goal`.
   - `deload`: true on a deload week.
   - `weekly_run_min`: total running minutes planned that week (walking not counted).

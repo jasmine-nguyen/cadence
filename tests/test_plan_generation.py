@@ -223,6 +223,7 @@ def test_format_plan_lists_each_week_with_its_workouts():
     week1 = next(i for i, line in enumerate(lines) if line.startswith("Week 1"))
     week4 = next(i for i, line in enumerate(lines) if line.startswith("Week 4"))
     assert "deload" not in lines[week1] and "deload" in lines[week4] and "44 run min" in lines[week4]
+    assert "Week 4 build" in lines[week4]
     assert lines[week1 + 1].startswith("  Mon 11-23") and "below 140 bpm" in lines[week1 + 1]
     assert lines[week1 + 3].startswith("  Tue 11-24") and " - " in lines[week1 + 3]
     assert "why: Keeps your core strong" in lines[week1 + 4]
@@ -411,6 +412,25 @@ def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_leaving_stre
     assert parse_steps(intervals["steps_json"])[1] == 37
 
 
+# Every week of the plan is saved with it, name and details as the coach sent them, so the Plan screen can show
+# "Ease back in" rather than "Week 1".
+def test_save_plan_saves_each_week_with_its_name_phase_deload_and_focus(backend_db):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+
+    plan_id, _, _ = plan_generation.save_plan(
+        database, user_id, sample_goal(), sample_plan(), datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+
+    weeks = database.execute(
+        "SELECT plan_id, week, title, phase, deload, focus FROM plan_weeks ORDER BY week")
+    phases = ["walk_run", "walk_run", "build", "build", "build", "build", "build", "intervals", "intervals", "goal"]
+    assert weeks == [
+        {"plan_id": plan_id, "week": week, "title": f"Week {week} build", "phase": phase,
+         "deload": 1 if week == 4 else 0, "focus": "Steady build"}
+        for week, phase in enumerate(phases, start=1)
+    ], backend_name
+
+
 # Without --dry-run the command saves the checked plan, then puts the coming week on COROS through the calendar
 # sync (once, after the save). Run again, it stops at the existing plan before asking Claude: a refusal costs nothing.
 def test_main_saves_the_plan_then_syncs_the_week_and_a_second_run_refuses_before_asking(
@@ -525,6 +545,7 @@ def test_save_plan_saves_nothing_when_one_row_fails(backend_db):
 
     assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == [], backend_name
     assert _saved_workouts(database, user_id) == []
+    assert database.execute("SELECT week FROM plan_weeks") == []
 
 
 # A COROS sync that fails leaves the saved plan in place (the nightly check adds the week) and exits 1 with a fixed

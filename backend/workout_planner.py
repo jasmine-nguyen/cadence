@@ -75,6 +75,7 @@ NEW_PLAN_JSON_SCHEMA = _object({
     "weeks_total": {"type": "integer"},
     "weeks": {"type": "array", "items": _object({
         "week": {"type": "integer"},
+        "title": {"type": "string", "description": "2-4 words shown in the app, e.g. Ease back in"},
         "phase": {"type": "string", "enum": list(PLAN_PHASES)},
         "deload": {"type": "boolean"},
         "weekly_run_min": {"type": "integer"},
