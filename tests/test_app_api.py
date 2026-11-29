@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from backend import app_api, db
 from backend.app_api import Response, handle_request
-from tests.support.core_rows import adjustment_row, new_id, plan_row, workout_row
+from tests.support.core_rows import adjustment_row, new_id, plan_row, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 
 JAS_EMAIL = "jas@example.test"
@@ -146,13 +146,13 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
     # 14:30 UTC on Tue 24 Nov is already Wed 25 Nov in Melbourne (her default time zone).
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
     plan_id, adjustment_id = new_id(), new_id()
-    easy_id, tempo_id = new_id(), new_id()
+    easy_id, tempo_id, done_id = new_id(), new_id(), new_id()
     # The plan starts Mon 16 Nov and runs 8 weeks, so plan week 2 is Mon 23 – Sun 29 Nov.
     database.batch(
         [
             plan_row(plan_id, sub),
             adjustment_row(adjustment_id, sub, plan_id),
-            workout_row(sub, plan_id, day="2026-11-23", status="done", planned_duration_s=1800,
+            workout_row(sub, plan_id, day="2026-11-23", workout_id=done_id, status="done", planned_duration_s=1800,
                         actual_duration_s=1800, actual_distance_km=2.5),
             workout_row(sub, plan_id, day="2026-11-24", status="missed", planned_duration_s=1800),
             workout_row(sub, plan_id, day="2026-11-25", status="replaced", planned_duration_s=3600),
@@ -173,6 +173,11 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
 
     cases = [
         # (her local day, UTC instant, expected workout, expected dot per strip day)
+        # Done today: the dot says done, so today is marked by isToday, not the dot.
+        ("Mon: today's run already done", datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc),
+         {"id": done_id, "title": "Easy run", "sessionType": None, "date": "2026-11-23", "minutes": 30,
+          "why": None, "status": "done"},
+         ["done", None, "scheduled", None, "scheduled", None, None]),
         ("Wed: today's run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc),
          {"id": easy_id, "title": "Easy run", "sessionType": "easy_run", "date": "2026-11-25", "minutes": 40,
           "why": "Easy aerobic minutes to build your base.", "status": "planned"},
@@ -193,6 +198,8 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
         assert body["week"] == week, case
         assert [day["date"] for day in body["strip"]] == strip_dates, case
         assert [day.get("dot") for day in body["strip"]] == dots, case
+        today = (workout or {"date": "2026-11-26"})["date"]  # the rest day is Thu 26 Nov
+        assert [day["date"] for day in body["strip"] if day.get("isToday")] == [today], case
 
 
 def test_today_before_a_plan_starts_next_monday_is_a_rest_day_in_week_1_with_a_strip_holding_today(
@@ -224,3 +231,86 @@ def test_today_with_an_unknown_time_zone_on_her_profile_uses_melbourne(backend_d
     strip = _today(database, sub)["strip"]
 
     assert [day["date"] for day in strip if day.get("dot") == "today"] == ["2026-11-25"]
+
+
+def test_today_refuses_a_strangers_login_and_writes_no_row(backend_db):
+    # [A1] The user comes from the login; a stranger gets 403 and no user row is made.
+    database = backend_db[0]
+    db.apply_migrations(database)
+
+    for case, claims in [
+        ("stranger", _claims(new_id(), email="stranger@example.test")),
+        ("unverified email", _claims(new_id(), verified="false")),
+    ]:
+        response = handle_request(database, "GET", "/today", claims, None, JAS_EMAIL)
+        assert (response.status, response.body) == (403, {"error": "not allowed"}), case
+    assert _users(database) == []
+
+
+def test_today_counts_only_her_plans_runs_and_shows_a_planned_run_over_a_missed_one_the_same_day(
+    backend_db, monkeypatch
+):
+    # [A2] Another user's plan and her unplanned one-off runs stay out of the run, strip and totals.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, other_plan, planned_id = new_id(), new_id(), new_id()
+    database.batch(
+        [
+            user_row("someone-else"),
+            plan_row(other_plan, "someone-else"),
+            workout_row("someone-else", other_plan, day="2026-11-26", planned_duration_s=600),
+            workout_row("someone-else", other_plan, day="2026-11-23", status="done", actual_duration_s=600),
+            plan_row(plan_id, sub),
+            workout_row(sub, None, day="2026-11-23", status="done", title="Run", actual_duration_s=900),
+            # Wed 25 Nov (today): the missed run was moved on to a fresh planned row the same day.
+            workout_row(sub, plan_id, day="2026-11-25", status="missed", title="Old run", planned_duration_s=600),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=planned_id, title="Easy run",
+                        steps_json='[{"duration_minutes": 20}, {"repeat": 2, "steps": [{"duration_minutes": 5}]}]'),
+        ]
+    )
+
+    body = _today(database, sub)
+
+    assert (body["workout"]["id"], body["workout"]["status"], body["workout"]["minutes"]) == (
+        planned_id, "planned", 30)
+    assert [day.get("dot") for day in body["strip"]] == [None, None, "today", None, None, None, None]
+    assert body["week"] == {"number": 2, "total": 8, "workoutsDone": 0, "workoutsTotal": 2, "minutesDone": 0,
+                            "minutesPlanned": 40}
+
+
+def test_today_with_a_run_done_today_shows_it_done_with_its_actual_minutes(backend_db, monkeypatch):
+    # [A3] A done run today is today's run (not the missed one) and its actual minutes count.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, done_id = new_id(), new_id()
+    database.batch(
+        [
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
+                        planned_duration_s=1800, actual_duration_s=1530, actual_distance_km=2.1),
+            # Done without actuals saved: counts as done, adds no minutes.
+            workout_row(sub, plan_id, day="2026-11-24", status="done", planned_duration_s=1200),
+        ]
+    )
+
+    body = _today(database, sub)
+
+    assert (body["workout"]["id"], body["workout"]["status"]) == (done_id, "done")
+    assert [day.get("dot") for day in body["strip"]][1:3] == ["done", "done"]
+    assert body["week"]["workoutsDone"] == 2
+    assert body["week"]["minutesDone"] == 26  # 1530 s rounds to 26 min
+    assert body["week"]["minutesPlanned"] == 80
+
+
+def test_today_uses_her_saved_time_zone_and_a_paused_plan_is_not_empty(backend_db, monkeypatch):
+    # [A4] users.timezone decides her date: 14:30 UTC on Tue 24 Nov is still Tuesday in UTC.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    database.execute("UPDATE users SET timezone = 'UTC' WHERE id = ?", (sub,))
+    database.execute(*plan_row(new_id(), sub, status="paused"))
+
+    body = _today(database, sub)
+
+    assert body["state"] != "empty"
+    assert [day["date"] for day in body["strip"] if day.get("dot") == "today"] == ["2026-11-24"]

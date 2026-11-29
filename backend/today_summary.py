@@ -71,6 +71,8 @@ def build_today(database: Database, user_id: str, today: date) -> dict:
             "minutesDone": _minutes(sum((row["actual_duration_s"] or 0) for row in done) / 60),
             "minutesPlanned": _minutes(sum(planned_minutes(row) or 0 for row in rows)),
         },
-        "strip": [{"date": day.isoformat(), "dot": _dot(by_day[day], day, today)} for day in days],
+        "strip": [
+            {"date": day.isoformat(), "isToday": day == today, "dot": _dot(by_day[day], day, today)} for day in days
+        ],
         "workout": _workout(by_day[today]),
     }

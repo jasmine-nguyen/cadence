@@ -58,7 +58,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
         weekday: WEEKDAYS[d.getDay()],
         date: d.getDate(),
         dot: day.dot ?? undefined,
-        isToday: day.dot === 'today',
+        isToday: day.isToday,
       };
     }),
     weekLabel: `Week ${number}/${total}`,

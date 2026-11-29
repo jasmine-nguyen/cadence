@@ -81,7 +81,7 @@ export type TodayReply =
         minutesPlanned: number;
       };
       /** Monday first; dates are ISO. */
-      strip: { date: string; dot: 'done' | 'today' | 'scheduled' | null }[];
+      strip: { date: string; isToday: boolean; dot: 'done' | 'today' | 'scheduled' | null }[];
       workout: TodayWorkout | null;
     };
 
