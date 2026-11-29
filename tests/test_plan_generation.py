@@ -10,11 +10,11 @@ from datetime import date, datetime, timezone
 import pytest
 
 from backend import calendar_sync, db, plan_generation
-from backend.secrets import SecretsError
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient
+from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
 from tests.support.plan_replies import plan_with_strength, plan_with_workout, sample_plan
@@ -319,10 +319,7 @@ def test_main_unreadable_secret_exits_1_with_a_fixed_message(tmp_path, monkeypat
     config = tmp_path / "config.yaml"
     config.write_text(SETTINGS_YAML)
 
-    def unreadable():
-        raise SecretsError("secret is not valid JSON")
-
-    monkeypatch.setattr(plan_generation, "get_secrets", unreadable)
+    monkeypatch.setattr(plan_generation, "get_secrets", unreadable_secret)
     monkeypatch.setattr(plan_generation, "generate_plan", _must_not_run)
 
     with pytest.raises(SystemExit) as exited:
