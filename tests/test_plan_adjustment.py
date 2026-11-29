@@ -8,7 +8,6 @@ boundaries are faked: the Claude client, coros-mcp and Turso.
 """
 
 import json
-import re
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -19,7 +18,7 @@ from backend.coros_client import CorosSession
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
-from tests.support.fake_claude_client import FakeClient
+from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import change, sample_adjustment, sample_situation
@@ -207,7 +206,7 @@ def test_main_with_one_name_asks_once_for_that_night_dated_in_melbourne(fake_cla
 
 def _nightly_data(request: dict) -> dict:
     content = request["messages"][0]["content"]
-    return json.loads(re.search(r"<nightly_data>(.*?)</nightly_data>", content, re.S).group(1))
+    return json.loads(tagged_block(content, "nightly_data"))
 
 
 def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_replacing_old_runs(

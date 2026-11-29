@@ -116,19 +116,14 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                 "duration_min": round(minutes) if minutes is not None else 0}
 
     rows = {row["id"]: row for row in read_day_workouts(database, user_id, today.isoformat())}
-    today_outcomes = [
-        {"workout_id": o.workout_id, "date": today.isoformat(), "title": o.title,
-         "status": "missed" if o.status == "missed" else "done", "session_type": rows[o.workout_id]["session_type"]
-         or rows[o.workout_id]["type"], "duration_min": round(o.planned_min) if o.planned_min is not None else 0,
-         "actual_min": o.actual_min}
-        for o in comparison.outcomes if rows.get(o.workout_id, {}).get("plan_id") == plan["id"]
-    ]
+    today_outcomes = [dict(item(rows[o.workout_id]), status="missed" if o.status == "missed" else "done",
+                           actual_min=o.actual_min)
+                      for o in comparison.outcomes if rows.get(o.workout_id, {}).get("plan_id") == plan["id"]]
     tomorrow, yesterday = today + timedelta(days=1), today - timedelta(days=1)
     upcoming = [item(row) for row in read_planned_workouts(
         database, user_id, tomorrow.isoformat(), (today + timedelta(days=7)).isoformat()) if row["plan_id"] == plan["id"]]
     week_start = start + timedelta(weeks=week(today.isoformat()) - 1)
-    week_so_far = [{"date": row["scheduled_date"], "week": week(row["scheduled_date"]),
-                    "session_type": row["session_type"] or row["type"]}
+    week_so_far = [{key: item(row)[key] for key in ("date", "week", "session_type")}
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] == plan["id"]]
     life_events = database.execute(
