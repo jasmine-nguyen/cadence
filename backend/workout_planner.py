@@ -4,9 +4,12 @@ Stdlib only, so the plan shape and its checks don't depend on any provider's SDK
 """
 
 from dataclasses import dataclass, field
-from typing import Optional, Protocol
+from typing import TYPE_CHECKING, Optional, Protocol
 
-SESSION_TYPES = ("rest", "easy_run", "walk_run", "long_easy_run", "strides", "cross_training")
+if TYPE_CHECKING:
+    from backend.weekly_split import WeeklySplit
+
+SESSION_TYPES = ("rest", "easy_run", "walk_run", "long_easy_run", "strides", "cross_training", "strength")
 
 # Statuses a planner can report. `malformed`: not JSON or the wrong shape; `invalid`: breaks a coaching rule.
 STATUSES = ("ok", "refusal", "api_error", "malformed", "invalid", "max_tokens")
@@ -23,11 +26,12 @@ PLAN_JSON_SCHEMA = {
                 "properties": {
                     "date": {"type": "string", "description": "YYYY-MM-DD"},
                     "session_type": {"type": "string", "enum": list(SESSION_TYPES)},
+                    "title": {"type": "string", "description": "A few words, e.g. Upper body and core"},
                     "duration_min": {"type": "integer", "description": "Total minutes; 0 on rest days"},
                     "hr_target": {"type": "string", "description": "Heart-rate target, empty on rest days"},
                     "reason": {"type": "string", "description": "One line"},
                 },
-                "required": ["date", "session_type", "duration_min", "hr_target", "reason"],
+                "required": ["date", "session_type", "title", "duration_min", "hr_target", "reason"],
                 "additionalProperties": False,
             },
         },
@@ -105,6 +109,7 @@ ADJUSTMENT_JSON_SCHEMA = _object({
 class PlannedDay:
     date: str
     session_type: str
+    title: str
     duration_min: int
     hr_target: str
     reason: str
@@ -123,10 +128,11 @@ class PlanResult:
     plan: Optional[WeekPlan] = None
     error_type: Optional[str] = None
     usage: dict = field(default_factory=dict)
+    problems: list[str] = field(default_factory=list)  # the coaching rules an `invalid` week broke
 
 
 class Planner(Protocol):
-    def suggest_week(self, data: dict, plan_dates: list[str]) -> PlanResult: ...
+    def suggest_week(self, data: dict, plan_dates: list[str], split: "WeeklySplit") -> PlanResult: ...
 
 
 def parse_week(obj, plan_dates: list[str]) -> WeekPlan:
@@ -156,6 +162,7 @@ def parse_week(obj, plan_dates: list[str]) -> WeekPlan:
             PlannedDay(
                 date=str(day.get("date")),
                 session_type=session_type,
+                title=str(day.get("title") or ""),
                 duration_min=minutes,
                 hr_target=str(day.get("hr_target") or ""),
                 reason=str(day.get("reason") or ""),
@@ -165,3 +172,9 @@ def parse_week(obj, plan_dates: list[str]) -> WeekPlan:
     if [day.date for day in parsed] != list(plan_dates):
         raise ValueError("dates don't match the requested week")
     return WeekPlan(days=parsed, rationale=rationale)
+
+
+def format_failure(label: str, result: dict) -> str:
+    """A failed result's line (e.g. "No plan: status=..."), then any problems its reply failed."""
+    return "\n".join([f"{label}: status={result.get('status')} error_type={result.get('error_type')}"]
+                     + [f"  - {problem}" for problem in result.get("problems", [])])

@@ -30,6 +30,7 @@ from backend.db import Database, backend_name, connect
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_steps import block_seconds, coros_steps
+from backend.workout_planner import format_failure
 from backend.workout_planners.claude import ask_claude
 
 
@@ -176,12 +177,6 @@ def format_workout_lines(workout: dict) -> list[str]:
     ]
 
 
-def format_failure(label: str, result: dict) -> str:
-    """A failed result's line (e.g. "No plan: status=..."), then any problems its reply failed."""
-    return "\n".join([f"{label}: status={result.get('status')} error_type={result.get('error_type')}"]
-                     + [f"  - {problem}" for problem in result.get("problems", [])])
-
-
 def format_plan(result: dict) -> str:
     if not result.get("ok"):
         return format_failure("No plan", result)
@@ -237,4 +232,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

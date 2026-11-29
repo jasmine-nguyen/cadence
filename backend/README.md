@@ -183,8 +183,8 @@ both back ends.
 
 Each plan stores its week: `days_per_week` (run days, despite the name) and
 `strength_days_per_week` (0 by default, added by `0002_add_strength_days_to_plans.sql`);
-the rest are rest days. `check_weekly_split` is the one rule check: run days 1–6, strength
-days 0–5, and at least one rest day. The database refuses only weeks over 7 days, so the
+the rest are rest days. `check_weekly_split` is the one rule check: run days 1–4 (more can't
+avoid three runs in a row), strength days 0–5, and at least one rest day. The database refuses only weeks over 7 days, so the
 nightly job checks the current (active or paused) plan, prints
 `weekly split: 4 run, 0 strength, 3 rest` (or `weekly split: no active plan`), and stops
 with `run_nightly: weekly split: …` on a bad one, before COROS is read.
@@ -320,6 +320,13 @@ HR, training load, and what's already on the calendar for the next 7 days),
 asks Claude for a suggested week (tomorrow plus 6 days) and prints it.
 **Nothing is written to COROS.** Sleep isn't used yet.
 
+It asks for the current plan's weekly split (read from the database like the
+nightly check, so it needs a plan: no plan stops with `error: no active plan`).
+Claude picks the weekdays; code then checks the week holds exactly the plan's
+run days, at most its strength days (cross training counts as one, so rest days
+never drop below the split's), never three runs in a row, and no leg strength
+next to a run. A week that fails gets status `invalid` with its problems (no retry).
+
 1. Copy `.env.example` (repo root) to `.env` and fill in `COROS_EMAIL`,
    `COROS_PASSWORD`, `COROS_REGION` (`us`) and `CLAUDE_API_KEY`. Name the
    Claude key `CLAUDE_API_KEY`, never `ANTHROPIC_API_KEY`. `.env` is gitignored.
@@ -331,7 +338,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m
 
 The keyring setting stops the COROS login trying to use the system keyring.
 It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
-(`refusal`, `api_error`, `malformed`, `max_tokens`) if something failed.
+(`refusal`, `api_error`, `malformed`, `invalid`, `max_tokens`) if something failed.
 
 **Cost:** roughly US$0.13 per suggested week on Claude Opus 5.5 (an estimate).
 
@@ -361,8 +368,8 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation [--user-id ID]
 ```
 
-Watch heart-rate bands (LTHR 153, max 169): walk 80–125, easy run 100–140,
-steady 130–153, hard 145–165.
+Watch heart-rate bands (LTHR 153, max 169): walk 90–120, easy run 100–135,
+steady 135–148, hard 148–162.
 
 **Cost:** one paid Claude Opus call per run, likely under US$1; two if the
 first reply fails the checks below.
@@ -379,7 +386,9 @@ one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked �
 use it: the shape first (status `malformed`, like bad JSON), then the coaching
 rules (status `invalid`). New plan: dates inside the plan and in the right week,
 every run has watch steps (blocks repeated at least once, steps over 0 seconds),
-one workout a date, at most one interval or fartlek a week, no leg strength next
+one workout a date, exactly `run_days` runs a week (at most, in a part week at
+the end) and at most `strength_days` strength days, never three runs in a row,
+at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming

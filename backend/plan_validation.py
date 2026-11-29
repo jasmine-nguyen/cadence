@@ -11,6 +11,8 @@ from datetime import date, timedelta
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
+# Every other session type is a run, including the database's own types (`run`, `walk`, `long`) in an adjustment.
+NON_RUN_SESSION_TYPES = ("strength", "rest", "cross_training")
 
 _TYPES = {"object": dict, "array": list, "string": str, "integer": int, "boolean": bool, "null": type(None)}
 
@@ -59,9 +61,13 @@ def _volume_limit(baseline_s: float) -> float:
     return baseline_s * (1.20 if baseline_s < 3600 else 1.10) + 60
 
 
+def _run_dates(workouts: list[dict]) -> set[date]:
+    return {_date(w["date"]) for w in workouts if w["session_type"] not in NON_RUN_SESSION_TYPES} - {None}
+
+
 def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
     """Leg strength (a strength title without "upper" or "core") the day before or after a run."""
-    run_dates = {_date(w["date"]) for w in workouts if w["session_type"] != "strength"}
+    run_dates = _run_dates(workouts)
     problems = []
     for workout in workouts:
         title = workout["title"].lower()
@@ -118,9 +124,40 @@ def _hard_session_problems(workouts: list[dict]) -> list[str]:
             sorted(hard.items()) if count > 1]
 
 
+def _three_runs_in_a_row_problems(workouts: list[dict]) -> list[str]:
+    run_dates = _run_dates(workouts)
+    return [f"{day}: three run days in a row from here; at most two" for day in sorted(run_dates)
+            if {day + timedelta(days=1), day + timedelta(days=2)} <= run_dates]
+
+
+def _weekly_split_problems(week: str, workouts: list[dict], run_days: int, strength_days: int,
+                           full: bool) -> list[str]:
+    """`week`'s run and strength days against the split: exactly `run_days` runs (at most, in a part week) and
+    at most `strength_days` strength days. Cross training counts as one of those strength days, so rest days
+    are never fewer than the split leaves."""
+    kinds = Counter(w["session_type"] for w in workouts)
+    runs = sum(count for kind, count in kinds.items() if kind not in NON_RUN_SESSION_TYPES)
+    problems = []
+    if runs > run_days or (full and runs < run_days):
+        problems.append(f"{week}: {runs} run days; the plan has {run_days}")
+    if kinds["strength"] > strength_days:
+        problems.append(f"{week}: {kinds['strength']} strength days; at most {strength_days}")
+    elif kinds["strength"] + kinds["cross_training"] > strength_days:
+        problems.append(f"{week}: {kinds['strength'] + kinds['cross_training']} strength or cross-training days; "
+                        f"at most {strength_days}, the rest are rest days")
+    return problems
+
+
+def check_suggested_week(days: list[dict], split) -> list[str]:
+    """Problems with a suggested 7 days for `split` (a WeeklySplit): its run and strength days, never three
+    runs in a row, and no leg strength next to a run."""
+    return (_weekly_split_problems("the week", days, split.run_days, split.strength_days, full=True)
+            + _three_runs_in_a_row_problems(days) + _strength_next_to_run_problems(days))
+
+
 def check_new_plan(reply, goal: dict) -> list[str]:
-    """Problems with a new plan for `goal`: its shape, then dates, weeks, hard sessions, leg strength and
-    the 10% rule."""
+    """Problems with a new plan for `goal`: its shape, then dates, weeks, the weekly split, hard sessions,
+    leg strength and the 10% rule."""
     problems = check_shape(reply, NEW_PLAN_JSON_SCHEMA)
     if problems:
         return problems
@@ -143,6 +180,12 @@ def check_new_plan(reply, goal: dict) -> list[str]:
     if known != sorted(known):
         problems.append("workouts must be in date order")
     problems += _one_per_date_problems(workouts)
+    for week in range(1, weeks_total + 1):
+        # A part week at the end (the plan's weeks round up) needn't hold every run.
+        full = start + timedelta(weeks=week, days=-1) <= target
+        problems += _weekly_split_problems(f"week {week}", [w for w in workouts if w["week"] == week],
+                                           goal["run_days"], goal["strength_days"], full)
+    problems += _three_runs_in_a_row_problems(workouts)
     problems += _watch_steps_problems(workouts)
     problems += _hard_session_problems(workouts)
     problems += _strength_next_to_run_problems(workouts)

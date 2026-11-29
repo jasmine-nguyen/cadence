@@ -12,7 +12,8 @@ import sys
 from datetime import date, datetime, timedelta
 
 from backend.coros_client import MELBOURNE
-from backend.plan_generation import format_failure, format_workout_lines
+from backend.plan_generation import format_workout_lines
+from backend.workout_planner import format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.workout_planners.claude import ask_claude
 

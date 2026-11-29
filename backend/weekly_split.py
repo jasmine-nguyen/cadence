@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from backend.db import Database
 
 MAX_TRAINING_DAYS = 6  # at least one rest day
+# More than 4 run days can't avoid three runs in a row week after week, which the reply checks refuse.
+MAX_RUN_DAYS = 4
 
 
 class WeeklySplitError(ValueError):
@@ -24,6 +26,10 @@ class WeeklySplit:
     def rest_days(self) -> int:
         return 7 - self.run_days - self.strength_days
 
+    def describe(self) -> str:
+        """e.g. `4 run, 0 strength, 3 rest`, as the tools print it."""
+        return f"{self.run_days} run, {self.strength_days} strength, {self.rest_days} rest"
+
 
 def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
@@ -32,8 +38,8 @@ def _is_int(value) -> bool:
 def check_weekly_split(run_days, strength_days) -> WeeklySplit:
     """The split, or WeeklySplitError naming every problem at once."""
     problems = []
-    if not _is_int(run_days) or not 1 <= run_days <= MAX_TRAINING_DAYS:
-        problems.append(f"run days must be 1–{MAX_TRAINING_DAYS} (got {run_days!r})")
+    if not _is_int(run_days) or not 1 <= run_days <= MAX_RUN_DAYS:
+        problems.append(f"run days must be 1–{MAX_RUN_DAYS} (got {run_days!r})")
     if not _is_int(strength_days) or not 0 <= strength_days <= MAX_TRAINING_DAYS - 1:
         problems.append(f"strength days must be 0–{MAX_TRAINING_DAYS - 1} (got {strength_days!r})")
     if _is_int(run_days) and _is_int(strength_days) and run_days + strength_days > MAX_TRAINING_DAYS:

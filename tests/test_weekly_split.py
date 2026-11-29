@@ -1,6 +1,6 @@
 """The week's run / strength / rest split (`backend/weekly_split.py`).
 
-Seam: `check_weekly_split(run_days, strength_days)`. Rules: run days 1–6, strength days 0–5,
+Seam: `check_weekly_split(run_days, strength_days)`. Rules: run days 1–4, strength days 0–5,
 and run + strength days leave at least one rest day.
 """
 
@@ -13,7 +13,7 @@ from tests.support.core_rows import new_id, plan_row, user_row
 
 @pytest.mark.parametrize(
     "run_days, strength_days, rest_days",
-    [(4, 0, 3), (1, 0, 6), (3, 2, 2), (6, 0, 1), (1, 5, 1)],
+    [(4, 0, 3), (1, 0, 6), (3, 2, 2), (4, 2, 1), (1, 5, 1)],
 )
 def test_a_week_with_at_least_one_rest_day_is_allowed(run_days, strength_days, rest_days):
     split = check_weekly_split(run_days, strength_days)
@@ -26,7 +26,8 @@ def test_a_week_with_at_least_one_rest_day_is_allowed(run_days, strength_days, r
     "run_days, strength_days, problems",
     [
         (7, 0, ["rest day"]),
-        (5, 2, ["rest day"]),
+        (4, 3, ["rest day"]),
+        (5, 0, ["run days"]),  # more than 4 can't avoid three runs in a row
         (0, 3, ["run days"]),
         (4, -1, ["strength days"]),
         (4.5, 0, ["run days"]),
@@ -60,9 +61,9 @@ def test_read_returns_the_users_current_plan_even_when_paused_and_ignores_other_
         plan_row(other_id, other),
         ("UPDATE plans SET days_per_week = 6, strength_days_per_week = 1 WHERE status = 'finished'", ()),
         ("UPDATE plans SET days_per_week = 2, strength_days_per_week = 3 WHERE id = ?", (paused_id,)),
-        ("UPDATE plans SET days_per_week = 5, strength_days_per_week = 1 WHERE id = ?", (other_id,)),
+        ("UPDATE plans SET days_per_week = 4, strength_days_per_week = 1 WHERE id = ?", (other_id,)),
     ])
 
     assert read_weekly_split(database, jas) == WeeklySplit(run_days=2, strength_days=3)
-    assert read_weekly_split(database, other) == WeeklySplit(run_days=5, strength_days=1)
+    assert read_weekly_split(database, other) == WeeklySplit(run_days=4, strength_days=1)
     assert read_weekly_split(database, new_id()) is None

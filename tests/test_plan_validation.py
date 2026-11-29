@@ -5,10 +5,14 @@ Seam: `check_new_plan(reply, goal)` and `check_adjustment(reply, situation)`, wh
 problems (empty when the reply passes).
 """
 
+import itertools
+
 import pytest
 
-from backend.plan_validation import check_adjustment, check_new_plan
+from backend.plan_validation import check_adjustment, check_new_plan, check_suggested_week
+from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplitError, check_weekly_split
 from tests.support.plan_goals import sample_goal
+from tests.support.week_plans import PLAN_DATES
 from tests.support.plan_replies import (
     RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, sample_adjustment,
     sample_plan, sample_situation,
@@ -63,12 +67,18 @@ ADJUSTMENT_CASES = {
                                                      change("remove", "w-2", "2026-11-26", "2026-11-26")), False),
     "add_pushes_minutes_past_the_limit": (  # 30 → 50 min in the coming week
         sample_adjustment(change("add", date="2026-11-27", workout=EASY_RUN)), False),
+    # The day after an upcoming run the database types `easy`: still a run, so only upper-body strength fits.
+    "add_leg_strength_after_an_upcoming_easy_run": (sample_adjustment(change("add", date="2026-11-27", workout=dict(
+        EASY_RUN, session_type="strength", title="Legs", duration_min=0))), False),
+    "add_upper_body_strength_after_an_upcoming_easy_run": (sample_adjustment(change("add", date="2026-11-27", workout=dict(
+        EASY_RUN, session_type="strength", title="Upper body", duration_min=0))), True),
 }
 
 
 @pytest.mark.parametrize(
     "check, reply, context, passes",
-    [(check_new_plan, reply, sample_goal(), passes) for reply, passes in PLAN_CASES.values()]
+    # Room for one strength day, so the strength cases test placement, not the split.
+    [(check_new_plan, reply, sample_goal(strength_days=1), passes) for reply, passes in PLAN_CASES.values()]
     + [(check_adjustment, reply, sample_situation(), passes) for reply, passes in ADJUSTMENT_CASES.values()],
     ids=[f"plan-{name}" for name in PLAN_CASES] + [f"adjustment-{name}" for name in ADJUSTMENT_CASES],
 )
@@ -178,3 +188,52 @@ def test_a_moved_hard_session_is_capped_in_every_week_it_could_fall_in_without_f
     problems = check_adjustment(reply, TUE_THU_SAT_SUN)
 
     assert (problems == []) is passes, problems
+
+
+def _plan_without_workout(*indexes):
+    plan = sample_plan()
+    for index in sorted(indexes, reverse=True):
+        del plan["workouts"][index]
+    return plan
+
+
+WEEK_10_WEDNESDAY = LAST - 2
+WEEK_2_WEDNESDAY = 5  # moved to Tue 1 Dec: Sun 29 Nov, Mon 30 Nov and Tue 1 Dec run in a row
+
+SPLIT_CASES = {
+    "four_runs_a_week_for_a_4_0_split": (sample_plan(), sample_goal(), True),
+    "four_runs_a_week_for_a_3_run_split": (sample_plan(), sample_goal(run_days=3), False),
+    "a_full_week_one_run_short": (_plan_without_workout(WEEK_10_WEDNESDAY), sample_goal(), False),
+    # Target Wednesday 27 Jan: week 10 is a part week, so its Mon and Wed runs are enough.
+    "a_part_week_at_the_end_with_fewer_runs": (
+        _plan_without_workout(LAST - 1, LAST), sample_goal(target_date="2027-01-27"), True),
+    "three_run_days_in_a_row": (plan_with_workout(WEEK_2_WEDNESDAY, date="2026-12-01"), sample_goal(), False),
+    "strength_day_beyond_the_split": (plan_with_strength("2026-11-24", "Upper body and core"), sample_goal(), False),
+}
+
+
+@pytest.mark.parametrize("reply, goal, passes", SPLIT_CASES.values(), ids=SPLIT_CASES)
+def test_a_new_plan_must_follow_the_goals_weekly_split_and_never_run_three_days_in_a_row(reply, goal, passes):
+    problems = check_new_plan(reply, goal)
+
+    assert (problems == []) is passes, problems
+
+
+def _splits_the_app_offers():
+    for run_days, strength_days in itertools.product(range(1, MAX_TRAINING_DAYS + 1), range(MAX_TRAINING_DAYS)):
+        try:
+            yield check_weekly_split(run_days, strength_days)
+        except WeeklySplitError:
+            continue
+
+
+# [A1] Every split the app lets Jas save must have at least one suggested week the checks accept; otherwise every
+# paid suggestion for that plan comes back invalid.
+@pytest.mark.parametrize("split", list(_splits_the_app_offers()), ids=lambda split: split.describe())
+def test_every_weekly_split_the_app_offers_has_a_suggested_week_that_passes(split):
+    kinds = [("easy_run", "Easy run"), ("strength", "Upper body and core"), ("rest", "Rest")]
+    for pattern in itertools.product(kinds, repeat=7):
+        days = [{"date": d, "session_type": kind, "title": title} for d, (kind, title) in zip(PLAN_DATES, pattern)]
+        if not check_suggested_week(days, split):
+            return
+    pytest.fail(f"no 7-day week passes for {split.describe()}")
