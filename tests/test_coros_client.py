@@ -13,7 +13,15 @@ from types import SimpleNamespace
 import pytest
 
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today
+from tests.support.fake_coros_api import (
+    MELBOURNE,
+    RUN_LAP_DETAIL,
+    RUN_LAP_SPLITS,
+    FakeCorosCalendar,
+    easy_run_steps,
+    melbourne_day,
+    melbourne_today,
+)
 
 STEPS = easy_run_steps()
 DAYS_AHEAD = 21
@@ -401,3 +409,20 @@ def test_reader_calendar_window_join_and_estimated_time(monkeypatch):
         {"date": melbourne_day(3), "name": None, "planned_min": None},
         {"date": melbourne_day(7), "name": "Long", "planned_min": 45},
     ]
+
+
+@pytest.mark.parametrize("detail, expected", [
+    (None, RUN_LAP_SPLITS),  # the real reply: cm and hundredths of a second, short last km
+    ({"lapList": []}, []),
+    ({"lapList": [RUN_LAP_DETAIL["lapList"][1]]}, []),  # only the whole-run lap: no 1 km laps
+])
+def test_activity_splits_come_from_the_watchs_1_km_laps_in_km_and_seconds(monkeypatch, detail, expected):
+    coros = FakeCorosCalendar()
+    if detail is not None:
+        coros.activity_details["act-1"] = detail
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosSession
+
+    assert CorosSession(CREDS).list_activity_splits("act-1", 101) == expected
+    assert coros.detail_calls == [("act-1", 101)]

@@ -7,7 +7,9 @@ login: the mobile login may log Jas's COROS phone app out.
   (nightly sleep-HRV, its baseline, resting HR, training load) and the calendar
   plan for the coming 7 days. Never reads sleep.
 - `list_activities(creds, day)`: the activities completed on a Melbourne date,
-  with their COROS id and sport type (the nightly check's input).
+  with their COROS id, sport type and Melbourne start time (the nightly check's input).
+- `CorosSession.list_activity_splits(activity_id, sport_type)`: a finished run's per-km splits,
+  from the watch's automatic 1 km laps (COROS sends cm and hundredths of a second).
 - `CorosSession.list_linked_activity_ids(day)`: that day's Cadence entries that
   COROS tied to a finished activity (entry name → activity id), so the nightly
   check pairs runs with workouts the way COROS did.
@@ -40,6 +42,7 @@ MAX_PAGES = 10
 # Sport types coros-mcp doesn't name; add more here as they turn up.
 COROS_SPORT_NAMES_MISSING_FROM_LIBRARY = {101: "Indoor run"}
 FALLBACK_SPORT_NAME = "Workout"
+COROS_KM_LAP_CM = 100_000  # an activity's automatic lap length for 1 km laps
 
 
 def _ymd(day: date) -> str:
@@ -109,6 +112,24 @@ def _daily(record) -> dict:
         "training_load": record.training_load,
         "load_ratio": record.training_load_ratio,
     }
+
+
+def _km_splits(detail) -> list[dict]:
+    """The watch's automatic 1 km laps as [{"km", "seconds"}], the last one possibly shorter.
+
+    COROS gives lap distance in cm and lap time in hundredths of a second, pauses left out.
+    """
+    # shortcut: only the automatic 1 km lap group is read; a run without one (e.g. laps set in
+    # miles) gets no splits. Sum other laps into km if that ever turns up.
+    for group in (detail or {}).get("lapList") or []:
+        if group.get("lapDistance") != COROS_KM_LAP_CM:
+            continue
+        return [
+            {"km": round(lap["distance"] / 100_000, 2), "seconds": round(lap["time"] / 100)}
+            for lap in group.get("lapItemList") or []
+            if lap.get("distance") and lap.get("time")
+        ]
+    return []
 
 
 class ScheduledEntry(TypedDict):
@@ -268,6 +289,16 @@ class CorosSession:
             for s in asyncio.run(run())
         ]
         return [a for a in activities if a["date"] == day.isoformat()]
+
+    def list_activity_splits(self, activity_id: str, sport_type: int | None) -> list[dict]:
+        """A finished activity's per-km splits ([{"km", "seconds"}]), or [] without 1 km laps."""
+        coros_api = self._coros_api
+
+        async def run():
+            auth = await self._signed_in()
+            return await coros_api.fetch_activity_detail(auth, str(activity_id), sport_type or 0)
+
+        return _km_splits(asyncio.run(run()))
 
     def list_linked_activity_ids(self, day: date) -> dict[str, str]:
         """Today's Cadence entries that COROS tied to a finished activity: entry name → activity id."""

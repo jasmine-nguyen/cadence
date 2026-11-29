@@ -2,9 +2,12 @@
 
 Reads saved workouts only (the nightly check writes them), never COROS. Rows match the app's
 `Activity` type (`src/state/types.ts`). Moving time is COROS's total duration. A missing start
-time shows the date alone; a missing distance, pace or heart rate shows "–".
+time shows the date alone; a missing distance, pace or heart rate shows "–". Only a run's page
+carries its per-km splits: each shows that split's pace per km, with a bar as wide as its pace over
+the slowest split's pace; a split under 1 km (the last one) is labelled by its distance (".04").
 """
 
+import json
 from datetime import date, datetime
 
 from backend.db import Database
@@ -13,7 +16,7 @@ MISSING = "–"
 
 _DONE_SQL = (
     "SELECT w.id, w.title, w.type, w.scheduled_date, w.actual_started_at, w.actual_duration_s,"
-    " w.actual_distance_km, w.actual_avg_hr, f.felt"
+    " w.actual_distance_km, w.actual_avg_hr, w.actual_splits_json, f.felt"
     " FROM workouts w LEFT JOIN feedback f ON f.workout_id = w.id"
     " WHERE w.user_id = ? AND w.status = 'done'"
 )
@@ -51,7 +54,22 @@ def _date_label(when: date | datetime) -> str:
     return f"{day} · {when.hour % 12 or 12}:{when.minute:02d}{'am' if when.hour < 12 else 'pm'}"
 
 
-def _activity(row) -> dict:
+def _splits(splits_json) -> list[dict]:
+    """The saved [{"km", "seconds"}] splits as the app's `Split` bars."""
+    saved = [s for s in json.loads(splits_json or "[]") if s.get("km") and s.get("seconds")]
+    paces = [s["seconds"] / s["km"] for s in saved]
+    return [
+        {
+            "label": f"{s['km']:.2f}".lstrip("0") if s["km"] < 1 else str(number),
+            "ratio": round(pace / max(paces), 3),
+            "time": _clock(pace),
+            "partial": s["km"] < 1,
+        }
+        for number, (s, pace) in enumerate(zip(saved, paces), start=1)
+    ]
+
+
+def _activity(row, with_splits: bool = False) -> dict:
     seconds, km, hr = row["actual_duration_s"], row["actual_distance_km"], row["actual_avg_hr"]
     activity = {
         "id": row["id"],
@@ -62,7 +80,7 @@ def _activity(row) -> dict:
         "movingTime": _clock(seconds) if seconds is not None else MISSING,
         "avgPace": _pace(seconds, km),
         "avgHr": str(hr) if hr is not None else MISSING,
-        "splits": [],  # per-km splits aren't saved yet
+        "splits": _splits(row["actual_splits_json"]) if with_splits else [],
     }
     if row["felt"]:
         activity["felt"] = row["felt"]
@@ -91,4 +109,4 @@ def list_activities(database: Database, user_id: str) -> dict:
 def get_activity(database: Database, user_id: str, workout_id: str) -> dict | None:
     """One done workout of the user's, or None."""
     rows = database.execute(_DONE_SQL + " AND w.id = ?", (user_id, workout_id))
-    return _activity(rows[0]) if rows else None
+    return _activity(rows[0], with_splits=True) if rows else None

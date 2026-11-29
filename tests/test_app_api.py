@@ -4,6 +4,10 @@ Seam: `handle_request(database, method, path, claims, body, allowed_email)`. Onl
 database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 """
 
+import json
+
+import pytest
+
 from backend import app_api, db
 from backend.app_api import Response, handle_request
 from tests.support.core_rows import feedback_row, new_id, plan_row, user_row, workout_row
@@ -205,3 +209,29 @@ def test_activity_times_paces_and_months_are_right_at_their_boundaries(backend_d
     shown = {a["id"]: tuple(a[k] for k in ("dateLabel", "distance", "movingTime", "avgPace", "avgHr"))
              for m in listed["months"] for a in m["activities"]}
     assert shown == {wid: expected for wid, *_, expected in rows}
+
+
+def test_a_runs_page_shows_its_saved_per_km_splits_with_a_short_last_split_marked_partial(backend_db):
+    # Splits are saved by the nightly check as [{"km": that split's distance, "seconds": its time}].
+    # Each bar shows that split's pace per km; its width is its pace over the slowest split's pace.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    saved_splits = [{"km": 1.0, "seconds": 620}, {"km": 1.0, "seconds": 650}, {"km": 0.04, "seconds": 24}]
+    database.batch([
+        user_row(sub),
+        workout_row(sub, None, day="2026-07-15", status="done", workout_id="split-run", coros_activity_id="act-1",
+                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_s=1294,
+                    actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(saved_splits)),
+    ])
+
+    detail = handle_request(database, "GET", "/activities/split-run", _claims(sub), None, JAS_EMAIL)
+
+    assert detail.status == 200
+    shown = [(s["label"], s["time"], s.get("partial", False)) for s in detail.body["splits"]]
+    assert shown == [("1", "10:20", False), ("2", "10:50", False), (".04", "10:00", True)]
+    assert [s["ratio"] for s in detail.body["splits"]] == pytest.approx([620 / 650, 1.0, 600 / 650], abs=0.01)
+
+    # The list's rows stay light: splits are only on the run's page.
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL).body
+    assert listed["months"][0]["activities"][0]["splits"] == []

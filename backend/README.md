@@ -209,6 +209,11 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
   missed; skipped and replaced rows are never touched. A rerun writes the same values, and turns
   missed into done if the activity has turned up.
+- **Splits:** each done or unplanned run's per-km splits are saved in `actual_splits_json`
+  (`[{"km", "seconds"}]`), read from the watch's automatic 1 km laps (COROS sends cm and
+  hundredths of a second, pauses left out). A failed lap read prints `splits: not available
+  for one run`, saves the run without splits and never fails the night; a rerun fills them
+  in, and never clears saved ones.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
@@ -258,7 +263,9 @@ the same database, and `app_api.handle_request` runs the route.
   Both read saved workouts only, never COROS: a run shows the morning after the nightly
   check saved it, and runs it never saved (after 22:00, failed nights, walks outside the
   plan) don't show. Older runs saved before start times show the date alone. "Moving time"
-  is COROS's total duration, pauses included.
+  is COROS's total duration, pauses included. Only a run's page has splits: each bar is that
+  km's pace, as wide as its pace over the slowest one; a last split under 1 km is labelled
+  by its distance (".04") and drawn cyan. Runs without saved splits show no splits card.
 - **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
   The event (which holds the token) is never logged.
 - The secret is read once per warm Lambda, so a changed allowed email takes effect
