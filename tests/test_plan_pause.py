@@ -13,14 +13,14 @@ import pytest
 from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today
+from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 
 
-def _run_command(monkeypatch, database, *argv):
+def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
     from backend import plan_pause
 
     monkeypatch.setattr(plan_pause, "connect", lambda secrets: database)
-    monkeypatch.setattr(plan_pause, "get_secrets", lambda: dict(CREDS))
+    monkeypatch.setattr(plan_pause, "get_secrets", get_secrets)
     monkeypatch.setattr(sys, "argv", ["plan_pause", *argv])
     plan_pause.main()
 
@@ -290,6 +290,29 @@ def test_a_resume_that_fails_part_way_writes_nothing_and_the_command_says_databa
     assert (row["scheduled_date"], row["status"]) == (melbourne_day(1), "planned")
     assert database.execute("SELECT id FROM adjustments") == []
     assert len(database.execute("SELECT id FROM workouts WHERE plan_id = ?", (plan_id,))) == 2
+
+
+@pytest.mark.parametrize(
+    "plan_status, paused_on, command",
+    [("active", None, "pause"), ("paused", melbourne_day(-1), "resume")],
+)
+def test_unreadable_secret_exits_1_with_a_fixed_message_and_leaves_the_plan(
+    backend_db, monkeypatch, capsys, plan_status, paused_on, command
+):
+    database = backend_db[0]
+    _, plan_id = _seed(database, dict(day=melbourne_day(1)), status=plan_status, paused_on=paused_on)
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+
+    with pytest.raises(SystemExit) as exit_info:
+        _run_command(monkeypatch, database, command, get_secrets=unreadable_secret)
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == "error: could not read secret"
+    assert CREDS["COROS_PASSWORD"] not in out + err
+    assert _plan(database, plan_id) == (plan_status, paused_on)
+    assert coros.login_calls == []
 
 
 def test_resume_defaults_to_tomorrow_and_keeps_the_database_when_the_coros_write_fails(
