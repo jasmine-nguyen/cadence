@@ -75,7 +75,23 @@ def test_numbered_migrations_apply_in_order_once_each_and_all_or_nothing_on_both
     assert _applied_names(database) == ["0001_create_runs.sql", "0002_add_run_note.sql"]
 
 
-def _run_cli(monkeypatch, capsys, secrets):
+@pytest.fixture(autouse=True)
+def _no_turso_keys_in_the_environment(monkeypatch):
+    # `main()` fills empty Turso keys from the environment: a developer's exported URL
+    # must never send these tests to the live database.
+    monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
+
+
+def _local_file_in(monkeypatch, tmp_path):
+    """Point `main()`'s local fallback at a file under `tmp_path` and return its path."""
+    local_file = tmp_path / "data" / "cadence.db"
+    real_connect = db.connect
+    monkeypatch.setattr(db, "connect", lambda secrets, local_path=local_file: real_connect(secrets, local_path))
+    return local_file
+
+
+def _run_cli(monkeypatch, capsys, secrets, argv=None):
     def fake_get_secrets(*args, **kwargs):
         return dict(secrets)
 
@@ -83,7 +99,7 @@ def _run_cli(monkeypatch, capsys, secrets):
     monkeypatch.setattr(db, "get_secrets", fake_get_secrets, raising=False)
     code = 0
     try:
-        db.main()
+        db.main() if argv is None else db.main(argv)
     except SystemExit as exc:
         code = exc.code or 0
     out = capsys.readouterr()
@@ -119,6 +135,53 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
     for text in (out, err):
         assert "evil.example" not in text
         assert TOKEN not in text
+
+
+def test_main_takes_turso_keys_from_the_environment_when_secrets_lack_them(
+    monkeypatch, capsys, fake_turso, tmp_path
+):
+    # The release passes the Turso keys by environment, with no .env file on the runner.
+    url, server = fake_turso(TOKEN)
+    local_file = _local_file_in(monkeypatch, tmp_path)
+    monkeypatch.setenv("TURSO_DATABASE_URL", url)
+    monkeypatch.setenv("TURSO_AUTH_TOKEN", TOKEN)
+
+    code, out, err = _run_cli(monkeypatch, capsys, {})
+
+    assert code == 0, err
+    assert out.splitlines()[0] == "database: turso"
+    assert server.requests, "the migrations should have reached the Turso server"
+    assert not local_file.exists(), "the release must never migrate a local file instead of Turso"
+
+
+def test_main_require_turso_exits_1_without_touching_a_local_file_when_turso_is_unset(
+    monkeypatch, capsys, tmp_path
+):
+    # In release mode a missing Turso URL must fail the step, not quietly migrate a throwaway SQLite file.
+    local_file = _local_file_in(monkeypatch, tmp_path)
+
+    code, out, err = _run_cli(monkeypatch, capsys, {}, argv=["--require-turso"])
+
+    assert code == 1
+    assert "Turso is not configured" in err
+    assert "database: local" not in out
+    assert not local_file.exists()
+
+
+def test_main_require_turso_error_never_contains_the_token(monkeypatch, capsys, fake_turso, tmp_path):
+    # The server refuses the token, so the release step fails; its output must not hold the token or URL.
+    url, _ = fake_turso("a-different-token")
+    _local_file_in(monkeypatch, tmp_path)
+    monkeypatch.setenv("TURSO_DATABASE_URL", url)
+    monkeypatch.setenv("TURSO_AUTH_TOKEN", TOKEN)
+
+    code, out, err = _run_cli(monkeypatch, capsys, {}, argv=["--require-turso"])
+
+    assert code == 1
+    assert err.startswith("error: ")
+    for text in (out, err):
+        assert TOKEN not in text
+        assert url not in text and "127.0.0.1" not in text
 
 
 def test_split_statements_keeps_trigger_bodies_whole_and_drops_comment_only_parts():

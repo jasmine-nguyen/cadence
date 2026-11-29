@@ -1,7 +1,12 @@
 # Migrations
 
-Numbered SQL files that build the database layout, applied by
-`python -m backend.db` (run from the repo root).
+Numbered SQL files that build the database layout. Each release (merge to `main`)
+applies pending ones to Turso before the new code goes live; locally, run
+`python -m backend.db` from the repo root.
+
+- Each file must work with the code already live (additive changes only): the old
+  code runs on the new database for a moment, and longer if the release fails after
+  the migration.
 
 - Name each file `NNNN_what_it_does.sql`, e.g. `0001_create_runs.sql`: four digits,
   then lowercase letters, digits and `_`. Numbers are unique.

@@ -63,7 +63,7 @@ cadence/
 │   ├── plan_adjustment.py    # nightly plan adjustment: ask Claude, save the changes (+ example preview)
 │   ├── plan_validation.py    # checks planner replies (shape + coaching rules)
 │   ├── db.py
-│   ├── migrations/           # numbered SQL files, applied by python -m backend.db
+│   ├── migrations/           # numbered SQL files, applied on release before the new code; python -m backend.db locally
 │   ├── secrets.py            # Secrets Manager in AWS, .env locally
 │   ├── config.yaml           # goal settings (gitignored; copy config.example.yaml)
 │   ├── lambda_package.py     # builds the Lambda zip: python -m backend.lambda_package
@@ -147,6 +147,7 @@ Follow these for every Python file and environment variable you name:
 - COROS region `us`, endpoint `teamapi.coros.com`.
 - Turso is reached over HTTPS with the standard library (no libsql: no arm64 wheel); errors never include the URL or token.
 - Core tables exist (`backend/migrations/0001_create_core_tables.sql`). Plan changes never edit a workout: the old row becomes `replaced`, new rows carry the `adjustment_id`. `plans.days_per_week` means run days; `plans.strength_days_per_week` (migration 0002) holds strength days.
+- Migrations apply to Turso on release, before Terraform apply (`deploy.yml`, reading `cadence/api`); a failed one stops the release. Keep them additive: the old code runs on the new database for a while.
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.
 - Run writes (add, remove) go through coros-mcp.

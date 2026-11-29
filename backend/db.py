@@ -13,7 +13,10 @@ Foreign keys are enforced on both back ends: SQLite only checks them with
 Migrations are numbered SQL files (`0001_create_runs.sql`) in `backend/migrations/`,
 applied in order, once each, each file all-or-nothing, recorded in `schema_migrations`.
 
-Run `python -m backend.db` from the repo root to apply them and check the connection.
+Releases apply pending migrations before the new code goes live (`.github/workflows/deploy.yml`).
+Run `python -m backend.db` from the repo root to apply them and check the connection by hand.
+Turso keys missing from `.env` are taken from the environment. `--require-turso` (the release's
+flag) exits 1 instead of falling back to the local file when no Turso URL is set.
 """
 
 import base64
@@ -29,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-from backend.secrets import get_secrets
+from backend.secrets import fill_from_env, get_secrets
 
 DEFAULT_LOCAL_PATH = Path(__file__).parent / ".data" / "cadence.db"
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
@@ -289,9 +292,13 @@ def apply_migrations(db: Database, migrations_dir: Path = MIGRATIONS_DIR) -> lis
     return applied
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    args = argv if argv is not None else sys.argv[1:]
     try:
-        secrets = get_secrets()
+        secrets = fill_from_env(get_secrets(), ("TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"))
+        # Checked before connect(): the local fallback would create its file.
+        if "--require-turso" in args and not (secrets.get("TURSO_DATABASE_URL") or "").strip():
+            raise MigrationError("Turso is not configured")
         db = connect(secrets)
         backend = backend_name(db)
         applied = apply_migrations(db)

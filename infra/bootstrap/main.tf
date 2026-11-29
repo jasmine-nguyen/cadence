@@ -147,9 +147,11 @@ locals {
   cadence_role_arn      = "arn:aws:iam::${local.account_id}:role/cadence-*"
   cadence_log_group_arn = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/cadence-*"
   cadence_secret_arn    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/*"
-  cadence_topic_arn     = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
-  cadence_alarm_arn     = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"
-  cadence_budget_arn    = "arn:aws:budgets::${local.account_id}:budget/cadence-*"
+  # Only the app server's secret (Turso keys + allowed email); the release reads it to apply migrations.
+  cadence_api_secret_arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/api-*"
+  cadence_topic_arn      = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
+  cadence_alarm_arn      = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"
+  cadence_budget_arn     = "arn:aws:budgets::${local.account_id}:budget/cadence-*"
 }
 
 # Who may assume each role: GitHub's login token for this repo, with the subject
@@ -384,6 +386,9 @@ resource "aws_iam_role" "github_apply" {
 # and it is one step from Abundo's bank data. Anything that runs in the plan or apply
 # jobs of a main-branch run holds it. Chosen for zero upkeep (decision B); the build
 # job has no login for this reason.
+#
+# It may read one secret value, cadence/api, so the release can apply database
+# migrations to Turso before the new code goes live. Every other secret value stays denied.
 resource "aws_iam_role_policy" "github_apply" {
   name = "cadence-github-apply"
   role = aws_iam_role.github_apply.id
@@ -411,9 +416,16 @@ resource "aws_iam_role_policy" "github_apply" {
       },
       {
         # Stops mistakes only: iam:* above can remove this Deny.
-        Sid      = "DenySecretValues"
+        Sid         = "DenySecretValues"
+        Effect      = "Deny"
+        Action      = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]
+        NotResource = [local.cadence_api_secret_arn]
+      },
+      {
+        # Stops mistakes only, like the statement above.
+        Sid      = "DenySecretWrites"
         Effect   = "Deny"
-        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "secretsmanager:PutSecretValue"]
+        Action   = ["secretsmanager:PutSecretValue"]
         Resource = "*"
       },
     ]

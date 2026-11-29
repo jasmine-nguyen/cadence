@@ -143,14 +143,19 @@ before it runs out and update `.env` and both secrets. Put both values in `.env`
 ### Migrations and the connection check
 
 Schema changes are numbered SQL files in `backend/migrations/` (rules in its
-README). Apply them, and check the connection, from the repo root:
+README). **Releases apply them to Turso** before the new code goes live
+(`.github/workflows/deploy.yml`, `python -m backend.db --require-turso`); a failed
+migration stops the release and the old code keeps running. To apply them
+locally, or check the connection, run from the repo root:
 
 ```sh
 backend/.venv/bin/python -m backend.db
 ```
 
 It prints `database: turso` or `database: local`, then the files it applied or
-`up to date`, and exits 1 with a fixed message on error.
+`up to date`, and exits 1 with a fixed message on error. Turso keys missing from
+`.env` are taken from the environment; `--require-turso` exits 1 instead of
+falling back to the local file.
 
 On Lambda: the package must include `backend/migrations/*.sql`, and the Turso URL
 must be in the secret, or the local fallback fails on Lambda's read-only disk.
