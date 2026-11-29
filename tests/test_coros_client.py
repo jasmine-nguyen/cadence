@@ -422,6 +422,12 @@ def test_reader_calendar_window_join_and_estimated_time(monkeypatch):
     ({"lapList": [RUN_LAP_DETAIL["lapList"][1], {"lapDistance": 0, "type": 1, "lapItemList": [
         {"distance": 150000, "time": 90000}, {"distance": 70000, "time": 49000}]}]},
      [{"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 650}, {"km": 0.2, "seconds": 140}]),
+    # [A4] one long step lap spans several km, and a km's time comes from the laps it crosses
+    ({"lapList": [{"lapDistance": 0, "type": 1, "lapItemList": [
+        {"distance": 250000, "time": 150000}, {"distance": 30000, "time": 21000},
+        {"distance": 70000, "time": 49000}]}]},
+     [{"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 650},
+      {"km": 0.5, "seconds": 350}]),
     # [A1] a zero-length lap the watch closed at the stop is left out
     ({"lapList": [{"lapDistance": 100000, "type": 2, "lapItemList": [
         {"distance": 100000, "time": 62000}, {"distance": 0, "time": 300}]}]}, [{"km": 1.0, "seconds": 620}]),
