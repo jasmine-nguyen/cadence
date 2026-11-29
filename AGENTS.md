@@ -55,6 +55,7 @@ cadence/
 │   ├── handler.py            # thin Lambda handlers: handler (nightly) and api_handler (app's server)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
 │   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
+│   ├── plan_overview.py      # the Plan screen's reply (GET /plan), read-only
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
@@ -161,6 +162,7 @@ Follow these for every Python file and environment variable you name:
 - The app's server (`backend/app_api.py`) takes the user from the login's `sub` only, never from the request, and serves only the email in the secret key `CADENCE_API_ALLOWED_EMAIL` (others get 403, no row written), so the nightly job keeps exactly one user.
 - The app logs in with plain HTTPS calls to Cognito (`src/auth/cognito.ts`, no Amplify). The refresh token and email live in the iOS keychain (`expo-secure-store`); the ID token stays in memory. Server calls go through `src/api/server.ts`, which sends the **ID token** (the server refuses the access token). MFA is off, so emailed codes are only for confirming a new account or resetting a password.
 - Pause/resume: `python -m backend.plan_pause`. Resume moves remaining planned runs by the days paused (replace, don't edit) and re-syncs COROS. `pause --back <first day back>` stores `paused_until` (the last day off); the nightly check resumes the plan that night, the same way. A paused plan's runs are never live before a resume.
+- Week titles are saved in `plan_weeks` at plan generation; plans made before this have none and show "Week N" (or the phase label when one is saved). A resumed plan can run past `weeks_total`, so the Plan overview's weeks come from the run dates.
 - `backend/config.yaml` (the plan-generation goal settings) holds age and health conditions: it's gitignored, left out of the Lambda zip, and its values go to Claude only, never into output, logs or error messages.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).

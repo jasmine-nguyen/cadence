@@ -1,6 +1,7 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
+import type { GoalType } from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -109,4 +110,42 @@ export type TodayReply =
 
 export function fetchToday(): Promise<TodayReply> {
   return serverFetch<TodayReply>('/today');
+}
+
+/** One day of the plan; a rest day has no title, minutes or distance. */
+export interface PlanReplyDay {
+  /** ISO date. */
+  date: string;
+  kind: 'run' | 'walk' | 'long' | 'rest';
+  title: string | null;
+  minutes: number | null;
+  /** What COROS recorded; only for a done run. */
+  distanceKm: number | null;
+  status: 'done' | 'today' | 'upcoming' | 'skipped' | 'onhold';
+}
+
+/** `GET /plan` with a plan: Mon–Sun weeks (more than weeksTotal after a resume) and whole-plan counts. */
+export interface PlanReply {
+  goalType: GoalType;
+  status: 'active' | 'paused';
+  /** ISO date; null when active or not saved. */
+  pausedOn: string | null;
+  /** Her local date, ISO. */
+  today: string;
+  /** 1-based, into `weeks`. */
+  currentWeek: number;
+  totals: {
+    weeksDone: number;
+    weeksTotal: number;
+    sessionsDone: number;
+    sessionsTotal: number;
+    minutesDone: number;
+    minutesPlanned: number;
+  };
+  /** `title` is null for weeks with no saved name. */
+  weeks: { number: number; title: string | null; phase: string | null; deload: boolean; days: PlanReplyDay[] }[];
+}
+
+export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {
+  return serverFetch<PlanReply | { state: 'none' }>('/plan');
 }

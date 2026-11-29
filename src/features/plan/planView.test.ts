@@ -1,0 +1,88 @@
+import type { PlanReply } from '@/api/server';
+import { toPlanView } from '@/features/plan/planView';
+
+type ReplyDay = PlanReply['weeks'][number]['days'][number];
+
+const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming' });
+const run = (date: string, kind: 'run' | 'long', title: string, minutes: number, status: string, distanceKm: number | null = null): ReplyDay =>
+  ({ date, kind, title, minutes, distanceKm, status }) as ReplyDay;
+
+/** Mon 16 Nov start, 2 planned weeks; a resume pushed the last runs into a third week. Today is Wed 25 Nov. */
+function reply(overrides: Partial<PlanReply> = {}): PlanReply {
+  return {
+    goalType: '5k',
+    status: 'active',
+    pausedOn: null,
+    today: '2026-11-25',
+    currentWeek: 2,
+    totals: { weeksDone: 1, weeksTotal: 2, sessionsDone: 4, sessionsTotal: 9, minutesDone: 125, minutesPlanned: 300 },
+    weeks: [
+      {
+        number: 1, title: 'Ease back in', phase: 'walk_run', deload: false,
+        days: [
+          run('2026-11-16', 'run', 'Walk-run', 25, 'done', 2.1), rest('2026-11-17'),
+          run('2026-11-18', 'run', 'Walk-run', 30, 'done', 2.5), rest('2026-11-19'), rest('2026-11-20'),
+          run('2026-11-21', 'long', 'Long walk-run', 40, 'done', 3.4), rest('2026-11-22'),
+        ],
+      },
+      {
+        number: 2, title: 'Build the base', phase: 'build', deload: false,
+        days: [
+          run('2026-11-23', 'run', 'Easy run', 30, 'done', 2.4), rest('2026-11-24'),
+          run('2026-11-25', 'run', 'Easy run', 30, 'today'), rest('2026-11-26'), rest('2026-11-27'),
+          run('2026-11-28', 'long', 'Long run', 40, 'upcoming'), rest('2026-11-29'),
+        ],
+      },
+      {
+        number: 3, title: null, phase: null, deload: false,
+        days: [
+          run('2026-11-30', 'run', 'Easy run', 30, 'upcoming'), rest('2026-12-01'),
+          run('2026-12-02', 'run', 'Easy run', 30, 'upcoming'), rest('2026-12-03'), rest('2026-12-04'),
+          run('2026-12-05', 'long', 'Run 5K', 45, 'upcoming'), rest('2026-12-06'),
+        ],
+      },
+    ],
+    ...overrides,
+  } as PlanReply;
+}
+
+describe('toPlanView', () => {
+  it("turns the server's plan into the Plan tab's weeks, day rows, pips, chips and tiles", () => {
+    const view = toPlanView(reply());
+
+    expect(view.goalTitle).toBe('Run 5K continuously');
+    expect(view.paused).toBe(false);
+    expect(view.currentWeekIndex).toBe(1);
+    expect(view.tiles).toMatchObject({
+      sessions: { done: 4, total: 9 },
+      minutes: { done: 125, total: 300 },
+    });
+
+    // Weeks follow the reply's weeks, even past weeksTotal after a resume: the last one is the goal week.
+    expect(view.weeks.map((w) => [w.index, w.chip])).toEqual([[1, undefined], [2, 'inprogress'], [3, 'goal']]);
+    expect(view.weeks.slice(0, 2).map((w) => w.title)).toEqual(['Ease back in', 'Build the base']);
+    expect(view.weeks.map((w) => w.pips)).toEqual([
+      ['done', 'rest', 'done', 'rest', 'rest', 'done', 'rest'],
+      ['done', 'rest', 'today', 'rest', 'rest', 'upcoming', 'rest'],
+      ['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest'],
+    ]);
+
+    expect(view.weeks[1].days).toMatchObject([
+      { weekday: 'MON', date: 23, type: 'run', title: 'Easy run', meta: '2.4 km · done', status: 'done' },
+      { weekday: 'TUE', date: 24, type: 'rest' },
+      { weekday: 'WED', date: 25, type: 'run', title: 'Easy run', meta: '30 min', status: 'today' },
+      { weekday: 'THU', date: 26, type: 'rest' },
+      { weekday: 'FRI', date: 27, type: 'rest' },
+      { weekday: 'SAT', date: 28, type: 'long', title: 'Long run', meta: '40 min', status: 'upcoming' },
+      { weekday: 'SUN', date: 29, type: 'rest' },
+    ]);
+    expect(view.weeks[2].days[0]).toMatchObject({ weekday: 'MON', date: 30 });
+  });
+
+  it('shows a server pause with the day it started', () => {
+    const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25' }));
+
+    expect(view.paused).toBe(true);
+    expect(view.pausedOnLabel).toBe('25 Nov');
+  });
+});

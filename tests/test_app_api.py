@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from backend import app_api, db
 from backend.app_api import Response, handle_request
-from tests.support.core_rows import adjustment_row, new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import adjustment_row, new_id, plan_row, plan_week_row, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 
 JAS_EMAIL = "jas@example.test"
@@ -448,3 +448,117 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
     body = _today(database, sub)
 
     assert (body["state"], body["result"]) == ("completed", {"distanceKm": 3.0, "durationS": None})
+
+
+def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whole_plan_totals(backend_db, monkeypatch):
+    # 10:00 on Wed 18 Nov in Melbourne (still the 17th in UTC): today comes from Jas's time zone.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, plan_id = new_id(), new_id()
+    database.batch([user_row(sub)])
+
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}
+
+    # A 2-week plan from Mon 16 Nov. Week 2 has no saved name, only its phase.
+    database.batch(
+        [
+            plan_row(plan_id, sub, weeks_total=2),
+            plan_week_row(plan_id, 1, title="Ease back in", phase="walk_run"),
+            plan_week_row(plan_id, 2, phase="build"),
+            workout_row(sub, plan_id, day="2026-11-16", status="done", title="Walk-run", planned_duration_s=1500,
+                        actual_duration_s=1500, actual_distance_km=2.1, coros_activity_id="a-16"),
+            workout_row(sub, plan_id, day="2026-11-16", status="replaced", title="Old run", planned_duration_s=900),
+            workout_row(sub, plan_id, day="2026-11-17", status="missed", workout_type="walk", title="Brisk walk",
+                        planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-18", title="Walk-run", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-20", status="replaced", title="Moved run", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-21", workout_type="long", title="Long walk-run",
+                        planned_duration_s=2400),
+            workout_row(sub, plan_id, day="2026-11-23", title="Easy run", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-26", title="Easy run", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-29", workout_type="long", title="Long run", planned_duration_s=2700),
+        ]
+    )
+
+    def days(reply):
+        """Each week's seven days as (date, kind, status), Mon to Sun."""
+        return [[(d["date"], d["kind"], d["status"]) for d in week["days"]] for week in reply["weeks"]]
+
+    rest = "rest"
+    response = handle_request(database, "GET", "/plan", _claims(sub), {"user_id": "someone-else"}, JAS_EMAIL)
+    assert response.status == 200
+    reply = response.body
+    assert (reply["goalType"], reply["status"], reply["pausedOn"], reply["today"], reply["currentWeek"]) == (
+        "5k", "active", None, "2026-11-18", 1
+    )
+    assert reply["totals"] == {
+        "weeksDone": 0,
+        "weeksTotal": 2,
+        "sessionsDone": 1,
+        "sessionsTotal": 7,  # replaced rows are left out
+        "minutesDone": 25,
+        "minutesPlanned": 220,
+    }
+    assert [(w["number"], w["title"]) for w in reply["weeks"]] == [(1, "Ease back in"), (2, "Build")]
+    week_1, week_2 = days(reply)
+    assert [d for d, _, _ in week_1] == [f"2026-11-{n}" for n in range(16, 23)]
+    assert [(d, k, s) for d, k, s in week_1 if k != rest] == [
+        ("2026-11-16", "run", "done"),
+        ("2026-11-17", "walk", "skipped"),
+        ("2026-11-18", "run", "today"),
+        ("2026-11-21", "long", "upcoming"),
+    ]
+    assert [d for d, _, _ in week_2] == [f"2026-11-{n}" for n in range(23, 30)]
+    assert [(d, k, s) for d, k, s in week_2 if k != rest] == [
+        ("2026-11-23", "run", "upcoming"),
+        ("2026-11-26", "run", "upcoming"),
+        ("2026-11-29", "long", "upcoming"),
+    ]
+    done_day, missed_day, today_day = reply["weeks"][0]["days"][:3]
+    assert (done_day["title"], done_day["minutes"], done_day["distanceKm"]) == ("Walk-run", 25, 2.1)
+    assert (missed_day["title"], missed_day["minutes"]) == ("Brisk walk", 20)
+    assert (today_day["title"], today_day["minutes"], today_day["distanceKm"]) == ("Walk-run", 30, None)
+
+    # Paused from today: today's run and every later one is on hold; done and missed stay as they were.
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-18' WHERE id = ?", (plan_id,))
+    paused = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    assert (paused["status"], paused["pausedOn"]) == ("paused", "2026-11-18")
+    assert [[(d, s) for d, k, s in week if k != rest] for week in days(paused)] == [
+        [("2026-11-16", "done"), ("2026-11-17", "skipped"), ("2026-11-18", "onhold"), ("2026-11-21", "onhold")],
+        [("2026-11-23", "onhold"), ("2026-11-26", "onhold"), ("2026-11-29", "onhold")],
+    ]
+    assert paused["totals"]["sessionsTotal"] == 7
+
+
+def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_in_extra_unnamed_weeks(
+    backend_db, monkeypatch
+):
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, plan_id = new_id(), new_id()
+    # A 2-week plan from Mon 16 Nov; a resume moved week 2's runs 10 days later (old rows replaced).
+    database.batch(
+        [
+            user_row(sub),
+            plan_row(plan_id, sub, weeks_total=2),
+            plan_week_row(plan_id, 1, title="Ease back in"),
+            plan_week_row(plan_id, 2, title="Build the base"),
+            workout_row(sub, plan_id, day="2026-11-16", status="done", planned_duration_s=1500, actual_duration_s=1500),
+            workout_row(sub, plan_id, day="2026-11-18", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-23", status="replaced", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-29", status="replaced", planned_duration_s=2700),
+            workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-12-09", planned_duration_s=2700),
+        ]
+    )
+
+    reply = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+
+    assert [(w["number"], w["title"]) for w in reply["weeks"]] == [
+        (1, "Ease back in"), (2, "Build the base"), (3, None), (4, None)
+    ]
+    run_dates = [d["date"] for w in reply["weeks"] for d in w["days"] if d["kind"] != "rest"]
+    assert run_dates == ["2026-11-16", "2026-11-18", "2026-12-03", "2026-12-09"]
+    assert (reply["totals"]["sessionsTotal"], reply["totals"]["weeksTotal"]) == (4, 2)

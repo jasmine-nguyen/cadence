@@ -17,11 +17,22 @@ def user_row(user_id):
     )
 
 
-def plan_row(plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16"):
+def plan_row(
+    plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16", weeks_total=8, paused_on=None
+):
+    # paused_on only when set: some tests insert before migration 0003 adds it.
+    extra_column, extra_value = (", paused_on", ", ?") if paused_on else ("", "")
     return (
-        "INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total, created_at)"
-        " VALUES (?, ?, '5k', ?, ?, ?, 8, ?)",
-        (plan_id, user_id, days_per_week, status, start_date, CREATED_AT),
+        f"INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total{extra_column},"
+        f" created_at) VALUES (?, ?, '5k', ?, ?, ?, ?{extra_value}, ?)",
+        (plan_id, user_id, days_per_week, status, start_date, weeks_total, *([paused_on] if paused_on else []), CREATED_AT),
+    )
+
+
+def plan_week_row(plan_id, week, title=None, phase=None, deload=0, focus=None):
+    return (
+        "INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)",
+        (plan_id, week, title, phase, deload, focus),
     )
 
 
@@ -39,14 +50,16 @@ def workout_row(
     coros_name=None,
     why_today=None,
     session_type=None,
+    workout_type="run",
     actual_duration_s=None,
     actual_distance_km=None,
 ):
+    # The type stays an SQL literal: tests swap it ('run' -> 'swim') to check the allowed list.
     return (
         "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
         " planned_duration_s, coros_name, why_today, session_type, actual_duration_s, actual_distance_km,"
         " status, coros_activity_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, 'run', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        f" VALUES (?, ?, ?, ?, ?, '{workout_type}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             workout_id or new_id(),
             user_id,
