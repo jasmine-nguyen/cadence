@@ -356,3 +356,95 @@ def test_today_with_a_paused_plan_shows_where_she_left_off_with_her_streak_of_ru
     # Week and counts are where she left off over the whole plan: done 3 of its 6 runs, 2 in a row.
     assert body["paused"] == {"pausedOn": "2026-11-20", "week": 1, "weeksTotal": 8, "planWorkoutsDone": 3,
                               "planWorkoutsTotal": 6, "streak": 2}
+
+
+def test_today_paused_after_the_pause_command_agrees_on_the_week_and_runs_done_and_shows_no_dots(
+    backend_db, monkeypatch
+):
+    # [A5] Paused through the real pause command: Today's "where you left off" matches what the command
+    # reported, and the paused strip shows no dots even though planned runs sit in this week.
+    from datetime import date
+
+    from backend.plan_pause import pause_plan
+
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch(
+        [
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-16", status="done", actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-18", status="done", actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-24", status="done", actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-26", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-28", planned_duration_s=1800),
+        ]
+    )
+    left_off = pause_plan(database, sub, date(2026, 11, 24)).left_off
+
+    # Viewed the next day (Wed 25 Nov in Melbourne).
+    body = _today(database, sub)
+
+    assert body["state"] == "paused"
+    assert body["paused"]["pausedOn"] == "2026-11-24"
+    assert (body["paused"]["week"], body["paused"]["weeksTotal"], body["paused"]["planWorkoutsDone"]) == (
+        left_off.week, left_off.weeks_total, left_off.done)
+    assert (body["paused"]["planWorkoutsTotal"], body["paused"]["streak"]) == (5, 3)
+    assert [day["dot"] for day in body["strip"]] == [None] * 7
+    assert [day["isToday"] for day in body["strip"]] == [False, False, True, False, False, False, False]
+
+
+def test_today_paused_streak_counts_done_runs_in_a_row_before_today(backend_db, monkeypatch):
+    # [A6] Streak (decision 2): runs done in a row, newest first, before today; a missed or skipped run
+    # ends it, runs still planned while paused neither count nor end it, and today's row isn't counted.
+    database = backend_db[0]
+    # Today is Wed 25 Nov in Melbourne.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+
+    cases = [
+        # (case, [(day, status)], expected streak)
+        ("nothing done", [("2026-11-16", "planned")], 0),
+        ("a skipped run ends it", [("2026-11-16", "done"), ("2026-11-17", "skipped"),
+                                   ("2026-11-18", "done")], 1),
+        ("the newest run missed", [("2026-11-16", "done"), ("2026-11-18", "done"), ("2026-11-20", "missed")], 0),
+        ("planned runs while paused are passed over",
+         [("2026-11-16", "done"), ("2026-11-18", "done"), ("2026-11-21", "planned"), ("2026-11-23", "planned")], 2),
+        ("today and later rows don't count", [("2026-11-18", "done"), ("2026-11-25", "done"),
+                                              ("2026-11-26", "missed")], 1),
+    ]
+    for case, runs, streak in cases:
+        plan_id = new_id()
+        database.execute("DELETE FROM workouts")
+        database.execute("DELETE FROM plans")
+        database.batch(
+            [plan_row(plan_id, sub, status="paused")]
+            + [workout_row(sub, plan_id, day=day, status=status, planned_duration_s=1800) for day, status in runs]
+        )
+
+        assert _today(database, sub)["paused"]["streak"] == streak, case
+
+
+def test_today_paused_with_no_pause_date_counts_the_week_from_today(backend_db, monkeypatch):
+    # [A7] No paused_on saved: pausedOn is null and the week is today's plan week (week 2 on 25 Nov).
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    database.execute(*plan_row(new_id(), sub, status="paused"))
+
+    paused = _today(database, sub)["paused"]
+
+    assert (paused["pausedOn"], paused["week"], paused["planWorkoutsTotal"], paused["streak"]) == (None, 2, 0, 0)
+
+
+def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, monkeypatch):
+    # [A8] A done run with a distance but no duration saved is still completed, with no pace.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch(
+        [plan_row(plan_id, sub),
+         workout_row(sub, plan_id, day="2026-11-25", status="done", planned_duration_s=1800, actual_distance_km=3.0)]
+    )
+
+    body = _today(database, sub)
+
+    assert (body["state"], body["result"]) == ("completed", {"distanceKm": 3.0, "durationS": None})
