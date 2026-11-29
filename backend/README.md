@@ -302,7 +302,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | --- | --- | --- |
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
-| `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built: planned and empty) |
+| `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
 | `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
@@ -317,7 +317,7 @@ The app's login screens are CAD-11.
 user row. "Today" is her date in `users.timezone` (Melbourne when unset or unknown).
 
 - No user row, or no active or paused plan: `{"state": "empty"}`.
-- Otherwise `{"state": "planned", "week", "strip", "workout"}`, for the Monday-to-Sunday
+- Otherwise `{"state", "week", "strip", "workout"}` (`state` is `planned` unless below), for the Monday-to-Sunday
   week holding today. `week` = `{number, total}` (the plan week, clamped to the plan) plus
   `workoutsDone/workoutsTotal` and `minutesDone/minutesPlanned` over that week's runs that
   aren't replaced (missed and skipped count in the totals). Done minutes are the actuals.
@@ -326,6 +326,13 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
 - `workout`: today's run (done, else planned, else missed) as `{id, title, sessionType,
   date, minutes, why, status}`; `why` is `why_today`, else the linked adjustment's
   reason. Null on a rest day.
+- Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
+  avgPaceSPerKm}` from what COROS recorded (no pace without a distance).
+- A paused plan: `state` is `paused`, `workout` null, no strip dots, and `paused` =
+  `{pausedOn, week, weeksTotal, planWorkoutsDone, planWorkoutsTotal, streak}`. The week is
+  the one she paused in; the counts cover the whole plan (done as the pause command counts
+  it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
+  or skipped run ends it.
 
 ## Suggest a week
 

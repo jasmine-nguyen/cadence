@@ -2,7 +2,6 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Text, Button, SegmentedProgress } from '@/components';
 import { ChevronRight, Pause, AlertTriangle, RefreshCw, Zap } from '@/components/icons';
-import { PlanProgress } from '@/state/types';
 import { colors, radius as radii, alpha } from '@/theme';
 
 /** Week overview card — segmented progress + workouts/minutes summary (plans set time, not distance). */
@@ -49,8 +48,8 @@ export function WeekOverviewCard({
   );
 }
 
-/** Today · Paused — banner + Resume plan CTA. */
-export function PausedBanner({ pausedAt, onResume }: { pausedAt: string | null; onResume: () => void }) {
+/** Today · Paused — banner + Resume plan CTA (hidden without `onResume`: resuming from the app is CAD-34). */
+export function PausedBanner({ pausedAt, onResume }: { pausedAt: string | null; onResume?: () => void }) {
   return (
     <View style={styles.pausedBanner}>
       <View style={styles.pausedHead}>
@@ -60,10 +59,10 @@ export function PausedBanner({ pausedAt, onResume }: { pausedAt: string | null; 
         </Text>
       </View>
       <Text variant="bodySmall" color="textSecondary" style={styles.pausedCopy}>
-        No workouts scheduled while you're paused. Paused on {pausedAt ?? '15 Jul'} — resume any time
-        and we'll pick up where you left off, shifting the remaining weeks forward.
+        No workouts scheduled while you're paused.{pausedAt ? ` Paused on ${pausedAt}.` : ''} Resume any
+        time and we'll pick up where you left off, shifting the remaining weeks forward.
       </Text>
-      <Button label="Resume plan" onPress={onResume} style={styles.resumeBtn} />
+      {onResume ? <Button label="Resume plan" onPress={onResume} style={styles.resumeBtn} /> : null}
     </View>
   );
 }
@@ -76,7 +75,7 @@ export function WhereYouLeftOff({
 }: {
   week: number;
   totalWeeks: number;
-  progress: PlanProgress;
+  progress: { workoutsDone: number; workoutsTotal: number; streak: number };
 }) {
   return (
     <View style={styles.leftOff}>
@@ -86,7 +85,7 @@ export function WhereYouLeftOff({
       <View style={styles.leftOffStats}>
         <LeftStat label="Week" value={`${week} of ${totalWeeks}`} />
         <LeftStat label="Workouts" value={`${progress.workoutsDone}/${progress.workoutsTotal}`} />
-        <LeftStat label="Streak" value={`${progress.streak} days`} />
+        <LeftStat label="Streak" value={`${progress.streak} ${progress.streak === 1 ? 'run' : 'runs'}`} />
       </View>
     </View>
   );

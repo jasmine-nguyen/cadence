@@ -67,23 +67,45 @@ export interface TodayWorkout {
   status: 'planned' | 'done' | 'missed';
 }
 
+/** What COROS recorded for today's done run. */
+export interface TodayResult {
+  distanceKm: number | null;
+  durationS: number | null;
+  /** Missing without a distance (e.g. an indoor run). */
+  avgPaceSPerKm?: number;
+}
+
+/** Where she left off: the counts cover the whole plan, not this week. */
+export interface TodayPaused {
+  /** ISO date; null if it wasn't saved. */
+  pausedOn: string | null;
+  week: number;
+  weeksTotal: number;
+  planWorkoutsDone: number;
+  planWorkoutsTotal: number;
+  /** Runs done in a row before today. */
+  streak: number;
+}
+
+interface TodayWeekReply {
+  week: {
+    number: number;
+    total: number;
+    workoutsDone: number;
+    workoutsTotal: number;
+    minutesDone: number;
+    minutesPlanned: number;
+  };
+  /** Monday first; dates are ISO. No dots while paused. */
+  strip: { date: string; isToday: boolean; dot: 'done' | 'today' | 'scheduled' | null }[];
+}
+
 /** `GET /today`: 'empty' without a plan, else this Mon–Sun week and today's run (null on a rest day). */
 export type TodayReply =
   | { state: 'empty' }
-  | {
-      state: 'planned';
-      week: {
-        number: number;
-        total: number;
-        workoutsDone: number;
-        workoutsTotal: number;
-        minutesDone: number;
-        minutesPlanned: number;
-      };
-      /** Monday first; dates are ISO. */
-      strip: { date: string; isToday: boolean; dot: 'done' | 'today' | 'scheduled' | null }[];
-      workout: TodayWorkout | null;
-    };
+  | (TodayWeekReply & { state: 'planned'; workout: TodayWorkout | null })
+  | (TodayWeekReply & { state: 'completed'; workout: TodayWorkout; result: TodayResult })
+  | (TodayWeekReply & { state: 'paused'; workout: null; paused: TodayPaused });
 
 export function fetchToday(): Promise<TodayReply> {
   return serverFetch<TodayReply>('/today');

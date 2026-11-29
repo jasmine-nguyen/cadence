@@ -25,7 +25,7 @@ import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/tod
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { useStore } from '@/state/store';
-import { seedWorkout, seedResult, seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
+import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
@@ -63,7 +63,6 @@ export default function Today() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const {
-    plan,
     todayState,
     today,
     todayLoadFailed,
@@ -94,7 +93,7 @@ export default function Today() {
   // switcher is previewing a state the data doesn't have, so the seed data renders.
   const real = (todayState === 'error' && todayLoadFailed) || (today !== null && todayState === today.state);
   const hasPlan = today !== null && today.state !== 'empty';
-  const view: TodayView = real && hasPlan ? todayViewFromReply(today) : todayViewFromSeed();
+  const view: TodayView = real && hasPlan ? todayViewFromReply(today) : todayViewFromSeed(todayState);
   // A real error with no earlier reply knows no run.
   const errorWorkout = real && !hasPlan ? null : view.workout;
 
@@ -140,16 +139,24 @@ export default function Today() {
         <>
           <TodayHeader variant="paused" week={view.strip} weekLabel="Paused" onBell={() => router.push('/checkin')} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-            <PausedBanner pausedAt={plan.pausedAt} onResume={resumePlan} />
-            <WhereYouLeftOff week={plan.currentWeek} totalWeeks={plan.totalWeeks} progress={plan.progress} />
+            {view.paused ? (
+              <>
+                {/* No Resume on real data until the app can resume a plan (CAD-34). */}
+                <PausedBanner pausedAt={view.paused.pausedOn} onResume={real ? undefined : resumePlan} />
+                <WhereYouLeftOff
+                  week={view.paused.week}
+                  totalWeeks={view.paused.totalWeeks}
+                  progress={view.paused}
+                />
+              </>
+            ) : null}
             <RestNote />
           </ScreenScroll>
         </>
       );
       break;
 
-    case 'completed': {
-      const completedProgress = { ...view.overview, workoutsDone: 2, minutesDone: 48 };
+    case 'completed':
       content = (
         <>
           <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} />
@@ -157,14 +164,15 @@ export default function Today() {
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>
-            <CompletedWorkoutCard workout={seedWorkout} result={seedResult} />
-            <NiceWorkCard onFeedback={() => router.push('/feedback')} />
-            <WeekOverviewCard week={view.weekNumber} progress={completedProgress} showChevron={false} />
+            {view.workout && view.result ? (
+              <CompletedWorkoutCard workout={view.workout} result={view.result} />
+            ) : null}
+            <NiceWorkCard briefing={view.briefing} onFeedback={() => router.push('/feedback')} />
+            <WeekOverviewCard week={view.weekNumber} progress={view.overview} showChevron={false} />
           </ScreenScroll>
         </>
       );
       break;
-    }
 
     case 'finished':
       content = (

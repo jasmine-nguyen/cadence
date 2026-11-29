@@ -46,7 +46,7 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     return min(max(elapsed // 7 + 1, 1), weeks_total)
 
 
-def read_plan_week_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:
+def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:
     """The plan's runs from first_day to last_day (ISO dates) that aren't replaced, with their WHY TODAY
     (`why_today`, else the linked adjustment's `reason`) and actuals; by date, oldest row first."""
     return database.execute(

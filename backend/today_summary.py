@@ -1,4 +1,5 @@
-"""The Today screen's reply: today's run with its WHY TODAY, this week's strip and totals, or 'empty'.
+"""The Today screen's reply: today's run with its WHY TODAY, this week's strip and totals, today's result
+once it's done, where she left off while paused, or 'empty'.
 
 Read-only, and imports only the database and planned-workout helpers so the app server's cold
 start stays free of COROS and Claude.
@@ -7,7 +8,7 @@ start stays free of COROS and Claude.
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.planned_workouts import plan_week_number, planned_minutes, read_plan_week_workouts
+from backend.planned_workouts import plan_week_number, planned_minutes, read_plan_workouts
 
 _TODAY_PREFERENCE = ("done", "planned", "missed")
 
@@ -44,25 +45,65 @@ def _workout(rows: list[dict]) -> dict | None:
     return None
 
 
+def _result(row: dict) -> dict:
+    """What COROS recorded for a done run; no pace without a distance (e.g. an indoor run)."""
+    distance_km, duration_s = row["actual_distance_km"], row["actual_duration_s"]
+    result = {"distanceKm": distance_km, "durationS": duration_s}
+    if distance_km and duration_s:
+        result["avgPaceSPerKm"] = round(duration_s / distance_km)
+    return result
+
+
+def _streak(rows: list[dict], today: date) -> int:
+    """Runs done in a row before today, newest first; a missed or skipped run ends it. Runs still
+    planned (e.g. while paused) neither count nor end it."""
+    streak = 0
+    for row in reversed([row for row in rows if row["scheduled_date"] < today.isoformat()]):
+        if row["status"] in ("missed", "skipped"):
+            break
+        if row["status"] == "done":
+            streak += 1
+    return streak
+
+
+def _paused(database: Database, user_id: str, plan: dict, today: date) -> dict:
+    """Where she left off: the week she paused in, and done/total runs over the whole plan (done counted
+    as the pause command counts it)."""
+    rows = read_plan_workouts(database, user_id, plan["id"], "0001-01-01", "9999-12-31")  # every date
+    paused_on = date.fromisoformat(plan["paused_on"]) if plan["paused_on"] else today
+    return {
+        "pausedOn": plan["paused_on"],
+        "week": plan_week_number(plan["start_date"], plan["weeks_total"], paused_on),
+        "weeksTotal": plan["weeks_total"],
+        "planWorkoutsDone": sum(row["status"] == "done" for row in rows),
+        "planWorkoutsTotal": len(rows),
+        "streak": _streak(rows, today),
+    }
+
+
 def build_today(database: Database, user_id: str, today: date) -> dict:
     """The Today reply for `today` (her local date). `{"state": "empty"}` without an active or paused plan."""
     plans = database.execute(
-        "SELECT id, start_date, weeks_total FROM plans WHERE user_id = ? AND status IN ('active', 'paused')",
+        "SELECT id, status, start_date, weeks_total, paused_on FROM plans"
+        " WHERE user_id = ? AND status IN ('active', 'paused')",
         (user_id,),
     )
     if not plans:  # at most one: the one_active_plan index
         return {"state": "empty"}
     plan = plans[0]
+    paused = plan["status"] == "paused"
 
     # The Monday-to-Sunday week holding today: plans start on a Monday, so it's the plan week while the plan runs.
     first_day = today - timedelta(days=today.weekday())
     days = [first_day + timedelta(days=offset) for offset in range(7)]
-    rows = read_plan_week_workouts(database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
+    rows = read_plan_workouts(database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
     by_day = {day: [row for row in rows if row["scheduled_date"] == day.isoformat()] for day in days}
 
     done = [row for row in rows if row["status"] == "done"]
-    return {
-        "state": "planned",
+    workout = None if paused else _workout(by_day[today])
+    completed = workout is not None and workout["status"] == "done"
+    reply = {
+        "state": "paused" if paused else "completed" if completed else "planned",
         "week": {
             "number": plan_week_number(plan["start_date"], plan["weeks_total"], today),
             "total": plan["weeks_total"],
@@ -72,7 +113,14 @@ def build_today(database: Database, user_id: str, today: date) -> dict:
             "minutesPlanned": _minutes(sum(planned_minutes(row) or 0 for row in rows)),
         },
         "strip": [
-            {"date": day.isoformat(), "isToday": day == today, "dot": _dot(by_day[day], day, today)} for day in days
+            # No dots while paused: nothing is scheduled.
+            {"date": day.isoformat(), "isToday": day == today, "dot": None if paused else _dot(by_day[day], day, today)}
+            for day in days
         ],
-        "workout": _workout(by_day[today]),
+        "workout": workout,
     }
+    if completed:
+        reply["result"] = _result(next(row for row in by_day[today] if row["id"] == workout["id"]))
+    if paused:
+        reply["paused"] = _paused(database, user_id, plan, today)
+    return reply

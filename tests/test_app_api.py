@@ -172,28 +172,28 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
                    "2026-11-29"]
 
     cases = [
-        # (her local day, UTC instant, expected workout, expected dot per strip day)
+        # (her local day, UTC instant, expected state, expected workout, expected dot per strip day)
         # Done today: the dot says done, so today is marked by isToday, not the dot.
-        ("Mon: today's run already done", datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc),
+        ("Mon: today's run already done", datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc), "completed",
          {"id": done_id, "title": "Easy run", "sessionType": None, "date": "2026-11-23", "minutes": 30,
           "why": None, "status": "done"},
          ["done", None, "scheduled", None, "scheduled", None, None]),
-        ("Wed: today's run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc),
+        ("Wed: today's run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc), "planned",
          {"id": easy_id, "title": "Easy run", "sessionType": "easy_run", "date": "2026-11-25", "minutes": 40,
           "why": "Easy aerobic minutes to build your base.", "status": "planned"},
          ["done", None, "today", None, "scheduled", None, None]),
-        ("Thu: a rest day", datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc),
+        ("Thu: a rest day", datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc), "planned",
          None,
          ["done", None, None, "today", "scheduled", None, None]),
-        ("Fri: an adjusted run", datetime(2026, 11, 26, 14, 30, tzinfo=timezone.utc),
+        ("Fri: an adjusted run", datetime(2026, 11, 26, 14, 30, tzinfo=timezone.utc), "planned",
          {"id": tempo_id, "title": "Tempo run", "sessionType": "tempo", "date": "2026-11-27", "minutes": 25,
           "why": "Moved to rest after a short night.", "status": "planned"},
          ["done", None, None, None, "today", None, None]),
     ]
-    for case, instant, workout, dots in cases:
+    for case, instant, state, workout, dots in cases:
         monkeypatch.setattr(app_api, "datetime", frozen_datetime(instant))
         body = _today(database, sub)
-        assert body["state"] == "planned", case
+        assert body["state"] == state, case
         assert body.get("workout") == workout, case
         assert body["week"] == week, case
         assert [day["date"] for day in body["strip"]] == strip_dates, case
@@ -278,7 +278,9 @@ def test_today_counts_only_her_plans_runs_and_shows_a_planned_run_over_a_missed_
                             "minutesPlanned": 40}
 
 
-def test_today_with_a_run_done_today_shows_it_done_with_its_actual_minutes(backend_db, monkeypatch):
+def test_today_with_a_run_done_today_is_completed_with_the_distance_time_and_pace_coros_recorded(
+    backend_db, monkeypatch
+):
     # [A3] A done run today is today's run (not the missed one) and its actual minutes count.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
@@ -288,7 +290,7 @@ def test_today_with_a_run_done_today_shows_it_done_with_its_actual_minutes(backe
             plan_row(plan_id, sub),
             workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_s=1800),
             workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
-                        planned_duration_s=1800, actual_duration_s=1530, actual_distance_km=2.1),
+                        planned_duration_s=1800, actual_duration_s=1530, actual_distance_km=2.55),
             # Done without actuals saved: counts as done, adds no minutes.
             workout_row(sub, plan_id, day="2026-11-24", status="done", planned_duration_s=1200),
         ]
@@ -301,16 +303,56 @@ def test_today_with_a_run_done_today_shows_it_done_with_its_actual_minutes(backe
     assert body["week"]["workoutsDone"] == 2
     assert body["week"]["minutesDone"] == 26  # 1530 s rounds to 26 min
     assert body["week"]["minutesPlanned"] == 80
+    # 1530 s over 2.55 km is 600 s (10:00) per km.
+    assert body["state"] == "completed"
+    assert body["result"] == {"distanceKm": 2.55, "durationS": 1530, "avgPaceSPerKm": 600}
+
+    # A run with no distance recorded (e.g. an indoor run) has no pace.
+    database.execute("UPDATE workouts SET actual_distance_km = 0 WHERE id = ?", (done_id,))
+    result = _today(database, sub)["result"]
+    assert (result["distanceKm"], result["durationS"], result.get("avgPaceSPerKm")) == (0, 1530, None)
 
 
-def test_today_uses_her_saved_time_zone_and_a_paused_plan_is_not_empty(backend_db, monkeypatch):
+def test_today_uses_her_saved_time_zone_for_her_date(backend_db, monkeypatch):
     # [A4] users.timezone decides her date: 14:30 UTC on Tue 24 Nov is still Tuesday in UTC.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
     database.execute("UPDATE users SET timezone = 'UTC' WHERE id = ?", (sub,))
-    database.execute(*plan_row(new_id(), sub, status="paused"))
+    database.execute(*plan_row(new_id(), sub))
 
     body = _today(database, sub)
 
-    assert body["state"] != "empty"
     assert [day["date"] for day in body["strip"] if day.get("dot") == "today"] == ["2026-11-24"]
+
+
+def test_today_with_a_paused_plan_shows_where_she_left_off_with_her_streak_of_runs_done_in_a_row(
+    backend_db, monkeypatch
+):
+    database = backend_db[0]
+    # Mon 23 Nov in Melbourne (plan week 2); she paused on Fri 20 Nov (plan week 1).
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch(
+        [
+            plan_row(plan_id, sub, status="paused"),
+            ("UPDATE plans SET paused_on = '2026-11-20' WHERE id = ?", (plan_id,)),
+            workout_row(sub, plan_id, day="2026-11-16", status="done", actual_duration_s=1800),
+            # A missed run ends the streak before it.
+            workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-18", status="done", actual_duration_s=1800),
+            # A replaced row isn't a run: it neither counts nor breaks the streak.
+            workout_row(sub, plan_id, day="2026-11-19", status="replaced", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-19", status="done", actual_duration_s=1800),
+            # The runs left once the plan resumes.
+            workout_row(sub, plan_id, day="2026-11-23", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-25", planned_duration_s=1800),
+        ]
+    )
+
+    body = _today(database, sub)
+
+    assert body["state"] == "paused"
+    assert body.get("workout") is None
+    # Week and counts are where she left off over the whole plan: done 3 of its 6 runs, 2 in a row.
+    assert body["paused"] == {"pausedOn": "2026-11-20", "week": 1, "weeksTotal": 8, "planWorkoutsDone": 3,
+                              "planWorkoutsTotal": 6, "streak": 2}

@@ -1,6 +1,7 @@
-import type { TodayReply, TodayWorkout } from '@/api/server';
-import { seedPlan, seedWorkout } from '@/state/data';
-import { WeekDay } from '@/state/types';
+import type { TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
+import { seedPlan, seedResult, seedWorkout } from '@/state/data';
+import { formatKm } from '@/state/journey';
+import { TodayState, WeekDay } from '@/state/types';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -12,7 +13,24 @@ export interface TodayView {
   overview: { workoutsDone: number; workoutsTotal: number; minutesDone: number; minutesPlanned: number };
   /** Today's run; null on a rest day. */
   workout: TodayCard | null;
+  /** Today's done run as shown on the completed card; null unless it's done. */
+  result: { distance: string; time: string; pace: string } | null;
+  /** The "Nice work" line after a done run. */
+  briefing: string;
+  /** Where she left off; null unless the plan is paused. */
+  paused: {
+    /** "20 Nov"; null when no pause date was saved. */
+    pausedOn: string | null;
+    week: number;
+    totalWeeks: number;
+    workoutsDone: number;
+    workoutsTotal: number;
+    streak: number;
+  } | null;
 }
+
+/** A neutral "Nice work" line on real data until the coach replies to each run (CAD-1). */
+const DONE_BRIEFING = 'Run saved from your watch. Rest up and recover well before the next one.';
 
 export interface TodayCard {
   title: string;
@@ -37,6 +55,38 @@ function calendarDay(iso: string): Date {
 function dateLabel(iso: string): string {
   const d = calendarDay(iso);
   return `${WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+/** "20 Nov". */
+function dayMonth(iso: string): string {
+  const d = calendarDay(iso);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+/** Seconds as "24:12", or "1:04:12" from an hour. */
+function clock(seconds: number): string {
+  const s = Math.round(seconds);
+  const mmss = `${Math.floor((s % 3600) / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, '0')}` : mmss;
+}
+
+function resultFromReply(result: TodayResult): NonNullable<TodayView['result']> {
+  return {
+    distance: result.distanceKm ? `${formatKm(result.distanceKm)} km` : '—',
+    time: result.durationS ? clock(result.durationS) : '—',
+    pace: result.avgPaceSPerKm ? `${clock(result.avgPaceSPerKm)} /km` : '—',
+  };
+}
+
+function pausedFromReply(paused: TodayPaused): NonNullable<TodayView['paused']> {
+  return {
+    pausedOn: paused.pausedOn ? dayMonth(paused.pausedOn) : null,
+    week: paused.week,
+    totalWeeks: paused.weeksTotal,
+    workoutsDone: paused.planWorkoutsDone,
+    workoutsTotal: paused.planWorkoutsTotal,
+    streak: paused.streak,
+  };
 }
 
 function cardFromReply(workout: TodayWorkout): TodayCard {
@@ -66,19 +116,24 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     progress: overview.workoutsTotal ? overview.workoutsDone / overview.workoutsTotal : 0,
     overview,
     workout: reply.workout ? cardFromReply(reply.workout) : null,
+    result: reply.state === 'completed' ? resultFromReply(reply.result) : null,
+    briefing: DONE_BRIEFING,
+    paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
   };
 }
 
 /** The seeded view the dev switcher previews when the real data doesn't support the chosen state. */
-export function todayViewFromSeed(): TodayView {
+export function todayViewFromSeed(state: TodayState): TodayView {
+  const completed = state === 'completed';
   return {
     strip: seedPlan.week,
     weekLabel: `Week ${seedPlan.currentWeek}/${seedPlan.totalWeeks}`,
     weekNumber: seedPlan.currentWeek,
     overview: {
-      workoutsDone: seedPlan.progress.workoutsDone,
+      // The completed preview counts today's seeded run as done.
+      workoutsDone: seedPlan.progress.workoutsDone + (completed ? 1 : 0),
       workoutsTotal: seedPlan.progress.workoutsTotal,
-      minutesDone: 24,
+      minutesDone: completed ? 48 : 24,
       minutesPlanned: 96,
     },
     workout: {
@@ -86,6 +141,16 @@ export function todayViewFromSeed(): TodayView {
       dateLabel: seedWorkout.dateLabel,
       metaLabel: seedWorkout.durationLabel,
       why: seedWorkout.why,
+    },
+    result: { distance: seedResult.distance, time: seedResult.time, pace: seedResult.pace },
+    briefing: seedResult.briefing,
+    paused: {
+      pausedOn: '15 Jul',
+      week: seedPlan.currentWeek,
+      totalWeeks: seedPlan.totalWeeks,
+      workoutsDone: seedPlan.progress.workoutsDone,
+      workoutsTotal: seedPlan.progress.workoutsTotal,
+      streak: seedPlan.progress.streak,
     },
   };
 }

@@ -4,7 +4,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Text, Button } from '@/components';
 import { Lightbulb, AlignLeft, ChevronRight, Check, Clock, Trophy } from '@/components/icons';
 import { Workout } from '@/state/types';
-import { seedResult } from '@/state/data';
 import type { TodayCard } from './todayView';
 import { colors, radius as radii, alpha } from '@/theme';
 
@@ -146,7 +145,7 @@ export function ErrorWorkoutCard({ workout }: { workout: TodayCard | null }) {
 }
 
 /** Today · Completed — "NICE WORK" briefing with feedback prompt. */
-export function NiceWorkCard({ onFeedback }: { onFeedback?: () => void }) {
+export function NiceWorkCard({ briefing, onFeedback }: { briefing: string; onFeedback?: () => void }) {
   return (
     <View style={styles.niceCard}>
       <View style={styles.whyHeader}>
@@ -156,7 +155,7 @@ export function NiceWorkCard({ onFeedback }: { onFeedback?: () => void }) {
         </Text>
       </View>
       <Text variant="bodySmall" style={styles.niceCopy}>
-        {seedResult.briefing}
+        {briefing}
       </Text>
       <View style={styles.niceActions}>
         <Button
