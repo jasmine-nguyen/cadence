@@ -242,8 +242,9 @@ def test_today_refuses_a_strangers_login_and_writes_no_row(backend_db):
         ("stranger", _claims(new_id(), email="stranger@example.test")),
         ("unverified email", _claims(new_id(), verified="false")),
     ]:
-        response = handle_request(database, "GET", "/today", claims, None, JAS_EMAIL)
-        assert (response.status, response.body) == (403, {"error": "not allowed"}), case
+        for path in ("/today", "/plan"):  # [A1] GET /plan refuses the same logins
+            response = handle_request(database, "GET", path, claims, None, JAS_EMAIL)
+            assert (response.status, response.body) == (403, {"error": "not allowed"}), (case, path)
     assert _users(database) == []
 
 
@@ -562,3 +563,43 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
     run_dates = [d["date"] for w in reply["weeks"] for d in w["days"] if d["kind"] != "rest"]
     assert run_dates == ["2026-11-16", "2026-11-18", "2026-12-03", "2026-12-09"]
     assert (reply["totals"]["sessionsTotal"], reply["totals"]["weeksTotal"]) == (4, 2)
+
+
+def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span(backend_db, monkeypatch):
+    # [A2] Before the start, week 1 and nothing done; after the last run, the last week and every week done.
+    # A plan with no saved weeks has no names; a saved name past weeks_total is ignored; a done run
+    # wins over a missed row the same day; a finished plan is no plan.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, plan_id = new_id(), new_id()
+    database.batch(
+        [
+            user_row(sub),
+            plan_row(plan_id, sub, weeks_total=2),
+            plan_week_row(plan_id, 3, title="Stray week"),
+            workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-17", status="done", planned_duration_s=1800,
+                        actual_duration_s=1740, actual_distance_km=2.6),
+            workout_row(sub, plan_id, day="2026-12-02", planned_duration_s=1800),  # week 3, after a resume
+        ]
+    )
+
+    cases = [
+        # (case, instant in UTC, today in Melbourne, currentWeek, weeksDone)
+        ("before the start", datetime(2026, 11, 1, 1, 0, tzinfo=timezone.utc), "2026-11-01", 1, 0),
+        ("on the first Monday", datetime(2026, 11, 15, 13, 30, tzinfo=timezone.utc), "2026-11-16", 1, 0),
+        ("first day of week 2", datetime(2026, 11, 22, 13, 30, tzinfo=timezone.utc), "2026-11-23", 2, 1),
+        ("long after the last run", datetime(2027, 3, 1, 1, 0, tzinfo=timezone.utc), "2027-03-01", 3, 3),
+    ]
+    for case, instant, today, current_week, weeks_done in cases:
+        monkeypatch.setattr(app_api, "datetime", frozen_datetime(instant))
+        reply = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+        assert (reply["today"], reply["currentWeek"], reply["totals"]["weeksDone"]) == (
+            today, current_week, weeks_done), case
+        assert [w["title"] for w in reply["weeks"]] == [None, None, None], case
+        tuesday = reply["weeks"][0]["days"][1]
+        assert (tuesday["status"], tuesday["distanceKm"]) == ("done", 2.6), case
+        assert (reply["totals"]["sessionsDone"], reply["totals"]["minutesDone"]) == (1, 29), case
+
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}

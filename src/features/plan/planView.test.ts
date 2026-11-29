@@ -79,6 +79,29 @@ describe('toPlanView', () => {
     expect(view.weeks[2].days[0]).toMatchObject({ weekday: 'MON', date: 30 });
   });
 
+  it('marks missed and on-hold runs, a done run without a distance, and a finished goal run', () => {
+    // [A4] Paused from Wed 25 Nov: no week is "in progress"; the final run done shows a tick, not a trophy.
+    const base = reply();
+    const week2 = {
+      ...base.weeks[1],
+      days: [
+        run('2026-11-23', 'run', 'Easy run', 30, 'skipped'), rest('2026-11-24'),
+        run('2026-11-25', 'run', 'Easy run', 30, 'onhold'), rest('2026-11-26'), rest('2026-11-27'),
+        run('2026-11-28', 'long', 'Long run', 40, 'done'), rest('2026-11-29'),
+      ],
+    };
+    const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25', weeks: [base.weeks[0], week2] }));
+
+    expect(view.weeks[1].days.filter((d) => d.type !== 'rest').map((d) => [d.status, d.meta])).toEqual([
+      ['skipped', 'missed'],
+      ['onhold', 'on hold'],
+      ['done', '40 min · done'],
+    ]);
+    expect(view.weeks[1].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'done', 'rest']);
+    expect(view.weeks.map((w) => w.chip)).toEqual([undefined, 'goal']);
+    expect(toPlanView(reply()).pausedOnLabel).toBeNull();
+  });
+
   it('shows a server pause with the day it started', () => {
     const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25' }));
 
