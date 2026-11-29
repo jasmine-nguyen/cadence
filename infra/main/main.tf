@@ -64,7 +64,7 @@ resource "aws_lambda_function" "nightly" {
   architectures = ["arm64"]
   runtime       = "python3.12"
   handler       = "backend.handler.handler"
-  timeout       = 600 # COROS reads plus one Claude call; the default 3 s is far too short
+  timeout       = 900 # Lambda max: COROS reads plus up to two Claude calls (one retry)
   memory_size   = 512
   filename      = local.lambda_zip
   # Guarded so CI's `terraform validate` passes without the gitignored zip.

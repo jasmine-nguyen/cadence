@@ -307,6 +307,16 @@ class CorosSession:
         ]
         return [a for a in activities if a["date"] == day.isoformat()]
 
+    def list_daily_records(self, first_day: date, last_day: date) -> list[dict]:
+        """Daily signals (sleep HRV and its baseline, resting HR, training load and load ratio), one per day."""
+        coros_api = self._coros_api
+
+        async def run():
+            auth = await self._signed_in()
+            return await coros_api.fetch_daily_records(auth, _ymd(first_day), _ymd(last_day))
+
+        return [_daily(record) for record in asyncio.run(run())]
+
     def list_activity_splits(self, activity_id: str, sport_type: int | None) -> list[dict]:
         """A finished activity's per-km splits ([{"km", "seconds"}]), or [] without 1 km laps."""
         coros_api = self._coros_api

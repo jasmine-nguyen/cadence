@@ -3,31 +3,38 @@
 Live means either ad-hoc (`plan_id` NULL) or of an active plan: a paused plan's runs are live
 again only once it's resumed. The calendar sync reads live 'planned' rows; the nightly check reads today's live
 'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before. Neither reads the done one-offs the nightly
-check saves for unplanned runs.
+check saves for unplanned runs; the held read of past days (for the planner's weekly rules) does.
 """
 
 import json
+import uuid
 from datetime import date
 
 from backend.db import Database
+from backend.workout_steps import block_seconds, coros_steps
 
 _LIVE_SELECT_SQL = (
-    "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.coros_name,"
-    " w.planned_duration_s, w.planned_distance_km{extra_columns}"
+    "SELECT w.id, w.plan_id, w.scheduled_date, w.type, w.title, w.steps_json, w.coros_name,"
+    " w.planned_duration_s, w.planned_distance_km, w.session_type{extra_columns}"
     " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.user_id = ? AND w.status IN ({statuses}) AND w.scheduled_date BETWEEN ? AND ?"
     " AND (w.plan_id IS NULL OR p.status = 'active')"
-    # One-off runs the nightly check saved: a rerun sees their activities as extras again, so its
-    # decision doesn't change.
-    " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
+    "{one_offs}"
     " ORDER BY {order}"
 )
-_LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(extra_columns="", statuses="'planned'", order="w.scheduled_date")
+# One-off runs the nightly check saved: a rerun sees their activities as extras again, so its decision doesn't change.
+_NO_ONE_OFFS = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
+_LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(
+    extra_columns="", statuses="'planned'", one_offs=_NO_ONE_OFFS, order="w.scheduled_date")
 _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.status, w.coros_activity_id",
     statuses="'planned', 'done', 'missed'",
+    one_offs=_NO_ONE_OFFS,
     order="w.created_at, w.id",
 )
+# Past days, so it keeps the one-offs: a run she did counts for run days in a row whoever's entry it came from.
+_LIVE_HELD_SQL = _LIVE_SELECT_SQL.format(
+    extra_columns="", statuses="'planned', 'done'", one_offs="", order="w.scheduled_date")
 
 
 def read_planned_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
@@ -38,6 +45,53 @@ def read_planned_workouts(database: Database, user_id: str, first_day: str, last
 def read_day_workouts(database: Database, user_id: str, day: str) -> list[dict]:
     """The user's live workouts on `day` (ISO date) still planned or already saved done/missed, oldest first."""
     return database.execute(_LIVE_DAY_SQL, (user_id, day, day))
+
+
+def read_held_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """The user's live workouts from first_day to last_day still planned or done (not missed), by date,
+    including the done one-offs saved for unplanned runs."""
+    return database.execute(_LIVE_HELD_SQL, (user_id, first_day, last_day))
+
+
+# Saving workouts. Plan changes never edit a workout: the old row becomes 'replaced' and the new row carries the
+# change's adjustment. Each helper returns one (sql, params) for `database.batch`; replace old rows before
+# inserting new ones, or the one-live-workout-per-day index refuses a new row on a still-planned day.
+
+RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type; every other run session is 'run'
+# What a copy of a workout keeps: everything but its date, status, results and COROS name.
+COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_s", "planned_distance_km", "session_type", "why_today")
+_INSERT_SQL = (
+    "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, status, created_at)"
+    " VALUES (?, ?, ?, ?, ?, {marks}, 'planned', ?)"
+).format(columns=", ".join(COPY_COLUMNS), marks=", ".join("?" * len(COPY_COLUMNS)))
+
+
+def read_workout_for_copy(database: Database, user_id: str, workout_id: str) -> dict | None:
+    """One of the user's workouts, with only the COPY_COLUMNS, or None if it isn't theirs."""
+    rows = database.execute(
+        f"SELECT {', '.join(COPY_COLUMNS)} FROM workouts WHERE id = ? AND user_id = ?", (workout_id, user_id))
+    return rows[0] if rows else None
+
+
+def copied_workout_insert(row: dict, user_id: str, plan_id: str, adjustment_id: str | None, day: str,
+                          why_today: str | None, now: str) -> tuple[str, tuple]:
+    """A new planned copy of `row` (its COPY_COLUMNS) on `day`, with `why_today` as its WHY TODAY line."""
+    values = tuple(why_today if column == "why_today" else row[column] for column in COPY_COLUMNS)
+    return _INSERT_SQL, (str(uuid.uuid4()), user_id, plan_id, adjustment_id, day, *values, now)
+
+
+def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment_id: str | None,
+                           now: str) -> tuple[str, tuple]:
+    """A new planned run from a checked planner workout: its blocks become coros-mcp steps."""
+    row = {"type": RUN_TYPES.get(workout["session_type"], "run"), "title": workout["title"],
+           "steps_json": json.dumps(coros_steps(workout["blocks"])), "planned_duration_s": block_seconds(workout["blocks"]),
+           "planned_distance_km": None, "session_type": workout["session_type"]}
+    return copied_workout_insert(row, user_id, plan_id, adjustment_id, workout["date"], workout["why_today"], now)
+
+
+def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
+    """Mark a planned workout replaced. A done or missed one keeps its result."""
+    return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
 
 
 def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
