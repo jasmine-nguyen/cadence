@@ -131,10 +131,10 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
 
 ## Review a generated 5K plan (CAD-15)
 
-One paid Claude call (likely under US$1). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`. It saves nothing.
+One paid Claude call (likely under US$1). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`, after copying `backend/config.example.yaml` to `backend/config.yaml` and filling in your goal, age and health conditions. `--dry-run` saves nothing.
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
 ```
 
 1. [ ] **Three phases.** Weeks 1–4 are walk/run and easy runs only; weeks 5–7 add longer easy runs and strides (at most one fartlek); weeks 8–10 have one simple interval session a week.
@@ -147,6 +147,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
 9. [ ] **5-min benchmarks** (marked ★): ≥2 weeks apart, none in deload/goal weeks, none the day after a hard session; one steady 5-minute step, best comfortable effort.
 10. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
+11. [ ] **Saved and on the watch.** Once the dry run looks right, run it again without `--dry-run` against the local database (a second paid call). It prints `saved: N weeks, M runs`, then the COROS sync adds tomorrow plus 6 days. Check the `Cadence · …` entries on the COROS calendar have walk and run steps with heart-rate targets, and that `python -m backend.calendar_sync --dry-run` right after says `nothing to change`.
 
 ## Review nightly adjustments (CAD-39)
 

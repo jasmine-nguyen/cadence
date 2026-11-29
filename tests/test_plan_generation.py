@@ -1,15 +1,18 @@
-"""The new-plan preview (`backend/plan_generation.py`): ask Claude for a multi-week plan and report.
+"""Plan generation (`backend/plan_generation.py`): settings → Claude's multi-week plan → saved → COROS week.
 
-Seam: `generate_plan(creds, goal, client=...)`. Only the Claude client (network) is faked.
+Seams: `generate_plan`, `goal_from_inputs`, `save_plan` and the command `main(argv)`. Only the system boundaries are
+faked: the Claude client (or `generate_plan` itself in `main`), COROS (`sync_calendar`) and Turso (`backend_db`).
 """
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
-from backend import plan_generation, secrets
+from backend import calendar_sync, db, plan_generation
+from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
@@ -135,20 +138,81 @@ def test_generate_plan_without_a_claude_key_is_an_api_error_not_a_crash():
     assert isinstance(result["duration_ms"], int)
 
 
-# [A3] The example goal always starts on the coming Monday (never today) and lasts exactly ten weeks.
-@pytest.mark.parametrize("today", [date(2026, 11, 23) + timedelta(days=offset) for offset in range(7)],
-                         ids=["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
-def test_example_goal_is_ten_weeks_from_the_coming_monday(today):
-    goal = plan_generation.example_goal(today)
-
-    start, target = date.fromisoformat(goal["start_date"]), date.fromisoformat(goal["target_date"])
-    assert start.weekday() == 0 and 1 <= (start - today).days <= 7
-    assert target.weekday() == 6 and (target - start).days == 69
-    assert (goal["goal_type"], goal["weeks_total"], goal["run_days"], goal["strength_days"]) == ("5k", 10, 4, 0)
+# Jas's settings (`backend/config.yaml`, as yaml.safe_load reads it). Wednesday 25 Nov 2026 → start Monday 30 Nov.
+SETTINGS = {
+    "goal": "5k", "target_date": None, "run_days": 4, "strength_days": 0, "running_background": "getting-back",
+    "runs_per_week_now": 2, "injuries": [], "age": 47, "health_conditions": ["asthma"],
+}
+TODAY = date(2026, 11, 25)
+HEALTH = {"age": 47, "health_conditions": ["asthma"]}
 
 
-# [A4] The printout groups workouts under their week, flags deloads, and says nothing was saved.
-def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_saved():
+# Boundaries: the start is always the next Monday (a Monday moves a full week on), the target may be the start day
+# itself or exactly 26 weeks on, age 10 and 100 are allowed, and yes/no or fractional numbers are refused. Rows with a
+# (start_date, weeks_total) pair check only those two fields.
+@pytest.mark.parametrize("today, changes, expected", [
+    (TODAY, {}, sample_goal(start_date="2026-11-30", target_date="2027-02-07", **HEALTH)),  # 5K: 10 weeks
+    (TODAY, {"goal": "habit"}, sample_goal(goal_type="habit", start_date="2026-11-30", target_date="2027-01-24",
+                                           weeks_total=8, **HEALTH)),
+    (TODAY, {"goal": "10k"}, sample_goal(goal_type="10k", start_date="2026-11-30", target_date="2027-02-21",
+                                         weeks_total=12, **HEALTH)),
+    (TODAY, {"target_date": date(2027, 2, 28), "injuries": ["left knee"], "age": None, "health_conditions": []},
+     sample_goal(start_date="2026-11-30", target_date="2027-02-28", weeks_total=13, injuries=["left knee"],
+                 age=None, health_conditions=[])),
+    (date(2026, 11, 29), {}, ("2026-11-30", 10)),  # Sunday: tomorrow
+    (date(2026, 11, 30), {}, ("2026-12-07", 10)),  # Monday: next week's Monday, not today
+    (TODAY, {"target_date": date(2026, 11, 30)}, ("2026-11-30", 1)),
+    (TODAY, {"target_date": "2027-05-30"}, ("2026-11-30", 26)),  # a quoted date, exactly 26 weeks
+    (TODAY, {"age": 10}, ("2026-11-30", 10)),
+    (TODAY, {"age": 100}, ("2026-11-30", 10)),
+    (TODAY, {"runs_per_week_now": 0}, ("2026-11-30", 10)),
+    (TODAY, {"strength_days": 2}, "ADR-007"),
+    (TODAY, {"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
+    (TODAY, {"target_date": "2027-05-31"}, "target_date"),  # one day into week 27: over the 26-week limit
+    (TODAY, {"target_date": "next spring"}, "target_date"),
+    (TODAY, {"target_date": 2027}, "target_date"),
+    (TODAY, {"running_background": "elite"}, "running_background"),
+    (TODAY, {"runs_per_week_now": 9}, "runs_per_week_now"),
+    (TODAY, {"runs_per_week_now": True}, "runs_per_week_now"),  # YAML "yes" is not 1
+    (TODAY, {"runs_per_week_now": 2.5}, "runs_per_week_now"),
+    (TODAY, {"runs_per_week_now": None}, "runs_per_week_now"),
+    (TODAY, {"age": 140}, "age"),
+    (TODAY, {"age": 9}, "age"),
+    (TODAY, {"age": 47.5}, "age"),
+    (TODAY, {"health_conditions": "asthma"}, "health_conditions"),
+    (TODAY, {"health_conditions": ["asthma", 3]}, "health_conditions"),
+    (TODAY, {"injuries": "left knee"}, "injuries"),
+    (TODAY, {"run_days": 7}, "run days"),  # no rest day
+    (TODAY, {"run_days": None}, "run days"),
+    (TODAY, {"goal": "5K"}, "goal"),
+    (TODAY, {"goal": None}, "goal"),
+], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "sunday", "monday", "target_is_start",
+        "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_waits", "target_before_start",
+        "target_27th_week", "target_not_a_date", "target_a_number", "bad_background", "bad_runs_now", "runs_now_yes",
+        "runs_now_fraction", "runs_now_blank", "bad_age", "age_9", "age_fraction", "conditions_not_a_list",
+        "condition_not_text", "injuries_not_a_list", "no_rest_day", "run_days_blank", "goal_capitalised",
+        "goal_blank"])
+def test_goal_from_inputs_builds_the_planner_goal_from_settings_or_refuses_without_health_values(today, changes,
+                                                                                                 expected):
+    inputs = {**SETTINGS, **changes}
+
+    if isinstance(expected, dict):
+        assert plan_generation.goal_from_inputs(inputs, today) == expected
+        return
+    if isinstance(expected, tuple):
+        goal = plan_generation.goal_from_inputs(inputs, today)
+        assert (goal["start_date"], goal["weeks_total"]) == expected
+        return
+    with pytest.raises(plan_generation.PlanInputsError) as refused:
+        plan_generation.goal_from_inputs(inputs, today)
+    message = str(refused.value)
+    assert expected in message
+    for health_value in ("asthma", "140", "47"):
+        assert health_value not in message
+
+
+# [A4] The printout groups workouts under their week and flags deloads.
+def test_format_plan_lists_each_week_with_its_workouts():
     plan = plan_with_strength("2026-11-24", "Upper body/core")
     strength = next(w for w in plan["workouts"] if w["session_type"] == "strength")
     strength.update(hr_target="", why_today="Keeps your core strong between runs.")
@@ -163,7 +227,6 @@ def test_format_plan_lists_each_week_with_its_workouts_and_says_nothing_was_save
     assert lines[week1 + 3].startswith("  Tue 11-24") and " - " in lines[week1 + 3]
     assert "why: Keeps your core strong" in lines[week1 + 4]
     assert f"Why: {plan['rationale']}" in out
-    assert "Nothing was saved" in out
 
 
 def test_format_plan_marks_benchmark_workouts():
@@ -178,34 +241,303 @@ def test_format_plan_marks_benchmark_workouts():
     assert others and not any("★" in line for line in others)
 
 
-# [A5] main takes CLAUDE_API_KEY from the environment when .env leaves it empty, and exits 0 only with a plan.
+SETTINGS_YAML = """\
+goal: 5k
+target_date:
+run_days: 4
+strength_days: 0
+running_background: getting-back
+runs_per_week_now: 2
+injuries: []
+age: 47
+health_conditions: [asthma]
+"""
+
+
+def _must_not_run(*args, **kwargs):
+    raise AssertionError("a dry run must not touch the database or COROS")
+
+
+# A dry run reads the settings file, asks the planner with the goal from it (age and health included, next Monday
+# counted from Melbourne's date, the Claude key taken from the environment when .env leaves it empty), prints the
+# plan and writes nothing. It exits 0 only with a plan.
 @pytest.mark.parametrize("result, code", [
     ({"ok": True, "status": "ok", "plan": sample_plan(), "usage": {}, "duration_ms": 1}, 0),
     ({"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}, 1),
 ], ids=["plan", "no_plan"])
-def test_main_uses_the_environment_key_and_exits_by_result(env_claude_key, monkeypatch, capsys, result, code):
+def test_main_dry_run_asks_with_the_settings_goal_and_writes_nothing(env_claude_key, tmp_path, monkeypatch, capsys,
+                                                                    result, code):
+    config = tmp_path / "config.yaml"
+    config.write_text(SETTINGS_YAML)
+    # 14:30 UTC on Tuesday 24 Nov is already Wednesday 25 Nov in Melbourne.
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc)))
+    for module, name in ((plan_generation, "connect"), (plan_generation, "sync_calendar"),
+                         (db, "connect"), (calendar_sync, "sync_calendar")):
+        monkeypatch.setattr(module, name, _must_not_run, raising=False)
     seen = []
     monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: seen.append((creds, goal)) or result)
 
-    assert plan_generation.main() == code
+    assert plan_generation.main(["--dry-run", "--config", str(config)]) == code
 
     (creds, goal), = seen
     assert creds["CLAUDE_API_KEY"] == "sk-from-env"
+    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=47, health_conditions=["asthma"])
     out = capsys.readouterr().out
-    assert f"({goal['weeks_total']} weeks)" in out
+    assert "(10 weeks)" in out
+    assert "asthma" not in out
     assert ("Week 1" in out) is (code == 0)
+    if code == 0:
+        assert "Dry run: nothing was saved." in out
 
 
-# [A6] main counts "next Monday" from Melbourne's date, not UTC's.
-def test_main_starts_the_example_from_melbournes_date(tmp_path, monkeypatch):
-    # 14:30 UTC on Sunday 22 Nov is already Monday 23 Nov in Melbourne → start the following Monday.
-    monkeypatch.chdir(tmp_path)
-    secrets.clear_cache()
-    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc)))
-    seen = []
-    monkeypatch.setattr(plan_generation, "generate_plan",
-                        lambda creds, goal: seen.append(goal) or {"ok": False, "status": "x"})
+# A missing or broken settings file is a fixed error before any paid call; it never quotes the file.
+@pytest.mark.parametrize("text, message", [
+    (None, "no settings file at"),
+    ("age: 47\nhealth_conditions: [asthma\n", "isn't valid YAML"),
+    # [A8] Empty, a list or plain text: not one setting per line.
+    ("", "one setting per line"),
+    ("- goal: 5k\n", "one setting per line"),
+    ("asthma\n", "one setting per line"),
+], ids=["missing", "broken_yaml", "empty", "a_list", "plain_text"])
+def test_main_refuses_a_missing_or_broken_settings_file_without_asking(tmp_path, monkeypatch, capsys, text, message):
+    config = tmp_path / "config.yaml"
+    if text is not None:
+        config.write_text(text)
+    monkeypatch.setattr(plan_generation, "generate_plan", _must_not_run)
 
-    plan_generation.main()
+    with pytest.raises(SystemExit) as exited:
+        plan_generation.main(["--dry-run", "--config", str(config)])
 
-    assert seen[0]["start_date"] == "2026-11-30"
+    assert exited.value.code == 1
+    err = capsys.readouterr().err
+    assert message in err and "asthma" not in err
+
+
+# [A5] The committed template, copied as-is (age blank), makes a valid 10-week 5K goal: Jas's first run works.
+def test_the_settings_template_builds_a_goal_as_copied():
+    template = plan_generation.CONFIG_PATH.with_name("config.example.yaml")
+
+    goal = plan_generation.goal_from_inputs(plan_generation.load_plan_inputs(template), TODAY)
+
+    assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=None, health_conditions=[])
+
+
+def _seed_user(database):
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    return user_id
+
+
+def _saved_workouts(database, user_id):
+    return database.execute(
+        "SELECT plan_id, scheduled_date, type, title, steps_json, planned_duration_s, session_type, why_today, status,"
+        " adjustment_id FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))
+
+
+PLAN_RESULT = {"ok": True, "status": "ok", "plan": sample_plan(), "usage": {}, "duration_ms": 1}
+
+
+def _wire_main(database, tmp_path, monkeypatch, result, sync_error=None):
+    """Point `main` at `database`, a fake planner returning `result` and a fake sync. Returns (config, asked, synced)."""
+    config = tmp_path / "config.yaml"
+    config.write_text(SETTINGS_YAML)
+    # 14:30 UTC on Tuesday 17 Nov is Wednesday 18 Nov in Melbourne: the plan starts Monday 23 Nov, like sample_plan.
+    monkeypatch.setattr(plan_generation, "datetime",
+                        frozen_datetime(datetime(2026, 11, 17, 14, 30, tzinfo=timezone.utc)))
+    monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
+    asked, synced = [], []
+    monkeypatch.setattr(plan_generation, "generate_plan", lambda creds, goal: asked.append(goal) or result)
+
+    def fake_sync(database, creds, user_id, today, *args, **kwargs):
+        synced.append((user_id, today, len(_saved_workouts(database, user_id))))
+        if sync_error:
+            raise sync_error
+
+    monkeypatch.setattr(plan_generation, "sync_calendar", fake_sync)
+    return config, asked, synced
+
+
+def _exit_code(argv):
+    try:
+        return plan_generation.main(argv)
+    except SystemExit as exited:
+        return exited.code
+
+
+# A checked plan is saved in one go: one active plan with its split and rationale, and one planned row per run with
+# heart-rate watch steps the calendar sync can read. Strength sessions wait for ADR-007, so they're left out.
+def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_leaving_strength_out(backend_db):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    plan = plan_with_strength("2026-11-24", "Upper body/core")
+
+    plan_id, saved, skipped_strength = plan_generation.save_plan(
+        database, user_id, sample_goal(), plan, datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+
+    assert (saved, skipped_strength) == (40, 1), backend_name
+    [row] = database.execute(
+        "SELECT id, goal_type, target_date, days_per_week, strength_days_per_week, status, start_date, weeks_total,"
+        " rationale FROM plans WHERE user_id = ?", (user_id,))
+    assert row == {"id": plan_id, "goal_type": "5k", "target_date": "2027-01-31", "days_per_week": 4,
+                   "strength_days_per_week": 0, "status": "active", "start_date": "2026-11-23", "weeks_total": 10,
+                   "rationale": sample_plan()["rationale"]}
+
+    workouts = _saved_workouts(database, user_id)
+    assert len(workouts) == 40
+    assert "2026-11-24" not in {w["scheduled_date"] for w in workouts}  # the strength day
+    assert all((w["plan_id"], w["status"], w["adjustment_id"]) == (plan_id, "planned", None) for w in workouts)
+    by_day = {w["scheduled_date"]: w for w in workouts}
+
+    easy_walk = {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 90, "intensity_high": 120}
+    first = by_day["2026-11-23"]  # week 1, Monday: walk 5, easy run 10, walk 5
+    assert (first["type"], first["title"], first["session_type"]) == ("run", "Easy run", "easy_run")
+    assert first["why_today"] == "Builds the habit gently."
+    assert first["planned_duration_s"] == 1200
+    assert json.loads(first["steps_json"]) == [
+        easy_walk, {"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 135},
+        easy_walk]
+    assert parse_steps(first["steps_json"])[1] == 20
+
+    long_run = by_day["2026-11-29"]  # week 1, Sunday
+    assert (long_run["type"], long_run["session_type"]) == ("long", "long_easy_run")
+
+    intervals = by_day["2027-01-13"]  # week 8, Wednesday: walk 5, 4 × (hard 4.75 min, walk 2), walk 5
+    assert (intervals["type"], intervals["session_type"]) == ("run", "intervals")
+    assert json.loads(intervals["steps_json"])[1] == {"repeat": 4, "steps": [
+        {"name": "Hard run", "duration_minutes": 4.75, "intensity_low": 148, "intensity_high": 162},
+        {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 90, "intensity_high": 120}]}
+    assert intervals["planned_duration_s"] == 2220
+    assert parse_steps(intervals["steps_json"])[1] == 37
+
+
+# Without --dry-run the command saves the checked plan, then puts the coming week on COROS through the calendar
+# sync (once, after the save). Run again, it stops at the existing plan before asking Claude: a refusal costs nothing.
+def test_main_saves_the_plan_then_syncs_the_week_and_a_second_run_refuses_before_asking(
+        backend_db, env_claude_key, tmp_path, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
+
+    assert plan_generation.main(["--config", str(config)]) == 0, backend_name
+
+    assert len(asked) == 1
+    assert synced == [(user_id, date(2026, 11, 18), 40)]  # the runs were saved before the sync
+    [plan] = database.execute("SELECT status, start_date FROM plans WHERE user_id = ?", (user_id,))
+    assert plan == {"status": "active", "start_date": "2026-11-23"}
+    out = capsys.readouterr().out
+    assert "40 runs" in out
+    assert "asthma" not in out
+
+    with pytest.raises(SystemExit) as exited:
+        plan_generation.main(["--config", str(config)])
+
+    assert exited.value.code == 1
+    assert "a plan already exists" in capsys.readouterr().err
+    assert len(asked) == 1 and len(synced) == 1
+    assert len(database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,))) == 1
+
+
+# Nothing is saved or synced when the plan can't be saved cleanly: a paused plan or an old plan finished by hand
+# that still has a planned run on the start date (both refused before the paid call), or a reply that failed the checks.
+# [A1] [A2]
+@pytest.mark.parametrize("seed, result, asks, message, old_runs", [
+    ("old_plan_run_on_start", PLAN_RESULT, 0, "an old plan still has planned runs; nothing was asked or saved", 1),
+    ("paused_plan", PLAN_RESULT, 0, "a plan already exists (active or paused)", 0),
+    (None, {"ok": False, "status": "invalid", "error_type": "invalid", "usage": {}, "duration_ms": 1}, 1, "", 0),
+], ids=["old_plan_run_on_start", "paused_plan", "failed_reply"])
+def test_main_saves_and_syncs_nothing_when_an_old_plan_has_runs_or_the_reply_fails(
+        backend_db, env_claude_key, tmp_path, monkeypatch, capsys, seed, result, asks, message, old_runs):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    old_plan = new_id()
+    if seed == "old_plan_run_on_start":
+        database.batch([plan_row(old_plan, user_id, status="finished"),
+                        workout_row(user_id, old_plan, day="2026-11-23")])  # the new plan's first day
+    elif seed == "paused_plan":
+        database.batch([plan_row(old_plan, user_id, status="paused")])
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, result)
+
+    assert _exit_code(["--config", str(config)]) == 1, backend_name
+
+    assert len(asked) == asks and synced == []
+    assert message in capsys.readouterr().err
+    assert database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,)) == []
+    assert len(_saved_workouts(database, user_id)) == old_runs
+
+
+# [A3] An old plan's leftover run before the new start date doesn't clash, so it doesn't block a new plan.
+def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start(
+        backend_db, env_claude_key, tmp_path, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    old_plan = new_id()
+    database.batch([plan_row(old_plan, user_id, status="finished"),
+                    workout_row(user_id, old_plan, day="2026-11-22")])  # the Sunday before the start
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
+
+    assert _exit_code(["--config", str(config)]) == 0, backend_name
+
+    assert len(asked) == 1 and len(synced) == 1
+    assert len(database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))) == 1
+
+
+# [A4] --user-id picks whose plan is saved and synced when there's more than one user; without it, nothing is asked.
+def test_main_saves_for_the_user_id_given_and_refuses_to_guess_between_users(
+        backend_db, env_claude_key, tmp_path, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    _seed_user(database)
+    other = new_id()
+    database.batch([user_row(other)])
+    config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
+
+    assert _exit_code(["--config", str(config)]) == 1, backend_name
+    assert asked == [] and "expected exactly one user" in capsys.readouterr().err
+
+    assert _exit_code(["--config", str(config), "--user-id", other]) == 0
+    assert [user for user, _, _ in synced] == [other]
+    assert database.execute("SELECT user_id FROM plans") == [{"user_id": other}]
+
+
+# [A5] Each planner session type is saved with the workouts.type the app and nightly check read.
+@pytest.mark.parametrize("session_type, run_type", [
+    ("walk_run", "walk"), ("strides", "run"),  # long_easy_run and easy_run: the save_plan test above
+])
+def test_save_plan_maps_each_session_type_to_a_workout_type(backend_db, session_type, run_type):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+
+    plan_generation.save_plan(database, user_id, sample_goal(), plan_with_workout(0, session_type=session_type),
+                              datetime(2026, 11, 18, tzinfo=timezone.utc))
+
+    first = _saved_workouts(database, user_id)[0]
+    assert (first["scheduled_date"], first["type"], first["session_type"]) == ("2026-11-23", run_type, session_type)
+
+
+# [A6] One transaction: when any row can't be saved (here two runs on one day), no plan and no runs are left behind.
+def test_save_plan_saves_nothing_when_one_row_fails(backend_db):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+
+    with pytest.raises(Exception):
+        plan_generation.save_plan(database, user_id, sample_goal(), plan_with_workout(1, date="2026-11-23"),
+                                  datetime(2026, 11, 18, tzinfo=timezone.utc))
+
+    assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == [], backend_name
+    assert _saved_workouts(database, user_id) == []
+
+
+# A COROS sync that fails leaves the saved plan in place (the nightly check adds the week) and exits 1 with a fixed
+# message that never quotes the error.
+def test_main_keeps_the_saved_plan_when_the_coros_sync_fails(backend_db, env_claude_key, tmp_path, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    config, _, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT,
+                                   sync_error=RuntimeError("secret-token"))
+
+    assert _exit_code(["--config", str(config)]) == 1, backend_name
+
+    assert len(synced) == 1
+    assert len(_saved_workouts(database, user_id)) == 40
+    err = capsys.readouterr().err
+    assert "error: COROS sync failed (RuntimeError)" in err and "secret-token" not in err

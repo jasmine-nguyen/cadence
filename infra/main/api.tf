@@ -43,7 +43,19 @@ resource "aws_cognito_user_pool_client" "app" {
   prevent_user_existence_errors = "ENABLED"
 }
 
-# --- API Lambda: its own logs, read the one secret -----------------------------------
+# --- API Lambda: its own logs, read its own secret -----------------------------------
+
+# The app's server is open to the internet, so it gets its own secret with only
+# TURSO_DATABASE_URL, TURSO_AUTH_TOKEN and CADENCE_API_ALLOWED_EMAIL, never the
+# COROS or Claude keys. Empty: the value is set by CLI so it never touches state.
+resource "aws_secretsmanager_secret" "api" {
+  name                    = "cadence/api"
+  recovery_window_in_days = 7
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
 
 resource "aws_cloudwatch_log_group" "api" {
   name              = "/aws/lambda/${local.api_name}"
@@ -63,7 +75,7 @@ data "aws_iam_policy_document" "api" {
 
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.cadence.arn]
+    resources = [aws_secretsmanager_secret.api.arn]
   }
 }
 
@@ -86,7 +98,7 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.cadence.arn
+      CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.api.arn
       PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
     }
   }

@@ -139,6 +139,13 @@ MORE_PLAN_CASES = {
     "workouts_out_of_date_order": _reordered(sample_plan(), "workouts", 0, 1),  # [A5]
     "weeks_out_of_order": _reordered(sample_plan(), "weeks", 0, 1),  # [A5]
     "too_few_weeks_listed": plan_with(weeks=sample_plan()["weeks"][:9]),  # [A5]
+    # [A7] A run with nothing to do on the watch: saved, but the calendar sync skips it ("no usable steps").
+    "run_with_no_blocks": plan_with_workout(LAST, blocks=[]),
+    "block_repeated_zero_times": plan_with_workout(LAST, blocks=[
+        {"repeat": 0, "steps": [{"kind": "run", "effort": "easy", "duration_s": 600}]}]),
+    "block_with_no_steps": plan_with_workout(LAST, blocks=[{"repeat": 1, "steps": []}]),
+    "zero_second_step": plan_with_workout(LAST, blocks=[
+        {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 0}]}]),
 }
 
 

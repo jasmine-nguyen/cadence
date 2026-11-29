@@ -13,6 +13,7 @@ MUST_BE_IGNORED = [
     "backend/.env.dev",
     "creds.json",
     "backend/creds.json",
+    "api-creds.json",  # the cadence/api setup step writes it next to creds.json
     # COROS / Speediance token caches
     ".cache/coros/token.json",
     "backend/.tokens/coros.json",
@@ -20,6 +21,8 @@ MUST_BE_IGNORED = [
     # Local database (holds cycle data)
     "backend/.data/cadence.db",
     "backend/.data/cadence.db-wal",
+    # Goal settings (age, health conditions)
+    "backend/config.yaml",
     # Terraform state and variables (state can hold secret values)
     "infra/main/terraform.tfstate",
     "infra/main/terraform.tfstate.backup",
@@ -30,6 +33,7 @@ MUST_BE_IGNORED = [
 
 MUST_BE_COMMITTABLE = [
     ".env.example",
+    "backend/config.example.yaml",
     "infra/main/.terraform.lock.hcl",
     "infra/bootstrap/.terraform.lock.hcl",
 ]
