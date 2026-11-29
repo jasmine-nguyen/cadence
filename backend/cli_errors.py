@@ -9,6 +9,7 @@ from typing import NoReturn
 
 from backend.coros_client import CorosWriteError
 from backend.db import Database, TursoError, only_user_id
+from backend.secrets import SecretsError
 
 
 def fail(message: str) -> NoReturn:
@@ -40,6 +41,7 @@ def cli_failures(safe_errors: tuple[type[Exception], ...] = (), prefix: str = ""
 
     `safe_errors` are the tool's own errors whose text holds no secrets: their message is shown.
     `prefix` starts every message, e.g. `run_nightly: `.
+    Read the secret inside the block: any SecretsError shows `could not read secret`.
     """
     stage = CliStage()
     try:
@@ -48,6 +50,8 @@ def cli_failures(safe_errors: tuple[type[Exception], ...] = (), prefix: str = ""
         fail(f"{prefix}database request failed")
     except CorosWriteError:
         fail(f"{prefix}COROS write failed")
+    except SecretsError:  # its text varies and may quote the secret
+        fail(f"{prefix}could not read secret")
     except (CliError, *safe_errors) as error:
         fail(f"{prefix}{error}")
     except Exception as error:  # coros-mcp and network errors: their text may hold credentials

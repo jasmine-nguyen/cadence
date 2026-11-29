@@ -14,6 +14,7 @@ from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient
+from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
 from tests.support.plan_replies import plan_with_strength, plan_with_workout, sample_plan
@@ -311,6 +312,21 @@ def test_main_refuses_a_missing_or_broken_settings_file_without_asking(tmp_path,
     assert exited.value.code == 1
     err = capsys.readouterr().err
     assert message in err and "asthma" not in err
+
+
+# A broken secret shows one fixed line, not the generic `database failed (SecretsError)`.
+def test_main_unreadable_secret_exits_1_with_a_fixed_message(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "config.yaml"
+    config.write_text(SETTINGS_YAML)
+
+    monkeypatch.setattr(plan_generation, "get_secrets", unreadable_secret)
+    monkeypatch.setattr(plan_generation, "generate_plan", _must_not_run)
+
+    with pytest.raises(SystemExit) as exited:
+        plan_generation.main(["--dry-run", "--config", str(config)])
+
+    assert exited.value.code == 1
+    assert capsys.readouterr().err.splitlines()[-1] == "error: could not read secret"
 
 
 # [A5] The committed template, copied as-is (age blank), makes a valid 10-week 5K goal: Jas's first run works.

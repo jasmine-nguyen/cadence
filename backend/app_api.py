@@ -14,9 +14,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import activity_history
 from backend.db import Database
+from backend.today_summary import build_today
+
+_DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
 
 
 @dataclass(frozen=True)
@@ -79,12 +83,23 @@ def get_activity(database: Database, request: Request) -> Response:
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
 
 
+def get_today(database: Database, request: Request) -> Response:
+    """The Today screen, for today in her time zone (Melbourne when unset or unknown). Writes nothing."""
+    rows = database.execute("SELECT timezone FROM users WHERE id = ?", (request.user_id,))
+    try:
+        zone = ZoneInfo(rows[0]["timezone"] if rows and rows[0]["timezone"] else _DEFAULT_TIMEZONE)
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo(_DEFAULT_TIMEZONE)
+    return Response(200, build_today(database, request.user_id, datetime.now(zone).date()))
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
     "GET /me": get_me,
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
+    "GET /today": get_today,
 }
 
 

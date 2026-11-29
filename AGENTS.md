@@ -54,6 +54,7 @@ cadence/
 │   ├── nightly.py            # run_nightly() — all logic, no AWS knowledge
 │   ├── handler.py            # thin Lambda handlers: handler (nightly) and api_handler (app's server)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
+│   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
@@ -91,9 +92,14 @@ The typecheck clears `.expo/types` first. That cache of route types is only
 refreshed by the dev server, so it goes stale whenever a build adds a screen;
 CI never has it, so this matches CI.
 
+App tests (Jest, `jest-expo` preset) live next to their module as
+`src/<path>/<module>.test.ts`, never under `app/` (Expo Router would treat them
+as screens) and never in `tests/` (that's pytest's).
+
 ```checks
 rm -rf .expo/types && npm run typecheck
 npx expo export -p ios --output-dir "$(mktemp -d)"
+npm test -- --ci
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m pytest
 ```
 
