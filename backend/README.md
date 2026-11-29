@@ -47,8 +47,8 @@ backend/.venv/bin/python -m backend.lambda_package
 It writes `backend/build/cadence-lambda.zip` (gitignored), the file Terraform
 deploys. GitHub builds this zip itself, in a job with no AWS login, and releases
 it on merge (see `infra/main/README.md`). Inside: `backend/` (`.py` source, `prompts/`, `migrations/*.sql`,
-`*.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
-caches or `__pycache__`.
+`*.yaml` except `config.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
+caches, `__pycache__` or `config.yaml` (it holds health data; the Lambda doesn't read it).
 
 - Deps are installed as linux/arm64 (`manylinux2014_aarch64`) CPython 3.12
   wheels, not the Mac's. coros-mcp is built from its pin in `requirements.txt`
@@ -175,6 +175,9 @@ both back ends.
 - `plans.paused_until`: the last paused day when a return date was given (`pause --back`),
   NULL when paused until resumed by hand. The plan stays paused until it's resumed; the
   nightly check resumes it on that day.
+- `0004_add_plan_reasons.sql`: `workouts.why_today` and `workouts.session_type` (the
+  planner's kind of run, finer than `type`), `plans.rationale`. Written by
+  `plan_generation.py`; a resume copies them to the moved runs.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -334,15 +337,32 @@ It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
 
 It runs on the Mac only until the nightly Lambda exists.
 
-## Plan generation preview
+## Plan generation
 
-Asks Claude for a new multi-week plan for a fixed example goal (5K, 10 weeks
-from next Monday, 4 run days, no strength) and prints it week by week.
-**Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`.
+Asks Claude for a new multi-week plan for the goal in `backend/config.yaml`
+and prints it week by week. Copy `config.example.yaml` to `config.yaml` first:
+it's gitignored and never ships in the Lambda zip, because it holds age and
+health conditions. Those go to Claude only, and are never printed. Bad settings
+are refused before the paid call. The plan starts next Monday (Melbourne date);
+with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
+`--dry-run` writes nothing (no database, no COROS) and needs only
+`CLAUDE_API_KEY`.
+
+Without `--dry-run` it saves the checked plan and its runs in one transaction
+(`plans.rationale`; each run's `why_today`, `session_type` and heart-rate watch
+steps from `workout_steps.py`), then the calendar sync puts tomorrow plus 6 days
+on COROS; the nightly check adds the rest night by night. Strength sessions are
+left out until ADR-007. It refuses before the paid call when a plan already
+exists (active or paused) or an old plan still has planned runs from the start
+date on. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation [--user-id ID]
 ```
+
+Watch heart-rate bands (LTHR 153, max 169): walk 80–125, easy run 100–140,
+steady 130–153, hard 145–165.
 
 **Cost:** one paid Claude Opus call per run, likely under US$1; two if the
 first reply fails the checks below.
@@ -358,6 +378,7 @@ one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked �
 `plan_validation.py` checks every new plan and adjustment before anything can
 use it: the shape first (status `malformed`, like bad JSON), then the coaching
 rules (status `invalid`). New plan: dates inside the plan and in the right week,
+every run has watch steps (blocks repeated at least once, steps over 0 seconds),
 one workout a date, at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:

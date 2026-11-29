@@ -6,7 +6,8 @@ installed as manylinux aarch64 wheels for CPython 3.12. coros-mcp is pure
 Python: it's built from the pin in `backend/requirements.txt` and installed
 without its deps (the ones it needs are in `backend/lambda-requirements.txt`).
 
-The zip holds `backend/` (source, prompts, migrations, *.yaml) plus the deps at
+The zip holds `backend/` (source, prompts, migrations, *.yaml but never the
+health-holding config.yaml) plus the deps at
 the top level, and is checked against Lambda's 50 MB zipped (direct upload) and
 250 MB unzipped limits. boto3 isn't bundled: the Lambda runtime ships it.
 """
@@ -50,6 +51,7 @@ def select_source_files(backend_dir: Path) -> list[Path]:
             if path.is_file() and not _is_local_only(relative):
                 selected.add(relative)
     selected.discard(Path("lambda_package.py"))
+    selected.discard(Path("config.yaml"))  # the goal settings hold health data, and nothing in the Lambda reads them
     return sorted(selected)
 
 

@@ -1,19 +1,35 @@
-"""Preview a new multi-week plan from Claude for a fixed example goal. Read-only: no database, no COROS.
+"""Make a new multi-week plan from Claude for the goal in `backend/config.yaml` (copy `config.example.yaml`).
 
-Run from the repo root:
-    PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+Run from the repo root (`--dry-run` prints the plan and writes nothing: no database, no COROS):
+    PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
+
+Without `--dry-run` the checked plan and its runs are saved in one go, then the calendar sync puts tomorrow plus
+6 days on COROS (the nightly check adds the rest night by night). It refuses before asking Claude when a plan
+already exists (active or paused) or an old plan still has planned runs.
+
+The settings file holds age and health conditions: they go to Claude only, and are never printed or logged.
 
 Cost: each run is one paid Claude call (Opus, likely under $1), two if the first reply fails the checks. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/plan_generation.md`.
 """
 
+import argparse
+import json
 import math
 import sys
-from datetime import date, datetime, timedelta
+import uuid
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
+import yaml
+
+from backend.calendar_sync import sync_calendar
+from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
+from backend.db import Database, backend_name, connect
 from backend.secrets import fill_from_env, get_secrets
-from backend.weekly_split import check_weekly_split
+from backend.weekly_split import WeeklySplitError, check_weekly_split
+from backend.workout_steps import block_seconds, coros_steps
 from backend.workout_planners.claude import ask_claude
 
 
@@ -22,16 +38,123 @@ def weeks_between(start: date, target: date) -> int:
     return math.ceil(((target - start).days + 1) / 7)
 
 
-def example_goal(today: date) -> dict:
-    """Run 5K continuously: 10 weeks from next Monday, 4 run days and no strength."""
-    split = check_weekly_split(4, 0)
+CONFIG_PATH = Path(__file__).resolve().parent / "config.yaml"
+DEFAULT_WEEKS = {"5k": 10, "10k": 12, "habit": 8}  # plan length when no target date is set
+MAX_WEEKS = 26
+BACKGROUNDS = ("getting-back", "new", "occasional")
+
+
+class PlanInputsError(ValueError):
+    """Settings that can't make a plan. The message names fields and allowed values, never a setting's value."""
+
+
+def load_plan_inputs(path: Path) -> dict:
+    """The settings file as a dict. Raises PlanInputsError if it's missing or isn't a YAML mapping."""
+    try:
+        inputs = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise PlanInputsError(f"no settings file at {path}: copy backend/config.example.yaml") from None
+    except yaml.YAMLError:  # its text quotes the file, which holds health data
+        raise PlanInputsError(f"settings file {path} isn't valid YAML") from None
+    if not isinstance(inputs, dict):
+        raise PlanInputsError(f"settings file {path} must hold one setting per line, e.g. goal: 5k")
+    return inputs
+
+
+def _is_whole(value, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def _is_text_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _target_date(value, start: date, goal_type: str) -> date:
+    if value is None:
+        return start + timedelta(weeks=DEFAULT_WEEKS[goal_type], days=-1)
+    try:
+        target = date.fromisoformat(value) if isinstance(value, str) else date(value.year, value.month, value.day)
+    except (AttributeError, TypeError, ValueError):
+        raise PlanInputsError("target_date must be a date like 2027-02-28, or blank") from None
+    if target < start or weeks_between(start, target) > MAX_WEEKS:
+        raise PlanInputsError(f"target_date must be from {start.isoformat()} and at most {MAX_WEEKS} weeks on")
+    return target
+
+
+def goal_from_inputs(inputs: dict, today: date) -> dict:
+    """The planner's goal from the settings: next Monday to the target date (or the goal's default length)."""
+    goal_type = inputs.get("goal")
+    if goal_type not in DEFAULT_WEEKS:
+        raise PlanInputsError(f"goal must be one of {', '.join(DEFAULT_WEEKS)}")
+    try:
+        split = check_weekly_split(inputs.get("run_days"), inputs.get("strength_days", 0))
+    except WeeklySplitError as error:
+        raise PlanInputsError(str(error)) from None
+    if split.strength_days > 0:
+        raise PlanInputsError("strength_days must be 0: strength days wait for ADR-007")
+    if inputs.get("running_background") not in BACKGROUNDS:
+        raise PlanInputsError(f"running_background must be one of {', '.join(BACKGROUNDS)}")
+    if not _is_whole(inputs.get("runs_per_week_now"), 0, 7):
+        raise PlanInputsError("runs_per_week_now must be a whole number from 0 to 7")
+    for field in ("injuries", "health_conditions"):
+        if not _is_text_list(inputs.get(field, [])):
+            raise PlanInputsError(f"{field} must be a list, e.g. [] or [left knee]")
+    age = inputs.get("age")
+    if age is not None and not _is_whole(age, 10, 100):
+        raise PlanInputsError("age must be blank or a whole number from 10 to 100")
+
     start = today + timedelta(days=7 - today.weekday())
-    target = start + timedelta(weeks=10, days=-1)
+    target = _target_date(inputs.get("target_date"), start, goal_type)
     return {
-        "goal_type": "5k", "start_date": start.isoformat(), "target_date": target.isoformat(),
+        "goal_type": goal_type, "start_date": start.isoformat(), "target_date": target.isoformat(),
         "weeks_total": weeks_between(start, target), "run_days": split.run_days,
-        "strength_days": split.strength_days, "ability": "getting-back", "runs_per_week_now": 2, "injuries": [],
+        "strength_days": split.strength_days, "ability": inputs["running_background"],
+        "runs_per_week_now": inputs["runs_per_week_now"], "injuries": inputs.get("injuries", []),
+        "age": age, "health_conditions": inputs.get("health_conditions", []),
     }
+
+
+class PlanGenerationError(ValueError):
+    """A fixed message: the plan can't be saved, so nothing was asked or saved."""
+
+
+def _check_no_current_plan(database: Database, user_id: str, start_date: str) -> None:
+    """Refuse before the paid call when saving would clash with a plan already in the database."""
+    if database.execute("SELECT id FROM plans WHERE user_id = ? AND status IN ('active', 'paused')", (user_id,)):
+        raise PlanGenerationError("a plan already exists (active or paused); nothing was asked or saved")
+    # A plan finished or replaced by hand can leave planned runs; the one-run-a-day index would fail the save.
+    if database.execute(
+        "SELECT w.id FROM workouts w JOIN plans p ON p.id = w.plan_id WHERE w.user_id = ? AND w.status = 'planned'"
+        " AND p.status NOT IN ('active', 'paused') AND w.scheduled_date >= ? LIMIT 1", (user_id, start_date),
+    ):
+        raise PlanGenerationError("an old plan still has planned runs; nothing was asked or saved")
+
+
+RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type; every other run session is 'run'
+
+
+def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
+    """Save a checked plan and its runs in one transaction. Returns (plan id, runs saved, strength sessions left out).
+
+    Strength sessions wait for ADR-007: workouts.type has no strength, so they're counted and skipped.
+    """
+    plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
+    statements = [(
+        "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week, status,"
+        " start_date, weeks_total, rationale, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)",
+        (plan_id, user_id, goal["goal_type"], goal["target_date"], goal["run_days"], goal["strength_days"],
+         goal["start_date"], goal["weeks_total"], plan["rationale"], created_at),
+    )]
+    runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
+    statements += [(
+        "INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, steps_json, planned_duration_s,"
+        " session_type, why_today, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)",
+        (str(uuid.uuid4()), user_id, plan_id, workout["date"], RUN_TYPES.get(workout["session_type"], "run"),
+         workout["title"], json.dumps(coros_steps(workout["blocks"])), block_seconds(workout["blocks"]),
+         workout["session_type"], workout["why_today"], created_at),
+    ) for workout in runs]
+    database.batch(statements)  # one transaction on both back ends: a failure saves nothing
+    return plan_id, len(runs), len(plan["workouts"]) - len(runs)
 
 
 def generate_plan(creds: dict, goal: dict, client=None) -> dict:
@@ -75,18 +198,42 @@ def format_plan(result: dict) -> str:
     usage = result.get("usage") or {}
     lines.append(
         f"(tokens in/out: {usage.get('input_tokens')}/{usage.get('output_tokens')}; "
-        f"took {result.get('duration_ms')} ms. Nothing was saved.)"
+        f"took {result.get('duration_ms')} ms)"
     )
     return "\n".join(lines)
 
 
-def main() -> int:
-    creds = fill_from_env(get_secrets(), ("CLAUDE_API_KEY",))
-    goal = example_goal(datetime.now(MELBOURNE).date())
-    print(f"Goal: {goal['goal_type']}, {goal['start_date']} to {goal['target_date']} ({goal['weeks_total']} weeks)")
-    result = generate_plan(creds, goal)
-    print(format_plan(result))
-    return 0 if result["ok"] else 1
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m backend.plan_generation", description=__doc__.splitlines()[0])
+    parser.add_argument("--dry-run", action="store_true", help="print the plan; write nothing")
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="the settings file (default: %(default)s)")
+    parser.add_argument("--user-id", help="whose plan (default: the only user)")
+    args = parser.parse_args(argv)
+    with cli_failures((PlanInputsError, PlanGenerationError)) as stage:
+        today = datetime.now(MELBOURNE).date()
+        goal = goal_from_inputs(load_plan_inputs(args.config), today)
+        print(f"Goal: {goal['goal_type']}, {goal['start_date']} to {goal['target_date']} ({goal['weeks_total']} weeks)")
+        secrets = fill_from_env(get_secrets(), ("CLAUDE_API_KEY",))
+        if not args.dry_run:  # every refusal comes before the paid call
+            database = connect(secrets)
+            print(f"database: {backend_name(database)}")
+            user_id = resolve_user_id(database, args.user_id)
+            _check_no_current_plan(database, user_id, goal["start_date"])
+        stage.name = "plan generation"
+        result = generate_plan(secrets, goal)
+        print(format_plan(result))
+        if not result["ok"]:
+            return 1
+        if args.dry_run:
+            print("Dry run: nothing was saved.")
+            return 0
+        stage.name = "database"
+        _, saved, skipped_strength = save_plan(database, user_id, goal, result["plan"], datetime.now(timezone.utc))
+        print(f"saved: {goal['weeks_total']} weeks, {saved} runs ({skipped_strength} strength sessions left out)")
+        print("saved; if the COROS sync fails, the nightly check (or python -m backend.calendar_sync) adds the week")
+        stage.name = "COROS sync"
+        sync_calendar(database, secrets, user_id, today)
+        return 0
 
 
 if __name__ == "__main__":

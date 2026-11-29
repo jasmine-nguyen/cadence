@@ -21,6 +21,8 @@ MUST_BE_IGNORED = [
     # Local database (holds cycle data)
     "backend/.data/cadence.db",
     "backend/.data/cadence.db-wal",
+    # Goal settings (age, health conditions)
+    "backend/config.yaml",
     # Terraform state and variables (state can hold secret values)
     "infra/main/terraform.tfstate",
     "infra/main/terraform.tfstate.backup",
@@ -31,6 +33,7 @@ MUST_BE_IGNORED = [
 
 MUST_BE_COMMITTABLE = [
     ".env.example",
+    "backend/config.example.yaml",
     "infra/main/.terraform.lock.hcl",
     "infra/bootstrap/.terraform.lock.hcl",
 ]
