@@ -1,9 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { clearSession, restoreSession } from '@/auth/session';
+import { failToConnect, restoreFetch } from '@/test-support/cognito';
 
-jest.mock('@/config', () => ({
-  cadenceConfig: { region: 'ap-southeast-2', userPoolClientId: 'test-client', apiUrl: '', userPoolId: 'ap-southeast-2_test' },
-}));
+jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);
 
 // The iOS keychain, kept in memory.
 jest.mock('expo-secure-store', () => {
@@ -15,16 +14,12 @@ jest.mock('expo-secure-store', () => {
   };
 });
 
-const realFetch = globalThis.fetch;
-afterEach(() => {
-  globalThis.fetch = realFetch;
-});
+afterEach(restoreFetch);
 
 test('sign out revokes the login with Cognito and forgets it on the phone even when offline', async () => {
   await SecureStore.setItemAsync('cadence.refreshToken', 'stored-refresh-token');
   await SecureStore.setItemAsync('cadence.email', 'jas@example.com');
-  const fake = jest.fn().mockRejectedValue(new TypeError('Network request failed'));
-  globalThis.fetch = fake as unknown as typeof fetch;
+  const fake = failToConnect();
 
   await expect(clearSession()).resolves.toBeUndefined();
 

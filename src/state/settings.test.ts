@@ -1,5 +1,5 @@
 import type { Me } from '@/api/server';
-import { settingsFromMe, settingsPatch } from '@/state/settings';
+import { displayTime, settingsFromMe, settingsPatch } from '@/state/settings';
 import type { SettingsState } from '@/state/types';
 
 // What the screen holds before /me arrives; corosConnected isn't the server's to set.
@@ -51,5 +51,17 @@ describe('settings saved on the server show on the Settings screen and save back
     const change = { dailyReminder: true, units: 'mi', shoeThresholdKm: 650 } as const;
     const shown = settingsFromMe(me(settingsPatch(change)), { ...base, corosConnected: false });
     expect(shown).toEqual({ ...change, reminderTime: '6:00 PM', corosConnected: false });
+  });
+
+  // [A9] Any 'HH:MM' the server accepts reads as a 12-hour time.
+  it.each([
+    ['00:00', '12:00 AM'],
+    ['00:30', '12:30 AM'],
+    ['09:05', '9:05 AM'],
+    ['11:59', '11:59 AM'],
+    ['12:00', '12:00 PM'],
+    ['23:59', '11:59 PM'],
+  ])('a saved reminder at %s shows as %s', (saved, shown) => {
+    expect(displayTime(saved)).toBe(shown);
   });
 });

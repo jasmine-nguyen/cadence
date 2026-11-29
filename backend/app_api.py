@@ -76,7 +76,7 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
 
 # The only settings `PATCH /me` may change: reply key → column. Column names come from here, never the request.
 _SETTINGS_COLUMNS = {"units": "units", "reminderTime": "reminder_time", "shoeThresholdKm": "shoe_threshold_km"}
-_REMINDER_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_REMINDER_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")  # ASCII digits only: \d takes any script's
 
 
 def _valid_setting(key: str, value: Any) -> bool:

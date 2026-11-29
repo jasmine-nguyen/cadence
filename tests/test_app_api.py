@@ -509,3 +509,38 @@ def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreig
         assert (response.status, response.body) == (status, reply), case
     assert _me(database, sub) == expected
     assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
+
+
+def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past_them(backend_db):
+    # [A10]
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    _me(database, sub)
+
+    accepted = [
+        {"shoeThresholdKm": 300},
+        {"shoeThresholdKm": 800},
+        {"reminderTime": "00:00"},
+        {"reminderTime": "23:59"},
+        {"units": "km"},
+    ]
+    for change in accepted:
+        response = _patch_me(database, _claims(sub), change)
+        assert (response.status, {key: response.body[key] for key in change}) == (200, change), change
+
+    saved = _me(database, sub)
+    refused = [
+        {"reminderTime": "24:00"},
+        {"reminderTime": "18:60"},
+        {"reminderTime": "8:00"},
+        {"reminderTime": 1800},
+        {"reminderTime": "1٨:00"},  # a non-ASCII digit isn't HH:MM
+        {"units": None},
+        {"shoeThresholdKm": None},
+        {"shoeThresholdKm": 500.0},
+    ]
+    for change in refused:
+        response = _patch_me(database, _claims(sub), change)
+        assert (response.status, response.body) == (400, {"error": "bad settings"}), change
+    assert _me(database, sub) == saved
