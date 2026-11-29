@@ -222,6 +222,12 @@ TONIGHT_CASES = {
         _tonight([_today("w-0", "done")],
                  [_upcoming("w-2", "2026-11-25", 1, "easy_run"), _upcoming("w-3", "2026-11-28", 1, "easy_run")]),
         sample_adjustment(change("move", "w-3", "2026-11-28", "2026-11-26")), False),
+    # She missed today's run but ran from Runna's entry: Mon (done), Tue (that run) and Wed (Friday's run moved).
+    "move_next_to_todays_unplanned_run_makes_three_in_a_row": (
+        dict(_tonight([_today("w-1", "missed")], [_upcoming("w-3", "2026-11-27", 1, "easy_run")],
+                      week_so_far=[{"date": "2026-11-23", "week": 1, "session_type": "easy_run"}]),
+             unplanned_runs=[{"date": "2026-11-24", "sport_name": "Run", "minutes": 30}]),
+        sample_adjustment(change("move", "w-3", "2026-11-27", "2026-11-25")), False),
     # workouts.type has no strength yet, so even upper-body strength can't be added.
     "add_upper_body_strength": (
         _tonight([_today("w-1", "missed")], [_upcoming("w-2", "2026-11-27", 1, "easy_run")]),

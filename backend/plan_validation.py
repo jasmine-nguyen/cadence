@@ -272,6 +272,9 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     week_of = _week_finder(before_items, situation.get("plan_start_date"))
     held = list(situation.get("week_so_far", []))
     held += [dict(o, week=week) for o in done_today for week in sorted(week_of(_date(today)))]
+    # Runs she did today from another app's entry (Runna) are run days too.
+    held += [{"date": run["date"], "session_type": "run", "week": week}
+             for run in situation.get("unplanned_runs", []) for week in sorted(week_of(_date(run["date"]))) or [None]]
 
     def hard_view(items: dict) -> list[dict]:
         # A moved or new workout counts in every plan week its date could fall in: when the coming week can't
