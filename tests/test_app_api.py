@@ -157,7 +157,7 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
         "avgPace": "–", "avgHr": "–", "splits": [],
     }
 
-    # A run's page: the same row (no splits saved yet). Another user's, a not-done or an unknown id is 404.
+    # A run's page: the same row. Another user's, a not-done or an unknown id is 404.
     detail = handle_request(database, "GET", "/activities/aug-easy", _claims(sub), None, JAS_EMAIL)
     assert (detail.status, detail.body) == (200, aug_easy)
     for workout_id in ("theirs", "missed", "planned", "nope"):

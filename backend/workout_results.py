@@ -29,10 +29,11 @@ _SAVE_MISSED_SQL = "UPDATE workouts SET status = 'missed' WHERE id = ? AND user_
 # replaced) means the run is saved, so the insert is skipped.
 _SAVE_UNPLANNED_RUN_SQL = (
     "INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, status, coros_activity_id,"
-    " actual_duration_s, actual_distance_km, actual_avg_hr, actual_started_at, actual_splits_json, created_at)"
-    " VALUES (?, ?, NULL, ?, 'run', ?, 'done', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+    " actual_duration_s, actual_distance_km, actual_avg_hr, actual_started_at, created_at)"
+    " VALUES (?, ?, NULL, ?, 'run', ?, 'done', ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
 )
-# A rerun fills in splits an earlier night couldn't read; saved splits are never overwritten.
+# Splits for an unplanned run, on its first save or a rerun after a night that couldn't read them;
+# saved splits are never overwritten.
 _FILL_UNPLANNED_SPLITS_SQL = (
     "UPDATE workouts SET actual_splits_json = ?"
     " WHERE coros_activity_id = ? AND user_id = ? AND plan_id IS NULL AND actual_splits_json IS NULL"
@@ -67,9 +68,10 @@ def save_day_results(
         activity_id = str(a["activity_id"])
         statements.append((_SAVE_UNPLANNED_RUN_SQL, (
             str(uuid.uuid4()), user_id, day.isoformat(), a["sport_name"], activity_id,
-            a["duration_s"], a["distance_km"], a["avg_hr"], a["started_at"], splits_json(activity_id), created_at,
+            a["duration_s"], a["distance_km"], a["avg_hr"], a["started_at"], created_at,
         )))
-        if splits_json(activity_id):
-            statements.append((_FILL_UNPLANNED_SPLITS_SQL, (splits_json(activity_id), activity_id, user_id)))
+        run_splits = splits_json(activity_id)
+        if run_splits:
+            statements.append((_FILL_UNPLANNED_SPLITS_SQL, (run_splits, activity_id, user_id)))
     if statements:
         database.batch(statements)

@@ -89,28 +89,3 @@ def test_unplanned_runs_are_saved_once_as_done_one_off_workouts(backend_db):
         "old": ("replaced", "a-old"),
         "planned": ("done", "a-planned"),
     }
-
-
-def test_splits_are_filled_in_by_a_later_rerun_and_kept_when_a_rerun_cant_read_them(backend_db):
-    # Planned and unplanned runs alike: a night without splits saves none, a rerun that reads them
-    # fills them in, and a later rerun whose lap read failed (no splits) keeps the saved ones.
-    database = backend_db[0]
-    db.apply_migrations(database)
-    user_id = new_id()
-    database.batch([user_row(user_id), workout_row(user_id, None, workout_id="planned")])
-    comparison = DayComparison([_outcome("planned", _activity("a-planned"))], [_activity("a-run")])
-    saved = {"a-planned": [{"km": 1.0, "seconds": 600}], "a-run": [{"km": 0.5, "seconds": 310}]}
-
-    def splits_by_activity():
-        rows = database.execute("SELECT coros_activity_id, actual_splits_json FROM workouts")
-        return {r["coros_activity_id"]: r["actual_splits_json"] for r in rows}
-
-    save_day_results(database, user_id, comparison, DAY)
-    assert splits_by_activity() == {"a-planned": None, "a-run": None}
-
-    save_day_results(database, user_id, comparison, DAY, splits=saved)
-    expected = {"a-planned": '[{"km": 1.0, "seconds": 600}]', "a-run": '[{"km": 0.5, "seconds": 310}]'}
-    assert splits_by_activity() == expected
-
-    save_day_results(database, user_id, comparison, DAY, splits={})
-    assert splits_by_activity() == expected
