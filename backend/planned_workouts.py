@@ -3,7 +3,7 @@
 Live means either ad-hoc (`plan_id` NULL) or of an active plan: a paused plan's runs are live
 again only once it's resumed. The calendar sync reads live 'planned' rows; the nightly check reads today's live
 'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before. Neither reads the done one-offs the nightly
-check saves for unplanned runs.
+check saves for unplanned runs; the held read of past days (for the planner's weekly rules) does.
 """
 
 import json
@@ -18,18 +18,22 @@ _LIVE_SELECT_SQL = (
     " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.user_id = ? AND w.status IN ({statuses}) AND w.scheduled_date BETWEEN ? AND ?"
     " AND (w.plan_id IS NULL OR p.status = 'active')"
-    # One-off runs the nightly check saved: a rerun sees their activities as extras again, so its
-    # decision doesn't change.
-    " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
+    "{one_offs}"
     " ORDER BY {order}"
 )
-_LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(extra_columns="", statuses="'planned'", order="w.scheduled_date")
+# One-off runs the nightly check saved: a rerun sees their activities as extras again, so its decision doesn't change.
+_NO_ONE_OFFS = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
+_LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(
+    extra_columns="", statuses="'planned'", one_offs=_NO_ONE_OFFS, order="w.scheduled_date")
 _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.status, w.coros_activity_id",
     statuses="'planned', 'done', 'missed'",
+    one_offs=_NO_ONE_OFFS,
     order="w.created_at, w.id",
 )
-_LIVE_HELD_SQL = _LIVE_SELECT_SQL.format(extra_columns="", statuses="'planned', 'done'", order="w.scheduled_date")
+# Past days, so it keeps the one-offs: a run she did counts for run days in a row whoever's entry it came from.
+_LIVE_HELD_SQL = _LIVE_SELECT_SQL.format(
+    extra_columns="", statuses="'planned', 'done'", one_offs="", order="w.scheduled_date")
 
 
 def read_planned_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
@@ -43,7 +47,8 @@ def read_day_workouts(database: Database, user_id: str, day: str) -> list[dict]:
 
 
 def read_held_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
-    """The user's live workouts from first_day to last_day still planned or done (not missed), by date."""
+    """The user's live workouts from first_day to last_day still planned or done (not missed), by date,
+    including the done one-offs saved for unplanned runs."""
     return database.execute(_LIVE_HELD_SQL, (user_id, first_day, last_day))
 
 

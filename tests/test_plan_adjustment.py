@@ -513,3 +513,39 @@ def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_i
 
     assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
     assert _workouts(database, user_id) == [("2026-11-22", "done"), ("2026-11-23", "done"), ("2026-11-26", "planned")]
+
+
+def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_cap(backend_db, monkeypatch):
+    # [A11] Monday 23 Nov is day 1 of plan week 2; Sunday's intervals were week 1. Swapping Friday's easy run for
+    # intervals is this week's first hard session, so it's saved.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("sunday", "2026-11-22", "done", "intervals"), ("today", "2026-11-23", "missed"),
+        ("fri", "2026-11-27", "planned"))
+    intervals = dict(_new_run("2026-11-27", "intervals", "Intervals"), week=2)
+    reply = json.dumps(sample_adjustment(change("modify", ids["fri"], "2026-11-27", "2026-11-27", workout=intervals)))
+    client = FakeClient(text=reply)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch, today=date(2026, 11, 23),
+                      now=datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc))
+
+    assert (outcome.ok, len(client.calls)) == (True, 1), outcome
+    assert _nightly_data(client.calls[0])["week_so_far"] == [
+        {"date": "2026-11-22", "week": 1, "session_type": "intervals"}]
+
+
+def test_a_move_after_an_unplanned_run_yesterday_and_a_run_today_making_three_in_a_row_is_refused(
+        backend_db, monkeypatch):
+    # [A12] Yesterday she ran from Runna's entry (saved as a done one-off, no plan) and ran today's planned run.
+    # Moving Thursday's run to tomorrow makes three run days in a row; nothing may be saved.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("sunday_missed", "2026-11-22", "missed"), ("sunday_ran", "2026-11-22", "done", "easy_run", False),
+        ("today", "2026-11-23", "done"), ("thu", "2026-11-26", "planned"))
+    comparison = DayComparison(outcomes=[WorkoutOutcome(ids["today"], "Easy run", "completed", "a", 30.0, 30, None)],
+                               extras=[])
+    client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["thu"], "2026-11-26", "2026-11-24"))))
+
+    outcome = _adjust(database, user_id, comparison, client, monkeypatch, today=date(2026, 11, 23),
+                      now=datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc))
+
+    assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
+    assert ("2026-11-24", "planned") not in _workouts(database, user_id)

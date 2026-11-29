@@ -99,7 +99,7 @@ def _active_plan(database: Database, user_id: str) -> dict | None:
 
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
                     coros: CorosSession) -> dict | None:
-    """Tonight's data for the planner, or None with no active plan. Only the plan's own runs (no ad-hoc ones),
+    """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
     and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet)."""
     plan = _active_plan(database, user_id)
     if plan is None:
@@ -124,11 +124,12 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         database, user_id, tomorrow.isoformat(), (today + timedelta(days=7)).isoformat()) if row["plan_id"] == plan["id"]]
     # This plan week so far for the hard-session cap, and always yesterday (whatever its plan week) for three runs
     # in a row: changes land from tomorrow, so yesterday-today-tomorrow is the only run of three reaching back.
-    # Each item carries its own week, so last week's run doesn't count in this week's cap.
+    # Each item carries its own week, so last week's run doesn't count in this week's cap. Runs she did without a
+    # Cadence entry (done one-offs, no plan) count too: a run from Runna's entry is still a run day.
     week_start = min(start + timedelta(weeks=week(today.isoformat()) - 1), yesterday)
     week_so_far = [{key: item(row)[key] for key in ("date", "week", "session_type")}
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
-                   if row["plan_id"] == plan["id"]]
+                   if row["plan_id"] in (plan["id"], None)]
     life_events = database.execute(
         "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
         " AND (end_date IS NULL OR end_date >= ?) ORDER BY start_date", (user_id, today.isoformat(), today.isoformat()))
