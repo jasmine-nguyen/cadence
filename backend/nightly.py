@@ -98,10 +98,9 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     planner_failure = None
     if result.needs_planner:
         print("run_nightly: planner needed")
-        if split is not None:  # no active plan: nothing to adjust
-            if stage is not None:
-                stage.name = "planner"
-            planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, coros, client, result)
+        if stage is not None:
+            stage.name = "planner"
+        planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, coros, client, result)
     _sync_calendar(database, creds, user_id, today, coros)  # after the adjustment: the watch gets the new week
     if planner_failure:
         raise PlannerError(f"planner failed (status={planner_failure})")
