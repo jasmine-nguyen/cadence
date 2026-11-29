@@ -7,7 +7,7 @@ Create the root venv once (in a worktree too: each needs its own), and install a
 # Architecture
 
 - **Expo app** in `app/` (screens; Expo Router owns this folder) and `src/` (components, state, theme).
-- **Python nightly job** in `backend/`. `run_nightly()` in `backend/nightly.py` runs locally with no AWS; `handler.py` is the only Lambda-aware file. `backend/requirements.txt` is separate from the root `requirements.txt` (build-graph tooling).
+- **Python nightly job** in `backend/`. `run_nightly()` in `backend/nightly.py` runs locally with no AWS; `handler.py` is the only Lambda-aware file (nightly `handler` and the app server's `api_handler`, which serves `backend/app_api.py` behind a Cognito login). `backend/requirements.txt` is separate from the root `requirements.txt` (build-graph tooling).
 - **Terraform** in `infra/bootstrap/` (S3 state bucket, run once) and `infra/main/` (Lambda, Scheduler, IAM, secret, logs).
 - **Data and secrets:** Turso (SQLite locally); AWS Secrets Manager (`.env` locally).
 

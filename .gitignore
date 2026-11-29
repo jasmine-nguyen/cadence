@@ -66,8 +66,12 @@ backend/.data/
 backend/build/
 backend/package/
 
-# Local credentials file
+# Plan-generation goal settings (age, health conditions); config.example.yaml is committed
+backend/config.yaml
+
+# Local credentials files
 creds.json
+api-creds.json
 
 # Terraform (.terraform.lock.hcl IS committed)
 .terraform/

@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from backend.cli_errors import CliError, cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosReader
 from backend.db import connect
-from backend.plan_generation import format_failure
+from backend.workout_planner import format_failure
 from backend.workout_planners.claude import ClaudePlanner, make_client
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split

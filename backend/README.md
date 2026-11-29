@@ -47,8 +47,8 @@ backend/.venv/bin/python -m backend.lambda_package
 It writes `backend/build/cadence-lambda.zip` (gitignored), the file Terraform
 deploys. GitHub builds this zip itself, in a job with no AWS login, and releases
 it on merge (see `infra/main/README.md`). Inside: `backend/` (`.py` source, `prompts/`, `migrations/*.sql`,
-`*.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
-caches or `__pycache__`.
+`*.yaml` except `config.yaml`) plus the deps at the top level. Never `.env`, `.venv`, `.data`, token
+caches, `__pycache__` or `config.yaml` (it holds health data; the Lambda doesn't read it).
 
 - Deps are installed as linux/arm64 (`manylinux2014_aarch64`) CPython 3.12
   wheels, not the Mac's. coros-mcp is built from its pin in `requirements.txt`
@@ -92,18 +92,26 @@ returns a `dict[str, str]`:
 - **On the Mac:** otherwise it reads `.env` in the repo root. Copy
   `.env.example`, then `chmod 600 .env`. `.env` is gitignored.
 
-The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
-`COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `CLAUDE_API_KEY`,
-`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and (pending ADR-007)
-`SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION`,
-`SPEEDIANCE_DEVICE_TYPE`. Terraform creates it empty; set the value yourself:
+There are two secrets, each one JSON object with the same key names as `.env`:
+
+- **`cadence/prod`** (the nightly job): `COROS_EMAIL`, `COROS_PASSWORD`,
+  `COROS_REGION`, `CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and
+  (pending ADR-007) `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION`,
+  `SPEEDIANCE_DEVICE_TYPE`.
+- **`cadence/api`** (the app's server, open to the internet): only
+  `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` and `CADENCE_API_ALLOWED_EMAIL` (the
+  only login it serves), so a break-in can't reach the COROS or Claude keys.
+
+Terraform creates both empty; set the values yourself:
 
 ```sh
 aws secretsmanager put-secret-value --secret-id cadence/prod --secret-string file://creds.json
-rm creds.json   # creds.json is gitignored, but don't keep it around
+jq '{TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, CADENCE_API_ALLOWED_EMAIL}' creds.json > api-creds.json
+aws secretsmanager put-secret-value --secret-id cadence/api --secret-string file://api-creds.json
+rm creds.json api-creds.json   # gitignored, but don't keep them around
 ```
 
-`infra/main` sets `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
+`infra/main` sets `CADENCE_AWS_SECRET_ID` on each Lambda to its own secret's ARN
 and allows `secretsmanager:GetSecretValue` on that ARN only.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values.
@@ -128,8 +136,8 @@ turso db tokens create cadence          # -> TURSO_AUTH_TOKEN
 ```
 
 You can give the token an expiry with `--expiration 90d`; then create a new one
-before it runs out and update `.env` and the secret. Put both values in `.env` and
-in `cadence/prod` (see Secrets above).
+before it runs out and update `.env` and both secrets. Put both values in `.env`,
+`cadence/prod` and `cadence/api` (see Secrets above).
 
 ### Migrations and the connection check
 
@@ -167,6 +175,9 @@ both back ends.
 - `plans.paused_until`: the last paused day when a return date was given (`pause --back`),
   NULL when paused until resumed by hand. The plan stays paused until it's resumed; the
   nightly check resumes it on that day.
+- `0004_add_plan_reasons.sql`: `workouts.why_today` and `workouts.session_type` (the
+  planner's kind of run, finer than `type`), `plans.rationale`. Written by
+  `plan_generation.py`; a resume copies them to the moved runs.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -225,6 +236,83 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
 
+## App server (`app_api.py`)
+
+The app calls one HTTP API (API Gateway). Its JWT authorizer checks the Cognito
+login and refuses anything else with 401 before any code runs. Every request then
+goes to the `cadence-api` Lambda (same zip as the nightly job):
+`handler.api_handler` reads the login's claims, `db.connect(get_secrets())` opens
+the same database, and `app_api.handle_request` runs the route.
+
+- **The user is the login.** `user_id` is always the login's `sub`; a `user_id` in
+  the request is ignored.
+- **Only Jas.** Only a verified login whose email equals `CADENCE_API_ALLOWED_EMAIL`
+  (any case) is served. Anyone else gets 403 and nothing is written: the nightly job
+  needs exactly one user. A missing key refuses everyone.
+- **First `GET /me`** creates the `users` row from the login. If a row already has
+  that email under another id (a hand-made test user), it returns 409 and changes nothing.
+- **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
+  The event (which holds the token) is never logged.
+- The secret is read once per warm Lambda, so a changed allowed email takes effect
+  after the next cold start (or a config update to `cadence-api`).
+
+**Adding an address:** write one function `def get_thing(database, request) -> Response`
+in `app_api.py`, add one line to `ROUTES` (`"GET /workouts/{id}": get_workout`; the
+`{id}` segment arrives in `request.path_params`), and test it in `tests/test_app_api.py`.
+The API has one `$default` route, so there's no Terraform change.
+
+### First time
+
+1. Add `CADENCE_API_ALLOWED_EMAIL` (Jas's login email) to the `cadence/api` secret
+   (see Secrets). A copy left in `cadence/prod` is unused and can be removed by hand.
+2. Remove any hand-made test user (like the `'jas'` row in the calendar-sync check
+   below). First check it has no plans:
+
+   ```sql
+   SELECT COUNT(*) FROM plans WHERE user_id = 'jas';
+   ```
+
+   If that isn't 0, stop and ask: foreign keys are on, so the delete fails while
+   the user has plans. If it is 0:
+
+   ```sql
+   DELETE FROM users WHERE id = 'jas';
+   ```
+
+3. Sign up, confirm with the emailed code, log in and call the server:
+
+   ```sh
+   CLIENT_ID=$(terraform -chdir=infra/main output -raw user_pool_client_id)
+   API_URL=$(terraform -chdir=infra/main output -raw api_url)
+   aws cognito-idp sign-up --client-id "$CLIENT_ID" --username "$EMAIL" --password "$PASSWORD"
+   aws cognito-idp confirm-sign-up --client-id "$CLIENT_ID" --username "$EMAIL" --confirmation-code 123456
+   ID_TOKEN=$(aws cognito-idp initiate-auth --client-id "$CLIENT_ID" --auth-flow USER_PASSWORD_AUTH \
+     --auth-parameters USERNAME="$EMAIL",PASSWORD="$PASSWORD" --query AuthenticationResult.IdToken --output text)
+   curl -H "Authorization: Bearer $ID_TOKEN" "${API_URL%/}/me"
+   ```
+
+   Send the **ID token**, not the access token: the authorizer checks its audience
+   (the client id), and only the ID token carries the email.
+
+### Addresses the screens need
+
+Each screen card builds its own; the shapes are in `src/state/types.ts`.
+
+| Address | Shape (`types.ts`) | Card |
+| --- | --- | --- |
+| `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
+| `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
+| `GET /today` | `TodayState`, `Workout` | CAD-37 |
+| `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
+| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
+| `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
+| `GET /insights` | `InsightsData` | CAD-9 |
+| `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
+| `POST /check-in` | `CheckinReason` | CAD-44 |
+| `GET /settings`, `PATCH /settings` | `SettingsState` | CAD-10 |
+
+The app's login screens are CAD-11.
+
 ## Suggest a week
 
 Reads your COROS data (last 28 days of activities, nightly sleep-HRV, resting
@@ -256,18 +344,32 @@ It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
 
 It runs on the Mac only until the nightly Lambda exists.
 
-## Plan generation preview
+## Plan generation
 
-Asks Claude for a new multi-week plan for a fixed example goal (5K, 10 weeks
-from next Monday, 4 run days, no strength) and prints it week by week.
-**Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`.
+Asks Claude for a new multi-week plan for the goal in `backend/config.yaml`
+and prints it week by week. Copy `config.example.yaml` to `config.yaml` first:
+it's gitignored and never ships in the Lambda zip, because it holds age and
+health conditions. Those go to Claude only, and are never printed. Bad settings
+are refused before the paid call. The plan starts next Monday (Melbourne date);
+with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
+`--dry-run` writes nothing (no database, no COROS) and needs only
+`CLAUDE_API_KEY`.
+
+Without `--dry-run` it saves the checked plan and its runs in one transaction
+(`plans.rationale`; each run's `why_today`, `session_type` and heart-rate watch
+steps from `workout_steps.py`), then the calendar sync puts tomorrow plus 6 days
+on COROS; the nightly check adds the rest night by night. Strength sessions are
+left out until ADR-007. It refuses before the paid call when a plan already
+exists (active or paused) or an old plan still has planned runs from the start
+date on. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation [--user-id ID]
 ```
 
-Add `run_days strength_days` (e.g. `3 1`) to try another split; a split with no
-rest day stops before any Claude call.
+Watch heart-rate bands (LTHR 153, max 169): walk 90–120, easy run 100–135,
+steady 135–148, hard 148–162.
 
 **Cost:** one paid Claude Opus call per run, likely under US$1; two if the
 first reply fails the checks below.
@@ -283,6 +385,7 @@ one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked �
 `plan_validation.py` checks every new plan and adjustment before anything can
 use it: the shape first (status `malformed`, like bad JSON), then the coaching
 rules (status `invalid`). New plan: dates inside the plan and in the right week,
+every run has watch steps (blocks repeated at least once, steps over 0 seconds),
 one workout a date, exactly `run_days` runs a week (at most, in a part week at
 the end) and at most `strength_days` strength days, never three runs in a row,
 at most one interval or fartlek a week, no leg strength next

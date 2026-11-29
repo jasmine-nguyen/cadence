@@ -172,3 +172,9 @@ def parse_week(obj, plan_dates: list[str]) -> WeekPlan:
     if [day.date for day in parsed] != list(plan_dates):
         raise ValueError("dates don't match the requested week")
     return WeekPlan(days=parsed, rationale=rationale)
+
+
+def format_failure(label: str, result: dict) -> str:
+    """A failed result's line (e.g. "No plan: status=..."), then any problems its reply failed."""
+    return "\n".join([f"{label}: status={result.get('status')} error_type={result.get('error_type')}"]
+                     + [f"  - {problem}" for problem in result.get("problems", [])])

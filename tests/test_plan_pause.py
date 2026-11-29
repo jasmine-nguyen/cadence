@@ -60,6 +60,7 @@ def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(ba
         dict(day=melbourne_day(2), status="skipped", workout_id="skipped", **easy),
         dict(day=melbourne_day(3), workout_id="long", title="Long run", steps_json=long_steps, planned_duration_s=2700),
     )
+    database.execute("UPDATE workouts SET session_type = 'long_easy_run', why_today = 'Time on feet.' WHERE id = 'long'")
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     from backend.calendar_sync import sync_calendar
@@ -90,7 +91,7 @@ def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(ba
     assert _plan(database, plan_id) == ("active", None)
 
     rows = database.execute(
-        "SELECT id, scheduled_date, status, title, steps_json, planned_duration_s, adjustment_id"
+        "SELECT id, scheduled_date, status, title, steps_json, planned_duration_s, session_type, why_today, adjustment_id"
         " FROM workouts WHERE plan_id = ?",
         (plan_id,),
     )
@@ -102,12 +103,13 @@ def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(ba
         "long": (melbourne_day(3), "replaced"),
     }
     moved = sorted(
-        (r["scheduled_date"], r["status"], r["title"], r["steps_json"], r["planned_duration_s"])
+        (r["scheduled_date"], r["status"], r["title"], r["steps_json"], r["planned_duration_s"], r["session_type"],
+         r["why_today"])
         for i, r in by_id.items() if i not in ("yesterday", "easy", "skipped", "long")
     )
-    assert moved == [
-        (melbourne_day(3), "planned", "Easy run", easy_steps, 1800),
-        (melbourne_day(5), "planned", "Long run", long_steps, 2700),
+    assert moved == [  # the planner's kind of run and WHY TODAY line move with the run
+        (melbourne_day(3), "planned", "Easy run", easy_steps, 1800, None, None),
+        (melbourne_day(5), "planned", "Long run", long_steps, 2700, "long_easy_run", "Time on feet."),
     ]
     adjustment_ids = {r["adjustment_id"] for i, r in by_id.items() if i not in ("yesterday", "easy", "skipped", "long")}
     [adjustment] = database.execute(

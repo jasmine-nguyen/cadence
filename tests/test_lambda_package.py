@@ -93,7 +93,7 @@ def test_build_zips_backend_source_and_linux_arm64_deps_reproducibly_without_loc
         "backend/workout_planners/claude.py",
         "backend/prompts/coach_system.md",
         "backend/migrations/0001_create_core_tables.sql",
-        "backend/config.yaml",
+        "backend/config.example.yaml",
         "coros_mcp/__init__.py",
         "fake_dep/__init__.py",
     ):
@@ -105,6 +105,7 @@ def test_build_zips_backend_source_and_linux_arm64_deps_reproducibly_without_loc
         assert "__pycache__" not in parts and not name.endswith(".pyc"), name
         assert not name.startswith(("backend/build/", "backend/package/", "bin/")), name
     assert "backend/lambda_package.py" not in names
+    assert "backend/config.yaml" not in names  # Jas's goal settings hold health data
 
     assert (infos["fake_dep/tool"].external_attr >> 16) & 0o777 == 0o755
     assert (infos["backend/db.py"].external_attr >> 16) & 0o777 == 0o644

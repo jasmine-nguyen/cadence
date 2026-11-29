@@ -104,6 +104,20 @@ def _week_finder(items: list[dict]):
     return lambda day: {(day - hi).days // 7 + 1, (day - lo).days // 7 + 1}
 
 
+def _watch_steps_problems(workouts: list[dict]) -> list[str]:
+    """Runs whose blocks make no watch steps: the calendar sync would skip them, so they'd never reach COROS."""
+    problems = []
+    for workout in workouts:
+        if workout["session_type"] == "strength":
+            continue
+        blocks = workout["blocks"]
+        if not blocks or any(block["repeat"] < 1 or not block["steps"] for block in blocks) or any(
+                step["duration_s"] <= 0 for block in blocks for step in block["steps"]):
+            problems.append(f"{workout['date']}: a run needs blocks, each repeated at least once with steps "
+                            "of more than 0 seconds")
+    return problems
+
+
 def _hard_session_problems(workouts: list[dict]) -> list[str]:
     hard = Counter(w["week"] for w in workouts if w["session_type"] in HARD_SESSION_TYPES)
     return [f"week {week}: {count} interval/fartlek sessions; at most one a week" for week, count in
@@ -172,6 +186,7 @@ def check_new_plan(reply, goal: dict) -> list[str]:
         problems += _weekly_split_problems(f"week {week}", [w for w in workouts if w["week"] == week],
                                            goal["run_days"], goal["strength_days"], full)
     problems += _three_runs_in_a_row_problems(workouts)
+    problems += _watch_steps_problems(workouts)
     problems += _hard_session_problems(workouts)
     problems += _strength_next_to_run_problems(workouts)
 

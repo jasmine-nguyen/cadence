@@ -1,0 +1,11 @@
+# Goal settings for `python -m backend.plan_generation`. Copy to backend/config.yaml (gitignored: it holds
+# health data, which goes to Claude only) and fill it in.
+goal: 5k  # 5k | 10k | habit
+target_date:  # e.g. 2027-02-28; blank means 10 weeks (5k), 12 (10k) or 8 (habit) from next Monday; at most 26 weeks
+run_days: 4
+strength_days: 0  # must be 0 until ADR-007
+running_background: getting-back  # getting-back | new | occasional
+runs_per_week_now: 2  # 0-7
+injuries: []  # e.g. [left knee]
+age:  # blank or a whole number
+health_conditions: []  # e.g. [asthma]; the plan progresses more gently when these call for it

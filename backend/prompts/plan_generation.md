@@ -53,7 +53,10 @@ Code checks the run and strength counts, two-in-a-row and leg-strength rules bel
 
 ## Background
 
-Use `ability`, `runs_per_week_now` and `injuries` from the request to choose the starting volume. If unsure, start lower.
+Use `ability`, `runs_per_week_now`, `injuries`, `age` and `health_conditions` from the request to choose the starting volume. If unsure, start lower.
+
+- When `age` or a health condition calls for it (e.g. an older age, or a condition that limits effort), progress more gently than the 10% ceiling and add more rest.
+- Never name a health condition or give medical advice in `why_today` or `rationale`; make no medical claims.
 
 ## WHY TODAY
 

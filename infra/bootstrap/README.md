@@ -35,9 +35,10 @@ there by hand.
 so no AWS key is stored in GitHub. Two roles:
 
 - **`cadence-github-plan`**, the preview role. Only a PR run can assume it. It
-  reads only Cadence's own pieces (the `cadence-*` Lambda, schedule, roles and
-  log group, the `cadence/` secret's metadata, the `cadence-*` alert topic,
-  alarm and budget) and the current state file. An
+  reads only Cadence's own pieces (the `cadence-*` Lambdas, schedule, roles and
+  log groups, the `cadence/` secret's metadata, the `cadence-*` alert topic,
+  alarm and budget, the HTTP APIs, and user pools tagged `project = cadence`)
+  and the current state file. An
   explicit deny blocks secret values, log lines, table rows, old state versions,
   every other bucket's files, and any write or delete in S3, so the preview runs
   without taking the state lock. No ReadOnlyAccess: a PR runs the workflow from
@@ -45,8 +46,9 @@ so no AWS key is stored in GitHub. Two roles:
   is shared with Abundo.
 - **`cadence-github-apply`**, the release role. Only a push to `main` can assume
   it. It gets whole services on every resource (`lambda`, `iam`, `scheduler`,
-  `logs`, `secretsmanager`, `s3`, `tag`, `sns`, `cloudwatch`, `budgets`), like
-  Abundo, so it only needs widening for a new AWS service (decision B). **In practice it is admin of the whole AWS account:**
+  `logs`, `secretsmanager`, `s3`, `tag`, `sns`, `cloudwatch`, `budgets`,
+  `apigateway`, `cognito-idp`), like Abundo (decision B), so it needs widening
+  only when `infra/main` uses a new AWS service. **In practice it is admin of the whole AWS account:**
   with `iam:*` it can give itself any permission, and with `s3:*` and
   `secretsmanager:*` it can read every bucket and secret, including Abundo's
   Terraform state (its Google and Apple keys), one step from Abundo's bank data.
@@ -73,8 +75,12 @@ Other notes:
   immutable `repo:jasmine-nguyen@14210106/cadence@1301578324:…`), so the login
   works whichever form GitHub sends.
 - A new resource type in `infra/main` needs new reads in the preview role's
-  policy here; until then its preview goes red (nothing changes in AWS). The
-  release role needs adding to only for a new AWS service.
+  policy here; until then its preview goes red (nothing changes in AWS). A new
+  AWS service also needs adding to the release role, or its release fails.
+- **Apply a change here by hand before merging the PR that needs it.** From
+  `~/src/cadence` with that branch checked out: `cd infra/bootstrap`,
+  `terraform plan`, `terraform apply`. Until then the PR's preview is red, and
+  merging it would fail its release.
 
 ### Setting it up
 
