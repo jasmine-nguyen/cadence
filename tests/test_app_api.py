@@ -657,3 +657,29 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
     for workout_id in ("replaced", "ad-hoc", "theirs", "no-such-run"):
         response = _workout(database, sub, workout_id)
         assert (response.status, response.body) == (404, {"error": "not found"}), workout_id
+
+
+def test_workout_detail_can_skip_only_a_planned_run_of_an_active_plan_from_her_local_today(backend_db, monkeypatch):
+    # [A4] canSkip: planned + active plan + on or after today in Melbourne (not UTC). [A5] A run with no saved
+    # steps still opens, with its planned minutes and no blocks.
+    database = backend_db[0]
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    active = new_id()
+    database.batch([
+        plan_row(active, sub),
+        workout_row(sub, active, day="2026-11-25", workout_id="melbourne-today", planned_duration_s=1800),
+    ])
+
+    def detail(workout_id):
+        response = _workout(database, sub, workout_id)
+        assert response.status == 200, workout_id
+        return response.body
+
+    today = detail("melbourne-today")
+    assert (today["canSkip"], today["minutes"], today["blocks"], today["week"]) == (
+        True, 30, [], {"number": 2, "total": 8})
+
+    # The same planned run on a paused plan can't be skipped.
+    database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (active,))
+    assert detail("melbourne-today")["canSkip"] is False

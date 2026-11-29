@@ -82,3 +82,19 @@ describe('workoutViewFromReply', () => {
     });
   });
 });
+
+describe('workoutViewFromReply step rows', () => {
+  // [A6] A step Cadence didn't name (no effort) or with no heart-rate band still reads cleanly, and so does a long one.
+  it.each([
+    [{ kind: 'run', effort: null, durationS: 90, hrLow: 140, hrHigh: 150 }, '1 min 30 s', '140–150 bpm'],
+    [{ kind: 'run', effort: 'steady', durationS: 3600, hrLow: null, hrHigh: null }, '60 min', 'steady'],
+    [{ kind: 'walk', effort: null, durationS: 45, hrLow: null, hrHigh: null }, '45 s', undefined],
+  ] as const)('%o reads as %s · %s', (step, label, detail) => {
+    const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] });
+    expect(view.blocks).toEqual([{ index: 1, header: 'plain', steps: [{ label, detail, kind: step.kind }] }]);
+  });
+
+  it('a skip with no saved reason still says it was skipped', () => {
+    expect(workoutViewFromReply({ ...reply, status: 'skipped', skipReason: null }).skippedNote).toBe('Skipped');
+  });
+});
