@@ -9,7 +9,7 @@ name: Client tests
 # Caveat: if branch protection ever marks this a REQUIRED check, a path-skipped run
 # leaves the PR's check "pending" and can block merge — revisit paths if that's turned on.
 #
-# No Jest yet: when tests land, add a `test` job here (and a coverage floor later).
+# A coverage floor for the `test` job comes later.
 on:
   push:
     branches: [main]
@@ -19,6 +19,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"
+      - "jest.config.js"
       - "babel.config.js"
       - "app.json"
       - "metro.config.js"
@@ -30,6 +31,7 @@ on:
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"
+      - "jest.config.js"
       # Bundling config: these decide how Metro resolves, so the bundle job must run
       # when they change.
       - "babel.config.js"
@@ -83,3 +85,21 @@ jobs:
       # expo export refuses an output dir outside the project; dist/ is gitignored.
       - name: Build the phone bundle
         run: npx expo export -p ios --output-dir dist
+
+  # App tests (Jest, jest-expo preset): `*.test.ts` files next to their module in src/.
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: App tests
+        run: npm test -- --ci
