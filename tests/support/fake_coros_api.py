@@ -62,6 +62,11 @@ def _ymd(offset):
     return (datetime.now(MELBOURNE).date() + timedelta(days=offset)).strftime("%Y%m%d")
 
 
+def melbourne_happen_day(offset):
+    """COROS's happenDay (int YYYYMMDD) `offset` days from Melbourne's today."""
+    return int(_ymd(offset))
+
+
 class FakeCorosCalendar:
     PLAN_ID = 987654
 
@@ -91,7 +96,7 @@ class FakeCorosCalendar:
         """
         self.next_id += 1
         self.entries.append(
-            {"happenDay": int(_ymd(offset)), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs,
+            {"happenDay": melbourne_happen_day(offset), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs,
              "activity_id": activity_id}
         )
         return str(self.next_id)
