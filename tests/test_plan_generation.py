@@ -389,13 +389,13 @@ def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_leaving_stre
     assert all((w["plan_id"], w["status"], w["adjustment_id"]) == (plan_id, "planned", None) for w in workouts)
     by_day = {w["scheduled_date"]: w for w in workouts}
 
-    easy_walk = {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 80, "intensity_high": 125}
+    easy_walk = {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 90, "intensity_high": 120}
     first = by_day["2026-11-23"]  # week 1, Monday: walk 5, easy run 10, walk 5
     assert (first["type"], first["title"], first["session_type"]) == ("run", "Easy run", "easy_run")
     assert first["why_today"] == "Builds the habit gently."
     assert first["planned_duration_s"] == 1200
     assert json.loads(first["steps_json"]) == [
-        easy_walk, {"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 140},
+        easy_walk, {"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 135},
         easy_walk]
     assert parse_steps(first["steps_json"])[1] == 20
 
@@ -405,8 +405,8 @@ def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_leaving_stre
     intervals = by_day["2027-01-13"]  # week 8, Wednesday: walk 5, 4 × (hard 4.75 min, walk 2), walk 5
     assert (intervals["type"], intervals["session_type"]) == ("run", "intervals")
     assert json.loads(intervals["steps_json"])[1] == {"repeat": 4, "steps": [
-        {"name": "Hard run", "duration_minutes": 4.75, "intensity_low": 145, "intensity_high": 165},
-        {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 80, "intensity_high": 125}]}
+        {"name": "Hard run", "duration_minutes": 4.75, "intensity_low": 148, "intensity_high": 162},
+        {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 90, "intensity_high": 120}]}
     assert intervals["planned_duration_s"] == 2220
     assert parse_steps(intervals["steps_json"])[1] == 37
 

@@ -32,7 +32,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **Runtime: AWS Lambda**, triggered by **EventBridge Scheduler** at 22:00 **`Australia/Melbourne`** (Scheduler supports time zones; classic EventBridge cron rules are UTC-only). The Pi is no longer the runtime. To be recorded in ADR-008.
 - **IaC: Terraform.** State in S3 with native locking (`use_lockfile = true`). **No DynamoDB** — DynamoDB locking is deprecated. A one-time `infra/bootstrap` config creates the state bucket (versioning + encryption + block public access); `infra/main` names it in its backend block.
 - **AWS region: Sydney (`ap-southeast-2`)**, where the spike runs succeeded (Jas, 2026-10-03).
-- **Secrets: AWS Secrets Manager**, one secret holding a JSON object with all keys (COROS, Speediance, Claude, Turso). Terraform creates the empty secret only; values are set via CLI/console so they never appear in code or Terraform state.
+- **Secrets: AWS Secrets Manager**, two secrets, each a JSON object: `cadence/prod` (all keys, nightly job) and `cadence/api` (only TURSO_DATABASE_URL, TURSO_AUTH_TOKEN and CADENCE_API_ALLOWED_EMAIL, app server only). Terraform creates the empty secrets only; values are set via CLI/console so they never appear in code or Terraform state.
 - **Releases: GitHub Actions** (`.github/workflows/deploy.yml`). Merges to `main` touching `infra/` or `backend/` apply `infra/main` via OIDC roles from `infra/bootstrap`; PRs get a plan comment. The build job has no AWS login. The plan role is Cadence-scoped; the apply role is service-wide and admin-equivalent.
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
@@ -52,7 +52,8 @@ cadence/
 ├── docs/                     # conventions (decision records: Jas's Obsidian vault, projects/cadence/adr/)
 ├── backend/
 │   ├── nightly.py            # run_nightly() — all logic, no AWS knowledge
-│   ├── handler.py            # thin Lambda handler that calls run_nightly()
+│   ├── handler.py            # thin Lambda handlers: handler (nightly) and api_handler (app's server)
+│   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
@@ -69,7 +70,7 @@ cadence/
 │   └── prompts/
 └── infra/
     ├── bootstrap/            # S3 state bucket, run once
-    └── main/                 # Lambda, Scheduler, IAM, secret, logs
+    └── main/                 # Lambdas, Scheduler, IAM, secrets, logs; api.tf: Cognito + HTTP API
 ```
 
 `app/` belongs to Expo Router (file-based routing), so all Python code lives in `backend/`.
@@ -151,6 +152,7 @@ Follow these for every Python file and environment variable you name:
 - A calendar entity started from the watch carries `labelId` = the activity id; the nightly check pairs by that, never by length. Indoor runs are `sportType` 101; coros-mcp doesn't name them, so Cadence names them `Indoor run` (`backend/coros_client.py`).
 - The nightly check saves today's results: done (+ activity id and actuals; partly done = done with fewer minutes) or missed. Done never goes back to missed; a run after 22:00 stays missed for now. Unplanned runs are saved as done one-offs (`plan_id` NULL, no `coros_name`); the day read leaves them out.
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night unless the plan is paused.
+- The app's server (`backend/app_api.py`) takes the user from the login's `sub` only, never from the request, and serves only the email in the secret key `CADENCE_API_ALLOWED_EMAIL` (others get 403, no row written), so the nightly job keeps exactly one user.
 - Pause/resume: `python -m backend.plan_pause`. Resume moves remaining planned runs by the days paused (replace, don't edit) and re-syncs COROS. `pause --back <first day back>` stores `paused_until` (the last day off); the nightly check resumes the plan that night, the same way. A paused plan's runs are never live before a resume.
 - `backend/config.yaml` (the plan-generation goal settings) holds age and health conditions: it's gitignored, left out of the Lambda zip, and its values go to Claude only, never into output, logs or error messages.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.

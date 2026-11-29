@@ -1,9 +1,10 @@
 """Planner blocks (kind, effort, seconds) as coros-mcp watch steps with heart-rate targets."""
 
-# Heart-rate bands (bpm) per effort, from LTHR 153 and max HR 169. Steady tops out at LTHR: the 5-min benchmark
-# is a steady step and must stay at or below threshold. Walks get one band whatever the effort.
-WALK_HR_BPM = (80, 125)
-RUN_HR_BPM = {"easy": (100, 140), "steady": (130, 153), "hard": (145, 165)}
+# Heart-rate bands (bpm) per effort, from LTHR 153 and max HR 169, kept on the cautious side: walk and easy match
+# Jas's test runs, and steady stays below LTHR (the 5-min benchmark is a steady step). Walks get one band whatever
+# the effort.
+WALK_HR_BPM = (90, 120)
+RUN_HR_BPM = {"easy": (100, 135), "steady": (135, 148), "hard": (148, 162)}
 
 
 def _coros_step(step: dict) -> dict:
