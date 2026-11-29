@@ -252,6 +252,9 @@ the same database, and `app_api.handle_request` runs the route.
   needs exactly one user. A missing key refuses everyone.
 - **First `GET /me`** creates the `users` row from the login. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
+- **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM', null = off) and
+  `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
+  value gets 400 `{"error": "bad settings"}` and nothing changes; no row yet gets 404.
 - **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
   The event (which holds the token) is never logged.
 - The secret is read once per warm Lambda, so a changed allowed email takes effect
@@ -305,12 +308,12 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
-| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
+| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-82 |
 | `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
-| `GET /settings`, `PATCH /settings` | `SettingsState` | CAD-10 |
+| `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
 The app's login screens are CAD-11.
 

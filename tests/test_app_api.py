@@ -448,3 +448,64 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
     body = _today(database, sub)
 
     assert (body["state"], body["result"]) == ("completed", {"distanceKm": 3.0, "durationS": None})
+
+
+def _me(database, sub):
+    response = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    assert response.status == 200
+    return response.body
+
+
+def _patch_me(database, claims, body):
+    return handle_request(database, "PATCH", "/me", claims, body, JAS_EMAIL)
+
+
+def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreign_changes_save_nothing(
+    backend_db,
+):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+
+    # Before GET /me has made her row there's nothing to update, and no row is written.
+    no_row = _patch_me(database, _claims(sub), {"units": "mi"})
+    assert (no_row.status, no_row.body) == (404, {"error": "no profile"})
+    assert _users(database) == []
+
+    before = _me(database, sub)
+
+    saved = _patch_me(database, _claims(sub), {"units": "mi", "reminderTime": "18:00"})
+    expected = {**before, "units": "mi", "reminderTime": "18:00"}
+    assert (saved.status, saved.body) == (200, expected)
+
+    # Only the given settings change; null turns the reminder off.
+    shoe = _patch_me(database, _claims(sub), {"shoeThresholdKm": 650, "reminderTime": None})
+    expected = {**expected, "shoeThresholdKm": 650, "reminderTime": None}
+    assert (shoe.status, shoe.body) == (200, expected)
+    assert _me(database, sub) == expected
+
+    bad = {"error": "bad settings"}
+    refused = [
+        # (what's wrong, body, claims, expected status, expected reply)
+        ("someone else's user_id", {"user_id": "someone-else"}, _claims(sub), 400, bad),
+        ("email isn't a setting", {"email": "x@example.test"}, _claims(sub), 400, bad),
+        ("age isn't a setting", {"age": 40}, _claims(sub), 400, bad),
+        ("a good key with a bad one", {"units": "km", "age": 40}, _claims(sub), 400, bad),
+        ("empty change", {}, _claims(sub), 400, bad),
+        ("not an object", ["units"], _claims(sub), 400, bad),
+        ("unknown units", {"units": "yd"}, _claims(sub), 400, bad),
+        ("shoe above the slider", {"shoeThresholdKm": 805}, _claims(sub), 400, bad),
+        ("shoe below the slider", {"shoeThresholdKm": 295}, _claims(sub), 400, bad),
+        ("shoe off the slider's step", {"shoeThresholdKm": 505}, _claims(sub), 400, bad),
+        ("shoe as a bool", {"shoeThresholdKm": True}, _claims(sub), 400, bad),
+        ("shoe as text", {"shoeThresholdKm": "500"}, _claims(sub), 400, bad),
+        ("reminder hour 25", {"reminderTime": "25:00"}, _claims(sub), 400, bad),
+        ("reminder not HH:MM", {"reminderTime": "6:00 PM"}, _claims(sub), 400, bad),
+        ("stranger", {"units": "km"}, _claims(new_id(), email="stranger@example.test"), 403, {"error": "not allowed"}),
+        ("unverified email", {"units": "km"}, _claims(sub, verified="false"), 403, {"error": "not allowed"}),
+    ]
+    for case, body, claims, status, reply in refused:
+        response = _patch_me(database, claims, body)
+        assert (response.status, response.body) == (status, reply), case
+    assert _me(database, sub) == expected
+    assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
