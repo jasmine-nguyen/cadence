@@ -8,9 +8,7 @@ start stays free of COROS and Claude.
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.planned_workouts import plan_week_number, planned_minutes, read_plan_workouts
-
-_TODAY_PREFERENCE = ("done", "planned", "missed")
+from backend.planned_workouts import pick_day_workout, plan_week_number, planned_minutes, read_plan_workouts
 
 
 def _minutes(value: float | None) -> int | None:
@@ -30,19 +28,18 @@ def _dot(rows: list[dict], day: date, today: date) -> str | None:
 
 def _workout(rows: list[dict]) -> dict | None:
     """Today's run: a done one first, then planned, then missed; None on a rest day."""
-    for status in _TODAY_PREFERENCE:
-        for row in rows:
-            if row["status"] == status:
-                return {
-                    "id": row["id"],
-                    "title": row["title"],
-                    "sessionType": row["session_type"],
-                    "date": row["scheduled_date"],
-                    "minutes": _minutes(planned_minutes(row)),
-                    "why": row["why_today"] or row["adjustment_reason"],
-                    "status": row["status"],
-                }
-    return None
+    row = pick_day_workout(rows)
+    if row is None:
+        return None
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "sessionType": row["session_type"],
+        "date": row["scheduled_date"],
+        "minutes": _minutes(planned_minutes(row)),
+        "why": row["why_today"] or row["adjustment_reason"],
+        "status": row["status"],
+    }
 
 
 def _result(row: dict) -> dict:

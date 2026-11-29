@@ -334,7 +334,8 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
-| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
+| `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
+| `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanWeek`, `PauseDuration` | CAD-43, CAD-34 |
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
@@ -363,6 +364,19 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   the one she paused in; the counts cover the whole plan (done as the pause command counts
   it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
   or skipped run ends it.
+
+**`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
+
+- No active or paused plan: `{"state": "none"}`.
+- Otherwise `{goalType, status, pausedOn, today, currentWeek, totals, weeks}`. `weeks` are
+  Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
+  have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
+  the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).
+- `days`: 7 × `{date, kind, title, minutes, distanceKm, status}`. `kind` is the run's type or
+  `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
+  or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
+- `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
+  `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
 
 ## Suggest a week
 
