@@ -1,0 +1,84 @@
+import type { WorkoutDetailReply } from '@/api/server';
+import { workoutViewFromReply } from '@/features/workout/workoutView';
+
+const walk = (durationS: number) => ({ kind: 'walk' as const, effort: 'easy', durationS, hrLow: 90, hrHigh: 120 });
+
+// Wed 2 Dec 2026, week 3 of 8: a warm-up walk, repeat ×2 of run + walk, then a cool-down walk.
+const reply: WorkoutDetailReply = {
+  id: 'run-to-open',
+  title: 'Easy run',
+  date: '2026-12-02',
+  sessionType: 'easy_run',
+  status: 'planned',
+  skipReason: null,
+  minutes: 15,
+  distanceKm: 2,
+  week: { number: 3, total: 8 },
+  canSkip: true,
+  blocks: [
+    { header: 'warmup', repeat: 1, steps: [walk(300)] },
+    {
+      header: 'repeat',
+      repeat: 2,
+      steps: [{ kind: 'run', effort: 'easy', durationS: 150, hrLow: 100, hrHigh: 135 }, walk(60)],
+    },
+    { header: 'cooldown', repeat: 1, steps: [walk(30)] },
+  ],
+};
+
+describe('workoutViewFromReply', () => {
+  it('shows a planned run with its plan week, date, meta and numbered step blocks', () => {
+    expect(workoutViewFromReply(reply)).toMatchObject({
+      weekLabel: 'Week 3',
+      dateLabel: '2 DEC 2026',
+      weekdayLabel: 'WED',
+      title: 'Easy run',
+      meta: 'Easy run · 2.0 km · ~15 min',
+      canSkip: true,
+      skippedNote: null,
+      blocks: [
+        {
+          index: 1,
+          header: 'warmup',
+          title: 'Warm-Up',
+          steps: [{ label: '5 min', detail: 'easy · 90–120 bpm', kind: 'walk' }],
+        },
+        {
+          index: 2,
+          header: 'repeat',
+          repeat: 2,
+          steps: [
+            { label: '2 min 30 s', detail: 'easy · 100–135 bpm', kind: 'run' },
+            { label: '1 min', detail: 'easy · 90–120 bpm', kind: 'walk' },
+          ],
+        },
+        {
+          index: 3,
+          header: 'plain',
+          dimmed: true,
+          steps: [{ label: '30 s', detail: 'easy · 90–120 bpm', kind: 'walk' }],
+        },
+      ],
+    });
+  });
+
+  it.each([
+    // [what changes, reply overrides, expected meta, expected skipped note, can skip]
+    ['no distance', { distanceKm: null }, 'Easy run · ~15 min', null, true],
+    ['no distance or minutes', { distanceKm: null, minutes: null }, 'Easy run', null, true],
+    [
+      'skipped because too busy',
+      { status: 'skipped', skipReason: 'too-busy', canSkip: false },
+      'Easy run · 2.0 km · ~15 min',
+      'Skipped · Too busy today',
+      false,
+    ],
+  ] as const)('with %s, the meta and skipped note follow the reply', (_case, overrides, meta, skippedNote, canSkip) => {
+    const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply);
+    expect({ meta: view.meta, skippedNote: view.skippedNote, canSkip: view.canSkip }).toEqual({
+      meta,
+      skippedNote,
+      canSkip,
+    });
+  });
+});

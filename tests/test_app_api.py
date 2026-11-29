@@ -11,6 +11,7 @@ import pytest
 
 from backend import app_api, db
 from backend.app_api import Response, handle_request
+from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, plan_row, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 
@@ -584,3 +585,75 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
     body = _today(database, sub)
 
     assert (body["state"], body["result"]) == ("completed", {"distanceKm": 3.0, "durationS": None})
+
+
+def _workout(database, sub, workout_id):
+    return handle_request(database, "GET", f"/workouts/{workout_id}", _claims(sub), None, JAS_EMAIL)
+
+
+def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_steps_as_blocks(
+    backend_db, monkeypatch
+):
+    # One definition, two displays: the blocks are rebuilt from the steps_json sent to COROS. Replaced, unplanned
+    # (ad-hoc), unknown and other users' runs are 404; only a planned run, today or later, can skip.
+    database = backend_db[0]
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne. The plan starts Mon 16 Nov, so Wed 2 Dec is week 3 of 8.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    planner_blocks = [
+        {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
+        {"repeat": 2, "steps": [{"kind": "run", "effort": "easy", "duration_s": 90},
+                                {"kind": "walk", "effort": "easy", "duration_s": 60}]},
+        {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
+    ]
+    database.batch([
+        user_row("someone-else"),
+        plan_row(stranger_plan, "someone-else"),
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-12-02", workout_id="run-to-open", title="Easy run",
+                    session_type="easy_run", steps_json=json.dumps(coros_steps(planner_blocks)),
+                    planned_distance_km=2.0),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="done-today", status="done", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-24", workout_id="past-planned", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-27", workout_id="skipped", status="skipped", skip_reason="too-busy",
+                    planned_duration_s=1200),
+        workout_row(sub, plan_id, day="2026-11-29", workout_id="replaced", status="replaced"),
+        workout_row(sub, None, day="2026-11-23", workout_id="ad-hoc", status="done", actual_duration_s=900),
+        workout_row("someone-else", stranger_plan, day="2026-11-26", workout_id="theirs", planned_duration_s=600),
+    ])
+
+    def walk(seconds):
+        return {"kind": "walk", "effort": "easy", "durationS": seconds, "hrLow": 90, "hrHigh": 120}
+
+    response = _workout(database, sub, "run-to-open")
+
+    assert (response.status, response.body) == (200, {
+        "id": "run-to-open",
+        "title": "Easy run",
+        "date": "2026-12-02",
+        "sessionType": "easy_run",
+        "status": "planned",
+        "skipReason": None,
+        "minutes": 15,
+        "distanceKm": 2.0,
+        "week": {"number": 3, "total": 8},
+        "canSkip": True,
+        "blocks": [
+            {"header": "warmup", "repeat": 1, "steps": [walk(300)]},
+            {"header": "repeat", "repeat": 2, "steps": [
+                {"kind": "run", "effort": "easy", "durationS": 90, "hrLow": 100, "hrHigh": 135}, walk(60)]},
+            {"header": "cooldown", "repeat": 1, "steps": [walk(300)]},
+        ],
+    })
+
+    for workout_id, status, skip_reason in [
+        ("done-today", "done", None),
+        ("past-planned", "planned", None),
+        ("skipped", "skipped", "too-busy"),
+    ]:
+        body = _workout(database, sub, workout_id).body
+        assert (body["status"], body["skipReason"], body["canSkip"]) == (status, skip_reason, False), workout_id
+
+    for workout_id in ("replaced", "ad-hoc", "theirs", "no-such-run"):
+        response = _workout(database, sub, workout_id)
+        assert (response.status, response.body) == (404, {"error": "not found"}), workout_id

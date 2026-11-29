@@ -1,5 +1,6 @@
 import type { TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout } from '@/state/data';
+import { calendarDay, dayMonth, MONTHS, WEEKDAYS } from '@/state/dates';
 import { formatKm } from '@/state/journey';
 import { TodayState, WeekDay } from '@/state/types';
 
@@ -33,6 +34,8 @@ export interface TodayView {
 const DONE_BRIEFING = 'Run saved from your watch. Rest up and recover well before the next one.';
 
 export interface TodayCard {
+  /** The run's id, for Workout Detail; missing on the seed preview. */
+  id?: string;
   title: string;
   dateLabel: string;
   /** "~40 min"; empty when the run has no planned minutes. */
@@ -41,26 +44,12 @@ export interface TodayCard {
   why: string | null;
 }
 
-const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** An ISO date (YYYY-MM-DD) as a local calendar day, so no time zone shifts it. */
-function calendarDay(iso: string): Date {
-  const [year, month, day] = iso.split('-').map(Number);
-  return new Date(year, month - 1, day);
-}
 
 /** "Wednesday 25 Nov". */
 function dateLabel(iso: string): string {
   const d = calendarDay(iso);
   return `${WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
-}
-
-/** "20 Nov". */
-function dayMonth(iso: string): string {
-  const d = calendarDay(iso);
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
 /** Seconds as "24:12", or "1:04:12" from an hour. */
@@ -91,6 +80,7 @@ function pausedFromReply(paused: TodayPaused): NonNullable<TodayView['paused']> 
 
 function cardFromReply(workout: TodayWorkout): TodayCard {
   return {
+    id: workout.id,
     title: workout.title,
     dateLabel: dateLabel(workout.date),
     metaLabel: workout.minutes ? `~${workout.minutes} min` : '',

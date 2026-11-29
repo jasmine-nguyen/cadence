@@ -2,14 +2,9 @@ import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { BottomSheet, Text, Button, SelectRow } from '@/components';
 import { ArrowRight } from '@/components/icons';
+import { REASONS } from '@/features/workout/workoutView';
 import { SkipReason } from '@/state/types';
 import { colors, alpha } from '@/theme';
-
-const REASONS: { value: SkipReason; label: string }[] = [
-  { value: 'not-up-to-it', label: 'Not feeling up to it' },
-  { value: 'too-busy', label: 'Too busy today' },
-  { value: 'injury', label: 'Injury / not recovered' },
-];
 
 interface SkipSheetProps {
   visible: boolean;

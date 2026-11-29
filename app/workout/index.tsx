@@ -1,29 +1,63 @@
 import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { ActivityIndicator, View, StyleSheet } from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, ScreenScroll } from '@/components';
+import { Text, BackButton, Button, ScreenScroll } from '@/components';
 import { Share, Cloud, FileText } from '@/components/icons';
+import { fetchWorkout, ServerError } from '@/api/server';
+import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
-import { useStore } from '@/state/store';
-import { seedWorkout } from '@/state/data';
+import { WorkoutView, workoutViewFromReply, workoutViewFromSeed } from '@/features/workout/workoutView';
 import { SkipReason } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
 
 const GRADIENT_HEIGHT = 210;
 
-/** Workout Detail — structured session with warm-up, repeats, cool-down + skip. */
+/** Workout Detail: the run Today opened (by id), or the designed sample run without one (dev preview). */
 export default function WorkoutDetail() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  return id ? <ServerWorkout id={id} /> : <WorkoutScreen view={workoutViewFromSeed()} />;
+}
+
+/** Loads the run from the server; a spinner while it loads, an error view if it can't. */
+function ServerWorkout({ id }: { id: string }) {
+  const insets = useSafeAreaInsets();
+  const { data, error, loading, reload } = useServerData(() => fetchWorkout(id));
+
+  if (data) return <WorkoutScreen view={workoutViewFromReply(data)} />;
+  const gone = error instanceof ServerError && error.status === 404;
+  return (
+    <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
+      <View style={styles.topBar}>
+        <BackButton color={colors.text} />
+      </View>
+      <View style={styles.statusWrap}>
+        {error ? (
+          <>
+            <Text variant="h2" center>
+              {gone ? "This run isn't in your plan any more" : "Couldn't load this workout"}
+            </Text>
+            {gone ? null : (
+              <Button label="Try again" full={false} loading={loading} onPress={reload} style={styles.errorCta} />
+            )}
+          </>
+        ) : (
+          <ActivityIndicator color={colors.textSecondary} />
+        )}
+      </View>
+    </View>
+  );
+}
+
+/** The structured session: header, watch hint, skip, then warm-up, repeats and cool-down. */
+function WorkoutScreen({ view }: { view: WorkoutView }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { setTodayState } = useStore();
   const [skipOpen, setSkipOpen] = useState(false);
-
-  const w = seedWorkout;
 
   const onConfirmSkip = (_reason: SkipReason) => {
     setSkipOpen(false);
@@ -48,7 +82,7 @@ export default function WorkoutDetail() {
           <View style={styles.topLeft}>
             <BackButton color={colors.text} />
             <Text variant="cardTitle" weight="700">
-              Week 1
+              {view.weekLabel}
             </Text>
           </View>
           <Share size={22} color={colors.text} strokeWidth={1.8} />
@@ -57,40 +91,48 @@ export default function WorkoutDetail() {
         <View style={styles.titleBlock}>
           <View style={styles.dateRow}>
             <Text variant="overline" weight="700" color="textSecondary" style={styles.dateText}>
-              15 Jul 2026
+              {view.dateLabel}
             </Text>
             <Text variant="overline" weight="700" color="accentCyan" style={styles.dateText}>
-              {'  · WED'}
+              {`  · ${view.weekdayLabel}`}
             </Text>
           </View>
           <Text variant="h1Large" style={styles.title}>
-            {w.title}
+            {view.title}
           </Text>
           <Text variant="body" color="textSecondary">
-            {w.title} · {w.distanceLabel} · {w.durationLabel}
+            {view.meta}
           </Text>
+          {view.skippedNote ? (
+            <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.skippedNote}>
+              {view.skippedNote}
+            </Text>
+          ) : null}
         </View>
 
-        {/* Weather / readiness */}
-        <View style={styles.weatherCard}>
-          <View style={styles.weatherTile}>
-            <Cloud size={20} color={colors.accentCyan} strokeWidth={1.9} />
+        {view.weather ? (
+          <View style={styles.weatherCard}>
+            <View style={styles.weatherTile}>
+              <Cloud size={20} color={colors.accentCyan} strokeWidth={1.9} />
+            </View>
+            <View style={styles.weatherText}>
+              <Text variant="bodySmall" weight="600">
+                {view.weather.summary}
+              </Text>
+              <Text variant="meta" color="textSecondary" style={styles.weatherDetail}>
+                {view.weather.detail}
+              </Text>
+            </View>
           </View>
-          <View style={styles.weatherText}>
-            <Text variant="bodySmall" weight="600">
-              {w.weather.summary}
-            </Text>
-            <Text variant="meta" color="textSecondary" style={styles.weatherDetail}>
-              {w.weather.detail}
-            </Text>
-          </View>
-        </View>
+        ) : null}
 
         <WatchGuidance style={styles.watchHint} />
 
-        <View style={styles.actionWrap}>
-          <ActionRow onSkip={() => setSkipOpen(true)} />
-        </View>
+        {view.canSkip ? (
+          <View style={styles.actionWrap}>
+            <ActionRow onSkip={() => setSkipOpen(true)} />
+          </View>
+        ) : null}
 
         <View style={styles.divider} />
 
@@ -102,7 +144,7 @@ export default function WorkoutDetail() {
         </View>
 
         <View style={styles.blocks}>
-          {w.blocks.map((b) => (
+          {view.blocks.map((b) => (
             <StepBlock key={b.index} block={b} />
           ))}
         </View>
@@ -124,10 +166,13 @@ const styles = StyleSheet.create({
     paddingTop: 12,
   },
   topLeft: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  statusWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 44, gap: 20 },
+  errorCta: { paddingHorizontal: 34 },
   titleBlock: { paddingHorizontal: 22, paddingTop: 22 },
   dateRow: { flexDirection: 'row', alignItems: 'center' },
   dateText: { letterSpacing: 0.4 },
   title: { marginTop: 8, marginBottom: 2 },
+  skippedNote: { marginTop: 6 },
   weatherCard: {
     flexDirection: 'row',
     alignItems: 'center',
