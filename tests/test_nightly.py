@@ -473,7 +473,6 @@ def test_cli_unreadable_coros_daily_records_asks_no_coach_syncs_the_week_then_ex
     import anthropic
 
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
 
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
