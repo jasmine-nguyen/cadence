@@ -122,6 +122,11 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                 "session_type": row["session_type"] or row["type"], "title": row["title"],
                 "duration_min": round(minutes) if minutes is not None else 0}
 
+    def held_item(row: dict) -> dict:
+        # A workout the planner can't change: only what the weekly rules need.
+        full = item(row)
+        return {key: full[key] for key in ("date", "week", "session_type")}
+
     rows = {row["id"]: row for row in read_day_workouts(database, user_id, today.isoformat())}
     today_outcomes = [dict(item(rows[o.workout_id]), status="missed" if o.status == "missed" else "done",
                            actual_min=o.actual_min)
@@ -133,7 +138,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     # against all of that week, not just the days the planner can change.
     week_end = start + timedelta(weeks=week(window_end.isoformat()), days=-1)
     later_in_plan_week = [
-        {key: item(row)[key] for key in ("date", "week", "session_type")}
+        held_item(row)
         for row in read_planned_workouts(database, user_id, (window_end + timedelta(days=1)).isoformat(),
                                          week_end.isoformat())
         if row["plan_id"] == plan["id"]
@@ -143,7 +148,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     # Each item carries its own week, so last week's run doesn't count in this week's cap. Runs she did without a
     # Cadence entry (done one-offs, no plan) count too: a run from Runna's entry is still a run day.
     week_start = min(start + timedelta(weeks=week(today.isoformat()) - 1), yesterday)
-    week_so_far = [{key: item(row)[key] for key in ("date", "week", "session_type")}
+    week_so_far = [held_item(row)
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] in (plan["id"], None)]
     life_events = database.execute(

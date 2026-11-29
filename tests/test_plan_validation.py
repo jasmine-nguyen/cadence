@@ -347,6 +347,23 @@ WEEKLY_SPLIT_CASES = {
                  week_so_far=[_held("2026-11-23")]),
         sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", dict(EASY_RUN, date="2026-11-26"))),
         True),
+    # [A1] A split of 3: Monday so far and today's run from another app's entry fill 2, Thursday the 3rd. An add is
+    # a 4th run day.
+    "add_over_a_split_filled_by_an_unplanned_run_today": (
+        dict(_tonight([], [_upcoming("w-2", "2026-11-26", 1, "easy_run", 120)], week_so_far=[_held("2026-11-23")]),
+             weekly_split={"run_days": 3, "strength_days": 0},
+             unplanned_runs=[{"date": "2026-11-24", "sport_name": "Run", "minutes": 30}]),
+        sample_adjustment(change("add", date="2026-11-28", workout=dict(EASY_RUN, date="2026-11-28", duration_min=10))),
+        False),
+    # [A2] Monday 23 Nov, a split of 2: Wed, Fri and Sun already make 3 run days. An add on Tuesday makes 4, worse
+    # than before, so it's refused.
+    "week_already_over_its_run_days_made_worse": (
+        dict(_tonight([], [_upcoming("w-2", "2026-11-25", 1, "easy_run", 60),
+                           _upcoming("w-3", "2026-11-27", 1, "easy_run", 60),
+                           _upcoming("w-4", "2026-11-29", 1, "easy_run", 60)], today="2026-11-23"),
+             weekly_split={"run_days": 2, "strength_days": 0}),
+        sample_adjustment(change("add", date="2026-11-24", workout=dict(EASY_RUN, date="2026-11-24", duration_min=10))),
+        False),
     # Tuesday's run moved to Sat 5 Dec sits next to Fri 4 Dec and Sun 6 Dec's run past the coming week.
     "move_makes_three_in_a_row_with_a_run_past_the_coming_week": (
         dict(_tonight([_today("w-0", "done", day="2026-11-28")],

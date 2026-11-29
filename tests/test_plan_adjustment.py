@@ -589,3 +589,15 @@ def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_
                                             ("2026-11-26", "planned"), ("2026-11-28", "planned"),
                                             ("2026-11-29", "planned")]
     assert database.execute("SELECT id FROM adjustments") == []
+
+
+def test_a_plan_whose_split_cant_work_is_a_situation_error_without_asking_the_planner(backend_db, monkeypatch):
+    # [A4] 5 run days fits the database but not the weekly split's rules: the night stops before any planner call.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"))
+    database.execute("UPDATE plans SET days_per_week = 5 WHERE id = ?", (plan_id,))
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, outcome.error_type, client.calls) == (
+        False, "situation_error", "WeeklySplitError", [])
