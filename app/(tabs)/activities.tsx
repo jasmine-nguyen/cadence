@@ -3,21 +3,22 @@ import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, StatTile } from '@/components';
-import { ListFilter, RunFigure, RefreshCw } from '@/components/icons';
+import { RunFigure, RefreshCw } from '@/components/icons';
 import { TabHeader } from '@/features/TabHeader';
 import { ActivityRow } from '@/features/activities/ActivityRow';
-import { useStore } from '@/state/store';
-import { activitiesSummary } from '@/state/data';
+import { fetchActivities } from '@/api/server';
+import { useServerData } from '@/api/useServerData';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
-/** Activities — completed-run history · list / empty (detail is a pushed route). */
+/** Activities — completed-run history from the server · list / empty / error (detail is a pushed route). */
 export default function Activities() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { activities } = useStore();
+  const { data, error, loading, reload } = useServerData(fetchActivities);
   const [showEmpty, setShowEmpty] = useState(false);
 
-  const empty = showEmpty || activities.length === 0;
+  const failed = !showEmpty && !data && !!error;
+  const empty = showEmpty || failed || (!!data && data.months.length === 0);
 
   return (
     <View style={styles.root}>
@@ -29,38 +30,51 @@ export default function Activities() {
               <RunFigure size={46} color={colors.accentGreen} strokeWidth={1.5} />
             </View>
             <Text variant="h1" center style={styles.emptyTitle}>
-              No runs yet
+              {failed ? "Couldn't load your runs" : 'No runs yet'}
             </Text>
             <Text variant="body" color="textSecondary" center style={styles.emptyCopy}>
-              Your completed sessions will show up here — with distance, pace and how each one felt.
+              {failed
+                ? 'Check your connection and try again.'
+                : 'Your completed sessions will show up here — with distance, pace and how each one felt.'}
             </Text>
-            <Button
-              label="Go to today's workout"
-              full={false}
-              onPress={() => router.push('/(tabs)')}
-              style={styles.emptyCta}
-            />
+            {failed ? (
+              <Button label="Try again" full={false} loading={loading} onPress={reload} style={styles.emptyCta} />
+            ) : (
+              <Button
+                label="Go to today's workout"
+                full={false}
+                onPress={() => router.push('/(tabs)')}
+                style={styles.emptyCta}
+              />
+            )}
           </View>
         </>
+      ) : !data ? (
+        <TabHeader title="Activities" />
       ) : (
         <>
-          <TabHeader title="Activities" right={<ListFilter size={22} color={colors.textSecondary} strokeWidth={1.8} />}>
+          {/* No filter icon: the design never draws the filter, and a few runs a month don't need one. */}
+          <TabHeader title="Activities">
             <View style={styles.summary}>
-              <StatTile value={`${activitiesSummary.runs}`} label="runs" />
-              <StatTile value={activitiesSummary.totalKm} suffix=" km" label="total" />
-              <StatTile value={activitiesSummary.movingTime} suffix=" h" label="moving" />
+              <StatTile value={`${data.summary.runs}`} label="runs" />
+              <StatTile value={data.summary.totalKm} suffix=" km" label="total" />
+              <StatTile value={data.summary.movingTime} suffix=" h" label="moving" />
             </View>
           </TabHeader>
 
           <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
-            <Text variant="overline" color="textMuted" style={styles.month}>
-              July 2026
-            </Text>
-            <View style={styles.list}>
-              {activities.map((a) => (
-                <ActivityRow key={a.id} activity={a} onPress={() => router.push(`/activity/${a.id}`)} />
-              ))}
-            </View>
+            {data.months.map((month) => (
+              <View key={month.label} style={styles.monthGroup}>
+                <Text variant="overline" color="textMuted" style={styles.month}>
+                  {month.label}
+                </Text>
+                <View style={styles.list}>
+                  {month.activities.map((a) => (
+                    <ActivityRow key={a.id} activity={a} onPress={() => router.push(`/activity/${a.id}`)} />
+                  ))}
+                </View>
+              </View>
+            ))}
           </ScreenScroll>
         </>
       )}
@@ -81,6 +95,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   summary: { flexDirection: 'row', gap: 20, marginTop: 14 },
   body: { paddingHorizontal: screenPadding.content, paddingTop: 16 },
+  monthGroup: { marginBottom: 22 },
   month: { letterSpacing: 0.4, marginBottom: 10 },
   list: { gap: 10 },
   emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 44 },

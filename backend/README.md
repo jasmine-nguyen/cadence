@@ -205,10 +205,17 @@ A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; t
 are already saved, so rerun `python -m backend.calendar_sync`.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
-  `coros_activity_id`, `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
+  `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),
+  `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
   = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
   missed; skipped and replaced rows are never touched. A rerun writes the same values, and turns
   missed into done if the activity has turned up.
+- **Splits:** each done or unplanned run's per-km splits are saved in `actual_splits_json`
+  (`[{"km", "seconds"}]`), read from the watch's automatic 1 km laps (COROS sends cm and
+  hundredths of a second, pauses left out). A run without them (e.g. a structured workout's
+  per-step laps) has its other laps cut into km, assuming even pace inside a lap. A failed lap read prints `splits: not available
+  for one run`, saves the run without splits and never fails the night; a rerun fills them
+  in, and never clears saved ones.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
@@ -252,6 +259,15 @@ the same database, and `app_api.handle_request` runs the route.
   needs exactly one user. A missing key refuses everyone.
 - **First `GET /me`** creates the `users` row from the login. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
+- **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
+  moving h:mm) and the user's `done` workouts grouped by month, newest first;
+  `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
+  Both read saved workouts only, never COROS: a run shows the morning after the nightly
+  check saved it, and runs it never saved (after 22:00, failed nights, walks outside the
+  plan) don't show. Older runs saved before start times show the date alone. "Moving time"
+  is COROS's total duration, pauses included. Only a run's page has splits: each bar is that
+  km's pace, as wide as its pace over the slowest one; a last split under 1 km is labelled
+  by its distance (".04") and drawn cyan. Runs without saved splits show no splits card.
 - **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
   The event (which holds the token) is never logged.
 - The secret is read once per warm Lambda, so a changed allowed email takes effect
@@ -307,7 +323,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
 | `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanWeek`, `PauseDuration` | CAD-43, CAD-34 |
-| `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
+| `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
 | `POST /check-in` | `CheckinReason` | CAD-44 |

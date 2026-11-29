@@ -22,7 +22,7 @@ DAY = date(2026, 11, 20)
 
 def _activity(activity_id, sport_type=100, sport_name="Run"):
     return {"activity_id": activity_id, "duration_s": 1800, "distance_km": 5.0, "avg_hr": 135,
-            "sport_type": sport_type, "sport_name": sport_name}
+            "started_at": None, "sport_type": sport_type, "sport_name": sport_name}
 
 
 def test_skipped_replaced_and_already_saved_activities_are_left_alone(backend_db):

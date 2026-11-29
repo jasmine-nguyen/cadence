@@ -13,7 +13,15 @@ from types import SimpleNamespace
 import pytest
 
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today
+from tests.support.fake_coros_api import (
+    MELBOURNE,
+    RUN_LAP_DETAIL,
+    RUN_LAP_SPLITS,
+    FakeCorosCalendar,
+    easy_run_steps,
+    melbourne_day,
+    melbourne_today,
+)
 
 STEPS = easy_run_steps()
 DAYS_AHEAD = 21
@@ -401,3 +409,36 @@ def test_reader_calendar_window_join_and_estimated_time(monkeypatch):
         {"date": melbourne_day(3), "name": None, "planned_min": None},
         {"date": melbourne_day(7), "name": "Long", "planned_min": 45},
     ]
+
+
+@pytest.mark.parametrize("detail, expected", [
+    (None, RUN_LAP_SPLITS),  # the real reply: cm and hundredths of a second, short last km
+    ({"lapList": []}, []),
+    ({"lapList": [RUN_LAP_DETAIL["lapList"][1]]}, []),  # only the whole-run lap: no 1 km laps
+    # [A1] the whole-run group first: the 1 km group is still the one read
+    ({"lapList": list(reversed(RUN_LAP_DETAIL["lapList"]))}, RUN_LAP_SPLITS),
+    # no 1 km laps (a structured workout's per-step laps, or miles): laps are cut into km, a lap a km
+    # ends inside sharing its time by distance; the whole-run lap is never the one cut
+    ({"lapList": [RUN_LAP_DETAIL["lapList"][1], {"lapDistance": 0, "type": 1, "lapItemList": [
+        {"distance": 150000, "time": 90000}, {"distance": 70000, "time": 49000}]}]},
+     [{"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 650}, {"km": 0.2, "seconds": 140}]),
+    # [A4] one long step lap spans several km, and a km's time comes from the laps it crosses
+    ({"lapList": [{"lapDistance": 0, "type": 1, "lapItemList": [
+        {"distance": 250000, "time": 150000}, {"distance": 30000, "time": 21000},
+        {"distance": 70000, "time": 49000}]}]},
+     [{"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 650},
+      {"km": 0.5, "seconds": 350}]),
+    # [A1] a zero-length lap the watch closed at the stop is left out
+    ({"lapList": [{"lapDistance": 100000, "type": 2, "lapItemList": [
+        {"distance": 100000, "time": 62000}, {"distance": 0, "time": 300}]}]}, [{"km": 1.0, "seconds": 620}]),
+])
+def test_activity_splits_are_per_km_in_km_and_seconds_from_the_watchs_laps(monkeypatch, detail, expected):
+    coros = FakeCorosCalendar()
+    if detail is not None:
+        coros.activity_details["act-1"] = detail
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosSession
+
+    assert CorosSession(CREDS).list_activity_splits("act-1", 101) == expected
+    assert coros.detail_calls == [("act-1", 101)]
