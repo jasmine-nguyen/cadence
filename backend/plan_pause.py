@@ -165,8 +165,8 @@ def main() -> None:
     args = parser.parse_args()
 
     today = datetime.now(MELBOURNE).date()
-    secrets = get_secrets()
     with cli_failures((PlanPauseError,)) as stage:
+        secrets = get_secrets()
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)

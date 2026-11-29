@@ -114,7 +114,8 @@ rm creds.json api-creds.json   # gitignored, but don't keep them around
 `infra/main` sets `CADENCE_AWS_SECRET_ID` on each Lambda to its own secret's ARN
 and allows `secretsmanager:GetSecretValue` on that ARN only.
 
-Never log or print the dict. Errors (`SecretsError`) carry no values.
+Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
+secret inside `with cli_failures(...)`, which turns any `SecretsError` into `error: could not read secret`.
 
 ## Database (`db.py`)
 

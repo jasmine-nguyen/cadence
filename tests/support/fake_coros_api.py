@@ -21,6 +21,8 @@ import types
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from backend.secrets import SecretsError
+
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 
 
@@ -34,6 +36,14 @@ def melbourne_day(offset):
 
 
 COROS_CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
+
+
+def unreadable_secret():
+    """A `get_secrets` stand-in for a broken secret.
+
+    Its own text varies (and could hold part of the secret); a command's message doesn't.
+    """
+    raise SecretsError(f"secret is not valid JSON near {COROS_CREDS['COROS_PASSWORD']}")
 
 
 def easy_run_steps(minutes=30):

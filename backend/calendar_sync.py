@@ -134,8 +134,8 @@ def main() -> None:
     parser.add_argument("--user-id", help="whose plan (default: the only user)")
     args = parser.parse_args()
 
-    secrets = get_secrets()
     with cli_failures() as stage:
+        secrets = get_secrets()
         database = connect(secrets)
         # If this says local while you expected Turso, stop: an empty database removes every Cadence entry.
         print(f"database: {backend_name(database)}")

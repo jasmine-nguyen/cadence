@@ -94,8 +94,8 @@ def format_week(result: dict) -> str:
 
 
 def main() -> int:
-    creds = fill_from_env(get_secrets(), KEYS)
     with cli_failures((WeeklySplitError,)):  # its text holds only numbers
+        creds = fill_from_env(get_secrets(), KEYS)
         database = connect(creds)
         split = read_weekly_split(database, resolve_user_id(database, None, hint=None))
         if split is None:
