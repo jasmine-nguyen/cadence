@@ -6,6 +6,7 @@ import { clearSession } from '@/auth/session';
 import { fetchMe, Me, ServerError, updateMe } from '@/api/server';
 import { seedSettings } from '@/state/data';
 import { StoreProvider, useStore } from '@/state/store';
+import { meReply } from '@/test-support/server';
 
 jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);
 jest.mock('@/auth/session', () => ({
@@ -23,21 +24,6 @@ jest.mock('@/api/server', () => ({
 const mockFetchMe = fetchMe as jest.MockedFunction<typeof fetchMe>;
 const mockUpdateMe = updateMe as jest.MockedFunction<typeof updateMe>;
 
-function me(settings: Partial<Me> = {}): Me {
-  return {
-    id: 'sub-1',
-    email: 'jas@example.test',
-    timezone: null,
-    units: 'km',
-    reminderTime: null,
-    shoeThresholdKm: null,
-    age: null,
-    weightKg: null,
-    heightCm: null,
-    sex: null,
-    ...settings,
-  };
-}
 
 /** A reply the test settles by hand, to put replies in any order. */
 function pending<T>() {
@@ -69,7 +55,7 @@ async function renderStore() {
 /** Signed in with `saved` loaded from /me, as after an app restart. */
 async function signedInWith(saved: Partial<Me>) {
   await renderStore();
-  mockFetchMe.mockResolvedValueOnce(me(saved));
+  mockFetchMe.mockResolvedValueOnce(meReply(saved));
   await act(async () => store.setAuth({ status: 'signedIn', email: 'jas@example.test' }));
   await act(async () => store.checkAccount());
 }
@@ -102,7 +88,7 @@ test('[A5] signing out while /me is still on its way keeps the settings cleared'
   });
   await act(async () => store.signOut());
   await act(async () => {
-    reply.resolve(me({ units: 'mi', shoeThresholdKm: 650 }));
+    reply.resolve(meReply({ units: 'mi', shoeThresholdKm: 650 }));
     await check;
   });
   expect(store.settings).toEqual(seedSettings);
@@ -114,7 +100,7 @@ test('[A6] logging in loads her saved settings', async () => {
     ok: true,
     json: async () => ({ AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } }),
   } as never);
-  mockFetchMe.mockResolvedValueOnce(me({ units: 'mi', reminderTime: '18:00', shoeThresholdKm: 700 }));
+  mockFetchMe.mockResolvedValueOnce(meReply({ units: 'mi', reminderTime: '18:00', shoeThresholdKm: 700 }));
   await act(async () => store.logIn('jas@example.test', 'secret-pass'));
   expect(store.settings).toMatchObject({ units: 'mi', dailyReminder: true, shoeThresholdKm: 700 });
   fetchSpy.mockRestore();
@@ -133,7 +119,7 @@ test('[A1] a change shows straight away, saves as the server change, and keeps t
   expect(mockUpdateMe).toHaveBeenCalledWith({ reminderTime: '18:00' });
 
   await act(async () => {
-    reply.resolve(me({ reminderTime: '18:00' }));
+    reply.resolve(meReply({ reminderTime: '18:00' }));
     await save;
   });
   expect(store.settings).toMatchObject({ dailyReminder: true, reminderTime: '6:00 PM' });
@@ -151,7 +137,7 @@ test('[A2] a failed save puts back only the setting it changed, and tells her', 
     saves = [store.saveSettings({ units: 'mi' }), store.saveSettings({ shoeThresholdKm: 650 })];
   });
   await act(async () => {
-    shoe.resolve(me({ shoeThresholdKm: 650 }));
+    shoe.resolve(meReply({ shoeThresholdKm: 650 }));
     units.reject(offline());
     await Promise.all(saves);
   });
@@ -162,7 +148,7 @@ test('[A2] a failed save puts back only the setting it changed, and tells her', 
 });
 
 test.each([
-  ['the older reply succeeds last', (a: ReturnType<typeof pending<Me>>) => a.resolve(me({ units: 'mi' }))],
+  ['the older reply succeeds last', (a: ReturnType<typeof pending<Me>>) => a.resolve(meReply({ units: 'mi' }))],
   ['the older save fails last', (a: ReturnType<typeof pending<Me>>) => a.reject(offline())],
 ])('[A3] km→mi then mi→km: %s, and the screen still ends on km', async (_case, settleOld) => {
   await signedInWith({ units: 'km' });
@@ -178,7 +164,7 @@ test.each([
     saves.push(store.saveSettings({ units: 'km' }));
   });
   await act(async () => {
-    b.resolve(me({ units: 'km' }));
+    b.resolve(meReply({ units: 'km' }));
     await saves[1];
   });
   await act(async () => {
@@ -214,7 +200,7 @@ test('[A4] a save that comes back after sign out does not fill her settings back
   });
   await act(async () => store.signOut());
   await act(async () => {
-    reply.resolve(me({ units: 'mi' }));
+    reply.resolve(meReply({ units: 'mi' }));
     await save;
   });
   expect(store.settings).toEqual(seedSettings);
