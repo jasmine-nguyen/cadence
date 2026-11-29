@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from backend import db
+from backend.secrets import SecretsError
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
@@ -370,6 +371,26 @@ def test_cli_failures_exit_1_with_a_fixed_message(backend_db, monkeypatch, capsy
     assert capsys.readouterr().err.strip() == message
     if copies == 1:
         assert coros.login_calls == []  # stopped before reading COROS
+
+
+def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypatch, capsys):
+    database, _, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=_steps(30))])
+    calendar_sync = _install_cli(monkeypatch, database, [])
+
+    def unreadable_secret():
+        # Its own text varies (and could hold part of the secret); the command's message doesn't.
+        raise SecretsError(f"secret is not valid JSON near {CREDS['COROS_PASSWORD']}")
+
+    monkeypatch.setattr(calendar_sync, "get_secrets", unreadable_secret)
+
+    with pytest.raises(SystemExit) as exit_info:
+        calendar_sync.main()
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == "error: could not read secret"
+    assert CREDS["COROS_PASSWORD"] not in out + err
+    assert coros.login_calls == []
 
 
 def test_a_walk_run_with_repeated_intervals_is_added_with_its_total_minutes(backend_db, monkeypatch):

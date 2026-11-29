@@ -21,7 +21,7 @@ from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_pause import read_pause_state, resume_if_due
 from backend.planned_workouts import read_day_workouts
-from backend.secrets import SecretsError, get_secrets
+from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 from backend.workout_results import save_day_results
@@ -102,10 +102,7 @@ def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, c
 
 def main() -> NightlyResult:
     with cli_failures((WeeklySplitError, CorosSyncError), prefix="run_nightly: ") as stage:  # neither holds secrets
-        try:
-            secrets = get_secrets()
-        except SecretsError:  # its text varies; the nightly message doesn't
-            raise CliError("could not read secret") from None
+        secrets = get_secrets()
         if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
             raise CliError("COROS credentials missing")
         database = connect(secrets)

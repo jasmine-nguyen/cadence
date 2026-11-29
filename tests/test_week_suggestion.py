@@ -431,6 +431,22 @@ def test_main_exits_one_when_there_is_no_suggestion(tmp_path, monkeypatch, capsy
     assert "stage=read" in capsys.readouterr().out
 
 
+def test_main_unreadable_secret_exits_1_with_a_fixed_message(monkeypatch, capsys):
+    def unreadable():
+        raise secrets.SecretsError(f"secret is not valid JSON near {CREDS['COROS_PASSWORD']}")
+
+    monkeypatch.setattr(week_suggestion, "get_secrets", unreadable)
+    monkeypatch.setattr(week_suggestion, "suggest_week", lambda creds, split: pytest.fail("must not ask Claude"))
+
+    with pytest.raises(SystemExit) as exited:
+        week_suggestion.main()
+
+    assert exited.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.err.strip() == "error: could not read secret"
+    assert CREDS["COROS_PASSWORD"] not in captured.out + captured.err
+
+
 def test_main_asks_for_the_current_plans_split_and_stops_without_a_plan(tmp_path, monkeypatch, capsys, current_plan):
     monkeypatch.chdir(tmp_path)
     database, plan_id = current_plan
