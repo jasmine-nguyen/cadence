@@ -44,4 +44,6 @@ npm install && npx expo start        # phone app (press i for the iOS simulator)
 .venv/bin/python -m pytest           # backend tests (setup: see CLAUDE.md)
 ```
 
+The app's server address and login IDs live in `app.json` (`expo.extra.cadence`), copied from `terraform -chdir=infra/main output` (`api_url`, `user_pool_id`, `user_pool_client_id`). None is secret.
+
 Decision records live in Jas's private Obsidian vault (`projects/cadence/adr/`); the backlog is in Linear. Agent and contributor notes are in [`AGENTS.md`](./AGENTS.md).

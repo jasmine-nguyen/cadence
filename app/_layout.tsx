@@ -1,8 +1,8 @@
-import React from 'react';
-import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import React, { useEffect } from 'react';
+import { DarkTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { StoreProvider } from '@/state/store';
+import { StoreProvider, useStore } from '@/state/store';
 import { colors } from '@/theme';
 
 /** Tokyo Night navigation theme so stack transitions never flash white. */
@@ -19,10 +19,25 @@ const navTheme = {
   },
 };
 
+/** Back to Login whenever the login ends while a tab is showing (Sign out, refused account, expired login). */
+function SignedOutRedirect() {
+  const { auth } = useStore();
+  const segments = useSegments();
+  const router = useRouter();
+  const onTabs = segments[0] === '(tabs)';
+
+  useEffect(() => {
+    if (auth.status === 'signedOut' && onTabs) router.replace('/login');
+  }, [auth.status, onTabs, router]);
+
+  return null;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
+        <SignedOutRedirect />
         <ThemeProvider value={navTheme}>
           <StatusBar style="light" />
           <Stack

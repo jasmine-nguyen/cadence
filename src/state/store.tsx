@@ -21,6 +21,9 @@ import {
   planGoalTitle,
 } from './data';
 import { buildJourneySummary } from './journey';
+import { AuthError, signIn } from '@/auth/cognito';
+import { clearSession, saveSession } from '@/auth/session';
+import { fetchMe, ServerError } from '@/api/server';
 
 const initialOnboarding: OnboardingState = {
   step: 1,
@@ -30,14 +33,7 @@ const initialOnboarding: OnboardingState = {
   generating: false,
 };
 
-const initialAuth: AuthState = {
-  email: '',
-  session: false,
-  needs2fa: false,
-  code: '',
-  resendCountdown: 24,
-  error: null,
-};
+const initialAuth: AuthState = { status: 'checking', email: '' };
 
 interface Store {
   onboarding: OnboardingState;
@@ -57,6 +53,15 @@ interface Store {
   toggleInjury: (injury: Injury) => void;
 
   setAuth: React.Dispatch<React.SetStateAction<AuthState>>;
+  /** Forget the stored login on this phone. */
+  signOut: () => Promise<void>;
+  /** Fetch `/me` to refresh the email; a refused account or login signs out. */
+  checkAccount: () => Promise<void>;
+  /**
+   * Log in, keep the login and check the account with `/me`. Throws the error
+   * to show; a refused account (`notAllowed`) is signed out again first.
+   */
+  logIn: (email: string, password: string) => Promise<void>;
 
   setTodayState: (s: TodayState) => void;
   pausePlan: () => void;
@@ -115,6 +120,40 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const signOut = useCallback(async () => {
+    setAuth({ status: 'signedOut', email: '' });
+    await clearSession();
+  }, []);
+
+  // Lives here, not in a screen, so it finishes after the start screen redirects away.
+  const checkAccount = useCallback(async () => {
+    try {
+      const me = await fetchMe();
+      // Signed out while waiting: keep the email cleared.
+      setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
+    } catch (e) {
+      const refused = e instanceof ServerError && e.kind === 'notAllowed';
+      const signedOut = e instanceof AuthError && e.kind === 'signedOut';
+      // Offline or a server hiccup keeps her logged in.
+      if (refused || signedOut) await signOut();
+    }
+  }, [signOut]);
+
+  const logIn = useCallback(
+    async (email: string, password: string) => {
+      await saveSession(email, await signIn(email, password));
+      try {
+        const me = await fetchMe();
+        setAuth({ status: 'signedIn', email: me.email });
+      } catch (e) {
+        // Only Jas's account is let in: don't keep anyone else's login.
+        if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();
+        throw e;
+      }
+    },
+    [signOut],
+  );
+
   const pausePlan = useCallback(() => {
     setPlan((p) => ({ ...p, status: 'paused', pausedAt: '15 Jul' }));
     setTodayState('paused');
@@ -172,6 +211,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setOnboarding,
       toggleInjury,
       setAuth,
+      signOut,
+      checkAccount,
+      logIn,
       setTodayState,
       pausePlan,
       resumePlan,
@@ -194,6 +236,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       journey,
       celebrationSeen,
       toggleInjury,
+      signOut,
+      checkAccount,
+      logIn,
       pausePlan,
       resumePlan,
       retrySync,

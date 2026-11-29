@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { View, Pressable, Alert, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, ScreenScroll, Toggle, Slider, GradientTile } from '@/components';
 import { Bell, Clock, Shoe, Ruler, Pause, RefreshCw, ChevronRight } from '@/components/icons';
@@ -11,15 +10,15 @@ import { colors, radius as radii, screenPadding } from '@/theme';
 
 /** Settings — reminders · shoe threshold · pause · connections. */
 export default function SettingsScreen() {
-  const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { settings, setSettings, pausePlan } = useStore();
+  const { auth, settings, setSettings, pausePlan, signOut: endSession } = useStore();
   const [pauseOpen, setPauseOpen] = useState(false);
 
   const signOut = () =>
     Alert.alert('Sign out?', 'You can sign back in any time.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => router.replace('/login') },
+      // The root layout sends a signed-out tab back to Login.
+      { text: 'Sign out', style: 'destructive', onPress: () => void endSession() },
     ]);
 
   return (
@@ -39,7 +38,7 @@ export default function SettingsScreen() {
               Jasmine
             </Text>
             <Text variant="meta" color="textSecondary">
-              jasmine@gmail.com
+              {auth.email}
             </Text>
           </View>
           <ChevronRight size={18} color={colors.textMuted} strokeWidth={2.2} />

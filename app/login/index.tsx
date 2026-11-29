@@ -3,34 +3,93 @@ import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen, ScreenScroll, Text, Button, TextField } from '@/components';
-import { BrandMark, AppleGlyph, GoogleGlyph } from '@/components/icons';
+import { BrandMark } from '@/components/icons';
+import {
+  AuthError,
+  forgotPassword,
+  resendCode,
+  signUp,
+  errorMessage,
+  WRONG_CREDENTIALS,
+} from '@/auth/cognito';
+import { isConfigured } from '@/config';
 import { useStore } from '@/state/store';
-import { colors, radius as radii, screenPadding, spacing } from '@/theme';
+import { spacing } from '@/theme';
 
-/** Login / Sign-up — email primary, social + 2FA low-emphasis. Handles error. */
+type Purpose = 'signup' | 'reset';
+
+/** Login, or sign-up after "Create account": email + password against the Cognito login. */
 export default function Login() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { setAuth } = useStore();
+  const { setAuth, logIn } = useStore();
 
-  const [email, setEmail] = useState('jasmine@gmail.com');
+  const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const onContinue = () => {
-    // No backend yet, so any password passes; only an empty email shows the
-    // inline invalid-credentials error.
-    if (!email.trim()) {
-      setError('Incorrect email or password. Try again.');
+  /** Runs one Cognito step with the spinner, showing any failure as the inline error. */
+  const attempt = async (step: () => Promise<void>) => {
+    if (!isConfigured()) {
+      setError("Cadence isn't set up yet.");
       return;
     }
     setError(null);
     setLoading(true);
-    // Nothing can send a 2FA code yet, so go straight in. Once auth lands, set
-    // needs2fa and push '/login/verify' here instead.
-    setAuth((a) => ({ ...a, email }));
-    setTimeout(() => router.replace('/(tabs)'), 500);
+    try {
+      await step();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+    setLoading(false);
+  };
+
+  /** The code screen, remembering the email (and the password to log in after confirming). */
+  const openCodeScreen = (trimmed: string, purpose: Purpose, pendingPassword?: string) => {
+    setAuth((a) => ({ ...a, email: trimmed, pendingPassword }));
+    router.push({ pathname: '/login/verify', params: { purpose } });
+  };
+
+  const onContinue = () => {
+    const trimmed = email.trim();
+    if (!trimmed || !password) {
+      setError(mode === 'login' ? WRONG_CREDENTIALS : 'Enter your email and a password.');
+      return;
+    }
+    return attempt(async () => {
+      if (mode === 'signup') {
+        await signUp(trimmed, password);
+        return openCodeScreen(trimmed, 'signup', password);
+      }
+      try {
+        await logIn(trimmed, password);
+        router.replace('/(tabs)');
+      } catch (e) {
+        if (!(e instanceof AuthError && e.kind === 'notConfirmed')) throw e;
+        // Never confirmed: send a fresh code and confirm it now.
+        await resendCode(trimmed);
+        openCodeScreen(trimmed, 'signup', password);
+      }
+    });
+  };
+
+  const onForgot = () => {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setError('Enter your email first.');
+      return;
+    }
+    return attempt(async () => {
+      await forgotPassword(trimmed);
+      openCodeScreen(trimmed, 'reset');
+    });
+  };
+
+  const switchMode = () => {
+    setMode((m) => (m === 'login' ? 'signup' : 'login'));
+    setError(null);
   };
 
   return (
@@ -70,51 +129,33 @@ export default function Login() {
             placeholder="••••••••"
             error={error ?? undefined}
           />
-          <Pressable style={styles.forgot} hitSlop={8}>
-            <Text variant="meta" weight="500" color="accentCyan">
-              Forgot password?
-            </Text>
-          </Pressable>
-          <Button label="Continue" onPress={onContinue} loading={loading} style={styles.cta} />
-        </View>
-
-        <View style={styles.dividerRow}>
-          <View style={styles.divider} />
-          <Text variant="meta" color="textMuted">
-            or
-          </Text>
-          <View style={styles.divider} />
-        </View>
-
-        <View style={styles.social}>
-          <SocialButton label="Apple" glyph={<AppleGlyph />} />
-          <SocialButton label="Google" glyph={<GoogleGlyph />} />
+          {mode === 'login' && (
+            <Pressable style={styles.forgot} hitSlop={8} onPress={onForgot} disabled={loading}>
+              <Text variant="meta" weight="500" color="accentCyan">
+                Forgot password?
+              </Text>
+            </Pressable>
+          )}
+          <Button
+            label={mode === 'login' ? 'Continue' : 'Create account'}
+            onPress={onContinue}
+            loading={loading}
+            style={styles.cta}
+          />
         </View>
       </ScreenScroll>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
         <Text variant="bodySmall" color="textSecondary">
-          New here?{' '}
+          {mode === 'login' ? 'New here? ' : 'Have an account? '}
         </Text>
-        <Pressable hitSlop={8} onPress={() => router.push('/onboarding')}>
+        <Pressable hitSlop={8} onPress={switchMode}>
           <Text variant="bodySmall" weight="600" color="accentCyan">
-            Create account
+            {mode === 'login' ? 'Create account' : 'Log in'}
           </Text>
         </Pressable>
       </View>
     </Screen>
-  );
-}
-
-/** Quiet outline social button — intentionally low-emphasis. */
-function SocialButton({ label, glyph }: { label: string; glyph: React.ReactNode }) {
-  return (
-    <Pressable style={({ pressed }) => [styles.socialBtn, pressed && styles.pressed]}>
-      {glyph}
-      <Text variant="bodySmall" weight="500" color="textSecondary">
-        {label}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -130,25 +171,6 @@ const styles = StyleSheet.create({
   form: { marginTop: 44, gap: 14 },
   forgot: { alignSelf: 'flex-end' },
   cta: { marginTop: 4 },
-  dividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 26,
-  },
-  divider: { flex: 1, height: 1, backgroundColor: colors.stroke },
-  social: { flexDirection: 'row', gap: 12, marginTop: 20 },
-  socialBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    borderRadius: radii.input,
-    paddingVertical: 13,
-  },
   footer: {
     position: 'absolute',
     left: 0,
@@ -159,5 +181,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: spacing.md,
   },
-  pressed: { opacity: 0.8 },
 });
