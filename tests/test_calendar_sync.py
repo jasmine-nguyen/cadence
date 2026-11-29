@@ -10,10 +10,10 @@ import sys
 import pytest
 
 from backend import db
-from backend.secrets import SecretsError
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.fake_coros_api import unreadable_secret
 from tests.support.fake_coros_api import (
     FakeCorosCalendar,
     easy_run_steps,
@@ -376,10 +376,6 @@ def test_cli_failures_exit_1_with_a_fixed_message(backend_db, monkeypatch, capsy
 def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypatch, capsys):
     database, _, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=_steps(30))])
     calendar_sync = _install_cli(monkeypatch, database, [])
-
-    def unreadable_secret():
-        # Its own text varies (and could hold part of the secret); the command's message doesn't.
-        raise SecretsError(f"secret is not valid JSON near {CREDS['COROS_PASSWORD']}")
 
     monkeypatch.setattr(calendar_sync, "get_secrets", unreadable_secret)
 

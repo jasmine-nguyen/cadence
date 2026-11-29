@@ -11,10 +11,9 @@ from datetime import date
 import pytest
 
 from backend import db
-from backend.secrets import SecretsError
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today
+from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 
 
 def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
@@ -304,10 +303,6 @@ def test_unreadable_secret_exits_1_with_a_fixed_message_and_leaves_the_plan(
     _, plan_id = _seed(database, dict(day=melbourne_day(1)), status=plan_status, paused_on=paused_on)
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
-
-    def unreadable_secret():
-        # Its own text varies (and could hold part of the secret); the command's message doesn't.
-        raise SecretsError(f"secret is not valid JSON near {CREDS['COROS_PASSWORD']}")
 
     with pytest.raises(SystemExit) as exit_info:
         _run_command(monkeypatch, database, command, get_secrets=unreadable_secret)

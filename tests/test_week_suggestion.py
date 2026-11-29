@@ -21,7 +21,7 @@ from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, plan_row, user_row
 from tests.support.fake_claude_client import FakeClient, text_block
 from tests.support.frozen_clock import frozen_datetime
-from tests.support.fake_coros_api import FakeCorosCalendar
+from tests.support.fake_coros_api import FakeCorosCalendar, unreadable_secret
 from backend.weekly_split import WeeklySplit
 from tests.support.week_plans import PLAN_DATES, TODAY, sample_split, sample_week, week_of
 
@@ -432,10 +432,7 @@ def test_main_exits_one_when_there_is_no_suggestion(tmp_path, monkeypatch, capsy
 
 
 def test_main_unreadable_secret_exits_1_with_a_fixed_message(monkeypatch, capsys):
-    def unreadable():
-        raise secrets.SecretsError(f"secret is not valid JSON near {CREDS['COROS_PASSWORD']}")
-
-    monkeypatch.setattr(week_suggestion, "get_secrets", unreadable)
+    monkeypatch.setattr(week_suggestion, "get_secrets", unreadable_secret)
     monkeypatch.setattr(week_suggestion, "suggest_week", lambda creds, split: pytest.fail("must not ask Claude"))
 
     with pytest.raises(SystemExit) as exited:
