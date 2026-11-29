@@ -8,7 +8,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytest
 
@@ -17,7 +17,7 @@ from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps
+from tests.support.fake_coros_api import MELBOURNE, RUN_LAP_SPLITS, FakeCorosCalendar, easy_run_steps
 from tests.support.repo import REPO_ROOT
 
 
@@ -248,6 +248,113 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
     assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "completed")]
     assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk])
     assert second.summary() == first.summary()
+
+
+def _a_planned_and_an_unplanned_run_today(database, monkeypatch):
+    """Today's planned easy run done at 07:00 Melbourne (yesterday in UTC) and an unplanned run at 17:00.
+
+    Returns (user_id, today, coros, easy run's activity id, unplanned run's activity id).
+    """
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
+             planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
+    )
+    coros = FakeCorosCalendar()
+    easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
+    extra_run = coros.add_activity(base, sport_type=101, minutes=20, distance_km=3.1, hour=17)
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
+    coros.install(monkeypatch)
+    return user_id, today, coros, easy, extra_run
+
+
+def _saved_by_activity(database, user_id, column):
+    rows = database.execute(f"SELECT coros_activity_id, {column} AS value FROM workouts WHERE user_id = ?", (user_id,))
+    return {r["coros_activity_id"]: r["value"] for r in rows}
+
+
+def test_a_done_run_and_an_unplanned_run_are_saved_with_their_melbourne_start_time_and_a_rerun_keeps_it(
+    backend_db, monkeypatch
+):
+    # The Activities screens show when each run started: Melbourne time, with its UTC offset.
+    database, backend_name, _, _ = backend_db
+    user_id, today, _, easy, extra_run = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    from backend.nightly import run_nightly
+
+    def started_at():
+        return _saved_by_activity(database, user_id, "actual_started_at")
+
+    expected = {
+        easy: datetime.combine(today, time(7), MELBOURNE).isoformat(),
+        extra_run: datetime.combine(today, time(17), MELBOURNE).isoformat(),
+    }
+
+    run_nightly(database, CREDS, user_id, today)
+    assert started_at() == expected, backend_name
+
+    run_nightly(database, CREDS, user_id, today)
+    assert started_at() == expected
+
+
+def test_done_and_unplanned_runs_get_their_per_km_splits_and_a_failed_lap_read_never_loses_them(
+    backend_db, monkeypatch, capsys
+):
+    # A night whose lap read fails still saves the run (no splits) and finishes; a rerun that reads
+    # the laps fills the splits in, and a later failed read keeps them. No lap data reaches the logs.
+    database, backend_name, _, _ = backend_db
+    user_id, today, coros, easy, extra_run = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    from backend.nightly import run_nightly
+
+    def splits():
+        saved = _saved_by_activity(database, user_id, "actual_splits_json")
+        return {activity_id: value and json.loads(value) for activity_id, value in saved.items()}
+
+    coros.activity_detail_error = RuntimeError("lap read failed: 845.95")
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: None, extra_run: None}, backend_name
+    assert _saved_by_activity(database, user_id, "status") == {easy: "done", extra_run: "done"}
+    out = capsys.readouterr().out
+    assert out.count("splits: not available for one run") == 2
+    assert "845.95" not in out
+
+    coros.activity_detail_error = None
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: RUN_LAP_SPLITS, extra_run: RUN_LAP_SPLITS}
+    assert sorted(coros.detail_calls[-2:]) == sorted([(easy, 100), (extra_run, 101)])
+
+    coros.activity_detail_error = RuntimeError("lap read failed")
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: RUN_LAP_SPLITS, extra_run: RUN_LAP_SPLITS}
+
+
+def test_one_runs_failed_lap_read_keeps_the_other_runs_splits_and_a_run_without_km_laps_keeps_saved_ones(
+    backend_db, monkeypatch, capsys
+):
+    # [A2] Each run's lap read stands alone: one failing doesn't drop the other's splits.
+    # [A3] A rerun that finds no 1 km laps (empty splits) never clears splits saved before.
+    database, backend_name, _, _ = backend_db
+    user_id, today, coros, easy, extra_run = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    from backend.nightly import run_nightly
+
+    def splits():
+        saved = _saved_by_activity(database, user_id, "actual_splits_json")
+        return {activity_id: value and json.loads(value) for activity_id, value in saved.items()}
+
+    coros.activity_details[easy] = RuntimeError("lap read failed")
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: None, extra_run: RUN_LAP_SPLITS}, backend_name
+    assert capsys.readouterr().out.count("splits: not available for one run") == 1
+
+    whole_run_only = {"lapList": [{"lapDistance": 220000, "type": -1, "lapItemList": [{"distance": 220000, "time": 1}]}]}
+    coros.activity_details = {extra_run: whole_run_only}
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: RUN_LAP_SPLITS, extra_run: RUN_LAP_SPLITS}
+
+    coros.activity_details = {easy: whole_run_only}
+    run_nightly(database, CREDS, user_id, today)
+    assert splits() == {easy: RUN_LAP_SPLITS, extra_run: RUN_LAP_SPLITS}
 
 
 def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rerun_writes_nothing(

@@ -37,34 +37,36 @@ def workout_row(
     steps_json=None,
     planned_duration_s=None,
     coros_name=None,
-    why_today=None,
-    session_type=None,
-    actual_duration_s=None,
-    actual_distance_km=None,
+    type="run",
+    **actuals,
 ):
+    """A workouts row. `actuals` (e.g. actual_duration_s, actual_started_at) are only written when given."""
+    columns = {
+        "id": workout_id or new_id(),
+        "user_id": user_id,
+        "plan_id": plan_id,
+        "adjustment_id": adjustment_id,
+        "scheduled_date": day,
+        "type": type,
+        "title": title,
+        "steps_json": steps_json,
+        "planned_duration_s": planned_duration_s,
+        "coros_name": coros_name,
+        "status": status,
+        "coros_activity_id": coros_activity_id,
+        "created_at": CREATED_AT,
+        **actuals,
+    }
     return (
-        "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
-        " planned_duration_s, coros_name, why_today, session_type, actual_duration_s, actual_distance_km,"
-        " status, coros_activity_id, created_at)"
-        " VALUES (?, ?, ?, ?, ?, 'run', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            workout_id or new_id(),
-            user_id,
-            plan_id,
-            adjustment_id,
-            day,
-            title,
-            steps_json,
-            planned_duration_s,
-            coros_name,
-            why_today,
-            session_type,
-            actual_duration_s,
-            actual_distance_km,
-            status,
-            coros_activity_id,
-            CREATED_AT,
-        ),
+        f"INSERT INTO workouts ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+        tuple(columns.values()),
+    )
+
+
+def feedback_row(user_id, workout_id, felt):
+    return (
+        "INSERT INTO feedback (id, user_id, workout_id, felt, created_at) VALUES (?, ?, ?, ?, ?)",
+        (new_id(), user_id, workout_id, felt, CREATED_AT),
     )
 
 

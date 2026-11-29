@@ -2,8 +2,9 @@
 
 Reads the current plan's weekly split (stopping on a week with no rest day), then compares
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
-links it made between them, saves each workout's result (done with its actuals, or missed) and
-each unplanned run as a done one-off workout, and decides whether the planner is needed. Every night
+links it made between them, saves each workout's result (done with its actuals, start time and per-km
+splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
+without splits), and decides whether the planner is needed. Every night
 that isn't paused (including the night a pause ends, after resuming the plan) then syncs the COROS
 calendar for tomorrow plus 6 days; a paused night writes nothing to COROS. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
@@ -68,7 +69,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
-    save_day_results(database, user_id, comparison, today)
+    save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     runs = len(comparison.unplanned_runs)
     print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
@@ -89,6 +90,19 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         # The adjustment card calls the planner here, before the sync, so the watch gets the adjusted runs.
     _sync_calendar(database, creds, user_id, today, coros)
     return result
+
+
+def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, list[dict]]:
+    """Per-km splits for each done and unplanned run: activity id → splits. A failed read is left out."""
+    runs = [o.activity for o in comparison.outcomes if o.activity] + list(comparison.unplanned_runs)
+    splits = {}
+    for activity in runs:
+        try:
+            activity_id = str(activity["activity_id"])
+            splits[activity_id] = coros.list_activity_splits(activity_id, activity["sport_type"])
+        except Exception:  # never fails the night; COROS text and split data stay out of the logs
+            print("splits: not available for one run")
+    return splits
 
 
 def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession) -> None:
