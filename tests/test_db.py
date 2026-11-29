@@ -184,6 +184,29 @@ def test_main_require_turso_error_never_contains_the_token(monkeypatch, capsys, 
         assert url not in text and "127.0.0.1" not in text
 
 
+@pytest.mark.parametrize(
+    "secrets, env_url",
+    [
+        ({"TURSO_DATABASE_URL": "   ", "TURSO_AUTH_TOKEN": TOKEN}, None),  # blank in .env
+        ({}, "   "),  # blank from the release's environment
+    ],
+)
+def test_main_require_turso_refuses_a_blank_turso_url_like_a_missing_one(
+    monkeypatch, capsys, tmp_path, secrets, env_url
+):
+    # [A5] A whitespace-only URL would make connect() fall back to the local file: release mode must refuse it.
+    local_file = _local_file_in(monkeypatch, tmp_path)
+    if env_url is not None:
+        monkeypatch.setenv("TURSO_DATABASE_URL", env_url)
+
+    code, out, err = _run_cli(monkeypatch, capsys, secrets, argv=["--require-turso"])
+
+    assert code == 1
+    assert "Turso is not configured" in err
+    assert out == ""
+    assert not local_file.exists()
+
+
 def test_split_statements_keeps_trigger_bodies_whole_and_drops_comment_only_parts():
     script = (
         "CREATE TABLE a (x TEXT);\n"
