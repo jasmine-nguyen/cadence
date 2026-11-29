@@ -89,16 +89,6 @@ export const seedResult = {
 /** Plan goal + per-week schedule (Plan / Calendar screen). */
 export const planGoalTitle = 'Run 5K continuously';
 
-/** Plan-level totals shown in the Plan header stat tiles. */
-export const planTotals = {
-  weeksDone: 1,
-  weeksTotal: 4,
-  sessionsDone: 3,
-  sessionsTotal: 16,
-  distanceDone: 5,
-  distanceTotal: 42,
-};
-
 export const seedWeeks: PlanWeek[] = [
   {
     index: 1,
