@@ -7,9 +7,7 @@ import { fetchMe, Me, ServerError, updateMe } from '@/api/server';
 import { seedSettings } from '@/state/data';
 import { StoreProvider, useStore } from '@/state/store';
 
-jest.mock('@/config', () => ({
-  cadenceConfig: { region: 'ap-southeast-2', userPoolClientId: 'test-client', apiUrl: '', userPoolId: 'ap-southeast-2_test' },
-}));
+jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);
 jest.mock('@/auth/session', () => ({
   clearSession: jest.fn(async () => {}),
   saveSession: jest.fn(async () => {}),
