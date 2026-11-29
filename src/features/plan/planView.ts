@@ -43,7 +43,6 @@ function planDay(day: PlanReplyDay): PlanDay {
     title: day.title ?? '',
     meta: day.kind === 'rest' ? '' : meta(day),
     status: day.status,
-    ...(day.distanceKm != null ? { distanceKm: day.distanceKm } : {}),
   };
 }
 
