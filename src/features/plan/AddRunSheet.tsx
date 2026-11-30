@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
-import { uuid } from 'expo-modules-core';
+import { randomUUID } from 'expo-crypto';
 import { BottomSheet, Button, Chip, Text } from '@/components';
 import { Plus } from '@/components/icons';
 import { addRun } from '@/api/server';
@@ -24,7 +24,7 @@ export function AddRunSheet({ visible, onDismiss, addFrom, today, onChanged }: A
   const [date, setDate] = useState<string | null>(null);
   const [minutes, setMinutes] = useState(30);
   // Made once per run she adds and kept across retries, so a retry after a lost reply never saves a second run.
-  const [runId, setRunId] = useState(() => uuid.v4());
+  const [runId, setRunId] = useState(() => randomUUID());
   const { run, busy } = useServerChange(onChanged);
   const chosen = date && days.some((d) => d.date === date) ? date : days[0]?.date;
 
@@ -38,7 +38,7 @@ export function AddRunSheet({ visible, onDismiss, addFrom, today, onChanged }: A
       "Couldn't add your run. Try again.",
     );
     if (ok) {
-      setRunId(uuid.v4());
+      setRunId(randomUUID());
       setDate(null);
       onDismiss();
     }

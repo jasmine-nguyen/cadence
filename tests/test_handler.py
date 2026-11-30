@@ -19,6 +19,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, user_row
 from tests.support.fake_coros_api import COROS_CREDS
+from tests.support.login_claims import login_claims
 
 
 def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_error(
@@ -202,7 +203,7 @@ class _BrokenDatabase:
 
 
 def _allowed_claims():
-    return {"sub": new_id(), "email": API_EMAIL, "email_verified": "true"}
+    return login_claims(new_id(), API_EMAIL)
 
 
 def _install_api_secret(monkeypatch, secret):

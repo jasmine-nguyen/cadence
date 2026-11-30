@@ -12,6 +12,7 @@ import pytest
 from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
+from tests.support.login_claims import login_claims
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.fake_coros_api import (
@@ -433,7 +434,7 @@ def test_a_run_she_adds_in_the_app_goes_on_the_watch_beside_that_days_plan_run_a
     from backend.calendar_sync import sync_calendar
 
     email = "jas@example.test"
-    claims = {"sub": new_id(), "email": email, "email_verified": "true"}
+    claims = login_claims(new_id(), email)
     database = backend_db[0]
     db.apply_migrations(database)
     assert handle_request(database, "GET", "/me", claims, None, email).status == 200
