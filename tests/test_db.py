@@ -553,9 +553,7 @@ def test_a_paused_plan_blocks_a_new_one_but_a_finished_or_replaced_plan_does_not
 ):
     # [A6]
     database, _, _, _ = backend_db
-    db.apply_migrations(database)
-    user_id = _new_id()
-    database.batch([_user(user_id), _plan(_new_id(), user_id, status=existing_status)])
+    user_id, _ = seed_user_with_plan(database, status=existing_status)
     second = _plan(_new_id(), user_id, status=new_status)
     if accepted:
         database.batch([second])

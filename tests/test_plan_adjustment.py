@@ -18,7 +18,7 @@ from backend.coros_client import CorosSession
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
-from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import feedback_row, new_id, seed_user_with_plan, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -215,11 +215,10 @@ def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_
     # Tuesday 24 Nov, plan week 2 (the plan starts Mon 16 Nov): today's easy run was missed, and she ran 30 min
     # from another entry. The coach moves today's run to Wednesday and Thursday's run to Friday.
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id, today_run, thursday_run = new_id(), new_id(), new_id(), new_id()
+    user_id, plan_id = seed_user_with_plan(database)
+    today_run, thursday_run = new_id(), new_id()
     steps = json.dumps(easy_run_steps(30))
     database.batch([
-        user_row(user_id), plan_row(plan_id, user_id),
         workout_row(user_id, plan_id, day="2026-11-24", status="missed", workout_id=today_run, title="Easy run",
                     steps_json=steps, planned_duration_s=1800, session_type="easy_run",
                     coros_name="Cadence · Easy run · 30 min"),

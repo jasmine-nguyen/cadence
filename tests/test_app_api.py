@@ -13,7 +13,7 @@ from backend import app_api, db, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
-from tests.support.core_rows import planned_dates, user_row, workout_row
+from tests.support.core_rows import planned_dates, seed_user_with_plan, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 
 JAS_EMAIL = "jas@example.test"
@@ -173,9 +173,9 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
 def test_a_user_with_no_done_runs_or_no_profile_row_gets_zero_totals_in_km_and_no_months(backend_db):
     # [A1] The app shows its empty state from this reply. With no users row, units fall back to km.
     database = backend_db[0]
-    db.apply_migrations(database)
-    sub, plan_id, no_row = new_id(), new_id(), new_id()
-    database.batch([user_row(sub), plan_row(plan_id, sub), workout_row(sub, plan_id, workout_id="planned")])
+    sub, plan_id = seed_user_with_plan(database)
+    no_row = new_id()
+    database.batch([workout_row(sub, plan_id, workout_id="planned")])
     empty = {
         "units": "km",
         "summary": {"runs": 0, "totalKm": "0.0", "totalDistance": "0.0", "movingTime": "0:00"},
