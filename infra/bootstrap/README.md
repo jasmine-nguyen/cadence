@@ -53,7 +53,8 @@ so no AWS key is stored in GitHub. Two roles:
   `secretsmanager:*` it can read every bucket and secret, including Abundo's
   Terraform state (its Google and Apple keys), one step from Abundo's bank data.
   Its deny on reading secret values only stops mistakes, since `iam:*` can
-  remove it.
+  remove it. One secret is left readable: `cadence/prod` (it holds the Turso keys),
+  so each release can apply database migrations before the new code goes live. It adds no real exposure, since the role could lift the deny anyway.
 
 Anything that runs in the preview or release job of a `main` run holds that
 token. So review a change to any of these as carefully as the preview comment:
@@ -62,6 +63,7 @@ token. So review a change to any of these as carefully as the preview comment:
 - `backend/lambda_package.py`
 - `backend/requirements.txt`
 - `backend/lambda-requirements.txt`
+- `backend/db.py` and `backend/secrets.py` (the release runs them to apply migrations)
 
 The build job runs third-party build code (pip builds coros-mcp from git), so
 it has no AWS login at all; it hands the zip to the other jobs. Actions in the

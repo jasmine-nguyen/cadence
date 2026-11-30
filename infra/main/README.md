@@ -6,10 +6,8 @@ The main Terraform stack:
   with a raised timeout.
 - EventBridge Scheduler at 22:00 `Australia/Melbourne`.
 - IAM for the Lambda.
-- Two empty Secrets Manager secrets: `cadence/prod` (the nightly job) and
-  `cadence/api` (the app's server only: the Turso keys and the allowed email).
-  Values are set via CLI/console, never in Terraform, so they stay out of code
-  and state.
+- An empty Secrets Manager secret. Values are set via CLI/console, never in
+  Terraform, so they stay out of code and state.
 - CloudWatch logs.
 - The app's server (`api.tf`): a Cognito user pool (email + password, emailed
   code; deletion-protected) and its app client (no secret), an HTTP API whose
@@ -55,7 +53,6 @@ Read the comment before merging. Check that:
 - the `$default` route keeps `authorization_type = "JWT"` and its authorizer;
 - the user pool keeps `deletion_protection = "ACTIVE"`;
 - the app client keeps `generate_secret = false`;
-- the `cadence-api` role reads only `cadence/api`;
 - nothing is destroyed or replaced that you didn't expect.
 
 The first CI preview shows a code update to the Lambda even with no backend
@@ -65,8 +62,8 @@ To check a release worked: the "Release to AWS" job in the Actions run is green,
 then run the job by hand and read its logs (below).
 
 First time only: create the Turso tables from the Mac (`python -m backend.db`,
-see `backend/README.md`), since Lambda runs no migrations, and put both secret
-values (Secrets section of `backend/README.md`). Both must include
+see `backend/README.md`), since Lambda runs no migrations, and put the secret
+value (Secrets section of `backend/README.md`). It must include
 `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is read-only, so the
 local SQLite fallback can't work there. Set the alert email as the
 `CADENCE_ALERT_EMAIL` GitHub secret (it's never committed), and after the first

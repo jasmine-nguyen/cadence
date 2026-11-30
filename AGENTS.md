@@ -32,7 +32,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **Runtime: AWS Lambda**, triggered by **EventBridge Scheduler** at 22:00 **`Australia/Melbourne`** (Scheduler supports time zones; classic EventBridge cron rules are UTC-only). The Pi is no longer the runtime. To be recorded in ADR-008.
 - **IaC: Terraform.** State in S3 with native locking (`use_lockfile = true`). **No DynamoDB** — DynamoDB locking is deprecated. A one-time `infra/bootstrap` config creates the state bucket (versioning + encryption + block public access); `infra/main` names it in its backend block.
 - **AWS region: Sydney (`ap-southeast-2`)**, where the spike runs succeeded (Jas, 2026-10-03).
-- **Secrets: AWS Secrets Manager**, two secrets, each a JSON object: `cadence/prod` (all keys, nightly job) and `cadence/api` (only TURSO_DATABASE_URL, TURSO_AUTH_TOKEN and CADENCE_API_ALLOWED_EMAIL, app server only). Terraform creates the empty secrets only; values are set via CLI/console so they never appear in code or Terraform state.
+- **Secrets: AWS Secrets Manager**, one secret holding a JSON object with all keys (COROS, Speediance, Claude, Turso). Terraform creates the empty secret only; values are set via CLI/console so they never appear in code or Terraform state.
 - **Releases: GitHub Actions** (`.github/workflows/deploy.yml`). Merges to `main` touching `infra/` or `backend/` apply `infra/main` via OIDC roles from `infra/bootstrap`; PRs get a plan comment. The build job has no AWS login. The plan role is Cadence-scoped; the apply role is service-wide and admin-equivalent.
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
@@ -64,7 +64,7 @@ cadence/
 │   ├── plan_adjustment.py    # nightly plan adjustment: ask Claude, save the changes (+ example preview)
 │   ├── plan_validation.py    # checks planner replies (shape + coaching rules)
 │   ├── db.py
-│   ├── migrations/           # numbered SQL files, applied by python -m backend.db
+│   ├── migrations/           # numbered SQL files, applied on release before the new code; python -m backend.db locally
 │   ├── secrets.py            # Secrets Manager in AWS, .env locally
 │   ├── config.yaml           # goal settings (gitignored; copy config.example.yaml)
 │   ├── lambda_package.py     # builds the Lambda zip: python -m backend.lambda_package
@@ -72,7 +72,7 @@ cadence/
 │   └── prompts/
 └── infra/
     ├── bootstrap/            # S3 state bucket, run once
-    └── main/                 # Lambdas, Scheduler, IAM, secrets, logs; api.tf: Cognito + HTTP API
+    └── main/                 # Lambdas, Scheduler, IAM, secret, logs; api.tf: Cognito + HTTP API
 ```
 
 `app/` belongs to Expo Router (file-based routing), so all Python code lives in `backend/`.
@@ -148,6 +148,7 @@ Follow these for every Python file and environment variable you name:
 - COROS region `us`, endpoint `teamapi.coros.com`.
 - Turso is reached over HTTPS with the standard library (no libsql: no arm64 wheel); errors never include the URL or token.
 - Core tables exist (`backend/migrations/0001_create_core_tables.sql`). Plan changes never edit a workout: the old row becomes `replaced`, new rows carry the `adjustment_id`. `plans.days_per_week` means run days; `plans.strength_days_per_week` (migration 0002) holds strength days.
+- Migrations apply to Turso on release, before Terraform apply (`deploy.yml`, reading `cadence/prod`); a failed one stops the release. Keep them additive: the old code runs on the new database for a while.
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.
 - Run writes (add, remove) go through coros-mcp.

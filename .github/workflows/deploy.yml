@@ -3,13 +3,16 @@ name: Release nightly job
 # PRs get a comment previewing what they would change in AWS (nothing changes).
 # Every push to main that touches infra/ or backend/ releases infra/main to AWS
 # with no click, so a merge reaches tonight's 22:00 run: read the preview first.
+# Each release applies pending database migrations to Turso before Terraform
+# apply: if a migration fails, the release stops and the old code keeps running.
 #
 # AWS login is GitHub OIDC (no stored keys), using the roles from infra/bootstrap/.
 # The apply role's trust policy, not the `if:` below, is what limits releases to
 # pushes to main. The apply job holds an admin-equivalent AWS token (see
 # infra/bootstrap/README.md), so review changes to this file,
 # backend/lambda_package.py, backend/requirements.txt and
-# backend/lambda-requirements.txt as carefully as the preview itself.
+# backend/lambda-requirements.txt, and backend/db.py and backend/secrets.py (the
+# migrate step runs them) as carefully as the preview itself.
 #
 # The build job runs third-party build code (pip builds coros-mcp from git), so it
 # never gets a login token. Actions in the jobs that hold an AWS token are pinned
@@ -155,6 +158,17 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
       - name: Terraform init
         run: terraform -chdir=infra/main init -input=false -lockfile=readonly -no-color
+      - name: Apply database migrations
+        # Before the new code goes live: a failure here stops the release and the old code keeps running.
+        # CADENCE_AWS_SECRET_ID stays unset, so backend.db needs only the standard library (no pip install).
+        run: |
+          set -euo pipefail
+          secret=$(aws secretsmanager get-secret-value --secret-id cadence/prod --query SecretString --output text)
+          url=$(jq -r '.TURSO_DATABASE_URL // empty' <<<"$secret")
+          token=$(jq -r '.TURSO_AUTH_TOKEN // empty' <<<"$secret")
+          if [ -n "$url" ]; then echo "::add-mask::$url"; fi
+          if [ -n "$token" ]; then echo "::add-mask::$token"; fi
+          TURSO_DATABASE_URL="$url" TURSO_AUTH_TOKEN="$token" python3 -m backend.db --require-turso
       - name: Terraform apply
         env:
           TF_VAR_alert_email: ${{ secrets.CADENCE_ALERT_EMAIL }}

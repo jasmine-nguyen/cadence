@@ -6,10 +6,6 @@ output "secret_arn" {
   value = aws_secretsmanager_secret.cadence.arn
 }
 
-output "api_secret_arn" {
-  value = aws_secretsmanager_secret.api.arn
-}
-
 output "schedule_name" {
   value = aws_scheduler_schedule.nightly.name
 }

@@ -92,26 +92,19 @@ returns a `dict[str, str]`:
 - **On the Mac:** otherwise it reads `.env` in the repo root. Copy
   `.env.example`, then `chmod 600 .env`. `.env` is gitignored.
 
-There are two secrets, each one JSON object with the same key names as `.env`:
-
-- **`cadence/prod`** (the nightly job): `COROS_EMAIL`, `COROS_PASSWORD`,
-  `COROS_REGION`, `CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, and
-  (pending ADR-007) `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION`,
-  `SPEEDIANCE_DEVICE_TYPE`.
-- **`cadence/api`** (the app's server, open to the internet): only
-  `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` and `CADENCE_API_ALLOWED_EMAIL` (the
-  only login it serves), so a break-in can't reach the COROS or Claude keys.
-
-Terraform creates both empty; set the values yourself:
+The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
+`COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `CLAUDE_API_KEY`,
+`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_API_ALLOWED_EMAIL` (the only
+login the app's server serves), and (pending ADR-007)
+`SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION`,
+`SPEEDIANCE_DEVICE_TYPE`. Terraform creates it empty; set the value yourself:
 
 ```sh
 aws secretsmanager put-secret-value --secret-id cadence/prod --secret-string file://creds.json
-jq '{TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, CADENCE_API_ALLOWED_EMAIL}' creds.json > api-creds.json
-aws secretsmanager put-secret-value --secret-id cadence/api --secret-string file://api-creds.json
-rm creds.json api-creds.json   # gitignored, but don't keep them around
+rm creds.json   # creds.json is gitignored, but don't keep it around
 ```
 
-`infra/main` sets `CADENCE_AWS_SECRET_ID` on each Lambda to its own secret's ARN
+`infra/main` sets `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
 and allows `secretsmanager:GetSecretValue` on that ARN only.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
@@ -137,20 +130,25 @@ turso db tokens create cadence          # -> TURSO_AUTH_TOKEN
 ```
 
 You can give the token an expiry with `--expiration 90d`; then create a new one
-before it runs out and update `.env` and both secrets. Put both values in `.env`,
-`cadence/prod` and `cadence/api` (see Secrets above).
+before it runs out and update `.env` and the secret. Put both values in `.env` and
+in `cadence/prod` (see Secrets above).
 
 ### Migrations and the connection check
 
 Schema changes are numbered SQL files in `backend/migrations/` (rules in its
-README). Apply them, and check the connection, from the repo root:
+README). **Releases apply them to Turso** before the new code goes live
+(`.github/workflows/deploy.yml`, `python -m backend.db --require-turso`); a failed
+migration stops the release and the old code keeps running. To apply them
+locally, or check the connection, run from the repo root:
 
 ```sh
 backend/.venv/bin/python -m backend.db
 ```
 
 It prints `database: turso` or `database: local`, then the files it applied or
-`up to date`, and exits 1 with a fixed message on error.
+`up to date`, and exits 1 with a fixed message on error. Turso keys missing from
+`.env` are taken from the environment; `--require-turso` exits 1 instead of
+falling back to the local file.
 
 On Lambda: the package must include `backend/migrations/*.sql`, and the Turso URL
 must be in the secret, or the local fallback fails on Lambda's read-only disk.
@@ -323,8 +321,8 @@ The API has one `$default` route, so there's no Terraform change.
 
 ### First time
 
-1. Add `CADENCE_API_ALLOWED_EMAIL` (Jas's login email) to the `cadence/api` secret
-   (see Secrets). A copy left in `cadence/prod` is unused and can be removed by hand.
+1. Add `CADENCE_API_ALLOWED_EMAIL` (Jas's login email) to the `cadence/prod` secret
+   (see Secrets).
 2. Remove any hand-made test user (like the `'jas'` row in the calendar-sync check
    below). First check it has no plans:
 

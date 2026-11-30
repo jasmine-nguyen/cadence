@@ -13,7 +13,6 @@ MUST_BE_IGNORED = [
     "backend/.env.dev",
     "creds.json",
     "backend/creds.json",
-    "api-creds.json",  # the cadence/api setup step writes it next to creds.json
     # COROS / Speediance token caches
     ".cache/coros/token.json",
     "backend/.tokens/coros.json",
