@@ -106,10 +106,13 @@ describe('toPlanView', () => {
     const base = reply();
     const week2 = { ...base.weeks[1], days: [...base.weeks[1].days] };
     week2.days[5] = run('2026-11-28', 'long', 'Long run', 40, 'done');
+    // [A4] a done day with neither distance nor minutes still never says "mi"
+    week2.days[2] = { ...run('2026-11-25', 'run', 'Easy run', 0, 'done'), minutes: null };
     const view = toPlanView(reply({ weeks: [base.weeks[0], week2] }), 'mi');
 
     expect(view.weeks[1].days.filter((d) => d.status === 'done').map((d) => d.meta)).toEqual([
       '1.5 mi · done',
+      'run · done',
       '40 min · done',
     ]);
   });

@@ -13,6 +13,8 @@ describe('units formatter', () => {
       [formatShoeDistance(800, 'mi'), '497 mi', 'shoe slider high end in miles'],
       [formatClock(1452), '24:12', 'clock under an hour'],
       [formatClock(3725), '1:02:05', 'clock from an hour'],
+      // the mile conversion is exact, not 1.6 (which would read 6.3)
+      [formatDistance(10, 'mi'), '6.2 mi', '10 km in miles'],
     ];
     for (const [actual, expected, label] of cases) {
       expect({ label, value: actual }).toEqual({ label, value: expected });
