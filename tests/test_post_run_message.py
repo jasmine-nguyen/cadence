@@ -53,3 +53,53 @@ def test_the_message_uses_her_numbers_rating_and_next_session_in_two_sentences_f
             assert fragment not in message, (case, fragment, message)
         assert message.endswith("."), (case, message)
         assert len(re.split(r"[.!?]\s+", message.strip())) == 2, (case, message)
+
+
+def test_the_minutes_clause_switches_exactly_at_the_nightly_checks_done_share_and_the_longer_share():
+    # [A1] 40 minutes planned: 0.8 (32:00) still counts as done in full, like the nightly check; 1.1 (44:00) isn't "past".
+    cases = [
+        (1919, "32 of the 40 minutes planned"),
+        (1920, "40 minutes as planned"),
+        (2640, "40 minutes as planned"),
+        (2641, "past the 40 minutes planned"),
+    ]
+    for seconds, fragment in cases:
+        message = post_run_message(_run(seconds, 4.0), None, None, "km", TODAY)
+        assert fragment in message, (seconds, message)
+
+
+def test_a_run_short_of_its_plan_but_counted_done_never_claims_the_full_planned_minutes():
+    # [A2] 32 of 40 minutes is done in full for the nightly check, but "the full 40 minutes" would be untrue.
+    message = post_run_message(_run(1920, 4.0), None, None, "km", TODAY)
+
+    assert "full 40 minutes" not in message, message
+
+
+def test_planned_minutes_come_from_the_steps_and_a_run_without_them_or_a_time_gets_no_minutes_claim():
+    # [A3] Steps win over planned_duration_s (30 min of steps vs 40); no planned minutes → no minutes clause;
+    # no recorded time → nothing compared with the plan.
+    steps = '[{"duration_minutes": 30}]'
+    cases = [
+        ("steps say 30 minutes", _run(1800, 4.0) | {"steps_json": steps}, ["30 minutes as planned"], ["40"]),
+        ("no planned minutes", _run(2400, 5.0, planned_duration_s=None), ["done as planned"], ["minutes"]),
+        ("no recorded time", _run(None, 3.0), ["3.00 km saved from your watch."], ["as planned", "minutes", "/km"]),
+        ("no time or distance", _run(None, None), ["Easy run saved from your watch."], ["as planned", "km"]),
+    ]
+    for case, run, present, absent in cases:
+        message = post_run_message(run, None, None, "km", TODAY)
+        for fragment in present:
+            assert fragment in message, (case, fragment, message)
+        for fragment in absent:
+            assert fragment not in message, (case, fragment, message)
+        assert len(re.split(r"[.!?]\s+", message.strip())) == 2, (case, message)
+
+
+def test_the_next_session_is_named_by_weekday_up_to_six_days_ahead_and_with_its_date_from_a_week_on():
+    # [A4] Wed 25 Nov: Tue 1 Dec is 6 days ahead; Wed 2 Dec (7 days) would read as today's weekday without its date.
+    cases = [
+        ("2026-12-01", "Rest tomorrow, then Long run on Tuesday."),
+        ("2026-12-02", "Rest tomorrow, then Long run on Wednesday 2 Dec."),
+    ]
+    for day, ending in cases:
+        message = post_run_message(_run(2470, 5.02), None, _next(day, "Long run"), "km", TODAY)
+        assert message.endswith(ending), (day, message)

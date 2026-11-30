@@ -37,6 +37,9 @@ def _how_it_went(run: dict, units: str) -> str:
     if share > LONGER_SHARE:
         return (f"{numbers}, a bit past the {round(planned)} minutes planned,"
                 " so keep the extra for days you feel fresh.")
+    if round(seconds / 60) < round(planned):  # done in full for the nightly check, but not the full minutes
+        return (f"{numbers}: {round(seconds / 60)} of the {round(planned)} minutes as planned,"
+                " close enough to count in full.")
     return f"{numbers}, the full {round(planned)} minutes as planned."
 
 

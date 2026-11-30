@@ -619,6 +619,34 @@ def test_the_app_server_loads_without_coros_or_claude_code():
     assert [name for name in loaded if name.startswith(("backend.coros_client", "coros_mcp", "anthropic"))] == []
 
 
+def test_today_completed_line_names_the_next_live_session_and_follows_a_changed_rating_in_km_by_default(
+    backend_db, monkeypatch
+):
+    # [A5] Wed 25 Nov: tomorrow's replaced run isn't live, so the next session is Friday's long run, by its title.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, done_id = new_id(), new_id()
+    database.batch(
+        [
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
+                        planned_duration_s=1800, actual_duration_s=1800, actual_distance_km=3.0),
+            workout_row(sub, plan_id, day="2026-11-26", status="replaced", title="Tempo run"),
+            workout_row(sub, plan_id, day="2026-11-27", title="Long run", type="long",
+                        planned_duration_s=2400),
+        ]
+    )
+
+    before = _today(database, sub)["result"]["coachMessage"]
+    database.batch([feedback_row(sub, done_id, "hard")])
+    after = _today(database, sub)["result"]["coachMessage"]
+
+    assert "3.00 km" in before and "10:00 /km" in before and "/mi" not in before
+    assert before.endswith("Rest tomorrow, then Long run on Friday."), before
+    assert "Tempo run" not in before
+    assert after.endswith("It felt hard, so rest up well: rest tomorrow, then Long run on Friday."), after
+
+
 def test_today_uses_her_saved_time_zone_for_her_date(backend_db, monkeypatch):
     # [A4] users.timezone decides her date: 14:30 UTC on Tue 24 Nov is still Tuesday in UTC.
     database = backend_db[0]
