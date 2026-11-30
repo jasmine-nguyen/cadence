@@ -19,7 +19,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
 from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
-from tests.support.fake_claude_client import FakeClient, tagged_block
+from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import change, sample_adjustment, sample_plan, sample_situation
@@ -494,21 +494,6 @@ def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db, mo
     assert len(client.calls) == 1
 
 
-class _CheckInSavesDuringTheCall(FakeClient):
-    """The coach takes minutes to answer; a missed-runs check-in saves its change meanwhile."""
-
-    def __init__(self, database, user_id, plan_id, text):
-        super().__init__(text=text)
-        self._database, self._user_id, self._plan_id = database, user_id, plan_id
-
-    def _create(self, **kwargs):
-        self._database.execute(
-            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " VALUES (?, ?, ?, 'check_in', 'missed', 'A lighter restart.', 1, ?)",
-            (new_id(), self._user_id, self._plan_id, (TUESDAY_NIGHT + timedelta(minutes=2)).isoformat()))
-        return super()._create(**kwargs)
-
-
 @pytest.mark.parametrize("order", ["check_in_running_first", "check_in_saves_during_the_call"])
 def test_adjust_tonight_leaves_the_night_to_a_check_in_running_or_saved_meanwhile(backend_db, monkeypatch, order):
     # One change a night, whichever starts first: the nightly check saves nothing of its own.
@@ -522,7 +507,8 @@ def test_adjust_tonight_leaves_the_night_to_a_check_in_running_or_saved_meanwhil
             (new_id(), user_id, plan_id, *[(TUESDAY_NIGHT - timedelta(minutes=2)).isoformat()] * 2))
         client = FakeClient(text=move)
     else:
-        client = _CheckInSavesDuringTheCall(database, user_id, plan_id, move)
+        client = SavesAdjustmentDuringCall(database, user_id, plan_id, "check_in", TUESDAY_NIGHT + timedelta(minutes=2),
+                                          move)
 
     outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
 

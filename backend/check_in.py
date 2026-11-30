@@ -26,10 +26,6 @@ REASONS = ("busy", "low-energy", "injury")
 EASY_SESSION_TYPES = ("easy_run", "walk_run", "long_easy_run")
 
 
-def _fail_stale(database: Database, user_id: str, now: datetime) -> None:
-    fail_stale_runs(database, "check_ins", user_id, now)
-
-
 def _missed_runs(database: Database, user_id: str, plan_id: str, before: date,
                  exclude_id: str | None = None) -> list[dict]:
     """The missed runs in a row before `before`, newest first, after the last check-in (other than `exclude_id`)."""
@@ -86,7 +82,7 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
     and 'plan_building' (a new plan is being built)."""
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
-    _fail_stale(database, user_id, now)  # frees the one-running index for a new start
+    fail_stale_runs(database, "check_ins", user_id, now)  # frees the one-running index for a new start
     if check_in_running(database, user_id, now):
         return None, "running"
     plan = read_active_plan(database, user_id)
@@ -113,7 +109,7 @@ def check_in_running(database: Database, user_id: str, now: datetime) -> bool:
 
 def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | None:
     """Her newest re-plan as {status, before?, after?}, or None before any. Never her reason."""
-    _fail_stale(database, user_id, now)
+    fail_stale_runs(database, "check_ins", user_id, now)
     rows = database.execute(
         "SELECT status, summary_json FROM check_ins WHERE user_id = ? AND status != 'dismissed'"
         " ORDER BY created_at DESC, rowid DESC LIMIT 1",

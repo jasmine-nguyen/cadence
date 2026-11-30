@@ -34,13 +34,9 @@ def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime)
     )
 
 
-def _fail_stale(database: Database, user_id: str, now: datetime) -> None:
-    fail_stale_runs(database, "plan_generation_runs", user_id, now)
-
-
 def start_run(database: Database, user_id: str, goal: dict, now: datetime) -> str | None:
     """Record a new running build and return its id, or None when one is already running."""
-    _fail_stale(database, user_id, now)
+    fail_stale_runs(database, "plan_generation_runs", user_id, now)
     run_id, stamp = str(uuid.uuid4()), utc_stamp(now)
     database.execute(
         "INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
@@ -66,7 +62,7 @@ def finish_run(database: Database, run_id: str, status: str, now: datetime, plan
 
 def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
     """Her newest build as {id, status, step, watchSynced?} (never the goal), or None before any."""
-    _fail_stale(database, user_id, now)
+    fail_stale_runs(database, "plan_generation_runs", user_id, now)
     rows = database.execute(
         "SELECT id, status, step, watch_synced FROM plan_generation_runs WHERE user_id = ?"
         " ORDER BY created_at DESC, rowid DESC LIMIT 1",

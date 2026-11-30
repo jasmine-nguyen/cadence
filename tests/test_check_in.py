@@ -12,7 +12,7 @@ import pytest
 
 from backend import check_in
 from tests.support.core_rows import new_id, seed_user_with_plan, workout_row
-from tests.support.fake_claude_client import FakeClient
+from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.plan_replies import change
 
@@ -108,9 +108,6 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
         assert refusal is None
         return check_in_id
 
-    def status(check_in_id):
-        return database.execute("SELECT status FROM check_ins WHERE id = ?", (check_in_id,))[0]["status"]
-
     # The nightly check changed the plan after she started: nothing is asked.
     check_in_id = started()
     adjustment_id = new_id()
@@ -120,7 +117,7 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
         (adjustment_id, user_id, plan_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
     client = FakeClient(text="{}")
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
-    assert (status(check_in_id), client.calls) == ("failed", [])
+    assert (_status(database, check_in_id), client.calls) == ("failed", [])
     database.execute("DELETE FROM adjustments WHERE id = ?", (adjustment_id,))
 
     # A failed check-in doesn't use up the misses: she can try again, here onto a plan that was replaced.
@@ -128,14 +125,14 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
     check_in_id = started()
     database.execute("UPDATE plans SET status = 'replaced' WHERE id = ?", (plan_id,))
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
-    assert (status(check_in_id), client.calls) == ("failed", [])
+    assert (_status(database, check_in_id), client.calls) == ("failed", [])
     database.execute("UPDATE plans SET status = 'active' WHERE id = ?", (plan_id,))
 
     # A reply that fails its checks twice saves nothing.
     check_in_id = started()
     client = FakeClient(text="not json")
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
-    assert (status(check_in_id), len(client.calls)) == ("failed", 2)
+    assert (_status(database, check_in_id), len(client.calls)) == ("failed", 2)
     assert database.execute("SELECT id FROM adjustments") == []
     assert database.execute("SELECT id FROM workouts WHERE status = 'replaced'") == []
 
@@ -149,27 +146,13 @@ def _status(database, check_in_id):
     return database.execute("SELECT status FROM check_ins WHERE id = ?", (check_in_id,))[0]["status"]
 
 
-class _NightlyChangesThePlanDuringTheCall(FakeClient):
-    """The coach takes minutes to answer; the nightly check saves its own change meanwhile."""
-
-    def __init__(self, database, user_id, plan_id, text):
-        super().__init__(text=text)
-        self._database, self._user_id, self._plan_id = database, user_id, plan_id
-
-    def _create(self, **kwargs):
-        self._database.execute(
-            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " VALUES (?, ?, ?, 'nightly', 'missed', 'Moved a run.', 1, ?)",
-            (new_id(), self._user_id, self._plan_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
-        return super()._create(**kwargs)
-
-
 def test_a_check_in_saves_nothing_when_the_nightly_check_changed_the_plan_while_the_coach_was_answering(
         backend_db, monkeypatch):
     # [A1] One change a night: the re-check before the coach's call doesn't cover the minutes the call takes.
     database, user_id, plan_id, ids = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    client = _NightlyChangesThePlanDuringTheCall(database, user_id, plan_id, _remove_reply(ids["thu"], "2026-11-26"))
+    client = SavesAdjustmentDuringCall(database, user_id, plan_id, "nightly", datetime.now(timezone.utc),
+                                      _remove_reply(ids["thu"], "2026-11-26"))
     check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)

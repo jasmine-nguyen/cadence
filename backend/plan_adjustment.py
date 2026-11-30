@@ -242,8 +242,7 @@ def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
 
 def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
     """Why tonight's planner call is skipped ('already adjusted tonight', 'check-in running' or 'no active plan'),
-    or None. A running check-in is about to change the plan: the night leaves the coach to it. Read-only, apart from
-    failing a stale check-in."""
+    or None. A running check-in is about to change the plan: the night leaves the coach to it. Read-only."""
     now = now or datetime.now(timezone.utc)
     if adjusted_tonight(database, user_id, now):
         return "already adjusted tonight"
