@@ -30,3 +30,22 @@ def test_a_build_still_running_after_16_minutes_counts_as_failed_and_no_longer_b
     second = plan_generation_runs.start_run(database, user_id, sample_goal(), past)
     assert second not in (None, run_id)
     assert plan_generation_runs.latest_run(database, user_id, past)["id"] == second
+
+
+def test_the_reply_says_whether_the_watch_synced_and_each_user_sees_and_blocks_only_her_own_builds(backend_db):
+    # [A3] watchSynced appears only once a build is done; another user's running build neither shows nor blocks.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    jas, other = new_id(), new_id()
+    database.batch([user_row(jas), user_row(other)])
+    other_run = plan_generation_runs.start_run(database, other, sample_goal(), STARTED)
+    assert plan_generation_runs.latest_run(database, jas, STARTED) is None
+
+    for watch_synced in (True, False):
+        run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
+        assert run_id is not None
+        plan_generation_runs.finish_run(database, run_id, "done", STARTED, watch_synced=watch_synced)
+        assert plan_generation_runs.latest_run(database, jas, STARTED) == {
+            "id": run_id, "status": "done", "step": "analysing", "watchSynced": watch_synced}
+    assert plan_generation_runs.latest_run(database, other, STARTED) == {
+        "id": other_run, "status": "running", "step": "analysing"}

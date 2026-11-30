@@ -1433,6 +1433,11 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
         ("age not a number", changed("profile", age="thirty-four-secret")),
         ("age too high", changed("profile", age=101)),
         ("weight negative", changed("profile", weightKg=-3)),
+        ("height zero", changed("profile", heightCm=0)),
+        ("weight true", changed("profile", weightKg=True)),
+        ("weight text", changed("profile", weightKg="61-secret")),
+        ("injuries not a list", changed("background", injuries="knee-secret")),
+        ("goal missing", {key: value for key, value in ONBOARDING_BODY.items() if key != "goal"}),
         ("unknown sex", changed("profile", sex="other-secret")),
         ("not an object", ["5k"]),
         ("no body", None),
@@ -1483,3 +1488,25 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
         "runs_per_week_now": 2, "injuries_json": ["knee"]}
     me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
     assert (me["runningBackground"], me["runsPerWeekNow"], me["injuries"]) == ("getting-back", 2, ["knee"])
+
+
+def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them_empty(backend_db):
+    # [A1] Step 1 is all optional: blank (null or left out) answers still start a build and clear the profile,
+    # and "None" for injuries saves an empty list.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    database.execute("UPDATE users SET age = 50, weight_kg = 80, sex = 'male' WHERE id = ?", (sub,))
+    started = []
+    body = {**ONBOARDING_BODY, "profile": {"age": None, "sex": None},
+            "background": {**ONBOARDING_BODY["background"], "injuries": ["none"]}}
+
+    response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, JAS_EMAIL,
+                              start_plan_generation=started.append)
+
+    assert response.status == 202
+    assert started == [response.body["id"]]
+    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
+    assert {key: me[key] for key in ("age", "weightKg", "heightCm", "sex", "injuries")} == {
+        "age": None, "weightKg": None, "heightCm": None, "sex": None, "injuries": []}

@@ -655,3 +655,44 @@ def test_run_generation_asks_nothing_for_a_build_started_more_than_16_minutes_ag
 
     assert client.calls == []
     assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == []
+
+
+# [A2] The app's answers map onto the planner goal: "none" and unknown injuries are dropped, a target date the app
+# might send is ignored (the goal's default length), strength defaults to 0 and health conditions are always empty.
+@pytest.mark.parametrize("goal_type, injuries, extra_goal, expected_injuries, weeks", [
+    ("5k", ["none"], {}, [], 10),
+    ("10k", ["knee", "left-calf-secret", "hip"], {"targetDate": "2027-01-04"}, ["knee", "hip"], 12),
+    ("habit", None, {"strengthDays": 0}, [], 8),
+], ids=["none_injury", "unknown_injury_and_target_date", "injuries_left_out"])
+def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
+        goal_type, injuries, extra_goal, expected_injuries, weeks):
+    background = {"ability": "new", "runsPerWeekNow": 0, **({} if injuries is None else {"injuries": injuries})}
+    body = {"profile": {}, "background": background, "goal": {"type": goal_type, "runDays": 3, **extra_goal}}
+
+    goal = plan_generation.goal_from_onboarding(body, date(2026, 11, 18))
+
+    assert goal == {
+        "goal_type": goal_type, "start_date": "2026-11-23",
+        "target_date": (date(2026, 11, 23) + timedelta(weeks=weeks, days=-1)).isoformat(), "weeks_total": weeks,
+        "run_days": 3, "strength_days": 0, "ability": "new", "runs_per_week_now": 0,
+        "injuries": expected_injuries, "age": None, "health_conditions": []}
+
+
+# [A4] A plan saved after the app started the build (e.g. from the command line) is refused by the worker too:
+# nothing is asked, the build ends failed and the existing plan is left alone.
+def test_run_generation_refuses_a_plan_that_appeared_after_the_build_started(backend_db):
+    from backend import plan_generation_runs
+
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, user_id)])
+    client = FakeClient(text=json.dumps(sample_plan()))
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert client.calls == []
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
+        {"status": "failed"}]
+    assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == [{"id": plan_id}]
