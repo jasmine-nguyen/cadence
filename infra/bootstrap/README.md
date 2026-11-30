@@ -53,9 +53,8 @@ so no AWS key is stored in GitHub. Two roles:
   `secretsmanager:*` it can read every bucket and secret, including Abundo's
   Terraform state (its Google and Apple keys), one step from Abundo's bank data.
   Its deny on reading secret values only stops mistakes, since `iam:*` can
-  remove it. One secret is left readable: `cadence/api` (the Turso keys and the
-  allowed email), so each release can apply database migrations before the new
-  code goes live. It adds no real exposure, since the role could lift the deny anyway.
+  remove it. One secret is left readable: `cadence/prod` (it holds the Turso keys),
+  so each release can apply database migrations before the new code goes live. It adds no real exposure, since the role could lift the deny anyway.
 
 Anything that runs in the preview or release job of a `main` run holds that
 token. So review a change to any of these as carefully as the preview comment:

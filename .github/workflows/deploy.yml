@@ -163,7 +163,7 @@ jobs:
         # CADENCE_AWS_SECRET_ID stays unset, so backend.db needs only the standard library (no pip install).
         run: |
           set -euo pipefail
-          secret=$(aws secretsmanager get-secret-value --secret-id cadence/api --query SecretString --output text)
+          secret=$(aws secretsmanager get-secret-value --secret-id cadence/prod --query SecretString --output text)
           url=$(jq -r '.TURSO_DATABASE_URL // empty' <<<"$secret")
           token=$(jq -r '.TURSO_AUTH_TOKEN // empty' <<<"$secret")
           if [ -n "$url" ]; then echo "::add-mask::$url"; fi
