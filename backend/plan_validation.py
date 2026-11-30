@@ -210,7 +210,7 @@ def check_new_plan(reply, goal: dict) -> list[str]:
 
 def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
-    today's missed workouts, for a move), then the week after the changes (one workout a date, hard sessions,
+    today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, hard sessions,
     the weekly split per plan week, three runs in a row, leg strength, minutes). Today's done workouts, this plan
     week so far and the rest of a plan week past the coming 7 days count too."""
     problems = check_shape(reply, ADJUSTMENT_JSON_SCHEMA)
@@ -220,7 +220,10 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     if reply["no_change"] != (not changes):
         problems.append("no_change must be true exactly when changes is empty")
     upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
-    missed_today = {o["workout_id"]: o for o in situation["today_outcomes"] if o["status"] == "missed"}
+    movable_today = {o["workout_id"]: o for o in situation["today_outcomes"] if o["status"] in ("missed", "skipped")}
+    # Never the skip's reason in a problem: problems go into retry prompts and error output.
+    skipped_dates = ({o["date"] for o in situation["today_outcomes"] if o["status"] == "skipped"}
+                     | {run["date"] for run in situation.get("skipped_runs", [])})
     done_today = [o for o in situation["today_outcomes"] if o["status"] == "done"]
     first, last = _date(today) + timedelta(days=1), _date(today) + timedelta(days=7)
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
@@ -241,11 +244,13 @@ def check_adjustment(reply, situation: dict) -> list[str]:
             if change["from_date"] != upcoming[workout_id]["date"]:
                 problems.append(f"{where}: from_date must be its current date {upcoming[workout_id]['date']}")
         elif any(o["workout_id"] == workout_id for o in done_today):
-            problems.append(f"{where}: only a missed workout from today can be moved")
+            problems.append(f"{where}: only a missed or skipped workout from today can be moved")
             continue
-        elif not (action == "move" and workout_id in missed_today and change["from_date"] == today):
-            problems.append(f"{where}: not a workout in the coming week (or today's missed one, for a move)")
+        elif not (action == "move" and workout_id in movable_today and change["from_date"] == today):
+            problems.append(f"{where}: not a workout in the coming week (or today's missed or skipped one, for a move)")
             continue
+        if action != "remove" and change["date"] in skipped_dates:
+            problems.append(f"{where}: {change['date']} was skipped; leave it free")
         if action in ("move", "remove") and workout is not None:
             problems.append(f"{where}: workout must be null for a {action}")
         if action in ("add", "modify"):
@@ -262,8 +267,8 @@ def check_adjustment(reply, situation: dict) -> list[str]:
             after.pop(workout_id, None)
         elif action == "move" and workout_id in after:
             after[workout_id]["date"] = change["date"]
-        elif action == "move":  # today's missed workout, on its new date
-            after[workout_id] = dict(missed_today[workout_id], date=change["date"])
+        elif action == "move":  # today's missed or skipped workout, on its new date
+            after[workout_id] = dict(movable_today[workout_id], date=change["date"])
             moved_from_today.add(workout_id)
         elif workout is not None:
             after[workout_id or f"new-{index}"] = dict(workout)

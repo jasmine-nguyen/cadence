@@ -3,7 +3,8 @@
 Live means either ad-hoc (`plan_id` NULL) or of an active plan: a paused plan's runs are live
 again only once it's resumed. The calendar sync reads live 'planned' rows; the nightly check reads today's live
 'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before. Neither reads the done one-offs the nightly
-check saves for unplanned runs; the held read of past days (for the planner's weekly rules) does.
+check saves for unplanned runs; the held read of past days (for the planner's weekly rules) does. The skipped read (with
+each skip's reason) is for the nightly check and its planner only.
 """
 
 import json
@@ -35,6 +36,8 @@ _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
 # Past days, so it keeps the one-offs: a run she did counts for run days in a row whoever's entry it came from.
 _LIVE_HELD_SQL = _LIVE_SELECT_SQL.format(
     extra_columns="", statuses="'planned', 'done'", one_offs="", order="w.scheduled_date")
+_LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
+    extra_columns=", w.skip_reason", statuses="'skipped'", one_offs="", order="w.scheduled_date")
 
 
 def read_planned_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
@@ -51,6 +54,11 @@ def read_held_workouts(database: Database, user_id: str, first_day: str, last_da
     """The user's live workouts from first_day to last_day still planned or done (not missed), by date,
     including the done one-offs saved for unplanned runs."""
     return database.execute(_LIVE_HELD_SQL, (user_id, first_day, last_day))
+
+
+def read_skipped_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """The user's live skipped workouts from first_day to last_day (ISO dates), by date, with their `skip_reason`."""
+    return database.execute(_LIVE_SKIPPED_SQL, (user_id, first_day, last_day))
 
 
 # Saving workouts. Plan changes never edit a workout: the old row becomes 'replaced' and the new row carries the
