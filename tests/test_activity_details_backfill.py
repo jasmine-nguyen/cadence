@@ -1,0 +1,153 @@
+"""Filling in older runs' start times and splits (`backend/activity_details_backfill.py`).
+
+Seams: `fill_activity_details` (what it writes to `workouts`, and the counts it returns) and the command
+`main(argv)`. Only the system boundaries are faked: coros-mcp (the shared in-memory COROS, behind a real
+`CorosSession`) and Turso (`backend_db` runs each test on both back ends).
+"""
+
+import json
+import sys
+from datetime import date, datetime, time
+
+import pytest
+
+from backend import db
+from backend.coros_client import CorosSession
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.fake_coros_api import MELBOURNE, RUN_LAP_SPLITS, FakeCorosCalendar, melbourne_day
+
+KEPT_START = "2026-01-05T06:00:00+11:00"
+KEPT_SPLITS = json.dumps([{"km": 1.0, "seconds": 700}])
+
+
+def _melbourne_7am(offset):
+    return datetime.combine(date.fromisoformat(melbourne_day(offset)), time(7), MELBOURNE).isoformat()
+
+
+def _seed(database, *workouts):
+    """Migrate, add one user with an active plan, and insert `workout_row` kwargs (plan_id=None: a one-off)."""
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    database.batch([
+        user_row(user_id),
+        plan_row(plan_id, user_id),
+        *[workout_row(user_id, w.pop("plan_id", plan_id), **w) for w in workouts],
+    ])
+    return user_id
+
+
+def _saved(database, user_id):
+    rows = database.execute(
+        "SELECT id, actual_started_at, actual_splits_json FROM workouts WHERE user_id = ?", (user_id,)
+    )
+    return {
+        r["id"]: (r["actual_started_at"], json.loads(r["actual_splits_json"]) if r["actual_splits_json"] else None)
+        for r in rows
+    }
+
+
+def test_older_done_runs_get_their_start_time_and_splits_once_and_saved_values_are_kept(
+    backend_db, monkeypatch, capsys
+):
+    database, backend_name, _, _ = backend_db
+    from backend.activity_details_backfill import BackfillCounts, fill_activity_details
+
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    for offset, activity_id in [(-10, "planned"), (-10, "one-off"), (-9, "no-laps"), (-8, "has-start"),
+                                (-7, "complete"), (-7, "skipped"), (-5, "laps-fail")]:
+        coros.add_activity(offset, activity_id=activity_id, hour=7)
+    coros.activity_details["no-laps"] = {"lapList": []}
+    coros.activity_details["laps-fail"] = RuntimeError(f"lap read broke for {CREDS['COROS_PASSWORD']}")
+
+    def done(workout_id, offset, **extra):
+        return dict(workout_id=workout_id, day=melbourne_day(offset), status="done", coros_activity_id=workout_id,
+                    **extra)
+
+    user_id = _seed(
+        database,
+        done("planned", -10),
+        done("one-off", -10, plan_id=None),
+        done("no-laps", -9),
+        done("has-start", -8, actual_started_at=KEPT_START),
+        done("complete", -7, actual_started_at=KEPT_START, actual_splits_json=KEPT_SPLITS),
+        dict(workout_id="skipped", day=melbourne_day(-7), status="skipped", coros_activity_id="skipped"),
+        done("not-on-coros", -6),
+        done("laps-fail", -5),
+        dict(workout_id="planned-later", day=melbourne_day(3)),
+    )
+    expected = {
+        "planned": (_melbourne_7am(-10), RUN_LAP_SPLITS),
+        "one-off": (_melbourne_7am(-10), RUN_LAP_SPLITS),
+        "no-laps": (_melbourne_7am(-9), None),
+        "has-start": (KEPT_START, RUN_LAP_SPLITS),
+        "complete": (KEPT_START, json.loads(KEPT_SPLITS)),
+        "skipped": (None, None),
+        "not-on-coros": (None, None),
+        "laps-fail": (_melbourne_7am(-5), None),
+        "planned-later": (None, None),
+    }
+
+    first = fill_activity_details(database, user_id, CorosSession(CREDS))
+    assert _saved(database, user_id) == expected, backend_name
+    assert first == BackfillCounts(runs_checked=6, start_times_filled=4, splits_filled=3, not_on_coros=1,
+                                   no_lap_data=1, split_reads_failed=1)
+    assert sorted(a for a, _ in coros.detail_calls) == ["has-start", "laps-fail", "no-laps", "one-off", "planned"]
+
+    # A rerun reads COROS again for what's still empty, but writes nothing new.
+    coros.detail_calls.clear()
+    second = fill_activity_details(database, user_id, CorosSession(CREDS))
+    assert _saved(database, user_id) == expected
+    assert second == BackfillCounts(runs_checked=3, start_times_filled=0, splits_filled=0, not_on_coros=1,
+                                    no_lap_data=1, split_reads_failed=1)
+    assert sorted(a for a, _ in coros.detail_calls) == ["laps-fail", "no-laps"]
+
+    out, err = capsys.readouterr()
+    assert "splits: not available for one run" in out
+    assert CREDS["COROS_PASSWORD"] not in out + err
+    assert "lap read broke" not in out + err
+
+
+def test_command_dry_run_saves_nothing_and_failures_exit_with_fixed_messages(backend_db, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    from backend import activity_details_backfill
+
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    coros.add_activity(-4, activity_id="older-run", hour=7)
+    user_id = _seed(database, dict(workout_id="older-run", day=melbourne_day(-4), status="done",
+                                   coros_activity_id="older-run"))
+    monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
+
+    def run(*argv, secrets=CREDS):
+        monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(secrets))
+        activity_details_backfill.main(list(argv))
+        return capsys.readouterr()
+
+    # --dry-run prints what it would fill and saves nothing.
+    out, _ = run("--dry-run")
+    assert any(line.startswith("would fill:") for line in out.splitlines()), out
+    assert _saved(database, user_id) == {"older-run": (None, None)}, backend_name
+    coros.login_calls.clear()
+
+    # Failures exit 1 with a fixed message: no COROS credentials (no sign-in tried), or a failed COROS read.
+    def failing_login(*args, **kwargs):
+        raise RuntimeError(f"login refused for {CREDS['COROS_EMAIL']} / {CREDS['COROS_PASSWORD']}")
+
+    for secrets, broken_login, message in [
+        (dict(CREDS, COROS_PASSWORD=""), False, "error: activity_details_backfill: COROS credentials missing"),
+        (CREDS, True, "error: activity_details_backfill: COROS read failed (RuntimeError)"),
+    ]:
+        if broken_login:
+            monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "login", failing_login)
+        with pytest.raises(SystemExit) as exit_info:
+            run(secrets=secrets)
+        out, err = capsys.readouterr()
+        assert exit_info.value.code == 1
+        assert err.strip() == message
+        assert CREDS["COROS_PASSWORD"] not in out + err
+        assert CREDS["COROS_EMAIL"] not in out + err
+        if not broken_login:
+            assert coros.login_calls == []
+    assert _saved(database, user_id) == {"older-run": (None, None)}

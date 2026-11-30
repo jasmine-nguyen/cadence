@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from backend.calendar_sync import sync_calendar
-from backend.cli_errors import CliError, CliStage, cli_failures, resolve_user_id
+from backend.cli_errors import CliStage, cli_failures, require_coros_credentials, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_adjustment import adjust_tonight, planner_skip_reason
@@ -159,12 +159,19 @@ def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, li
     runs = [o.activity for o in comparison.outcomes if o.activity] + list(comparison.unplanned_runs)
     splits = {}
     for activity in runs:
-        try:
-            activity_id = str(activity["activity_id"])
-            splits[activity_id] = coros.list_activity_splits(activity_id, activity["sport_type"])
-        except Exception:  # never fails the night; COROS text and split data stay out of the logs
-            print("splits: not available for one run")
+        run_splits = read_run_splits(coros, activity)
+        if run_splits is not None:
+            splits[str(activity["activity_id"])] = run_splits
     return splits
+
+
+def read_run_splits(coros: CorosSession, activity: dict) -> list[dict] | None:
+    """One run's per-km splits ([] without lap data), or None when the read fails (printed without detail)."""
+    try:
+        return coros.list_activity_splits(str(activity["activity_id"]), activity["sport_type"])
+    except Exception:  # never fails the run; COROS text and split data stay out of the logs
+        print("splits: not available for one run")
+        return None
 
 
 def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession,
@@ -186,8 +193,7 @@ def main(argv: list[str] | None = None) -> NightlyResult:
         print(PRACTICE_BANNER)
     with cli_failures((WeeklySplitError, CorosSyncError, PlannerError), prefix="run_nightly: ") as stage:  # none holds secrets
         secrets = get_secrets()
-        if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
-            raise CliError("COROS credentials missing")
+        require_coros_credentials(secrets)
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, None, hint=None)  # no --user-id flag on the nightly run
