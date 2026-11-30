@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect } from 'react';
-import { View, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, ScreenScroll } from '@/components';
+import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR } from '@/components';
 import { Cloud, User, CalendarPlus } from '@/components/icons';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
@@ -19,7 +19,6 @@ import {
   RestNote,
   SyncErrorBanner,
   COROS_SYNC_ERROR,
-  SERVER_ERROR,
 } from '@/features/today/TodayBlocks';
 import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
@@ -99,8 +98,8 @@ export default function Today() {
 
   if (today === null && !todayLoadFailed) {
     return (
-      <View style={[styles.root, styles.loading]}>
-        <ActivityIndicator color={colors.textSecondary} />
+      <View style={styles.root}>
+        <ServerLoadState state="loading" />
       </View>
     );
   }
@@ -248,7 +247,6 @@ export default function Today() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  loading: { alignItems: 'center', justifyContent: 'center' },
   body: { paddingHorizontal: screenPadding.content },
   errorBody: { paddingTop: 20 },
   section: {

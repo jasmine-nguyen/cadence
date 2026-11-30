@@ -127,13 +127,6 @@ export const COROS_SYNC_ERROR = {
   retryLabel: 'Retry sync',
 };
 
-/** The server couldn't be reached: what the error view means on real data for now. */
-export const SERVER_ERROR = {
-  title: "Couldn't reach Cadence",
-  message: 'Check your connection and try again.',
-  retryLabel: 'Try again',
-};
-
 /** Today · Error — red-tinted error banner with a retry button. */
 export function SyncErrorBanner({
   title,
