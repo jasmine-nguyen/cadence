@@ -30,6 +30,7 @@ export function replyWith(status: number, body: object) {
 export function replyWithoutJson(status: number) {
   const fake = jest.fn().mockResolvedValue({
     ok: status < 400,
+    status,
     json: async () => {
       throw new SyntaxError('Unexpected token <');
     },

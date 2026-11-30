@@ -118,7 +118,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
     assert out.splitlines() == [
         "database: turso",
         "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql, 0003_add_paused_on_to_plans.sql,"
-        " 0004_add_plan_reasons.sql, 0005_add_activity_details_to_workouts.sql, 0006_create_plan_weeks.sql",
+        " 0004_add_plan_reasons.sql, 0005_add_activity_details_to_workouts.sql, 0006_create_plan_weeks.sql,"
+        " 0007_create_plan_generation_runs.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -394,6 +395,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0004_add_plan_reasons.sql",
         "0005_add_activity_details_to_workouts.sql",
         "0006_create_plan_weeks.sql",
+        "0007_create_plan_generation_runs.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -564,6 +566,14 @@ def test_a_paused_plan_blocks_a_new_one_but_a_finished_or_replaced_plan_does_not
         assert _count(database, "plans") == 1
 
 
+def _plan_generation_run(user_id, status="done", step="syncing", watch_synced=None):
+    return (
+        "INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, watch_synced, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, '{}', ?, ?, ?)",
+        (_new_id(), user_id, status, step, watch_synced, CREATED_AT, CREATED_AT),
+    )
+
+
 def test_values_outside_the_allowed_lists_are_refused(backend_db):
     # [A7] Each CHECK refuses a value the app never sends; the edges of days_per_week are kept.
     database, backend_name, _, _ = backend_db
@@ -600,6 +610,12 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
             "INSERT INTO users (id, email, sex, created_at) VALUES (?, ?, 'other', ?)",
             (_new_id(), "sex@example.test", CREATED_AT),
         ),
+        "running_background elite": (
+            "UPDATE users SET running_background = 'elite' WHERE id = ?", (user_id,)),
+        "runs_per_week_now 8": ("UPDATE users SET runs_per_week_now = 8 WHERE id = ?", (user_id,)),
+        "plan build status queued": _plan_generation_run(user_id, status="queued"),
+        "plan build step resting": _plan_generation_run(user_id, step="resting"),
+        "plan build watch_synced 2": _plan_generation_run(user_id, watch_synced=2),
         "duplicate email": _user(user_id)[0:1] + ((_new_id(), f"{user_id}@example.test", CREATED_AT),),
     }
     for case, statement in refused.items():
@@ -630,7 +646,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
 
     assert db.apply_migrations(database) == [
         "0002_add_strength_days_to_plans.sql", "0003_add_paused_on_to_plans.sql", "0004_add_plan_reasons.sql",
-        "0005_add_activity_details_to_workouts.sql", "0006_create_plan_weeks.sql"]
+        "0005_add_activity_details_to_workouts.sql", "0006_create_plan_weeks.sql",
+        "0007_create_plan_generation_runs.sql"]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [

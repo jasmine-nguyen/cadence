@@ -6,7 +6,7 @@ import { Zap, Activity, Clock } from '@/components/icons';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
-import { MAX_TRAINING_DAYS, runDayChoices, strengthDayChoices } from '@/state/weeklySplit';
+import { runDayChoices } from '@/state/weeklySplit';
 import { colors, radius as radii, spacing, alpha } from '@/theme';
 
 type GoalDef = {
@@ -47,17 +47,8 @@ export default function OnboardingStep3() {
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, type } }));
 
   const runDays = goal.runDaysPerWeek ?? 4;
-  const strengthDays = goal.strengthDaysPerWeek ?? 0;
-  // More run days can leave no room for the chosen strength days: lower them to fit.
   const setRunDays = (run: number) =>
-    setOnboarding((prev) => ({
-      ...prev,
-      goal: {
-        ...prev.goal,
-        runDaysPerWeek: run,
-        strengthDaysPerWeek: Math.min(prev.goal.strengthDaysPerWeek ?? 0, MAX_TRAINING_DAYS - run),
-      },
-    }));
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, runDaysPerWeek: run } }));
 
   return (
     <OnboardingChrome
@@ -65,10 +56,7 @@ export default function OnboardingStep3() {
       title="Your goal"
       subtitle="What are we building toward?"
       ctaLabel="Build my plan"
-      onContinue={() => {
-        setOnboarding((prev) => ({ ...prev, generating: true }));
-        router.replace('/generating');
-      }}
+      onContinue={() => router.replace('/generating')}
     >
       <View style={styles.goals}>
         {GOALS.map((g) => {
@@ -106,7 +94,8 @@ export default function OnboardingStep3() {
       </View>
 
       <View style={styles.fields}>
-        <ValueField label="Target date" optional value={goal.targetDate ?? '—'} />
+        {/* No date picker yet: the plan uses the goal's default length. */}
+        <ValueField label="Target date" optional value="Not set" />
         <View>
           <FieldLabel label="Run days / week" />
           <SegmentedControl
@@ -115,18 +104,12 @@ export default function OnboardingStep3() {
             onChange={(v) => setRunDays(Number(v))}
           />
         </View>
+        {/* Fixed at 0 until ADR-007 decides strength content: a plan with strength would be refused. */}
         <View>
-          <FieldLabel label="Strength days / week" />
-          <SegmentedControl
-            options={strengthDayChoices(runDays)}
-            value={String(strengthDays)}
-            onChange={(v) =>
-              setOnboarding((prev) => ({
-                ...prev,
-                goal: { ...prev.goal, strengthDaysPerWeek: Number(v) },
-              }))
-            }
-          />
+          <ValueField label="Strength days / week" value="0" />
+          <Text variant="meta" color="textSecondary" style={styles.note}>
+            Strength days are coming soon
+          </Text>
         </View>
       </View>
     </OnboardingChrome>
@@ -163,5 +146,6 @@ const styles = StyleSheet.create({
   goalText: { flex: 1 },
   goalTitle: { marginBottom: 2 },
   fields: { gap: 14, marginTop: spacing.xl },
+  note: { marginTop: 6 },
   pressed: { opacity: 0.85 },
 });

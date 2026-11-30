@@ -1,13 +1,16 @@
 """Lambda entry points: the only file that knows about Lambda.
 
 `handler` runs the nightly check. `api_handler` serves the app's server addresses
-(`backend/app_api.py`) behind API Gateway's login check.
+(`backend/app_api.py`) behind API Gateway's login check. `plan_generation_handler` runs a plan
+build the app started (`POST /plan/generate`), as its own Lambda from the same zip.
 """
 
 import base64
 import json
+import os
 import sqlite3
 import sys
+from datetime import datetime
 
 from backend import app_api, db, secrets
 from backend.db import TursoError
@@ -41,6 +44,17 @@ def _response(status: int, body) -> dict:
     return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(body)}
 
 
+def _start_plan_generation(run_id: str) -> None:
+    """Start the plan build Lambda without waiting for it: the payload holds the run id only."""
+    import boto3  # ships with the Lambda runtime; not needed locally
+
+    boto3.client("lambda").invoke(
+        FunctionName=os.environ["CADENCE_PLAN_GENERATION_FUNCTION"],
+        InvocationType="Event",
+        Payload=json.dumps({"run_id": run_id}),
+    )
+
+
 def api_handler(event, context):
     """One API Gateway HTTP API (payload 2.0) request. The event holds the token: never log it."""
     context_ = event.get("requestContext") or {}
@@ -67,7 +81,23 @@ def api_handler(event, context):
             claims,
             body,
             allowed_email=secrets_.get("CADENCE_API_ALLOWED_EMAIL", ""),
+            start_plan_generation=_start_plan_generation,
         )
     except (TursoError, SecretsError, sqlite3.Error):
         return _response(503, {"error": "server unavailable"})
     return _response(response.status, response.body)
+
+
+def plan_generation_handler(event, context):
+    """One plan build the app started (`{"run_id": ...}`). Progress and outcome go on the run row; logs are fixed text."""
+    from backend import plan_generation  # here, so the API's cold start skips COROS and Claude
+    from backend.coros_client import MELBOURNE
+
+    run_id = event.get("run_id") if isinstance(event, dict) else None
+    if not isinstance(run_id, str) or not run_id:
+        print("plan generation: no run id; nothing was asked", file=sys.stderr)
+        return {"status": "ignored"}
+    secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every build
+    secrets_ = secrets.get_secrets()
+    plan_generation.run_generation(db.connect(secrets_), secrets_, run_id, datetime.now(MELBOURNE).date())
+    return {"status": "ok"}

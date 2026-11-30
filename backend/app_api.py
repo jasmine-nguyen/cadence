@@ -10,6 +10,7 @@ and test it in `tests/test_app_api.py`. The API Gateway route is `$default`, so 
 Terraform change is needed.
 """
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend import activity_history, workout_feedback
+from backend import activity_history, plan_generation_runs, workout_feedback
 from backend.db import Database
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, pause_plan, resume_first_day, resume_plan
@@ -25,6 +26,10 @@ from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
 
 _DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
+
+
+def _no_plan_generation_starter(run_id: str) -> None:
+    raise RuntimeError("no plan generation starter")
 
 
 @dataclass(frozen=True)
@@ -35,6 +40,8 @@ class Request:
     email: str
     body: Any
     path_params: dict[str, str]
+    # Starts the background plan build for a run id (the Lambda's async invoke); passed in so this file has no AWS.
+    start_plan_generation: Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -60,8 +67,8 @@ def get_me(database: Database, request: Request) -> Response:
 def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
     row = database.execute(
-        "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex"
-        " FROM users WHERE id = ?",
+        "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
+        " running_background, runs_per_week_now, injuries_json FROM users WHERE id = ?",
         (user_id,),
     )[0]
     return {
@@ -75,6 +82,9 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "weightKg": row["weight_kg"],
         "heightCm": row["height_cm"],
         "sex": row["sex"],
+        "runningBackground": row["running_background"],
+        "runsPerWeekNow": row["runs_per_week_now"],
+        "injuries": json.loads(row["injuries_json"]) if row["injuries_json"] else None,
     }
 
 
@@ -228,6 +238,65 @@ def post_workout_feedback(database: Database, request: Request) -> Response:
     return Response(200, {"felt": body["felt"], "note": note, "nextUp": next_up})
 
 
+_SEXES = ("female", "male", "na")
+
+
+def _valid_profile(profile: dict) -> bool:
+    """Onboarding step 1: every field optional (null or left out). Age is checked with the goal."""
+    sex = profile.get("sex")
+    for key in ("weightKg", "heightCm"):
+        value = profile.get(key)
+        if value is not None and not (type(value) in (int, float) and value > 0):
+            return False
+    return sex is None or sex in _SEXES
+
+
+def post_plan_generate(database: Database, request: Request) -> Response:
+    """Start a new plan from her onboarding answers: save them on her profile and start the background build.
+
+    Body: {profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries},
+    goal: {type, runDays, strengthDays}}. Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
+    Refused (nothing started) with 409 when a plan exists or a build is already running. Errors never echo input.
+    """
+    from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
+
+    user_id, now = request.user_id, datetime.now(timezone.utc)
+    try:
+        goal = plan_generation.goal_from_onboarding(request.body, _user_today(database, user_id))
+    except plan_generation.PlanInputsError:
+        return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
+    profile = request.body["profile"]
+    if not _valid_profile(profile):
+        return Response(400, {"error": "bad plan settings"})
+    if not database.execute("SELECT id FROM users WHERE id = ?", (user_id,)):
+        return Response(404, {"error": "no profile"})
+    try:
+        plan_generation.check_no_current_plan(database, user_id, goal["start_date"])
+    except plan_generation.PlanGenerationError:
+        return Response(409, {"error": "plan exists"})
+    database.execute(
+        "UPDATE users SET age = ?, weight_kg = ?, height_cm = ?, sex = ?, running_background = ?,"
+        " runs_per_week_now = ?, injuries_json = ? WHERE id = ?",
+        (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
+         goal["runs_per_week_now"], json.dumps(goal["injuries"]), user_id),
+    )
+    run_id = plan_generation_runs.start_run(database, user_id, goal, now)
+    if run_id is None:
+        return Response(409, {"error": "already building"})
+    try:
+        request.start_plan_generation(run_id)
+    except Exception:
+        plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
+        return Response(503, {"error": "couldn't start the build"})
+    return Response(202, {"id": run_id, "status": "running", "step": "analysing"})
+
+
+def get_plan_generate(database: Database, request: Request) -> Response:
+    """Her latest plan build: {id, status: running|done|failed, step, watchSynced?}, or {status: none}."""
+    run = plan_generation_runs.latest_run(database, request.user_id, datetime.now(timezone.utc))
+    return Response(200, run or {"status": "none"})
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -242,6 +311,8 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /workouts/{id}/feedback": post_workout_feedback,
+    "POST /plan/generate": post_plan_generate,
+    "GET /plan/generate": get_plan_generate,
 }
 
 
@@ -265,9 +336,10 @@ def _match(method: str, path: str) -> tuple[Handler, dict[str, str]] | None:
 
 
 def handle_request(
-    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str
+    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str,
+    start_plan_generation: Callable[[str], None] = _no_plan_generation_starter,
 ) -> Response:
-    """Check the login's claims, then run the matching route."""
+    """Check the login's claims, then run the matching route. `start_plan_generation` starts a background build."""
     user_id = str(claims.get("sub") or "")
     if not user_id:
         return Response(401, {"error": "not logged in"})
@@ -279,4 +351,4 @@ def handle_request(
     if matched is None:
         return Response(404, {"error": "not found"})
     route, params = matched
-    return route(database, Request(method.upper(), path, user_id, email, body, params))
+    return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation))

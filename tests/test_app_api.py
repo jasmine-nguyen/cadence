@@ -15,6 +15,7 @@ from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
 from tests.support.core_rows import planned_dates, seed_user_with_plan, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
+from tests.support.plan_goals import ONBOARDING_BODY
 
 JAS_EMAIL = "jas@example.test"
 
@@ -59,6 +60,9 @@ def test_only_the_allowed_verified_login_gets_its_profile_and_the_user_comes_fro
         "weightKg": None,
         "heightCm": None,
         "sex": None,
+        "runningBackground": None,
+        "runsPerWeekNow": None,
+        "injuries": None,
     }
     # The allow-list match ignores case; a user_id sent by the app is ignored.
     first = handle_request(
@@ -1382,3 +1386,119 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 
     detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, JAS_EMAIL)
     assert (detail.status, detail.body["felt"]) == (200, "hard")
+
+
+PLAN_GENERATE = "/plan" + "/generate"
+
+
+def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_reports_its_progress_or_refuses(
+        backend_db):
+    # Starting saves her answers on her profile, records a running build and hands only its id to the starter.
+    # Refused starts (bad answers, no profile, a plan already there, a build already running) start nothing.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    started = []
+
+    def post(body, starter=started.append):
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, JAS_EMAIL,
+                              start_plan_generation=starter)
+
+    def get():
+        return handle_request(database, "GET", PLAN_GENERATE, _claims(sub), None, JAS_EMAIL)
+
+    assert post(ONBOARDING_BODY).status == 404  # no profile row yet
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    none = get()
+    assert (none.status, none.body) == (200, {"status": "none"})
+
+    def changed(section, **values):
+        return {**ONBOARDING_BODY, section: {**ONBOARDING_BODY[section], **values}}
+
+    bad = [
+        # (case, body)
+        ("unknown goal", changed("goal", type="marathon-secret")),
+        ("strength days", changed("goal", strengthDays=1)),
+        ("no rest day", changed("goal", runDays=7)),
+        ("unknown background", changed("background", ability="elite-secret")),
+        ("runs per week too many", changed("background", runsPerWeekNow=9)),
+        ("age not a number", changed("profile", age="thirty-four-secret")),
+        ("age too high", changed("profile", age=101)),
+        ("weight negative", changed("profile", weightKg=-3)),
+        ("height zero", changed("profile", heightCm=0)),
+        ("weight true", changed("profile", weightKg=True)),
+        ("weight text", changed("profile", weightKg="61-secret")),
+        ("injuries not a list", changed("background", injuries="knee-secret")),
+        ("goal missing", {key: value for key, value in ONBOARDING_BODY.items() if key != "goal"}),
+        ("unknown sex", changed("profile", sex="other-secret")),
+        ("not an object", ["5k"]),
+        ("no body", None),
+    ]
+    for case, body in bad:
+        response = post(body)
+        assert response.status == 400, case
+        assert "secret" not in json.dumps(response.body), case  # never echoes her input
+    assert post(changed("goal", type="marathon")).body == {"error": "bad plan settings"}
+
+    # Even an empty plan (like the live test plan) is refused before anything starts.
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)])
+    refused = post(ONBOARDING_BODY)
+    assert (refused.status, refused.body) == (409, {"error": "plan exists"})
+    database.execute("DELETE FROM plans WHERE id = ?", (plan_id,))
+    assert started == []
+    assert database.execute("SELECT age, running_background FROM users WHERE id = ?", (sub,)) == [
+        {"age": None, "running_background": None}]
+
+    # A starter that can't start the build: 503, and the build shows failed.
+    def broken_starter(run_id):
+        raise RuntimeError("lambda down")
+
+    assert post(ONBOARDING_BODY, starter=broken_starter).status == 503
+    assert get().body["status"] == "failed"
+
+    first = post(ONBOARDING_BODY)
+    assert first.status == 202
+    run_id = first.body["id"]
+    assert first.body == {"id": run_id, "status": "running", "step": "analysing"}
+    assert started == [run_id]
+    again = post(ONBOARDING_BODY)
+    assert (again.status, again.body) == (409, {"error": "already building"})
+    assert started == [run_id]
+
+    status = get()
+    assert status.status == 200
+    assert set(status.body) <= {"id", "status", "step", "watchSynced"}  # never the goal
+    assert {key: status.body[key] for key in ("id", "status", "step")} == {
+        "id": run_id, "status": "running", "step": "analysing"}
+
+    [row] = database.execute(
+        "SELECT age, weight_kg, height_cm, sex, running_background, runs_per_week_now, injuries_json"
+        " FROM users WHERE id = ?", (sub,))
+    assert {**row, "injuries_json": json.loads(row["injuries_json"])} == {
+        "age": 34, "weight_kg": 61.5, "height_cm": 165, "sex": "female", "running_background": "getting-back",
+        "runs_per_week_now": 2, "injuries_json": ["knee"]}
+    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
+    assert (me["runningBackground"], me["runsPerWeekNow"], me["injuries"]) == ("getting-back", 2, ["knee"])
+
+
+def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them_empty(backend_db):
+    # [A1] Step 1 is all optional: blank (null or left out) answers still start a build and clear the profile,
+    # and "None" for injuries saves an empty list.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    database.execute("UPDATE users SET age = 50, weight_kg = 80, sex = 'male' WHERE id = ?", (sub,))
+    started = []
+    body = {**ONBOARDING_BODY, "profile": {"age": None, "sex": None},
+            "background": {**ONBOARDING_BODY["background"], "injuries": ["none"]}}
+
+    response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, JAS_EMAIL,
+                              start_plan_generation=started.append)
+
+    assert response.status == 202
+    assert started == [response.body["id"]]
+    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
+    assert {key: me[key] for key in ("age", "weightKg", "heightCm", "sex", "injuries")} == {
+        "age": None, "weightKg": None, "heightCm": None, "sex": None, "injuries": []}

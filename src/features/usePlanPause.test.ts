@@ -1,9 +1,9 @@
-import React from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
+import { act } from 'react-test-renderer';
 import { Alert } from 'react-native';
 import { pausePlan, PlanReply, resumePlan, ServerError } from '@/api/server';
 import { AuthError } from '@/auth/cognito';
 import { resumedMessage, usePlanPause } from '@/features/usePlanPause';
+import { renderHook } from '@/test-support/hooks';
 
 jest.mock('@/api/server', () => ({
   ...jest.requireActual('@/api/server'),
@@ -39,17 +39,10 @@ test.each([
   expect(resumedMessage(resumedFrom, today)).toBe(expected);
 });
 
-let hook: ReturnType<typeof usePlanPause>;
-function Probe({ onChanged }: { onChanged?: () => void }) {
-  hook = usePlanPause(onChanged);
-  return null;
-}
-
-function renderHook() {
+let result: { current: ReturnType<typeof usePlanPause> };
+async function renderPause() {
   const onChanged = jest.fn();
-  act(() => {
-    TestRenderer.create(React.createElement(Probe, { onChanged }));
-  });
+  ({ result } = await renderHook(() => usePlanPause(onChanged)));
   return onChanged;
 }
 
@@ -65,9 +58,9 @@ afterEach(() => alert.mockRestore());
 // [A1] [A2] A pause or resume reaches the server, then Today and the calling screen reload.
 test('a pause sends the chosen duration, then reloads Today and the screen, with no alert', async () => {
   mockPause.mockResolvedValueOnce(planReply);
-  const onChanged = renderHook();
+  const onChanged = await renderPause();
 
-  await act(() => hook.pause('1week'));
+  await act(() => result.current.pause('1week'));
 
   expect(mockPause).toHaveBeenCalledWith('1week');
   expect(mockLoadToday).toHaveBeenCalledTimes(1);
@@ -77,9 +70,9 @@ test('a pause sends the chosen duration, then reloads Today and the screen, with
 
 test('a resume tells her the day her runs start again, then reloads', async () => {
   mockResume.mockResolvedValueOnce({ ...planReply, today: '2026-12-01', resumedFrom: '2026-12-03' });
-  const onChanged = renderHook();
+  const onChanged = await renderPause();
 
-  await act(() => hook.resume());
+  await act(() => result.current.resume());
 
   expect(alert).toHaveBeenCalledWith('Plan resumed', resumedMessage('2026-12-03', '2026-12-01'));
   expect(mockLoadToday).toHaveBeenCalledTimes(1);
@@ -94,15 +87,15 @@ test.each([
   ['resume', 'offline', new TypeError('Network request failed'), "Couldn't resume your plan. Try again.", false],
 ])('a %s that fails with %s shows its message', async (action, _kind, error, message, reloads) => {
   (action === 'pause' ? mockPause : mockResume).mockRejectedValueOnce(error);
-  const onChanged = renderHook();
+  const onChanged = await renderPause();
 
-  await act(() => (action === 'pause' ? hook.pause('2weeks') : hook.resume()));
+  await act(() => (action === 'pause' ? result.current.pause('2weeks') : result.current.resume()));
 
   expect(alert).toHaveBeenCalledWith(message);
   expect(mockLoadToday).toHaveBeenCalledTimes(reloads ? 1 : 0);
   expect(onChanged).toHaveBeenCalledTimes(reloads ? 1 : 0);
   expect(mockSignOut).not.toHaveBeenCalled();
-  expect(hook.busy).toBe(false);
+  expect(result.current.busy).toBe(false);
 });
 
 test.each([
@@ -110,9 +103,9 @@ test.each([
   ['an expired login', new AuthError('signedOut', 'signed out')],
 ])('%s signs her out with no alert and no reload', async (_kind, error) => {
   mockResume.mockRejectedValueOnce(error);
-  const onChanged = renderHook();
+  const onChanged = await renderPause();
 
-  await act(() => hook.resume());
+  await act(() => result.current.resume());
 
   expect(mockSignOut).toHaveBeenCalledTimes(1);
   expect(alert).not.toHaveBeenCalled();
@@ -124,17 +117,17 @@ test.each([
 test('busy is true while the call is out and false once it settles', async () => {
   let settle!: (r: PlanReply) => void;
   mockPause.mockReturnValueOnce(new Promise((res) => (settle = res)));
-  renderHook();
+  await renderPause();
 
   let call!: Promise<void>;
   act(() => {
-    call = hook.pause('until-resume');
+    call = result.current.pause('until-resume');
   });
-  expect(hook.busy).toBe(true);
+  expect(result.current.busy).toBe(true);
 
   await act(async () => {
     settle(planReply);
     await call;
   });
-  expect(hook.busy).toBe(false);
+  expect(result.current.busy).toBe(false);
 });

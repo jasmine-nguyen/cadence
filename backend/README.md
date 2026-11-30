@@ -363,7 +363,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | Address | Shape (`types.ts`) | Card |
 | --- | --- | --- |
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
-| `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
+| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
@@ -504,6 +504,33 @@ Code counts the weeks (`weeks_between`); Claude follows
 `prompts/plan_generation.md`, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
 (`workout_planner.py`) sets. Days not listed are rest days. Every second week
 one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.
+
+### App plan generation
+
+The app starts a plan with `POST /plan/generate`. Claude takes minutes and the
+HTTP API answers within 30 seconds, so the API saves her answers on her
+profile (age, weight, height, sex, `running_background`, `runs_per_week_now`,
+`injuries_json`), records a `plan_generation_runs` row and starts the
+`cadence-plan-generation` Lambda (same zip, `backend.handler.plan_generation_handler`)
+without waiting, sending only the run id. That Lambda runs the command's steps
+(`run_generation`), saving each on the row for `GET /plan/generate`: `analysing`
+(refuse a clash), `paces` (Claude), `scheduling` (save), `syncing` (COROS). A
+COROS failure still ends `done` with `watchSynced: false`; the nightly check
+adds the week. The app sends no target date (the goal's default length) and no
+health conditions.
+
+- **One at a time, never retried:** a unique index allows one running build per
+  user, the API refuses (409) when a plan exists, and Lambda's async retries are
+  off. A start Lambda can't deliver within 60 seconds is dropped.
+- **Stale rule:** a build still running after 16 minutes (the Lambda stops at 15)
+  shows `failed`, and the worker asks nothing for one. A Claude retry can use
+  up the 900s limit (2 × 540s client timeout); `save_plan`'s single batch means
+  nothing is half-saved.
+- **Near 22:00:** a build finishing then can sync COROS at the same time as the
+  nightly check.
+- **Cost:** one paid Opus call per build, two if the first reply fails the checks.
+- The goal (age, injuries) is kept in the run row for the worker only: never in
+  a reply, a log or the async payload.
 
 ### Reply checks
 
