@@ -1,7 +1,10 @@
 """Shared row builders for the core tables (each returns an (sql, params) pair for `execute` / `batch`),
-plus small readers for what tests check after a pause or resume."""
+`seed_user_with_plan` (migrate, then save a user with a plan), and small readers for what tests check
+after a pause or resume."""
 
 import uuid
+
+from backend import db
 
 CREATED_AT = "2026-11-19T10:00:00+00:00"
 DAY = "2026-11-20"
@@ -18,16 +21,37 @@ def user_row(user_id):
     )
 
 
-def plan_row(
-    plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16", weeks_total=8, paused_on=None
-):
-    # paused_on only when set: some tests insert before migration 0003 adds it.
-    extra_column, extra_value = (", paused_on", ", ?") if paused_on else ("", "")
+def plan_row(plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16", weeks_total=8, **columns):
+    """A plans row. Extra `columns` (e.g. paused_on, target_date) are only written when given:
+    some tests insert before later migrations add them."""
+    columns = {
+        "id": plan_id,
+        "user_id": user_id,
+        "goal_type": "5k",
+        "days_per_week": days_per_week,
+        "status": status,
+        "start_date": start_date,
+        "weeks_total": weeks_total,
+        "created_at": CREATED_AT,
+        **columns,
+    }
     return (
-        f"INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total{extra_column},"
-        f" created_at) VALUES (?, ?, '5k', ?, ?, ?, ?{extra_value}, ?)",
-        (plan_id, user_id, days_per_week, status, start_date, weeks_total, *([paused_on] if paused_on else []), CREATED_AT),
+        f"INSERT INTO plans ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+        tuple(columns.values()),
     )
+
+
+def seed_user_with_plan(database, *workouts, **plan_overrides):
+    """Migrate, then save one user with a plan (active, 4 run days, starts 2026-11-16, 8 weeks unless overridden)
+    and a `workout_row` for each workout's kwargs (`plan_id=None` makes it a one-off). Returns (user_id, plan_id)."""
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    database.batch([
+        user_row(user_id),
+        plan_row(plan_id, user_id, **plan_overrides),
+        *[workout_row(user_id, w.pop("plan_id", plan_id), **w) for w in workouts],
+    ])
+    return user_id, plan_id
 
 
 def plan_week_row(plan_id, week, title=None, phase=None, deload=0, focus=None):

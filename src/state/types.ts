@@ -13,7 +13,6 @@ export interface OnboardingState {
     runDaysPerWeek?: number;
     strengthDaysPerWeek?: number;
   };
-  generating: boolean;
 }
 
 export interface AuthState {
@@ -188,7 +187,8 @@ export interface SettingsState {
   reminderTime: string;
   units: Units;
   shoeThresholdKm: number;
-  corosConnected: boolean;
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt: string | null;
 }
 
 export type FeltRating = 'easy' | 'just_right' | 'hard';

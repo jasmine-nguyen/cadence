@@ -9,6 +9,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -20,6 +21,10 @@ from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, user_row
 from tests.support.fake_coros_api import COROS_CREDS
 from tests.support.login_claims import login_claims
+from tests.support.frozen_clock import frozen_datetime
+from tests.support.plan_goals import ONBOARDING_BODY
+
+PLAN_GENERATE = "/plan" + "/generate"
 
 
 def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_error(
@@ -318,3 +323,56 @@ def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
         check=True,
     )
     assert result.stdout.strip() == "set()"
+
+
+def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only_the_run_id(backend_db, monkeypatch):
+    from backend.handler import api_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+    fake_boto3 = sys.modules["boto3"]
+    secrets_client = fake_boto3.client
+    invokes = []
+
+    class FakeLambda:
+        def invoke(self, **kwargs):
+            invokes.append(kwargs)
+
+    monkeypatch.setattr(
+        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+
+    started = api_handler(_api_event(claims, "POST", PLAN_GENERATE, json.dumps(ONBOARDING_BODY)), None)
+
+    assert started["statusCode"] == 202
+    run_id = json.loads(started["body"])["id"]
+    assert invokes == [{"FunctionName": "cadence-plan-generation", "InvocationType": "Event",
+                        "Payload": json.dumps({"run_id": run_id})}]
+
+
+def test_the_plan_build_lambda_runs_the_given_build_for_today_in_melbourne_and_ignores_an_event_without_one(
+        backend_db, monkeypatch, capsys):
+    from backend import plan_generation
+    from backend.handler import plan_generation_handler
+
+    database = backend_db[0]
+    _install_api_secret(monkeypatch, {"CLAUDE_API_KEY": "sk-test-not-real"})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    builds = []
+    monkeypatch.setattr(plan_generation, "run_generation",
+                        lambda database_, creds, run_id, today: builds.append((database_, creds, run_id, today)))
+    instant = datetime(2026, 11, 30, 14, 30, tzinfo=timezone.utc)  # already 1 Dec in Melbourne
+    monkeypatch.setattr("backend.handler.datetime", frozen_datetime(instant))
+
+    for ignored in (None, {}, {"run_id": 7}, {"run_id": ""}):
+        plan_generation_handler(ignored, None)
+    assert builds == []
+
+    plan_generation_handler({"run_id": "run-1"}, None)
+
+    assert builds == [(database, {"CLAUDE_API_KEY": "sk-test-not-real"}, "run-1", date(2026, 12, 1))]
+    assert "sk-test" not in "".join(capsys.readouterr())

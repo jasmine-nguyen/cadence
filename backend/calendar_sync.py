@@ -16,7 +16,7 @@ Run from the repo root:  python -m backend.calendar_sync [--dry-run] [--user-id 
 import argparse
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, cadence_name
@@ -93,10 +93,12 @@ def sync_calendar(
     dry_run: bool = False,
     *,
     coros: CorosSession | None = None,
+    now: datetime | None = None,
 ) -> CalendarChanges:
     """Make COROS's Cadence entries for tomorrow plus 6 days match the planned runs. Prints each change.
 
     A passed `coros` session's sign-in is reused; otherwise one sign-in covers the read and every write.
+    A finished real sync saves `now` (default: the current UTC time) as her last watch sync.
     """
     dates = plan_dates(today)
     desired = _desired(database, user_id, dates)
@@ -130,8 +132,11 @@ def sync_calendar(
         for pair in changes.add + changes.keep
         for row_id in desired.row_ids.get(pair, [])
     ]
-    if updates:
-        database.batch(updates)
+    updates.append((
+        "UPDATE users SET coros_synced_at = ? WHERE id = ?",
+        ((now or datetime.now(timezone.utc)).isoformat(), user_id),
+    ))
+    database.batch(updates)
     return changes
 
 

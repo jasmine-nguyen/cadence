@@ -13,6 +13,7 @@ from tests.support.core_rows import adjustment_row as _adjustment
 from tests.support.core_rows import feedback_row as _feedback
 from tests.support.core_rows import new_id as _new_id
 from tests.support.core_rows import plan_row as _plan
+from tests.support.core_rows import seed_user_with_plan
 from tests.support.core_rows import user_row as _user
 from tests.support.core_rows import workout_row as _workout
 from tests.support.database import TOKEN
@@ -117,7 +118,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
     assert out.splitlines() == [
         "database: turso",
         "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql, 0003_add_paused_on_to_plans.sql,"
-        " 0004_add_plan_reasons.sql, 0005_add_activity_details_to_workouts.sql, 0006_create_plan_weeks.sql",
+        " 0004_add_plan_reasons.sql, 0005_add_activity_details_to_workouts.sql, 0006_create_plan_weeks.sql,"
+        " 0007_create_plan_generation_runs.sql, 0008_add_coros_synced_at_to_users.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -393,6 +395,8 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0004_add_plan_reasons.sql",
         "0005_add_activity_details_to_workouts.sql",
         "0006_create_plan_weeks.sql",
+        "0007_create_plan_generation_runs.sql",
+        "0008_add_coros_synced_at_to_users.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -450,13 +454,6 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
     assert live == [{"adjustment_id": adjustment_id}]
 
 
-def _migrated_user_and_plan(database):
-    db.apply_migrations(database)
-    user_id, plan_id = _new_id(), _new_id()
-    database.batch([_user(user_id), _plan(plan_id, user_id)])
-    return user_id, plan_id
-
-
 def _life_event(user_id, kind="sick"):
     return (
         "INSERT INTO life_events (id, user_id, kind, start_date, created_at) VALUES (?, ?, ?, '2026-11-19', ?)",
@@ -467,7 +464,7 @@ def _life_event(user_id, kind="sick"):
 def test_single_execute_calls_also_refuse_missing_references(backend_db):
     # [A1] Foreign keys hold on a lone `execute`, not just inside `batch`.
     database, backend_name, _, _ = backend_db
-    user_id, plan_id = _migrated_user_and_plan(database)
+    user_id, plan_id = seed_user_with_plan(database)
     missing = _new_id()
     for case, (sql, params) in {
         "workout for a missing user": _workout(missing, None),
@@ -495,7 +492,7 @@ def test_a_batch_with_one_broken_link_saves_none_of_its_rows(backend_db):
 def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(backend_db):
     # [A3]
     database, _, _, _ = backend_db
-    user_id, plan_id = _migrated_user_and_plan(database)
+    user_id, plan_id = seed_user_with_plan(database)
     sql, params = _adjustment(_new_id(), user_id, plan_id)
     linked_sql = sql.replace("(id, user_id,", "(life_event_id, id, user_id,").replace("VALUES (?,", "VALUES (?, ?,")
     with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
@@ -519,7 +516,7 @@ def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(backend_d
 def test_only_planned_or_done_count_as_the_days_live_workout(backend_db, first_status, second_status, accepted):
     # [A4]
     database, backend_name, _, _ = backend_db
-    user_id, plan_id = _migrated_user_and_plan(database)
+    user_id, plan_id = seed_user_with_plan(database)
     database.batch([_workout(user_id, plan_id, status=first_status)])
     second = _workout(user_id, plan_id, status=second_status)
     if accepted:
@@ -534,7 +531,7 @@ def test_only_planned_or_done_count_as_the_days_live_workout(backend_db, first_s
 def test_two_users_can_each_have_an_active_plan_and_a_workout_on_the_same_day(backend_db):
     # [A5] Both unique indexes are per user.
     database, _, _, _ = backend_db
-    first_user, first_plan = _migrated_user_and_plan(database)
+    first_user, first_plan = seed_user_with_plan(database)
     second_user, second_plan = _new_id(), _new_id()
     database.batch([
         _user(second_user),
@@ -559,9 +556,7 @@ def test_a_paused_plan_blocks_a_new_one_but_a_finished_or_replaced_plan_does_not
 ):
     # [A6]
     database, _, _, _ = backend_db
-    db.apply_migrations(database)
-    user_id = _new_id()
-    database.batch([_user(user_id), _plan(_new_id(), user_id, status=existing_status)])
+    user_id, _ = seed_user_with_plan(database, status=existing_status)
     second = _plan(_new_id(), user_id, status=new_status)
     if accepted:
         database.batch([second])
@@ -572,10 +567,18 @@ def test_a_paused_plan_blocks_a_new_one_but_a_finished_or_replaced_plan_does_not
         assert _count(database, "plans") == 1
 
 
+def _plan_generation_run(user_id, status="done", step="syncing", watch_synced=None):
+    return (
+        "INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, watch_synced, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, '{}', ?, ?, ?)",
+        (_new_id(), user_id, status, step, watch_synced, CREATED_AT, CREATED_AT),
+    )
+
+
 def test_values_outside_the_allowed_lists_are_refused(backend_db):
     # [A7] Each CHECK refuses a value the app never sends; the edges of days_per_week are kept.
     database, backend_name, _, _ = backend_db
-    user_id, plan_id = _migrated_user_and_plan(database)
+    user_id, plan_id = seed_user_with_plan(database)
 
     def finished(days):  # a finished plan, so the one-active-plan rule doesn't interfere
         return _plan(_new_id(), user_id, status="finished", days_per_week=days)
@@ -591,7 +594,7 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
             "UPDATE plans SET days_per_week = 5, strength_days_per_week = 3 WHERE id = ?",
             (plan_id,),
         ),
-        "goal_type marathon": (_plan(_new_id(), user_id)[0].replace("'5k'", "'marathon'"), _plan(_new_id(), user_id, "finished")[1]),
+        "goal_type marathon": _plan(_new_id(), user_id, status="finished", goal_type="marathon"),
         "plan status archived": _plan(_new_id(), user_id, status="archived"),
         "workout type swim": _workout(user_id, None, type="swim"),
         "workout status cancelled": _workout(user_id, None, status="cancelled"),
@@ -608,6 +611,12 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
             "INSERT INTO users (id, email, sex, created_at) VALUES (?, ?, 'other', ?)",
             (_new_id(), "sex@example.test", CREATED_AT),
         ),
+        "running_background elite": (
+            "UPDATE users SET running_background = 'elite' WHERE id = ?", (user_id,)),
+        "runs_per_week_now 8": ("UPDATE users SET runs_per_week_now = 8 WHERE id = ?", (user_id,)),
+        "plan build status queued": _plan_generation_run(user_id, status="queued"),
+        "plan build step resting": _plan_generation_run(user_id, step="resting"),
+        "plan build watch_synced 2": _plan_generation_run(user_id, watch_synced=2),
         "duplicate email": _user(user_id)[0:1] + ((_new_id(), f"{user_id}@example.test", CREATED_AT),),
     }
     for case, statement in refused.items():
@@ -638,7 +647,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
 
     assert db.apply_migrations(database) == [
         "0002_add_strength_days_to_plans.sql", "0003_add_paused_on_to_plans.sql", "0004_add_plan_reasons.sql",
-        "0005_add_activity_details_to_workouts.sql", "0006_create_plan_weeks.sql"]
+        "0005_add_activity_details_to_workouts.sql", "0006_create_plan_weeks.sql",
+        "0007_create_plan_generation_runs.sql", "0008_add_coros_synced_at_to_users.sql"]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [

@@ -103,6 +103,6 @@ def compare_day(
     return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used])
 
 
-def needs_planner(comparison: DayComparison, today: date) -> bool:
-    """True on Sundays (the weekly review) and whenever the day didn't go to plan."""
-    return today.weekday() == 6 or not comparison.all_matched
+def needs_planner(comparison: DayComparison, today: date, skipped_today: bool = False) -> bool:
+    """True on Sundays (the weekly review), whenever the day didn't go to plan, and when she skipped today's run."""
+    return today.weekday() == 6 or not comparison.all_matched or skipped_today

@@ -13,9 +13,10 @@ from backend import app_api, db, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
-from tests.support.core_rows import planned_dates, user_row, workout_row
+from tests.support.core_rows import planned_dates, seed_user_with_plan, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
+from tests.support.plan_goals import ONBOARDING_BODY
 
 JAS_EMAIL = "jas@example.test"
 
@@ -60,6 +61,10 @@ def test_only_the_allowed_verified_login_gets_its_profile_and_the_user_comes_fro
         "weightKg": None,
         "heightCm": None,
         "sex": None,
+        "runningBackground": None,
+        "runsPerWeekNow": None,
+        "injuries": None,
+        "corosSyncedAt": None,  # no watch sync yet
     }
     # The allow-list match ignores case; a user_id sent by the app is ignored.
     first = handle_request(
@@ -113,12 +118,10 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     # Only done rows of the logged-in user show. Moving time is m:ss (h:mm:ss from an hour), pace is
     # m:ss per km, the summary's moving time is h:mm. Missing start time, distance or heart rate falls back.
     database, backend_name, _, _ = backend_db
-    db.apply_migrations(database)
-    sub, stranger, plan_id = new_id(), new_id(), new_id()
+    sub, plan_id = seed_user_with_plan(database)
+    stranger = new_id()
     database.batch([
-        user_row(sub),
         user_row(stranger),
-        plan_row(plan_id, sub),
         workout_row(sub, plan_id, day="2026-08-03", status="done", workout_id="aug-easy", title="Easy run",
                     coros_activity_id="act-1", actual_started_at="2026-08-03T06:05:00+10:00",
                     actual_duration_s=1950, actual_distance_km=3.0, actual_avg_hr=141),
@@ -174,9 +177,9 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
 def test_a_user_with_no_done_runs_or_no_profile_row_gets_zero_totals_in_km_and_no_months(backend_db):
     # [A1] The app shows its empty state from this reply. With no users row, units fall back to km.
     database = backend_db[0]
-    db.apply_migrations(database)
-    sub, plan_id, no_row = new_id(), new_id(), new_id()
-    database.batch([user_row(sub), plan_row(plan_id, sub), workout_row(sub, plan_id, workout_id="planned")])
+    sub, plan_id = seed_user_with_plan(database)
+    no_row = new_id()
+    database.batch([workout_row(sub, plan_id, workout_id="planned")])
     empty = {
         "units": "km",
         "summary": {"runs": 0, "totalKm": "0.0", "totalDistance": "0.0", "movingTime": "0:00"},
@@ -393,6 +396,19 @@ def test_today_says_no_plan_when_there_is_no_user_row_or_no_active_or_paused_pla
     database.batch([plan_row(old_plan, sub, status="finished"), workout_row(sub, old_plan, day="2026-11-25")])
     assert _today(database, sub) == {"state": "empty"}
     assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
+
+
+def test_me_and_today_reply_with_the_last_watch_sync_time(backend_db, monkeypatch):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    database.batch([plan_row(new_id(), sub)])
+    assert _today(database, sub)["corosSyncedAt"] is None
+
+    database.execute("UPDATE users SET coros_synced_at = ? WHERE id = ?", ("2026-11-24T11:04:00+00:00", sub))
+
+    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    assert me.body["corosSyncedAt"] == "2026-11-24T11:04:00+00:00"
+    assert _today(database, sub)["corosSyncedAt"] == "2026-11-24T11:04:00+00:00"
 
 
 def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_her_local_date(
@@ -1181,13 +1197,10 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
 ):
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
     database = backend_db[0]
-    db.apply_migrations(database)
-    sub, plan_id = new_id(), new_id()
     # A 2-week plan from Mon 16 Nov; a resume moved week 2's runs 10 days later (old rows replaced).
+    sub, plan_id = seed_user_with_plan(database, weeks_total=2)
     database.batch(
         [
-            user_row(sub),
-            plan_row(plan_id, sub, weeks_total=2),
             plan_week_row(plan_id, 1, title="Ease back in"),
             plan_week_row(plan_id, 2, title="Build the base"),
             workout_row(sub, plan_id, day="2026-11-16", status="done", planned_duration_s=1500, actual_duration_s=1500),
@@ -1214,12 +1227,9 @@ def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span
     # A plan with no saved weeks has no names; a saved name past weeks_total is ignored; a done run
     # wins over a missed row the same day; a finished plan is no plan.
     database = backend_db[0]
-    db.apply_migrations(database)
-    sub, plan_id = new_id(), new_id()
+    sub, plan_id = seed_user_with_plan(database, weeks_total=2)
     database.batch(
         [
-            user_row(sub),
-            plan_row(plan_id, sub, weeks_total=2),
             plan_week_row(plan_id, 3, title="Stray week"),
             workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_s=1800),
             workout_row(sub, plan_id, day="2026-11-17", status="done", planned_duration_s=1800,
@@ -1615,3 +1625,119 @@ def test_today_shows_her_added_run_done_with_its_result_and_a_plan_run_ahead_of_
     database.execute(*workout_row(sub, plan_id, day="2026-11-25", workout_id="plan-today", planned_duration_s=1200))
     body = _today(database, sub)
     assert (body["state"], body["workout"]["id"], "adHoc" in body["workout"]) == ("planned", "plan-today", False)
+
+
+PLAN_GENERATE = "/plan" + "/generate"
+
+
+def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_reports_its_progress_or_refuses(
+        backend_db):
+    # Starting saves her answers on her profile, records a running build and hands only its id to the starter.
+    # Refused starts (bad answers, no profile, a plan already there, a build already running) start nothing.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    started = []
+
+    def post(body, starter=started.append):
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, JAS_EMAIL,
+                              start_plan_generation=starter)
+
+    def get():
+        return handle_request(database, "GET", PLAN_GENERATE, _claims(sub), None, JAS_EMAIL)
+
+    assert post(ONBOARDING_BODY).status == 404  # no profile row yet
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    none = get()
+    assert (none.status, none.body) == (200, {"status": "none"})
+
+    def changed(section, **values):
+        return {**ONBOARDING_BODY, section: {**ONBOARDING_BODY[section], **values}}
+
+    bad = [
+        # (case, body)
+        ("unknown goal", changed("goal", type="marathon-secret")),
+        ("strength days", changed("goal", strengthDays=1)),
+        ("no rest day", changed("goal", runDays=7)),
+        ("unknown background", changed("background", ability="elite-secret")),
+        ("runs per week too many", changed("background", runsPerWeekNow=9)),
+        ("age not a number", changed("profile", age="thirty-four-secret")),
+        ("age too high", changed("profile", age=101)),
+        ("weight negative", changed("profile", weightKg=-3)),
+        ("height zero", changed("profile", heightCm=0)),
+        ("weight true", changed("profile", weightKg=True)),
+        ("weight text", changed("profile", weightKg="61-secret")),
+        ("injuries not a list", changed("background", injuries="knee-secret")),
+        ("goal missing", {key: value for key, value in ONBOARDING_BODY.items() if key != "goal"}),
+        ("unknown sex", changed("profile", sex="other-secret")),
+        ("not an object", ["5k"]),
+        ("no body", None),
+    ]
+    for case, body in bad:
+        response = post(body)
+        assert response.status == 400, case
+        assert "secret" not in json.dumps(response.body), case  # never echoes her input
+    assert post(changed("goal", type="marathon")).body == {"error": "bad plan settings"}
+
+    # Even an empty plan (like the live test plan) is refused before anything starts.
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)])
+    refused = post(ONBOARDING_BODY)
+    assert (refused.status, refused.body) == (409, {"error": "plan exists"})
+    database.execute("DELETE FROM plans WHERE id = ?", (plan_id,))
+    assert started == []
+    assert database.execute("SELECT age, running_background FROM users WHERE id = ?", (sub,)) == [
+        {"age": None, "running_background": None}]
+
+    # A starter that can't start the build: 503, and the build shows failed.
+    def broken_starter(run_id):
+        raise RuntimeError("lambda down")
+
+    assert post(ONBOARDING_BODY, starter=broken_starter).status == 503
+    assert get().body["status"] == "failed"
+
+    first = post(ONBOARDING_BODY)
+    assert first.status == 202
+    run_id = first.body["id"]
+    assert first.body == {"id": run_id, "status": "running", "step": "analysing"}
+    assert started == [run_id]
+    again = post(ONBOARDING_BODY)
+    assert (again.status, again.body) == (409, {"error": "already building"})
+    assert started == [run_id]
+
+    status = get()
+    assert status.status == 200
+    assert set(status.body) <= {"id", "status", "step", "watchSynced"}  # never the goal
+    assert {key: status.body[key] for key in ("id", "status", "step")} == {
+        "id": run_id, "status": "running", "step": "analysing"}
+
+    [row] = database.execute(
+        "SELECT age, weight_kg, height_cm, sex, running_background, runs_per_week_now, injuries_json"
+        " FROM users WHERE id = ?", (sub,))
+    assert {**row, "injuries_json": json.loads(row["injuries_json"])} == {
+        "age": 34, "weight_kg": 61.5, "height_cm": 165, "sex": "female", "running_background": "getting-back",
+        "runs_per_week_now": 2, "injuries_json": ["knee"]}
+    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
+    assert (me["runningBackground"], me["runsPerWeekNow"], me["injuries"]) == ("getting-back", 2, ["knee"])
+
+
+def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them_empty(backend_db):
+    # [A1] Step 1 is all optional: blank (null or left out) answers still start a build and clear the profile,
+    # and "None" for injuries saves an empty list.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    database.execute("UPDATE users SET age = 50, weight_kg = 80, sex = 'male' WHERE id = ?", (sub,))
+    started = []
+    body = {**ONBOARDING_BODY, "profile": {"age": None, "sex": None},
+            "background": {**ONBOARDING_BODY["background"], "injuries": ["none"]}}
+
+    response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, JAS_EMAIL,
+                              start_plan_generation=started.append)
+
+    assert response.status == 202
+    assert started == [response.body["id"]]
+    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
+    assert {key: me[key] for key in ("age", "weightKg", "heightCm", "sex", "injuries")} == {
+        "age": None, "weightKg": None, "heightCm": None, "sex": None, "injuries": []}

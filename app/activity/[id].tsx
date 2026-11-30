@@ -3,11 +3,11 @@ import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, ScreenScroll, ServerLoadState } from '@/components';
+import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { Share, Check } from '@/components/icons';
 import { fetchActivity } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
-import { serverLoadState } from '@/api/serverLoadState';
+import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { Activity, Split } from '@/state/types';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
@@ -56,6 +56,10 @@ export default function ActivityDetail() {
           <BackButton color={colors.text} />
           <Share size={22} color={colors.text} strokeWidth={1.8} />
         </View>
+
+        {reloadFailed(result) ? (
+          <ErrorBanner {...SERVER_ERROR} onRetry={result.reload} style={styles.reloadBanner} />
+        ) : null}
 
         <View style={styles.titleBlock}>
           <Text variant="overline" weight="700" color="textSecondary" style={styles.date}>
@@ -145,6 +149,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingTop: 12,
   },
+  reloadBanner: { marginHorizontal: screenPadding.content, marginTop: 16 },
   titleBlock: { paddingHorizontal: 22, paddingTop: 22 },
   date: { letterSpacing: 0.4 },
   title: { marginTop: 8, marginBottom: 6 },

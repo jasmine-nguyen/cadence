@@ -30,6 +30,12 @@ def resolve_user_id(database: Database, user_id_arg: str | None, *, hint: str | 
     return user_id
 
 
+def require_coros_credentials(secrets: dict) -> None:
+    """Raise CliError before any COROS sign-in when the COROS email or password is empty."""
+    if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
+        raise CliError("COROS credentials missing")
+
+
 @dataclass
 class CliStage:
     name: str = "database"  # named in the message for an unexpected error

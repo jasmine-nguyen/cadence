@@ -16,3 +16,4 @@ export { Slider } from './Slider';
 export { StatTile } from './StatTile';
 export { GradientTile } from './GradientTile';
 export { ServerLoadState, SERVER_ERROR } from './ServerLoadState';
+export { ErrorBanner } from './ErrorBanner';

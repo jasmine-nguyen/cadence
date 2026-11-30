@@ -9,11 +9,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState } from '@/components';
+import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { Pause } from '@/components/icons';
 import { fetchPlan } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
-import { serverLoadState } from '@/api/serverLoadState';
+import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
@@ -38,6 +38,7 @@ export default function Plan() {
   const state = serverLoadState(result, (d) => 'state' in d);
   const view = useMemo(() => (data && !('state' in data) ? toPlanView(data, settings.units) : null), [data, settings.units]);
   const paused = !!view && view.paused;
+  const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
@@ -65,10 +66,13 @@ export default function Plan() {
       />
     );
   } else if (paused) {
-    body = <PausedPlan view={view} onResume={resume} busy={busy} />;
+    body = <PausedPlan view={view} onResume={resume} busy={busy} onReloadFailed={onReloadFailed} />;
   } else {
     body = (
       <>
+        {onReloadFailed ? (
+          <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
+        ) : null}
         <View style={styles.tabsRow}>
           <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
             {view.weeks.map((w, i) => (
@@ -184,13 +188,27 @@ function PausePill({ paused, onPress }: { paused: boolean; onPress: () => void }
 }
 
 /** Paused Plan — banner + dimmed weeks + the current week's sessions on hold. */
-function PausedPlan({ view, onResume, busy }: { view: PlanView; onResume: () => void; busy: boolean }) {
+function PausedPlan({
+  view,
+  onResume,
+  busy,
+  onReloadFailed,
+}: {
+  view: PlanView;
+  onResume: () => void;
+  busy: boolean;
+  /** Set when the latest reload failed: shows the server warning with Try again above the stale plan. */
+  onReloadFailed?: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const onHold = view.weeks[view.currentWeekIndex].days.filter(
     (d) => d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped',
   );
   return (
     <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
+      {onReloadFailed ? (
+        <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
+      ) : null}
       <View style={styles.pausedBanner}>
         <View style={styles.pausedHead}>
           <Pause size={20} color={colors.gold} fill={colors.gold} strokeWidth={0} />
@@ -463,6 +481,8 @@ const styles = StyleSheet.create({
   tabs: { paddingHorizontal: screenPadding.content, gap: 8 },
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
+  reloadBanner: { marginTop: 16 },
+  weekReloadBanner: { marginTop: 16, marginHorizontal: screenPadding.content },
   weekWrap: { flex: 1 },
   dayList: { paddingTop: 16, gap: 9 },
   addBtn: { marginTop: 14 },

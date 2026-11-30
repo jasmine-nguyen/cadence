@@ -7,6 +7,9 @@ Without `--dry-run` the checked plan and its runs are saved in one go, then the 
 6 days on COROS (the nightly check adds the rest night by night). It refuses before asking Claude when a plan
 already exists (active or paused) or an old plan still has planned runs.
 
+The app starts the same steps from its onboarding answers (`goal_from_onboarding`), run in a background Lambda by
+`run_generation`, which records each step on a `plan_generation_runs` row.
+
 The settings file holds age and health conditions: they go to Claude only, and are never printed or logged.
 
 Cost: each run is one paid Claude call (Opus, likely under $1), two if the first reply fails the checks. The prompts are
@@ -22,6 +25,7 @@ from pathlib import Path
 
 import yaml
 
+from backend import plan_generation_runs
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
@@ -114,11 +118,35 @@ def goal_from_inputs(inputs: dict, today: date) -> dict:
     }
 
 
+ONBOARDING_INJURIES = ("knee", "shin", "ankle", "hip")  # the app's choices; its "none" means []
+
+
+def goal_from_onboarding(body, today: date) -> dict:
+    """The planner's goal from the app's onboarding answers. Raises PlanInputsError (fixed text) when they can't.
+
+    The app sends no target date (the goal's default length) and no health conditions.
+    """
+    sections = [body.get(name) if isinstance(body, dict) else None for name in ("profile", "background", "goal")]
+    if not all(isinstance(section, dict) for section in sections):
+        raise PlanInputsError("profile, background and goal must be objects")
+    profile, background, goal = sections
+    injuries = background.get("injuries", [])
+    if not _is_text_list(injuries):
+        raise PlanInputsError("injuries must be a list")
+    return goal_from_inputs({
+        "goal": goal.get("type"), "target_date": None, "run_days": goal.get("runDays"),
+        "strength_days": goal.get("strengthDays", 0), "running_background": background.get("ability"),
+        "runs_per_week_now": background.get("runsPerWeekNow"),
+        "injuries": [injury for injury in injuries if injury in ONBOARDING_INJURIES],
+        "age": profile.get("age"), "health_conditions": [],
+    }, today)
+
+
 class PlanGenerationError(ValueError):
     """A fixed message: the plan can't be saved, so nothing was asked or saved."""
 
 
-def _check_no_current_plan(database: Database, user_id: str, start_date: str) -> None:
+def check_no_current_plan(database: Database, user_id: str, start_date: str) -> None:
     """Refuse before the paid call when saving would clash with a plan already in the database."""
     if database.execute("SELECT id FROM plans WHERE user_id = ? AND status IN ('active', 'paused')", (user_id,)):
         raise PlanGenerationError("a plan already exists (active or paused); nothing was asked or saved")
@@ -158,6 +186,48 @@ def generate_plan(creds: dict, goal: dict, client=None) -> dict:
     Returns {ok, status, error_type?, usage, duration_ms, plan?}.
     """
     return ask_claude(creds, lambda planner: planner.generate_plan(goal), client)
+
+
+def run_generation(database: Database, secrets: dict, run_id: str, today: date, client=None) -> None:
+    """The app's background build: the command's steps, each recorded on the run row so the app can follow it.
+
+    analysing (refuse a clash) → paces (Claude) → scheduling (save) → syncing (COROS). A COROS failure still ends
+    done with the watch not synced: the plan is saved and the nightly check adds the week. Anything earlier ends
+    failed. A run no longer running (or stale) asks nothing. Output is fixed text plus the run id, never the goal.
+    """
+    def now() -> datetime:
+        return datetime.now(timezone.utc)
+
+    label = f"plan generation {run_id}"
+    found = plan_generation_runs.run_goal(database, run_id, now())
+    if found is None:
+        print(f"{label}: not running; nothing was asked", file=sys.stderr)
+        return
+    user_id, goal = found
+    try:
+        check_no_current_plan(database, user_id, goal["start_date"])
+        plan_generation_runs.set_step(database, run_id, "paces", now())
+        result = generate_plan(secrets, goal, client)
+        if not result["ok"]:
+            plan_generation_runs.finish_run(database, run_id, "failed", now())
+            print(f"{label}: failed (planner {result['status']}); nothing was saved", file=sys.stderr)
+            return
+        plan_generation_runs.set_step(database, run_id, "scheduling", now())
+        plan_id, saved, _ = save_plan(database, user_id, goal, result["plan"], now())
+    except Exception as error:  # the type only: a message could quote her goal
+        plan_generation_runs.finish_run(database, run_id, "failed", now())
+        print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
+        return
+    plan_generation_runs.set_step(database, run_id, "syncing", now())
+    try:
+        sync_calendar(database, secrets, user_id, today)
+        watch_synced = True
+    except Exception as error:
+        watch_synced = False
+        print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check adds the week",
+              file=sys.stderr)
+    plan_generation_runs.finish_run(database, run_id, "done", now(), plan_id=plan_id, watch_synced=watch_synced)
+    print(f"{label}: done, {saved} runs saved")
 
 
 def format_workout_lines(workout: dict) -> list[str]:
@@ -207,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
             database = connect(secrets)
             print(f"database: {backend_name(database)}")
             user_id = resolve_user_id(database, args.user_id)
-            _check_no_current_plan(database, user_id, goal["start_date"])
+            check_no_current_plan(database, user_id, goal["start_date"])
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)
         print(format_plan(result))

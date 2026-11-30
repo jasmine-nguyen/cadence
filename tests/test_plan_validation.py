@@ -10,6 +10,7 @@ import itertools
 import pytest
 
 from backend.plan_validation import check_adjustment, check_new_plan, check_suggested_week
+from backend.workout_detail import SKIP_REASONS
 from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplitError, check_weekly_split
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES
@@ -248,6 +249,54 @@ def test_an_adjustment_counts_todays_outcomes_and_this_plan_week_for_the_weekly_
     problems = check_adjustment(reply, situation)
 
     assert (problems == []) is passes, problems
+
+
+_SKIPPED_TODAY = dict(_today("w-1", "skipped"), skip_reason="too-busy")
+_SKIPPED_FRIDAY = {"date": "2026-11-27", "week": 1, "session_type": "easy_run", "reason": "injury"}
+
+
+def _skip_night(upcoming):
+    return dict(_tonight([_SKIPPED_TODAY], upcoming), skipped_runs=[_SKIPPED_FRIDAY])
+
+
+SKIP_CASES = {
+    # Today's skipped run moves like a missed one, and its minutes were already planned (not over the 10% rule).
+    "move_todays_skipped_run_to_a_free_day": (
+        _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-1", "2026-11-24", "2026-11-25", kind="skip")), True),
+    "move_onto_a_date_she_skipped": (
+        _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-2", "2026-11-29", "2026-11-27", kind="skip")), False),
+    # [A4] A swap (same minutes, same run count), so only the skipped date can turn it down.
+    "add_onto_a_date_she_skipped": (
+        _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
+        sample_adjustment(change("remove", "w-2", "2026-11-29", "2026-11-29", kind="skip"),
+                          change("add", date="2026-11-27", kind="skip", workout=dict(EASY_RUN, date="2026-11-27"))),
+        False),
+    "modify_onto_a_date_she_skipped": (
+        _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
+        sample_adjustment(change("modify", "w-2", "2026-11-29", "2026-11-27",
+                                 workout=dict(EASY_RUN, date="2026-11-27"))), False),
+    # [A3] A run already on a skipped date (a resume shifts planned runs, never skipped rows) can still be
+    # eased in place: that doesn't put a run on the skipped day.
+    "ease_a_run_already_on_a_skipped_date_in_place": (
+        _skip_night([_upcoming("w-2", "2026-11-27", 1, "intervals")]),
+        sample_adjustment(change("modify", "w-2", "2026-11-27", "2026-11-27", kind="skip",
+                                 workout=dict(EASY_RUN, date="2026-11-27"))), True),
+    # Only today's skip can move: a later one isn't in the coming week's planned runs.
+    "move_of_a_future_skipped_run": (
+        _skip_night([]), sample_adjustment(change("move", "w-9", "2026-11-27", "2026-11-28", kind="skip")), False),
+}
+
+
+@pytest.mark.parametrize("situation, reply, passes", SKIP_CASES.values(), ids=SKIP_CASES)
+def test_todays_skipped_run_can_move_but_no_change_lands_on_a_skipped_date_and_no_problem_names_the_reason(
+        situation, reply, passes):
+    problems = check_adjustment(reply, situation)
+
+    assert (problems == []) is passes, problems
+    # Problems go into retry prompts and error output: never the skip's reason.
+    assert [p for p in problems for reason in SKIP_REASONS if reason in p] == []
 
 
 def _plan_without_workout(*indexes):

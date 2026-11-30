@@ -1,18 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { View, Animated, Easing, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
-import { Screen, Text } from '@/components';
+import { ErrorBanner, Screen, SERVER_ERROR, ServerLoadState, Text } from '@/components';
 import { Zap, CheckDisc } from '@/components/icons';
+import { checklistDone, usePlanGeneration } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
-import { colors, spacing } from '@/theme';
-
-const STEPS = [
-  'Analysing your running background',
-  'Setting easy paces for you',
-  'Scheduling around your 4 days',
-  'Syncing to your COROS watch',
-];
+import { colors } from '@/theme';
 
 /** Spinning cyan arc on a track, with a static green lightning glyph centered. */
 function GeneratingRing() {
@@ -83,38 +77,70 @@ function PulseItem({ label }: { label: string }) {
   );
 }
 
-/** Onboarding · Generating — loading state that auto-advances to Today. */
+/** Onboarding · Generating — follows the server's plan build, then opens Today. */
 export default function Generating() {
   const router = useRouter();
-  const { onboarding, setOnboarding, activateNewPlan } = useStore();
+  const { onboarding, activateNewPlan, loadToday } = useStore();
+  const { state, step, unreachable, retry } = usePlanGeneration();
   const goal = onboarding.goal.type ?? '5k';
   const runDays = onboarding.goal.runDaysPerWeek ?? 4;
-  const strengthDays = onboarding.goal.strengthDaysPerWeek ?? 0;
-  // number of completed steps; the next one is "active".
-  const [done, setDone] = useState(2);
+  const steps = [
+    'Analysing your running background',
+    'Setting easy paces for you',
+    `Scheduling around your ${runDays} days`,
+    'Syncing to your COROS watch',
+  ];
+  // Number of completed steps; the next one is "active".
+  const done = state === 'starting' ? 0 : checklistDone(step, state === 'done' ? 'done' : 'running');
+
+  // First run: (tabs) isn't in the stack yet, so this replaces Generating. Next plan: pops back
+  // to the existing (tabs), clearing the Plan · Finished modal and onboarding pushed on top of it.
+  const openToday = useCallback(async () => {
+    await loadToday();
+    router.dismissTo('/(tabs)');
+  }, [loadToday, router]);
 
   useEffect(() => {
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    timers.push(setTimeout(() => setDone(3), 1400));
-    timers.push(setTimeout(() => setDone(4), 2800));
-    timers.push(
-      setTimeout(() => {
-        setOnboarding((prev) => ({ ...prev, generating: false }));
-        // A next plan (after Plan · Finished) must land on Today · Planned.
-        activateNewPlan(goal, runDays, strengthDays);
-        // First run: (tabs) isn't in the stack yet, so this replaces Generating.
-        // Next plan: pops back to the existing (tabs), clearing the
-        // Plan · Finished modal and onboarding that were pushed on top of it.
-        router.dismissTo('/(tabs)');
-      }, 3800),
+    if (state !== 'done') return;
+    // Keeps the seeded tab parts in step until they read the real plan (CAD-48).
+    activateNewPlan(goal, runDays, 0);
+    void openToday();
+  }, [state, activateNewPlan, openToday, goal, runDays]);
+
+  if (state === 'planExists') {
+    return (
+      <Screen>
+        <ServerLoadState
+          state="empty"
+          empty={{
+            title: 'You already have a plan',
+            message: 'Cadence builds one plan at a time. Your current plan is on Today.',
+            action: { label: 'Go to Today', onPress: () => void openToday() },
+          }}
+        />
+      </Screen>
     );
-    return () => timers.forEach(clearTimeout);
-  }, [router, setOnboarding, activateNewPlan, goal, runDays, strengthDays]);
+  }
 
   return (
     <Screen>
       <View style={styles.center}>
-        <GeneratingRing />
+        {state === 'failed' ? (
+          <View style={styles.banner}>
+            <ErrorBanner
+              {...(unreachable
+                ? SERVER_ERROR
+                : {
+                    title: "Couldn't build your plan",
+                    message: 'Nothing was changed. Try again in a moment.',
+                    retryLabel: 'Try again',
+                  })}
+              onRetry={() => void retry()}
+            />
+          </View>
+        ) : (
+          <GeneratingRing />
+        )}
         <Text variant="h1" center style={styles.title}>
           Building your plan
         </Text>
@@ -123,7 +149,7 @@ export default function Generating() {
         </Text>
 
         <View style={styles.checklist}>
-          {STEPS.map((label, i) => {
+          {steps.map((label, i) => {
             if (i < done) {
               return (
                 <View key={label} style={styles.checkItem}>
@@ -134,7 +160,7 @@ export default function Generating() {
                 </View>
               );
             }
-            if (i === done) {
+            if (i === done && state !== 'failed') {
               return <PulseItem key={label} label={label} />;
             }
             return (
@@ -161,6 +187,7 @@ const styles = StyleSheet.create({
     paddingBottom: 80,
   },
   ringWrap: { width: 120, height: 120, marginBottom: 40 },
+  banner: { alignSelf: 'stretch', marginBottom: 40 },
   glyphCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   title: { marginBottom: 12 },
   subtitle: { marginBottom: 40 },

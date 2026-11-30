@@ -15,6 +15,13 @@ The main Terraform stack:
   `cadence-api` (same zip, handler `backend.handler.api_handler`). Outputs
   `api_url`, `user_pool_id` and `user_pool_client_id` aren't secret; the app's
   config needs them (CAD-11). See "App server" in `backend/README.md`.
+- The app's plan build (`plan_generation.tf`): a third Lambda,
+  `cadence-plan-generation` (same zip, handler
+  `backend.handler.plan_generation_handler`, 900s), started asynchronously by
+  `cadence-api`, whose role may invoke this one function only. Its own role
+  writes its logs and reads the secret, nothing else. Async retries are off
+  and a start older than 60 seconds is dropped: each try is a paid Claude call.
+  See "App plan generation" in `backend/README.md`.
 
 - Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5
   monthly AWS budget (see Alerts).
