@@ -778,3 +778,50 @@ def test_a_skip_racing_the_nightly_job_saving_the_run_missed_is_refused_and_keep
 
     assert (response.status, response.body) == (409, {"error": "can't skip this run"})
     assert _status_and_reason(database, "today") == ("missed", None)
+
+
+def test_after_she_skips_todays_run_today_shows_a_rest_day(backend_db, monkeypatch):
+    # Skip → Today (reloaded on focus) shows the rest-day card.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800),
+    ])
+    assert _today(database, sub)["workout"]["id"] == "today"
+
+    assert _skip(database, "today", {"reason": "not-up-to-it"}, _claims(sub)).status == 200
+
+    assert _today(database, sub).get("workout") is None
+
+
+def test_a_skip_of_a_replaced_unplanned_or_finished_plan_run_or_with_no_body_is_refused_and_writes_nothing(
+    backend_db, monkeypatch
+):
+    # [A2] Rows the detail can't show are 404; a finished plan's run is 409; a missing body is 400.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, finished = new_id(), new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        plan_row(finished, sub, status="finished"),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="replaced", status="replaced", planned_duration_s=600),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800),
+        workout_row(sub, None, day="2026-11-27", workout_id="ad-hoc", planned_duration_s=1200),
+        workout_row(sub, finished, day="2026-11-28", workout_id="finished", planned_duration_s=1200),
+    ])
+    jas = _claims(sub)
+    seeded = ("replaced", "tomorrow", "ad-hoc", "finished")
+    before = {w: _status_and_reason(database, w) for w in seeded}
+
+    for case, workout_id, body, status in [
+        ("a replaced run", "replaced", {"reason": "too-busy"}, 404),
+        ("an unplanned one-off", "ad-hoc", {"reason": "too-busy"}, 404),
+        ("a finished plan's run", "finished", {"reason": "too-busy"}, 409),
+        ("no body at all", "tomorrow", None, 400),
+        ("a reason that isn't a string", "tomorrow", {"reason": ["too-busy"]}, 400),
+    ]:
+        assert _skip(database, workout_id, body, jas).status == status, case
+
+    assert {w: _status_and_reason(database, w) for w in seeded} == before

@@ -1118,3 +1118,26 @@ def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_dec
     walk = {"sport_name": "Walk", "minutes": 17, "sport_type": 900}
     comparison = DayComparison([_outcome(s) for s in statuses], [walk] * extras)
     assert NightlyResult(comparison, planner, None).summary() == expected
+
+
+def test_a_night_whose_only_run_she_skipped_with_a_reason_keeps_it_skipped_and_asks_no_planner(
+    backend_db, monkeypatch, capsys
+):
+    # [A3] A skip isn't a silent miss: no run on COROS, yet nothing is missed and the coach isn't asked.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=today.isoformat(), workout_id="skipped", status="skipped", skip_reason="injury",
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+    )
+    FakeCorosCalendar().install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+
+    assert result.needs_planner is False, backend_name
+    assert result.comparison.outcomes == []
+    assert "run_nightly: everything matches, no planner call" in capsys.readouterr().out
+    [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = 'skipped'")
+    assert row == {"status": "skipped", "skip_reason": "injury"}
