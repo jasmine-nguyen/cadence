@@ -65,7 +65,7 @@ function StaleSyncBanner({ syncedAt, onRetry }: { syncedAt: string | null; onRet
   const sync = watchSyncStatus(syncedAt, new Date());
   if (sync.kind === 'fresh') return null;
   return (
-    <View style={styles.staleSync}>
+    <View style={styles.bannerTop}>
       <SyncErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
     </View>
   );
@@ -262,7 +262,7 @@ export default function Today() {
       content = (
         <>
           <SimpleHeader topInset={insets.top} />
-          <ScreenScroll contentContainerStyle={[styles.body, styles.errorBody, bodyPad]}>
+          <ScreenScroll contentContainerStyle={[styles.body, styles.bannerTop, bodyPad]}>
             <SyncErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
@@ -285,8 +285,7 @@ export default function Today() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   body: { paddingHorizontal: screenPadding.content },
-  errorBody: { paddingTop: 20 },
-  staleSync: { paddingTop: 20 },
+  bannerTop: { paddingTop: 20 },
   section: {
     flexDirection: 'row',
     justifyContent: 'space-between',
