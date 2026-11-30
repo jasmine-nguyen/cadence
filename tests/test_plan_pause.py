@@ -33,9 +33,7 @@ def _calendar(coros):
 
 def _seed(database, *workouts, status="active", paused_on=None, target_date=None):
     """Migrate, add one user with a plan (starts 2026-11-16, 8 weeks), and insert `workout_row` kwargs."""
-    user_id, plan_id = seed_user_with_plan(database, status=status, paused_on=paused_on, target_date=target_date)
-    if workouts:
-        database.batch([workout_row(user_id, plan_id, **w) for w in workouts])
+    user_id, plan_id = seed_user_with_plan(database, *workouts, status=status, paused_on=paused_on, target_date=target_date)
     return user_id, plan_id
 
 
