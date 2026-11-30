@@ -37,7 +37,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
 - **AI: Claude API behind a swappable planner interface** so another provider can be added later.
-- **When Claude is called (ADR-009):** only for a new plan (new goal or block) and for adjustments. The nightly check is plain code; most nights change nothing. Jas's edits (sick, period, skip, pause) come from the app; pause needs no AI, and a skip is saved without AI but the nightly coach hears about it (with its reason) on the skipped day's night. Claude Code Routines only for optional jobs, never the nightly check.
+- **When Claude is called (ADR-009):** only for a new plan (new goal or block) and for adjustments. The nightly check is plain code; most nights change nothing. Jas's edits (sick, period, skip, pause) come from the app; skip and pause need no AI. The coach hearing about a skip (with its reason) on the skipped day's night is an adjustment, which this allows. Claude Code Routines only for optional jobs, never the nightly check.
 - **Strength content: pending ADR-007** (Fitbod vs Cadence-generated workouts pushed to the GM2). Cards marked "pending ADR-007" must not start until it's decided.
 - **Weekly split is per plan,** chosen in the app (run days + strength days, at least one rest day). Jas: 4 run, 0 strength until ADR-007. Which weekday gets what is up to the planner.
 
