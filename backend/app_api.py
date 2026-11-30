@@ -16,7 +16,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend import activity_history
+from backend import activity_history, workout_feedback
 from backend.db import Database
 from backend.plan_overview import build_plan_overview
 from backend.today_summary import build_today
@@ -104,6 +104,31 @@ def get_plan(database: Database, request: Request) -> Response:
     return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
 
 
+def post_workout_feedback(database: Database, request: Request) -> Response:
+    """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text}. Saving again overwrites.
+
+    The reply carries her next planned run (`nextUp`, null when none). Errors never echo the note.
+    """
+    body = request.body
+    if not isinstance(body, dict) or body.get("felt") not in workout_feedback.FELT_VALUES:
+        return Response(400, {"error": "bad request body"})
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        return Response(400, {"error": "bad request body"})
+    note = (note or "").strip() or None
+    if note and len(note) > workout_feedback.NOTE_MAX_CHARS:
+        return Response(400, {"error": "bad request body"})
+    result = workout_feedback.save_feedback(
+        database, request.user_id, request.path_params["id"], body["felt"], note, datetime.now(timezone.utc))
+    if result == "not_found":
+        return Response(404, {"error": "not found"})
+    if result == "not_done":
+        return Response(409, {"error": "workout not done"})
+    next_up = workout_feedback.next_planned_workout(
+        database, request.user_id, _user_today(database, request.user_id))
+    return Response(200, {"felt": body["felt"], "note": note, "nextUp": next_up})
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -112,6 +137,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
     "GET /plan": get_plan,
+    "POST /workouts/{id}/feedback": post_workout_feedback,
 }
 
 

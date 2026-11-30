@@ -167,7 +167,15 @@ export default function Today() {
             {view.workout && view.result ? (
               <CompletedWorkoutCard workout={view.workout} result={view.result} />
             ) : null}
-            <NiceWorkCard briefing={view.briefing} onFeedback={() => router.push('/feedback')} />
+            <NiceWorkCard
+              briefing={view.briefing}
+              onFeedback={() =>
+                // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
+                real && today?.state === 'completed'
+                  ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
+                  : router.push('/feedback')
+              }
+            />
             <WeekOverviewCard week={view.weekNumber} progress={view.overview} showChevron={false} />
           </ScreenScroll>
         </>

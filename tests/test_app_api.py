@@ -739,3 +739,68 @@ def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span
 
     database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
     assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}
+
+
+def _feedback_rows(database):
+    return database.execute("SELECT workout_id, felt, note FROM feedback ORDER BY workout_id")
+
+
+def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags_the_runs_page(
+    backend_db, monkeypatch
+):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne: today's run is done, the next live run is Friday's.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    stranger, plan_id = new_id(), new_id()
+    database.batch(
+        [
+            user_row(stranger),
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-25", status="done", workout_id="done-today",
+                        coros_activity_id="act-1", actual_duration_s=1800, actual_distance_km=2.5),
+            workout_row(sub, plan_id, day="2026-11-24", status="missed", workout_id="missed"),
+            workout_row(sub, plan_id, day="2026-11-26", status="replaced", planned_duration_s=3600),
+            workout_row(sub, None, day="2026-11-26", workout_id="no-plan", planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-27", workout_id="friday", title="Tempo run",
+                        planned_duration_s=1500),
+            workout_row(sub, plan_id, day="2026-11-28", title="Long run", planned_duration_s=2400),
+            workout_row(stranger, None, day="2026-11-25", status="done", workout_id="theirs",
+                        coros_activity_id="act-9"),
+        ]
+    )
+
+    def post(workout_id, body, claims=None):
+        path = "/".join(["", "workouts", workout_id, "feedback"])
+        return handle_request(database, "POST", path, claims or _claims(sub), body, JAS_EMAIL)
+
+    refused = [
+        # (case, workout id, body, expected status, expected body)
+        ("unknown run", "nope", {"felt": "easy"}, 404, {"error": "not found"}),
+        ("another user's run", "theirs", {"felt": "easy"}, 404, {"error": "not found"}),
+        ("missed run", "missed", {"felt": "hard"}, 409, {"error": "workout not done"}),
+        ("planned run", "friday", {"felt": "hard"}, 409, {"error": "workout not done"}),
+        ("unknown rating", "done-today", {"felt": "great"}, 400, {"error": "bad request body"}),
+        ("no rating", "done-today", {"note": "tired"}, 400, {"error": "bad request body"}),
+        ("note not text", "done-today", {"felt": "easy", "note": 5}, 400, {"error": "bad request body"}),
+        ("note too long", "done-today", {"felt": "easy", "note": "x" * 501}, 400, {"error": "bad request body"}),
+        ("not an object", "done-today", ["easy"], 400, {"error": "bad request body"}),
+        ("no body", "done-today", None, 400, {"error": "bad request body"}),
+    ]
+    for case, workout_id, body, status, expected in refused:
+        response = post(workout_id, body)
+        assert (response.status, response.body) == (status, expected), case
+    assert post("done-today", {"felt": "easy"}, _claims(new_id(), email="x@example.test")).status == 403
+    assert _feedback_rows(database) == []
+
+    next_up = {"date": "2026-11-27", "title": "Tempo run", "minutes": 25}
+    first = post("done-today", {"felt": "just_right"})
+    assert (first.status, first.body) == (200, {"felt": "just_right", "note": None, "nextUp": next_up})
+
+    # Saving again overwrites: still one row, now with her note (500 characters is the most allowed).
+    note = "Legs heavy on the hill. " + "x" * 476
+    second = post("done-today", {"felt": "hard", "note": note})
+    assert (second.status, second.body) == (200, {"felt": "hard", "note": note, "nextUp": next_up})
+    assert _feedback_rows(database) == [{"workout_id": "done-today", "felt": "hard", "note": note}]
+
+    detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, JAS_EMAIL)
+    assert (detail.status, detail.body["felt"]) == (200, "hard")
