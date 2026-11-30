@@ -168,6 +168,8 @@ export interface WorkoutDetailReply {
   week: { number: number; total: number };
   /** Planned, today or later, active plan. */
   canSkip: boolean;
+  /** Planned, today, already synced to the watch. */
+  onWatchToday: boolean;
   blocks: WorkoutStepBlock[];
 }
 
