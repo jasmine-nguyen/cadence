@@ -1,6 +1,6 @@
 import type { TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout } from '@/state/data';
-import { calendarDay, dayMonth, MONTHS, WEEKDAYS } from '@/state/dates';
+import { calendarDay, dayMonth, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { formatKm } from '@/state/journey';
 import { TodayState, WeekDay } from '@/state/types';
 
@@ -43,8 +43,6 @@ export interface TodayCard {
   /** The WHY TODAY briefing; null hides the panel. */
   why: string | null;
 }
-
-const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /** "Wednesday 25 Nov". */
 function dateLabel(iso: string): string {

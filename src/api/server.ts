@@ -1,7 +1,7 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
-import type { Activity, ActivityHistory, GoalType, SkipReason } from '@/state/types';
+import type { Activity, ActivityHistory, FeltRating, GoalType, SkipReason } from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -222,4 +222,28 @@ export interface PlanReply {
 
 export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {
   return serverFetch<PlanReply | { state: 'none' }>('/plan');
+}
+
+/** Her next live planned run, for the screen after a save. */
+export interface FeedbackNextUp {
+  /** ISO date. */
+  date: string;
+  title: string;
+  minutes: number | null;
+}
+
+/** `POST /workouts/{id}/feedback`: what was saved, plus her next run (null when there's none). */
+export interface FeedbackReply {
+  felt: FeltRating;
+  note: string | null;
+  nextUp: FeedbackNextUp | null;
+}
+
+/** Save how her done run felt. Saving again overwrites it. */
+export function postFeedback(workoutId: string, felt: FeltRating, note: string | null): Promise<FeedbackReply> {
+  return serverFetch<FeedbackReply>(`/workouts/${encodeURIComponent(workoutId)}/feedback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ felt, note }),
+  });
 }
