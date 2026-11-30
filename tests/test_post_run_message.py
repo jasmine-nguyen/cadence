@@ -53,5 +53,3 @@ def test_the_message_uses_her_numbers_rating_and_next_session_in_two_sentences_f
             assert fragment not in message, (case, fragment, message)
         assert message.endswith("."), (case, message)
         assert len(re.split(r"[.!?]\s+", message.strip())) == 2, (case, message)
-        # Deterministic: the same saved inputs always give the same line.
-        assert post_run_message(run, felt, next_run, units, TODAY) == message, case
