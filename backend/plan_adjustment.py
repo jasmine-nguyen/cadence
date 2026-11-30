@@ -9,7 +9,7 @@ Run from the repo root with one example name, or `all`:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
 
 With no name it lists the examples and calls nothing. Cost: one paid Claude call (Opus) per example night,
-two if the first reply fails the checks, so `all` is five to ten calls. The prompts are
+two if the first reply fails the checks, so `all` is eight to sixteen calls. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`.
 """
 
@@ -23,7 +23,7 @@ from backend.db import Database
 from backend.plan_generation import format_workout_lines
 from backend.planned_workouts import (
     copied_workout_insert, plan_week, planned_minutes, planner_workout_insert, read_day_workouts, read_held_workouts,
-    read_planned_workouts, read_workout_for_copy, replace_workout_update,
+    read_planned_workouts, read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
@@ -48,14 +48,19 @@ _WEEK = [
 ]
 
 
-def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = None) -> dict:
-    """One example night: today's easy run with `outcome` (done/missed), then the coming week."""
+def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = None,
+           skip_reason: str | None = None) -> dict:
+    """One example night: today's easy run with `outcome` (done/missed/skipped, with `skip_reason`), then the
+    coming week."""
+    today_outcome = {"workout_id": "w-today", "date": today.isoformat(), "title": "Easy run 30 min",
+                     "status": outcome, "session_type": "easy_run", "duration_min": 30,
+                     "actual_min": 30 if outcome == "done" else None}
+    if skip_reason is not None:
+        today_outcome["skip_reason"] = skip_reason
     night = {
         "today": today.isoformat(),
         "is_sunday": today.weekday() == 6,
-        "today_outcomes": [{"workout_id": "w-today", "date": today.isoformat(), "title": "Easy run 30 min",
-                            "status": outcome, "session_type": "easy_run", "duration_min": 30,
-                            "actual_min": 30 if outcome == "done" else None}],
+        "today_outcomes": [today_outcome],
         "upcoming": [
             {"workout_id": f"w-{offset}", "date": (today + timedelta(days=offset)).isoformat(), "week": 3,
              "session_type": session_type, "title": title, "duration_min": minutes}
@@ -68,6 +73,7 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "weekly_split": {"run_days": 4, "strength_days": 0},  # Jas's split
         "later_in_plan_week": [],
         "recent_feedback": [],
+        "skipped_runs": [],
     }
     if cycle is not None:
         night["cycle"] = cycle
@@ -76,7 +82,7 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
 
 def example_situations(today: date) -> dict[str, dict]:
     """The example nights, one per rule. Each is a night the nightly check would send to the planner
-    (a Sunday or a day that didn't go to plan), except `normal`, which checks the default.
+    (a Sunday, a day that didn't go to plan or a skipped run), except `normal`, which checks the default.
     Add more nights (e.g. CAD-20's scenarios) as one entry each."""
     sunday = today + timedelta(days=(6 - today.weekday()) % 7)
     return {
@@ -86,6 +92,9 @@ def example_situations(today: date) -> dict[str, dict]:
                               cycle={"phase": "luteal", "period_expected_in_days": 2}),
         "low_recovery": _night(today, "missed", _LOW_DAILY),
         "sunday_review": _night(sunday, "done", _NORMAL_DAILY),
+        "skipped_too_busy": _night(today, "skipped", _NORMAL_DAILY, skip_reason="too-busy"),
+        "skipped_not_up_to_it": _night(today, "skipped", _NORMAL_DAILY, skip_reason="not-up-to-it"),
+        "skipped_injury": _night(today, "skipped", _NORMAL_DAILY, skip_reason="injury"),
     }
 
 
@@ -108,7 +117,9 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
     and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet).
     Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to,
-    and her ratings (and notes) of done runs in the last 7 days, one-offs included."""
+    and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
+    is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
+    `skipped_runs`, which the planner can't change. Reasons go to the planner only."""
     plan = _active_plan(database, user_id)
     if plan is None:
         return None
@@ -131,10 +142,26 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         return {key: full[key] for key in ("date", "week", "session_type")}
 
     rows = {row["id"]: row for row in read_day_workouts(database, user_id, today.isoformat())}
+
+    def today_counts(outcome) -> bool:
+        # The plan's runs, and a run she added once done (a run day like any other); a missed added run stays out.
+        plan_id = rows.get(outcome.workout_id, {"plan_id": ""}).get("plan_id")
+        return plan_id == plan["id"] or (plan_id is None and outcome.status != "missed")
+
     today_outcomes = [dict(item(rows[o.workout_id]), status="missed" if o.status == "missed" else "done",
                            actual_min=o.actual_min)
-                      for o in comparison.outcomes if rows.get(o.workout_id, {}).get("plan_id") == plan["id"]]
+                      for o in comparison.outcomes if today_counts(o)]
     tomorrow, yesterday, window_end = today + timedelta(days=1), today - timedelta(days=1), today + timedelta(days=7)
+    skipped_runs = []
+    for row in read_skipped_workouts(database, user_id, (today - timedelta(days=6)).isoformat(),
+                                     window_end.isoformat()):
+        if row["plan_id"] != plan["id"]:
+            continue
+        if row["scheduled_date"] == today.isoformat():
+            today_outcomes.append(dict(item(row), status="skipped", actual_min=None, skip_reason=row["skip_reason"]))
+        else:
+            skipped_runs.append({"date": row["scheduled_date"], "week": week(row["scheduled_date"]),
+                                 "session_type": row["session_type"] or row["type"], "reason": row["skip_reason"]})
     upcoming = [item(row) for row in read_planned_workouts(
         database, user_id, tomorrow.isoformat(), window_end.isoformat()) if row["plan_id"] == plan["id"]]
     # The rest of the plan week the coming 7 days end in, for the weekly split: a run moved into next week counts
@@ -176,13 +203,14 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
             for row in read_recent_feedback(database, user_id, (today - timedelta(days=6)).isoformat(),
                                             today.isoformat())
         ],
+        "skipped_runs": skipped_runs,
     }
 
 
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
                      now: datetime) -> list[dict]:
     """Save a checked adjustment in one transaction: one `adjustments` row per change, the old runs replaced
-    (today's missed run stays missed), then the new runs. Returns each change's {action, kind, from_date, date}."""
+    (today's missed or skipped run keeps its status), then the new runs. Returns each change's {action, kind, from_date, date}."""
     if adjustment["no_change"]:
         return []
     created_at = now.astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -195,7 +223,7 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
             (adjustment_id, user_id, plan_id, change["kind"], change["reason"], created_at),
         ))
         if action != "add":
-            replaced.append(replace_workout_update(workout_id))  # a no-op on today's missed row
+            replaced.append(replace_workout_update(workout_id))  # a no-op on today's missed or skipped row
         if action == "move":
             row = read_workout_for_copy(database, user_id, workout_id)
             if row is None:  # check_adjustment only lets through this user's workouts

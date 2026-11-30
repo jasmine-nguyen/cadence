@@ -9,6 +9,9 @@ workout never synced to the watch (no `coros_name`) can't be linked, so it reads
 
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
+
+A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other, but a
+missed or partial one doesn't make the day go off plan, so it never wakes the planner.
 """
 
 from dataclasses import dataclass
@@ -30,6 +33,7 @@ class WorkoutOutcome:
     planned_min: float | None
     actual_min: int | None
     activity: CompletedActivity | None  # the paired activity, for its saved actuals
+    ad_hoc: bool = False  # a run she added, outside the plan
 
 
 @dataclass
@@ -44,8 +48,9 @@ class DayComparison:
 
     @property
     def all_matched(self) -> bool:
-        """Every workout completed and no unplanned run. Unplanned walks or strength don't count."""
-        return all(o.status == "completed" for o in self.outcomes) and not self.unplanned_runs
+        """Every plan workout completed and no unplanned run. Runs she added, and unplanned walks or strength,
+        don't count."""
+        return all(o.status == "completed" or o.ad_hoc for o in self.outcomes) and not self.unplanned_runs
 
 
 def _target(row: dict) -> tuple[str, float] | None:
@@ -80,7 +85,8 @@ def compare_day(
 
     outcomes = []
     for row in planned:
-        outcome = WorkoutOutcome(row["id"], row["title"], "missed", None, planned_minutes(row), None, None)
+        outcome = WorkoutOutcome(row["id"], row["title"], "missed", None, planned_minutes(row), None, None,
+                                 ad_hoc=row.get("plan_id") is None)
         if row["id"] in paired:
             activity = by_id[paired[row["id"]]]
             target = _target(row)
@@ -97,6 +103,6 @@ def compare_day(
     return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used])
 
 
-def needs_planner(comparison: DayComparison, today: date) -> bool:
-    """True on Sundays (the weekly review) and whenever the day didn't go to plan."""
-    return today.weekday() == 6 or not comparison.all_matched
+def needs_planner(comparison: DayComparison, today: date, skipped_today: bool = False) -> bool:
+    """True on Sundays (the weekly review), whenever the day didn't go to plan, and when she skipped today's run."""
+    return today.weekday() == 6 or not comparison.all_matched or skipped_today

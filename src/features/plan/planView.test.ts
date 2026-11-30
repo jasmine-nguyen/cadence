@@ -1,11 +1,11 @@
 import type { PlanReply } from '@/api/server';
-import { dropMove, toPlanView } from '@/features/plan/planView';
+import { draggable, dropMove, toPlanView } from '@/features/plan/planView';
 
 type ReplyDay = PlanReply['weeks'][number]['days'][number];
 
-const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming' });
+const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming', extras: [] });
 const run = (date: string, kind: 'run' | 'long', title: string, minutes: number, status: string, distanceKm: number | null = null): ReplyDay =>
-  ({ date, kind, title, minutes, distanceKm, status }) as ReplyDay;
+  ({ date, kind, title, minutes, distanceKm, status, extras: [] }) as ReplyDay;
 
 /** Mon 16 Nov start, 2 planned weeks; a resume pushed the last runs into a third week. Today is Wed 25 Nov. */
 function reply(overrides: Partial<PlanReply> = {}): PlanReply {
@@ -117,6 +117,30 @@ describe('toPlanView', () => {
     ]);
   });
 
+  it('shows runs outside the plan on their day; only a run she added that is not done yet opens', () => {
+    const base = reply();
+    const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
+    const added = { id: 'added-1', title: 'Added run', minutes: 45, distanceKm: null, status: 'upcoming' as const };
+    week3.days[1] = { ...rest('2026-12-01'), extras: [added] }; // a rest day
+    week3.days[2] = { ...run('2026-12-02', 'run', 'Easy run', 30, 'upcoming'), extras: [{ ...added, id: 'added-2' }] };
+    week3.days[3] = {
+      ...rest('2026-12-03'),
+      extras: [{ id: 'stray', title: 'Outdoor run', minutes: 25, distanceKm: 3.2, status: 'done' }],
+    };
+    // Added by distance: 2 mi, saved as 3.22 km.
+    week3.days[4] = { ...rest('2026-12-04'), extras: [{ ...added, id: 'added-3', minutes: null, distanceKm: 3.22 }] };
+    const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'mi');
+
+    expect(view.weeks[2].days.slice(1, 5)).toMatchObject([
+      { type: 'run', title: 'Added run', meta: 'added · 45 min', status: 'upcoming', addedRunId: 'added-1' },
+      { type: 'run', title: 'Easy run', meta: '30 min · + extra run', addedRunId: 'added-2' },
+      { type: 'run', title: 'Outdoor run', meta: '2.0 mi · done', status: 'done', addedRunId: undefined },
+      { type: 'run', title: 'Added run', meta: 'added · 2.0 mi', addedRunId: 'added-3' },
+    ]);
+    // The pips still measure the plan itself.
+    expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
+  });
+
   it('shows a server pause with the day it started', () => {
     const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25' }), 'km');
 
@@ -147,20 +171,20 @@ describe('dropMove', () => {
         ],
       },
     ],
-    earliestMoveDate: '2026-12-02',
+    earliestChangeDate: '2026-12-02',
   } as Partial<PlanReply>);
 
   it('sends the run id and new date for a move or swap, and nothing for a drop the server would refuse', () => {
     const view = toPlanView(week3Reply, 'km');
     const days = view.weeks[2].days;
-    expect(view.earliestMoveDate).toBe('2026-12-02');
+    expect(view.earliestChangeDate).toBe('2026-12-02');
     expect(days.map((d) => [d.id, d.isoDate])).toEqual([
       ['mon', '2026-11-30'], ['tue', '2026-12-01'], ['wed', '2026-12-02'], [null, '2026-12-03'],
       [null, '2026-12-04'], ['sat', '2026-12-05'], ['sun', '2026-12-06'],
     ]);
 
     const cases: [string, number, number, string, { workoutId: string; date: string } | null][] = [
-      // (case, from, to, earliestMoveDate, what the app sends)
+      // (case, from, to, earliestChangeDate, what the app sends)
       ['a move to a rest day', 2, 3, '2026-12-02', { workoutId: 'wed', date: '2026-12-03' }],
       ['a swap with another planned run', 2, 5, '2026-12-02', { workoutId: 'wed', date: '2026-12-05' }],
       ["today's run to a free later day", 1, 4, '2026-12-02', { workoutId: 'tue', date: '2026-12-04' }],
@@ -176,5 +200,16 @@ describe('dropMove', () => {
     for (const [name, from, to, earliest, expected] of cases) {
       expect([name, dropMove(days, from, to, earliest)]).toEqual([name, expected]);
     }
+  });
+
+  it("leaves days with a run she added out of the drag: they can't be picked up or dropped on", () => {
+    const days = toPlanView(week3Reply, 'km').weeks[2].days.map((d) =>
+      d.isoDate === '2026-12-03' || d.isoDate === '2026-12-05' ? { ...d, addedRunId: `added-${d.date}` } : d,
+    );
+
+    expect(draggable(days[5])).toBe(false); // a plan run with her added run that day: a tap opens the added run
+    expect(dropMove(days, 5, 4, '2026-12-02')).toBeNull();
+    expect(dropMove(days, 2, 3, '2026-12-02')).toBeNull(); // onto a rest day holding her added run
+    expect(dropMove(days, 2, 4, '2026-12-02')).toEqual({ workoutId: 'wed', date: '2026-12-04' });
   });
 });

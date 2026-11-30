@@ -64,6 +64,10 @@ describe('workoutViewFromReply', () => {
     });
   });
 
+  it('labels a run she added, which has no plan week', () => {
+    expect(workoutViewFromReply({ ...reply, title: 'Added run', week: null }, 'km').weekLabel).toBe('Added run');
+  });
+
   it.each([
     // [what changes, reply overrides, units, expected meta, expected skipped note, can skip]
     ['units set to miles', {}, 'mi', 'Easy run · 1.2 mi · ~15 min', null, true],
@@ -108,6 +112,16 @@ describe('workoutViewFromReply step rows', () => {
   ] as const)('%o reads as %s · %s', (step, label, detail) => {
     const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] }, 'km');
     expect(view.blocks).toEqual([{ index: 1, header: 'plain', steps: [{ label, detail, kind: step.kind }] }]);
+  });
+
+  // A run she added by distance: one easy step in metres, shown in her units.
+  it.each([
+    ['km', '5.0 km'],
+    ['mi', '3.1 mi'],
+  ] as const)('a distance step reads in %s as %s', (units, label) => {
+    const step = { kind: 'run', effort: 'easy', durationS: null, distanceM: 5000, hrLow: 100, hrHigh: 135 } as const;
+    const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] }, units);
+    expect(view.blocks[0].steps).toEqual([{ label, detail: 'easy · 100–135 bpm', kind: 'run' }]);
   });
 
   it('a skip with no saved reason still says it was skipped', () => {

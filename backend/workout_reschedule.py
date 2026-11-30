@@ -1,7 +1,7 @@
 """Moving one of her planned runs to another day of its Mon–Sun plan week from the app (POST /workouts/{id}/reschedule).
 
 A drop on a rest day moves the run; a drop on another planned run's day swaps the two. Every resulting date is on or
-after the earliest move day (`plan_pause.earliest_move_day`): tomorrow, or the day after from 22:00 Melbourne, since
+after the earliest move day (`plan_pause.earliest_change_day`): tomorrow, or the day after from 22:00 Melbourne, since
 the watch only catches up at the nightly calendar sync. The week's rules are checked in plain code (no AI): a move
 that breaks one is refused and nothing is saved.
 
@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database, TursoError, TursoSqlError
-from backend.plan_pause import earliest_move_day
+from backend.plan_pause import earliest_change_day
 from backend.plan_validation import check_reschedule
 from backend.planned_workouts import (
     guarded_copy_insert,
@@ -95,7 +95,7 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
         return 404, {"error": "not found"}
     source = rows[0]
     origin, start = date.fromisoformat(source["scheduled_date"]), date.fromisoformat(source["start_date"])
-    earliest = earliest_move_day(now, today)
+    earliest = earliest_change_day(now, today)
     if source["status"] != "planned" or source["plan_status"] != "active" or origin < today:
         return 409, _CANT_MOVE
     if target == origin:

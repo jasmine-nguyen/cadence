@@ -10,6 +10,7 @@ and test it in `tests/test_app_api.py`. The API Gateway route is `$default`, so 
 Terraform change is needed.
 """
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,14 +18,20 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend import activity_history, workout_feedback, workout_reschedule
+from backend import activity_history, plan_generation_runs, workout_feedback, workout_reschedule
+from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.db import Database
+from backend.distance_units import read_units
 from backend.plan_overview import build_plan_overview
-from backend.plan_pause import PlanPauseError, earliest_move_day, nightly_check_done, pause_plan, resume_plan
+from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
 
 _DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
+
+
+def _no_plan_generation_starter(run_id: str) -> None:
+    raise RuntimeError("no plan generation starter")
 
 
 @dataclass(frozen=True)
@@ -35,6 +42,8 @@ class Request:
     email: str
     body: Any
     path_params: dict[str, str]
+    # Starts the background plan build for a run id (the Lambda's async invoke); passed in so this file has no AWS.
+    start_plan_generation: Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -60,8 +69,8 @@ def get_me(database: Database, request: Request) -> Response:
 def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
     row = database.execute(
-        "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex"
-        " FROM users WHERE id = ?",
+        "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
+        " running_background, runs_per_week_now, injuries_json, coros_synced_at FROM users WHERE id = ?",
         (user_id,),
     )[0]
     return {
@@ -75,6 +84,10 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "weightKg": row["weight_kg"],
         "heightCm": row["height_cm"],
         "sex": row["sex"],
+        "runningBackground": row["running_background"],
+        "runsPerWeekNow": row["runs_per_week_now"],
+        "injuries": json.loads(row["injuries_json"]) if row["injuries_json"] else None,
+        "corosSyncedAt": row["coros_synced_at"],
     }
 
 
@@ -108,22 +121,16 @@ def update_me(database: Database, request: Request) -> Response:
     return Response(200, _profile(database, request.user_id))
 
 
-def _units(database: Database, user_id: str) -> str:
-    """Her saved Units setting, 'km' without a users row (the column's default)."""
-    rows = database.execute("SELECT units FROM users WHERE id = ?", (user_id,))
-    return rows[0]["units"] if rows and rows[0]["units"] else "km"
-
-
 def get_activities(database: Database, request: Request) -> Response:
     """The Activities list: totals and done runs by month, newest first."""
-    units = _units(database, request.user_id)
+    units = read_units(database, request.user_id)
     return Response(200, activity_history.list_activities(database, request.user_id, units))
 
 
 def get_activity(database: Database, request: Request) -> Response:
     """One done run's page. Another user's, a not-done or an unknown id is 404."""
     activity = activity_history.get_activity(
-        database, request.user_id, request.path_params["id"], _units(database, request.user_id)
+        database, request.user_id, request.path_params["id"], read_units(database, request.user_id)
     )
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
 
@@ -139,8 +146,14 @@ def _user_today(database: Database, user_id: str) -> date:
 
 
 def get_today(database: Database, request: Request) -> Response:
-    """The Today screen, for today in her time zone. Writes nothing."""
-    return Response(200, build_today(database, request.user_id, _user_today(database, request.user_id)))
+    """The Today screen, for today in her time zone, with her last watch sync when she has a plan. Writes nothing."""
+    today = build_today(database, request.user_id, _user_today(database, request.user_id))
+    if today["state"] != "empty":
+        # A plan's user row always exists (plans.user_id is a foreign key).
+        today["corosSyncedAt"] = database.execute(
+            "SELECT coros_synced_at FROM users WHERE id = ?", (request.user_id,)
+        )[0]["coros_synced_at"]
+    return Response(200, today)
 
 
 def get_workout(database: Database, request: Request) -> Response:
@@ -161,12 +174,21 @@ def post_workout_skip(database: Database, request: Request) -> Response:
     return Response(status, body)
 
 
+def post_workout(database: Database, request: Request) -> Response:
+    """Add her own easy run (`{"id": uuid, "date": ISO, "minutes": n}`) from the watch's first day to a week ahead."""
+    user_id = request.user_id
+    status, body = add_ad_hoc_run(
+        database, user_id, request.body, _user_today(database, user_id), datetime.now(timezone.utc))
+    return Response(status, body)
+
+
 def _plan_reply(database: Database, user_id: str, today: date) -> dict[str, Any]:
-    """The Plan reply, plus `earliestMoveDate` (the first day a run can be moved to) when there's a plan."""
+    """The Plan reply, plus `earliestChangeDate` when there's a plan: the first day a run she moves or adds can
+    still reach the watch."""
     plan = build_plan_overview(database, user_id, today)
     if plan.get("state") == "none":
         return plan
-    return {**plan, "earliestMoveDate": earliest_move_day(datetime.now(timezone.utc), today).isoformat()}
+    return {**plan, "earliestChangeDate": earliest_change_day(datetime.now(timezone.utc), today).isoformat()}
 
 
 def get_plan(database: Database, request: Request) -> Response:
@@ -202,7 +224,7 @@ def post_plan_resume(database: Database, request: Request) -> Response:
     """
     user_id = request.user_id
     today = _user_today(database, user_id)
-    first_day = earliest_move_day(datetime.now(timezone.utc), today)
+    first_day = earliest_change_day(datetime.now(timezone.utc), today)
     try:
         resume_plan(database, user_id, today, first_day)
     except PlanPauseError:
@@ -256,6 +278,65 @@ def post_workout_reschedule(database: Database, request: Request) -> Response:
                           "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
 
 
+_SEXES = ("female", "male", "na")
+
+
+def _valid_profile(profile: dict) -> bool:
+    """Onboarding step 1: every field optional (null or left out). Age is checked with the goal."""
+    sex = profile.get("sex")
+    for key in ("weightKg", "heightCm"):
+        value = profile.get(key)
+        if value is not None and not (type(value) in (int, float) and value > 0):
+            return False
+    return sex is None or sex in _SEXES
+
+
+def post_plan_generate(database: Database, request: Request) -> Response:
+    """Start a new plan from her onboarding answers: save them on her profile and start the background build.
+
+    Body: {profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries},
+    goal: {type, runDays, strengthDays}}. Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
+    Refused (nothing started) with 409 when a plan exists or a build is already running. Errors never echo input.
+    """
+    from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
+
+    user_id, now = request.user_id, datetime.now(timezone.utc)
+    try:
+        goal = plan_generation.goal_from_onboarding(request.body, _user_today(database, user_id))
+    except plan_generation.PlanInputsError:
+        return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
+    profile = request.body["profile"]
+    if not _valid_profile(profile):
+        return Response(400, {"error": "bad plan settings"})
+    if not database.execute("SELECT id FROM users WHERE id = ?", (user_id,)):
+        return Response(404, {"error": "no profile"})
+    try:
+        plan_generation.check_no_current_plan(database, user_id, goal["start_date"])
+    except plan_generation.PlanGenerationError:
+        return Response(409, {"error": "plan exists"})
+    database.execute(
+        "UPDATE users SET age = ?, weight_kg = ?, height_cm = ?, sex = ?, running_background = ?,"
+        " runs_per_week_now = ?, injuries_json = ? WHERE id = ?",
+        (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
+         goal["runs_per_week_now"], json.dumps(goal["injuries"]), user_id),
+    )
+    run_id = plan_generation_runs.start_run(database, user_id, goal, now)
+    if run_id is None:
+        return Response(409, {"error": "already building"})
+    try:
+        request.start_plan_generation(run_id)
+    except Exception:
+        plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
+        return Response(503, {"error": "couldn't start the build"})
+    return Response(202, {"id": run_id, "status": "running", "step": "analysing"})
+
+
+def get_plan_generate(database: Database, request: Request) -> Response:
+    """Her latest plan build: {id, status: running|done|failed, step, watchSynced?}, or {status: none}."""
+    run = plan_generation_runs.latest_run(database, request.user_id, datetime.now(timezone.utc))
+    return Response(200, run or {"status": "none"})
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -264,6 +345,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "POST /workouts/{id}/skip": post_workout_skip,
     "GET /plan": get_plan,
@@ -271,6 +353,8 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/resume": post_plan_resume,
     "POST /workouts/{id}/feedback": post_workout_feedback,
     "POST /workouts/{id}/reschedule": post_workout_reschedule,
+    "POST /plan/generate": post_plan_generate,
+    "GET /plan/generate": get_plan_generate,
 }
 
 
@@ -294,9 +378,10 @@ def _match(method: str, path: str) -> tuple[Handler, dict[str, str]] | None:
 
 
 def handle_request(
-    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str
+    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str,
+    start_plan_generation: Callable[[str], None] = _no_plan_generation_starter,
 ) -> Response:
-    """Check the login's claims, then run the matching route."""
+    """Check the login's claims, then run the matching route. `start_plan_generation` starts a background build."""
     user_id = str(claims.get("sub") or "")
     if not user_id:
         return Response(401, {"error": "not logged in"})
@@ -308,4 +393,4 @@ def handle_request(
     if matched is None:
         return Response(404, {"error": "not found"})
     route, params = matched
-    return route(database, Request(method.upper(), path, user_id, email, body, params))
+    return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation))

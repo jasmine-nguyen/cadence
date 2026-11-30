@@ -10,6 +10,7 @@ import {
   InsightsData,
   GoalType,
   JourneySummary,
+  Sex,
 } from './types';
 import {
   seedPlan,
@@ -22,16 +23,36 @@ import {
 import { buildJourneySummary } from './journey';
 import { signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
-import { fetchMe, fetchToday, loginRefused, ServerError, TodayReply, updateMe } from '@/api/server';
+import { fetchMe, fetchToday, loginRefused, Me, ServerError, TodayReply, updateMe } from '@/api/server';
 import { settingsFromMe, settingsPatch } from './settings';
 
+// Blank profile and no target date (no picker yet); the background and goal keep the design's defaults.
 const initialOnboarding: OnboardingState = {
   step: 1,
-  profile: { age: 34, weight: 72, height: 178, sex: 'female' },
+  profile: {},
   background: { ability: 'getting-back', frequency: 1, injuries: ['none'] },
-  goal: { type: '5k', targetDate: '9 Aug 2026', runDaysPerWeek: 4, strengthDaysPerWeek: 0 },
-  generating: false,
+  goal: { type: '5k', runDaysPerWeek: 4, strengthDaysPerWeek: 0 },
 };
+
+/** Onboarding pre-filled from her saved profile: saved answers fill what she hasn't typed. */
+function onboardingFromMe(me: Me, prev: OnboardingState): OnboardingState {
+  const { profile, background } = prev;
+  return {
+    ...prev,
+    profile: {
+      age: profile.age ?? me.age ?? undefined,
+      weight: profile.weight ?? me.weightKg ?? undefined,
+      height: profile.height ?? me.heightCm ?? undefined,
+      sex: profile.sex ?? (me.sex as Sex | null) ?? undefined,
+    },
+    background: {
+      ability: me.runningBackground ?? background.ability,
+      frequency:
+        me.runsPerWeekNow === null ? background.frequency : (Math.min(me.runsPerWeekNow, 3) as 0 | 1 | 2 | 3),
+      injuries: me.injuries === null ? background.injuries : me.injuries.length ? me.injuries : ['none'],
+    },
+  };
+}
 
 const initialAuth: AuthState = { status: 'checking', email: '' };
 
@@ -153,7 +174,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const me = await fetchMe();
       // Signed out while waiting: keep the email and settings cleared.
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
-      if (signOuts.current === started) putSettings((s) => settingsFromMe(me, s));
+      if (signOuts.current === started) {
+        putSettings((s) => settingsFromMe(me, s));
+        setOnboarding((o) => onboardingFromMe(me, o));
+      }
     } catch (e) {
       // Offline or a server hiccup keeps her logged in.
       if (loginRefused(e)) await signOut();
@@ -203,6 +227,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setToday(reply);
       setTodayLoadFailed(false);
       setTodayState(reply.state);
+      // Settings' COROS row follows the newest sync time, not the one /me had at app start.
+      if (reply.state !== 'empty') putSettings((s) => ({ ...s, corosSyncedAt: reply.corosSyncedAt ?? null }));
     } catch (e) {
       if (loginRefused(e)) {
         await signOut();
@@ -212,7 +238,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTodayLoadFailed(true);
       setTodayState('error');
     }
-  }, [signOut]);
+  }, [signOut, putSettings]);
 
   const logIn = useCallback(
     async (email: string, password: string) => {
@@ -221,6 +247,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const me = await fetchMe();
         setAuth({ status: 'signedIn', email: me.email });
         putSettings((s) => settingsFromMe(me, s));
+        setOnboarding((o) => onboardingFromMe(me, o));
       } catch (e) {
         // Only Jas's account is let in: don't keep anyone else's login.
         if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();

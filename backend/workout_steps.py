@@ -13,6 +13,12 @@ def _coros_step(step: dict) -> dict:
             "intensity_low": low, "intensity_high": high}
 
 
+def easy_distance_steps(km: float) -> list[dict]:
+    """One easy run step over `km`, measured in metres on the watch: the run she adds by distance."""
+    low, high = RUN_HR_BPM["easy"]
+    return [{"name": "Easy run", "duration_meters": round(km * 1000), "intensity_low": low, "intensity_high": high}]
+
+
 def coros_steps(blocks: list[dict]) -> list[dict]:
     """coros-mcp steps: a block done once is flattened, a repeated one becomes {"repeat": n, "steps": [...]}."""
     steps = []
@@ -33,7 +39,11 @@ def _step_kind_effort(name: str) -> tuple[str, str | None]:
 
 def _display_step(step: dict) -> dict:
     kind, effort = _step_kind_effort(str(step.get("name") or ""))
-    return {"kind": kind, "effort": effort, "durationS": round(step["duration_minutes"] * 60),
+    if "duration_meters" in step:  # a distance step: metres, no time
+        length = {"durationS": None, "distanceM": round(step["duration_meters"])}
+    else:
+        length = {"durationS": round(step["duration_minutes"] * 60)}
+    return {"kind": kind, "effort": effort, **length,
             "hrLow": step.get("intensity_low"), "hrHigh": step.get("intensity_high")}
 
 

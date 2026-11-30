@@ -11,6 +11,7 @@ from datetime import date
 import pytest
 
 from backend.workout_comparison import compare_day, needs_planner
+from backend.workout_steps import easy_distance_steps
 from tests.support.fake_coros_api import SPORT_NAMES, easy_run_steps, walk_run_steps
 
 DAY = "2026-11-18"
@@ -20,13 +21,15 @@ SUNDAY = date(2026, 11, 22)
 RUN, INDOOR, HIKE, WALK, STRENGTH = 100, 101, 104, 900, 402
 EASY = "Cadence · Easy run · 30 min"
 WALKING = "Cadence · Walk · 40 min"
+ADDED = "Cadence · Added run · 20 min"
 
 
 def _planned(workout_id, minutes=None, steps=None, distance_km=None, workout_type="run", title="Easy run",
-             coros_name=EASY, coros_activity_id=None):
+             coros_name=EASY, coros_activity_id=None, plan_id="plan-1"):
     return {
         "coros_activity_id": coros_activity_id,
         "id": workout_id,
+        "plan_id": plan_id,  # None: a run she added in the app
         "scheduled_date": DAY,
         "type": workout_type,
         "title": title,
@@ -88,6 +91,10 @@ CASES = [
      [_activity("a1", minutes=40, distance_km=4.5)], A1, {"w1": ("completed", "a1")}, [], False),
     ("distance-only plan, 60% of it done", [_planned("w1", distance_km=5.0)],
      [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, [], True),
+    # A run she added by distance: watch steps in metres, no minutes, so it's scored on distance.
+    ("added distance run, 60% of it done",
+     [_planned("w1", steps=easy_distance_steps(5.0), distance_km=5.0, plan_id=None, coros_name=EASY)],
+     [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, [], False),
     # Walk-run: 5 + 6 × (1 + 2) + 5 = 28 planned minutes; 20 is under 80% of that.
     ("walk-run minutes include repeat groups", [_planned("w1", steps=walk_run_steps(6))],
      [_activity("a1", minutes=20)], A1, {"w1": ("partial", "a1")}, [], True),
@@ -115,6 +122,13 @@ CASES = [
      {"w1": ("completed", "a1")}, ["a2", "a3"], False),
     ("unplanned run on a rest day asks the planner", [],
      [_activity("a1", minutes=20)], {}, {}, ["a1"], True),
+    # A run she added is a one-off: missing it (or cutting it short) doesn't wake the planner.
+    ("a missed added run beside a done plan run, no planner",
+     [_planned("run", minutes=30), _planned("added", minutes=20, title="Added run", coros_name=ADDED, plan_id=None)],
+     [_activity("a1", minutes=30)], A1, {"run": ("completed", "a1"), "added": ("missed", None)}, [], False),
+    ("an added run cut short pairs with its watch entry, no unplanned run, no planner",
+     [_planned("added", minutes=20, title="Added run", coros_name=ADDED, plan_id=None)],
+     [_activity("a1", minutes=10)], {ADDED: "a1"}, {"added": ("partial", "a1")}, [], False),
 ]
 
 
@@ -133,6 +147,8 @@ def test_each_planned_workout_is_completed_partial_or_missed_and_only_a_clean_we
     assert needs_planner(comparison, WEDNESDAY) is planner_on_wednesday
     # Sunday always asks the planner, even when everything matched.
     assert needs_planner(comparison, SUNDAY) is True
+    # A run she skipped today always asks the planner.
+    assert needs_planner(comparison, WEDNESDAY, skipped_today=True) is True
 
 
 # (case, planned, activities, linked, {workout_id: paired activity_id or None}, extra activity ids)

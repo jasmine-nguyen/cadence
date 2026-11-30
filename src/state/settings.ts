@@ -15,7 +15,7 @@ export function displayTime(hhmm: string): string {
   return `${hour12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
 }
 
-/** The screen's settings from `/me`; `corosConnected` isn't the server's, so it stays as in `base`. */
+/** The screen's settings from `/me`, including the last watch sync. */
 export function settingsFromMe(me: Me, base: SettingsState): SettingsState {
   return {
     ...base,
@@ -23,6 +23,7 @@ export function settingsFromMe(me: Me, base: SettingsState): SettingsState {
     reminderTime: displayTime(me.reminderTime ?? DEFAULT_REMINDER_TIME),
     units: me.units === 'mi' ? 'mi' : 'km',
     shoeThresholdKm: me.shoeThresholdKm ?? DEFAULT_SHOE_THRESHOLD_KM,
+    corosSyncedAt: me.corosSyncedAt,
   };
 }
 

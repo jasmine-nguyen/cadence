@@ -9,11 +9,13 @@ import {
   LayoutChangeEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState } from '@/components';
+import { useRouter } from 'expo-router';
+import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { Pause } from '@/components/icons';
 import { fetchPlan, loginRefused, rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
-import { serverLoadState } from '@/api/serverLoadState';
+import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
+import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { draggable, dropMove, PlanView, toPlanView } from '@/features/plan/planView';
@@ -38,10 +40,13 @@ export default function Plan() {
   const state = serverLoadState(result, (d) => 'state' in d);
   const view = useMemo(() => (data && !('state' in data) ? toPlanView(data, settings.units) : null), [data, settings.units]);
   const paused = !!view && view.paused;
+  const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const router = useRouter();
   const selected = !view
     ? 0
     : tab === ALL_WEEKS
@@ -63,10 +68,13 @@ export default function Plan() {
       />
     );
   } else if (paused) {
-    body = <PausedPlan view={view} onResume={resume} busy={busy} />;
+    body = <PausedPlan view={view} onResume={resume} busy={busy} onReloadFailed={onReloadFailed} />;
   } else {
     body = (
       <>
+        {onReloadFailed ? (
+          <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
+        ) : null}
         <View style={styles.tabsRow}>
           <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
             {view.weeks.map((w, i) => (
@@ -96,8 +104,10 @@ export default function Plan() {
           <ReschedulableWeek
             key={selected}
             days={view.weeks[selected].days}
-            earliestMoveDate={view.earliestMoveDate}
+            earliestChangeDate={view.earliestChangeDate}
             onChanged={result.reload}
+            onOpenAdded={(id) => router.push({ pathname: '/workout', params: { id } })}
+            footer={<Button label="Add a run" variant="outline" onPress={() => setAddOpen(true)} style={styles.addBtn} />}
           />
         )}
       </>
@@ -142,6 +152,17 @@ export default function Plan() {
 
       {body}
 
+      {data && !('state' in data) ? (
+        <AddRunSheet
+          visible={addOpen}
+          onDismiss={() => setAddOpen(false)}
+          earliestChangeDate={data.earliestChangeDate}
+          today={data.today}
+          units={settings.units}
+          onChanged={result.reload}
+        />
+      ) : null}
+
       <PausePlanSheet
         visible={pauseOpen}
         onDismiss={() => setPauseOpen(false)}
@@ -171,13 +192,27 @@ function PausePill({ paused, onPress }: { paused: boolean; onPress: () => void }
 }
 
 /** Paused Plan — banner + dimmed weeks + the current week's sessions on hold. */
-function PausedPlan({ view, onResume, busy }: { view: PlanView; onResume: () => void; busy: boolean }) {
+function PausedPlan({
+  view,
+  onResume,
+  busy,
+  onReloadFailed,
+}: {
+  view: PlanView;
+  onResume: () => void;
+  busy: boolean;
+  /** Set when the latest reload failed: shows the server warning with Try again above the stale plan. */
+  onReloadFailed?: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const onHold = view.weeks[view.currentWeekIndex].days.filter(
     (d) => d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped',
   );
   return (
     <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
+      {onReloadFailed ? (
+        <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
+      ) : null}
       <View style={styles.pausedBanner}>
         <View style={styles.pausedHead}>
           <Pause size={20} color={colors.gold} fill={colors.gold} strokeWidth={0} />
@@ -257,13 +292,19 @@ function swapCards(days: PlanDay[], a: number, b: number): PlanDay[] {
  */
 function ReschedulableWeek({
   days: serverDays,
-  earliestMoveDate,
+  earliestChangeDate,
   onChanged,
+  onOpenAdded,
+  footer,
 }: {
   days: PlanDay[];
-  earliestMoveDate: string;
+  earliestChangeDate: string;
   /** Reloads the plan from the server. */
   onChanged: () => void;
+  /** A tap on a day with a run she added opens it. */
+  onOpenAdded: (id: string) => void;
+  /** Below the days, outside the drag gesture so its taps get through. */
+  footer: React.ReactNode;
 }) {
   const insets = useSafeAreaInsets();
   const { loadToday, signOut } = useStore();
@@ -280,8 +321,10 @@ function ReschedulableWeek({
   // The pan handlers are made once, so they read the latest values through refs.
   const daysRef = useRef(days);
   daysRef.current = days;
-  const earliestRef = useRef(earliestMoveDate);
-  earliestRef.current = earliestMoveDate;
+  const earliestRef = useRef(earliestChangeDate);
+  earliestRef.current = earliestChangeDate;
+  const onOpenAddedRef = useRef(onOpenAdded);
+  onOpenAddedRef.current = onOpenAdded;
   const busyRef = useRef(false); // a move is saving: ignore new drags
 
   const saveMove = async (from: number, to: number, move: { workoutId: string; date: string }) => {
@@ -298,9 +341,8 @@ function ReschedulableWeek({
       if (loginRefused(e)) {
         await signOut();
       } else if (e instanceof ServerError && (e.status === 409 || e.status === 404)) {
-        const rule = (e.body as { rule?: string } | null)?.rule;
-        if (rule) {
-          Alert.alert(RULE_MESSAGES[rule] ?? "That move breaks your week's rules. Try another day.");
+        if (e.rule) {
+          Alert.alert(RULE_MESSAGES[e.rule] ?? "That move breaks your week's rules. Try another day.");
         } else {
           Alert.alert('This run has just changed.');
           onChanged();
@@ -390,7 +432,12 @@ function ReschedulableWeek({
           setTargetIndex(idx);
         }
       },
-      onPanResponderRelease: () => {
+      onPanResponderRelease: (e) => {
+        const pageY = e.nativeEvent.pageY;
+        if (grabbedRef.current === null && Math.abs(pageY - grabStartY.current) <= 10) {
+          const addedRunId = daysRef.current[indexAtPageY(pageY)]?.addedRunId;
+          if (addedRunId) onOpenAddedRef.current(addedRunId);
+        }
         const from = grabbedRef.current;
         const to = targetRef.current;
         const move = from !== null && to !== null ? dropMove(daysRef.current, from, to, earliestRef.current) : null;
@@ -432,6 +479,7 @@ function ReschedulableWeek({
           );
         })}
       </View>
+      {!dragging ? <View style={styles.body}>{footer}</View> : null}
 
       {dragging && draggedDay && (
         <>
@@ -494,9 +542,12 @@ const styles = StyleSheet.create({
   tabs: { paddingHorizontal: screenPadding.content, gap: 8 },
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
+  reloadBanner: { marginTop: 16 },
+  weekReloadBanner: { marginTop: 16, marginHorizontal: screenPadding.content },
   weekWrap: { flex: 1 },
   watchNote: { paddingTop: 12 },
   dayList: { paddingTop: 16, gap: 9 },
+  addBtn: { marginTop: 14 },
 
   pausedBanner: {
     marginTop: 18,

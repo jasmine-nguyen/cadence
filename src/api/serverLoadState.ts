@@ -13,3 +13,8 @@ export function serverLoadState<T>(
   if (result.data !== null) return isEmpty?.(result.data) ? 'empty' : 'ready';
   return result.error ? 'error' : 'loading';
 }
+
+/** True when the screen still shows data but the latest reload failed: warn above the stale data. */
+export function reloadFailed<T>(result: Pick<ServerData<T>, 'data' | 'error'>): boolean {
+  return result.data !== null && result.error !== null;
+}

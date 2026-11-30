@@ -8,6 +8,7 @@ import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
 import { formatShoeDistance } from '@/state/units';
+import { watchSyncStatus } from '@/state/watchSync';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
 /** Settings — reminders · shoe threshold · pause · connections. */
@@ -19,6 +20,7 @@ export default function SettingsScreen() {
   // The shoe value while dragging; saved once on release.
   const [shoeDraft, setShoeDraft] = useState<number | null>(null);
   const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
+  const sync = watchSyncStatus(settings.corosSyncedAt, new Date());
 
   const signOut = () =>
     Alert.alert('Sign out?', 'You can sign back in any time.', [
@@ -112,8 +114,8 @@ export default function SettingsScreen() {
           >
             <ChevronRight size={18} color={colors.textMuted} strokeWidth={2.2} />
           </Row>
-          <Row icon={<RefreshCw size={20} color={colors.accentGreen} strokeWidth={1.8} />} label="COROS · connected">
-            <View style={styles.statusDot} />
+          <Row icon={<RefreshCw size={20} color={colors.accentGreen} strokeWidth={1.8} />} label={`COROS · ${sync.label}`}>
+            <View style={[styles.statusDot, sync.kind !== 'fresh' && styles.statusDotWarning]} />
           </Row>
         </Group>
 
@@ -196,5 +198,6 @@ const styles = StyleSheet.create({
   divider: { borderBottomWidth: 1, borderBottomColor: colors.stroke },
   sliderHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   statusDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accentGreen },
+  statusDotWarning: { backgroundColor: colors.gold },
   signOut: { alignItems: 'center', paddingVertical: 6 },
 });

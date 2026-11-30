@@ -153,8 +153,8 @@ def nightly_check_done(now: datetime) -> bool:
     return now.astimezone(_MELBOURNE).hour >= NIGHTLY_CHECK_HOUR
 
 
-def earliest_move_day(now: datetime, today: date) -> date:
-    """The first day an app change (a resume, a moved run) can land on: `resume_first_day`, and never before
+def earliest_change_day(now: datetime, today: date) -> date:
+    """The first day an app change (a resume, a moved or added run) can land on: `resume_first_day`, and never before
     tomorrow in her own time zone (`today`) when that isn't Melbourne's."""
     return max(resume_first_day(now), today + timedelta(days=1))
 

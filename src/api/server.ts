@@ -1,20 +1,34 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
-import type { ActivityDetail, ActivityHistory, FeltRating, GoalType, PauseDuration, SkipReason } from '@/state/types';
+import type {
+  Ability,
+  ActivityDetail,
+  ActivityHistory,
+  FeltRating,
+  GoalType,
+  Injury,
+  PauseDuration,
+  Sex,
+  SkipReason,
+} from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
 export const NOT_ALLOWED_MESSAGE = "This account can't use Cadence.";
 
-/** A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`). */
+/**
+ * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`).
+ * `code` is the reply's `error` text when it had one, e.g. 'plan exists';
+ * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row'.
+ */
 export class ServerError extends Error {
   readonly kind: 'notAllowed' | 'other';
 
-  /** `body`: the server's JSON error reply, e.g. `{ error, rule }`; null when it had none. */
   constructor(
     readonly status: number,
-    readonly body: unknown = null,
+    readonly code?: string,
+    readonly rule?: string,
   ) {
     super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
     this.name = 'ServerError';
@@ -51,8 +65,22 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
 async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res = await send(path, init, false);
   if (res.status === 401) res = await send(path, init, true);
-  if (!res.ok) throw new ServerError(res.status, await res.json().catch(() => null));
+  if (!res.ok) {
+    const { error, rule } = await errorFields(res);
+    throw new ServerError(res.status, error, rule);
+  }
   return (await res.json()) as T;
+}
+
+/** The `error` and `rule` texts of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
+async function errorFields(res: Response): Promise<{ error?: string; rule?: string }> {
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  try {
+    const body = (await res.json()) as { error?: unknown; rule?: unknown } | null;
+    return { error: text(body?.error), rule: text(body?.rule) };
+  } catch {
+    return {};
+  }
 }
 
 export interface Me {
@@ -66,6 +94,12 @@ export interface Me {
   weightKg: number | null;
   heightCm: number | null;
   sex: string | null;
+  runningBackground: Ability | null;
+  runsPerWeekNow: number | null;
+  /** Null until onboarding saved them; [] = none. */
+  injuries: Injury[] | null;
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt: string | null;
 }
 
 export function fetchMe(): Promise<Me> {
@@ -95,9 +129,13 @@ export interface TodayWorkout {
   /** ISO date. */
   date: string;
   minutes: number | null;
+  /** Planned km; set for a run she added by distance. */
+  distanceKm: number | null;
   /** The WHY TODAY briefing; null when none was saved. */
   why: string | null;
   status: 'planned' | 'done' | 'missed';
+  /** A run outside the plan (one she added, or a stray run saved done) on a day with no plan run. */
+  adHoc?: boolean;
 }
 
 /** What COROS recorded for today's done run. */
@@ -121,6 +159,8 @@ export interface TodayPaused {
 }
 
 interface TodayWeekReply {
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt?: string | null;
   week: {
     number: number;
     total: number;
@@ -152,13 +192,16 @@ export interface WorkoutStepBlock {
     kind: 'run' | 'walk';
     /** easy / steady / hard; null for a step Cadence didn't name. */
     effort: string | null;
-    durationS: number;
+    /** Null for a distance step. */
+    durationS: number | null;
+    /** Metres, for a distance step (a run she added by distance). */
+    distanceM?: number;
     hrLow: number | null;
     hrHigh: number | null;
   }[];
 }
 
-/** `GET /workouts/{id}`: one of her plan's runs. */
+/** `GET /workouts/{id}`: one of her plan's runs, or a run she added. */
 export interface WorkoutDetailReply {
   id: string;
   title: string;
@@ -169,8 +212,9 @@ export interface WorkoutDetailReply {
   skipReason: SkipReason | null;
   minutes: number | null;
   distanceKm: number | null;
-  week: { number: number; total: number };
-  /** Planned, today or later, active plan. */
+  /** Null for a run she added. */
+  week: { number: number; total: number } | null;
+  /** Planned, today or later, active plan (or a run she added). */
   canSkip: boolean;
   /** Planned, today, already synced to the watch. */
   onWatchToday: boolean;
@@ -202,6 +246,18 @@ export interface PlanReplyDay {
   /** What COROS recorded; only for a done run. */
   distanceKm: number | null;
   status: 'done' | 'today' | 'upcoming' | 'skipped' | 'onhold';
+  /** Runs outside the plan that day: ones she added (planned or done) and stray runs saved done. */
+  extras: PlanReplyExtra[];
+}
+
+/** A run outside the plan on a Plan day. */
+export interface PlanReplyExtra {
+  id: string;
+  title: string;
+  minutes: number | null;
+  /** Planned, or what COROS recorded once done. */
+  distanceKm: number | null;
+  status: 'done' | 'today' | 'upcoming';
 }
 
 /** `GET /plan` with a plan: Mon–Sun weeks (more than weeksTotal after a resume) and whole-plan counts. */
@@ -212,6 +268,8 @@ export interface PlanReply {
   pausedOn: string | null;
   /** Her local date, ISO. */
   today: string;
+  /** ISO: the first day a run she moves or adds can still reach the watch (tomorrow, or the day after from 10pm). */
+  earliestChangeDate: string;
   /** 1-based, into `weeks`. */
   currentWeek: number;
   totals: {
@@ -224,8 +282,6 @@ export interface PlanReply {
   };
   /** `title` is null for weeks with no saved name. */
   weeks: { number: number; title: string | null; phase: string | null; deload: boolean; days: PlanReplyDay[] }[];
-  /** ISO date: the first day a run can be moved to (tomorrow, or the day after from 10pm Melbourne). */
-  earliestMoveDate: string;
 }
 
 /** `POST /workouts/{id}/reschedule`'s reply: the refreshed plan and when the watch catches up. */
@@ -260,6 +316,24 @@ export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
   return serverFetch<PlanReply & { resumedFrom: string }>('/plan/resume', { method: 'POST' });
 }
 
+/** A run she added, as saved. */
+export interface AddedRun {
+  id: string;
+  /** ISO date. */
+  date: string;
+  title: string;
+  minutes: number | null;
+  distanceKm: number | null;
+}
+
+/** `POST /workouts` body: the run's day and either its minutes or its km. */
+export type AddRunBody = { id: string; date: string } & ({ minutes: number } | { distanceKm: number });
+
+/** `POST /workouts`: adds her own easy run. The app makes the id, so a retry with the same body is a safe repeat. */
+export function addRun(body: AddRunBody): Promise<AddedRun> {
+  return serverFetch<AddedRun>('/workouts', { method: 'POST', body: JSON.stringify(body) });
+}
+
 /** Her next live planned run, for the screen after a save. */
 export interface FeedbackNextUp {
   /** ISO date. */
@@ -282,4 +356,34 @@ export function postFeedback(workoutId: string, felt: FeltRating, note: string |
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ felt, note }),
   });
+}
+
+/**
+ * `POST /plan/generate`'s body: her onboarding answers. No target date (the goal's default length);
+ * the app always sends 0 strength days until ADR-007.
+ */
+export interface PlanGenerationStart {
+  profile: { age?: number; weightKg?: number; heightCm?: number; sex?: Sex };
+  background: { ability?: Ability; runsPerWeekNow?: number; injuries: Exclude<Injury, 'none'>[] };
+  goal: { type?: GoalType; runDays?: number; strengthDays: number };
+}
+
+export type PlanGenerationStep = 'analysing' | 'paces' | 'scheduling' | 'syncing';
+
+/** Her latest plan build; `status` 'none' before she has started one. */
+export interface PlanGenerationReply {
+  id?: string;
+  status: 'none' | 'running' | 'done' | 'failed';
+  step?: PlanGenerationStep;
+  /** False when the plan saved but COROS didn't take it; the nightly check adds the week. */
+  watchSynced?: boolean;
+}
+
+/** Starts building a plan in the background. Refused with a 409 coded 'plan exists' or 'already building'. */
+export function startPlanGeneration(body: PlanGenerationStart): Promise<PlanGenerationReply> {
+  return serverFetch<PlanGenerationReply>('/plan/generate', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function fetchPlanGeneration(): Promise<PlanGenerationReply> {
+  return serverFetch<PlanGenerationReply>('/plan/generate');
 }

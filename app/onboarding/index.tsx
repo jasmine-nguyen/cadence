@@ -1,8 +1,9 @@
-import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ValueField, SegmentedControl, FieldLabel } from '@/components';
+import { TextField, SegmentedControl, FieldLabel } from '@/components';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
+import { AGE_RANGE, profileNumber } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
 import { Sex } from '@/state/types';
 import { spacing } from '@/theme';
@@ -12,6 +13,47 @@ const SEX_OPTIONS: { value: Sex; label: string }[] = [
   { value: 'male', label: 'Male' },
   { value: 'na', label: 'Rather not' },
 ];
+
+type NumberKey = 'age' | 'weight' | 'height';
+
+/**
+ * An editable number box. Keeps her typed text (e.g. "64.") while saving the parsed number;
+ * text the server would refuse is left out, with a hint under the box.
+ */
+function NumberField({
+  label,
+  unit,
+  field,
+  decimal = false,
+  style,
+}: {
+  label: string;
+  unit: string;
+  field: NumberKey;
+  decimal?: boolean;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { onboarding, setOnboarding } = useStore();
+  const [text, setText] = useState(() => String(onboarding.profile[field] ?? ''));
+  const refused = text.trim() !== '' && profileNumber(field, text) === undefined;
+  const hint = field === 'age' ? `Enter an age from ${AGE_RANGE.min} to ${AGE_RANGE.max}` : 'Enter a number';
+  return (
+    <TextField
+      style={style}
+      label={label}
+      optional
+      value={text}
+      placeholder={unit}
+      error={refused ? hint : undefined}
+      keyboardType={decimal ? 'decimal-pad' : 'number-pad'}
+      onChangeText={(t) => {
+        setText(t);
+        const value = profileNumber(field, t);
+        setOnboarding((prev) => ({ ...prev, profile: { ...prev.profile, [field]: value } }));
+      }}
+    />
+  );
+}
 
 /** Onboarding · Step 1 — About you. All fields optional. */
 export default function OnboardingStep1() {
@@ -28,21 +70,11 @@ export default function OnboardingStep1() {
       onContinue={() => router.push('/onboarding/step2')}
     >
       <View style={styles.fields}>
-        <ValueField label="Age" value={String(profile.age ?? '—')} suffix="years" />
+        <NumberField label="Age" unit="years" field="age" />
 
         <View style={styles.twoUp}>
-          <ValueField
-            style={styles.half}
-            label="Weight"
-            value={String(profile.weight ?? '—')}
-            suffix="kg"
-          />
-          <ValueField
-            style={styles.half}
-            label="Height"
-            value={String(profile.height ?? '—')}
-            suffix="cm"
-          />
+          <NumberField style={styles.half} label="Weight" unit="kg" field="weight" decimal />
+          <NumberField style={styles.half} label="Height" unit="cm" field="height" decimal />
         </View>
 
         <View>

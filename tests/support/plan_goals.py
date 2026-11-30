@@ -1,4 +1,12 @@
-"""A sample new-plan goal (what `build_plan_request` sends), for the planner and plan generation tests."""
+"""A sample new-plan goal (what `build_plan_request` sends), for the planner and plan generation tests, and the
+app's onboarding answers that start a plan build."""
+
+# The app's onboarding answers as it sends them to start a plan build.
+ONBOARDING_BODY = {
+    "profile": {"age": 34, "weightKg": 61.5, "heightCm": 165, "sex": "female"},
+    "background": {"ability": "getting-back", "runsPerWeekNow": 2, "injuries": ["knee"]},
+    "goal": {"type": "5k", "runDays": 4, "strengthDays": 0},
+}
 
 
 def sample_goal(**overrides) -> dict:
