@@ -197,7 +197,7 @@ export default function Checkin() {
             Plan reshaped for you
           </Text>
           <Text variant="body" color="textSecondary" center style={styles.lead}>
-            {phase.goalShiftDays && phase.newTargetDate
+            {phase.newTargetDate
               ? "I've eased this week back and added a gentle restart, so your goal moves a little later."
               : "I've eased this week back so you can restart gently. You're still on track."}
           </Text>
@@ -232,7 +232,7 @@ export default function Checkin() {
           </View>
         </View>
 
-        {phase.goalShiftDays && phase.newTargetDate ? (
+        {phase.newTargetDate ? (
           <View style={styles.goalCard}>
             <Trophy size={20} color={colors.gold} strokeWidth={1.9} />
             <View>

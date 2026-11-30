@@ -261,10 +261,10 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
 
 
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
-                     now: datetime, source: str = "nightly") -> list[dict]:
+                     now: datetime) -> list[dict]:
     """Save a checked adjustment in one transaction (`adjustment_statements`). Returns each change's
     {action, kind, from_date, date}."""
-    statements = adjustment_statements(database, user_id, plan_id, adjustment, now, source)
+    statements = adjustment_statements(database, user_id, plan_id, adjustment, now)
     if statements:
         database.batch(statements)
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]

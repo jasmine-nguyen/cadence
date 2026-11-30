@@ -72,7 +72,7 @@ export function toPlanView(reply: PlanReply, units: Units): PlanView {
     paused,
     pausedOnLabel: paused && reply.pausedOn ? dayMonth(reply.pausedOn) : null,
     goalLabel: goalDateLabel(reply.targetDate),
-    pastTarget: !!reply.targetDate && reply.pastTarget,
+    pastTarget: reply.pastTarget,
     currentWeekIndex: reply.currentWeek - 1,
     tiles: {
       weeks: { done: totals.weeksDone, total: last },
