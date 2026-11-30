@@ -7,7 +7,7 @@ import {
   startPlanGeneration,
   updateMe,
 } from '@/api/server';
-import { replyWith, restoreFetch } from '@/test-support/cognito';
+import { replyWith, replyWithoutJson, restoreFetch } from '@/test-support/cognito';
 
 jest.mock('@/config', () => ({
   cadenceConfig: { ...require('@/test-support/cognito').testConfigModule.cadenceConfig, apiUrl: 'https://api.test' },
@@ -50,39 +50,26 @@ test('[A8] a settings save is a JSON PATCH to /me with her login, and returns th
   expect(JSON.parse(init.body)).toEqual({ units: 'mi', reminderTime: null });
 });
 
-// Pause and Resume reach the real plan: a POST to the plan's address, replying with the refreshed plan.
-test.each([
-  ['pausePlan', () => pausePlan('2weeks'), '/plan/pause', { duration: '2weeks' }],
-  ['resumePlan', () => resumePlan(), '/plan/resume', undefined],
-])('%s posts to the plan and returns the refreshed plan', async (_name, call, path, body) => {
-  const fake = replyWith(200, { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' });
-
-  await expect(call()).resolves.toMatchObject({ status: 'active', today: '2026-11-30' });
-
-  const [url, init] = fake.mock.calls[0];
-  expect(url).toBe(`https://api.test${path}`);
-  expect(init.method).toBe('POST');
-  expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token' });
-  expect(init.body ? JSON.parse(init.body) : undefined).toEqual(body);
-});
-
 const planGenerationBody = {
   profile: { age: 34, sex: 'female' as const },
   background: { ability: 'new' as const, runsPerWeekNow: 2, injuries: ['knee' as const] },
   goal: { type: '5k' as const, runDays: 4, strengthDays: 0 },
 };
 
-// Build my plan starts the server's build with her answers; the Generating screen then follows its progress.
+// Pause, Resume and Build my plan reach the real plan with her login, and return the server's reply as is.
 test.each([
-  ['startPlanGeneration', () => startPlanGeneration(planGenerationBody), 'POST', planGenerationBody, 202],
-  ['fetchPlanGeneration', () => fetchPlanGeneration(), undefined, undefined, 200],
-])('%s calls /plan/generate with her login and returns the build', async (_name, call, method, body, status) => {
-  const fake = replyWith(status, { id: 'run-1', status: 'running', step: 'paces' });
+  ['pausePlan', () => pausePlan('2weeks'), '/plan/pause', 'POST', { duration: '2weeks' }],
+  ['resumePlan', () => resumePlan(), '/plan/resume', 'POST', undefined],
+  ['startPlanGeneration', () => startPlanGeneration(planGenerationBody), '/plan/generate', 'POST', planGenerationBody],
+  ['fetchPlanGeneration', () => fetchPlanGeneration(), '/plan/generate', undefined, undefined],
+])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
+  const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
+  const fake = replyWith(200, reply);
 
-  await expect(call()).resolves.toEqual({ id: 'run-1', status: 'running', step: 'paces' });
+  await expect(call()).resolves.toEqual(reply);
 
   const [url, init] = fake.mock.calls[0];
-  expect(url).toBe('https://api.test/plan/generate');
+  expect(url).toBe(`https://api.test${path}`);
   expect(init.method).toBe(method);
   expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token' });
   expect(init.body ? JSON.parse(init.body) : undefined).toEqual(body);
@@ -90,18 +77,11 @@ test.each([
 
 // A refused build says why (a plan exists vs. one already running); a non-JSON error body still rejects cleanly.
 test.each([
-  ['a 409 plan exists', 409, async () => ({ error: 'plan exists' }), 'plan exists'],
-  ['a 409 already building', 409, async () => ({ error: 'already building' }), 'already building'],
-  [
-    'a non-JSON 500',
-    500,
-    async () => {
-      throw new SyntaxError('Unexpected token <');
-    },
-    undefined,
-  ],
-])('a build start refused with %s rejects with its status and code', async (_kind, status, json, code) => {
-  globalThis.fetch = jest.fn().mockResolvedValue({ ok: false, status, json }) as unknown as typeof fetch;
+  ['a 409 plan exists', 409, () => replyWith(409, { error: 'plan exists' }), 'plan exists'],
+  ['a 409 already building', 409, () => replyWith(409, { error: 'already building' }), 'already building'],
+  ['a non-JSON 500', 500, () => replyWithoutJson(500), undefined],
+])('a build start refused with %s rejects with its status and code', async (_kind, status, reply, code) => {
+  reply();
 
   const error = await startPlanGeneration(planGenerationBody).catch((e: unknown) => e);
 

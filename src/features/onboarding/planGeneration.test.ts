@@ -52,11 +52,7 @@ test.each([
     },
   ],
 ])('planGenerationRequest maps %s', (_case, answers, expected) => {
-  const body = planGenerationRequest(answers);
-
-  expect(body).toEqual(expected);
-  expect(body.profile).not.toHaveProperty('weight');
-  expect(body.goal).not.toHaveProperty('targetDate');
+  expect(planGenerationRequest(answers)).toEqual(expected);
 });
 
 // The checklist ticks the server's real steps: analysing → easy paces → scheduling → syncing to COROS.
