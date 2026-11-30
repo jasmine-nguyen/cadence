@@ -12,7 +12,8 @@ import pytest
 from backend import app_api, db, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
-from tests.support.core_rows import adjustment_row, feedback_row, new_id, plan_row, plan_week_row, user_row, workout_row
+from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
+from tests.support.core_rows import planned_dates, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 
 JAS_EMAIL = "jas@example.test"
@@ -1083,11 +1084,7 @@ def _plan_change(database, sub, action, body=None):
 
 
 def _pause_state_and_planned_days(database, plan_id):
-    [plan] = database.execute("SELECT status, paused_on, paused_until FROM plans WHERE id = ?", (plan_id,))
-    rows = database.execute(
-        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,)
-    )
-    return (plan["status"], plan["paused_on"], plan["paused_until"]), [row["scheduled_date"] for row in rows]
+    return pause_state(database, plan_id), planned_dates(database, plan_id)
 
 
 def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_from_the_day_after(
@@ -1158,3 +1155,22 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
     stranger = handle_request(
         database, "POST", "/plan/resume", _claims(new_id(), email="stranger@example.test"), None, JAS_EMAIL)
     assert stranger.status == 403
+
+
+# [A1] [A2] [A3]
+@pytest.mark.parametrize("action, body, status, error", [
+    ("pause", {"duration": "1week"}, 409, {"error": "can't pause"}),  # no plan at all
+    ("resume", None, 409, {"error": "can't resume"}),  # no plan at all
+    ("pause", {"duration": ["1week"]}, 400, {"error": "bad pause"}),  # a JSON list is no duration
+    ("pause", {"duration": {"weeks": 1}}, 400, {"error": "bad pause"}),  # nor is a JSON object
+], ids=["pause without a plan", "resume without a plan", "list duration", "object duration"])
+def test_a_pause_or_resume_with_no_plan_or_a_non_text_duration_is_refused_and_writes_nothing(
+    backend_db, monkeypatch, action, body, status, error
+):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+
+    response = _plan_change(database, sub, action, body)
+
+    assert (response.status, response.body) == (status, error)
+    assert database.execute("SELECT id FROM plans") == []

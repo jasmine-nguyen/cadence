@@ -11,7 +11,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from backend import db
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, plan_row, planned_dates, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
@@ -188,13 +188,6 @@ def test_pause_on_a_day_already_run_moves_that_days_run_too_and_resume_warns_pas
     ]
 
 
-def _live_dates(database, plan_id):
-    rows = database.execute(
-        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,)
-    )
-    return [r["scheduled_date"] for r in rows]
-
-
 def test_resume_moves_only_this_plans_planned_runs_from_the_pause_day_and_a_second_pause_moves_them_again(backend_db):
     # [A1] Rows before the pause day, missed rows, ad-hoc runs and another user's plan never move.
     database = backend_db[0]
@@ -219,13 +212,13 @@ def test_resume_moves_only_this_plans_planned_runs_from_the_pause_day_and_a_seco
     pause_plan(database, user_id, date(2026, 11, 28))
     first = resume_plan(database, user_id, date(2026, 12, 1), date(2026, 12, 2))  # 4 days
     assert (first.shift_days, first.moved) == (4, 2)
-    assert _live_dates(database, plan_id) == ["2026-11-27", "2026-12-05", "2026-12-07"]
+    assert planned_dates(database, plan_id) == ["2026-11-27", "2026-12-05", "2026-12-07"]
 
     # A second holiday: shifted from its own pause day, and the first move's rows move again.
     pause_plan(database, user_id, date(2026, 12, 6))
     second = resume_plan(database, user_id, date(2026, 12, 6), date(2026, 12, 9))  # 3 days
     assert (second.shift_days, second.moved) == (3, 1)
-    assert _live_dates(database, plan_id) == ["2026-11-27", "2026-12-05", "2026-12-10"]
+    assert planned_dates(database, plan_id) == ["2026-11-27", "2026-12-05", "2026-12-10"]
     assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 2
 
     untouched = database.execute(
@@ -266,7 +259,7 @@ def test_refused_pause_or_resume_says_why_and_changes_nothing(backend_db, plan_s
     assert str(error.value) == message
     [plan] = database.execute("SELECT status, paused_on FROM plans WHERE id = ?", (plan_id,))
     assert (plan["status"], plan["paused_on"]) == (plan_status, paused_on)
-    assert _live_dates(database, plan_id) == ["2026-12-03"]
+    assert planned_dates(database, plan_id) == ["2026-12-03"]
     assert database.execute("SELECT id FROM adjustments") == []
 
 
@@ -334,7 +327,7 @@ def test_resume_defaults_to_tomorrow_and_keeps_the_database_when_the_coros_write
     assert captured.err.strip() == "error: COROS write failed"
     assert f"resumed from {melbourne_day(1)}: 1 runs moved 3 days later" in captured.out
     assert _plan(database, plan_id) == ("active", None)
-    assert _live_dates(database, plan_id) == [melbourne_day(4)]
+    assert planned_dates(database, plan_id) == [melbourne_day(4)]
 
 
 def test_where_jas_left_off_counts_the_plan_week_from_its_start_within_its_length(backend_db):

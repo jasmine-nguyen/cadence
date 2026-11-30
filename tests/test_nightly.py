@@ -15,7 +15,7 @@ import pytest
 from backend import db
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
@@ -873,16 +873,12 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
-    def plan_state():
-        [row] = database.execute("SELECT status, paused_on, paused_until FROM plans WHERE id = ?", (plan_id,))
-        return row["status"], row["paused_on"], row["paused_until"]
-
     def calendar():
         return sorted((e["happenDay"], e["name"]) for e in coros.entries)
 
     run_nightly(database, CREDS, user_id, today - timedelta(days=1))
 
-    assert plan_state() == ("paused", melbourne_day(-3), melbourne_day(0)), backend_name
+    assert pause_state(database, plan_id) == ("paused", melbourne_day(-3), melbourne_day(0)), backend_name
     assert database.execute("SELECT id FROM adjustments") == []
     assert calendar() == []
     capsys.readouterr()
@@ -891,7 +887,7 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
     result = run_nightly(database, CREDS, user_id, today)
 
     assert result.needs_planner is False
-    assert plan_state() == ("active", None, None)
+    assert pause_state(database, plan_id) == ("active", None, None)
     rows = database.execute("SELECT id, scheduled_date, status, adjustment_id FROM workouts WHERE plan_id = ?", (plan_id,))
     by_id = {r["id"]: r for r in rows}
     assert (by_id["holiday"]["status"], by_id["tomorrow"]["status"]) == ("replaced", "replaced")
@@ -934,14 +930,9 @@ def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothi
     from backend.nightly import run_nightly
 
     def state():
-        planned = database.execute(
-            "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date",
-            (plan_id,),
-        )
-        [plan] = database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,))
         adjustments = database.execute("SELECT id FROM adjustments WHERE plan_id = ?", (plan_id,))
         entries = sorted((e["happenDay"], e["name"]) for e in coros.entries)
-        return plan["status"], [r["scheduled_date"] for r in planned], len(adjustments), entries
+        return pause_state(database, plan_id)[0], planned_dates(database, plan_id), len(adjustments), entries
 
     expected = ("active", [melbourne_day(1), melbourne_day(2)], 1, [
         (melbourne_happen_day(1), "Cadence · Easy run · 30 min"),

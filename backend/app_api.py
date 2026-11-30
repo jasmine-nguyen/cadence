@@ -166,7 +166,7 @@ def post_plan_pause(database: Database, request: Request) -> Response:
     1 and 2 weeks save the last day off, so the nightly check resumes the plan by itself.
     """
     body = request.body
-    if not isinstance(body, dict) or body.get("duration") not in _PAUSE_DAYS:
+    if not isinstance(body, dict) or not isinstance(body.get("duration"), str) or body["duration"] not in _PAUSE_DAYS:
         return Response(400, {"error": "bad pause"})  # fixed text: never echo the input
     user_id = request.user_id
     today = _user_today(database, user_id)

@@ -1,4 +1,5 @@
-"""Shared row builders for the core tables: each returns an (sql, params) pair for `execute` / `batch`."""
+"""Shared row builders for the core tables (each returns an (sql, params) pair for `execute` / `batch`),
+plus small readers for what tests check after a pause or resume."""
 
 import uuid
 
@@ -79,6 +80,20 @@ def feedback_row(user_id, workout_id, felt):
         "INSERT INTO feedback (id, user_id, workout_id, felt, created_at) VALUES (?, ?, ?, ?, ?)",
         (new_id(), user_id, workout_id, felt, CREATED_AT),
     )
+
+
+def pause_state(database, plan_id):
+    """The plan's (status, paused_on, paused_until)."""
+    [row] = database.execute("SELECT status, paused_on, paused_until FROM plans WHERE id = ?", (plan_id,))
+    return row["status"], row["paused_on"], row["paused_until"]
+
+
+def planned_dates(database, plan_id):
+    """The plan's planned run dates, earliest first."""
+    rows = database.execute(
+        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,)
+    )
+    return [row["scheduled_date"] for row in rows]
 
 
 def adjustment_row(adjustment_id, user_id, plan_id):
