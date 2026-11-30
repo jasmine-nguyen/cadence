@@ -1,7 +1,8 @@
 import type { PlanReply, PlanReplyDay } from '@/api/server';
 import { calendarDay, dayMonth, WEEKDAYS } from '@/state/dates';
-import { formatKm, goalTitle } from '@/state/journey';
-import { PlanDay, PlanWeek } from '@/state/types';
+import { goalTitle } from '@/state/journey';
+import { PlanDay, PlanWeek, Units } from '@/state/types';
+import { formatDistance } from '@/state/units';
 
 /** What the Plan tab shows, from the server's reply. */
 export interface PlanView {
@@ -20,11 +21,11 @@ export interface PlanView {
   weeks: PlanWeek[];
 }
 
-function meta(day: PlanReplyDay): string {
+function meta(day: PlanReplyDay, units: Units): string {
   const minutes = day.minutes ? `${day.minutes} min` : '';
   switch (day.status) {
     case 'done':
-      return `${day.distanceKm ? `${formatKm(day.distanceKm)} km` : minutes || 'run'} · done`;
+      return `${day.distanceKm ? formatDistance(day.distanceKm, units) : minutes || 'run'} · done`;
     case 'skipped':
       return 'missed';
     case 'onhold':
@@ -34,14 +35,14 @@ function meta(day: PlanReplyDay): string {
   }
 }
 
-function planDay(day: PlanReplyDay): PlanDay {
+function planDay(day: PlanReplyDay, units: Units): PlanDay {
   const d = calendarDay(day.date);
   return {
     weekday: WEEKDAYS[d.getDay()],
     date: d.getDate(),
     type: day.kind,
     title: day.title ?? '',
-    meta: day.kind === 'rest' ? '' : meta(day),
+    meta: day.kind === 'rest' ? '' : meta(day, units),
     status: day.status,
   };
 }
@@ -57,7 +58,8 @@ function pips(days: PlanReplyDay[], goalWeek: boolean): PlanWeek['pips'] {
   });
 }
 
-export function toPlanView(reply: PlanReply): PlanView {
+/** The Plan tab's view, with done-day distances in her units. */
+export function toPlanView(reply: PlanReply, units: Units): PlanView {
   const paused = reply.status === 'paused';
   const last = reply.weeks.length;
   const { totals } = reply;
@@ -76,7 +78,7 @@ export function toPlanView(reply: PlanReply): PlanView {
       title: week.title ?? '',
       chip: week.number === reply.currentWeek && !paused ? 'inprogress' : week.number === last ? 'goal' : undefined,
       pips: pips(week.days, week.number === last),
-      days: week.days.map(planDay),
+      days: week.days.map((day) => planDay(day, units)),
     })),
   };
 }

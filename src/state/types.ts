@@ -175,10 +175,12 @@ export interface InsightsData {
 }
 
 // --- Settings ----------------------------------------------------------------
+export type Units = 'km' | 'mi';
+
 export interface SettingsState {
   dailyReminder: boolean;
   reminderTime: string;
-  units: 'km' | 'mi';
+  units: Units;
   shoeThresholdKm: number;
   corosConnected: boolean;
 }

@@ -1,0 +1,29 @@
+import { Units } from './types';
+
+/** Distances and paces in her Units setting. Stored values stay km; only the text converts. */
+
+export const KM_PER_MILE = 1.609344;
+
+const perUnit = (km: number, units: Units) => (units === 'mi' ? km / KM_PER_MILE : km);
+
+/** Seconds as "24:12", or "1:04:12" from an hour. */
+export function formatClock(seconds: number): string {
+  const s = Math.round(seconds);
+  const mmss = `${Math.floor((s % 3600) / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, '0')}` : mmss;
+}
+
+/** "2.0 km" / "1.3 mi". */
+export function formatDistance(km: number, units: Units): string {
+  return `${perUnit(km, units).toFixed(1)} ${units}`;
+}
+
+/** "11:52 /km" / "19:06 /mi". */
+export function formatPace(secondsPerKm: number, units: Units): string {
+  return `${formatClock(units === 'mi' ? secondsPerKm * KM_PER_MILE : secondsPerKm)} /${units}`;
+}
+
+/** Whole numbers for the shoe limit: "500 km" / "311 mi". */
+export function formatShoeDistance(km: number, units: Units): string {
+  return `${Math.round(perUnit(km, units))} ${units}`;
+}

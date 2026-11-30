@@ -28,11 +28,11 @@ const ALL_WEEKS = -1;
 /** Plan / Calendar — week view · multi-week · reschedule · paused, from the server's plan. */
 export default function Plan() {
   const insets = useSafeAreaInsets();
-  const { plan, pausePlan, resumePlan } = useStore();
+  const { plan, pausePlan, resumePlan, settings } = useStore();
   const result = useServerData(fetchPlan);
   const { data } = result;
   const state = serverLoadState(result, (d) => 'state' in d);
-  const view = useMemo(() => (data && !('state' in data) ? toPlanView(data) : null), [data]);
+  const view = useMemo(() => (data && !('state' in data) ? toPlanView(data, settings.units) : null), [data, settings.units]);
   // Pause/Resume are still local-only (the sheet), so a local pause shows too.
   const paused = !!view && (view.paused || plan.status === 'paused');
 

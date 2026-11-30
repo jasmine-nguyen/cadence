@@ -6,6 +6,7 @@ import { Bell, Clock, Shoe, Ruler, Pause, RefreshCw, ChevronRight } from '@/comp
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { useStore } from '@/state/store';
+import { formatShoeDistance } from '@/state/units';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
 /** Settings — reminders · shoe threshold · pause · connections. */
@@ -73,7 +74,7 @@ export default function SettingsScreen() {
                 </Text>
               </View>
               <Text variant="bodySmall" weight="600" color="accentCyan">
-                {shoeKm} km
+                {formatShoeDistance(shoeKm, settings.units)}
               </Text>
             </View>
             <Slider

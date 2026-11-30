@@ -48,7 +48,7 @@ function reply(overrides: Partial<PlanReply> = {}): PlanReply {
 
 describe('toPlanView', () => {
   it("turns the server's plan into the Plan tab's weeks, day rows, pips, chips and tiles", () => {
-    const view = toPlanView(reply());
+    const view = toPlanView(reply(), 'km');
 
     expect(view.goalTitle).toBe('Run 5K continuously');
     expect(view.paused).toBe(false);
@@ -90,7 +90,7 @@ describe('toPlanView', () => {
         run('2026-11-28', 'long', 'Long run', 40, 'done'), rest('2026-11-29'),
       ],
     };
-    const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25', weeks: [base.weeks[0], week2] }));
+    const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25', weeks: [base.weeks[0], week2] }), 'km');
 
     expect(view.weeks[1].days.filter((d) => d.type !== 'rest').map((d) => [d.status, d.meta])).toEqual([
       ['skipped', 'missed'],
@@ -99,11 +99,23 @@ describe('toPlanView', () => {
     ]);
     expect(view.weeks[1].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'done', 'rest']);
     expect(view.weeks.map((w) => w.chip)).toEqual([undefined, 'goal']);
-    expect(toPlanView(reply()).pausedOnLabel).toBeNull();
+    expect(toPlanView(reply(), 'km').pausedOnLabel).toBeNull();
+  });
+
+  it("writes a done day's distance in miles, and a done day without one by its minutes", () => {
+    const base = reply();
+    const week2 = { ...base.weeks[1], days: [...base.weeks[1].days] };
+    week2.days[5] = run('2026-11-28', 'long', 'Long run', 40, 'done');
+    const view = toPlanView(reply({ weeks: [base.weeks[0], week2] }), 'mi');
+
+    expect(view.weeks[1].days.filter((d) => d.status === 'done').map((d) => d.meta)).toEqual([
+      '1.5 mi · done',
+      '40 min · done',
+    ]);
   });
 
   it('shows a server pause with the day it started', () => {
-    const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25' }));
+    const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25' }), 'km');
 
     expect(view.paused).toBe(true);
     expect(view.pausedOnLabel).toBe('25 Nov');

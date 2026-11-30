@@ -28,7 +28,7 @@ const reply: WorkoutDetailReply = {
 
 describe('workoutViewFromReply', () => {
   it('shows a planned run with its plan week, date, meta and numbered step blocks', () => {
-    expect(workoutViewFromReply(reply)).toMatchObject({
+    expect(workoutViewFromReply(reply, 'km')).toMatchObject({
       weekLabel: 'Week 3',
       dateLabel: '2 DEC 2026',
       weekdayLabel: 'WED',
@@ -63,18 +63,21 @@ describe('workoutViewFromReply', () => {
   });
 
   it.each([
-    // [what changes, reply overrides, expected meta, expected skipped note, can skip]
-    ['no distance', { distanceKm: null }, 'Easy run · ~15 min', null, true],
-    ['no distance or minutes', { distanceKm: null, minutes: null }, 'Easy run', null, true],
+    // [what changes, reply overrides, units, expected meta, expected skipped note, can skip]
+    ['units set to miles', {}, 'mi', 'Easy run · 1.2 mi · ~15 min', null, true],
+    ['no distance', { distanceKm: null }, 'km', 'Easy run · ~15 min', null, true],
+    ['no distance in miles', { distanceKm: null }, 'mi', 'Easy run · ~15 min', null, true],
+    ['no distance or minutes', { distanceKm: null, minutes: null }, 'km', 'Easy run', null, true],
     [
       'skipped because too busy',
       { status: 'skipped', skipReason: 'too-busy', canSkip: false },
+      'km',
       'Easy run · 2.0 km · ~15 min',
       'Skipped · Too busy today',
       false,
     ],
-  ] as const)('with %s, the meta and skipped note follow the reply', (_case, overrides, meta, skippedNote, canSkip) => {
-    const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply);
+  ] as const)('with %s, the meta and skipped note follow the reply', (_case, overrides, units, meta, skippedNote, canSkip) => {
+    const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply, units);
     expect({ meta: view.meta, skippedNote: view.skippedNote, canSkip: view.canSkip }).toEqual({
       meta,
       skippedNote,
@@ -90,11 +93,11 @@ describe('workoutViewFromReply step rows', () => {
     [{ kind: 'run', effort: 'steady', durationS: 3600, hrLow: null, hrHigh: null }, '60 min', 'steady'],
     [{ kind: 'walk', effort: null, durationS: 45, hrLow: null, hrHigh: null }, '45 s', undefined],
   ] as const)('%o reads as %s · %s', (step, label, detail) => {
-    const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] });
+    const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] }, 'km');
     expect(view.blocks).toEqual([{ index: 1, header: 'plain', steps: [{ label, detail, kind: step.kind }] }]);
   });
 
   it('a skip with no saved reason still says it was skipped', () => {
-    expect(workoutViewFromReply({ ...reply, status: 'skipped', skipReason: null }).skippedNote).toBe('Skipped');
+    expect(workoutViewFromReply({ ...reply, status: 'skipped', skipReason: null }, 'km').skippedNote).toBe('Skipped');
   });
 });
