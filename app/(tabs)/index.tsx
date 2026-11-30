@@ -86,13 +86,16 @@ export default function Today() {
   }, [todayState, celebrationSeen, markCelebrationSeen, router]);
 
   const bodyPad = { paddingBottom: 130 + insets.bottom };
-  const openWorkout = () => router.push('/workout');
 
   // Real data when the chosen state is the server's (or its load failed). Otherwise the dev
   // switcher is previewing a state the data doesn't have, so the seed data renders.
   const real = (todayState === 'error' && todayLoadFailed) || (today !== null && todayState === today.state);
   const hasPlan = today !== null && today.state !== 'empty';
   const view: TodayView = real && hasPlan ? todayViewFromReply(today) : todayViewFromSeed(todayState);
+  // The real run opens by its id; the seed preview opens the sample run.
+  const workoutId = view.workout?.id;
+  const openWorkout = () =>
+    router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
   // A real error with no earlier reply knows no run.
   const errorWorkout = real && !hasPlan ? null : view.workout;
 

@@ -7,13 +7,22 @@ interface SliderProps {
   min: number;
   max: number;
   step?: number;
+  /** Every value while dragging. */
   onChange: (v: number) => void;
+  /** The final value, once per drag (e.g. to save it). */
+  onRelease?: (v: number) => void;
 }
 
-/** Minimal draggable slider — cyan fill, `text` knob. Persists on change. */
-export function Slider({ value, min, max, step = 1, onChange }: SliderProps) {
+/** Minimal draggable slider — cyan fill, `text` knob. */
+export function Slider({ value, min, max, step = 1, onChange, onRelease }: SliderProps) {
   const [width, setWidth] = useState(0);
   const widthRef = useRef(0);
+  // The PanResponder is made once, so it reads the latest props through refs.
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onReleaseRef = useRef(onRelease);
+  onReleaseRef.current = onRelease;
+  const lastValue = useRef<number | null>(null);
 
   const clampToStep = (raw: number) => {
     const clamped = Math.max(min, Math.min(max, raw));
@@ -26,12 +35,23 @@ export function Slider({ value, min, max, step = 1, onChange }: SliderProps) {
     return clampToStep(min + ratio * (max - min));
   };
 
+  const move = (x: number) => {
+    lastValue.current = fromX(x);
+    onChangeRef.current(lastValue.current);
+  };
+  const release = () => {
+    if (lastValue.current !== null) onReleaseRef.current?.(lastValue.current);
+    lastValue.current = null;
+  };
+
   const pan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (e) => onChange(fromX(e.nativeEvent.locationX)),
-      onPanResponderMove: (e) => onChange(fromX(e.nativeEvent.locationX)),
+      onPanResponderGrant: (e) => move(e.nativeEvent.locationX),
+      onPanResponderMove: (e) => move(e.nativeEvent.locationX),
+      onPanResponderRelease: release,
+      onPanResponderTerminate: release,
     }),
   ).current;
 
