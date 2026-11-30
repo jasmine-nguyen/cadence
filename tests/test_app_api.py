@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from backend import app_api, db, workout_detail
+from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
@@ -1502,3 +1502,89 @@ def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them
     me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
     assert {key: me[key] for key in ("age", "weightKg", "heightCm", "sex", "injuries")} == {
         "age": None, "weightKg": None, "heightCm": None, "sex": None, "injuries": []}
+
+
+CHECK_IN = "/check" + "-in"
+
+
+def test_two_missed_runs_in_a_row_bring_up_the_check_in_which_she_can_dismiss_or_start_but_not_on_an_adjusted_night(
+        backend_db, monkeypatch):
+    # Plan week 2 (the plan starts Mon 16 Nov): Saturday's run was done, then Monday's and Tuesday's were missed.
+    # On Wednesday Today flags the check-in; "I'm fine" clears it. Two more misses bring it back on Sunday, where a
+    # nightly change saved after midnight refuses a start; once that's gone a start hands only its id to the worker.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-21", status="done"),
+        workout_row(sub, plan_id, day="2026-11-23", status="missed"),
+        workout_row(sub, plan_id, day="2026-11-24", status="missed"),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="thu"),
+        workout_row(sub, plan_id, day="2026-11-28", workout_id="sat"),
+    ])
+    started = []
+
+    def call(method, path, body=None):
+        return handle_request(database, method, path, _claims(sub), body, JAS_EMAIL, start_check_in=started.append)
+
+    assert _today(database, sub)["checkIn"] == {"due": True, "missedInARow": 2}
+
+    dismissed = call("POST", CHECK_IN + "/dismiss")
+    assert dismissed.status == 200 and dismissed.body["checkIn"]["due"] is False
+    assert _today(database, sub)["checkIn"]["due"] is False
+    assert call("POST", CHECK_IN, {"reason": "busy"}).status == 409  # not due any more
+    assert started == []
+
+    # Sunday 29 Nov, 12:00 in Melbourne: Thursday's and Saturday's runs were missed since the dismissal.
+    database.execute("UPDATE workouts SET status = 'missed' WHERE id IN ('thu', 'sat')")
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 29, 1, 0, tzinfo=timezone.utc)))
+    assert _today(database, sub)["checkIn"] == {"due": True, "missedInARow": 2}
+
+    for body in ({"reason": "bored-secret"}, {}, None):
+        assert call("POST", CHECK_IN, body).status == 400, body
+
+    database.execute(
+        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+        " VALUES (?, ?, ?, 'nightly', 'missed', 'Moved a run.', 1, '2026-11-28T14:00:00+00:00')",  # 01:00 Melbourne
+        (new_id(), sub, plan_id))
+    refused = call("POST", CHECK_IN, {"reason": "injury"})
+    assert (refused.status, refused.body["code"]) == (409, "adjusted_tonight")
+    assert started == []
+    assert database.execute("SELECT id FROM check_ins WHERE status = 'running'") == []
+    database.execute("DELETE FROM adjustments WHERE user_id = ?", (sub,))
+
+    first = call("POST", CHECK_IN, {"reason": "injury"})
+    assert first.status == 202
+    assert first.body == {"id": first.body["id"], "status": "running"}
+    assert started == [first.body["id"]]
+
+    status = call("GET", CHECK_IN)
+    assert status.status == 200 and status.body["latest"]["status"] == "running"
+    assert "injury" not in json.dumps(status.body)  # her reason is health data: never sent back
+    assert _today(database, sub)["checkIn"]["due"] is False
+
+
+def test_a_check_in_and_a_plan_build_never_run_at_the_same_time(backend_db, monkeypatch):
+    # A build still syncing its saved plan refuses a check-in; a running check-in refuses a build (here after the
+    # plan was finished by hand, so nothing else stops it).
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")])
+    started = []
+
+    def call(method, path, body=None):
+        return handle_request(database, method, path, _claims(sub), body, JAS_EMAIL,
+                              start_plan_generation=started.append, start_check_in=started.append)
+
+    build_id = plan_generation_runs.start_run(database, sub, {}, datetime(2026, 11, 25, 0, 59, tzinfo=timezone.utc))
+    refused = call("POST", CHECK_IN, {"reason": "busy"})
+    assert (refused.status, refused.body["code"], started) == (409, "plan_building", [])
+
+    plan_generation_runs.finish_run(database, build_id, "done", datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    assert call("POST", CHECK_IN, {"reason": "busy"}).status == 202
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    assert call("POST", PLAN_GENERATE, ONBOARDING_BODY).status == 409
+    assert len(started) == 1

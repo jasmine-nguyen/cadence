@@ -132,3 +132,21 @@ def test_new_plan_request_allows_a_benchmark_session_and_carries_the_benchmark_r
     # Beginner effort: one steady 5-minute step, best comfortable effort, capped at LTHR.
     assert "best comfortable effort" in system and "not a sprint" in system
     assert "no higher than 153 bpm" in system
+
+
+def test_check_in_request_adds_the_check_in_rules_and_shape_to_the_nightly_ones_and_fences_her_reason():
+    from backend.workout_planner import CHECK_IN_JSON_SCHEMA
+
+    situation = dict(NIGHT, check_in={"reason": "injury", "missed_in_a_row": 2, "missed_runs": [],
+                                      "allowed_goal_shift_days": [0]})
+    request = ClaudePlanner(client=None).build_check_in_request(situation)
+    system = request["system"]
+
+    # The nightly rules, then the check-in's: every reason and every new field named.
+    assert "<nightly_data>" in system and "<check_in_data>" in system
+    for name in ("`busy`", "`low-energy`", "`injury`", "goal_shift_days", "restart_workouts",
+                 "allowed_goal_shift_days", "missed_in_a_row", "missed_runs"):
+        assert name in system, name
+    assert request["output_config"]["format"] == {"type": "json_schema", "schema": CHECK_IN_JSON_SCHEMA}
+    user = request["messages"][0]["content"]
+    assert json.loads(tagged_block(user, "check_in_data")) == situation

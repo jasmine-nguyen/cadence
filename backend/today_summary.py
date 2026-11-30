@@ -1,5 +1,5 @@
 """The Today screen's reply: today's run with its WHY TODAY, this week's strip and totals, today's result
-once it's done, where she left off while paused, or 'empty'.
+once it's done, where she left off while paused, whether a missed-runs check-in is due, or 'empty'.
 
 Read-only, and imports only the database and planned-workout helpers so the app server's cold
 start stays free of COROS and Claude.
@@ -7,6 +7,7 @@ start stays free of COROS and Claude.
 
 from datetime import date, timedelta
 
+from backend.check_in import check_in_state
 from backend.db import Database
 from backend.planned_workouts import pick_day_workout, plan_week_number, planned_minutes, read_plan_workouts
 
@@ -120,4 +121,6 @@ def build_today(database: Database, user_id: str, today: date) -> dict:
         reply["result"] = _result(next(row for row in by_day[today] if row["id"] == workout["id"]))
     if paused:
         reply["paused"] = _paused(database, user_id, plan, today)
+    else:
+        reply["checkIn"] = check_in_state(database, user_id, today)  # {due, missedInARow}: the bell's badge
     return reply

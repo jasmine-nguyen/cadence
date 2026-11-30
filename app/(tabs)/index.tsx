@@ -121,6 +121,7 @@ export default function Today() {
             week={view.strip}
             weekLabel={view.weekLabel}
             progress={view.progress}
+            badge={view.checkInDue}
             onBell={() => router.push('/checkin')}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>

@@ -18,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend import activity_history, plan_generation_runs, workout_feedback
+from backend import activity_history, check_in, plan_generation_runs, workout_feedback
 from backend.db import Database
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, pause_plan, resume_first_day, resume_plan
@@ -32,6 +32,10 @@ def _no_plan_generation_starter(run_id: str) -> None:
     raise RuntimeError("no plan generation starter")
 
 
+def _no_check_in_starter(check_in_id: str) -> None:
+    raise RuntimeError("no check-in starter")
+
+
 @dataclass(frozen=True)
 class Request:
     method: str
@@ -42,6 +46,8 @@ class Request:
     path_params: dict[str, str]
     # Starts the background plan build for a run id (the Lambda's async invoke); passed in so this file has no AWS.
     start_plan_generation: Callable[[str], None]
+    # Starts the background check-in re-plan for a check-in id, likewise.
+    start_check_in: Callable[[str], None] = _no_check_in_starter
 
 
 @dataclass(frozen=True)
@@ -280,6 +286,8 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
          goal["runs_per_week_now"], json.dumps(goal["injuries"]), user_id),
     )
+    if check_in.check_in_running(database, user_id, now):
+        return Response(409, {"error": "check-in running"})
     run_id = plan_generation_runs.start_run(database, user_id, goal, now)
     if run_id is None:
         return Response(409, {"error": "already building"})
@@ -295,6 +303,44 @@ def get_plan_generate(database: Database, request: Request) -> Response:
     """Her latest plan build: {id, status: running|done|failed, step, watchSynced?}, or {status: none}."""
     run = plan_generation_runs.latest_run(database, request.user_id, datetime.now(timezone.utc))
     return Response(200, run or {"status": "none"})
+
+
+def get_check_in(database: Database, request: Request) -> Response:
+    """The missed-runs check-in: {checkIn: {due, missedInARow} | null, latest: {status, before?, after?} | null}.
+
+    `latest` is her newest re-plan; `before`/`after` are this plan week's {runs, easyRuns}. Never her reason."""
+    user_id, now = request.user_id, datetime.now(timezone.utc)
+    return Response(200, {"checkIn": check_in.check_in_state(database, user_id, _user_today(database, user_id)),
+                          "latest": check_in.latest_check_in(database, user_id, now)})
+
+
+def post_check_in(database: Database, request: Request) -> Response:
+    """"Adjust my plan" with her reason ({"reason": busy|low-energy|injury}): start the background re-plan.
+
+    Replies 202 {id, status}; follow it with `GET /check-in`. 409 {error, code} when refused, nothing started:
+    code is not_due, adjusted_tonight (the plan changed since Melbourne midnight), plan_building or running.
+    Errors never echo the reason."""
+    body = request.body
+    if not isinstance(body, dict) or body.get("reason") not in check_in.REASONS:
+        return Response(400, {"error": "bad reason"})
+    user_id, now = request.user_id, datetime.now(timezone.utc)
+    check_in_id, refusal = check_in.start_check_in(
+        database, user_id, body["reason"], _user_today(database, user_id), now)
+    if refusal:
+        return Response(409, {"error": "can't check in", "code": refusal})
+    try:
+        request.start_check_in(check_in_id)
+    except Exception:
+        check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
+        return Response(503, {"error": "couldn't start the check-in"})
+    return Response(202, {"id": check_in_id, "status": "running"})
+
+
+def post_check_in_dismiss(database: Database, request: Request) -> Response:
+    """"I'm fine": these misses no longer bring up the check-in. Replies {checkIn}."""
+    user_id = request.user_id
+    state = check_in.dismiss_check_in(database, user_id, _user_today(database, user_id), datetime.now(timezone.utc))
+    return Response(200, {"checkIn": state})
 
 
 Handler = Callable[[Database, Request], Response]
@@ -313,6 +359,9 @@ ROUTES: dict[str, Handler] = {
     "POST /workouts/{id}/feedback": post_workout_feedback,
     "POST /plan/generate": post_plan_generate,
     "GET /plan/generate": get_plan_generate,
+    "GET /check-in": get_check_in,
+    "POST /check-in": post_check_in,
+    "POST /check-in/dismiss": post_check_in_dismiss,
 }
 
 
@@ -338,8 +387,10 @@ def _match(method: str, path: str) -> tuple[Handler, dict[str, str]] | None:
 def handle_request(
     database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str,
     start_plan_generation: Callable[[str], None] = _no_plan_generation_starter,
+    start_check_in: Callable[[str], None] = _no_check_in_starter,
 ) -> Response:
-    """Check the login's claims, then run the matching route. `start_plan_generation` starts a background build."""
+    """Check the login's claims, then run the matching route. `start_plan_generation` starts a background build,
+    `start_check_in` a background check-in re-plan."""
     user_id = str(claims.get("sub") or "")
     if not user_id:
         return Response(401, {"error": "not logged in"})
@@ -351,4 +402,5 @@ def handle_request(
     if matched is None:
         return Response(404, {"error": "not found"})
     route, params = matched
-    return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation))
+    return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation,
+                                   start_check_in))

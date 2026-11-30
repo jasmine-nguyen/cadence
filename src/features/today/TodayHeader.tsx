@@ -15,6 +15,8 @@ interface TodayHeaderProps {
   weekLabel: string;
   /** Tapping the bell surfaces the coach check-in. */
   onBell?: () => void;
+  /** A dot on the bell: the missed-runs check-in is due. */
+  badge?: boolean;
   /** Week ring fill, 0–1. Defaults to the designed mock values. */
   progress?: number;
 }
@@ -26,7 +28,7 @@ const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
 };
 
 /** Elevated header: profile/bell, week ring + label, calendar icon, week strip. */
-export function TodayHeader({ variant, week, weekLabel, onBell, progress }: TodayHeaderProps) {
+export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress }: TodayHeaderProps) {
   const insets = useSafeAreaInsets();
   const paused = variant === 'paused';
   const completed = variant === 'completed';
@@ -37,8 +39,13 @@ export function TodayHeader({ variant, week, weekLabel, onBell, progress }: Toda
         <View style={styles.leftIcons}>
           <User size={24} color={colors.text} strokeWidth={1.7} />
           {!completed && (
-            <Pressable hitSlop={10} onPress={onBell} accessibilityLabel="Coach notifications">
+            <Pressable
+              hitSlop={10}
+              onPress={onBell}
+              accessibilityLabel={badge ? 'Coach notifications, check-in waiting' : 'Coach notifications'}
+            >
               <Bell size={22} color={colors.text} strokeWidth={1.7} />
+              {badge && <View style={styles.badge} />}
             </Pressable>
           )}
         </View>
@@ -127,6 +134,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   leftIcons: { flexDirection: 'row', gap: 18, alignItems: 'center' },
+  badge: {
+    position: 'absolute',
+    top: -1,
+    right: -1,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: colors.accentCyan,
+    borderWidth: 1.5,
+    borderColor: colors.bgElevated,
+  },
   centerLabel: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   weekText: { fontSize: 19 },
   weekStrip: { flexDirection: 'row', marginTop: 16 },

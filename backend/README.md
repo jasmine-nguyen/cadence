@@ -374,7 +374,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
-| `POST /check-in` | `CheckinReason` | CAD-44 |
+| `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (this week's re-plan built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
 The app's login screens are CAD-11.
@@ -399,6 +399,29 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   the one she paused in; the counts cover the whole plan (done as the pause command counts
   it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
   or skipped run ends it.
+- An active plan's reply also has `checkIn` = `{due, missedInARow}` (see the check-in below).
+
+**Missed-runs check-in** (`backend/check_in.py`, `check_ins` table). Misses are counted from the nightly
+check's saved results before today, newest first: a done run ends the count, skipped runs and past runs still
+planned are passed over, and only misses after the last check-in (dismissed, running or done) count. At 2 in a
+row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger it.
+
+- `GET /check-in`: `{checkIn: {due, missedInARow} | null, latest: {status, before?, after?} | null}`. `latest`
+  is her newest re-plan; `before`/`after` are this plan week's `{runs, easyRuns}` (planned or done) from the
+  saved rows. Never her reason.
+- `POST /check-in/dismiss` ("I'm fine" or ✕): saves a dismissal, so these misses stop counting. 200 `{checkIn}`.
+- `POST /check-in` with her reason: 202 `{id, status: running}` and starts the `cadence-plan-generation` Lambda
+  with `{"check_in_id": ...}` only. 400 on a bad reason; 409 `{error, code}` with `code` `not_due`,
+  `adjusted_tonight` (a nightly or check-in change saved since Melbourne midnight), `plan_building` or `running`;
+  503 if the Lambda can't be started. `POST /plan/generate` is refused with 409 while a check-in runs.
+- The worker (`run_check_in`) re-checks that the plan wasn't changed tonight and is still the same plan, asks
+  Claude once (`backend/prompts/check_in.md` after the nightly rules; one retry), checks the reply
+  (`check_check_in`: after an injury no added run, no longer run, no `intervals`, `fartlek` or `benchmark`
+  left), saves it as `check_in` adjustments (kind `missed`) and syncs COROS. A failed check-in saves nothing and
+  doesn't use up the misses, so she can try again. It counts as the night's change: the nightly check still
+  saves results and syncs, but doesn't ask the coach.
+- Her reason is health data: it's sent to Claude only, never in a reply or a log.
+- **Cost:** one paid Opus call per check-in, two if the first reply fails the checks.
 
 **`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's planned, done, missed or
 skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm, week: {number, total},

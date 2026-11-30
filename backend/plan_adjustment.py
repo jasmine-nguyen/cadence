@@ -113,13 +113,14 @@ def _active_plan(database: Database, user_id: str) -> dict | None:
 
 
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
-                    coros: CorosSession) -> dict | None:
+                    coros: CorosSession, check_in: dict | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
     and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet).
     Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
-    `skipped_runs`, which the planner can't change. Reasons go to the planner only."""
+    `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
+    `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is."""
     plan = _active_plan(database, user_id)
     if plan is None:
         return None
@@ -178,7 +179,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     life_events = database.execute(
         "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
         " AND (end_date IS NULL OR end_date >= ?) ORDER BY start_date", (user_id, today.isoformat(), today.isoformat()))
-    return {
+    situation = {
         "today": today.isoformat(),
         "is_sunday": today.weekday() == 6,
         "plan_start_date": plan["start_date"],
@@ -199,11 +200,15 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         ],
         "skipped_runs": skipped_runs,
     }
+    if check_in is not None:
+        situation["check_in"] = check_in
+    return situation
 
 
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
-                     now: datetime) -> list[dict]:
-    """Save a checked adjustment in one transaction: one `adjustments` row per change, the old runs replaced
+                     now: datetime, source: str = "nightly") -> list[dict]:
+    """Save a checked adjustment in one transaction: one `adjustments` row per change (from `source`: 'nightly' or
+    'check_in'), the old runs replaced
     (today's missed or skipped run keeps its status), then the new runs. Returns each change's {action, kind, from_date, date}."""
     if adjustment["no_change"]:
         return []
@@ -213,8 +218,8 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
         adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
         records.append((
             "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " VALUES (?, ?, ?, 'nightly', ?, ?, 1, ?)",
-            (adjustment_id, user_id, plan_id, change["kind"], change["reason"], created_at),
+            " VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+            (adjustment_id, user_id, plan_id, source, change["kind"], change["reason"], created_at),
         ))
         if action != "add":
             replaced.append(replace_workout_update(workout_id))  # a no-op on today's missed or skipped row
@@ -231,11 +236,12 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
 
 
 def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
-    """Whether the nightly check already saved an adjustment since midnight (Melbourne) of `now`'s day."""
+    """Whether the nightly check or a missed-runs check-in already saved an adjustment since midnight (Melbourne)
+    of `now`'s day: either counts as that night's change."""
     midnight = datetime.combine(now.astimezone(MELBOURNE).date(), time.min, tzinfo=MELBOURNE)
     since = midnight.astimezone(timezone.utc).isoformat(timespec="seconds")
     return bool(database.execute(
-        "SELECT id FROM adjustments WHERE user_id = ? AND source = 'nightly' AND created_at >= ? LIMIT 1",
+        "SELECT id FROM adjustments WHERE user_id = ? AND source IN ('nightly', 'check_in') AND created_at >= ? LIMIT 1",
         (user_id, since)))
 
 

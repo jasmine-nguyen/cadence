@@ -44,15 +44,25 @@ def _response(status: int, body) -> dict:
     return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(body)}
 
 
-def _start_plan_generation(run_id: str) -> None:
-    """Start the plan build Lambda without waiting for it: the payload holds the run id only."""
+def _start_worker(payload: dict) -> None:
+    """Invoke the plan build Lambda without waiting for it."""
     import boto3  # ships with the Lambda runtime; not needed locally
 
     boto3.client("lambda").invoke(
         FunctionName=os.environ["CADENCE_PLAN_GENERATION_FUNCTION"],
         InvocationType="Event",
-        Payload=json.dumps({"run_id": run_id}),
+        Payload=json.dumps(payload),
     )
+
+
+def _start_plan_generation(run_id: str) -> None:
+    """Start the plan build Lambda without waiting for it: the payload holds the run id only."""
+    _start_worker({"run_id": run_id})
+
+
+def _start_check_in(check_in_id: str) -> None:
+    """Start a check-in re-plan on the plan build Lambda without waiting for it: the payload holds the id only."""
+    _start_worker({"check_in_id": check_in_id})
 
 
 def api_handler(event, context):
@@ -82,6 +92,7 @@ def api_handler(event, context):
             body,
             allowed_email=secrets_.get("CADENCE_API_ALLOWED_EMAIL", ""),
             start_plan_generation=_start_plan_generation,
+            start_check_in=_start_check_in,
         )
     except (TursoError, SecretsError, sqlite3.Error):
         return _response(503, {"error": "server unavailable"})
@@ -89,10 +100,19 @@ def api_handler(event, context):
 
 
 def plan_generation_handler(event, context):
-    """One plan build the app started (`{"run_id": ...}`). Progress and outcome go on the run row; logs are fixed text."""
+    """One plan build the app started (`{"run_id": ...}`), or one missed-runs check-in re-plan (`{"check_in_id": ...}`).
+    Progress and outcome go on the run's or check-in's row; logs are fixed text."""
     from backend import plan_generation  # here, so the API's cold start skips COROS and Claude
     from backend.coros_client import MELBOURNE
 
+    check_in_id = event.get("check_in_id") if isinstance(event, dict) else None
+    if isinstance(check_in_id, str) and check_in_id:
+        from backend import check_in
+
+        secrets.clear_cache()
+        secrets_ = secrets.get_secrets()
+        check_in.run_check_in(db.connect(secrets_), secrets_, check_in_id, datetime.now(MELBOURNE).date())
+        return {"status": "ok"}
     run_id = event.get("run_id") if isinstance(event, dict) else None
     if not isinstance(run_id, str) or not run_id:
         print("plan generation: no run id; nothing was asked", file=sys.stderr)

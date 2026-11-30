@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from backend.planned_workouts import plan_week
-from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
+from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
 # Every other session type is a run, including the database's own types (`run`, `walk`, `long`) in an adjustment.
@@ -28,7 +28,7 @@ def check_shape(value, schema: dict, path: str = "reply") -> list[str]:
     if expected and (not isinstance(value, _TYPES[expected]) or (expected == "integer" and isinstance(value, bool))):
         return [f"{path}: expected {expected}, got {type(value).__name__}"]
     if "enum" in schema and value not in schema["enum"]:
-        return [f"{path}: {value!r} is not one of {', '.join(schema['enum'])}"]
+        return [f"{path}: {value!r} is not one of {', '.join(map(str, schema['enum']))}"]
     problems = []
     if expected == "object":
         properties = schema.get("properties", {})
@@ -323,4 +323,48 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     if after_min * 60 > _volume_limit(before_min * 60):
         problems.append(f"coming week: {after_min} min after {before_min}; over the 10% rule "
                         "(20% while under 60 min a week)")
+    return problems
+
+
+# Never after an injury: hard sessions, and the benchmark (a best effort).
+_INJURY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
+
+
+def check_check_in(reply, situation: dict) -> list[str]:
+    """Problems with a missed-runs check-in reply for `situation` (which carries `check_in`): the adjustment's own
+    checks, a goal shift from `allowed_goal_shift_days` (with no restart workouts unless it shifts), and after an
+    injury no added run, no longer run and no hard session or benchmark left in the coming week. Never her reason."""
+    problems = check_shape(reply, CHECK_IN_JSON_SCHEMA)
+    if problems:
+        return problems
+    problems = check_adjustment({key: reply[key] for key in ADJUSTMENT_JSON_SCHEMA["properties"]}, situation)
+    check_in = situation["check_in"]
+    shift = reply["goal_shift_days"]
+    if shift not in check_in["allowed_goal_shift_days"]:
+        problems.append(f"goal_shift_days {shift} must be one of "
+                        f"{', '.join(map(str, check_in['allowed_goal_shift_days']))}")
+    if shift == 0 and reply["restart_workouts"]:
+        problems.append("restart_workouts must be empty when goal_shift_days is 0")
+    if check_in["reason"] != "injury":
+        return problems
+    upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
+    after = dict(upcoming)
+    for index, change in enumerate(reply["changes"]):
+        action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
+        where = f"change {index + 1} ({action} {workout_id or 'new'})"
+        if action == "add":
+            problems.append(f"{where}: after an injury, add no runs")
+        if action in ("add", "modify") and workout is not None:
+            if workout["session_type"] in _INJURY_REFUSED_TYPES:
+                problems.append(f"{where}: after an injury, no {workout['session_type']} sessions")
+            if action == "modify" and workout_id in upcoming and workout["duration_min"] > upcoming[workout_id][
+                    "duration_min"]:
+                problems.append(f"{where}: after an injury, keep minutes the same or lower "
+                                f"({workout['duration_min']} after {upcoming[workout_id]['duration_min']})")
+        if action == "remove":
+            after.pop(workout_id, None)
+        elif action == "modify" and workout is not None and workout_id in after:
+            after[workout_id] = workout
+    problems += [f"{item['date']}: after an injury, turn this {item['session_type']} session into an easy run or rest"
+                 for item in after.values() if item["session_type"] in _INJURY_REFUSED_TYPES]
     return problems

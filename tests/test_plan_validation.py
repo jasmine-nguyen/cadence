@@ -9,7 +9,7 @@ import itertools
 
 import pytest
 
-from backend.plan_validation import check_adjustment, check_new_plan, check_suggested_week
+from backend.plan_validation import check_adjustment, check_check_in, check_new_plan, check_suggested_week
 from backend.workout_detail import SKIP_REASONS
 from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplitError, check_weekly_split
 from tests.support.plan_goals import sample_goal
@@ -428,3 +428,59 @@ def test_an_adjustment_cannot_put_a_plan_week_over_the_plans_run_days(situation,
     problems = check_adjustment(reply, situation)
 
     assert (problems == []) is passes, problems
+
+
+def _check_in_night(reason="injury", upcoming=(), allowed=(0,)):
+    """sample_situation() (Tue 24 Nov, an easy 30 min run on Thu 26) as a check-in with `reason`."""
+    situation = sample_situation()
+    return dict(situation, upcoming=situation["upcoming"] + list(upcoming), check_in={
+        "reason": reason, "missed_in_a_row": 2, "missed_runs": [], "allowed_goal_shift_days": list(allowed)})
+
+
+def _check_in_reply(*changes, goal_shift_days=0, restart_workouts=()):
+    return dict(sample_adjustment(*changes, no_change=not changes), goal_shift_days=goal_shift_days,
+                restart_workouts=list(restart_workouts))
+
+
+SHORTER_EASY_RUN = dict(EASY_RUN, date="2026-11-26")  # 20 min, replacing 30
+CHECK_IN_CASES = {
+    # (reply, situation, the problem it must report, or None when it passes)
+    "injury_remove_passes": (_check_in_reply(change("remove", "w-2", "2026-11-26", "2026-11-26")),
+                             _check_in_night(), None),
+    "injury_shorter_easy_run_passes": (
+        _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26", workout=SHORTER_EASY_RUN)),
+        _check_in_night(), None),
+    "injury_add": (_check_in_reply(change("add", date="2026-11-27", workout=EASY_RUN)), _check_in_night(),
+                   "after an injury, add no runs"),
+    "injury_more_minutes": (
+        _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26",
+                               workout=dict(SHORTER_EASY_RUN, duration_min=35))),
+        _check_in_night(), "keep minutes the same or lower"),
+    "injury_easy_into_benchmark": (
+        _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26",
+                               workout=dict(SHORTER_EASY_RUN, session_type="benchmark"))),
+        _check_in_night(), "no benchmark sessions"),
+    "injury_leaves_a_hard_session": (
+        _check_in_reply(change("remove", "w-2", "2026-11-26", "2026-11-26")),
+        _check_in_night(upcoming=[_upcoming("w-3", "2026-11-28", 1, "intervals")]),
+        "turn this intervals session into an easy run or rest"),
+    "busy_may_keep_a_hard_session": (
+        _check_in_reply(change("remove", "w-2", "2026-11-26", "2026-11-26")),
+        _check_in_night("busy", upcoming=[_upcoming("w-3", "2026-11-28", 1, "intervals")]), None),
+    "shift_not_allowed": (_check_in_reply(goal_shift_days=7), _check_in_night(),
+                          "goal_shift_days 7 must be one of 0"),
+    "shift_not_a_whole_week": (_check_in_reply(goal_shift_days=10), _check_in_night(allowed=(0, 7, 14)),
+                               "10 is not one of"),
+    "restart_workouts_without_a_shift": (_check_in_reply(restart_workouts=[SHORTER_EASY_RUN]), _check_in_night(),
+                                         "restart_workouts must be empty"),
+}
+
+
+@pytest.mark.parametrize("reply, situation, problem", CHECK_IN_CASES.values(), ids=CHECK_IN_CASES)
+def test_a_check_in_reply_keeps_the_goal_shift_allowed_and_eases_off_after_an_injury(reply, situation, problem):
+    problems = check_check_in(reply, situation)
+
+    if problem is None:
+        assert problems == []
+    else:
+        assert any(problem in found for found in problems), problems

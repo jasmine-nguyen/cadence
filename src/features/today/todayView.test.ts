@@ -1,4 +1,4 @@
-import type { TodayReply, TodayResult } from '@/api/server';
+import type { CheckInState, TodayReply, TodayResult } from '@/api/server';
 import { todayViewFromReply } from '@/features/today/todayView';
 
 describe('todayViewFromReply', () => {
@@ -17,8 +17,23 @@ describe('todayViewFromReply', () => {
         why: null,
         status: 'planned',
       },
+      checkIn: null,
     };
     expect(todayViewFromReply(reply, 'km').workout).toMatchObject({ id: 'run-42', title: 'Easy run' });
+  });
+
+  it('badges the bell only while the missed-runs check-in is due', () => {
+    const planned = (checkIn: CheckInState): Extract<TodayReply, { state: 'planned' }> => ({
+      state: 'planned',
+      week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 2, minutesDone: 0, minutesPlanned: 60 },
+      strip: [{ date: '2026-11-25', isToday: true, dot: null }],
+      workout: null,
+      checkIn,
+    });
+
+    expect(todayViewFromReply(planned({ due: true, missedInARow: 2 }), 'km').checkInDue).toBe(true);
+    expect(todayViewFromReply(planned({ due: false, missedInARow: 1 }), 'km').checkInDue).toBe(false);
+    expect(todayViewFromReply(planned(null), 'km').checkInDue).toBe(false);
   });
 
   it("writes today's finished run in her units, with a dash for what COROS didn't record", () => {
@@ -36,6 +51,7 @@ describe('todayViewFromReply', () => {
         status: 'done',
       },
       result,
+      checkIn: null,
     });
     const run = completed({ distanceKm: 2.04, durationS: 1452, avgPaceSPerKm: 712 });
     const indoor = completed({ distanceKm: null, durationS: 1452 });

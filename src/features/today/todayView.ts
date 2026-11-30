@@ -18,6 +18,8 @@ export interface TodayView {
   result: { distance: string; time: string; pace: string } | null;
   /** The "Nice work" line after a done run. */
   briefing: string;
+  /** The missed-runs check-in is due: the bell shows a badge. */
+  checkInDue: boolean;
   /** Where she left off; null unless the plan is paused. */
   paused: {
     /** "20 Nov"; null when no pause date was saved. */
@@ -100,6 +102,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
     briefing: DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
+    checkInDue: reply.state !== 'paused' && !!reply.checkIn?.due,
   };
 }
 
@@ -133,5 +136,6 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       workoutsTotal: seedPlan.progress.workoutsTotal,
       streak: seedPlan.progress.streak,
     },
+    checkInDue: false,
   };
 }
