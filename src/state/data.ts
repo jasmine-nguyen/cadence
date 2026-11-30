@@ -211,5 +211,5 @@ export const seedSettings: SettingsState = {
   reminderTime: displayTime(DEFAULT_REMINDER_TIME),
   units: 'km',
   shoeThresholdKm: DEFAULT_SHOE_THRESHOLD_KM,
-  corosConnected: true,
+  corosSyncedAt: null,
 };

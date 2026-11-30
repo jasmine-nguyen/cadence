@@ -199,6 +199,7 @@ plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
 Every night ends with the calendar sync (`calendar_sync.py`), paused nights included: COROS gets
 tomorrow plus 6 days, sharing the check's sign-in. A rerun prints `nothing to change`.
+Every finished real sync (not `--dry-run`, not a failed write) stamps `users.coros_synced_at` (UTC).
 A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
 are already saved, so rerun `python -m backend.calendar_sync`.
 
@@ -362,9 +363,9 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 
 | Address | Shape (`types.ts`) | Card |
 | --- | --- | --- |
-| `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
+| `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe / `corosSyncedAt` | CAD-35 (built) |
 | `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
-| `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
+| `GET /today` | `TodayReply` (`src/api/server.ts`), non-empty replies add `corosSyncedAt` | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
@@ -604,11 +605,14 @@ COROS shows one entry, remove it, and check the calendar is clean.
 
 ## Sync the plan to COROS (`calendar_sync.py`)
 
-`sync_calendar(database, creds, user_id, today, dry_run=False)` makes COROS's
+`sync_calendar(database, creds, user_id, today, dry_run=False, *, coros=None, now=None)` makes COROS's
 `Cadence · ` entries for tomorrow plus 6 days (Melbourne) match the `workouts` rows
 with status `planned` (of an active plan, or ad-hoc runs; a paused plan's runs only
 after it's resumed). Runna's and Jas's own entries are never listed or removed.
 
+- **Last sync:** a finished real sync, even one with nothing to change, saves `now` (default: the current
+  UTC time) in `users.coros_synced_at`, in the same batch as the `coros_name` updates. A dry run or a failed
+  COROS write leaves it alone. The app warns once it's over 26 hours old.
 - **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
   matched by (date, name). A run whose title and minutes stay the same but whose

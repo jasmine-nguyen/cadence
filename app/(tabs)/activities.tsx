@@ -2,13 +2,13 @@ import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, ScreenScroll, StatTile, ServerLoadState } from '@/components';
+import { Text, ScreenScroll, StatTile, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { RunFigure, RefreshCw } from '@/components/icons';
 import { TabHeader } from '@/features/TabHeader';
 import { ActivityRow } from '@/features/activities/ActivityRow';
 import { fetchActivities } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
-import { serverLoadState } from '@/api/serverLoadState';
+import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
 /** Activities — completed-run history from the server · list / empty / error (detail is a pushed route). */
@@ -54,6 +54,9 @@ export default function Activities() {
           </TabHeader>
 
           <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
+            {reloadFailed(result) ? (
+              <ErrorBanner {...SERVER_ERROR} onRetry={result.reload} style={styles.reloadBanner} />
+            ) : null}
             {data.months.map((month) => (
               <View key={month.label} style={styles.monthGroup}>
                 <Text variant="overline" color="textMuted" style={styles.month}>
@@ -86,6 +89,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   summary: { flexDirection: 'row', gap: 20, marginTop: 14 },
   body: { paddingHorizontal: screenPadding.content, paddingTop: 16 },
+  reloadBanner: { marginBottom: 22 },
   monthGroup: { marginBottom: 22 },
   month: { letterSpacing: 0.4, marginBottom: 10 },
   list: { gap: 10 },

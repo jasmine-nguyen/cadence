@@ -227,6 +227,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setToday(reply);
       setTodayLoadFailed(false);
       setTodayState(reply.state);
+      // Settings' COROS row follows the newest sync time, not the one /me had at app start.
+      if (reply.state !== 'empty') putSettings((s) => ({ ...s, corosSyncedAt: reply.corosSyncedAt ?? null }));
     } catch (e) {
       if (loginRefused(e)) {
         await signOut();
@@ -236,7 +238,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTodayLoadFailed(true);
       setTodayState('error');
     }
-  }, [signOut]);
+  }, [signOut, putSettings]);
 
   const logIn = useCallback(
     async (email: string, password: string) => {

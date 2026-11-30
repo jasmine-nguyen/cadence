@@ -3,30 +3,36 @@ import { displayTime, settingsFromMe, settingsPatch } from '@/state/settings';
 import type { SettingsState } from '@/state/types';
 import { meReply } from '@/test-support/server';
 
-// What the screen holds before /me arrives; corosConnected isn't the server's to set.
+// What the screen holds before /me arrives.
 const base: SettingsState = {
   dailyReminder: true,
   reminderTime: '9:00 AM',
   units: 'mi',
   shoeThresholdKm: 700,
-  corosConnected: true,
+  corosSyncedAt: '2026-11-01T11:04:00+00:00',
 };
 
 
 describe('settings saved on the server show on the Settings screen and save back', () => {
-  it.each<[string, Partial<Me>, Omit<SettingsState, 'corosConnected'>]>([
+  it.each<[string, Partial<Me>, SettingsState]>([
     [
-      'nothing saved yet: reminder off, 500 km, kilometres',
-      { units: null, reminderTime: null, shoeThresholdKm: null },
-      { dailyReminder: false, reminderTime: '6:00 PM', units: 'km', shoeThresholdKm: 500 },
+      'nothing saved yet: reminder off, 500 km, kilometres, never synced',
+      { units: null, reminderTime: null, shoeThresholdKm: null, corosSyncedAt: null },
+      { dailyReminder: false, reminderTime: '6:00 PM', units: 'km', shoeThresholdKm: 500, corosSyncedAt: null },
     ],
     [
-      'her saved values',
-      { units: 'mi', reminderTime: '18:00', shoeThresholdKm: 650 },
-      { dailyReminder: true, reminderTime: '6:00 PM', units: 'mi', shoeThresholdKm: 650 },
+      'her saved values and last watch sync',
+      { units: 'mi', reminderTime: '18:00', shoeThresholdKm: 650, corosSyncedAt: '2026-11-29T11:04:00+00:00' },
+      {
+        dailyReminder: true,
+        reminderTime: '6:00 PM',
+        units: 'mi',
+        shoeThresholdKm: 650,
+        corosSyncedAt: '2026-11-29T11:04:00+00:00',
+      },
     ],
   ])('%s', (_case, saved, shown) => {
-    expect(settingsFromMe(meReply(saved), base)).toEqual({ ...shown, corosConnected: true });
+    expect(settingsFromMe(meReply(saved), base)).toEqual(shown);
   });
 
   it('turns screen changes into the server change, and a saved change reads back the same', () => {
@@ -35,8 +41,8 @@ describe('settings saved on the server show on the Settings screen and save back
     expect(settingsPatch({ units: 'mi', shoeThresholdKm: 650 })).toEqual({ units: 'mi', shoeThresholdKm: 650 });
 
     const change = { dailyReminder: true, units: 'mi', shoeThresholdKm: 650 } as const;
-    const shown = settingsFromMe(meReply(settingsPatch(change)), { ...base, corosConnected: false });
-    expect(shown).toEqual({ ...change, reminderTime: '6:00 PM', corosConnected: false });
+    const shown = settingsFromMe(meReply(settingsPatch(change)), base);
+    expect(shown).toEqual({ ...change, reminderTime: '6:00 PM', corosSyncedAt: null });
   });
 
   // [A9] Any 'HH:MM' the server accepts reads as a 12-hour time.
