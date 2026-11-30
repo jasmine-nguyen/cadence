@@ -13,13 +13,14 @@ Terraform change is needed.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import activity_history, workout_feedback
 from backend.db import Database
 from backend.plan_overview import build_plan_overview
+from backend.plan_pause import PlanPauseError, pause_plan, resume_first_day, resume_plan
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
 
@@ -156,6 +157,43 @@ def get_plan(database: Database, request: Request) -> Response:
     return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
 
 
+_PAUSE_DAYS = {"1week": 7, "2weeks": 14, "until-resume": None}  # the pause sheet's choices → days until back
+
+
+def post_plan_pause(database: Database, request: Request) -> Response:
+    """Pause the active plan from today (`{"duration": ...}`) and reply with the refreshed plan.
+
+    1 and 2 weeks save the last day off, so the nightly check resumes the plan by itself.
+    """
+    body = request.body
+    if not isinstance(body, dict) or not isinstance(body.get("duration"), str) or body["duration"] not in _PAUSE_DAYS:
+        return Response(400, {"error": "bad pause"})  # fixed text: never echo the input
+    user_id = request.user_id
+    today = _user_today(database, user_id)
+    days = _PAUSE_DAYS[body["duration"]]
+    try:
+        pause_plan(database, user_id, today, today + timedelta(days=days) if days else None)
+    except PlanPauseError:
+        return Response(409, {"error": "can't pause"})
+    return Response(200, build_plan_overview(database, user_id, today))
+
+
+def post_plan_resume(database: Database, request: Request) -> Response:
+    """Resume the paused plan from tomorrow (the day after from 22:00 Melbourne) and reply with the refreshed plan.
+
+    `resumedFrom` is the first day back.
+    """
+    user_id = request.user_id
+    today = _user_today(database, user_id)
+    # The max keeps resume_plan's "after today" rule if her time zone isn't Melbourne's.
+    first_day = max(resume_first_day(datetime.now(timezone.utc)), today + timedelta(days=1))
+    try:
+        resume_plan(database, user_id, today, first_day)
+    except PlanPauseError:
+        return Response(409, {"error": "can't resume"})
+    return Response(200, {**build_plan_overview(database, user_id, today), "resumedFrom": first_day.isoformat()})
+
+
 def post_workout_feedback(database: Database, request: Request) -> Response:
     """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text}. Saving again overwrites.
 
@@ -192,6 +230,8 @@ ROUTES: dict[str, Handler] = {
     "GET /workouts/{id}": get_workout,
     "POST /workouts/{id}/skip": post_workout_skip,
     "GET /plan": get_plan,
+    "POST /plan/pause": post_plan_pause,
+    "POST /plan/resume": post_plan_resume,
     "POST /workouts/{id}/feedback": post_workout_feedback,
 }
 

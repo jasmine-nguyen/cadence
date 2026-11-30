@@ -5,9 +5,10 @@ today's (Melbourne) planned workouts with the activities COROS recorded today an
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
 without splits), and decides whether the planner is needed. On a flagged night with an active plan it
-asks the planner and saves its checked changes (once a night). Every night
-that isn't paused (including the night a pause ends, after resuming the plan) then syncs the COROS
-calendar for tomorrow plus 6 days; a paused night writes nothing to COROS. A failed planner call still
+asks the planner and saves its checked changes (once a night). Every night then syncs the COROS
+calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
+night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
+COROS login, so this is where the watch catches up). A paused night never asks the planner. A failed planner call still
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
@@ -99,17 +100,17 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split, practice=practice)
     if pause.paused:
         print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
-        if practice:
-            if resume_due(today, pause):
-                print(f"would resume the plan from {today + timedelta(days=1)}")
-                print("calendar preview skipped: the runs would move first")
-            return result  # a paused night has no sync either way
-        resumed = resume_if_due(database, user_id, today, pause)
-        if not resumed:
-            return result  # a paused plan's runs stay off COROS: no sync
-        print(f"run_nightly: plan resumed from {resumed.first_day}: {resumed.moved} runs moved {resumed.shift_days} days later")
-        if resumed.past_target:
-            print("warning: the plan now ends after its target date")
+        if practice and resume_due(today, pause):
+            print(f"would resume the plan from {today + timedelta(days=1)}")
+            print("calendar preview skipped: the runs would move first")
+            return result
+        resumed = None if practice else resume_if_due(database, user_id, today, pause)
+        if resumed:
+            print(f"run_nightly: plan resumed from {resumed.first_day}: {resumed.moved} runs moved {resumed.shift_days}"
+                  " days later")
+            if resumed.past_target:
+                print("warning: the plan now ends after its target date")
+        # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).
     elif not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
     planner_failure = None

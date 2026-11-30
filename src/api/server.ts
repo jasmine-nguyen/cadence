@@ -1,7 +1,7 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
-import type { Activity, ActivityHistory, FeltRating, GoalType, SkipReason } from '@/state/types';
+import type { Activity, ActivityHistory, FeltRating, GoalType, PauseDuration, SkipReason } from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -222,6 +222,16 @@ export interface PlanReply {
 
 export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {
   return serverFetch<PlanReply | { state: 'none' }>('/plan');
+}
+
+/** `POST /plan/pause`: pauses the active plan from today; replies with the refreshed plan. */
+export function pausePlan(duration: PauseDuration): Promise<PlanReply> {
+  return serverFetch<PlanReply>('/plan/pause', { method: 'POST', body: JSON.stringify({ duration }) });
+}
+
+/** `POST /plan/resume`: moves the remaining runs later; `resumedFrom` is the ISO day they start again. */
+export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
+  return serverFetch<PlanReply & { resumedFrom: string }>('/plan/resume', { method: 'POST' });
 }
 
 /** Her next live planned run, for the screen after a save. */

@@ -1,4 +1,4 @@
-import { ServerError, skipWorkout, updateMe } from '@/api/server';
+import { pausePlan, resumePlan, ServerError, skipWorkout, updateMe } from '@/api/server';
 import { replyWith, restoreFetch } from '@/test-support/cognito';
 
 jest.mock('@/config', () => ({
@@ -40,4 +40,27 @@ test('[A8] a settings save is a JSON PATCH to /me with her login, and returns th
   expect(init.method).toBe('PATCH');
   expect(init.headers).toMatchObject({ 'Content-Type': 'application/json', Authorization: 'Bearer id-token' });
   expect(JSON.parse(init.body)).toEqual({ units: 'mi', reminderTime: null });
+});
+
+// Pause and Resume reach the real plan: a POST to the plan's address, replying with the refreshed plan.
+test.each([
+  ['pausePlan', () => pausePlan('2weeks'), '/plan/pause', { duration: '2weeks' }],
+  ['resumePlan', () => resumePlan(), '/plan/resume', undefined],
+])('%s posts to the plan and returns the refreshed plan', async (_name, call, path, body) => {
+  const fake = replyWith(200, { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' });
+
+  await expect(call()).resolves.toMatchObject({ status: 'active', today: '2026-11-30' });
+
+  const [url, init] = fake.mock.calls[0];
+  expect(url).toBe(`https://api.test${path}`);
+  expect(init.method).toBe('POST');
+  expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token' });
+  expect(init.body ? JSON.parse(init.body) : undefined).toEqual(body);
+});
+
+test('a refused resume rejects with a ServerError carrying the 409', async () => {
+  replyWith(409, { error: "can't resume" });
+
+  await expect(resumePlan()).rejects.toMatchObject({ status: 409 });
+  await expect(resumePlan()).rejects.toBeInstanceOf(ServerError);
 });
