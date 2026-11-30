@@ -254,3 +254,14 @@ test('[A4] a save that comes back after sign out does not fill her settings back
   });
   expect(store.settings).toEqual(seedSettings);
 });
+
+test('[A3] a newer watch sync that Today reads also shows in Settings, without restarting the app', async () => {
+  // The app opened before last night's check, so /me had the night before's sync.
+  await signedInWith({ corosSyncedAt: '2026-11-28T11:04:00+00:00' });
+  replyWith(200, { state: 'planned', workout: null, corosSyncedAt: '2026-11-29T11:04:00+00:00' });
+
+  await act(async () => store.loadToday());
+
+  expect(store.today).toMatchObject({ corosSyncedAt: '2026-11-29T11:04:00+00:00' });
+  expect(store.settings.corosSyncedAt).toBe('2026-11-29T11:04:00+00:00');
+});

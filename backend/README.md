@@ -605,11 +605,14 @@ COROS shows one entry, remove it, and check the calendar is clean.
 
 ## Sync the plan to COROS (`calendar_sync.py`)
 
-`sync_calendar(database, creds, user_id, today, dry_run=False)` makes COROS's
+`sync_calendar(database, creds, user_id, today, dry_run=False, *, coros=None, now=None)` makes COROS's
 `Cadence · ` entries for tomorrow plus 6 days (Melbourne) match the `workouts` rows
 with status `planned` (of an active plan, or ad-hoc runs; a paused plan's runs only
 after it's resumed). Runna's and Jas's own entries are never listed or removed.
 
+- **Last sync:** a finished real sync, even one with nothing to change, saves `now` (default: the current
+  UTC time) in `users.coros_synced_at`, in the same batch as the `coros_name` updates. A dry run or a failed
+  COROS write leaves it alone. The app warns once it's over 26 hours old.
 - **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
   matched by (date, name). A run whose title and minutes stay the same but whose
