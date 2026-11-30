@@ -648,3 +648,20 @@ def test_a_run_she_added_and_did_today_is_a_run_day_so_moving_a_missed_run_to_to
 
     assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
     assert ("2026-11-24", "planned") not in _workouts(database, user_id)
+
+
+def test_a_run_she_added_and_missed_today_cant_be_moved_by_the_planner(backend_db, monkeypatch):
+    # [A11] A missed added run is a one-off: it never reaches the planner, so a reply moving it is refused and
+    # nothing is saved, while today's missed plan run still can be.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("today", "2026-11-23", "missed"), ("added", "2026-11-23", "missed", "easy_run", False))
+    comparison = DayComparison(outcomes=[
+        WorkoutOutcome(ids["today"], "Easy run", "missed", None, 30.0, None, None),
+        WorkoutOutcome(ids["added"], "Added run", "missed", None, 30.0, None, None, ad_hoc=True)], extras=[])
+    client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["added"], "2026-11-23", "2026-11-25"))))
+
+    outcome = _adjust(database, user_id, comparison, client, monkeypatch, today=date(2026, 11, 23),
+                      now=datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc))
+
+    assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
+    assert ("2026-11-25", "planned") not in _workouts(database, user_id)
