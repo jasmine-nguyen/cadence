@@ -1,3 +1,4 @@
+import { titleCaseWeekday } from './dates';
 import { GoalType, JourneyPoint, JourneySummary, PlanDay, PlanWeek } from './types';
 
 /**
@@ -14,11 +15,6 @@ export function dayDistanceKm(day: PlanDay): number {
   if (day.distanceKm != null) return day.distanceKm;
   const match = /^\s*(\d+(?:\.\d+)?)\s*km\b/i.exec(day.meta);
   return match ? Number(match[1]) : 0;
-}
-
-/** "MON" → "Mon". */
-function titleCaseWeekday(weekday: string): string {
-  return weekday.charAt(0).toUpperCase() + weekday.slice(1).toLowerCase();
 }
 
 function toPoint(week: PlanWeek, day: PlanDay): JourneyPoint {
@@ -110,6 +106,11 @@ export const NEXT_GOALS: { value: GoalType; label: string }[] = [
   { value: 'habit', label: 'Build a running habit' },
   { value: '10k', label: 'Train for 10K' },
 ];
+
+/** The goal's headline, e.g. "Run 5K continuously". */
+export function goalTitle(goal: GoalType): string {
+  return NEXT_GOALS.find((g) => g.value === goal)?.label ?? '';
+}
 
 export function nextGoalOptions(finished: GoalType) {
   return NEXT_GOALS.filter((g) => g.value !== finished);

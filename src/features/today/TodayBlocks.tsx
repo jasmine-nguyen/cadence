@@ -48,8 +48,16 @@ export function WeekOverviewCard({
   );
 }
 
-/** Today · Paused — banner + Resume plan CTA (hidden without `onResume`: resuming from the app is CAD-34). */
-export function PausedBanner({ pausedAt, onResume }: { pausedAt: string | null; onResume?: () => void }) {
+/** Today · Paused — banner + Resume plan CTA (hidden without `onResume`). */
+export function PausedBanner({
+  pausedAt,
+  onResume,
+  busy = false,
+}: {
+  pausedAt: string | null;
+  onResume?: () => void;
+  busy?: boolean;
+}) {
   return (
     <View style={styles.pausedBanner}>
       <View style={styles.pausedHead}>
@@ -62,7 +70,7 @@ export function PausedBanner({ pausedAt, onResume }: { pausedAt: string | null; 
         No workouts scheduled while you're paused.{pausedAt ? ` Paused on ${pausedAt}.` : ''} Resume any
         time and we'll pick up where you left off, shifting the remaining weeks forward.
       </Text>
-      {onResume ? <Button label="Resume plan" onPress={onResume} style={styles.resumeBtn} /> : null}
+      {onResume ? <Button label="Resume plan" onPress={onResume} loading={busy} style={styles.resumeBtn} /> : null}
     </View>
   );
 }
@@ -125,13 +133,6 @@ export const COROS_SYNC_ERROR = {
   title: "Couldn't sync with COROS",
   message: 'Last synced 2 days ago. Your workout is still here — metrics may be out of date.',
   retryLabel: 'Retry sync',
-};
-
-/** The server couldn't be reached: what the error view means on real data for now. */
-export const SERVER_ERROR = {
-  title: "Couldn't reach Cadence",
-  message: 'Check your connection and try again.',
-  retryLabel: 'Try again',
 };
 
 /** Today · Error — red-tinted error banner with a retry button. */

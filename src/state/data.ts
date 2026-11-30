@@ -7,6 +7,7 @@ import {
   SettingsState,
 } from './types';
 import { dayDistanceKm, formatKm } from './journey';
+import { DEFAULT_REMINDER_TIME, DEFAULT_SHOE_THRESHOLD_KM, displayTime } from './settings';
 
 /** Seed week strip (Mon 13 – Sun 19 Jul), Wed 15 = today. */
 export const seedWeek: WeekDay[] = [
@@ -26,7 +27,6 @@ export const seedPlan: PlanState = {
   goalType: '5k',
   runDaysPerWeek: 4,
   strengthDaysPerWeek: 0,
-  pausedAt: null,
   progress: {
     workoutsDone: 1,
     workoutsTotal: 4,
@@ -87,16 +87,6 @@ export const seedResult = {
 
 /** Plan goal + per-week schedule (Plan / Calendar screen). */
 export const planGoalTitle = 'Run 5K continuously';
-
-/** Plan-level totals shown in the Plan header stat tiles. */
-export const planTotals = {
-  weeksDone: 1,
-  weeksTotal: 4,
-  sessionsDone: 3,
-  sessionsTotal: 16,
-  distanceDone: 5,
-  distanceTotal: 42,
-};
 
 export const seedWeeks: PlanWeek[] = [
   {
@@ -215,10 +205,11 @@ export const seedInsights: InsightsData = {
   shoe: { name: 'Cloudsurfer', km: 82, threshold: 500 },
 };
 
+/** Before `/me` arrives (and after sign out): what an empty profile shows. */
 export const seedSettings: SettingsState = {
-  dailyReminder: true,
-  reminderTime: '6:00 PM',
+  dailyReminder: false,
+  reminderTime: displayTime(DEFAULT_REMINDER_TIME),
   units: 'km',
-  shoeThresholdKm: 500,
+  shoeThresholdKm: DEFAULT_SHOE_THRESHOLD_KM,
   corosConnected: true,
 };

@@ -4,7 +4,11 @@ Pause sets the plan to 'paused' from today (Melbourne). Its runs stop being live
 sync takes them off COROS from tomorrow and the nightly check never asks the planner. Resume moves
 every planned run dated on or after the pause day by (resume day - pause day) days: the old rows
 become 'replaced' and new rows carry a 'pause' adjustment (no AI). Weekdays shift with them. Then
-the plan is active again and the sync puts the runs back on COROS. Both re-sync COROS straight away.
+the plan is active again and the sync puts the runs back on COROS. The command re-syncs COROS straight away.
+
+The app's server pauses and resumes too, with no COROS password: the 22:00 nightly check updates the
+watch after an app pause or resume. An app resume from 22:00 Melbourne starts the day after tomorrow
+(`resume_first_day`), because tonight's watch update has already run.
 
 Pause can take a return date (`--back`, the first day back): it's stored as `paused_until` (the
 last day off), and the nightly check resumes the plan from that day the same way (`resume_if_due`).
@@ -16,14 +20,15 @@ import argparse
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
-from backend.calendar_sync import sync_calendar
-from backend.cli_errors import cli_failures, resolve_user_id
-from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.planned_workouts import COPY_COLUMNS, copied_workout_insert, replace_workout_update
 from backend.planned_workouts import plan_week_number
 from backend.secrets import get_secrets
+
+_MELBOURNE = ZoneInfo("Australia/Melbourne")  # not coros_client's: the app server mustn't load COROS code
+NIGHTLY_CHECK_HOUR = 22  # the nightly Scheduler's Melbourne hour (infra/main); change both together
 
 
 class PlanPauseError(ValueError):
@@ -135,17 +140,35 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     return ResumeSummary(first_day.isoformat(), shift, len(moved), past_target, _left_off(database, plan, paused_on))
 
 
+def resume_first_day(now: datetime) -> date:
+    """The first day back for a resume made at `now` (aware): tomorrow in Melbourne, or the day after from 22:00.
+
+    From 22:00 tonight's watch update has run, so tomorrow's run couldn't reach the watch.
+    """
+    local = now.astimezone(_MELBOURNE)
+    return local.date() + timedelta(days=1 if local.hour < NIGHTLY_CHECK_HOUR else 2)
+
+
+def resume_due(today: date, state: PauseState) -> bool:
+    """Whether today is the pause's last day off (or later: a missed night), so tonight resumes the plan."""
+    return bool(state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until)
+
+
 def resume_if_due(database: Database, user_id: str, today: date, state: PauseState) -> ResumeSummary | None:
-    """Resume from tomorrow when today is the pause's last day off (or later: a missed night), else None.
+    """Resume from tomorrow when `resume_due`, else None.
 
     An overdue resume still starts tomorrow, so the runs move further: the conservative choice.
     """
-    if not (state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until):
+    if not resume_due(today, state):
         return None
     return resume_plan(database, user_id, today, today + timedelta(days=1))
 
 
 def main() -> None:
+    # here, so the app server's start-up skips COROS
+    from backend.calendar_sync import sync_calendar
+    from backend.cli_errors import cli_failures, resolve_user_id
+
     parser = argparse.ArgumentParser(description="Pause the plan, or resume it with the remaining runs moved later.")
     parser.add_argument("--user-id", help="whose plan (default: the only user)")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -159,7 +182,7 @@ def main() -> None:
     resume.add_argument("--from", dest="first_day", type=date.fromisoformat, help="first day back (default: tomorrow)")
     args = parser.parse_args()
 
-    today = datetime.now(MELBOURNE).date()
+    today = datetime.now(_MELBOURNE).date()
     with cli_failures((PlanPauseError,)) as stage:
         secrets = get_secrets()
         database = connect(secrets)

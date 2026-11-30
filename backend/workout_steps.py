@@ -22,6 +22,39 @@ def coros_steps(blocks: list[dict]) -> list[dict]:
     return steps
 
 
+def _step_kind_effort(name: str) -> tuple[str, str | None]:
+    """The (kind, effort) behind `_coros_step`'s name, e.g. "Easy walk" → ("walk", "easy"). A name it didn't write
+    reads as a run with no effort."""
+    words = name.lower().split()
+    if len(words) < 2 or words[-1] not in ("run", "walk") or words[0] not in RUN_HR_BPM:
+        return "run", None
+    return words[-1], words[0]
+
+
+def _display_step(step: dict) -> dict:
+    kind, effort = _step_kind_effort(str(step.get("name") or ""))
+    return {"kind": kind, "effort": effort, "durationS": round(step["duration_minutes"] * 60),
+            "hrLow": step.get("intensity_low"), "hrHigh": step.get("intensity_high")}
+
+
+def step_blocks(steps: list[dict]) -> list[dict]:
+    """Saved coros-mcp steps as Workout Detail blocks: one per top-level item, a repeat group as header "repeat".
+    With 2+ items, an opening single walk is the "warmup" and a closing one the "cooldown" (every run starts and
+    ends with an easy walk); anything else is "plain"."""
+    blocks = []
+    for position, item in enumerate(steps):
+        if "repeat" in item:
+            blocks.append({"header": "repeat", "repeat": item["repeat"],
+                           "steps": [_display_step(step) for step in item["steps"]]})
+            continue
+        step = _display_step(item)
+        header = "plain"
+        if len(steps) >= 2 and step["kind"] == "walk":
+            header = "warmup" if position == 0 else "cooldown" if position == len(steps) - 1 else "plain"
+        blocks.append({"header": header, "repeat": 1, "steps": [step]})
+    return blocks
+
+
 def block_seconds(blocks: list[dict]) -> int:
     """Total seconds of the blocks, counting each repeat."""
     return sum(block["repeat"] * sum(step["duration_s"] for step in block["steps"]) for block in blocks)

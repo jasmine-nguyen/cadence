@@ -5,14 +5,20 @@ import { Text, ScreenScroll, Toggle, Slider, GradientTile } from '@/components';
 import { Bell, Clock, Shoe, Ruler, Pause, RefreshCw, ChevronRight } from '@/components/icons';
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
+import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
+import { formatShoeDistance } from '@/state/units';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
 /** Settings — reminders · shoe threshold · pause · connections. */
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
-  const { auth, settings, setSettings, pausePlan, signOut: endSession } = useStore();
+  const { auth, settings, saveSettings, signOut: endSession } = useStore();
+  const { pause, busy: pausing } = usePlanPause();
   const [pauseOpen, setPauseOpen] = useState(false);
+  // The shoe value while dragging; saved once on release.
+  const [shoeDraft, setShoeDraft] = useState<number | null>(null);
+  const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
 
   const signOut = () =>
     Alert.alert('Sign out?', 'You can sign back in any time.', [
@@ -49,7 +55,7 @@ export default function SettingsScreen() {
           <Row icon={<Bell size={20} color={colors.textSecondary} strokeWidth={1.8} />} label="Daily reminder" divider>
             <Toggle
               value={settings.dailyReminder}
-              onValueChange={(v) => setSettings((s) => ({ ...s, dailyReminder: v }))}
+              onValueChange={(v) => void saveSettings({ dailyReminder: v })}
             />
           </Row>
           <Row icon={<Clock size={20} color={colors.textSecondary} strokeWidth={1.8} />} label="Reminder time">
@@ -70,21 +76,25 @@ export default function SettingsScreen() {
                 </Text>
               </View>
               <Text variant="bodySmall" weight="600" color="accentCyan">
-                {settings.shoeThresholdKm} km
+                {formatShoeDistance(shoeKm, settings.units)}
               </Text>
             </View>
             <Slider
-              value={settings.shoeThresholdKm}
+              value={shoeKm}
               min={300}
               max={800}
               step={10}
-              onChange={(v) => setSettings((s) => ({ ...s, shoeThresholdKm: v }))}
+              onChange={setShoeDraft}
+              onRelease={(v) => {
+                setShoeDraft(null);
+                void saveSettings({ shoeThresholdKm: v });
+              }}
             />
           </View>
           <Row
             icon={<Ruler size={20} color={colors.textSecondary} strokeWidth={1.8} />}
             label="Units"
-            onPress={() => setSettings((s) => ({ ...s, units: s.units === 'km' ? 'mi' : 'km' }))}
+            onPress={() => void saveSettings({ units: settings.units === 'km' ? 'mi' : 'km' })}
           >
             <Text variant="body" weight="500" color="textSecondary">
               {settings.units === 'km' ? 'Kilometres' : 'Miles'}
@@ -117,9 +127,10 @@ export default function SettingsScreen() {
       <PausePlanSheet
         visible={pauseOpen}
         onDismiss={() => setPauseOpen(false)}
-        onConfirm={() => {
+        busy={pausing}
+        onConfirm={(d) => {
           setPauseOpen(false);
-          pausePlan();
+          void pause(d);
         }}
       />
     </View>

@@ -1,7 +1,8 @@
 import type { TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout } from '@/state/data';
-import { formatKm } from '@/state/journey';
-import { TodayState, WeekDay } from '@/state/types';
+import { calendarDay, dayMonth, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
+import { TodayState, Units, WeekDay } from '@/state/types';
+import { formatClock, formatDistance, formatPace } from '@/state/units';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -33,6 +34,8 @@ export interface TodayView {
 const DONE_BRIEFING = 'Run saved from your watch. Rest up and recover well before the next one.';
 
 export interface TodayCard {
+  /** The run's id, for Workout Detail; missing on the seed preview. */
+  id?: string;
   title: string;
   dateLabel: string;
   /** "~40 min"; empty when the run has no planned minutes. */
@@ -41,40 +44,17 @@ export interface TodayCard {
   why: string | null;
 }
 
-const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** An ISO date (YYYY-MM-DD) as a local calendar day, so no time zone shifts it. */
-function calendarDay(iso: string): Date {
-  const [year, month, day] = iso.split('-').map(Number);
-  return new Date(year, month - 1, day);
-}
-
 /** "Wednesday 25 Nov". */
 function dateLabel(iso: string): string {
   const d = calendarDay(iso);
   return `${WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
-/** "20 Nov". */
-function dayMonth(iso: string): string {
-  const d = calendarDay(iso);
-  return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-}
-
-/** Seconds as "24:12", or "1:04:12" from an hour. */
-function clock(seconds: number): string {
-  const s = Math.round(seconds);
-  const mmss = `${Math.floor((s % 3600) / 60)}:${String(s % 60).padStart(2, '0')}`;
-  return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, '0')}` : mmss;
-}
-
-function resultFromReply(result: TodayResult): NonNullable<TodayView['result']> {
+function resultFromReply(result: TodayResult, units: Units): NonNullable<TodayView['result']> {
   return {
-    distance: result.distanceKm ? `${formatKm(result.distanceKm)} km` : '—',
-    time: result.durationS ? clock(result.durationS) : '—',
-    pace: result.avgPaceSPerKm ? `${clock(result.avgPaceSPerKm)} /km` : '—',
+    distance: result.distanceKm ? formatDistance(result.distanceKm, units) : '—',
+    time: result.durationS ? formatClock(result.durationS) : '—',
+    pace: result.avgPaceSPerKm ? formatPace(result.avgPaceSPerKm, units) : '—',
   };
 }
 
@@ -91,6 +71,7 @@ function pausedFromReply(paused: TodayPaused): NonNullable<TodayView['paused']> 
 
 function cardFromReply(workout: TodayWorkout): TodayCard {
   return {
+    id: workout.id,
     title: workout.title,
     dateLabel: dateLabel(workout.date),
     metaLabel: workout.minutes ? `~${workout.minutes} min` : '',
@@ -98,8 +79,8 @@ function cardFromReply(workout: TodayWorkout): TodayCard {
   };
 }
 
-/** The real-data view. Only for a reply with a plan ('empty' has nothing to show). */
-export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }>): TodayView {
+/** The real-data view, in her units. Only for a reply with a plan ('empty' has nothing to show). */
+export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }>, units: Units): TodayView {
   const { number, total, ...overview } = reply.week;
   return {
     strip: reply.strip.map((day) => {
@@ -116,7 +97,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     progress: overview.workoutsTotal ? overview.workoutsDone / overview.workoutsTotal : 0,
     overview,
     workout: reply.workout ? cardFromReply(reply.workout) : null,
-    result: reply.state === 'completed' ? resultFromReply(reply.result) : null,
+    result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
     briefing: DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
   };

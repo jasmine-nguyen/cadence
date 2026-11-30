@@ -1,4 +1,5 @@
-"""Shared row builders for the core tables: each returns an (sql, params) pair for `execute` / `batch`."""
+"""Shared row builders for the core tables (each returns an (sql, params) pair for `execute` / `batch`),
+plus small readers for what tests check after a pause or resume."""
 
 import uuid
 
@@ -17,11 +18,22 @@ def user_row(user_id):
     )
 
 
-def plan_row(plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16"):
+def plan_row(
+    plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16", weeks_total=8, paused_on=None
+):
+    # paused_on only when set: some tests insert before migration 0003 adds it.
+    extra_column, extra_value = (", paused_on", ", ?") if paused_on else ("", "")
     return (
-        "INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total, created_at)"
-        " VALUES (?, ?, '5k', ?, ?, ?, 8, ?)",
-        (plan_id, user_id, days_per_week, status, start_date, CREATED_AT),
+        f"INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total{extra_column},"
+        f" created_at) VALUES (?, ?, '5k', ?, ?, ?, ?{extra_value}, ?)",
+        (plan_id, user_id, days_per_week, status, start_date, weeks_total, *([paused_on] if paused_on else []), CREATED_AT),
+    )
+
+
+def plan_week_row(plan_id, week, title=None, phase=None, deload=0, focus=None):
+    return (
+        "INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)",
+        (plan_id, week, title, phase, deload, focus),
     )
 
 
@@ -63,11 +75,25 @@ def workout_row(
     )
 
 
-def feedback_row(user_id, workout_id, felt):
+def feedback_row(user_id, workout_id, felt, note=None):
     return (
-        "INSERT INTO feedback (id, user_id, workout_id, felt, created_at) VALUES (?, ?, ?, ?, ?)",
-        (new_id(), user_id, workout_id, felt, CREATED_AT),
+        "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (new_id(), user_id, workout_id, felt, note, CREATED_AT),
     )
+
+
+def pause_state(database, plan_id):
+    """The plan's (status, paused_on, paused_until)."""
+    [row] = database.execute("SELECT status, paused_on, paused_until FROM plans WHERE id = ?", (plan_id,))
+    return row["status"], row["paused_on"], row["paused_until"]
+
+
+def planned_dates(database, plan_id):
+    """The plan's planned run dates, earliest first."""
+    rows = database.execute(
+        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,)
+    )
+    return [row["scheduled_date"] for row in rows]
 
 
 def adjustment_row(adjustment_id, user_id, plan_id):

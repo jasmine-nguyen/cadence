@@ -10,15 +10,19 @@ and test it in `tests/test_app_api.py`. The API Gateway route is `$default`, so 
 Terraform change is needed.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend import activity_history
+from backend import activity_history, workout_feedback
 from backend.db import Database
+from backend.plan_overview import build_plan_overview
+from backend.plan_pause import PlanPauseError, pause_plan, resume_first_day, resume_plan
 from backend.today_summary import build_today
+from backend.workout_detail import build_workout, skip_workout
 
 _DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
 
@@ -50,56 +54,194 @@ def get_me(database: Database, request: Request) -> Response:
         "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
         (request.user_id, request.email, datetime.now(timezone.utc).isoformat()),
     )
+    return Response(200, _profile(database, request.user_id))
+
+
+def _profile(database: Database, user_id: str) -> dict[str, Any]:
+    """The `/me` reply for an existing row."""
     row = database.execute(
         "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex"
         " FROM users WHERE id = ?",
-        (request.user_id,),
+        (user_id,),
     )[0]
-    return Response(
-        200,
-        {
-            "id": row["id"],
-            "email": row["email"],
-            "timezone": row["timezone"],
-            "units": row["units"],
-            "reminderTime": row["reminder_time"],
-            "shoeThresholdKm": row["shoe_threshold_km"],
-            "age": row["age"],
-            "weightKg": row["weight_kg"],
-            "heightCm": row["height_cm"],
-            "sex": row["sex"],
-        },
-    )
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "timezone": row["timezone"],
+        "units": row["units"],
+        "reminderTime": row["reminder_time"],
+        "shoeThresholdKm": row["shoe_threshold_km"],
+        "age": row["age"],
+        "weightKg": row["weight_kg"],
+        "heightCm": row["height_cm"],
+        "sex": row["sex"],
+    }
+
+
+# The only settings `PATCH /me` may change: reply key → column. Column names come from here, never the request.
+_SETTINGS_COLUMNS = {"units": "units", "reminderTime": "reminder_time", "shoeThresholdKm": "shoe_threshold_km"}
+_REMINDER_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")  # ASCII digits only: \d takes any script's
+
+
+def _valid_setting(key: str, value: Any) -> bool:
+    if key == "units":
+        return value in ("km", "mi")
+    if key == "reminderTime":  # None turns the reminder off
+        return value is None or (isinstance(value, str) and _REMINDER_TIME.fullmatch(value) is not None)
+    # shoeThresholdKm: the Settings slider's range and step.
+    return type(value) is int and 300 <= value <= 800 and value % 10 == 0
+
+
+def update_me(database: Database, request: Request) -> Response:
+    """Save the given settings (units, reminder time, shoe threshold) and reply with the profile."""
+    change = request.body
+    if (
+        not isinstance(change, dict)
+        or not change
+        or any(key not in _SETTINGS_COLUMNS or not _valid_setting(key, value) for key, value in change.items())
+    ):
+        return Response(400, {"error": "bad settings"})  # fixed text: never echo the input
+    if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
+        return Response(404, {"error": "no profile"})
+    assignments = ", ".join(f"{_SETTINGS_COLUMNS[key]} = ?" for key in change)
+    database.execute(f"UPDATE users SET {assignments} WHERE id = ?", (*change.values(), request.user_id))
+    return Response(200, _profile(database, request.user_id))
+
+
+def _units(database: Database, user_id: str) -> str:
+    """Her saved Units setting, 'km' without a users row (the column's default)."""
+    rows = database.execute("SELECT units FROM users WHERE id = ?", (user_id,))
+    return rows[0]["units"] if rows and rows[0]["units"] else "km"
 
 
 def get_activities(database: Database, request: Request) -> Response:
     """The Activities list: totals and done runs by month, newest first."""
-    return Response(200, activity_history.list_activities(database, request.user_id))
+    units = _units(database, request.user_id)
+    return Response(200, activity_history.list_activities(database, request.user_id, units))
 
 
 def get_activity(database: Database, request: Request) -> Response:
     """One done run's page. Another user's, a not-done or an unknown id is 404."""
-    activity = activity_history.get_activity(database, request.user_id, request.path_params["id"])
+    activity = activity_history.get_activity(
+        database, request.user_id, request.path_params["id"], _units(database, request.user_id)
+    )
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
 
 
-def get_today(database: Database, request: Request) -> Response:
-    """The Today screen, for today in her time zone (Melbourne when unset or unknown). Writes nothing."""
-    rows = database.execute("SELECT timezone FROM users WHERE id = ?", (request.user_id,))
+def _user_today(database: Database, user_id: str) -> date:
+    """Today in her time zone (Melbourne when unset or unknown)."""
+    rows = database.execute("SELECT timezone FROM users WHERE id = ?", (user_id,))
     try:
         zone = ZoneInfo(rows[0]["timezone"] if rows and rows[0]["timezone"] else _DEFAULT_TIMEZONE)
     except (ZoneInfoNotFoundError, ValueError):
         zone = ZoneInfo(_DEFAULT_TIMEZONE)
-    return Response(200, build_today(database, request.user_id, datetime.now(zone).date()))
+    return datetime.now(zone).date()
+
+
+def get_today(database: Database, request: Request) -> Response:
+    """The Today screen, for today in her time zone. Writes nothing."""
+    return Response(200, build_today(database, request.user_id, _user_today(database, request.user_id)))
+
+
+def get_workout(database: Database, request: Request) -> Response:
+    """Workout Detail for one of her plan's runs. A replaced, unplanned, unknown or other user's run is 404."""
+    user_id = request.user_id
+    workout = build_workout(database, user_id, request.path_params["id"], _user_today(database, user_id))
+    return Response(200, workout) if workout else Response(404, {"error": "not found"})
+
+
+def post_workout_skip(database: Database, request: Request) -> Response:
+    """Skip one of her planned runs with a reason (`{"reason": ...}`) and return its refreshed detail."""
+    if not isinstance(request.body, dict):
+        return Response(400, {"error": "expected a JSON object"})
+    user_id = request.user_id
+    status, body = skip_workout(
+        database, user_id, request.path_params["id"], request.body.get("reason"), _user_today(database, user_id)
+    )
+    return Response(status, body)
+
+
+def get_plan(database: Database, request: Request) -> Response:
+    """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
+    return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
+
+
+_PAUSE_DAYS = {"1week": 7, "2weeks": 14, "until-resume": None}  # the pause sheet's choices → days until back
+
+
+def post_plan_pause(database: Database, request: Request) -> Response:
+    """Pause the active plan from today (`{"duration": ...}`) and reply with the refreshed plan.
+
+    1 and 2 weeks save the last day off, so the nightly check resumes the plan by itself.
+    """
+    body = request.body
+    if not isinstance(body, dict) or not isinstance(body.get("duration"), str) or body["duration"] not in _PAUSE_DAYS:
+        return Response(400, {"error": "bad pause"})  # fixed text: never echo the input
+    user_id = request.user_id
+    today = _user_today(database, user_id)
+    days = _PAUSE_DAYS[body["duration"]]
+    try:
+        pause_plan(database, user_id, today, today + timedelta(days=days) if days else None)
+    except PlanPauseError:
+        return Response(409, {"error": "can't pause"})
+    return Response(200, build_plan_overview(database, user_id, today))
+
+
+def post_plan_resume(database: Database, request: Request) -> Response:
+    """Resume the paused plan from tomorrow (the day after from 22:00 Melbourne) and reply with the refreshed plan.
+
+    `resumedFrom` is the first day back.
+    """
+    user_id = request.user_id
+    today = _user_today(database, user_id)
+    # The max keeps resume_plan's "after today" rule if her time zone isn't Melbourne's.
+    first_day = max(resume_first_day(datetime.now(timezone.utc)), today + timedelta(days=1))
+    try:
+        resume_plan(database, user_id, today, first_day)
+    except PlanPauseError:
+        return Response(409, {"error": "can't resume"})
+    return Response(200, {**build_plan_overview(database, user_id, today), "resumedFrom": first_day.isoformat()})
+
+
+def post_workout_feedback(database: Database, request: Request) -> Response:
+    """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text}. Saving again overwrites.
+
+    The reply carries her next planned run (`nextUp`, null when none). Errors never echo the note.
+    """
+    body = request.body
+    if not isinstance(body, dict) or body.get("felt") not in workout_feedback.FELT_VALUES:
+        return Response(400, {"error": "bad request body"})
+    note = body.get("note")
+    if note is not None and not isinstance(note, str):
+        return Response(400, {"error": "bad request body"})
+    note = (note or "").strip() or None
+    if note and len(note) > workout_feedback.NOTE_MAX_CHARS:
+        return Response(400, {"error": "bad request body"})
+    result = workout_feedback.save_feedback(
+        database, request.user_id, request.path_params["id"], body["felt"], note, datetime.now(timezone.utc))
+    if result == "not_found":
+        return Response(404, {"error": "not found"})
+    if result == "not_done":
+        return Response(409, {"error": "workout not done"})
+    next_up = workout_feedback.next_planned_workout(
+        database, request.user_id, _user_today(database, request.user_id))
+    return Response(200, {"felt": body["felt"], "note": note, "nextUp": next_up})
 
 
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
     "GET /me": get_me,
+    "PATCH /me": update_me,
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "GET /workouts/{id}": get_workout,
+    "POST /workouts/{id}/skip": post_workout_skip,
+    "GET /plan": get_plan,
+    "POST /plan/pause": post_plan_pause,
+    "POST /plan/resume": post_plan_resume,
+    "POST /workouts/{id}/feedback": post_workout_feedback,
 }
 
 

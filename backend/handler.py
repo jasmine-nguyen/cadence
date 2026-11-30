@@ -15,20 +15,25 @@ from backend.secrets import SecretsError
 
 
 def handler(event, context):
-    """One invocation is one nightly run. The event is ignored and never logged."""
+    """One invocation is one nightly run. The event is read for one flag only, never logged.
+
+    A manual `{"practice_run": true}` runs a practice night; the schedule's event (`source: schedule`) never does.
+    """
     from backend import nightly  # here, so the API's cold start skips COROS and Claude
 
+    practice = isinstance(event, dict) and event.get("practice_run") is True and event.get("source") != "schedule"
+    label = "nightly practice run" if practice else "nightly run"
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
     try:
-        result = nightly.main()
+        result = nightly.main(["--practice"] if practice else [])  # explicit argv: never Lambda's sys.argv
     except SystemExit as exit_:
         if exit_.code not in (None, 0):
             # fail() already printed the fixed reason to stderr (CloudWatch); mark the run failed.
-            print("nightly run: failed", file=sys.stderr)
+            print(f"{label}: failed", file=sys.stderr)
             raise RuntimeError("nightly run failed") from None
-        print("nightly run: ok")
+        print(f"{label}: ok")
     else:
-        print(f"nightly run: ok · {result.summary()}")
+        print(f"{label}: ok · {result.summary()}")
     return {"status": "ok"}
 
 

@@ -44,7 +44,7 @@ def sample_plan(run_minutes=RUN_MINUTES) -> dict:
     weeks, workouts = [], []
     for index, minutes in enumerate(run_minutes):
         week = index + 1
-        weeks.append({"week": week, "phase": PHASES[index], "deload": week == 4,
+        weeks.append({"week": week, "title": f"Week {week} build", "phase": PHASES[index], "deload": week == 4,
                       "weekly_run_min": minutes * len(RUN_OFFSETS), "focus": "Steady build"})
         for offset in RUN_OFFSETS:
             session_type = {0: "easy_run", 2: "easy_run", 4: "easy_run", 6: "long_easy_run"}[offset]
@@ -54,6 +54,13 @@ def sample_plan(run_minutes=RUN_MINUTES) -> dict:
             workouts.append(_run_workout(day, week, session_type, minutes))
     return {"weeks_total": len(run_minutes), "weeks": weeks, "workouts": workouts,
             "rationale": "Ten weeks from two runs a week: rise slowly, deload in week 4."}
+
+
+def plan_without_week_field(index, field: str) -> dict:
+    """The sample plan with one field left out of one entry of `weeks`."""
+    plan = sample_plan()
+    del plan["weeks"][index][field]
+    return plan
 
 
 def plan_with_workout(index, **changes) -> dict:
@@ -92,6 +99,7 @@ def sample_situation() -> dict:
         "upcoming": [{"workout_id": "w-2", "date": "2026-11-26", "week": 1, "session_type": "easy",
                       "title": "Easy run", "duration_min": 30}],
         "daily": [], "life_events": [], "unplanned_runs": [],
+        "weekly_split": {"run_days": 4, "strength_days": 0}, "later_in_plan_week": [],
     }
 
 

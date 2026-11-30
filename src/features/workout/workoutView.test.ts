@@ -1,0 +1,116 @@
+import type { WorkoutDetailReply } from '@/api/server';
+import { SKIP_WATCH_NOTE, workoutViewFromReply } from '@/features/workout/workoutView';
+
+const walk = (durationS: number) => ({ kind: 'walk' as const, effort: 'easy', durationS, hrLow: 90, hrHigh: 120 });
+
+// Wed 2 Dec 2026, week 3 of 8: a warm-up walk, repeat ×2 of run + walk, then a cool-down walk.
+const reply: WorkoutDetailReply = {
+  id: 'run-to-open',
+  title: 'Easy run',
+  date: '2026-12-02',
+  sessionType: 'easy_run',
+  status: 'planned',
+  skipReason: null,
+  minutes: 15,
+  distanceKm: 2,
+  week: { number: 3, total: 8 },
+  canSkip: true,
+  onWatchToday: false,
+  blocks: [
+    { header: 'warmup', repeat: 1, steps: [walk(300)] },
+    {
+      header: 'repeat',
+      repeat: 2,
+      steps: [{ kind: 'run', effort: 'easy', durationS: 150, hrLow: 100, hrHigh: 135 }, walk(60)],
+    },
+    { header: 'cooldown', repeat: 1, steps: [walk(30)] },
+  ],
+};
+
+describe('workoutViewFromReply', () => {
+  it('shows a planned run with its plan week, date, meta and numbered step blocks', () => {
+    expect(workoutViewFromReply(reply, 'km')).toMatchObject({
+      weekLabel: 'Week 3',
+      dateLabel: '2 DEC 2026',
+      weekdayLabel: 'WED',
+      title: 'Easy run',
+      meta: 'Easy run · 2.0 km · ~15 min',
+      canSkip: true,
+      skippedNote: null,
+      skipWatchNote: null,
+      blocks: [
+        {
+          index: 1,
+          header: 'warmup',
+          title: 'Warm-Up',
+          steps: [{ label: '5 min', detail: 'easy · 90–120 bpm', kind: 'walk' }],
+        },
+        {
+          index: 2,
+          header: 'repeat',
+          repeat: 2,
+          steps: [
+            { label: '2 min 30 s', detail: 'easy · 100–135 bpm', kind: 'run' },
+            { label: '1 min', detail: 'easy · 90–120 bpm', kind: 'walk' },
+          ],
+        },
+        {
+          index: 3,
+          header: 'plain',
+          dimmed: true,
+          steps: [{ label: '30 s', detail: 'easy · 90–120 bpm', kind: 'walk' }],
+        },
+      ],
+    });
+  });
+
+  it.each([
+    // [what changes, reply overrides, units, expected meta, expected skipped note, can skip]
+    ['units set to miles', {}, 'mi', 'Easy run · 1.2 mi · ~15 min', null, true],
+    ['no distance', { distanceKm: null }, 'km', 'Easy run · ~15 min', null, true],
+    ['no distance or minutes', { distanceKm: null, minutes: null }, 'km', 'Easy run', null, true],
+    [
+      'skipped because too busy',
+      { status: 'skipped', skipReason: 'too-busy', canSkip: false },
+      'km',
+      'Easy run · 2.0 km · ~15 min',
+      'Skipped · Too busy today',
+      false,
+    ],
+  ] as const)('with %s, the meta and skipped note follow the reply', (_case, overrides, units, meta, skippedNote, canSkip) => {
+    const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply, units);
+    expect({ meta: view.meta, skippedNote: view.skippedNote, canSkip: view.canSkip }).toEqual({
+      meta,
+      skippedNote,
+      canSkip,
+    });
+  });
+
+  it.each([
+    // [can skip, on the watch today, expected skip-sheet note]
+    [true, true, SKIP_WATCH_NOTE],
+    [true, false, null],
+    [false, true, null],
+  ] as const)(
+    'with canSkip %s and onWatchToday %s, the skip sheet note is %p',
+    (canSkip, onWatchToday, skipWatchNote) => {
+      expect(workoutViewFromReply({ ...reply, canSkip, onWatchToday }, 'km').skipWatchNote).toBe(skipWatchNote);
+    },
+  );
+});
+
+describe('workoutViewFromReply step rows', () => {
+  // [A6] A step Cadence didn't name (no effort) or with no heart-rate band still reads cleanly, and so does a long one.
+  it.each([
+    [{ kind: 'run', effort: null, durationS: 90, hrLow: 140, hrHigh: 150 }, '1 min 30 s', '140–150 bpm'],
+    [{ kind: 'run', effort: 'steady', durationS: 3600, hrLow: null, hrHigh: null }, '60 min', 'steady'],
+    [{ kind: 'walk', effort: null, durationS: 45, hrLow: null, hrHigh: null }, '45 s', undefined],
+  ] as const)('%o reads as %s · %s', (step, label, detail) => {
+    const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] }, 'km');
+    expect(view.blocks).toEqual([{ index: 1, header: 'plain', steps: [{ label, detail, kind: step.kind }] }]);
+  });
+
+  it('a skip with no saved reason still says it was skipped', () => {
+    expect(workoutViewFromReply({ ...reply, status: 'skipped', skipReason: null }, 'km').skippedNote).toBe('Skipped');
+  });
+});

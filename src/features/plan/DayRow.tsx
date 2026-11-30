@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { Text } from '@/components';
 import { Check, Moon, Plus, RunFigure, GripDots } from '@/components/icons';
+import { titleCaseWeekday } from '@/state/dates';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, alpha } from '@/theme';
 
@@ -52,7 +53,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
         <View style={styles.targetGhost}>
           <Plus size={16} color={colors.accentCyan} strokeWidth={2} />
           <Text variant="meta" weight="600" color="accentCyan">
-            Drop here — move to {titleCase(day.weekday)}
+            Drop here — move to {titleCaseWeekday(day.weekday)}
           </Text>
         </View>
       </View>
@@ -61,6 +62,8 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
 
   const isToday = day.status === 'today';
   const isDone = day.status === 'done';
+  // Missed or on hold: muted, never draggable.
+  const isMuted = day.status === 'skipped' || day.status === 'onhold';
 
   if (day.type === 'rest') {
     return (
@@ -84,7 +87,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
   const iconColor = day.type === 'long' ? colors.gold : isToday ? colors.accentCyan : colors.textSecondary;
 
   return (
-    <View style={[styles.row, dimmed && styles.dim]}>
+    <View style={[styles.row, (dimmed || isMuted) && styles.dim]}>
       <DayColumn day={day} />
       <Pressable
         onLongPress={onLongPress}
@@ -117,14 +120,10 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
             </Text>
           ) : null}
         </View>
-        {showGrip && !isDone ? <GripDots size={16} color={colors.textMuted} /> : null}
+        {showGrip && !isDone && !isMuted ? <GripDots size={16} color={colors.textMuted} /> : null}
       </Pressable>
     </View>
   );
-}
-
-function titleCase(s: string) {
-  return s.charAt(0) + s.slice(1).toLowerCase();
 }
 
 const styles = StyleSheet.create({

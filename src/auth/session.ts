@@ -1,5 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
-import { AuthError, refresh, SOMETHING_WENT_WRONG, type Tokens } from './cognito';
+import { AuthError, refresh, revokeToken, SOMETHING_WENT_WRONG, type Tokens } from './cognito';
 
 /**
  * The login, kept in the iOS keychain so Jas stays logged in. Two separate
@@ -28,12 +28,15 @@ export async function saveSession(email: string, tokens: Tokens): Promise<void> 
   remember(tokens);
 }
 
+/** Forgets the login on this phone, then revokes it with Cognito (best effort: offline still signs out). */
 export async function clearSession(): Promise<void> {
   generation += 1;
   current = null;
   inFlight = null;
+  const refreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
   await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
   await SecureStore.deleteItemAsync(EMAIL_KEY);
+  if (refreshToken) await revokeToken(refreshToken).catch(() => {});
 }
 
 /** The stored login, if any. No network: an offline start stays logged in. */

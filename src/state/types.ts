@@ -53,7 +53,6 @@ export interface PlanState {
   /** The weekly split this plan was built with (rules: `src/state/weeklySplit.ts`). */
   runDaysPerWeek: number;
   strengthDaysPerWeek: number;
-  pausedAt: string | null;
   progress: PlanProgress;
   week: WeekDay[];
 }
@@ -157,11 +156,16 @@ export interface Activity {
   splits: Split[];
 }
 
-/** The Activities list from the server: totals, then done runs by month, newest first. */
+/** The Activities list from the server: totals, then done runs by month, newest first, in `units`. */
 export interface ActivityHistory {
-  summary: { runs: number; totalKm: string; movingTime: string };
+  units: Units;
+  /** totalKm is always km (kept for older builds); totalDistance is in `units`. */
+  summary: { runs: number; totalKm: string; totalDistance: string; movingTime: string };
   months: { label: string; activities: Activity[] }[];
 }
+
+/** One run's page from the server: distance, pace and splits in `units`. */
+export type ActivityDetail = Activity & { units: Units };
 
 // --- Insights ----------------------------------------------------------------
 export interface InsightsData {
@@ -175,10 +179,12 @@ export interface InsightsData {
 }
 
 // --- Settings ----------------------------------------------------------------
+export type Units = 'km' | 'mi';
+
 export interface SettingsState {
   dailyReminder: boolean;
   reminderTime: string;
-  units: 'km' | 'mi';
+  units: Units;
   shoeThresholdKm: number;
   corosConnected: boolean;
 }

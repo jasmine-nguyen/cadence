@@ -30,6 +30,8 @@ from datetime import date, datetime, timedelta
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
+from backend.run_splits import cut_into_splits
+
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 CADENCE_WORKOUT_PREFIX = "Cadence · "
 COROS_RUN_SPORT_TYPE = 100  # coros-mcp rejects wire id 1 for runs
@@ -134,19 +136,7 @@ def _km_splits(detail) -> list[dict]:
     ]
     if km_groups:
         return [{"km": round(km, 2), "seconds": round(seconds)} for km, seconds in laps]
-    # shortcut: assumes an even pace inside each lap; good enough for per-step laps of a few minutes.
-    splits, km, seconds = [], 0.0, 0.0
-    for lap_km, lap_s in laps:
-        pace = lap_s / lap_km
-        while km + lap_km >= 1 - 1e-9:
-            share = 1 - km
-            splits.append({"km": 1.0, "seconds": round(seconds + share * pace)})
-            lap_km -= share
-            km, seconds = 0.0, 0.0
-        km, seconds = km + lap_km, seconds + lap_km * pace
-    if round(km, 2) > 0:
-        splits.append({"km": round(km, 2), "seconds": round(seconds)})
-    return splits
+    return [{"km": round(km, 2), "seconds": round(seconds)} for km, seconds in cut_into_splits(laps, 1.0)]
 
 
 class ScheduledEntry(TypedDict):

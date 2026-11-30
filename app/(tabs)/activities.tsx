@@ -2,62 +2,53 @@ import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, ScreenScroll, StatTile } from '@/components';
+import { Text, ScreenScroll, StatTile, ServerLoadState } from '@/components';
 import { RunFigure, RefreshCw } from '@/components/icons';
 import { TabHeader } from '@/features/TabHeader';
 import { ActivityRow } from '@/features/activities/ActivityRow';
 import { fetchActivities } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
+import { serverLoadState } from '@/api/serverLoadState';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
 /** Activities — completed-run history from the server · list / empty / error (detail is a pushed route). */
 export default function Activities() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { data, error, loading, reload } = useServerData(fetchActivities);
+  const result = useServerData(fetchActivities);
+  const { data } = result;
   const [showEmpty, setShowEmpty] = useState(false);
 
-  const failed = !showEmpty && !data && !!error;
-  const empty = showEmpty || failed || (!!data && data.months.length === 0);
+  const state = showEmpty ? 'empty' : serverLoadState(result, (d) => d.months.length === 0);
 
   return (
     <View style={styles.root}>
-      {empty ? (
+      {state !== 'ready' || !data ? (
+        // `data` is set whenever the state is ready; the `!data` check only narrows its type.
         <>
           <TabHeader title="Activities" />
-          <View style={styles.emptyWrap}>
-            <View style={styles.emptyTile}>
-              <RunFigure size={46} color={colors.accentGreen} strokeWidth={1.5} />
-            </View>
-            <Text variant="h1" center style={styles.emptyTitle}>
-              {failed ? "Couldn't load your runs" : 'No runs yet'}
-            </Text>
-            <Text variant="body" color="textSecondary" center style={styles.emptyCopy}>
-              {failed
-                ? 'Check your connection and try again.'
-                : 'Your completed sessions will show up here — with distance, pace and how each one felt.'}
-            </Text>
-            {failed ? (
-              <Button label="Try again" full={false} loading={loading} onPress={reload} style={styles.emptyCta} />
-            ) : (
-              <Button
-                label="Go to today's workout"
-                full={false}
-                onPress={() => router.push('/(tabs)')}
-                style={styles.emptyCta}
-              />
-            )}
-          </View>
+          <ServerLoadState
+            state={state === 'ready' ? 'loading' : state}
+            onRetry={result.reload}
+            empty={{
+              icon: (
+                <View style={styles.emptyTile}>
+                  <RunFigure size={46} color={colors.accentGreen} strokeWidth={1.5} />
+                </View>
+              ),
+              title: 'No runs yet',
+              message: 'Your completed sessions will show up here — with distance, pace and how each one felt.',
+              action: { label: "Go to today's workout", onPress: () => router.push('/(tabs)') },
+            }}
+          />
         </>
-      ) : !data ? (
-        <TabHeader title="Activities" />
       ) : (
         <>
           {/* No filter icon: the design never draws the filter, and a few runs a month don't need one. */}
           <TabHeader title="Activities">
             <View style={styles.summary}>
               <StatTile value={`${data.summary.runs}`} label="runs" />
-              <StatTile value={data.summary.totalKm} suffix=" km" label="total" />
+              <StatTile value={data.summary.totalDistance} suffix={` ${data.units}`} label="total" />
               <StatTile value={data.summary.movingTime} suffix=" h" label="moving" />
             </View>
           </TabHeader>
@@ -70,7 +61,7 @@ export default function Activities() {
                 </Text>
                 <View style={styles.list}>
                   {month.activities.map((a) => (
-                    <ActivityRow key={a.id} activity={a} onPress={() => router.push(`/activity/${a.id}`)} />
+                    <ActivityRow key={a.id} activity={a} units={data.units} onPress={() => router.push(`/activity/${a.id}`)} />
                   ))}
                 </View>
               </View>
@@ -83,7 +74,7 @@ export default function Activities() {
         <Pressable style={styles.devPill} onPress={() => setShowEmpty((v) => !v)}>
           <RefreshCw size={13} color={colors.textSecondary} strokeWidth={2} />
           <Text variant="meta" weight="600" color="textSecondary">
-            {empty ? 'empty' : 'list'}
+            {state === 'empty' ? 'empty' : 'list'}
           </Text>
         </Pressable>
       )}
@@ -98,7 +89,6 @@ const styles = StyleSheet.create({
   monthGroup: { marginBottom: 22 },
   month: { letterSpacing: 0.4, marginBottom: 10 },
   list: { gap: 10 },
-  emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 44 },
   emptyTile: {
     width: 96,
     height: 96,
@@ -106,11 +96,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.cardInset,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 26,
   },
-  emptyTitle: { fontSize: 24, marginBottom: 12 },
-  emptyCopy: { marginBottom: 30 },
-  emptyCta: { paddingHorizontal: 34 },
   devPill: {
     position: 'absolute',
     right: 10,

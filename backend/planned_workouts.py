@@ -94,24 +94,41 @@ def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
     return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
 
 
+def plan_week(start: date, day: date) -> int:
+    """The plan week `day` falls in, week 1 being the 7 days from `start`; 0 or less before the plan starts."""
+    return (day - start).days // 7 + 1
+
+
 def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     """The plan week `day` falls in, counted from `start_date` (ISO) and clamped to 1..weeks_total."""
-    elapsed = (day - date.fromisoformat(start_date)).days
-    return min(max(elapsed // 7 + 1, 1), weeks_total)
+    return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)
 
 
 def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:
     """The plan's runs from first_day to last_day (ISO dates) that aren't replaced, with their WHY TODAY
     (`why_today`, else the linked adjustment's `reason`) and actuals; by date, oldest row first."""
     return database.execute(
-        "SELECT w.id, w.scheduled_date, w.title, w.steps_json, w.planned_duration_s, w.status, w.session_type,"
-        " w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
+        "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.status,"
+        " w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
         " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
         " WHERE w.user_id = ? AND w.plan_id = ? AND w.scheduled_date BETWEEN ? AND ?"
         " AND w.status IN ('planned', 'done', 'missed', 'skipped')"
         " ORDER BY w.scheduled_date, w.created_at, w.id",
         (user_id, plan_id, first_day, last_day),
     )
+
+
+DAY_PREFERENCE = ("done", "planned", "missed")
+
+
+def pick_day_workout(rows: list[dict], preference: tuple[str, ...] = DAY_PREFERENCE) -> dict | None:
+    """The day's one run from its rows: the first status in `preference` wins (a done run over a planned
+    one, then missed); None when no row has one of those statuses."""
+    for status in preference:
+        for row in rows:
+            if row["status"] == status:
+                return row
+    return None
 
 
 def _step_minutes(steps: list[dict]) -> float:

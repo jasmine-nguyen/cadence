@@ -1,0 +1,97 @@
+import type { WorkoutDetailReply, WorkoutStepBlock } from '@/api/server';
+import { seedWorkout } from '@/state/data';
+import { calendarDay, MONTHS, WEEKDAYS } from '@/state/dates';
+import { IntervalStep, SkipReason, Units, WorkoutBlock } from '@/state/types';
+import { formatDistance } from '@/state/units';
+
+/** The skip sheet's reasons, also shown in the "Skipped · …" note. Values match the database's skip_reason. */
+export const REASONS: { value: SkipReason; label: string }[] = [
+  { value: 'not-up-to-it', label: 'Not feeling up to it' },
+  { value: 'too-busy', label: 'Too busy today' },
+  { value: 'injury', label: 'Injury / not recovered' },
+];
+
+/** The skip sheet's line when today's run is already on the watch: a skip can't take it off. */
+export const SKIP_WATCH_NOTE = "Today's run stays on your watch. Just ignore it.";
+
+/** What Workout Detail shows, from the server's reply or from the seed (dev preview). */
+export interface WorkoutView {
+  weekLabel: string;
+  /** "2 DEC 2026". */
+  dateLabel: string;
+  /** "WED". */
+  weekdayLabel: string;
+  title: string;
+  /** Distance in her units, e.g. "Easy run · 2.0 km · ~15 min". */
+  meta: string;
+  canSkip: boolean;
+  /** "Skipped · Too busy today"; null unless she skipped it. */
+  skippedNote: string | null;
+  /** Shown in the skip sheet; null unless today's run is already on the watch. */
+  skipWatchNote: string | null;
+  blocks: WorkoutBlock[];
+  /** Only the seed preview has a weather card. */
+  weather?: { summary: string; detail: string };
+}
+
+/** Seconds as "5 min", "30 s" or "2 min 30 s". */
+function durationLabel(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (!minutes) return `${rest} s`;
+  return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
+}
+
+function stepFromReply(step: WorkoutStepBlock['steps'][number]): IntervalStep {
+  const band = step.hrLow != null && step.hrHigh != null ? `${step.hrLow}–${step.hrHigh} bpm` : null;
+  const detail = [step.effort, band].filter(Boolean).join(' · ');
+  return { label: durationLabel(step.durationS), detail: detail || undefined, kind: step.kind };
+}
+
+function blockFromReply(block: WorkoutStepBlock, i: number): WorkoutBlock {
+  const steps = block.steps.map(stepFromReply);
+  const index = i + 1;
+  if (block.header === 'warmup') return { index, header: 'warmup', title: 'Warm-Up', steps };
+  if (block.header === 'repeat') return { index, header: 'repeat', repeat: block.repeat, steps };
+  if (block.header === 'cooldown') return { index, header: 'plain', dimmed: true, steps };
+  return { index, header: 'plain', steps };
+}
+
+export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): WorkoutView {
+  const d = calendarDay(reply.date);
+  const reason = REASONS.find((r) => r.value === reply.skipReason);
+  return {
+    weekLabel: `Week ${reply.week.number}`,
+    dateLabel: `${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}`,
+    weekdayLabel: WEEKDAYS[d.getDay()],
+    title: reply.title,
+    meta: [
+      reply.title,
+      reply.distanceKm ? formatDistance(reply.distanceKm, units) : null,
+      reply.minutes ? `~${reply.minutes} min` : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    canSkip: reply.canSkip,
+    skippedNote: reply.status === 'skipped' ? `Skipped${reason ? ` · ${reason.label}` : ''}` : null,
+    skipWatchNote: reply.canSkip && reply.onWatchToday ? SKIP_WATCH_NOTE : null,
+    blocks: reply.blocks.map(blockFromReply),
+  };
+}
+
+/** The designed sample run, for the dev preview (no id). */
+export function workoutViewFromSeed(): WorkoutView {
+  const w = seedWorkout;
+  return {
+    weekLabel: 'Week 1',
+    dateLabel: '15 JUL 2026',
+    weekdayLabel: 'WED',
+    title: w.title,
+    meta: `${w.title} · ${w.distanceLabel} · ${w.durationLabel}`,
+    canSkip: true,
+    skippedNote: null,
+    skipWatchNote: null,
+    blocks: w.blocks,
+    weather: w.weather,
+  };
+}
