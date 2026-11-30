@@ -24,10 +24,6 @@ def _melbourne_7am(offset):
     return datetime.combine(date.fromisoformat(melbourne_day(offset)), time(7), MELBOURNE).isoformat()
 
 
-def _seed(database, *workouts):
-    return seed_user_plan(database, *workouts)[0]
-
-
 def _saved(database, user_id):
     rows = database.execute(
         "SELECT id, actual_started_at, actual_splits_json FROM workouts WHERE user_id = ?", (user_id,)
@@ -56,7 +52,7 @@ def test_older_done_runs_get_their_start_time_and_splits_once_and_saved_values_a
         return dict(workout_id=workout_id, day=melbourne_day(offset), status="done", coros_activity_id=workout_id,
                     **extra)
 
-    user_id = _seed(
+    user_id, _ = seed_user_plan(
         database,
         done("planned", -10),
         done("one-off", -10, plan_id=None),
@@ -107,8 +103,8 @@ def test_command_dry_run_saves_nothing_and_failures_exit_with_fixed_messages(bac
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     coros.add_activity(-4, activity_id="older-run", hour=7)
-    user_id = _seed(database, dict(workout_id="older-run", day=melbourne_day(-4), status="done",
-                                   coros_activity_id="older-run"))
+    user_id, _ = seed_user_plan(database, dict(workout_id="older-run", day=melbourne_day(-4), status="done",
+                                                coros_activity_id="older-run"))
     monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
 
     def run(*argv, secrets=CREDS):
@@ -153,7 +149,7 @@ def test_command_fills_only_the_chosen_users_runs_and_prints_counts(backend_db, 
     coros.install(monkeypatch)
     coros.add_activity(-4, activity_id="hers", hour=7)
     coros.add_activity(-4, activity_id="theirs", hour=8)
-    user_id = _seed(database, dict(workout_id="hers", day=melbourne_day(-4), status="done", coros_activity_id="hers"))
+    user_id, _ = seed_user_plan(database, dict(workout_id="hers", day=melbourne_day(-4), status="done", coros_activity_id="hers"))
     other_id, _ = seed_user_plan(database, dict(workout_id="theirs", day=melbourne_day(-4), status="done",
                                                 coros_activity_id="theirs"))
     monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
@@ -185,7 +181,7 @@ def test_coros_list_failure_keeps_dates_already_saved_and_a_rerun_finishes(backe
     coros.install(monkeypatch)
     coros.add_activity(-10, activity_id="early", hour=7)
     coros.add_activity(-3, activity_id="late", hour=7)
-    user_id = _seed(
+    user_id, _ = seed_user_plan(
         database,
         dict(workout_id="early", day=melbourne_day(-10), status="done", coros_activity_id="early"),
         dict(workout_id="late", day=melbourne_day(-3), status="done", coros_activity_id="late"),
