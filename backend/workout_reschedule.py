@@ -52,10 +52,10 @@ def _parse_date(text: str) -> date | None:
 
 def _breaks_rules(database: Database, user_id: str, start: date, origin: date, moves: dict[str, date]) -> str | None:
     """The code of the first week rule the moves newly break, or None. The week's planned and done runs count,
-    plus the day before its Monday and the day after its Sunday (runs in a row across the edges)."""
+    plus two days either side (three runs in a row across the edges)."""
     monday = start + timedelta(weeks=plan_week(start, origin) - 1)
-    held = read_held_workouts(database, user_id, (monday - timedelta(days=1)).isoformat(),
-                              (monday + timedelta(days=7)).isoformat())
+    held = read_held_workouts(database, user_id, (monday - timedelta(days=2)).isoformat(),
+                              (monday + timedelta(days=8)).isoformat())
 
     def items(moved: dict[str, date]) -> list[dict]:
         result = []

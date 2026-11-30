@@ -1546,3 +1546,92 @@ def test_a_move_whose_run_the_nightly_check_saves_meanwhile_saves_nothing_and_a_
     moved = _reschedule(database, sub, "thu", {"date": "2026-12-04"})
     assert moved.status == 200
     assert sorted(_live_runs(database, plan_id)) == ["2026-12-04", "2026-12-05"]
+
+
+def test_a_move_of_a_run_she_cant_move_or_that_breaks_the_weeks_rules_saves_nothing(
+    backend_db, monkeypatch
+):
+    # Tue 1 Dec at 21:00 Melbourne: the earliest move day is Wed 2. Week 3 is Mon 30 Nov - Sun 6 Dec.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+    # [A5] No plan: the Plan reply has no earliest move day.
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}
+    plan_id, stranger, stranger_plan = new_id(), new_id(), new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-30", workout_id="stale-mon"),  # still planned, before today
+        workout_row(sub, plan_id, day="2026-12-01", workout_id="skipped-tue", status="skipped"),
+        workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", coros_name="Cadence · Easy run · 30 min"),
+        workout_row(sub, plan_id, day="2026-12-03", workout_id="missed-thu", status="missed"),
+        workout_row(sub, plan_id, day="2026-12-05", workout_id="skipped-sat", status="skipped"),
+        workout_row(sub, plan_id, day="2026-12-06", workout_id="sun"),
+        workout_row(sub, plan_id, day="2026-12-07", workout_id="mon2"),
+        workout_row(sub, plan_id, day="2026-12-10", workout_id="thu2"),
+        user_row(stranger),
+        plan_row(stranger_plan, stranger),
+        workout_row(stranger, stranger_plan, day="2026-12-09", workout_id="theirs"),
+    ])
+
+    def saved():
+        rows = database.execute("SELECT id, scheduled_date, status FROM workouts ORDER BY id")
+        return [tuple(r.values()) for r in rows], database.execute("SELECT id FROM adjustments")
+
+    before = saved()
+    cant_move = {"error": "can't move this run"}
+    cases = [
+        # [A3] (what's wrong, workout id, new date, expected status, expected body)
+        ("a planned run dated before today", "stale-mon", "2026-12-04", 409, cant_move),
+        ("a skipped run", "skipped-tue", "2026-12-04", 409, cant_move),
+        ("a missed run", "missed-thu", "2026-12-04", 409, cant_move),
+        ("a target holding a missed run", "wed", "2026-12-03", 409, cant_move),
+        ("a target holding a skipped run", "wed", "2026-12-05", 409, cant_move),
+        ("another user's run", "theirs", "2026-12-11", 404, {"error": "not found"}),
+        ("a date that doesn't exist", "wed", "2026-02-30", 400, {"error": "bad date"}),
+        ("a date with non-ASCII digits", "wed", "２０２６-12-04", 400, {"error": "bad date"}),
+        ("three in a row across the Monday edge (Sun 6, Mon 7, Tue 8)", "thu2", "2026-12-08", 409,
+         {"error": "breaks the week's rules", "rule": "three_in_a_row"}),
+        ("the same date: a no-op", "wed", "2026-12-02", 200, {"stillOnWatch": None}),
+    ]
+    for case, workout_id, new_date, status, body in cases:
+        response = _reschedule(database, sub, workout_id, {"date": new_date})
+        assert response.status == status, case
+        if status != 200:
+            assert response.body == body, case
+        assert saved() == before, case
+
+    # [A6] At 22:30 tonight's watch update has run: moving tomorrow's synced run says the watch still shows it
+    # tomorrow. The copy carries no COROS name, so the nightly sync puts it on the watch.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 12, 1, 11, 30, tzinfo=timezone.utc)))
+    late = _reschedule(database, sub, "wed", {"date": "2026-12-04"})
+    assert late.status == 200
+    assert (late.body["watchUpdate"], late.body["stillOnWatch"], late.body["earliestMoveDate"]) == (
+        "tomorrow_night", "2026-12-02", "2026-12-03")
+    [copy] = database.execute("SELECT scheduled_date, status, coros_name FROM workouts WHERE adjustment_id IS NOT NULL")
+    assert copy == {"scheduled_date": "2026-12-04", "status": "planned", "coros_name": None}
+
+    # [A5] The Plan, pause and resume replies all carry the earliest move day.
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body["earliestMoveDate"] == (
+        "2026-12-03")
+    assert _plan_change(database, sub, "pause", {"duration": "until-resume"}).body["earliestMoveDate"] == "2026-12-03"
+    assert _plan_change(database, sub, "resume").body["earliestMoveDate"] == "2026-12-03"
+
+
+def test_a_run_moved_onto_a_weeks_first_or_last_day_next_to_two_runs_past_its_edge_is_refused(
+    backend_db, monkeypatch
+):
+    # [A4] Tue 1 Dec at 21:00 Melbourne. Week 4 is Mon 7 - Sun 13. Next week has runs on Mon 14 and Tue 15, and
+    # week 6 (Mon 21 - Sun 27) follows week 5's Sat 19 and Sun 20 runs. Moving Thu 10 onto Sun 13, or Thu 24 onto
+    # Mon 21, makes three run days in a row with two runs past the week's edge.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=f"2026-12-{day}", workout_id=f"dec-{day}") for day in (10, 14, 15, 19, 20, 24)])
+    before = _live_runs(database, plan_id)
+
+    for case, workout_id, new_date in [("onto a Sunday", "dec-10", "2026-12-13"),
+                                       ("onto a Monday", "dec-24", "2026-12-21")]:
+        response = _reschedule(database, sub, workout_id, {"date": new_date})
+        assert (response.status, response.body) == (
+            409, {"error": "breaks the week's rules", "rule": "three_in_a_row"}), case
+        assert _live_runs(database, plan_id) == before, case

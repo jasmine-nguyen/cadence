@@ -324,8 +324,7 @@ def check_reschedule(before: list[dict], after: list[dict], split) -> list[tuple
     """(rule code, problem) for each week rule a moved run breaks that the week didn't already break.
 
     `before` and `after` are the plan week's planned and done items (`{date, week, session_type, title}`) before
-    and after the move, plus the day before its Monday and the day after its Sunday so runs in a row count across
-    the week's edges. `split` is the plan's WeeklySplit. The edge days never move, so their weeks' problems drop out.
+    and after the move, plus two days either side so three runs in a row count across the week's edges. `split` is the plan's WeeklySplit. The edge days never move, so their weeks' problems drop out.
     """
     def problems(items: list[dict]) -> list[tuple[str, str]]:
         weeks = sorted({item["week"] for item in items})
