@@ -6,9 +6,8 @@ and run + strength days leave at least one rest day.
 
 import pytest
 
-from backend import db
 from backend.weekly_split import WeeklySplit, WeeklySplitError, check_weekly_split, read_weekly_split
-from tests.support.core_rows import new_id, plan_row, user_row
+from tests.support.core_rows import new_id, plan_row, seed_user_with_plan
 
 
 @pytest.mark.parametrize(
@@ -50,18 +49,11 @@ def test_an_impossible_week_is_refused_naming_each_problem(run_days, strength_da
 def test_read_returns_the_users_current_plan_even_when_paused_and_ignores_other_users_and_old_plans(backend_db):
     # [A1] Seam: `read_weekly_split(database, user_id)` on local SQLite and the fake Turso.
     database = backend_db[0]
-    db.apply_migrations(database)
-    jas, other, paused_id, other_id = new_id(), new_id(), new_id(), new_id()
+    jas, paused_id = seed_user_with_plan(database, status="paused", days_per_week=2, strength_days_per_week=3)
+    other, other_id = seed_user_with_plan(database, days_per_week=4, strength_days_per_week=1)
     database.batch([
-        user_row(jas),
-        user_row(other),
         plan_row(new_id(), jas, status="replaced"),
-        plan_row(new_id(), jas, status="finished"),
-        plan_row(paused_id, jas, status="paused"),
-        plan_row(other_id, other),
-        ("UPDATE plans SET days_per_week = 6, strength_days_per_week = 1 WHERE status = 'finished'", ()),
-        ("UPDATE plans SET days_per_week = 2, strength_days_per_week = 3 WHERE id = ?", (paused_id,)),
-        ("UPDATE plans SET days_per_week = 4, strength_days_per_week = 1 WHERE id = ?", (other_id,)),
+        plan_row(new_id(), jas, status="finished", days_per_week=6, strength_days_per_week=1),
     ])
 
     assert read_weekly_split(database, jas) == WeeklySplit(run_days=2, strength_days=3)

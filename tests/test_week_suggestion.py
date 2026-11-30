@@ -18,7 +18,7 @@ import pytest
 
 from backend import db, secrets, week_suggestion
 from tests.support import fake_secrets_manager
-from tests.support.core_rows import new_id, plan_row, user_row
+from tests.support.core_rows import seed_user_with_plan
 from tests.support.fake_claude_client import FakeClient, text_block
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.fake_coros_api import FakeCorosCalendar, unreadable_secret
@@ -395,9 +395,7 @@ def current_plan(tmp_path, monkeypatch):
     """main()'s database: a local SQLite file with one user and an active 4-run, 0-strength plan.
     Returns (database, plan_id)."""
     database = db.connect({}, local_path=tmp_path / "data" / "cadence.db")
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    database.batch([user_row(user_id), plan_row(plan_id, user_id)])
+    _, plan_id = seed_user_with_plan(database)
     monkeypatch.setattr(week_suggestion, "connect", lambda creds: database)
     return database, plan_id
 
