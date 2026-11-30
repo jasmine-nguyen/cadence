@@ -34,6 +34,8 @@ export interface TodayView {
 const DONE_BRIEFING = 'Run saved from your watch. Rest up and recover well before the next one.';
 
 export interface TodayCard {
+  /** The run's id, for Workout Detail; missing on the seed preview. */
+  id?: string;
   title: string;
   dateLabel: string;
   /** "~40 min"; empty when the run has no planned minutes. */
@@ -76,6 +78,7 @@ function pausedFromReply(paused: TodayPaused): NonNullable<TodayView['paused']> 
 
 function cardFromReply(workout: TodayWorkout): TodayCard {
   return {
+    id: workout.id,
     title: workout.title,
     dateLabel: dateLabel(workout.date),
     metaLabel: workout.minutes ? `~${workout.minutes} min` : '',

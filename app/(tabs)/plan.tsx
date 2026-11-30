@@ -6,13 +6,13 @@ import {
   PanResponder,
   StyleSheet,
   LayoutChangeEvent,
-  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, ScreenScroll, StatTile, Chip } from '@/components';
+import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState } from '@/components';
 import { Pause } from '@/components/icons';
 import { fetchPlan } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
+import { serverLoadState } from '@/api/serverLoadState';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { PlanView, toPlanView } from '@/features/plan/planView';
@@ -29,7 +29,9 @@ const ALL_WEEKS = -1;
 export default function Plan() {
   const insets = useSafeAreaInsets();
   const { plan, pausePlan, resumePlan } = useStore();
-  const { data, error, loading, reload } = useServerData(fetchPlan);
+  const result = useServerData(fetchPlan);
+  const { data } = result;
+  const state = serverLoadState(result, (d) => 'state' in d);
   const view = useMemo(() => (data && !('state' in data) ? toPlanView(data) : null), [data]);
   // Pause/Resume are still local-only (the sheet), so a local pause shows too.
   const paused = !!view && (view.paused || plan.status === 'paused');
@@ -44,32 +46,18 @@ export default function Plan() {
       : Math.min(tab ?? view.currentWeekIndex, view.weeks.length - 1);
 
   let body: React.ReactNode;
-  if (!view) {
+  if (state !== 'ready' || !view) {
+    // `view` is set whenever the state is ready; the `!view` check only narrows its type.
     body = (
-      <View style={styles.message}>
-        {!data && loading ? (
-          <ActivityIndicator color={colors.textSecondary} />
-        ) : !data && error ? (
-          <>
-            <Text variant="h2" center>
-              {"Couldn't load your plan"}
-            </Text>
-            <Text variant="body" color="textSecondary" center>
-              Check your connection and try again.
-            </Text>
-            <Button label="Try again" full={false} loading={loading} onPress={reload} />
-          </>
-        ) : (
-          <>
-            <Text variant="h2" center>
-              No plan yet
-            </Text>
-            <Text variant="body" color="textSecondary" center>
-              Your weeks show up here once your plan is made.
-            </Text>
-          </>
-        )}
-      </View>
+      <ServerLoadState
+        state={state === 'ready' ? 'empty' : state}
+        onRetry={result.reload}
+        empty={{
+          title: 'No plan yet',
+          message: 'Your weeks show up here once your plan is made.',
+          titleVariant: 'h2',
+        }}
+      />
     );
   } else if (paused) {
     body = <PausedPlan view={view} onResume={resumePlan} />;
@@ -428,7 +416,6 @@ const styles = StyleSheet.create({
   tabs: { paddingHorizontal: screenPadding.content, gap: 8 },
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
-  message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 32 },
   weekWrap: { flex: 1 },
   dayList: { paddingTop: 16, gap: 9 },
 

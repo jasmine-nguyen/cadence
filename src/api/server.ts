@@ -1,7 +1,7 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
-import type { Activity, ActivityHistory, FeltRating, GoalType } from '@/state/types';
+import type { Activity, ActivityHistory, FeltRating, GoalType, SkipReason } from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -18,13 +18,25 @@ export class ServerError extends Error {
   }
 }
 
+/** A server call failed because the login isn't Jas's or has expired: sign out, don't retry. */
+export function loginRefused(e: unknown): boolean {
+  return (
+    (e instanceof ServerError && e.kind === 'notAllowed') ||
+    (e instanceof AuthError && e.kind === 'signedOut')
+  );
+}
+
 async function send(path: string, init: RequestInit, forceRefresh: boolean): Promise<Response> {
   // The raw ID token: the server's JWT check expects it, and refuses the access token.
   const idToken = await getIdToken(forceRefresh);
   try {
     return await fetch(`${cadenceConfig.apiUrl}${path}`, {
       ...init,
-      headers: { ...init.headers, Authorization: `Bearer ${idToken}` },
+      headers: {
+        ...init.headers,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        Authorization: `Bearer ${idToken}`,
+      },
     });
   } catch {
     throw new AuthError('offline', OFFLINE_MESSAGE);
@@ -54,6 +66,14 @@ export interface Me {
 
 export function fetchMe(): Promise<Me> {
   return serverFetch<Me>('/me');
+}
+
+/** The settings `PATCH /me` saves; `reminderTime` is 'HH:MM', null = off. */
+export type SettingsChange = Partial<Pick<Me, 'units' | 'reminderTime' | 'shoeThresholdKm'>>;
+
+/** Saves the given settings; replies with the whole profile, like `fetchMe`. */
+export function updateMe(change: SettingsChange): Promise<Me> {
+  return serverFetch<Me>('/me', { method: 'PATCH', body: JSON.stringify(change) });
 }
 
 export function fetchActivities(): Promise<ActivityHistory> {
@@ -118,6 +138,52 @@ export type TodayReply =
 
 export function fetchToday(): Promise<TodayReply> {
   return serverFetch<TodayReply>('/today');
+}
+
+/** One block of a run, rebuilt from the steps sent to the watch. A block done once has `repeat` 1. */
+export interface WorkoutStepBlock {
+  header: 'warmup' | 'repeat' | 'cooldown' | 'plain';
+  repeat: number;
+  steps: {
+    kind: 'run' | 'walk';
+    /** easy / steady / hard; null for a step Cadence didn't name. */
+    effort: string | null;
+    durationS: number;
+    hrLow: number | null;
+    hrHigh: number | null;
+  }[];
+}
+
+/** `GET /workouts/{id}`: one of her plan's runs. */
+export interface WorkoutDetailReply {
+  id: string;
+  title: string;
+  /** ISO date. */
+  date: string;
+  sessionType: string | null;
+  status: 'planned' | 'done' | 'missed' | 'skipped';
+  skipReason: SkipReason | null;
+  minutes: number | null;
+  distanceKm: number | null;
+  week: { number: number; total: number };
+  /** Planned, today or later, active plan. */
+  canSkip: boolean;
+  /** Planned, today, already synced to the watch. */
+  onWatchToday: boolean;
+  blocks: WorkoutStepBlock[];
+}
+
+export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {
+  return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}`);
+}
+
+/** `POST /workouts/{id}/skip`: marks the run skipped with her reason; replies with the refreshed run. */
+export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDetailReply> {
+  return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}/skip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
 }
 
 /** One day of the plan; a rest day has no title, minutes or distance. */

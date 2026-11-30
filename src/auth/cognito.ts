@@ -115,6 +115,11 @@ export async function refresh(refreshToken: string): Promise<Tokens> {
   return readTokens(reply, refreshToken);
 }
 
+/** Ends the login on Cognito's side: the refresh token can't make new ID tokens any more. */
+export async function revokeToken(refreshToken: string): Promise<void> {
+  await callCognito('RevokeToken', { Token: refreshToken });
+}
+
 /** Creates an unconfirmed account; Cognito emails a code to confirm it. */
 export async function signUp(email: string, password: string): Promise<void> {
   await callCognito('SignUp', {

@@ -3,10 +3,11 @@ import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, Button, ScreenScroll } from '@/components';
+import { Text, BackButton, ScreenScroll, ServerLoadState } from '@/components';
 import { Share, Check } from '@/components/icons';
 import { fetchActivity } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
+import { serverLoadState } from '@/api/serverLoadState';
 import { Activity, Split } from '@/state/types';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
@@ -22,22 +23,17 @@ const FELT_LABEL: Record<NonNullable<Activity['felt']>, string> = {
 export default function ActivityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { data: activity, error, loading, reload } = useServerData(() => fetchActivity(id));
+  const result = useServerData(() => fetchActivity(id));
+  const activity = result.data;
+  const state = serverLoadState(result);
 
-  if (!activity) {
+  if (state !== 'ready' || !activity) {
     return (
       <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
         <View style={styles.topBar}>
           <BackButton color={colors.text} />
         </View>
-        {error ? (
-          <View style={styles.errorWrap}>
-            <Text variant="h2" center>
-              Couldn't load this run
-            </Text>
-            <Button label="Try again" full={false} loading={loading} onPress={reload} style={styles.errorCta} />
-          </View>
-        ) : null}
+        <ServerLoadState state={state === 'ready' ? 'loading' : state} onRetry={result.reload} />
       </View>
     );
   }
@@ -149,8 +145,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
     paddingTop: 12,
   },
-  errorWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 44, gap: 20 },
-  errorCta: { paddingHorizontal: 34 },
   titleBlock: { paddingHorizontal: 22, paddingTop: 22 },
   date: { letterSpacing: 0.4 },
   title: { marginTop: 8, marginBottom: 6 },

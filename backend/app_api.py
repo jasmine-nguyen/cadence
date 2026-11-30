@@ -10,6 +10,7 @@ and test it in `tests/test_app_api.py`. The API Gateway route is `$default`, so 
 Terraform change is needed.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -20,6 +21,7 @@ from backend import activity_history, workout_feedback
 from backend.db import Database
 from backend.plan_overview import build_plan_overview
 from backend.today_summary import build_today
+from backend.workout_detail import build_workout, skip_workout
 
 _DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
 
@@ -51,26 +53,58 @@ def get_me(database: Database, request: Request) -> Response:
         "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO NOTHING",
         (request.user_id, request.email, datetime.now(timezone.utc).isoformat()),
     )
+    return Response(200, _profile(database, request.user_id))
+
+
+def _profile(database: Database, user_id: str) -> dict[str, Any]:
+    """The `/me` reply for an existing row."""
     row = database.execute(
         "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex"
         " FROM users WHERE id = ?",
-        (request.user_id,),
+        (user_id,),
     )[0]
-    return Response(
-        200,
-        {
-            "id": row["id"],
-            "email": row["email"],
-            "timezone": row["timezone"],
-            "units": row["units"],
-            "reminderTime": row["reminder_time"],
-            "shoeThresholdKm": row["shoe_threshold_km"],
-            "age": row["age"],
-            "weightKg": row["weight_kg"],
-            "heightCm": row["height_cm"],
-            "sex": row["sex"],
-        },
-    )
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "timezone": row["timezone"],
+        "units": row["units"],
+        "reminderTime": row["reminder_time"],
+        "shoeThresholdKm": row["shoe_threshold_km"],
+        "age": row["age"],
+        "weightKg": row["weight_kg"],
+        "heightCm": row["height_cm"],
+        "sex": row["sex"],
+    }
+
+
+# The only settings `PATCH /me` may change: reply key → column. Column names come from here, never the request.
+_SETTINGS_COLUMNS = {"units": "units", "reminderTime": "reminder_time", "shoeThresholdKm": "shoe_threshold_km"}
+_REMINDER_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")  # ASCII digits only: \d takes any script's
+
+
+def _valid_setting(key: str, value: Any) -> bool:
+    if key == "units":
+        return value in ("km", "mi")
+    if key == "reminderTime":  # None turns the reminder off
+        return value is None or (isinstance(value, str) and _REMINDER_TIME.fullmatch(value) is not None)
+    # shoeThresholdKm: the Settings slider's range and step.
+    return type(value) is int and 300 <= value <= 800 and value % 10 == 0
+
+
+def update_me(database: Database, request: Request) -> Response:
+    """Save the given settings (units, reminder time, shoe threshold) and reply with the profile."""
+    change = request.body
+    if (
+        not isinstance(change, dict)
+        or not change
+        or any(key not in _SETTINGS_COLUMNS or not _valid_setting(key, value) for key, value in change.items())
+    ):
+        return Response(400, {"error": "bad settings"})  # fixed text: never echo the input
+    if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
+        return Response(404, {"error": "no profile"})
+    assignments = ", ".join(f"{_SETTINGS_COLUMNS[key]} = ?" for key in change)
+    database.execute(f"UPDATE users SET {assignments} WHERE id = ?", (*change.values(), request.user_id))
+    return Response(200, _profile(database, request.user_id))
 
 
 def get_activities(database: Database, request: Request) -> Response:
@@ -97,6 +131,24 @@ def _user_today(database: Database, user_id: str) -> date:
 def get_today(database: Database, request: Request) -> Response:
     """The Today screen, for today in her time zone. Writes nothing."""
     return Response(200, build_today(database, request.user_id, _user_today(database, request.user_id)))
+
+
+def get_workout(database: Database, request: Request) -> Response:
+    """Workout Detail for one of her plan's runs. A replaced, unplanned, unknown or other user's run is 404."""
+    user_id = request.user_id
+    workout = build_workout(database, user_id, request.path_params["id"], _user_today(database, user_id))
+    return Response(200, workout) if workout else Response(404, {"error": "not found"})
+
+
+def post_workout_skip(database: Database, request: Request) -> Response:
+    """Skip one of her planned runs with a reason (`{"reason": ...}`) and return its refreshed detail."""
+    if not isinstance(request.body, dict):
+        return Response(400, {"error": "expected a JSON object"})
+    user_id = request.user_id
+    status, body = skip_workout(
+        database, user_id, request.path_params["id"], request.body.get("reason"), _user_today(database, user_id)
+    )
+    return Response(status, body)
 
 
 def get_plan(database: Database, request: Request) -> Response:
@@ -133,9 +185,12 @@ Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
     "GET /me": get_me,
+    "PATCH /me": update_me,
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "GET /workouts/{id}": get_workout,
+    "POST /workouts/{id}/skip": post_workout_skip,
     "GET /plan": get_plan,
     "POST /workouts/{id}/feedback": post_workout_feedback,
 }

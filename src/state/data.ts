@@ -7,6 +7,7 @@ import {
   SettingsState,
 } from './types';
 import { dayDistanceKm, formatKm } from './journey';
+import { DEFAULT_REMINDER_TIME, DEFAULT_SHOE_THRESHOLD_KM, displayTime } from './settings';
 
 /** Seed week strip (Mon 13 – Sun 19 Jul), Wed 15 = today. */
 export const seedWeek: WeekDay[] = [
@@ -205,10 +206,11 @@ export const seedInsights: InsightsData = {
   shoe: { name: 'Cloudsurfer', km: 82, threshold: 500 },
 };
 
+/** Before `/me` arrives (and after sign out): what an empty profile shows. */
 export const seedSettings: SettingsState = {
-  dailyReminder: true,
-  reminderTime: '6:00 PM',
+  dailyReminder: false,
+  reminderTime: displayTime(DEFAULT_REMINDER_TIME),
   units: 'km',
-  shoeThresholdKm: 500,
+  shoeThresholdKm: DEFAULT_SHOE_THRESHOLD_KM,
   corosConnected: true,
 };

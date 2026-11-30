@@ -168,7 +168,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
         database,
         dict(day=day, workout_id="easy", steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
              coros_name="Cadence · Easy run · 30 min"),
-        dict(day=day, workout_id="skipped", status="skipped", planned_duration_s=2400),
+        dict(day=day, workout_id="skipped", status="skipped", skip_reason="too-busy", planned_duration_s=2400),
     )
     database.batch([  # ad-hoc rows: one plan workout per day is live at a time
         workout_row(user_id, None, day=day, workout_id="tempo", planned_duration_s=2400,
@@ -194,6 +194,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
         "strides": ("missed", None, None, None, None),
         "skipped": ("skipped", None, None, None, None),
     }, backend_name
+    assert database.execute("SELECT skip_reason FROM workouts WHERE id = 'skipped'")[0]["skip_reason"] == "too-busy"
 
     # Running it again on the same data gives the same rows and the same decision.
     second = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
@@ -1213,3 +1214,26 @@ def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_dec
     walk = {"sport_name": "Walk", "minutes": 17, "sport_type": 900}
     comparison = DayComparison([_outcome(s) for s in statuses], [walk] * extras)
     assert NightlyResult(comparison, planner, None).summary() == expected
+
+
+def test_a_night_whose_only_run_she_skipped_with_a_reason_keeps_it_skipped_and_asks_no_planner(
+    backend_db, monkeypatch, capsys
+):
+    # [A3] A skip isn't a silent miss: no run on COROS, yet nothing is missed and the coach isn't asked.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    user_id, _ = _one_user_with_runs(
+        database,
+        dict(day=today.isoformat(), workout_id="skipped", status="skipped", skip_reason="injury",
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+    )
+    FakeCorosCalendar().install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+
+    assert result.needs_planner is False, backend_name
+    assert result.comparison.outcomes == []
+    assert "run_nightly: everything matches, no planner call" in capsys.readouterr().out
+    [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = 'skipped'")
+    assert row == {"status": "skipped", "skip_reason": "injury"}
