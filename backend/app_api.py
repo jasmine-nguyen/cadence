@@ -41,7 +41,7 @@ class Request:
     body: Any
     path_params: dict[str, str]
     # Starts the background plan build for a run id (the Lambda's async invoke); passed in so this file has no AWS.
-    start_plan_generation: Callable[[str], None] = _no_plan_generation_starter
+    start_plan_generation: Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -242,10 +242,8 @@ _SEXES = ("female", "male", "na")
 
 
 def _valid_profile(profile: dict) -> bool:
-    """Onboarding step 1: every field optional (null or left out)."""
-    age, sex = profile.get("age"), profile.get("sex")
-    if age is not None and not (type(age) is int and 10 <= age <= 100):
-        return False
+    """Onboarding step 1: every field optional (null or left out). Age is checked with the goal."""
+    sex = profile.get("sex")
     for key in ("weightKg", "heightCm"):
         value = profile.get(key)
         if value is not None and not (type(value) in (int, float) and value > 0):
