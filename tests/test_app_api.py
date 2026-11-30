@@ -13,7 +13,7 @@ from backend import app_api, db, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
-from tests.support.core_rows import planned_dates, user_row, workout_row
+from tests.support.core_rows import planned_dates, seed_user_with_plan, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 
 JAS_EMAIL = "jas@example.test"
@@ -112,12 +112,10 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     # Only done rows of the logged-in user show. Moving time is m:ss (h:mm:ss from an hour), pace is
     # m:ss per km, the summary's moving time is h:mm. Missing start time, distance or heart rate falls back.
     database, backend_name, _, _ = backend_db
-    db.apply_migrations(database)
-    sub, stranger, plan_id = new_id(), new_id(), new_id()
+    sub, plan_id = seed_user_with_plan(database)
+    stranger = new_id()
     database.batch([
-        user_row(sub),
         user_row(stranger),
-        plan_row(plan_id, sub),
         workout_row(sub, plan_id, day="2026-08-03", status="done", workout_id="aug-easy", title="Easy run",
                     coros_activity_id="act-1", actual_started_at="2026-08-03T06:05:00+10:00",
                     actual_duration_s=1950, actual_distance_km=3.0, actual_avg_hr=141),
@@ -173,9 +171,9 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
 def test_a_user_with_no_done_runs_or_no_profile_row_gets_zero_totals_in_km_and_no_months(backend_db):
     # [A1] The app shows its empty state from this reply. With no users row, units fall back to km.
     database = backend_db[0]
-    db.apply_migrations(database)
-    sub, plan_id, no_row = new_id(), new_id(), new_id()
-    database.batch([user_row(sub), plan_row(plan_id, sub), workout_row(sub, plan_id, workout_id="planned")])
+    sub, plan_id = seed_user_with_plan(database)
+    no_row = new_id()
+    database.batch([workout_row(sub, plan_id, workout_id="planned")])
     empty = {
         "units": "km",
         "summary": {"runs": 0, "totalKm": "0.0", "totalDistance": "0.0", "movingTime": "0:00"},
@@ -1162,13 +1160,10 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
 ):
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
     database = backend_db[0]
-    db.apply_migrations(database)
-    sub, plan_id = new_id(), new_id()
     # A 2-week plan from Mon 16 Nov; a resume moved week 2's runs 10 days later (old rows replaced).
+    sub, plan_id = seed_user_with_plan(database, weeks_total=2)
     database.batch(
         [
-            user_row(sub),
-            plan_row(plan_id, sub, weeks_total=2),
             plan_week_row(plan_id, 1, title="Ease back in"),
             plan_week_row(plan_id, 2, title="Build the base"),
             workout_row(sub, plan_id, day="2026-11-16", status="done", planned_duration_s=1500, actual_duration_s=1500),
@@ -1195,12 +1190,9 @@ def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span
     # A plan with no saved weeks has no names; a saved name past weeks_total is ignored; a done run
     # wins over a missed row the same day; a finished plan is no plan.
     database = backend_db[0]
-    db.apply_migrations(database)
-    sub, plan_id = new_id(), new_id()
+    sub, plan_id = seed_user_with_plan(database, weeks_total=2)
     database.batch(
         [
-            user_row(sub),
-            plan_row(plan_id, sub, weeks_total=2),
             plan_week_row(plan_id, 3, title="Stray week"),
             workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_s=1800),
             workout_row(sub, plan_id, day="2026-11-17", status="done", planned_duration_s=1800,

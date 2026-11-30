@@ -18,7 +18,7 @@ from backend.coros_client import CorosSession
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
-from tests.support.core_rows import feedback_row, new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import feedback_row, new_id, seed_user_with_plan, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -221,11 +221,10 @@ def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_
     # Tuesday 24 Nov, plan week 2 (the plan starts Mon 16 Nov): today's easy run was missed, and she ran 30 min
     # from another entry. The coach moves today's run to Wednesday and Thursday's run to Friday.
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id, today_run, thursday_run = new_id(), new_id(), new_id(), new_id()
+    user_id, plan_id = seed_user_with_plan(database)
+    today_run, thursday_run = new_id(), new_id()
     steps = json.dumps(easy_run_steps(30))
     database.batch([
-        user_row(user_id), plan_row(plan_id, user_id),
         workout_row(user_id, plan_id, day="2026-11-24", status="missed", workout_id=today_run, title="Easy run",
                     steps_json=steps, planned_duration_s=1800, session_type="easy_run",
                     coros_name="Cadence · Easy run · 30 min"),
@@ -305,9 +304,8 @@ def _seeded(backend_db, *workouts, plan_status="active"):
     """A migrated database with one user and plan, plus `workouts`: (key, day, status[, session_type[, plan]])
     with plan None for an ad-hoc row. Returns (database, user_id, plan_id, {key: workout id})."""
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    ids, rows = {}, [user_row(user_id), plan_row(plan_id, user_id, status=plan_status)]
+    user_id, plan_id = seed_user_with_plan(database, status=plan_status)
+    ids, rows = {}, []
     for key, day, status, *rest in workouts:
         session_type = rest[0] if rest else "easy_run"
         in_plan = rest[1] if len(rest) > 1 else True
@@ -315,7 +313,8 @@ def _seeded(backend_db, *workouts, plan_status="active"):
         rows.append(workout_row(user_id, plan_id if in_plan else None, day=day, status=status, workout_id=ids[key],
                                 steps_json=EASY_STEPS, planned_duration_s=1800, session_type=session_type,
                                 coros_name="Cadence · Easy run · 30 min" if in_plan else None))
-    database.batch(rows)
+    if rows:
+        database.batch(rows)
     return database, user_id, plan_id, ids
 
 
