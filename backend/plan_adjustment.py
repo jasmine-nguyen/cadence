@@ -18,12 +18,13 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
+from backend.check_in import check_in_running
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database
 from backend.plan_generation import format_workout_lines
 from backend.planned_workouts import (
-    copied_workout_insert, plan_week, planned_minutes, planner_workout_insert, read_day_workouts, read_held_workouts,
-    read_planned_workouts, read_skipped_workouts, read_workout_for_copy, replace_workout_update,
+    copied_workout_insert, plan_week, planned_minutes, planner_workout_insert, read_active_plan, read_day_workouts,
+    read_held_workouts, read_planned_workouts, read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
@@ -106,12 +107,6 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
     return ask_claude(creds, lambda planner: planner.adjust_plan(situation), client)
 
 
-def _active_plan(database: Database, user_id: str) -> dict | None:
-    rows = database.execute("SELECT id, start_date, days_per_week, strength_days_per_week FROM plans"
-                            " WHERE user_id = ? AND status = 'active'", (user_id,))
-    return rows[0] if rows else None  # at most one: the one_active_plan index
-
-
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
                     coros: CorosSession, check_in: dict | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
@@ -121,7 +116,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
     `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
     `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is."""
-    plan = _active_plan(database, user_id)
+    plan = read_active_plan(database, user_id)
     if plan is None:
         return None
     start = date.fromisoformat(plan["start_date"])
@@ -246,10 +241,15 @@ def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
 
 
 def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
-    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. Read-only."""
-    if adjusted_tonight(database, user_id, now or datetime.now(timezone.utc)):
+    """Why tonight's planner call is skipped ('already adjusted tonight', 'check-in running' or 'no active plan'),
+    or None. A running check-in is about to change the plan: the night leaves the coach to it. Read-only, apart from
+    failing a stale check-in."""
+    now = now or datetime.now(timezone.utc)
+    if adjusted_tonight(database, user_id, now):
         return "already adjusted tonight"
-    if _active_plan(database, user_id) is None:
+    if check_in_running(database, user_id, now):
+        return "check-in running"
+    if read_active_plan(database, user_id) is None:
         return "no active plan"
     return None
 
@@ -283,7 +283,10 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     result = adjust_plan(creds, situation, client)
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
-    plan_id = _active_plan(database, user_id)["id"]
+    # A check-in can save while the coach answers (minutes): one change a night, so the first one saved wins.
+    if adjusted_tonight(database, user_id, now):
+        return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
+    plan_id = read_active_plan(database, user_id)["id"]
     return AdjustmentOutcome(True, "ok", apply_adjustment(database, user_id, plan_id, result["adjustment"], now))
 
 

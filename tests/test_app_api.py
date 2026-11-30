@@ -1588,3 +1588,26 @@ def test_a_check_in_and_a_plan_build_never_run_at_the_same_time(backend_db, monk
     database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
     assert call("POST", PLAN_GENERATE, ONBOARDING_BODY).status == 409
     assert len(started) == 1
+
+
+def test_a_check_in_whose_worker_cannot_start_fails_at_once_so_she_can_try_again(backend_db, monkeypatch):
+    # [A5] A 503 must not leave a 'running' row behind: that would refuse her retry as 'running' for 16 minutes.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")])
+
+    def lambda_down(check_in_id):
+        raise RuntimeError("invoke failed")
+
+    down = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, JAS_EMAIL,
+                          start_check_in=lambda_down)
+    assert down.status == 503
+    assert handle_request(database, "GET", CHECK_IN, _claims(sub), None, JAS_EMAIL).body == {
+        "checkIn": {"due": True, "missedInARow": 2}, "latest": {"status": "failed"}}
+
+    started = []
+    retry = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, JAS_EMAIL,
+                           start_check_in=started.append)
+    assert (retry.status, started) == (202, [retry.body["id"]])

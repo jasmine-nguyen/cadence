@@ -40,6 +40,13 @@ _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.skip_reason", statuses="'skipped'", one_offs="", order="w.scheduled_date")
 
 
+def read_active_plan(database: Database, user_id: str) -> dict | None:
+    """The user's active plan (id, start_date, days_per_week, strength_days_per_week), or None; a paused one isn't."""
+    rows = database.execute("SELECT id, start_date, days_per_week, strength_days_per_week FROM plans"
+                            " WHERE user_id = ? AND status = 'active'", (user_id,))
+    return rows[0] if rows else None  # at most one: the one_active_plan index
+
+
 def read_planned_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live planned workouts from first_day to last_day (ISO dates), by date."""
     return database.execute(_LIVE_PLANNED_SQL, (user_id, first_day, last_day))

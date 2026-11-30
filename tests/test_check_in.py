@@ -6,7 +6,7 @@ faked: the Claude client, coros-mcp and Turso. The addresses the app calls are c
 """
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -138,3 +138,95 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
     assert (status(check_in_id), len(client.calls)) == ("failed", 2)
     assert database.execute("SELECT id FROM adjustments") == []
     assert database.execute("SELECT id FROM workouts WHERE status = 'replaced'") == []
+
+
+def _remove_reply(workout_id, day):
+    return json.dumps({"no_change": False, "summary": "A lighter restart.", "goal_shift_days": 0,
+                       "restart_workouts": [], "changes": [change("remove", workout_id, day, day)]})
+
+
+def _status(database, check_in_id):
+    return database.execute("SELECT status FROM check_ins WHERE id = ?", (check_in_id,))[0]["status"]
+
+
+class _NightlyChangesThePlanDuringTheCall(FakeClient):
+    """The coach takes minutes to answer; the nightly check saves its own change meanwhile."""
+
+    def __init__(self, database, user_id, plan_id, text):
+        super().__init__(text=text)
+        self._database, self._user_id, self._plan_id = database, user_id, plan_id
+
+    def _create(self, **kwargs):
+        self._database.execute(
+            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " VALUES (?, ?, ?, 'nightly', 'missed', 'Moved a run.', 1, ?)",
+            (new_id(), self._user_id, self._plan_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        return super()._create(**kwargs)
+
+
+def test_a_check_in_saves_nothing_when_the_nightly_check_changed_the_plan_while_the_coach_was_answering(
+        backend_db, monkeypatch):
+    # [A1] One change a night: the re-check before the coach's call doesn't cover the minutes the call takes.
+    database, user_id, plan_id, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    client = _NightlyChangesThePlanDuringTheCall(database, user_id, plan_id, _remove_reply(ids["thu"], "2026-11-26"))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
+    assert _status(database, check_in_id) == "failed"
+
+
+def test_the_before_and_after_shows_a_change_the_coach_made_past_this_plan_week(backend_db, monkeypatch):
+    # [A2] On Wednesday the coach may change Thursday to next Wednesday; dropping next Monday's run is a real
+    # change, so the screen must not show the same week before and after.
+    database, user_id, plan_id, _ = _seeded(backend_db)
+    next_monday = new_id()
+    database.batch([workout_row(user_id, plan_id, day="2026-11-30", workout_id=next_monday, steps_json=EASY_STEPS,
+                                planned_duration_s=1800, session_type="easy_run")])
+    FakeCorosCalendar().install(monkeypatch)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
+                          client=FakeClient(text=_remove_reply(next_monday, "2026-11-30")))
+
+    latest = check_in.latest_check_in(database, user_id, WEDNESDAY_NOON)
+    assert latest["status"] == "done"
+    assert latest["before"] != latest["after"]
+
+
+def test_a_check_in_stuck_past_the_worker_limit_fails_and_no_longer_blocks_a_new_one(backend_db):
+    # [A3] The worker Lambda stopped: after STALE_AFTER a new start goes ahead instead of 'running' forever.
+    database, user_id, _, _ = _seeded(backend_db)
+    stuck, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+    database.execute("UPDATE check_ins SET missed_through = '2026-11-01' WHERE id = ?", (stuck,))  # keep it due
+
+    assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY,
+                                   WEDNESDAY_NOON + timedelta(minutes=15)) == (None, "running")
+    later, refusal = check_in.start_check_in(database, user_id, "busy", WEDNESDAY,
+                                             WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1))
+
+    assert (refusal, bool(later)) == (None, True)
+    assert _status(database, stuck) == "failed"
+
+
+def test_a_check_in_whose_watch_update_fails_still_ends_done_with_its_change_saved(backend_db, monkeypatch):
+    # [A4] The change is saved before the COROS sync; the nightly check puts it on the watch later.
+    from backend import calendar_sync
+
+    database, user_id, _, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+
+    def coros_down(*args, **kwargs):
+        raise ConnectionError("teamapi.coros.com unreachable")
+
+    monkeypatch.setattr(calendar_sync, "sync_calendar", coros_down)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
+                          client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
+
+    assert _status(database, check_in_id) == "done"
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "replaced"

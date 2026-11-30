@@ -1,9 +1,12 @@
 import {
+  dismissCheckIn,
+  fetchCheckIn,
   fetchPlanGeneration,
   pausePlan,
   resumePlan,
   ServerError,
   skipWorkout,
+  startCheckIn,
   startPlanGeneration,
   updateMe,
 } from '@/api/server';
@@ -62,6 +65,10 @@ test.each([
   ['resumePlan', () => resumePlan(), '/plan/resume', 'POST', undefined],
   ['startPlanGeneration', () => startPlanGeneration(planGenerationBody), '/plan/generate', 'POST', planGenerationBody],
   ['fetchPlanGeneration', () => fetchPlanGeneration(), '/plan/generate', undefined, undefined],
+  // [A6] The check-in screen's three calls.
+  ['startCheckIn', () => startCheckIn('injury'), '/check-in', 'POST', { reason: 'injury' }],
+  ['dismissCheckIn', () => dismissCheckIn(), '/check-in/dismiss', 'POST', undefined],
+  ['fetchCheckIn', () => fetchCheckIn(), '/check-in', undefined, undefined],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
   const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
   const fake = replyWith(200, reply);
@@ -88,6 +95,15 @@ test.each([
   expect(error).toBeInstanceOf(ServerError);
   expect(error).toMatchObject({ status });
   expect((error as ServerError).code).toBe(code);
+});
+
+// [A7] A refused check-in names why in `code`, so the screen can say "check in again tomorrow".
+test('a refused check-in rejects with the refusal code, not the generic error', async () => {
+  replyWith(409, { error: "can't check in", code: 'adjusted_tonight' });
+
+  const error = await startCheckIn('busy').catch((e: unknown) => e);
+
+  expect(error).toMatchObject({ status: 409, code: 'adjusted_tonight' });
 });
 
 test('a refused resume rejects with a ServerError carrying the 409', async () => {

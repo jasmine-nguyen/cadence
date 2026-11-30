@@ -407,7 +407,7 @@ planned are passed over, and only misses after the last check-in (dismissed, run
 row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger it.
 
 - `GET /check-in`: `{checkIn: {due, missedInARow} | null, latest: {status, before?, after?} | null}`. `latest`
-  is her newest re-plan; `before`/`after` are this plan week's `{runs, easyRuns}` (planned or done) from the
+  is her newest re-plan; `before`/`after` are the planned `{runs, easyRuns}` from tomorrow to 7 days out (the dates the coach may change), from the
   saved rows. Never her reason.
 - `POST /check-in/dismiss` ("I'm fine" or ✕): saves a dismissal, so these misses stop counting. 200 `{checkIn}`.
 - `POST /check-in` with her reason: 202 `{id, status: running}` and starts the `cadence-plan-generation` Lambda

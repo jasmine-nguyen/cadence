@@ -20,12 +20,22 @@ def utc_stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def _fail_stale(database: Database, user_id: str, now: datetime) -> None:
+_STALE_TABLES = ("plan_generation_runs", "check_ins")  # tables of jobs the worker Lambda runs
+
+
+def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime) -> None:
+    """Mark the user's rows in `table` still running after `STALE_AFTER` failed: the worker Lambda has stopped."""
+    if table not in _STALE_TABLES:  # the table name goes into the SQL: only fixed names
+        raise ValueError("not a worker table")
     database.execute(
-        "UPDATE plan_generation_runs SET status = 'failed', updated_at = ?"
+        f"UPDATE {table} SET status = 'failed', updated_at = ?"
         " WHERE user_id = ? AND status = 'running' AND created_at < ?",
         (utc_stamp(now), user_id, utc_stamp(now - STALE_AFTER)),
     )
+
+
+def _fail_stale(database: Database, user_id: str, now: datetime) -> None:
+    fail_stale_runs(database, "plan_generation_runs", user_id, now)
 
 
 def start_run(database: Database, user_id: str, goal: dict, now: datetime) -> str | None:

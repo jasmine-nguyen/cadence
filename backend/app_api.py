@@ -308,7 +308,7 @@ def get_plan_generate(database: Database, request: Request) -> Response:
 def get_check_in(database: Database, request: Request) -> Response:
     """The missed-runs check-in: {checkIn: {due, missedInARow} | null, latest: {status, before?, after?} | null}.
 
-    `latest` is her newest re-plan; `before`/`after` are this plan week's {runs, easyRuns}. Never her reason."""
+    `latest` is her newest re-plan; `before`/`after` are the coming 7 days' planned {runs, easyRuns}. Never her reason."""
     user_id, now = request.user_id, datetime.now(timezone.utc)
     return Response(200, {"checkIn": check_in.check_in_state(database, user_id, _user_today(database, user_id)),
                           "latest": check_in.latest_check_in(database, user_id, now)})

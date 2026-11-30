@@ -197,7 +197,7 @@ export default function Checkin() {
         <View style={styles.beforeAfterCard}>
           <View style={styles.beforeRow}>
             <Text variant="meta" weight="500" color="textMuted" style={styles.strike}>
-              This week · {weekRuns(phase.before)}
+              Coming week · {weekRuns(phase.before)}
             </Text>
             <Text variant="meta" color="textMuted">
               before
@@ -210,7 +210,7 @@ export default function Checkin() {
               </View>
               <View>
                 <Text variant="cardTitle" weight="700" style={styles.afterTitle}>
-                  This week · {weekRuns(phase.after)}
+                  Coming week · {weekRuns(phase.after)}
                 </Text>
                 <Text variant="meta" color="accentGreen">
                   lighter restart

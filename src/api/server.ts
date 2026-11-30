@@ -328,7 +328,7 @@ export function fetchPlanGeneration(): Promise<PlanGenerationReply> {
   return serverFetch<PlanGenerationReply>('/plan/generate');
 }
 
-/** This plan week's runs she still has or did, before or after a check-in re-plan. */
+/** Her planned runs from tomorrow to 7 days out, before or after a check-in re-plan. */
 export interface CheckInWeek {
   runs: number;
   easyRuns: number;

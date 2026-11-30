@@ -1,7 +1,7 @@
 -- One row per missed-runs check-in (backend/check_in.py): dismissed ("I'm fine") or a coach re-plan she started.
 -- missed_through is the last missed run it answered: only misses after it count towards the next check-in.
 -- reason is health data (e.g. an injury): only the background worker reads it, never a reply or a log.
--- summary_json holds this plan week's run counts before and after the change, nothing else.
+-- summary_json holds the coming 7 days' run counts before and after the change, nothing else.
 CREATE TABLE check_ins (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id),

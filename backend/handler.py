@@ -105,19 +105,19 @@ def plan_generation_handler(event, context):
     from backend import plan_generation  # here, so the API's cold start skips COROS and Claude
     from backend.coros_client import MELBOURNE
 
+    def run_worker(work, id_: str) -> dict:
+        secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every job
+        secrets_ = secrets.get_secrets()
+        work(db.connect(secrets_), secrets_, id_, datetime.now(MELBOURNE).date())
+        return {"status": "ok"}
+
     check_in_id = event.get("check_in_id") if isinstance(event, dict) else None
     if isinstance(check_in_id, str) and check_in_id:
         from backend import check_in
 
-        secrets.clear_cache()
-        secrets_ = secrets.get_secrets()
-        check_in.run_check_in(db.connect(secrets_), secrets_, check_in_id, datetime.now(MELBOURNE).date())
-        return {"status": "ok"}
+        return run_worker(check_in.run_check_in, check_in_id)
     run_id = event.get("run_id") if isinstance(event, dict) else None
     if not isinstance(run_id, str) or not run_id:
         print("plan generation: no run id; nothing was asked", file=sys.stderr)
         return {"status": "ignored"}
-    secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every build
-    secrets_ = secrets.get_secrets()
-    plan_generation.run_generation(db.connect(secrets_), secrets_, run_id, datetime.now(MELBOURNE).date())
-    return {"status": "ok"}
+    return run_worker(plan_generation.run_generation, run_id)
