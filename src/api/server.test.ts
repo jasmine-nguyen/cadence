@@ -1,19 +1,9 @@
 import { ServerError, skipWorkout } from '@/api/server';
+import { replyWith, restoreFetch } from '@/test-support/fakeFetch';
 
 jest.mock('@/auth/session', () => ({ getIdToken: jest.fn().mockResolvedValue('id-token') }));
 
-// Fetch may be undefined in the test environment, so assign it directly and put it back after.
-const realFetch = globalThis.fetch;
-
-function replyWith(status: number, body: object) {
-  const fake = jest.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
-  globalThis.fetch = fake as unknown as typeof fetch;
-  return fake;
-}
-
-afterEach(() => {
-  globalThis.fetch = realFetch;
-});
+afterEach(restoreFetch);
 
 // [A4] The skip the Workout screen sends: a POST of her reason, with her ID token, to the run's own address.
 test('skipWorkout posts the reason as JSON to the run and returns the refreshed run', async () => {

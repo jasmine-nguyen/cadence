@@ -10,6 +10,7 @@ import {
   SOMETHING_WENT_WRONG,
   WRONG_CREDENTIALS,
 } from '@/auth/cognito';
+import { replyWith, restoreFetch } from '@/test-support/fakeFetch';
 
 jest.mock('@/config', () => ({
   cadenceConfig: {
@@ -19,15 +20,6 @@ jest.mock('@/config', () => ({
     userPoolId: 'ap-southeast-2_test',
   },
 }));
-
-// Fetch may be undefined in the test environment, so assign it directly and put it back after.
-const realFetch = globalThis.fetch;
-
-function replyWith(status: number, body: object) {
-  const fake = jest.fn().mockResolvedValue({ ok: status < 400, json: async () => body });
-  globalThis.fetch = fake as unknown as typeof fetch;
-  return fake;
-}
 
 // A reply whose body isn't JSON, e.g. an HTML error page from a proxy.
 function replyWithoutJson(status: number) {
@@ -43,9 +35,7 @@ function failToConnect() {
   globalThis.fetch = jest.fn().mockRejectedValue(new TypeError('Network request failed')) as unknown as typeof fetch;
 }
 
-afterEach(() => {
-  globalThis.fetch = realFetch;
-});
+afterEach(restoreFetch);
 
 const WRONG_CODE = "That code isn't right. Check the email and try again.";
 const TOO_MANY_TRIES = 'Too many tries. Wait a few minutes and try again.';
