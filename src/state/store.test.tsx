@@ -8,6 +8,7 @@ import { seedSettings } from '@/state/data';
 import { StoreProvider, useStore } from '@/state/store';
 import { replyWith, restoreFetch } from '@/test-support/cognito';
 import { meReply } from '@/test-support/server';
+import { planGenerationRequest } from '@/features/onboarding/planGeneration';
 
 jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);
 jest.mock('@/auth/session', () => ({
@@ -80,19 +81,53 @@ test('[A5] a restart loads her saved settings from /me, and sign out puts the em
 });
 
 // A new plan starts from the answers she saved last time; "none" comes back as the None chip, 5+ runs as "3+".
-test('a restart prefills onboarding from her saved profile and background', async () => {
-  await signedInWith({
-    age: 41,
-    weightKg: 64.5,
-    heightCm: 165,
-    sex: 'na',
-    runningBackground: 'occasional',
-    runsPerWeekNow: 5,
-    injuries: [],
-  });
+const savedAnswers: Partial<Me> = {
+  age: 41,
+  weightKg: 64.5,
+  heightCm: 165,
+  sex: 'na',
+  runningBackground: 'occasional',
+  runsPerWeekNow: 5,
+  injuries: [],
+};
+test.each([
+  ['a restart', () => signedInWith(savedAnswers)],
+  [
+    'a fresh sign-in',
+    async () => {
+      await renderStore();
+      replyWith(200, { AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } });
+      mockFetchMe.mockResolvedValueOnce(meReply(savedAnswers));
+      await act(async () => store.logIn('jas@example.test', 'secret-pass'));
+    },
+  ],
+])('%s prefills onboarding from her saved profile and background', async (_when, signIn) => {
+  await signIn();
 
   expect(store.onboarding.profile).toEqual({ age: 41, weight: 64.5, height: 165, sex: 'na' });
   expect(store.onboarding.background).toEqual({ ability: 'occasional', frequency: 3, injuries: ['none'] });
+});
+
+// [A4] Answers she has already typed win over the saved ones; fields never saved keep the onboarding defaults.
+test('a restart prefill keeps her typed answers and the defaults for anything never saved', async () => {
+  await renderStore();
+  const defaults = store.onboarding.background;
+  act(() => store.setOnboarding((o) => ({ ...o, profile: { age: 29, sex: 'male' } })));
+  mockFetchMe.mockResolvedValueOnce(meReply({ age: 41, weightKg: 64.5, sex: 'female' }));
+  await act(async () => store.setAuth({ status: 'signedIn', email: 'jas@example.test' }));
+  await act(async () => store.checkAccount());
+
+  expect(store.onboarding.profile).toEqual({ age: 29, weight: 64.5, height: undefined, sex: 'male' });
+  expect(store.onboarding.background).toEqual(defaults);
+});
+
+// [A5] A first build sends no made-up profile values and no target date (the seeded 34/72/178 and '9 Aug 2026' are gone).
+test('a fresh onboarding sends no profile numbers, no target date and 0 strength days', async () => {
+  await renderStore();
+
+  const body = JSON.parse(JSON.stringify(planGenerationRequest(store.onboarding)));
+  expect(body.profile).toEqual({});
+  expect(body.goal).toEqual({ type: '5k', runDays: 4, strengthDays: 0 });
 });
 
 test('[A5] signing out while /me is still on its way keeps the settings cleared', async () => {

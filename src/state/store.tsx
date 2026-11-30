@@ -245,6 +245,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const me = await fetchMe();
         setAuth({ status: 'signedIn', email: me.email });
         putSettings((s) => settingsFromMe(me, s));
+        setOnboarding((o) => onboardingFromMe(me, o));
       } catch (e) {
         // Only Jas's account is let in: don't keep anyone else's login.
         if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();

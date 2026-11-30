@@ -31,6 +31,21 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
   };
 }
 
+/** The ages the server takes (`backend/plan_generation.py`'s `goal_from_inputs`); change both together. */
+export const AGE_RANGE = { min: 10, max: 100 };
+
+/**
+ * A step 1 box's text as the number to send, or undefined to leave it out: blank, unreadable, not positive,
+ * or an age outside AGE_RANGE. Age is rounded to whole years.
+ */
+export function profileNumber(field: 'age' | 'weight' | 'height', text: string): number | undefined {
+  const n = Number(text.trim().replace(',', '.'));
+  if (!text.trim() || !Number.isFinite(n) || n <= 0) return undefined;
+  if (field !== 'age') return n;
+  const age = Math.round(n);
+  return age >= AGE_RANGE.min && age <= AGE_RANGE.max ? age : undefined;
+}
+
 /** How many checklist steps are ticked: the ones before the server's current step, or all once done. */
 export function checklistDone(step: PlanGenerationStep, status: PlanGenerationReply['status']): number {
   return status === 'done' ? STEPS.length : STEPS.indexOf(step);
@@ -54,7 +69,8 @@ export function usePlanGeneration() {
     async (e: unknown) => {
       if (loginRefused(e)) await signOut();
       else if (mounted.current) {
-        setUnreachable(true);
+        // A refused request (4xx) is the build failing, not the connection.
+        setUnreachable(!(e instanceof ServerError && e.status < 500));
         setState('failed');
       }
     },

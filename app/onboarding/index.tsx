@@ -3,6 +3,7 @@ import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
 import { TextField, SegmentedControl, FieldLabel } from '@/components';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
+import { AGE_RANGE, profileNumber } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
 import { Sex } from '@/state/types';
 import { spacing } from '@/theme';
@@ -15,13 +16,10 @@ const SEX_OPTIONS: { value: Sex; label: string }[] = [
 
 type NumberKey = 'age' | 'weight' | 'height';
 
-/** A positive number, or undefined for a blank or unreadable box (left out of the request). */
-function parseNumber(text: string): number | undefined {
-  const n = Number(text.trim().replace(',', '.'));
-  return text.trim() && Number.isFinite(n) && n > 0 ? n : undefined;
-}
-
-/** An editable number box. Keeps her typed text (e.g. "64.") while saving the parsed number. */
+/**
+ * An editable number box. Keeps her typed text (e.g. "64.") while saving the parsed number;
+ * text the server would refuse is left out, with a hint under the box.
+ */
 function NumberField({
   label,
   unit,
@@ -37,6 +35,8 @@ function NumberField({
 }) {
   const { onboarding, setOnboarding } = useStore();
   const [text, setText] = useState(() => String(onboarding.profile[field] ?? ''));
+  const refused = text.trim() !== '' && profileNumber(field, text) === undefined;
+  const hint = field === 'age' ? `Enter an age from ${AGE_RANGE.min} to ${AGE_RANGE.max}` : 'Enter a number';
   return (
     <TextField
       style={style}
@@ -44,12 +44,11 @@ function NumberField({
       optional
       value={text}
       placeholder={unit}
+      error={refused ? hint : undefined}
       keyboardType={decimal ? 'decimal-pad' : 'number-pad'}
       onChangeText={(t) => {
         setText(t);
-        const n = parseNumber(t);
-        // The server takes whole years only.
-        const value = n === undefined || decimal ? n : Math.round(n);
+        const value = profileNumber(field, t);
         setOnboarding((prev) => ({ ...prev, profile: { ...prev.profile, [field]: value } }));
       }}
     />
