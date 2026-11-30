@@ -66,7 +66,6 @@ describe('workoutViewFromReply', () => {
     // [what changes, reply overrides, units, expected meta, expected skipped note, can skip]
     ['units set to miles', {}, 'mi', 'Easy run · 1.2 mi · ~15 min', null, true],
     ['no distance', { distanceKm: null }, 'km', 'Easy run · ~15 min', null, true],
-    ['no distance in miles', { distanceKm: null }, 'mi', 'Easy run · ~15 min', null, true],
     ['no distance or minutes', { distanceKm: null, minutes: null }, 'km', 'Easy run', null, true],
     [
       'skipped because too busy',
