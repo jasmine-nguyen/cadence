@@ -14,10 +14,12 @@ interface SkipSheetProps {
   busy?: boolean;
   /** Why the last save failed, shown above the button. */
   error?: string | null;
+  /** Today's run is already on the watch and stays there, shown under the copy. */
+  watchNote?: string | null;
 }
 
 /** Skip bottom sheet — reason capture feeds plan adjustment. */
-export function SkipSheet({ visible, onDismiss, onConfirm, busy = false, error = null }: SkipSheetProps) {
+export function SkipSheet({ visible, onDismiss, onConfirm, busy = false, error = null, watchNote = null }: SkipSheetProps) {
   const [reason, setReason] = useState<SkipReason>('too-busy');
 
   return (
@@ -31,6 +33,11 @@ export function SkipSheet({ visible, onDismiss, onConfirm, busy = false, error =
       <Text variant="body" color="textSecondary" style={styles.copy}>
         It'll be marked as skipped. Your coach adapts the rest of the week — no need to make it up.
       </Text>
+      {watchNote ? (
+        <Text variant="bodySmall" color="textSecondary" style={styles.copy}>
+          {watchNote}
+        </Text>
+      ) : null}
 
       <View style={styles.reasons}>
         {REASONS.map((r) => (

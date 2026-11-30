@@ -639,6 +639,7 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         "distanceKm": 2.0,
         "week": {"number": 3, "total": 8},
         "canSkip": True,
+        "onWatchToday": False,
         "blocks": [
             {"header": "warmup", "repeat": 1, "steps": [walk(300)]},
             {"header": "repeat", "repeat": 2, "steps": [
@@ -688,6 +689,39 @@ def test_workout_detail_can_skip_only_a_planned_run_of_an_active_plan_from_her_l
 
 def _skip(database, workout_id, body, claims):
     return handle_request(database, "POST", f"/workouts/{workout_id}/skip", claims, body, JAS_EMAIL)
+
+
+def test_workout_detail_says_todays_run_is_on_the_watch_only_once_synced(backend_db, monkeypatch):
+    # A skip can't take today's entry off the watch (the app server has no COROS login), so the detail says
+    # when today's planned run is already there: dated her local today and synced (coros_name set).
+    database = backend_db[0]
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    synced = "Cadence · Easy run · 30 min"
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800, coros_name=synced),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800,
+                    coros_name=synced),
+    ])
+
+    def on_watch_today(workout_id):
+        response = _workout(database, sub, workout_id)
+        assert response.status == 200, workout_id
+        return response.body["onWatchToday"]
+
+    assert (on_watch_today("today"), on_watch_today("tomorrow")) == (True, False)
+
+    # Today's run not yet synced (the nightly sync hasn't added it) isn't on the watch.
+    database.execute("UPDATE workouts SET coros_name = NULL WHERE id = 'today'")
+    assert on_watch_today("today") is False
+
+    # Synced again, then skipped: the skip reply (and the detail after it) no longer flags it.
+    database.execute("UPDATE workouts SET coros_name = ? WHERE id = 'today'", (synced,))
+    skipped = _skip(database, "today", {"reason": "too-busy"}, _claims(sub))
+    assert (skipped.status, skipped.body["status"], skipped.body["onWatchToday"]) == (200, "skipped", False)
+    assert on_watch_today("today") is False
 
 
 def _status_and_reason(database, workout_id):
