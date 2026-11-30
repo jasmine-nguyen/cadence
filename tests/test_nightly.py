@@ -44,7 +44,6 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_plann
         workout_row(user_id, None, day=day, workout_id=shakeout, title="Shakeout",
                     steps_json=json.dumps(easy_run_steps(20)), planned_duration_s=1200,
                     coros_name="Cadence · Shakeout · 20 min"),  # ad-hoc
-        workout_row(user_id, plan_id, day=day, status="skipped", title="Skipped run", planned_duration_s=2400),
     ])
 
     coros = FakeCorosCalendar()
@@ -1205,24 +1204,59 @@ def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_dec
     assert NightlyResult(comparison, planner, None).summary() == expected
 
 
-def test_a_night_whose_only_run_she_skipped_with_a_reason_keeps_it_skipped_and_asks_no_planner(
+def test_a_night_whose_only_run_she_skipped_asks_the_coach_once_and_never_logs_the_reason(
     backend_db, monkeypatch, capsys
 ):
-    # [A3] A skip isn't a silent miss: no run on COROS, yet nothing is missed and the coach isn't asked.
+    # A skip isn't a silent miss: nothing is missed and the row stays skipped, but the coach hears about it
+    # that night, with its reason. The reason goes to the coach only, never to stdout.
     database, backend_name, _, _ = backend_db
+    reason = "injury"
     today = _weekday_today()
     user_id, _ = _one_user_with_runs(
         database,
-        dict(day=today.isoformat(), workout_id="skipped", status="skipped", skip_reason="injury",
+        dict(day=today.isoformat(), workout_id="skipped", status="skipped", skip_reason=reason,
              steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
     )
     FakeCorosCalendar().install(monkeypatch)
+    client = _no_change_coach()
     from backend.nightly import run_nightly
 
-    result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client)
 
-    assert result.needs_planner is False, backend_name
+    assert result.needs_planner is True, backend_name
+    assert len(client.calls) == 1, backend_name
     assert result.comparison.outcomes == []
-    assert "run_nightly: everything matches, no planner call" in capsys.readouterr().out
+    data = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "nightly_data"))
+    [skipped] = [o for o in data["today_outcomes"] if o["workout_id"] == "skipped"]
+    assert (skipped["status"], skipped["skip_reason"]) == ("skipped", reason)
+    out = capsys.readouterr().out
+    assert "everything matches" not in out
+    for logged in ("injury", "too-busy", "not-up-to-it"):
+        assert logged not in out, logged
     [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = 'skipped'")
-    assert row == {"status": "skipped", "skip_reason": "injury"}
+    assert row == {"status": "skipped", "skip_reason": reason}
+
+
+
+@pytest.mark.parametrize("finished_plan, day_offset", [(False, 1), (True, 0)],
+                         ids=["a skip made ahead, for tomorrow", "today's skip of a finished plan"])
+def test_only_a_skip_of_todays_run_in_the_active_plan_flags_the_night(backend_db, monkeypatch, capsys,
+                                                                      finished_plan, day_offset):
+    # [A2] A skip reaches the coach on its own night only, and only the active plan's: otherwise a night with
+    # nothing planned still matches and nobody is asked.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    user_id, plan_id = _one_user_with_runs(database)
+    if finished_plan:
+        plan_id = new_id()
+        database.batch([plan_row(plan_id, user_id, status="finished")])
+    database.batch([workout_row(user_id, plan_id, day=(today + timedelta(days=day_offset)).isoformat(),
+                                status="skipped", skip_reason="injury", planned_duration_s=1800)])
+    FakeCorosCalendar().install(monkeypatch)
+    client = _no_change_coach()
+    from backend.nightly import run_nightly
+
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client)
+
+    assert (result.needs_planner, client.calls) == (False, []), backend_name
+    assert "run_nightly: everything matches, no planner call" in capsys.readouterr().out
