@@ -150,7 +150,8 @@ def _user_today(database: Database, user_id: str) -> date:
 
 def get_today(database: Database, request: Request) -> Response:
     """The Today screen, for today in her time zone. Writes nothing."""
-    return Response(200, build_today(database, request.user_id, _user_today(database, request.user_id)))
+    user_id = request.user_id
+    return Response(200, build_today(database, user_id, _user_today(database, user_id), units=_units(database, user_id)))
 
 
 def get_workout(database: Database, request: Request) -> Response:

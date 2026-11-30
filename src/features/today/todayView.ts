@@ -30,7 +30,7 @@ export interface TodayView {
   } | null;
 }
 
-/** A neutral "Nice work" line on real data until the coach replies to each run (CAD-1). */
+/** The neutral "Nice work" line, the fallback when the server sends no message. */
 const DONE_BRIEFING = 'Run saved from your watch. Rest up and recover well before the next one.';
 
 export interface TodayCard {
@@ -98,7 +98,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     overview,
     workout: reply.workout ? cardFromReply(reply.workout) : null,
     result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
-    briefing: DONE_BRIEFING,
+    briefing: (reply.state === 'completed' && reply.result.coachMessage) || DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
   };
 }

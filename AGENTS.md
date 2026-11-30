@@ -56,6 +56,7 @@ cadence/
 │   ├── handler.py            # thin Lambda handlers: handler (nightly), api_handler (app's server), plan_generation_handler (app's plan build)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
 │   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
+│   ├── post_run_message.py   # Today's "Nice work" line after a done run, plain code
 │   ├── plan_overview.py      # the Plan screen's reply (GET /plan), read-only
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
@@ -161,6 +162,7 @@ Follow these for every Python file and environment variable you name:
 - A calendar entity started from the watch carries `labelId` = the activity id; the nightly check pairs by that, never by length. Indoor runs are `sportType` 101; coros-mcp doesn't name them, so Cadence names them `Indoor run` (`backend/coros_client.py`).
 - The nightly check saves today's results: done (+ activity id and actuals; partly done = done with fewer minutes) or missed. Done never goes back to missed; a run after 22:00 stays missed for now. Unplanned runs are saved as done one-offs (`plan_id` NULL, no `coros_name`); the day read leaves them out.
 - The Activities screens (`backend/activity_history.py`) read saved `done` workouts only: the app server never calls COROS. The nightly check saves each run's Melbourne start time (`actual_started_at`) and per-km splits (`actual_splits_json`); runs saved before then are filled once by `python -m backend.activity_details_backfill` (COROS reads only, fills empty fields only). With Units = Miles the Activities replies re-cut them per mile (`backend/run_splits.py`, even pace assumed inside each km). "Moving time" is COROS's total duration, pauses included.
+- The Today "Nice work" line (`backend/post_run_message.py`) is plain code built at `GET /today` from saved data (actuals, planned minutes, rating, next planned run) in `users.units`. Nothing stored, no Claude (ADR-009), never uses the feedback note. It shows only from the nightly check until midnight Melbourne (Today shows today's run only).
 - Post-run feedback (`backend/workout_feedback.py`, `POST /workouts/{id}/feedback`) is saved only for her own done runs; saving again overwrites it. The nightly coach gets the last 7 days of ratings and notes. Notes may hold health details: send them only to Claude, never log them or put them in errors.
 - Splits come from `fetch_activity_detail`'s lap group with `lapDistance` 100000 (the watch's automatic 1 km laps; `type` -1 is the whole run). Lap distances are in cm and lap `time` in hundredths of a second with pauses left out. Without a 1 km group (a structured workout's per-step laps aren't confirmed to have one), the first other non-whole-run group is cut into km, assuming even pace inside a lap.
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night, paused nights included (that's what takes a paused plan's runs off the watch).

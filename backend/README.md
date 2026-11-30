@@ -393,7 +393,10 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   date, minutes, why, status}`; `why` is `why_today`, else the linked adjustment's
   reason. Null on a rest day.
 - Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
-  avgPaceSPerKm}` from what COROS recorded (no pace without a distance).
+  avgPaceSPerKm, coachMessage}` from what COROS recorded (no pace without a distance).
+  `coachMessage` is the "Nice work" line (`backend/post_run_message.py`): two plain-code
+  sentences in `users.units`, from her actuals vs planned minutes, her rating (never the note)
+  and the next planned session. Built on each load, nothing stored, no Claude.
 - A paused plan: `state` is `paused`, `workout` null, no strip dots, and `paused` =
   `{pausedOn, week, weeksTotal, planWorkoutsDone, planWorkoutsTotal, streak}`. The week is
   the one she paused in; the counts cover the whole plan (done as the pause command counts
