@@ -647,6 +647,18 @@ Run `--dry-run`, then for real, and check the PACE 4 shows `Cadence · Easy run 
 Rerun (expect `nothing to change`), `DELETE FROM workouts WHERE id = 'run1';`, rerun,
 and check the entry is gone.
 
+## Fill in older runs' start times and splits (`activity_details_backfill.py`)
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.activity_details_backfill [--user-id ID] [--dry-run]
+```
+
+A one-off for runs saved before the nightly check saved start times and splits. For every `done`
+run with a COROS activity id it reads COROS (web login, reads only) and fills an empty
+`actual_started_at`, and `actual_splits_json` where COROS has lap data. Saved values are never
+overwritten, so it's safe to rerun: a second run writes nothing. A run COROS doesn't list on its
+saved date stays empty and is counted. It prints counts only; `--dry-run` prints them and saves nothing.
+
 ## Pause and resume (`plan_pause.py`)
 
 ```sh
