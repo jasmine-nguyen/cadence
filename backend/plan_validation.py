@@ -249,7 +249,9 @@ def check_adjustment(reply, situation: dict) -> list[str]:
         elif not (action == "move" and workout_id in movable_today and change["from_date"] == today):
             problems.append(f"{where}: not a workout in the coming week (or today's missed or skipped one, for a move)")
             continue
-        if action != "remove" and change["date"] in skipped_dates:
+        # Only a run put onto a skipped date (an add, or a move or modify to a new date): a run a resume already
+        # shifted there may still be eased or removed in place.
+        if change["date"] != change["from_date"] and change["date"] in skipped_dates:
             problems.append(f"{where}: {change['date']} was skipped; leave it free")
         if action in ("move", "remove") and workout is not None:
             problems.append(f"{where}: workout must be null for a {action}")

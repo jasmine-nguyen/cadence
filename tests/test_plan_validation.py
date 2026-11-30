@@ -274,6 +274,12 @@ SKIP_CASES = {
         _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
         sample_adjustment(change("modify", "w-2", "2026-11-29", "2026-11-27",
                                  workout=dict(EASY_RUN, date="2026-11-27"))), False),
+    # [A3] A run already on a skipped date (a resume shifts planned runs, never skipped rows) can still be
+    # eased in place: that doesn't put a run on the skipped day.
+    "ease_a_run_already_on_a_skipped_date_in_place": (
+        _skip_night([_upcoming("w-2", "2026-11-27", 1, "intervals")]),
+        sample_adjustment(change("modify", "w-2", "2026-11-27", "2026-11-27", kind="skip",
+                                 workout=dict(EASY_RUN, date="2026-11-27"))), True),
     # Only today's skip can move: a later one isn't in the coming week's planned runs.
     "move_of_a_future_skipped_run": (
         _skip_night([]), sample_adjustment(change("move", "w-9", "2026-11-27", "2026-11-28", kind="skip")), False),
