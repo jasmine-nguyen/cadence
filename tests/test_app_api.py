@@ -828,6 +828,102 @@ def test_a_skip_of_a_replaced_unplanned_or_finished_plan_run_or_with_no_body_is_
     assert {w: _status_and_reason(database, w) for w in seeded} == before
 
 
+def _me(database, sub):
+    response = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    assert response.status == 200
+    return response.body
+
+
+def _patch_me(database, claims, body):
+    return handle_request(database, "PATCH", "/me", claims, body, JAS_EMAIL)
+
+
+def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreign_changes_save_nothing(
+    backend_db,
+):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+
+    # Before GET /me has made her row there's nothing to update, and no row is written.
+    no_row = _patch_me(database, _claims(sub), {"units": "mi"})
+    assert (no_row.status, no_row.body) == (404, {"error": "no profile"})
+    assert _users(database) == []
+
+    before = _me(database, sub)
+
+    saved = _patch_me(database, _claims(sub), {"units": "mi", "reminderTime": "18:00"})
+    expected = {**before, "units": "mi", "reminderTime": "18:00"}
+    assert (saved.status, saved.body) == (200, expected)
+
+    # Only the given settings change; null turns the reminder off.
+    shoe = _patch_me(database, _claims(sub), {"shoeThresholdKm": 650, "reminderTime": None})
+    expected = {**expected, "shoeThresholdKm": 650, "reminderTime": None}
+    assert (shoe.status, shoe.body) == (200, expected)
+    assert _me(database, sub) == expected
+
+    bad = {"error": "bad settings"}
+    refused = [
+        # (what's wrong, body, claims, expected status, expected reply)
+        ("someone else's user_id", {"user_id": "someone-else"}, _claims(sub), 400, bad),
+        ("email isn't a setting", {"email": "x@example.test"}, _claims(sub), 400, bad),
+        ("age isn't a setting", {"age": 40}, _claims(sub), 400, bad),
+        ("a good key with a bad one", {"units": "km", "age": 40}, _claims(sub), 400, bad),
+        ("empty change", {}, _claims(sub), 400, bad),
+        ("not an object", ["units"], _claims(sub), 400, bad),
+        ("unknown units", {"units": "yd"}, _claims(sub), 400, bad),
+        ("shoe above the slider", {"shoeThresholdKm": 805}, _claims(sub), 400, bad),
+        ("shoe below the slider", {"shoeThresholdKm": 295}, _claims(sub), 400, bad),
+        ("shoe off the slider's step", {"shoeThresholdKm": 505}, _claims(sub), 400, bad),
+        ("shoe as a bool", {"shoeThresholdKm": True}, _claims(sub), 400, bad),
+        ("shoe as text", {"shoeThresholdKm": "500"}, _claims(sub), 400, bad),
+        ("reminder hour 25", {"reminderTime": "25:00"}, _claims(sub), 400, bad),
+        ("reminder not HH:MM", {"reminderTime": "6:00 PM"}, _claims(sub), 400, bad),
+        ("stranger", {"units": "km"}, _claims(new_id(), email="stranger@example.test"), 403, {"error": "not allowed"}),
+        ("unverified email", {"units": "km"}, _claims(sub, verified="false"), 403, {"error": "not allowed"}),
+    ]
+    for case, body, claims, status, reply in refused:
+        response = _patch_me(database, claims, body)
+        assert (response.status, response.body) == (status, reply), case
+    assert _me(database, sub) == expected
+    assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
+
+
+def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past_them(backend_db):
+    # [A10]
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    _me(database, sub)
+
+    accepted = [
+        {"shoeThresholdKm": 300},
+        {"shoeThresholdKm": 800},
+        {"reminderTime": "00:00"},
+        {"reminderTime": "23:59"},
+        {"units": "km"},
+    ]
+    for change in accepted:
+        response = _patch_me(database, _claims(sub), change)
+        assert (response.status, {key: response.body[key] for key in change}) == (200, change), change
+
+    saved = _me(database, sub)
+    refused = [
+        {"reminderTime": "24:00"},
+        {"reminderTime": "18:60"},
+        {"reminderTime": "8:00"},
+        {"reminderTime": 1800},
+        {"reminderTime": "1٨:00"},  # a non-ASCII digit isn't HH:MM
+        {"units": None},
+        {"shoeThresholdKm": None},
+        {"shoeThresholdKm": 500.0},
+    ]
+    for change in refused:
+        response = _patch_me(database, _claims(sub), change)
+        assert (response.status, response.body) == (400, {"error": "bad settings"}), change
+    assert _me(database, sub) == saved
+
+
 def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whole_plan_totals(backend_db, monkeypatch):
     # 10:00 on Wed 18 Nov in Melbourne (still the 17th in UTC): today comes from Jas's time zone.
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))

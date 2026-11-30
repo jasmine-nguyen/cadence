@@ -10,30 +10,9 @@ import {
   SOMETHING_WENT_WRONG,
   WRONG_CREDENTIALS,
 } from '@/auth/cognito';
-import { replyWith, restoreFetch } from '@/test-support/fakeFetch';
+import { failToConnect, replyWith, replyWithoutJson, restoreFetch } from '@/test-support/cognito';
 
-jest.mock('@/config', () => ({
-  cadenceConfig: {
-    region: 'ap-southeast-2',
-    userPoolClientId: 'test-client',
-    apiUrl: '',
-    userPoolId: 'ap-southeast-2_test',
-  },
-}));
-
-// A reply whose body isn't JSON, e.g. an HTML error page from a proxy.
-function replyWithoutJson(status: number) {
-  globalThis.fetch = jest.fn().mockResolvedValue({
-    ok: status < 400,
-    json: async () => {
-      throw new SyntaxError('Unexpected token <');
-    },
-  }) as unknown as typeof fetch;
-}
-
-function failToConnect() {
-  globalThis.fetch = jest.fn().mockRejectedValue(new TypeError('Network request failed')) as unknown as typeof fetch;
-}
+jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);
 
 afterEach(restoreFetch);
 

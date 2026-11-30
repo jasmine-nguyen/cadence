@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { Alert } from 'react-native';
 import {
   AuthState,
   Injury,
@@ -21,7 +22,8 @@ import {
 import { buildJourneySummary } from './journey';
 import { signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
-import { fetchMe, fetchToday, loginRefused, ServerError, TodayReply } from '@/api/server';
+import { fetchMe, fetchToday, loginRefused, ServerError, TodayReply, updateMe } from '@/api/server';
+import { settingsFromMe, settingsPatch } from './settings';
 
 const initialOnboarding: OnboardingState = {
   step: 1,
@@ -77,7 +79,11 @@ interface Store {
   /** A newly generated plan becomes the active one (seeded until CAD-48). */
   activateNewPlan: (goal: GoalType, runDaysPerWeek: number, strengthDaysPerWeek: number) => void;
 
-  setSettings: React.Dispatch<React.SetStateAction<SettingsState>>;
+  /**
+   * Show the change straight away and save it to the server. A failed save puts the
+   * old value back and says so; a refused login signs out.
+   */
+  saveSettings: (change: Partial<SettingsState>) => Promise<void>;
   setInsightsReady: (ready: boolean) => void;
 }
 
@@ -91,6 +97,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [today, setToday] = useState<TodayReply | null>(null);
   const [todayLoadFailed, setTodayLoadFailed] = useState(false);
   const [settings, setSettings] = useState(seedSettings);
+  // What's on screen right now, kept in step with `settings` so a save knows the value it replaces.
+  const settingsNow = useRef(seedSettings);
+  const putSettings = useCallback((update: (s: SettingsState) => SettingsState) => {
+    settingsNow.current = update(settingsNow.current);
+    setSettings(settingsNow.current);
+  }, []);
+  // Per setting, the newest save's number: only that save may change it when its reply comes back.
+  const saveSeq = useRef(0);
+  const latestSave = useRef<Partial<Record<keyof SettingsState, number>>>({});
+  // Bumped by sign out, so a /me reply that arrives afterwards doesn't fill her settings back in.
+  const signOuts = useRef(0);
   const [insights, setInsights] = useState(seedInsights);
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
@@ -125,20 +142,62 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuth({ status: 'signedOut', email: '' });
+    signOuts.current += 1;
+    latestSave.current = {};
+    putSettings(() => seedSettings);
     await clearSession();
-  }, []);
+  }, [putSettings]);
 
   // Lives here, not in a screen, so it finishes after the start screen redirects away.
   const checkAccount = useCallback(async () => {
     try {
+      const started = signOuts.current;
       const me = await fetchMe();
-      // Signed out while waiting: keep the email cleared.
+      // Signed out while waiting: keep the email and settings cleared.
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
+      if (signOuts.current === started) putSettings((s) => settingsFromMe(me, s));
     } catch (e) {
       // Offline or a server hiccup keeps her logged in.
       if (loginRefused(e)) await signOut();
     }
-  }, [signOut]);
+  }, [signOut, putSettings]);
+
+  const saveSettings = useCallback(
+    async (change: Partial<SettingsState>) => {
+      const keys = Object.keys(change) as (keyof SettingsState)[];
+      const previous = settingsNow.current;
+      const mine: Partial<Record<keyof SettingsState, number>> = {};
+      for (const key of keys) {
+        saveSeq.current += 1;
+        mine[key] = saveSeq.current;
+        latestSave.current[key] = saveSeq.current;
+      }
+      // Copy `from`'s value only for the keys this save is still the newest for, so a
+      // slow old reply can't undo a newer change: km→mi (save A) then mi→km (save B),
+      // with A's reply arriving after B's, still ends on km.
+      const ifStillLatest = (from: SettingsState) => (s: SettingsState) => {
+        const next = { ...s };
+        for (const key of keys) {
+          if (latestSave.current[key] === mine[key]) Object.assign(next, { [key]: from[key] });
+        }
+        return next;
+      };
+
+      putSettings((s) => ({ ...s, ...change }));
+      try {
+        const reply = await updateMe(settingsPatch(change));
+        putSettings((s) => ifStillLatest(settingsFromMe(reply, s))(s));
+      } catch (e) {
+        if (loginRefused(e)) {
+          await signOut();
+          return;
+        }
+        putSettings(ifStillLatest(previous));
+        Alert.alert("Couldn't save", 'Check your connection and try again.');
+      }
+    },
+    [putSettings, signOut],
+  );
 
   const loadToday = useCallback(async () => {
     try {
@@ -163,13 +222,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const me = await fetchMe();
         setAuth({ status: 'signedIn', email: me.email });
+        putSettings((s) => settingsFromMe(me, s));
       } catch (e) {
         // Only Jas's account is let in: don't keep anyone else's login.
         if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();
         throw e;
       }
     },
-    [signOut],
+    [signOut, putSettings],
   );
 
   const pausePlan = useCallback(() => {
@@ -240,7 +300,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       markCelebrationSeen,
       beginNextPlan,
       activateNewPlan,
-      setSettings,
+      saveSettings,
       setInsightsReady,
     }),
     [
@@ -265,6 +325,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       markCelebrationSeen,
       beginNextPlan,
       activateNewPlan,
+      saveSettings,
       setInsightsReady,
     ],
   );

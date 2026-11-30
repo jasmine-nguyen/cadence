@@ -32,7 +32,11 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
   try {
     return await fetch(`${cadenceConfig.apiUrl}${path}`, {
       ...init,
-      headers: { ...init.headers, Authorization: `Bearer ${idToken}` },
+      headers: {
+        ...init.headers,
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        Authorization: `Bearer ${idToken}`,
+      },
     });
   } catch {
     throw new AuthError('offline', OFFLINE_MESSAGE);
@@ -62,6 +66,14 @@ export interface Me {
 
 export function fetchMe(): Promise<Me> {
   return serverFetch<Me>('/me');
+}
+
+/** The settings `PATCH /me` saves; `reminderTime` is 'HH:MM', null = off. */
+export type SettingsChange = Partial<Pick<Me, 'units' | 'reminderTime' | 'shoeThresholdKm'>>;
+
+/** Saves the given settings; replies with the whole profile, like `fetchMe`. */
+export function updateMe(change: SettingsChange): Promise<Me> {
+  return serverFetch<Me>('/me', { method: 'PATCH', body: JSON.stringify(change) });
 }
 
 export function fetchActivities(): Promise<ActivityHistory> {
