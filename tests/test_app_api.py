@@ -1549,6 +1549,10 @@ def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_pl
         ("too long", {"id": new_id(), "date": "2026-12-03", "distanceKm": 30.5}),
         ("distance as text", {"id": new_id(), "date": "2026-12-03", "distanceKm": "5"}),
         ("neither", {"id": new_id(), "date": "2026-12-03"}),
+        # [A3] Just past each end, and a yes/no (a bool is an int in Python).
+        ("just under 1 km", {"id": new_id(), "date": "2026-12-03", "distanceKm": 0.99}),
+        ("just over 30 km", {"id": new_id(), "date": "2026-12-03", "distanceKm": 30.01}),
+        ("a yes/no", {"id": new_id(), "date": "2026-12-03", "distanceKm": True}),
     ]
     for case, body in refused:
         response = _add_run(database, sub, body)
@@ -1561,6 +1565,14 @@ def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_pl
         200, {"id": km_run, "date": "2026-12-03", "title": "Added run", "minutes": None, "distanceKm": 5.0})
     from_miles = _add_run(database, sub, {"id": miles_run, "date": "2026-12-04", "distanceKm": 3.22})
     assert (from_miles.status, from_miles.body["distanceKm"], from_miles.body["minutes"]) == (200, 3.22, None)
+
+    # [A3] Exactly 1 km (a whole number) and exactly 30 km are taken; a retry of the same id is the same reply, one row.
+    for day, km in (("2026-12-05", 1), ("2026-12-06", 30.0)):
+        body = {"id": new_id(), "date": day, "distanceKm": km}
+        first = _add_run(database, sub, body)
+        assert (first.status, first.body["distanceKm"], first.body["minutes"]) == (200, km, None), km
+        assert _add_run(database, sub, body).body == first.body
+    assert workout_count() == rows_before + 4
 
     # The Plan shows its distance on its day.
     assert _plan_day(_plan(database, sub), "2026-12-03")["extras"] == [

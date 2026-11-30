@@ -499,3 +499,21 @@ def test_a_run_she_adds_by_distance_goes_on_the_watch_as_an_easy_distance_run_na
         {"name": "Easy run", "duration_meters": 5000, "intensity_low": 100, "intensity_high": 135}]
     assert _coros_names(database, five_km, from_miles) == [name for _, name in expected]
     assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
+
+
+def test_a_distance_run_already_on_the_watch_keeps_its_entry_when_she_switches_units(backend_db, monkeypatch):
+    # [A4] Its watch name is in the units she had when it was first synced; switching to miles later doesn't
+    # remove and re-add it under a new name.
+    from backend.calendar_sync import sync_calendar
+
+    database, user_id, coros, app = _jas_through_the_app_server(backend_db, monkeypatch)
+    run_id = new_id()
+    assert app("POST", "/workouts", {"id": run_id, "date": melbourne_day(3), "distanceKm": 5.0}).status == 200
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == [
+        (melbourne_day(3), "Cadence · Added run · 5 km")]
+
+    assert app("PATCH", "/me", {"units": "mi"}).status == 200
+    again = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert (again.add, again.remove) == ([], [])
+    assert coros.names() == ["Cadence · Added run · 5 km"]
