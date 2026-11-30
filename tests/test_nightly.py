@@ -605,7 +605,7 @@ def test_a_practice_run_on_a_done_run_night_reports_would_save_one_done_and_read
 
 
 @pytest.mark.parametrize("last_day_off, resumes", [(0, True), (1, False)], ids=["resume due", "not yet due"])
-def test_a_practice_run_on_a_paused_night_writes_nothing_and_skips_the_calendar(
+def test_a_practice_run_on_a_paused_night_writes_nothing_and_previews_the_watch_update_unless_it_resumes(
     backend_db, monkeypatch, capsys, last_day_off, resumes
 ):
     database, backend_name, _, _ = backend_db
@@ -629,7 +629,11 @@ def test_a_practice_run_on_a_paused_night_writes_nothing_and_skips_the_calendar(
     assert ("calendar preview skipped: the runs would move first" in out) is resumes
     assert _all_rows(database) == before  # still paused, nothing moved
     today = str(melbourne_happen_day(0))
-    assert coros.raw_calls == [(today, today)]  # only today's links: the coming week isn't read
+    # Resume due: the runs would move first, so the coming week isn't read. Still paused: the preview
+    # shows the paused plan's entries leaving the watch (tomorrow plus 6 days).
+    week = [] if resumes else [(str(melbourne_happen_day(1)), str(melbourne_happen_day(7)))]
+    assert coros.raw_calls == [(today, today), *week]
+    assert (f"would remove {melbourne_day(2)} Cadence · Old run · 30 min" in out) is not resumes
     assert (coros.schedule_calls, coros.add_calls, coros.remove_calls) == ([], [], [])
 
 
@@ -814,7 +818,7 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
 
 
 @pytest.mark.parametrize("paused_days_ago", [3, None], ids=["paused by the command", "paused by hand"])
-def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
+def test_a_paused_plan_never_asks_the_planner_and_its_runs_leave_the_watch(
     backend_db, monkeypatch, capsys, paused_days_ago
 ):
     database = backend_db[0]
@@ -830,7 +834,7 @@ def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
         database.execute("UPDATE plans SET paused_on = ? WHERE id = ?", (paused_on, plan_id))
     coros = FakeCorosCalendar()
     coros.add_activity(offset, minutes=40)  # a holiday run: an extra activity
-    # A Cadence entry no planned row matches: a calendar sync would remove it, a paused night writes nothing.
+    # The paused plan's entry on the watch: the night's watch update takes it off (the app's server can't).
     coros.add_existing(offset + 2, "Cadence · Old run · 30 min", 1800)
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
@@ -840,10 +844,10 @@ def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
     assert result.needs_planner is False
     assert result.comparison.outcomes == []
     out = capsys.readouterr().out
-    assert out.splitlines()[-1].startswith("run_nightly: plan paused")
+    assert any(line.startswith("run_nightly: plan paused") for line in out.splitlines())
     assert "planner needed" not in out
-    assert coros.names() == ["Cadence · Old run · 30 min"]
-    assert (coros.add_calls, coros.remove_calls) == ([], [])
+    assert coros.names() == []
+    assert coros.calls == [("remove", "Cadence · Old run · 30 min")]
     [run] = database.execute("SELECT status FROM workouts WHERE id = 'sun'")
     assert run["status"] == "planned"
 

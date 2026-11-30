@@ -6,7 +6,7 @@ The seam is the command `main()` (pause / resume). Only the system boundaries ar
 
 import json
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -14,6 +14,7 @@ from backend import db
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
+from tests.support.fake_coros_api import MELBOURNE
 
 
 def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
@@ -391,3 +392,18 @@ def test_read_pause_state_matches_the_live_filter_and_ignores_other_users(backen
 
     assert (state.paused, state.paused_on) == expected
     assert read_pause_state(database, other_user).paused is False
+
+
+def test_an_app_resume_starts_tomorrow_in_melbourne_until_22_00_then_the_day_after():
+    from backend.plan_pause import resume_first_day
+
+    cases = [
+        # (Melbourne wall time on Tue 1 Dec 2026 (AEDT, UTC+11) or a UTC instant, first day back)
+        (datetime(2026, 12, 1, 21, 59, tzinfo=MELBOURNE), date(2026, 12, 2)),
+        (datetime(2026, 12, 1, 22, 0, tzinfo=MELBOURNE), date(2026, 12, 3)),
+        (datetime(2026, 12, 1, 23, 30, tzinfo=MELBOURNE), date(2026, 12, 3)),
+        (datetime(2026, 12, 2, 0, 30, tzinfo=MELBOURNE), date(2026, 12, 3)),
+        (datetime(2026, 12, 1, 11, 0, tzinfo=timezone.utc), date(2026, 12, 3)),  # 22:00 in Melbourne
+    ]
+    for now, first_day in cases:
+        assert resume_first_day(now) == first_day, now
