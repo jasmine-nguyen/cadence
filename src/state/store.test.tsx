@@ -79,6 +79,22 @@ test('[A5] a restart loads her saved settings from /me, and sign out puts the em
   expect(clearSession).toHaveBeenCalledTimes(1);
 });
 
+// A new plan starts from the answers she saved last time; "none" comes back as the None chip, 5+ runs as "3+".
+test('a restart prefills onboarding from her saved profile and background', async () => {
+  await signedInWith({
+    age: 41,
+    weightKg: 64.5,
+    heightCm: 165,
+    sex: 'na',
+    runningBackground: 'occasional',
+    runsPerWeekNow: 5,
+    injuries: [],
+  });
+
+  expect(store.onboarding.profile).toEqual({ age: 41, weight: 64.5, height: 165, sex: 'na' });
+  expect(store.onboarding.background).toEqual({ ability: 'occasional', frequency: 3, injuries: ['none'] });
+});
+
 test('[A5] signing out while /me is still on its way keeps the settings cleared', async () => {
   await renderStore();
   const reply = pending<Me>();

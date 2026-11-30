@@ -13,7 +13,6 @@ export interface OnboardingState {
     runDaysPerWeek?: number;
     strengthDaysPerWeek?: number;
   };
-  generating: boolean;
 }
 
 export interface AuthState {

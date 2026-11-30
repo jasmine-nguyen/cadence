@@ -1,17 +1,33 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
-import type { ActivityDetail, ActivityHistory, FeltRating, GoalType, PauseDuration, SkipReason } from '@/state/types';
+import type {
+  Ability,
+  ActivityDetail,
+  ActivityHistory,
+  FeltRating,
+  GoalType,
+  Injury,
+  PauseDuration,
+  Sex,
+  SkipReason,
+} from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
 export const NOT_ALLOWED_MESSAGE = "This account can't use Cadence.";
 
-/** A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`). */
+/**
+ * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`).
+ * `code` is the reply's `error` text when it had one, e.g. 'plan exists'.
+ */
 export class ServerError extends Error {
   readonly kind: 'notAllowed' | 'other';
 
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {
     super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
     this.name = 'ServerError';
     this.kind = status === 403 ? 'notAllowed' : 'other';
@@ -47,8 +63,19 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
 async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res = await send(path, init, false);
   if (res.status === 401) res = await send(path, init, true);
-  if (!res.ok) throw new ServerError(res.status);
+  if (!res.ok) throw new ServerError(res.status, await errorCode(res));
   return (await res.json()) as T;
+}
+
+/** The `error` text of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
+async function errorCode(res: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await res.json();
+    const error = (body as { error?: unknown } | null)?.error;
+    return typeof error === 'string' ? error : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface Me {
@@ -62,6 +89,10 @@ export interface Me {
   weightKg: number | null;
   heightCm: number | null;
   sex: string | null;
+  runningBackground: Ability | null;
+  runsPerWeekNow: number | null;
+  /** Null until onboarding saved them; [] = none. */
+  injuries: Injury[] | null;
 }
 
 export function fetchMe(): Promise<Me> {
@@ -256,4 +287,34 @@ export function postFeedback(workoutId: string, felt: FeltRating, note: string |
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ felt, note }),
   });
+}
+
+/**
+ * `POST /plan/generate`'s body: her onboarding answers. No target date (the goal's default length);
+ * the app always sends 0 strength days until ADR-007.
+ */
+export interface PlanGenerationStart {
+  profile: { age?: number; weightKg?: number; heightCm?: number; sex?: Sex };
+  background: { ability?: Ability; runsPerWeekNow?: number; injuries: Exclude<Injury, 'none'>[] };
+  goal: { type?: GoalType; runDays?: number; strengthDays: number };
+}
+
+export type PlanGenerationStep = 'analysing' | 'paces' | 'scheduling' | 'syncing';
+
+/** Her latest plan build; `status` 'none' before she has started one. */
+export interface PlanGenerationReply {
+  id?: string;
+  status: 'none' | 'running' | 'done' | 'failed';
+  step?: PlanGenerationStep;
+  /** False when the plan saved but COROS didn't take it; the nightly check adds the week. */
+  watchSynced?: boolean;
+}
+
+/** Starts building a plan in the background. Refused with a 409 coded 'plan exists' or 'already building'. */
+export function startPlanGeneration(body: PlanGenerationStart): Promise<PlanGenerationReply> {
+  return serverFetch<PlanGenerationReply>('/plan/generate', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function fetchPlanGeneration(): Promise<PlanGenerationReply> {
+  return serverFetch<PlanGenerationReply>('/plan/generate');
 }

@@ -1,4 +1,12 @@
-import { pausePlan, resumePlan, ServerError, skipWorkout, updateMe } from '@/api/server';
+import {
+  fetchPlanGeneration,
+  pausePlan,
+  resumePlan,
+  ServerError,
+  skipWorkout,
+  startPlanGeneration,
+  updateMe,
+} from '@/api/server';
 import { replyWith, restoreFetch } from '@/test-support/cognito';
 
 jest.mock('@/config', () => ({
@@ -56,6 +64,50 @@ test.each([
   expect(init.method).toBe('POST');
   expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token' });
   expect(init.body ? JSON.parse(init.body) : undefined).toEqual(body);
+});
+
+const planGenerationBody = {
+  profile: { age: 34, sex: 'female' as const },
+  background: { ability: 'new' as const, runsPerWeekNow: 2, injuries: ['knee' as const] },
+  goal: { type: '5k' as const, runDays: 4, strengthDays: 0 },
+};
+
+// Build my plan starts the server's build with her answers; the Generating screen then follows its progress.
+test.each([
+  ['startPlanGeneration', () => startPlanGeneration(planGenerationBody), 'POST', planGenerationBody, 202],
+  ['fetchPlanGeneration', () => fetchPlanGeneration(), undefined, undefined, 200],
+])('%s calls /plan/generate with her login and returns the build', async (_name, call, method, body, status) => {
+  const fake = replyWith(status, { id: 'run-1', status: 'running', step: 'paces' });
+
+  await expect(call()).resolves.toEqual({ id: 'run-1', status: 'running', step: 'paces' });
+
+  const [url, init] = fake.mock.calls[0];
+  expect(url).toBe('https://api.test/plan/generate');
+  expect(init.method).toBe(method);
+  expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token' });
+  expect(init.body ? JSON.parse(init.body) : undefined).toEqual(body);
+});
+
+// A refused build says why (a plan exists vs. one already running); a non-JSON error body still rejects cleanly.
+test.each([
+  ['a 409 plan exists', 409, async () => ({ error: 'plan exists' }), 'plan exists'],
+  ['a 409 already building', 409, async () => ({ error: 'already building' }), 'already building'],
+  [
+    'a non-JSON 500',
+    500,
+    async () => {
+      throw new SyntaxError('Unexpected token <');
+    },
+    undefined,
+  ],
+])('a build start refused with %s rejects with its status and code', async (_kind, status, json, code) => {
+  globalThis.fetch = jest.fn().mockResolvedValue({ ok: false, status, json }) as unknown as typeof fetch;
+
+  const error = await startPlanGeneration(planGenerationBody).catch((e: unknown) => e);
+
+  expect(error).toBeInstanceOf(ServerError);
+  expect(error).toMatchObject({ status });
+  expect((error as ServerError).code).toBe(code);
 });
 
 test('a refused resume rejects with a ServerError carrying the 409', async () => {
