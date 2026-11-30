@@ -48,7 +48,7 @@ export default function Activities() {
           <TabHeader title="Activities">
             <View style={styles.summary}>
               <StatTile value={`${data.summary.runs}`} label="runs" />
-              <StatTile value={data.summary.totalKm} suffix=" km" label="total" />
+              <StatTile value={data.summary.totalDistance} suffix={` ${data.units}`} label="total" />
               <StatTile value={data.summary.movingTime} suffix=" h" label="moving" />
             </View>
           </TabHeader>
@@ -61,7 +61,7 @@ export default function Activities() {
                 </Text>
                 <View style={styles.list}>
                   {month.activities.map((a) => (
-                    <ActivityRow key={a.id} activity={a} onPress={() => router.push(`/activity/${a.id}`)} />
+                    <ActivityRow key={a.id} activity={a} units={data.units} onPress={() => router.push(`/activity/${a.id}`)} />
                   ))}
                 </View>
               </View>

@@ -77,7 +77,7 @@ export default function ActivityDetail() {
         <View style={styles.statsCard}>
           <StatCell label="Distance" value={activity.distance} />
           <StatCell label="Moving time" value={activity.movingTime} />
-          <StatCell label="Avg pace" value={activity.avgPace} unit="/km" />
+          <StatCell label="Avg pace" value={activity.avgPace} unit={`/${activity.units}`} />
           <StatCell label="Avg heart rate" value={activity.avgHr} unit="bpm" />
         </View>
 
