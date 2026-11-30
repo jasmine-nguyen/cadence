@@ -267,9 +267,12 @@ SKIP_CASES = {
     "move_onto_a_date_she_skipped": (
         _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
         sample_adjustment(change("move", "w-2", "2026-11-29", "2026-11-27", kind="skip")), False),
+    # [A4] A swap (same minutes, same run count), so only the skipped date can turn it down.
     "add_onto_a_date_she_skipped": (
-        _skip_night([]),
-        sample_adjustment(change("add", date="2026-11-27", workout=dict(EASY_RUN, date="2026-11-27"))), False),
+        _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
+        sample_adjustment(change("remove", "w-2", "2026-11-29", "2026-11-29", kind="skip"),
+                          change("add", date="2026-11-27", kind="skip", workout=dict(EASY_RUN, date="2026-11-27"))),
+        False),
     "modify_onto_a_date_she_skipped": (
         _skip_night([_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
         sample_adjustment(change("modify", "w-2", "2026-11-29", "2026-11-27",
