@@ -244,17 +244,12 @@ def test_only_tomorrow_to_tomorrow_plus_6_is_synced_and_todays_entry_is_left_alo
 def test_only_this_users_runs_of_a_live_plan_or_ad_hoc_are_wanted(backend_db, monkeypatch):
     # [A2] [A3]
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, other_user = new_id(), new_id()
-    paused, finished, replaced, other_plan = new_id(), new_id(), new_id(), new_id()
+    user_id, paused = seed_user_with_plan(database, status="paused", paused_until=melbourne_day(3))
+    other_user, other_plan = seed_user_with_plan(database)
+    finished, replaced = new_id(), new_id()
     database.batch([
-        user_row(user_id),
-        user_row(other_user),
-        plan_row(paused, user_id, status="paused"),
-        ("UPDATE plans SET paused_until = ? WHERE id = ?", (melbourne_day(3), paused)),
         plan_row(finished, user_id, status="finished"),
         plan_row(replaced, user_id, status="replaced"),
-        plan_row(other_plan, other_user),
         workout_row(user_id, paused, day=melbourne_day(2), steps_json=_steps(30), coros_name=_cadence(30, "Paused")),
         workout_row(user_id, paused, day=melbourne_day(3), title="On resume day", steps_json=_steps(30)),
         workout_row(user_id, paused, day=melbourne_day(4), steps_json=_steps(30)),
