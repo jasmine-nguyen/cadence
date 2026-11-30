@@ -1,7 +1,7 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
-import type { ActivityDetail, ActivityHistory, GoalType, SkipReason } from '@/state/types';
+import type { ActivityDetail, ActivityHistory, FeltRating, GoalType, PauseDuration, SkipReason } from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -168,6 +168,8 @@ export interface WorkoutDetailReply {
   week: { number: number; total: number };
   /** Planned, today or later, active plan. */
   canSkip: boolean;
+  /** Planned, today, already synced to the watch. */
+  onWatchToday: boolean;
   blocks: WorkoutStepBlock[];
 }
 
@@ -220,4 +222,38 @@ export interface PlanReply {
 
 export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {
   return serverFetch<PlanReply | { state: 'none' }>('/plan');
+}
+
+/** `POST /plan/pause`: pauses the active plan from today; replies with the refreshed plan. */
+export function pausePlan(duration: PauseDuration): Promise<PlanReply> {
+  return serverFetch<PlanReply>('/plan/pause', { method: 'POST', body: JSON.stringify({ duration }) });
+}
+
+/** `POST /plan/resume`: moves the remaining runs later; `resumedFrom` is the ISO day they start again. */
+export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
+  return serverFetch<PlanReply & { resumedFrom: string }>('/plan/resume', { method: 'POST' });
+}
+
+/** Her next live planned run, for the screen after a save. */
+export interface FeedbackNextUp {
+  /** ISO date. */
+  date: string;
+  title: string;
+  minutes: number | null;
+}
+
+/** `POST /workouts/{id}/feedback`: what was saved, plus her next run (null when there's none). */
+export interface FeedbackReply {
+  felt: FeltRating;
+  note: string | null;
+  nextUp: FeedbackNextUp | null;
+}
+
+/** Save how her done run felt. Saving again overwrites it. */
+export function postFeedback(workoutId: string, felt: FeltRating, note: string | null): Promise<FeedbackReply> {
+  return serverFetch<FeedbackReply>(`/workouts/${encodeURIComponent(workoutId)}/feedback`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ felt, note }),
+  });
 }

@@ -199,7 +199,7 @@ The app's picker rules (`src/state/weeklySplit.ts`) must change with `weekly_spl
 `run_nightly(database, creds, user_id, today, client=None)` compares today's live workouts (`planned`,
 plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
-Every night that isn't paused ends with the calendar sync (`calendar_sync.py`): COROS gets
+Every night ends with the calendar sync (`calendar_sync.py`), paused nights included: COROS gets
 tomorrow plus 6 days, sharing the check's sign-in. A rerun prints `nothing to change`.
 A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
 are already saved, so rerun `python -m backend.calendar_sync`.
@@ -251,8 +251,11 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
   after a failed night) it resumes the plan from tomorrow, exactly like `plan_pause resume`,
   prints `run_nightly: plan resumed from …: N runs moved D days later` and syncs COROS
-  (a failure leaves the database resumed). A paused night that doesn't resume writes nothing
-  to COROS.
+  (a failure leaves the database resumed). A paused night that doesn't resume still syncs,
+  which takes the paused plan's runs off COROS from tomorrow (a practice run prints
+  `would remove`): the app's server pauses and resumes (`POST /plan/pause`, `POST /plan/resume`)
+  without a COROS login, so the watch catches up here. An app resume from 22:00 Melbourne
+  starts the day after tomorrow (`resume_first_day`), since tonight's sync has already run.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
@@ -364,10 +367,11 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
-| `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanWeek`, `PauseDuration` | CAD-43, CAD-34 |
+| `POST /plan/reschedule` | `PlanWeek` | CAD-43 |
+| `POST /plan/pause` (`{"duration": "1week" \| "2weeks" \| "until-resume"}`), `POST /plan/resume` | `PlanReply` (`src/api/server.ts`), resume adds `resumedFrom`; `PauseDuration` | CAD-82 (built) |
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
-| `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
+| `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
@@ -419,6 +423,18 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
 - `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
   `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
+
+**`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.
+
+- Body: `{"felt": "easy" | "just_right" | "hard", "note"?: text or null}`. The note is trimmed
+  (blank is stored as null) and holds at most 500 characters.
+- 200 `{felt, note, nextUp}`. `nextUp` = `{date, title, minutes}` for her first live planned run
+  of the active plan after today, or null. Saving again overwrites the rating and note (one row per run).
+- 400 `bad request body` (not an object, unknown or missing `felt`, a note that isn't text or is too
+  long), 404 `not found` (unknown or someone else's run), 409 `workout not done`. No error writes a row
+  or echoes the note.
+- The nightly coach's input carries the last 7 days of ratings and notes (`recent_feedback`, one-offs
+  included). Hard is a reason to hold back; Easy alone never makes the plan harder.
 
 ## Suggest a week
 

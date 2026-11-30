@@ -15,10 +15,12 @@ interface PausePlanSheetProps {
   visible: boolean;
   onDismiss: () => void;
   onConfirm: (duration: PauseDuration) => void;
+  /** A pause is on its way to the server: confirm is disabled. */
+  busy?: boolean;
 }
 
 /** Pause-plan bottom sheet — duration + confirm (gold). Shared by Plan + Settings. */
-export function PausePlanSheet({ visible, onDismiss, onConfirm }: PausePlanSheetProps) {
+export function PausePlanSheet({ visible, onDismiss, onConfirm, busy = false }: PausePlanSheetProps) {
   const [duration, setDuration] = useState<PauseDuration>('2weeks');
 
   return (
@@ -32,6 +34,9 @@ export function PausePlanSheet({ visible, onDismiss, onConfirm }: PausePlanSheet
       <Text variant="body" color="textSecondary" style={styles.copy}>
         We'll hold your schedule and stop reminders. Resume any time — the remaining weeks shift
         forward from the day you come back.
+      </Text>
+      <Text variant="body" color="textSecondary" style={styles.copy}>
+        Runs come off your watch at the next 10pm check.
       </Text>
 
       <Text variant="overline" color="textMuted" style={styles.label}>
@@ -52,7 +57,9 @@ export function PausePlanSheet({ visible, onDismiss, onConfirm }: PausePlanSheet
 
       <Pressable
         onPress={() => onConfirm(duration)}
-        style={({ pressed }) => [styles.cta, pressed && styles.pressed]}
+        disabled={busy}
+        accessibilityState={{ disabled: busy }}
+        style={({ pressed }) => [styles.cta, (pressed || busy) && styles.pressed]}
       >
         <Text variant="button" color="onAccent" style={styles.ctaLabel}>
           Pause plan

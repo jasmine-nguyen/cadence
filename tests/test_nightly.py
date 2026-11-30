@@ -15,7 +15,7 @@ import pytest
 from backend import db
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
@@ -605,7 +605,7 @@ def test_a_practice_run_on_a_done_run_night_reports_would_save_one_done_and_read
 
 
 @pytest.mark.parametrize("last_day_off, resumes", [(0, True), (1, False)], ids=["resume due", "not yet due"])
-def test_a_practice_run_on_a_paused_night_writes_nothing_and_skips_the_calendar(
+def test_a_practice_run_on_a_paused_night_writes_nothing_and_previews_the_watch_update_unless_it_resumes(
     backend_db, monkeypatch, capsys, last_day_off, resumes
 ):
     database, backend_name, _, _ = backend_db
@@ -629,7 +629,11 @@ def test_a_practice_run_on_a_paused_night_writes_nothing_and_skips_the_calendar(
     assert ("calendar preview skipped: the runs would move first" in out) is resumes
     assert _all_rows(database) == before  # still paused, nothing moved
     today = str(melbourne_happen_day(0))
-    assert coros.raw_calls == [(today, today)]  # only today's links: the coming week isn't read
+    # Resume due: the runs would move first, so the coming week isn't read. Still paused: the preview
+    # shows the paused plan's entries leaving the watch (tomorrow plus 6 days).
+    week = [] if resumes else [(str(melbourne_happen_day(1)), str(melbourne_happen_day(7)))]
+    assert coros.raw_calls == [(today, today), *week]
+    assert (f"would remove {melbourne_day(2)} Cadence · Old run · 30 min" in out) is not resumes
     assert (coros.schedule_calls, coros.add_calls, coros.remove_calls) == ([], [], [])
 
 
@@ -814,7 +818,7 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
 
 
 @pytest.mark.parametrize("paused_days_ago", [3, None], ids=["paused by the command", "paused by hand"])
-def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
+def test_a_paused_plan_never_asks_the_planner_and_its_runs_leave_the_watch(
     backend_db, monkeypatch, capsys, paused_days_ago
 ):
     database = backend_db[0]
@@ -830,7 +834,7 @@ def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
         database.execute("UPDATE plans SET paused_on = ? WHERE id = ?", (paused_on, plan_id))
     coros = FakeCorosCalendar()
     coros.add_activity(offset, minutes=40)  # a holiday run: an extra activity
-    # A Cadence entry no planned row matches: a calendar sync would remove it, a paused night writes nothing.
+    # The paused plan's entry on the watch: the night's watch update takes it off (the app's server can't).
     coros.add_existing(offset + 2, "Cadence · Old run · 30 min", 1800)
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
@@ -840,10 +844,10 @@ def test_a_paused_plan_never_asks_the_planner_even_on_sunday_with_a_holiday_run(
     assert result.needs_planner is False
     assert result.comparison.outcomes == []
     out = capsys.readouterr().out
-    assert out.splitlines()[-1].startswith("run_nightly: plan paused")
+    assert any(line.startswith("run_nightly: plan paused") for line in out.splitlines())
     assert "planner needed" not in out
-    assert coros.names() == ["Cadence · Old run · 30 min"]
-    assert (coros.add_calls, coros.remove_calls) == ([], [])
+    assert coros.names() == []
+    assert coros.calls == [("remove", "Cadence · Old run · 30 min")]
     [run] = database.execute("SELECT status FROM workouts WHERE id = 'sun'")
     assert run["status"] == "planned"
 
@@ -869,16 +873,12 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
-    def plan_state():
-        [row] = database.execute("SELECT status, paused_on, paused_until FROM plans WHERE id = ?", (plan_id,))
-        return row["status"], row["paused_on"], row["paused_until"]
-
     def calendar():
         return sorted((e["happenDay"], e["name"]) for e in coros.entries)
 
     run_nightly(database, CREDS, user_id, today - timedelta(days=1))
 
-    assert plan_state() == ("paused", melbourne_day(-3), melbourne_day(0)), backend_name
+    assert pause_state(database, plan_id) == ("paused", melbourne_day(-3), melbourne_day(0)), backend_name
     assert database.execute("SELECT id FROM adjustments") == []
     assert calendar() == []
     capsys.readouterr()
@@ -887,7 +887,7 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
     result = run_nightly(database, CREDS, user_id, today)
 
     assert result.needs_planner is False
-    assert plan_state() == ("active", None, None)
+    assert pause_state(database, plan_id) == ("active", None, None)
     rows = database.execute("SELECT id, scheduled_date, status, adjustment_id FROM workouts WHERE plan_id = ?", (plan_id,))
     by_id = {r["id"]: r for r in rows}
     assert (by_id["holiday"]["status"], by_id["tomorrow"]["status"]) == ("replaced", "replaced")
@@ -930,14 +930,9 @@ def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothi
     from backend.nightly import run_nightly
 
     def state():
-        planned = database.execute(
-            "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date",
-            (plan_id,),
-        )
-        [plan] = database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,))
         adjustments = database.execute("SELECT id FROM adjustments WHERE plan_id = ?", (plan_id,))
         entries = sorted((e["happenDay"], e["name"]) for e in coros.entries)
-        return plan["status"], [r["scheduled_date"] for r in planned], len(adjustments), entries
+        return pause_state(database, plan_id)[0], planned_dates(database, plan_id), len(adjustments), entries
 
     expected = ("active", [melbourne_day(1), melbourne_day(2)], 1, [
         (melbourne_happen_day(1), "Cadence · Easy run · 30 min"),

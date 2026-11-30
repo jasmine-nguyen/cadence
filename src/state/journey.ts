@@ -1,3 +1,4 @@
+import { titleCaseWeekday } from './dates';
 import { GoalType, JourneyPoint, JourneySummary, PlanDay, PlanWeek } from './types';
 
 /**
@@ -14,11 +15,6 @@ export function dayDistanceKm(day: PlanDay): number {
   if (day.distanceKm != null) return day.distanceKm;
   const match = /^\s*(\d+(?:\.\d+)?)\s*km\b/i.exec(day.meta);
   return match ? Number(match[1]) : 0;
-}
-
-/** "MON" → "Mon". */
-function titleCaseWeekday(weekday: string): string {
-  return weekday.charAt(0).toUpperCase() + weekday.slice(1).toLowerCase();
 }
 
 function toPoint(week: PlanWeek, day: PlanDay): JourneyPoint {

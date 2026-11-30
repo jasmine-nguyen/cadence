@@ -1,5 +1,5 @@
 import type { WorkoutDetailReply } from '@/api/server';
-import { workoutViewFromReply } from '@/features/workout/workoutView';
+import { SKIP_WATCH_NOTE, workoutViewFromReply } from '@/features/workout/workoutView';
 
 const walk = (durationS: number) => ({ kind: 'walk' as const, effort: 'easy', durationS, hrLow: 90, hrHigh: 120 });
 
@@ -15,6 +15,7 @@ const reply: WorkoutDetailReply = {
   distanceKm: 2,
   week: { number: 3, total: 8 },
   canSkip: true,
+  onWatchToday: false,
   blocks: [
     { header: 'warmup', repeat: 1, steps: [walk(300)] },
     {
@@ -36,6 +37,7 @@ describe('workoutViewFromReply', () => {
       meta: 'Easy run · 2.0 km · ~15 min',
       canSkip: true,
       skippedNote: null,
+      skipWatchNote: null,
       blocks: [
         {
           index: 1,
@@ -83,6 +85,18 @@ describe('workoutViewFromReply', () => {
       canSkip,
     });
   });
+
+  it.each([
+    // [can skip, on the watch today, expected skip-sheet note]
+    [true, true, SKIP_WATCH_NOTE],
+    [true, false, null],
+    [false, true, null],
+  ] as const)(
+    'with canSkip %s and onWatchToday %s, the skip sheet note is %p',
+    (canSkip, onWatchToday, skipWatchNote) => {
+      expect(workoutViewFromReply({ ...reply, canSkip, onWatchToday }, 'km').skipWatchNote).toBe(skipWatchNote);
+    },
+  );
 });
 
 describe('workoutViewFromReply step rows', () => {

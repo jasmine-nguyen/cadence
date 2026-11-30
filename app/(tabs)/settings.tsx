@@ -5,6 +5,7 @@ import { Text, ScreenScroll, Toggle, Slider, GradientTile } from '@/components';
 import { Bell, Clock, Shoe, Ruler, Pause, RefreshCw, ChevronRight } from '@/components/icons';
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
+import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
 import { formatShoeDistance } from '@/state/units';
 import { colors, radius as radii, screenPadding } from '@/theme';
@@ -12,7 +13,8 @@ import { colors, radius as radii, screenPadding } from '@/theme';
 /** Settings — reminders · shoe threshold · pause · connections. */
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
-  const { auth, settings, saveSettings, pausePlan, signOut: endSession } = useStore();
+  const { auth, settings, saveSettings, signOut: endSession } = useStore();
+  const { pause, busy: pausing } = usePlanPause();
   const [pauseOpen, setPauseOpen] = useState(false);
   // The shoe value while dragging; saved once on release.
   const [shoeDraft, setShoeDraft] = useState<number | null>(null);
@@ -125,9 +127,10 @@ export default function SettingsScreen() {
       <PausePlanSheet
         visible={pauseOpen}
         onDismiss={() => setPauseOpen(false)}
-        onConfirm={() => {
+        busy={pausing}
+        onConfirm={(d) => {
           setPauseOpen(false);
-          pausePlan();
+          void pause(d);
         }}
       />
     </View>

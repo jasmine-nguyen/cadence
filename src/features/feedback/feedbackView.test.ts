@@ -1,0 +1,34 @@
+import type { FeedbackReply } from '@/api/server';
+import { nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
+
+type NextUp = FeedbackReply['nextUp'];
+
+/** Fri 27 Nov 2026. */
+const friday: NextUp = { date: '2026-11-27', title: 'Easy run', minutes: 30 };
+
+describe('saved screen after How did it feel?', () => {
+  it('says what the coach will do for each rating, naming the next run day when there is one', () => {
+    const cases: [FeedbackReply['felt'], NextUp, string][] = [
+      ['just_right', friday, 'Your coach will keep Friday at a similar effort.'],
+      ['hard', friday, 'Your coach will take that into account at the next plan check.'],
+      ['easy', friday, 'Your coach will see this at the next plan check.'],
+      ['hard', null, 'Your coach will take that into account at the next plan check.'],
+      ['easy', null, 'Your coach will see this at the next plan check.'],
+    ];
+    for (const [felt, nextUp, line] of cases) {
+      expect(savedCopy(felt, nextUp)).toBe(line);
+    }
+    // With no next run, "just right" names no day either.
+    const noNextRun = savedCopy('just_right', null);
+    expect(noNextRun).toMatch(/at the next plan check\.$/);
+    expect(noNextRun).not.toMatch(/day/);
+  });
+
+  it('labels the next run with its weekday, title and planned minutes', () => {
+    expect(nextUpLabel(friday)).toEqual({ heading: 'Next up · Friday', detail: 'Easy run · ~30 min' });
+    expect(nextUpLabel({ date: '2026-11-30', title: 'Long run', minutes: null })).toEqual({
+      heading: 'Next up · Monday',
+      detail: 'Long run',
+    });
+  });
+});

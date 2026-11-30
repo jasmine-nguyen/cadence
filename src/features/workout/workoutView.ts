@@ -11,6 +11,9 @@ export const REASONS: { value: SkipReason; label: string }[] = [
   { value: 'injury', label: 'Injury / not recovered' },
 ];
 
+/** The skip sheet's line when today's run is already on the watch: a skip can't take it off. */
+export const SKIP_WATCH_NOTE = "Today's run stays on your watch. Just ignore it.";
+
 /** What Workout Detail shows, from the server's reply or from the seed (dev preview). */
 export interface WorkoutView {
   weekLabel: string;
@@ -24,6 +27,8 @@ export interface WorkoutView {
   canSkip: boolean;
   /** "Skipped · Too busy today"; null unless she skipped it. */
   skippedNote: string | null;
+  /** Shown in the skip sheet; null unless today's run is already on the watch. */
+  skipWatchNote: string | null;
   blocks: WorkoutBlock[];
   /** Only the seed preview has a weather card. */
   weather?: { summary: string; detail: string };
@@ -69,6 +74,7 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
       .join(' · '),
     canSkip: reply.canSkip,
     skippedNote: reply.status === 'skipped' ? `Skipped${reason ? ` · ${reason.label}` : ''}` : null,
+    skipWatchNote: reply.canSkip && reply.onWatchToday ? SKIP_WATCH_NOTE : null,
     blocks: reply.blocks.map(blockFromReply),
   };
 }
@@ -84,6 +90,7 @@ export function workoutViewFromSeed(): WorkoutView {
     meta: `${w.title} · ${w.distanceLabel} · ${w.durationLabel}`,
     canSkip: true,
     skippedNote: null,
+    skipWatchNote: null,
     blocks: w.blocks,
     weather: w.weather,
   };

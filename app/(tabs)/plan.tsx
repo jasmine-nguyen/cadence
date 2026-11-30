@@ -17,6 +17,7 @@ import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { PlanView, toPlanView } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
+import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
@@ -28,13 +29,13 @@ const ALL_WEEKS = -1;
 /** Plan / Calendar — week view · multi-week · reschedule · paused, from the server's plan. */
 export default function Plan() {
   const insets = useSafeAreaInsets();
-  const { plan, pausePlan, resumePlan, settings } = useStore();
+  const { settings } = useStore();
   const result = useServerData(fetchPlan);
+  const { pause, resume, busy } = usePlanPause(result.reload);
   const { data } = result;
   const state = serverLoadState(result, (d) => 'state' in d);
   const view = useMemo(() => (data && !('state' in data) ? toPlanView(data, settings.units) : null), [data, settings.units]);
-  // Pause/Resume are still local-only (the sheet), so a local pause shows too.
-  const paused = !!view && (view.paused || plan.status === 'paused');
+  const paused = !!view && view.paused;
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
@@ -60,7 +61,7 @@ export default function Plan() {
       />
     );
   } else if (paused) {
-    body = <PausedPlan view={view} onResume={resumePlan} />;
+    body = <PausedPlan view={view} onResume={resume} busy={busy} />;
   } else {
     body = (
       <>
@@ -137,9 +138,10 @@ export default function Plan() {
       <PausePlanSheet
         visible={pauseOpen}
         onDismiss={() => setPauseOpen(false)}
-        onConfirm={() => {
+        busy={busy}
+        onConfirm={(d) => {
           setPauseOpen(false);
-          pausePlan();
+          void pause(d);
         }}
       />
     </View>
@@ -162,7 +164,7 @@ function PausePill({ paused, onPress }: { paused: boolean; onPress: () => void }
 }
 
 /** Paused Plan — banner + dimmed weeks + the current week's sessions on hold. */
-function PausedPlan({ view, onResume }: { view: PlanView; onResume: () => void }) {
+function PausedPlan({ view, onResume, busy }: { view: PlanView; onResume: () => void; busy: boolean }) {
   const insets = useSafeAreaInsets();
   const onHold = view.weeks[view.currentWeekIndex].days.filter(
     (d) => d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped',
@@ -180,7 +182,7 @@ function PausedPlan({ view, onResume }: { view: PlanView; onResume: () => void }
           {view.pausedOnLabel ? `Paused on ${view.pausedOnLabel}. ` : ''}Your {view.weeks.length}-week plan is
           frozen — resume any time and the remaining weeks shift forward from that day.
         </Text>
-        <Button label="Resume plan" onPress={onResume} style={styles.resumeBtn} />
+        <Button label="Resume plan" onPress={onResume} loading={busy} style={styles.resumeBtn} />
       </View>
 
       <View style={styles.pausedTabs}>

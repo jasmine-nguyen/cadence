@@ -48,8 +48,16 @@ export function WeekOverviewCard({
   );
 }
 
-/** Today · Paused — banner + Resume plan CTA (hidden without `onResume`: resuming from the app is CAD-34). */
-export function PausedBanner({ pausedAt, onResume }: { pausedAt: string | null; onResume?: () => void }) {
+/** Today · Paused — banner + Resume plan CTA (hidden without `onResume`). */
+export function PausedBanner({
+  pausedAt,
+  onResume,
+  busy = false,
+}: {
+  pausedAt: string | null;
+  onResume?: () => void;
+  busy?: boolean;
+}) {
   return (
     <View style={styles.pausedBanner}>
       <View style={styles.pausedHead}>
@@ -62,7 +70,7 @@ export function PausedBanner({ pausedAt, onResume }: { pausedAt: string | null; 
         No workouts scheduled while you're paused.{pausedAt ? ` Paused on ${pausedAt}.` : ''} Resume any
         time and we'll pick up where you left off, shifting the remaining weeks forward.
       </Text>
-      {onResume ? <Button label="Resume plan" onPress={onResume} style={styles.resumeBtn} /> : null}
+      {onResume ? <Button label="Resume plan" onPress={onResume} loading={busy} style={styles.resumeBtn} /> : null}
     </View>
   );
 }

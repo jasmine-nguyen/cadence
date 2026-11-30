@@ -23,6 +23,7 @@ import {
 import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
+import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
 import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
@@ -66,12 +67,13 @@ export default function Today() {
     today,
     todayLoadFailed,
     loadToday,
-    resumePlan,
+    setTodayState,
     journey,
     celebrationSeen,
     markCelebrationSeen,
     settings,
   } = useStore();
+  const { resume, busy: resuming } = usePlanPause();
 
   useFocusEffect(
     useCallback(() => {
@@ -144,8 +146,12 @@ export default function Today() {
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {view.paused ? (
               <>
-                {/* No Resume on real data until the app can resume a plan (CAD-34). */}
-                <PausedBanner pausedAt={view.paused.pausedOn} onResume={real ? undefined : resumePlan} />
+                {/* The seed preview resumes on the phone only. */}
+                <PausedBanner
+                  pausedAt={view.paused.pausedOn}
+                  onResume={real ? resume : () => setTodayState('planned')}
+                  busy={resuming}
+                />
                 <WhereYouLeftOff
                   week={view.paused.week}
                   totalWeeks={view.paused.totalWeeks}
@@ -170,7 +176,15 @@ export default function Today() {
             {view.workout && view.result ? (
               <CompletedWorkoutCard workout={view.workout} result={view.result} />
             ) : null}
-            <NiceWorkCard briefing={view.briefing} onFeedback={() => router.push('/feedback')} />
+            <NiceWorkCard
+              briefing={view.briefing}
+              onFeedback={() =>
+                // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
+                real && today?.state === 'completed'
+                  ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
+                  : router.push('/feedback')
+              }
+            />
             <WeekOverviewCard week={view.weekNumber} progress={view.overview} showChevron={false} />
           </ScreenScroll>
         </>

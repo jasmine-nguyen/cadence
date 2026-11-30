@@ -12,7 +12,8 @@ import pytest
 from backend import app_api, db, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
-from tests.support.core_rows import adjustment_row, feedback_row, new_id, plan_row, plan_week_row, user_row, workout_row
+from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
+from tests.support.core_rows import planned_dates, user_row, workout_row
 from tests.support.frozen_clock import frozen_datetime
 
 JAS_EMAIL = "jas@example.test"
@@ -756,6 +757,7 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         "distanceKm": 2.0,
         "week": {"number": 3, "total": 8},
         "canSkip": True,
+        "onWatchToday": False,
         "blocks": [
             {"header": "warmup", "repeat": 1, "steps": [walk(300)]},
             {"header": "repeat", "repeat": 2, "steps": [
@@ -805,6 +807,39 @@ def test_workout_detail_can_skip_only_a_planned_run_of_an_active_plan_from_her_l
 
 def _skip(database, workout_id, body, claims):
     return handle_request(database, "POST", f"/workouts/{workout_id}/skip", claims, body, JAS_EMAIL)
+
+
+def test_workout_detail_says_todays_run_is_on_the_watch_only_once_synced(backend_db, monkeypatch):
+    # A skip can't take today's entry off the watch (the app server has no COROS login), so the detail says
+    # when today's planned run is already there: dated her local today and synced (coros_name set).
+    database = backend_db[0]
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    synced = "Cadence · Easy run · 30 min"
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800, coros_name=synced),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800,
+                    coros_name=synced),
+    ])
+
+    def on_watch_today(workout_id):
+        response = _workout(database, sub, workout_id)
+        assert response.status == 200, workout_id
+        return response.body["onWatchToday"]
+
+    assert (on_watch_today("today"), on_watch_today("tomorrow")) == (True, False)
+
+    # Today's run not yet synced (the nightly sync hasn't added it) isn't on the watch.
+    database.execute("UPDATE workouts SET coros_name = NULL WHERE id = 'today'")
+    assert on_watch_today("today") is False
+
+    # Synced again, then skipped: the skip reply (and the detail after it) no longer flags it.
+    database.execute("UPDATE workouts SET coros_name = ? WHERE id = 'today'", (synced,))
+    skipped = _skip(database, "today", {"reason": "too-busy"}, _claims(sub))
+    assert (skipped.status, skipped.body["status"], skipped.body["onWatchToday"]) == (200, "skipped", False)
+    assert on_watch_today("today") is False
 
 
 def _status_and_reason(database, workout_id):
@@ -1193,3 +1228,165 @@ def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span
 
     database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
     assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}
+
+
+def _plan_change(database, sub, action, body=None):
+    return handle_request(database, "POST", "/plan/" + action, _claims(sub), body, JAS_EMAIL)
+
+
+def _pause_state_and_planned_days(database, plan_id):
+    return pause_state(database, plan_id), planned_dates(database, plan_id)
+
+
+def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_from_the_day_after(
+    backend_db, monkeypatch
+):
+    # Tue 1 Dec in Melbourne (AEDT, UTC+11). 10:00Z is 21:00 there; 11:15Z is 22:15, after the nightly
+    # watch update, so a resume then starts the day after tomorrow. Runs from the pause day move by
+    # (first day back - pause day); old rows become replaced, so only the moved runs stay planned.
+    database = backend_db[0]
+    at_9pm = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    at_10_15pm = datetime(2026, 12, 1, 11, 15, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, at_9pm)
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-30", status="done", actual_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-01", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800),
+    ])
+
+    # Nothing to resume yet, and a bad pause request changes nothing.
+    refused = [
+        ("resume an active plan", "resume", None, 409, {"error": "can't resume"}),
+        ("no body", "pause", None, 400, {"error": "bad pause"}),
+        ("not an object", "pause", ["1week"], 400, {"error": "bad pause"}),
+        ("unknown duration", "pause", {"duration": "3weeks"}, 400, {"error": "bad pause"}),
+    ]
+    for case, action, body, status, error in refused:
+        response = _plan_change(database, sub, action, body)
+        assert (response.status, response.body) == (status, error), case
+    assert _pause_state_and_planned_days(database, plan_id) == (
+        ("active", None, None), ["2026-12-01", "2026-12-03"])
+
+    # Until I resume, at 21:00: paused from today with no last day off.
+    paused = _plan_change(database, sub, "pause", {"duration": "until-resume"})
+    assert (paused.status, paused.body["status"], paused.body["pausedOn"]) == (200, "paused", "2026-12-01")
+    assert _pause_state_and_planned_days(database, plan_id)[0] == ("paused", "2026-12-01", None)
+    again = _plan_change(database, sub, "pause", {"duration": "1week"})
+    assert (again.status, again.body) == (409, {"error": "can't pause"})
+
+    # Resume at 21:00: back tomorrow, runs move 1 day.
+    resumed = _plan_change(database, sub, "resume")
+    assert (resumed.status, resumed.body["status"], resumed.body["resumedFrom"]) == (200, "active", "2026-12-02")
+    assert resumed.body["today"] == "2026-12-01"
+    assert _pause_state_and_planned_days(database, plan_id) == (
+        ("active", None, None), ["2026-12-02", "2026-12-04"])
+
+    # 1 week and 2 weeks save the last day off, so the nightly check resumes the plan by itself.
+    for duration, last_day_off in [("2weeks", "2026-12-14"), ("1week", "2026-12-07")]:
+        response = _plan_change(database, sub, "pause", {"duration": duration})
+        assert (response.status, response.body["status"]) == (200, "paused"), duration
+        assert _pause_state_and_planned_days(database, plan_id)[0] == ("paused", "2026-12-01", last_day_off), duration
+        if duration == "2weeks":  # back to active by hand, to pause again
+            database.execute(
+                "UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL WHERE id = ?", (plan_id,))
+
+    # Resume at 22:15: tonight's watch update has run, so back on Thu 3 Dec; runs move 2 days and
+    # nothing is planned for tomorrow.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(at_10_15pm))
+    late = _plan_change(database, sub, "resume")
+    assert (late.status, late.body["status"], late.body["resumedFrom"]) == (200, "active", "2026-12-03")
+    assert _pause_state_and_planned_days(database, plan_id) == (
+        ("active", None, None), ["2026-12-04", "2026-12-06"])
+
+    # A plan paused by hand without a pause date can't be resumed from the app; a stranger gets 403.
+    database.execute("UPDATE plans SET status = 'paused', paused_on = NULL WHERE id = ?", (plan_id,))
+    assert _plan_change(database, sub, "resume").body == {"error": "can't resume"}
+    stranger = handle_request(
+        database, "POST", "/plan/resume", _claims(new_id(), email="stranger@example.test"), None, JAS_EMAIL)
+    assert stranger.status == 403
+
+
+# [A1] [A2] [A3]
+@pytest.mark.parametrize("action, body, status, error", [
+    ("pause", {"duration": "1week"}, 409, {"error": "can't pause"}),  # no plan at all
+    ("resume", None, 409, {"error": "can't resume"}),  # no plan at all
+    ("pause", {"duration": ["1week"]}, 400, {"error": "bad pause"}),  # a JSON list is no duration
+    ("pause", {"duration": {"weeks": 1}}, 400, {"error": "bad pause"}),  # nor is a JSON object
+], ids=["pause without a plan", "resume without a plan", "list duration", "object duration"])
+def test_a_pause_or_resume_with_no_plan_or_a_non_text_duration_is_refused_and_writes_nothing(
+    backend_db, monkeypatch, action, body, status, error
+):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+
+    response = _plan_change(database, sub, action, body)
+
+    assert (response.status, response.body) == (status, error)
+    assert database.execute("SELECT id FROM plans") == []
+
+
+def _feedback_rows(database):
+    return database.execute("SELECT workout_id, felt, note FROM feedback ORDER BY workout_id")
+
+
+def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags_the_runs_page(
+    backend_db, monkeypatch
+):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne: today's run is done, the next live run is Friday's.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    stranger, plan_id = new_id(), new_id()
+    database.batch(
+        [
+            user_row(stranger),
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-25", status="done", workout_id="done-today",
+                        coros_activity_id="act-1", actual_duration_s=1800, actual_distance_km=2.5),
+            workout_row(sub, plan_id, day="2026-11-24", status="missed", workout_id="missed"),
+            workout_row(sub, plan_id, day="2026-11-26", status="replaced", planned_duration_s=3600),
+            workout_row(sub, None, day="2026-11-26", workout_id="no-plan", planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-27", workout_id="friday", title="Tempo run",
+                        planned_duration_s=1500),
+            workout_row(sub, plan_id, day="2026-11-28", title="Long run", planned_duration_s=2400),
+            workout_row(stranger, None, day="2026-11-25", status="done", workout_id="theirs",
+                        coros_activity_id="act-9"),
+        ]
+    )
+
+    def post(workout_id, body, claims=None):
+        path = "/".join(["", "workouts", workout_id, "feedback"])
+        return handle_request(database, "POST", path, claims or _claims(sub), body, JAS_EMAIL)
+
+    refused = [
+        # (case, workout id, body, expected status, expected body)
+        ("unknown run", "nope", {"felt": "easy"}, 404, {"error": "not found"}),
+        ("another user's run", "theirs", {"felt": "easy"}, 404, {"error": "not found"}),
+        ("missed run", "missed", {"felt": "hard"}, 409, {"error": "workout not done"}),
+        ("planned run", "friday", {"felt": "hard"}, 409, {"error": "workout not done"}),
+        ("unknown rating", "done-today", {"felt": "great"}, 400, {"error": "bad request body"}),
+        ("no rating", "done-today", {"note": "tired"}, 400, {"error": "bad request body"}),
+        ("note not text", "done-today", {"felt": "easy", "note": 5}, 400, {"error": "bad request body"}),
+        ("note too long", "done-today", {"felt": "easy", "note": "x" * 501}, 400, {"error": "bad request body"}),
+        ("not an object", "done-today", ["easy"], 400, {"error": "bad request body"}),
+        ("no body", "done-today", None, 400, {"error": "bad request body"}),
+    ]
+    for case, workout_id, body, status, expected in refused:
+        response = post(workout_id, body)
+        assert (response.status, response.body) == (status, expected), case
+    assert post("done-today", {"felt": "easy"}, _claims(new_id(), email="x@example.test")).status == 403
+    assert _feedback_rows(database) == []
+
+    next_up = {"date": "2026-11-27", "title": "Tempo run", "minutes": 25}
+    first = post("done-today", {"felt": "just_right"})
+    assert (first.status, first.body) == (200, {"felt": "just_right", "note": None, "nextUp": next_up})
+
+    # Saving again overwrites: still one row, now with her note (500 characters is the most allowed).
+    note = "Legs heavy on the hill. " + "x" * 476
+    second = post("done-today", {"felt": "hard", "note": note})
+    assert (second.status, second.body) == (200, {"felt": "hard", "note": note, "nextUp": next_up})
+    assert _feedback_rows(database) == [{"workout_id": "done-today", "felt": "hard", "note": note}]
+
+    detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, JAS_EMAIL)
+    assert (detail.status, detail.body["felt"]) == (200, "hard")

@@ -53,7 +53,6 @@ export interface PlanState {
   /** The weekly split this plan was built with (rules: `src/state/weeklySplit.ts`). */
   runDaysPerWeek: number;
   strengthDaysPerWeek: number;
-  pausedAt: string | null;
   progress: PlanProgress;
   week: WeekDay[];
 }

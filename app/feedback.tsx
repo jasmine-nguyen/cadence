@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button } from '@/components';
+import { Text, Button, TextField } from '@/components';
 import { Smile, Meh, Frown, Check, Clock } from '@/components/icons';
+import { FeedbackNextUp, postFeedback } from '@/api/server';
+import { errorMessage } from '@/auth/cognito';
+import { FELT_LABEL, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
 import { FeltRating } from '@/state/types';
 import { colors, radius as radii, shadows } from '@/theme';
 
@@ -18,14 +21,41 @@ const OPTIONS: {
   { value: 'hard', label: 'Hard', color: colors.gold, Icon: (p) => <Frown {...p} /> },
 ];
 
-/** Post-Workout Feedback — prompt (bottom sheet) → saved confirmation. */
+const NOTE_MAX_CHARS = 500; // the server's limit
+/** The dev preview's next run (no workout id, so nothing is saved): a Friday, like the design. */
+const PREVIEW_NEXT_UP: FeedbackNextUp = { date: '2026-11-27', title: 'Walk-Run', minutes: 26 };
+
+/** Post-Workout Feedback — prompt (bottom sheet) → saved confirmation. Skip saves nothing. */
 export default function Feedback() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { workoutId } = useLocalSearchParams<{ workoutId?: string }>();
   const [felt, setFelt] = useState<FeltRating>('just_right');
-  const [saved, setSaved] = useState(false);
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Set once saved; its nextUp is null when no run is planned.
+  const [saved, setSaved] = useState<{ nextUp: FeedbackNextUp | null } | null>(null);
+
+  const save = async () => {
+    if (!workoutId) {
+      setSaved({ nextUp: PREVIEW_NEXT_UP });
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const reply = await postFeedback(workoutId, felt, note.trim() || null);
+      setSaved({ nextUp: reply.nextUp });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   if (saved) {
+    const next = saved.nextUp ? nextUpLabel(saved.nextUp) : null;
     return (
       <View style={styles.savedRoot}>
         <View style={styles.savedWrap}>
@@ -40,24 +70,26 @@ export default function Feedback() {
           <Text variant="body" color="textSecondary" center style={styles.savedCopy}>
             You marked this one{' '}
             <Text variant="body" weight="600" color="accentCyan">
-              {OPTIONS.find((o) => o.value === felt)?.label.toLowerCase()}
+              {FELT_LABEL[felt]}
             </Text>
-            . Your coach will keep Friday at a similar effort.
+            . {savedCopy(felt, saved.nextUp)}
           </Text>
 
-          <View style={styles.nextCard}>
-            <View style={styles.nextTile}>
-              <Clock size={20} color={colors.accentCyan} strokeWidth={1.9} />
+          {next ? (
+            <View style={styles.nextCard}>
+              <View style={styles.nextTile}>
+                <Clock size={20} color={colors.accentCyan} strokeWidth={1.9} />
+              </View>
+              <View>
+                <Text variant="bodySmall" weight="600">
+                  {next.heading}
+                </Text>
+                <Text variant="meta" color="textSecondary">
+                  {next.detail}
+                </Text>
+              </View>
             </View>
-            <View>
-              <Text variant="bodySmall" weight="600">
-                Next up · Friday
-              </Text>
-              <Text variant="meta" color="textSecondary">
-                Walk-Run · 2.5 km
-              </Text>
-            </View>
-          </View>
+          ) : null}
 
           <Button label="Back to today" onPress={() => router.back()} />
         </View>
@@ -95,13 +127,22 @@ export default function Feedback() {
           })}
         </View>
 
-        <View style={styles.noteField}>
-          <Text variant="bodySmall" color="textMuted">
-            Add a note (optional) — e.g. legs felt heavy at the start…
-          </Text>
-        </View>
+        <TextField
+          value={note}
+          onChangeText={setNote}
+          placeholder="Add a note (optional) — e.g. legs felt heavy at the start…"
+          multiline
+          maxLength={NOTE_MAX_CHARS}
+          accessibilityLabel="Note"
+          style={styles.noteField}
+        />
 
-        <Button label="Save feedback" onPress={() => setSaved(true)} style={styles.saveBtn} />
+        {error ? (
+          <Text variant="bodySmall" color="red" center style={styles.error}>
+            {error}
+          </Text>
+        ) : null}
+        <Button label="Save feedback" onPress={save} loading={saving} style={styles.saveBtn} />
         <Pressable style={styles.skip} onPress={() => router.back()} hitSlop={6}>
           <Text variant="body" weight="600" color="textSecondary">
             Skip
@@ -129,15 +170,8 @@ const styles = StyleSheet.create({
   optionIdle: { borderWidth: 1, borderColor: colors.stroke },
   optionSelected: { borderWidth: 1.5, borderColor: colors.accentCyan, backgroundColor: 'rgba(42,195,222,0.1)' },
   optionLabel: { fontSize: 14 },
-  noteField: {
-    backgroundColor: colors.cardInset,
-    borderWidth: 1,
-    borderColor: colors.stroke,
-    borderRadius: radii.input,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    marginBottom: 18,
-  },
+  noteField: { marginBottom: 18 },
+  error: { marginBottom: 12 },
   saveBtn: { borderRadius: 15, marginBottom: 4 },
   skip: { alignItems: 'center', paddingVertical: 12 },
 

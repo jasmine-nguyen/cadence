@@ -69,8 +69,6 @@ interface Store {
   logIn: (email: string, password: string) => Promise<void>;
 
   setTodayState: (s: TodayState) => void;
-  pausePlan: () => void;
-  resumePlan: () => void;
   /** The plan's final session is done → Today · Finished. */
   finishPlan: () => void;
   markCelebrationSeen: () => void;
@@ -232,22 +230,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [signOut, putSettings],
   );
 
-  const pausePlan = useCallback(() => {
-    setPlan((p) => ({ ...p, status: 'paused', pausedAt: '15 Jul' }));
-    setTodayState('paused');
-  }, []);
-
-  const resumePlan = useCallback(() => {
-    setPlan((p) => ({ ...p, status: 'active', pausedAt: null }));
-    setTodayState('planned');
-  }, []);
-
-
   const finishPlan = useCallback(() => {
     setPlan((p) => ({
       ...p,
       status: 'finished',
-      pausedAt: null,
       currentWeek: p.totalWeeks,
       week: seedFinalWeek,
     }));
@@ -294,8 +280,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       checkAccount,
       logIn,
       setTodayState,
-      pausePlan,
-      resumePlan,
       finishPlan,
       markCelebrationSeen,
       beginNextPlan,
@@ -319,8 +303,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       signOut,
       checkAccount,
       logIn,
-      pausePlan,
-      resumePlan,
       finishPlan,
       markCelebrationSeen,
       beginNextPlan,
