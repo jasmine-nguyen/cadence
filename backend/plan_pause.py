@@ -168,7 +168,6 @@ def main() -> None:
     # here, so the app server's start-up skips COROS
     from backend.calendar_sync import sync_calendar
     from backend.cli_errors import cli_failures, resolve_user_id
-    from backend.coros_client import MELBOURNE
 
     parser = argparse.ArgumentParser(description="Pause the plan, or resume it with the remaining runs moved later.")
     parser.add_argument("--user-id", help="whose plan (default: the only user)")
@@ -183,7 +182,7 @@ def main() -> None:
     resume.add_argument("--from", dest="first_day", type=date.fromisoformat, help="first day back (default: tomorrow)")
     args = parser.parse_args()
 
-    today = datetime.now(MELBOURNE).date()
+    today = datetime.now(_MELBOURNE).date()
     with cli_failures((PlanPauseError,)) as stage:
         secrets = get_secrets()
         database = connect(secrets)
