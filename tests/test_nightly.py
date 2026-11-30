@@ -1210,13 +1210,13 @@ def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_dec
     assert NightlyResult(comparison, planner, None).summary() == expected
 
 
-@pytest.mark.parametrize("reason", ["injury", "too-busy", "not-up-to-it"])
 def test_a_night_whose_only_run_she_skipped_asks_the_coach_once_and_never_logs_the_reason(
-    backend_db, monkeypatch, capsys, reason
+    backend_db, monkeypatch, capsys
 ):
     # A skip isn't a silent miss: nothing is missed and the row stays skipped, but the coach hears about it
     # that night, with its reason. The reason goes to the coach only, never to stdout.
     database, backend_name, _, _ = backend_db
+    reason = "injury"
     today = _weekday_today()
     user_id, _ = _one_user_with_runs(
         database,

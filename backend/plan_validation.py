@@ -223,7 +223,7 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     movable_today = {o["workout_id"]: o for o in situation["today_outcomes"] if o["status"] in ("missed", "skipped")}
     # Never the skip's reason in a problem: problems go into retry prompts and error output.
     skipped_dates = ({o["date"] for o in situation["today_outcomes"] if o["status"] == "skipped"}
-                     | {run["date"] for run in situation.get("skipped_runs", [])})
+                     | {run["date"] for run in situation["skipped_runs"]})
     done_today = [o for o in situation["today_outcomes"] if o["status"] == "done"]
     first, last = _date(today) + timedelta(days=1), _date(today) + timedelta(days=7)
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])

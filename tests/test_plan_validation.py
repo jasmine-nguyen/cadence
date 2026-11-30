@@ -10,6 +10,7 @@ import itertools
 import pytest
 
 from backend.plan_validation import check_adjustment, check_new_plan, check_suggested_week
+from backend.workout_detail import SKIP_REASONS
 from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplitError, check_weekly_split
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES
@@ -250,7 +251,6 @@ def test_an_adjustment_counts_todays_outcomes_and_this_plan_week_for_the_weekly_
     assert (problems == []) is passes, problems
 
 
-SKIP_REASONS = ("too-busy", "not-up-to-it", "injury")
 _SKIPPED_TODAY = dict(_today("w-1", "skipped"), skip_reason="too-busy")
 _SKIPPED_FRIDAY = {"date": "2026-11-27", "week": 1, "session_type": "easy_run", "reason": "injury"}
 
