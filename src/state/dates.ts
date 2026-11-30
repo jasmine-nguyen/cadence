@@ -3,6 +3,11 @@
 export const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/** "MON" → "Mon". */
+export function titleCaseWeekday(weekday: string): string {
+  return weekday.charAt(0).toUpperCase() + weekday.slice(1).toLowerCase();
+}
+
 /** An ISO date (YYYY-MM-DD) as a local calendar day, so no time zone shifts it. */
 export function calendarDay(iso: string): Date {
   const [year, month, day] = iso.split('-').map(Number);

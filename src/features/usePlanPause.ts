@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert } from 'react-native';
 import { loginRefused, pausePlan, resumePlan, ServerError } from '@/api/server';
-import { calendarDay, dayMonth, WEEKDAYS } from '@/state/dates';
+import { calendarDay, dayMonth, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { PauseDuration } from '@/state/types';
 
@@ -9,8 +9,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** "Your runs start again on Thu 3 Dec.", plus the 10pm note when the server started them a day later. */
 export function resumedMessage(resumedFrom: string, today: string): string {
-  const weekday = WEEKDAYS[calendarDay(resumedFrom).getDay()];
-  const message = `Your runs start again on ${weekday[0]}${weekday.slice(1).toLowerCase()} ${dayMonth(resumedFrom)}.`;
+  const weekday = titleCaseWeekday(WEEKDAYS[calendarDay(resumedFrom).getDay()]);
+  const message = `Your runs start again on ${weekday} ${dayMonth(resumedFrom)}.`;
   // Rounded: a daylight-saving change makes a calendar day 23 or 25 hours long.
   const days = Math.round((calendarDay(resumedFrom).getTime() - calendarDay(today).getTime()) / DAY_MS);
   return days > 1

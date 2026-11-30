@@ -234,7 +234,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setPlan((p) => ({
       ...p,
       status: 'finished',
-      pausedAt: null,
       currentWeek: p.totalWeeks,
       week: seedFinalWeek,
     }));
