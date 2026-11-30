@@ -19,7 +19,8 @@ export const NOT_ALLOWED_MESSAGE = "This account can't use Cadence.";
 
 /**
  * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`).
- * `code` is the reply's `error` text when it had one, e.g. 'plan exists'.
+ * `code` is the reply's `error` text when it had one, e.g. 'plan exists';
+ * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row'.
  */
 export class ServerError extends Error {
   readonly kind: 'notAllowed' | 'other';
@@ -27,6 +28,7 @@ export class ServerError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly rule?: string,
   ) {
     super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
     this.name = 'ServerError';
@@ -63,18 +65,21 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
 async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res = await send(path, init, false);
   if (res.status === 401) res = await send(path, init, true);
-  if (!res.ok) throw new ServerError(res.status, await errorCode(res));
+  if (!res.ok) {
+    const { error, rule } = await errorFields(res);
+    throw new ServerError(res.status, error, rule);
+  }
   return (await res.json()) as T;
 }
 
-/** The `error` text of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
-async function errorCode(res: Response): Promise<string | undefined> {
+/** The `error` and `rule` texts of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
+async function errorFields(res: Response): Promise<{ error?: string; rule?: string }> {
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
   try {
-    const body: unknown = await res.json();
-    const error = (body as { error?: unknown } | null)?.error;
-    return typeof error === 'string' ? error : undefined;
+    const body = (await res.json()) as { error?: unknown; rule?: unknown } | null;
+    return { error: text(body?.error), rule: text(body?.rule) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -231,6 +236,8 @@ export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDeta
 
 /** One day of the plan; a rest day has no title, minutes or distance. */
 export interface PlanReplyDay {
+  /** The run's workout id; null on a rest day. */
+  id?: string | null;
   /** ISO date. */
   date: string;
   kind: 'run' | 'walk' | 'long' | 'rest';
@@ -261,8 +268,8 @@ export interface PlanReply {
   pausedOn: string | null;
   /** Her local date, ISO. */
   today: string;
-  /** ISO: the first day a run she adds can still reach the watch (tomorrow, or the day after from 10pm). */
-  addFrom: string;
+  /** ISO: the first day a run she moves or adds can still reach the watch (tomorrow, or the day after from 10pm). */
+  earliestChangeDate: string;
   /** 1-based, into `weeks`. */
   currentWeek: number;
   totals: {
@@ -275,6 +282,24 @@ export interface PlanReply {
   };
   /** `title` is null for weeks with no saved name. */
   weeks: { number: number; title: string | null; phase: string | null; deload: boolean; days: PlanReplyDay[] }[];
+}
+
+/** `POST /workouts/{id}/reschedule`'s reply: the refreshed plan and when the watch catches up. */
+export interface RescheduleReply extends PlanReply {
+  watchUpdate: 'tonight' | 'tomorrow_night';
+  /** ISO date the watch still shows a moved run on (already synced, too late to update); null when none. */
+  stillOnWatch: string | null;
+}
+
+/**
+ * Moves her planned run to `date` (ISO) in its week, swapping with a planned run already there. A 409 whose body
+ * has a `rule` broke the week's rules; any other 409 or a 404 means the run changed meanwhile.
+ */
+export function rescheduleWorkout(id: string, date: string): Promise<RescheduleReply> {
+  return serverFetch<RescheduleReply>(`/workouts/${encodeURIComponent(id)}/reschedule`, {
+    method: 'POST',
+    body: JSON.stringify({ date }),
+  });
 }
 
 export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {

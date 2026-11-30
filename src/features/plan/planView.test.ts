@@ -1,5 +1,5 @@
 import type { PlanReply } from '@/api/server';
-import { toPlanView } from '@/features/plan/planView';
+import { draggable, dropMove, toPlanView } from '@/features/plan/planView';
 
 type ReplyDay = PlanReply['weeks'][number]['days'][number];
 
@@ -146,5 +146,70 @@ describe('toPlanView', () => {
 
     expect(view.paused).toBe(true);
     expect(view.pausedOnLabel).toBe('25 Nov');
+  });
+});
+
+describe('dropMove', () => {
+  // Week 3 (Mon 30 Nov - Sun 6 Dec), today Tue 1 Dec: Mon done, Tue today (on the watch), Wed and Sat planned,
+  // Sun a missed run. Each run day carries its workout id; rest days have none.
+  const withId = (day: ReplyDay, id: string | null) => ({ ...day, id }) as ReplyDay;
+  const week3Reply = reply({
+    today: '2026-12-01',
+    currentWeek: 3,
+    weeks: [
+      ...reply().weeks.slice(0, 2),
+      {
+        number: 3, title: null, phase: null, deload: false,
+        days: [
+          withId(run('2026-11-30', 'run', 'Easy run', 30, 'done', 2.4), 'mon'),
+          withId(run('2026-12-01', 'run', 'Easy run', 30, 'today'), 'tue'),
+          withId(run('2026-12-02', 'run', 'Easy run', 30, 'upcoming'), 'wed'),
+          withId(rest('2026-12-03'), null),
+          withId(rest('2026-12-04'), null),
+          withId(run('2026-12-05', 'long', 'Long run', 45, 'upcoming'), 'sat'),
+          withId(run('2026-12-06', 'run', 'Easy run', 30, 'skipped'), 'sun'),
+        ],
+      },
+    ],
+    earliestChangeDate: '2026-12-02',
+  } as Partial<PlanReply>);
+
+  it('sends the run id and new date for a move or swap, and nothing for a drop the server would refuse', () => {
+    const view = toPlanView(week3Reply, 'km');
+    const days = view.weeks[2].days;
+    expect(view.earliestChangeDate).toBe('2026-12-02');
+    expect(days.map((d) => [d.id, d.isoDate])).toEqual([
+      ['mon', '2026-11-30'], ['tue', '2026-12-01'], ['wed', '2026-12-02'], [null, '2026-12-03'],
+      [null, '2026-12-04'], ['sat', '2026-12-05'], ['sun', '2026-12-06'],
+    ]);
+
+    const cases: [string, number, number, string, { workoutId: string; date: string } | null][] = [
+      // (case, from, to, earliestChangeDate, what the app sends)
+      ['a move to a rest day', 2, 3, '2026-12-02', { workoutId: 'wed', date: '2026-12-03' }],
+      ['a swap with another planned run', 2, 5, '2026-12-02', { workoutId: 'wed', date: '2026-12-05' }],
+      ["today's run to a free later day", 1, 4, '2026-12-02', { workoutId: 'tue', date: '2026-12-04' }],
+      ['the same row', 2, 2, '2026-12-02', null],
+      ['a rest day', 3, 4, '2026-12-02', null],
+      ['a done run', 0, 3, '2026-12-02', null],
+      ['onto a done day', 5, 0, '2026-12-02', null],
+      ['onto a missed day', 2, 6, '2026-12-02', null],
+      ['onto today', 5, 1, '2026-12-02', null],
+      ['onto tomorrow after 10pm', 5, 2, '2026-12-03', null],
+      ['a swap putting a run back on a day the watch already has', 1, 5, '2026-12-02', null],
+    ];
+    for (const [name, from, to, earliest, expected] of cases) {
+      expect([name, dropMove(days, from, to, earliest)]).toEqual([name, expected]);
+    }
+  });
+
+  it("leaves days with a run she added out of the drag: they can't be picked up or dropped on", () => {
+    const days = toPlanView(week3Reply, 'km').weeks[2].days.map((d) =>
+      d.isoDate === '2026-12-03' || d.isoDate === '2026-12-05' ? { ...d, addedRunId: `added-${d.date}` } : d,
+    );
+
+    expect(draggable(days[5])).toBe(false); // a plan run with her added run that day: a tap opens the added run
+    expect(dropMove(days, 5, 4, '2026-12-02')).toBeNull();
+    expect(dropMove(days, 2, 3, '2026-12-02')).toBeNull(); // onto a rest day holding her added run
+    expect(dropMove(days, 2, 4, '2026-12-02')).toEqual({ workoutId: 'wed', date: '2026-12-04' });
   });
 });

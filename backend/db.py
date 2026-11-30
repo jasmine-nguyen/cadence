@@ -48,6 +48,10 @@ class TursoError(Exception):
     """A Turso request failed. Messages are fixed and never contain the URL, token or arguments."""
 
 
+class TursoSqlError(TursoError):
+    """Turso ran the SQL and refused it (e.g. a constraint failed): nothing in that batch was saved."""
+
+
 class MigrationError(Exception):
     """A migration file is misnamed, duplicates another's number, or manages its own transaction."""
 
@@ -145,9 +149,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def _sql_error(error: dict[str, Any]) -> TursoError:
+def _sql_error(error: dict[str, Any]) -> TursoSqlError:
     # SQLite messages name tables and columns, never argument values.
-    return TursoError(f"Turso SQL error: {error.get('code')}: {error.get('message')}")
+    return TursoSqlError(f"Turso SQL error: {error.get('code')}: {error.get('message')}")
 
 
 class TursoDatabase:

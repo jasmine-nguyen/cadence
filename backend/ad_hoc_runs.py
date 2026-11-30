@@ -12,7 +12,7 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
-from backend.plan_pause import resume_first_day
+from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import planned_minutes
 from backend.workout_steps import coros_steps, easy_distance_steps
 
@@ -33,12 +33,6 @@ _LIVE_ADDED_SQL = (
     "SELECT id FROM workouts WHERE user_id = ? AND scheduled_date = ? AND plan_id IS NULL AND id != ?"
     " AND (status = 'planned' OR (status = 'done' AND coros_name IS NOT NULL))"
 )
-
-
-def first_addable_day(now_utc: datetime, today: date) -> date:
-    """The first day a run added at `now_utc` can still reach the watch: tomorrow, or the day after from 22:00
-    Melbourne. The max keeps it after `today` if her time zone isn't Melbourne's."""
-    return max(resume_first_day(now_utc), today + timedelta(days=1))
 
 
 def _valid_minutes(value: object) -> bool:
@@ -88,7 +82,7 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     except (KeyError, TypeError, ValueError):
         return 400, _BAD_RUN
     run_id = body["id"]
-    if not first_addable_day(now_utc, today) <= day <= today + timedelta(days=LATEST_DAYS_AHEAD):
+    if not earliest_change_day(now_utc, today) <= day <= today + timedelta(days=LATEST_DAYS_AHEAD):
         return 409, _CANT_ADD
     # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
     if database.execute(_LIVE_ADDED_SQL, (user_id, day.isoformat(), run_id)):

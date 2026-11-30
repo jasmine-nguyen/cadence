@@ -9,9 +9,9 @@ import itertools
 
 import pytest
 
-from backend.plan_validation import check_adjustment, check_new_plan, check_suggested_week
+from backend.plan_validation import check_adjustment, check_new_plan, check_reschedule, check_suggested_week
 from backend.workout_detail import SKIP_REASONS
-from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplitError, check_weekly_split
+from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplit, WeeklySplitError, check_weekly_split
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES
 from tests.support.plan_replies import (
@@ -428,3 +428,36 @@ def test_an_adjustment_cannot_put_a_plan_week_over_the_plans_run_days(situation,
     problems = check_adjustment(reply, situation)
 
     assert (problems == []) is passes, problems
+
+
+def _december_items(days: list[tuple[int, tuple[str, str]]]) -> list[dict]:
+    """`check_reschedule` items from (day of December 2026, (session_type, title)): plan week 4 is Mon 7 - Sun 13."""
+    return [{"date": f"2026-12-{day:02d}", "week": 3 if day < 7 else 4 if day < 14 else 5,
+             "session_type": session_type, "title": title} for day, (session_type, title) in days]
+
+
+EASY = ("easy_run", "Easy run")
+INTERVALS = ("intervals", "Intervals")
+RESCHEDULE_CASES = {
+    # (the week's days before the move, the move {from day: to day}, rule codes reported)
+    "a_new_three_in_a_row": ({7: EASY, 8: EASY, 11: EASY}, {11: 9}, ["three_in_a_row"]),
+    "three_in_a_row_across_the_monday_edge": ({6: EASY, 7: EASY, 10: EASY}, {10: 8}, ["three_in_a_row"]),
+    "three_in_a_row_across_the_sunday_edge": ({10: EASY, 14: EASY, 15: EASY}, {10: 13}, ["three_in_a_row"]),
+    "a_three_in_a_row_the_week_already_had": ({7: EASY, 8: EASY, 9: EASY, 12: EASY}, {12: 13}, []),
+    "two_hard_sessions_the_week_already_had": ({7: INTERVALS, 9: INTERVALS, 12: EASY}, {9: 10}, []),
+    "a_run_moved_next_to_leg_strength": (
+        {7: EASY, 9: ("strength", "Leg strength"), 12: EASY}, {12: 10}, ["strength_next_to_run"]),
+    "a_run_moved_next_to_upper_body_strength": (
+        {7: EASY, 9: ("strength", "Upper body strength"), 12: EASY}, {12: 10}, []),
+    "two_runs_on_one_date": ({7: EASY, 10: EASY}, {10: 7}, ["one_per_date"]),
+    "a_move_that_breaks_nothing": ({7: EASY, 10: EASY, 12: EASY}, {10: 9}, []),
+}
+
+
+@pytest.mark.parametrize("week, move, codes", RESCHEDULE_CASES.values(), ids=RESCHEDULE_CASES)
+def test_a_moved_run_is_refused_only_for_a_week_rule_the_move_newly_breaks(week, move, codes):
+    # [A2] Only the problems the move adds count, each with its rule code.
+    before = _december_items(list(week.items()))
+    after = _december_items([(move.get(day, day), session) for day, session in week.items()])
+
+    assert [code for code, _ in check_reschedule(before, after, WeeklySplit(run_days=4, strength_days=1))] == codes

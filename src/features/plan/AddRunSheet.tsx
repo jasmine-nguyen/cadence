@@ -20,7 +20,7 @@ interface AddRunSheetProps {
   visible: boolean;
   onDismiss: () => void;
   /** ISO dates from the Plan reply. */
-  addFrom: string;
+  earliestChangeDate: string;
   today: string;
   /** Her Units setting: distance choices are in it, and sent as km. */
   units: Units;
@@ -37,8 +37,8 @@ const LENGTHS = [
  * Add-a-run bottom sheet: pick a day and minutes or a distance; it's saved as an easy run and reaches the watch
  * that night.
  */
-export function AddRunSheet({ visible, onDismiss, addFrom, today, units, onChanged }: AddRunSheetProps) {
-  const days = addableDays(addFrom, today);
+export function AddRunSheet({ visible, onDismiss, earliestChangeDate, today, units, onChanged }: AddRunSheetProps) {
+  const days = addableDays(earliestChangeDate, today);
   const [date, setDate] = useState<string | null>(null);
   const [length, setLength] = useState<RunLength>('time');
   const [minutes, setMinutes] = useState(30);

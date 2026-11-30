@@ -18,12 +18,12 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend import activity_history, plan_generation_runs, workout_feedback
-from backend.ad_hoc_runs import add_ad_hoc_run, first_addable_day
+from backend import activity_history, plan_generation_runs, workout_feedback, workout_reschedule
+from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.db import Database
 from backend.distance_units import read_units
 from backend.plan_overview import build_plan_overview
-from backend.plan_pause import PlanPauseError, pause_plan, resume_plan
+from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
 
@@ -183,11 +183,12 @@ def post_workout(database: Database, request: Request) -> Response:
 
 
 def _plan_reply(database: Database, user_id: str, today: date) -> dict[str, Any]:
-    """The Plan reply, plus `addFrom` when there's a plan: the first day a run she adds can still reach the watch."""
+    """The Plan reply, plus `earliestChangeDate` when there's a plan: the first day a run she moves or adds can
+    still reach the watch."""
     plan = build_plan_overview(database, user_id, today)
     if plan.get("state") == "none":
         return plan
-    return {**plan, "addFrom": first_addable_day(datetime.now(timezone.utc), today).isoformat()}
+    return {**plan, "earliestChangeDate": earliest_change_day(datetime.now(timezone.utc), today).isoformat()}
 
 
 def get_plan(database: Database, request: Request) -> Response:
@@ -223,7 +224,7 @@ def post_plan_resume(database: Database, request: Request) -> Response:
     """
     user_id = request.user_id
     today = _user_today(database, user_id)
-    first_day = first_addable_day(datetime.now(timezone.utc), today)
+    first_day = earliest_change_day(datetime.now(timezone.utc), today)
     try:
         resume_plan(database, user_id, today, first_day)
     except PlanPauseError:
@@ -254,6 +255,27 @@ def post_workout_feedback(database: Database, request: Request) -> Response:
     next_up = workout_feedback.next_planned_workout(
         database, request.user_id, _user_today(database, request.user_id))
     return Response(200, {"felt": body["felt"], "note": note, "nextUp": next_up})
+
+
+def post_workout_reschedule(database: Database, request: Request) -> Response:
+    """Move her planned run to another day of its week (`{"date": "YYYY-MM-DD"}`), swapping with a planned run
+    already there, and reply with the refreshed plan.
+
+    `watchUpdate` says when the watch catches up ("tonight", or "tomorrow_night" from 22:00 Melbourne);
+    `stillOnWatch` is the day the watch still shows a moved run on, or null.
+    """
+    body = request.body
+    if not isinstance(body, dict) or not isinstance(body.get("date"), str):
+        return Response(400, {"error": "bad date"})  # fixed text: never echo the input
+    user_id = request.user_id
+    today = _user_today(database, user_id)
+    now = datetime.now(timezone.utc)
+    status, result = workout_reschedule.reschedule_workout(
+        database, user_id, request.path_params["id"], body["date"], today, now)
+    if status != 200:
+        return Response(status, result)
+    return Response(200, {**_plan_reply(database, user_id, today), **result,
+                          "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
 
 
 _SEXES = ("female", "male", "na")
@@ -330,6 +352,7 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /workouts/{id}/feedback": post_workout_feedback,
+    "POST /workouts/{id}/reschedule": post_workout_reschedule,
     "POST /plan/generate": post_plan_generate,
     "GET /plan/generate": get_plan_generate,
 }
