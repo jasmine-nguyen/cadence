@@ -128,12 +128,21 @@ export function RestNote({
   );
 }
 
-/** Designed copy (COROS sync), kept for the preview until CAD-17 records the last sync. */
+/** Designed copy (COROS sync), for the dev switcher's seeded error preview. */
 export const COROS_SYNC_ERROR = {
   title: "Couldn't sync with COROS",
   message: 'Last synced 2 days ago. Your workout is still here — metrics may be out of date.',
   retryLabel: 'Retry sync',
 };
+
+/** The real COROS warning, with the last sync's `label` ('Last synced 2 days ago'). Retry only re-reads Cadence. */
+export function corosSyncBanner(label: string) {
+  return {
+    title: "Couldn't sync with COROS",
+    message: `${label}. Cadence syncs with your watch at 10pm. Your workout is still here — metrics may be out of date.`,
+    retryLabel: 'Check again',
+  };
+}
 
 /** Today · Error — red-tinted error banner with a retry button. */
 export function SyncErrorBanner({

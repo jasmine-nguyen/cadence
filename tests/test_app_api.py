@@ -63,6 +63,7 @@ def test_only_the_allowed_verified_login_gets_its_profile_and_the_user_comes_fro
         "runningBackground": None,
         "runsPerWeekNow": None,
         "injuries": None,
+        "corosSyncedAt": None,  # no watch sync yet
     }
     # The allow-list match ignores case; a user_id sent by the app is ignored.
     first = handle_request(
@@ -394,6 +395,19 @@ def test_today_says_no_plan_when_there_is_no_user_row_or_no_active_or_paused_pla
     database.batch([plan_row(old_plan, sub, status="finished"), workout_row(sub, old_plan, day="2026-11-25")])
     assert _today(database, sub) == {"state": "empty"}
     assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
+
+
+def test_me_and_today_reply_with_the_last_watch_sync_time(backend_db, monkeypatch):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    database.batch([plan_row(new_id(), sub)])
+    assert _today(database, sub)["corosSyncedAt"] is None
+
+    database.execute("UPDATE users SET coros_synced_at = ? WHERE id = ?", ("2026-11-24T11:04:00+00:00", sub))
+
+    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    assert me.body["corosSyncedAt"] == "2026-11-24T11:04:00+00:00"
+    assert _today(database, sub)["corosSyncedAt"] == "2026-11-24T11:04:00+00:00"
 
 
 def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_her_local_date(

@@ -68,7 +68,7 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
     row = database.execute(
         "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
-        " running_background, runs_per_week_now, injuries_json FROM users WHERE id = ?",
+        " running_background, runs_per_week_now, injuries_json, coros_synced_at FROM users WHERE id = ?",
         (user_id,),
     )[0]
     return {
@@ -85,6 +85,7 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "runningBackground": row["running_background"],
         "runsPerWeekNow": row["runs_per_week_now"],
         "injuries": json.loads(row["injuries_json"]) if row["injuries_json"] else None,
+        "corosSyncedAt": row["coros_synced_at"],
     }
 
 
@@ -149,8 +150,12 @@ def _user_today(database: Database, user_id: str) -> date:
 
 
 def get_today(database: Database, request: Request) -> Response:
-    """The Today screen, for today in her time zone. Writes nothing."""
-    return Response(200, build_today(database, request.user_id, _user_today(database, request.user_id)))
+    """The Today screen, for today in her time zone, with her last watch sync when she has a plan. Writes nothing."""
+    today = build_today(database, request.user_id, _user_today(database, request.user_id))
+    if today["state"] != "empty":
+        rows = database.execute("SELECT coros_synced_at FROM users WHERE id = ?", (request.user_id,))
+        today["corosSyncedAt"] = rows[0]["coros_synced_at"] if rows else None
+    return Response(200, today)
 
 
 def get_workout(database: Database, request: Request) -> Response:

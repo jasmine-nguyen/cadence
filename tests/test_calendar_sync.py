@@ -414,3 +414,39 @@ def test_a_run_whose_repeats_add_up_to_nothing_or_are_malformed_is_skipped(backe
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
     assert changes.add == [] and coros.add_calls == []
+
+
+def _coros_synced_at(database, user_id):
+    return database.execute("SELECT coros_synced_at FROM users WHERE id = ?", (user_id,))[0]["coros_synced_at"]
+
+
+@pytest.mark.parametrize(
+    "outcome, workouts, existing, copies",
+    [
+        ("adds a run", [dict(day=melbourne_day(1), steps_json=_steps(30))], (), 1),
+        ("nothing to change", [dict(day=melbourne_day(1), steps_json=_steps(30), coros_name="Cadence · Easy run · 30 min")],
+         [(1, "Cadence · Easy run · 30 min", 1800)], 1),
+        ("dry run", [dict(day=melbourne_day(1), steps_json=_steps(30))], (), 1),
+        ("COROS write fails", [dict(day=melbourne_day(1), steps_json=_steps(30))], (), 2),
+    ],
+)
+def test_only_a_finished_real_sync_saves_the_sync_time_on_her_profile(backend_db, monkeypatch, outcome, workouts, existing, copies):
+    from datetime import datetime, timezone
+
+    from backend.calendar_sync import sync_calendar
+    from backend.coros_client import CorosWriteError
+
+    database, user_id, _, _ = _setup(backend_db, monkeypatch, workouts, existing=existing, copies=copies)
+    other_user = new_id()
+    database.batch([user_row(other_user)])
+    now = datetime(2026, 11, 29, 11, 4, tzinfo=timezone.utc)
+
+    if outcome == "COROS write fails":
+        with pytest.raises(CorosWriteError):
+            sync_calendar(database, CREDS, user_id, melbourne_today(), now=now)
+    else:
+        sync_calendar(database, CREDS, user_id, melbourne_today(), dry_run=outcome == "dry run", now=now)
+
+    stamped = outcome in ("adds a run", "nothing to change")
+    assert _coros_synced_at(database, user_id) == (now.isoformat() if stamped else None)
+    assert _coros_synced_at(database, other_user) is None

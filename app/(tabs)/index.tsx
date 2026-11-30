@@ -19,12 +19,14 @@ import {
   RestNote,
   SyncErrorBanner,
   COROS_SYNC_ERROR,
+  corosSyncBanner,
 } from '@/features/today/TodayBlocks';
 import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
+import { watchSyncStatus } from '@/state/watchSync';
 import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
 import { colors, radius as radii, screenPadding } from '@/theme';
@@ -54,6 +56,17 @@ function SimpleHeader({ topInset }: { topInset: number }) {
         Today
       </Text>
       <User size={24} color={colors.text} strokeWidth={1.7} />
+    </View>
+  );
+}
+
+/** The red COROS warning when the last watch sync (UTC ISO, null = never) is out of date; nothing when fresh. */
+function StaleSyncBanner({ syncedAt, onRetry }: { syncedAt: string | null; onRetry: () => void }) {
+  const sync = watchSyncStatus(syncedAt, new Date());
+  if (sync.kind === 'fresh') return null;
+  return (
+    <View style={styles.staleSync}>
+      <SyncErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
     </View>
   );
 }
@@ -101,6 +114,9 @@ export default function Today() {
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
   // A real error with no earlier reply knows no run.
   const errorWorkout = real && !hasPlan ? null : view.workout;
+  // Only a real reply with a plan knows the last watch sync; the seed preview never warns.
+  const staleSync =
+    real && hasPlan ? <StaleSyncBanner syncedAt={today.corosSyncedAt ?? null} onRetry={loadToday} /> : null;
 
   if (today === null && !todayLoadFailed) {
     return (
@@ -124,6 +140,7 @@ export default function Today() {
             onBell={() => router.push('/checkin')}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+            {staleSync}
             <SectionHeader />
             {view.workout ? (
               <>
@@ -144,6 +161,7 @@ export default function Today() {
         <>
           <TodayHeader variant="paused" week={view.strip} weekLabel="Paused" onBell={() => router.push('/checkin')} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+            {staleSync}
             {view.paused ? (
               <>
                 {/* The seed preview resumes on the phone only. */}
@@ -170,6 +188,7 @@ export default function Today() {
         <>
           <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+            {staleSync}
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>
@@ -267,6 +286,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   body: { paddingHorizontal: screenPadding.content },
   errorBody: { paddingTop: 20 },
+  staleSync: { paddingTop: 20 },
   section: {
     flexDirection: 'row',
     justifyContent: 'space-between',

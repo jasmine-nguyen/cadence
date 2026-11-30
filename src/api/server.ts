@@ -93,6 +93,8 @@ export interface Me {
   runsPerWeekNow: number | null;
   /** Null until onboarding saved them; [] = none. */
   injuries: Injury[] | null;
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt: string | null;
 }
 
 export function fetchMe(): Promise<Me> {
@@ -148,6 +150,8 @@ export interface TodayPaused {
 }
 
 interface TodayWeekReply {
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt?: string | null;
   week: {
     number: number;
     total: number;
