@@ -71,6 +71,7 @@ export default function Today() {
     journey,
     celebrationSeen,
     markCelebrationSeen,
+    settings,
   } = useStore();
   const { resume, busy: resuming } = usePlanPause();
 
@@ -93,7 +94,7 @@ export default function Today() {
   // switcher is previewing a state the data doesn't have, so the seed data renders.
   const real = (todayState === 'error' && todayLoadFailed) || (today !== null && todayState === today.state);
   const hasPlan = today !== null && today.state !== 'empty';
-  const view: TodayView = real && hasPlan ? todayViewFromReply(today) : todayViewFromSeed(todayState);
+  const view: TodayView = real && hasPlan ? todayViewFromReply(today, settings.units) : todayViewFromSeed(todayState);
   // The real run opens by its id; the seed preview opens the sample run.
   const workoutId = view.workout?.id;
   const openWorkout = () =>

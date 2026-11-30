@@ -1,8 +1,8 @@
 import type { TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout } from '@/state/data';
 import { calendarDay, dayMonth, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
-import { formatKm } from '@/state/journey';
-import { TodayState, WeekDay } from '@/state/types';
+import { TodayState, Units, WeekDay } from '@/state/types';
+import { formatClock, formatDistance, formatPace } from '@/state/units';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -50,18 +50,11 @@ function dateLabel(iso: string): string {
   return `${WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
-/** Seconds as "24:12", or "1:04:12" from an hour. */
-function clock(seconds: number): string {
-  const s = Math.round(seconds);
-  const mmss = `${Math.floor((s % 3600) / 60)}:${String(s % 60).padStart(2, '0')}`;
-  return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, '0')}` : mmss;
-}
-
-function resultFromReply(result: TodayResult): NonNullable<TodayView['result']> {
+function resultFromReply(result: TodayResult, units: Units): NonNullable<TodayView['result']> {
   return {
-    distance: result.distanceKm ? `${formatKm(result.distanceKm)} km` : '—',
-    time: result.durationS ? clock(result.durationS) : '—',
-    pace: result.avgPaceSPerKm ? `${clock(result.avgPaceSPerKm)} /km` : '—',
+    distance: result.distanceKm ? formatDistance(result.distanceKm, units) : '—',
+    time: result.durationS ? formatClock(result.durationS) : '—',
+    pace: result.avgPaceSPerKm ? formatPace(result.avgPaceSPerKm, units) : '—',
   };
 }
 
@@ -86,8 +79,8 @@ function cardFromReply(workout: TodayWorkout): TodayCard {
   };
 }
 
-/** The real-data view. Only for a reply with a plan ('empty' has nothing to show). */
-export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }>): TodayView {
+/** The real-data view, in her units. Only for a reply with a plan ('empty' has nothing to show). */
+export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }>, units: Units): TodayView {
   const { number, total, ...overview } = reply.week;
   return {
     strip: reply.strip.map((day) => {
@@ -104,7 +97,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     progress: overview.workoutsTotal ? overview.workoutsDone / overview.workoutsTotal : 0,
     overview,
     workout: reply.workout ? cardFromReply(reply.workout) : null,
-    result: reply.state === 'completed' ? resultFromReply(reply.result) : null,
+    result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
     briefing: DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
   };

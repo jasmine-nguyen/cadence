@@ -1,7 +1,7 @@
 import { cadenceConfig } from '@/config';
 import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { getIdToken } from '@/auth/session';
-import type { Activity, ActivityHistory, FeltRating, GoalType, PauseDuration, SkipReason } from '@/state/types';
+import type { ActivityDetail, ActivityHistory, FeltRating, GoalType, PauseDuration, SkipReason } from '@/state/types';
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -80,8 +80,8 @@ export function fetchActivities(): Promise<ActivityHistory> {
   return serverFetch<ActivityHistory>('/activities');
 }
 
-export function fetchActivity(id: string): Promise<Activity> {
-  return serverFetch<Activity>(`/activities/${encodeURIComponent(id)}`);
+export function fetchActivity(id: string): Promise<ActivityDetail> {
+  return serverFetch<ActivityDetail>(`/activities/${encodeURIComponent(id)}`);
 }
 
 export interface TodayWorkout {

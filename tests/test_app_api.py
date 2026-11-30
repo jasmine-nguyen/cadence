@@ -148,7 +148,8 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL)
 
     assert listed.status == 200, backend_name
-    assert listed.body["summary"] == {"runs": 3, "totalKm": "9.5", "movingTime": "1:53"}
+    assert listed.body["units"] == "km"
+    assert listed.body["summary"] == {"runs": 3, "totalKm": "9.5", "totalDistance": "9.5", "movingTime": "1:53"}
     assert [m["label"] for m in listed.body["months"]] == ["August 2026", "July 2026"]
     august, july = (m["activities"] for m in listed.body["months"])
     assert august == [aug_easy]
@@ -163,23 +164,27 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
 
     # A run's page: the same row. Another user's, a not-done or an unknown id is 404.
     detail = handle_request(database, "GET", "/activities/aug-easy", _claims(sub), None, JAS_EMAIL)
-    assert (detail.status, detail.body) == (200, aug_easy)
+    assert (detail.status, detail.body) == (200, {**aug_easy, "units": "km"})
     for workout_id in ("theirs", "missed", "planned", "nope"):
         refused = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, JAS_EMAIL)
         assert (refused.status, refused.body) == (404, {"error": "not found"}), workout_id
 
 
-def test_a_user_with_no_done_runs_gets_zero_totals_and_no_months(backend_db):
-    # [A1] The app shows its empty state from this reply.
+def test_a_user_with_no_done_runs_or_no_profile_row_gets_zero_totals_in_km_and_no_months(backend_db):
+    # [A1] The app shows its empty state from this reply. With no users row, units fall back to km.
     database = backend_db[0]
     db.apply_migrations(database)
-    sub, plan_id = new_id(), new_id()
+    sub, plan_id, no_row = new_id(), new_id(), new_id()
     database.batch([user_row(sub), plan_row(plan_id, sub), workout_row(sub, plan_id, workout_id="planned")])
+    empty = {
+        "units": "km",
+        "summary": {"runs": 0, "totalKm": "0.0", "totalDistance": "0.0", "movingTime": "0:00"},
+        "months": [],
+    }
 
-    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL)
-
-    assert (listed.status, listed.body) == (
-        200, {"summary": {"runs": 0, "totalKm": "0.0", "movingTime": "0:00"}, "months": []})
+    for user in (sub, no_row):
+        listed = handle_request(database, "GET", "/activities", _claims(user), None, JAS_EMAIL)
+        assert (listed.status, listed.body) == (200, empty), user
 
 
 def test_activity_times_paces_and_months_are_right_at_their_boundaries(backend_db):
@@ -207,7 +212,7 @@ def test_activity_times_paces_and_months_are_right_at_their_boundaries(backend_d
     listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL).body
 
     # 3600 + 3599 + 1830 + 600 s = 9629 s = 160.48 min, shown as 2:40.
-    assert listed["summary"] == {"runs": 4, "totalKm": "13.0", "movingTime": "2:40"}
+    assert listed["summary"] == {"runs": 4, "totalKm": "13.0", "totalDistance": "13.0", "movingTime": "2:40"}
     assert [(m["label"], [a["id"] for a in m["activities"]]) for m in listed["months"]] == [
         ("January 2027", ["new-year"]), ("December 2026", ["noon", "morning", "no-gps"])]
     shown = {a["id"]: tuple(a[k] for k in ("dateLabel", "distance", "movingTime", "avgPace", "avgHr"))
@@ -239,6 +244,118 @@ def test_a_runs_page_shows_its_saved_per_km_splits_with_a_short_last_split_marke
     # The list's rows stay light: splits are only on the run's page.
     listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL).body
     assert listed["months"][0]["activities"][0]["splits"] == []
+
+
+def test_with_units_set_to_miles_activities_show_miles_and_a_runs_page_is_re_cut_into_per_mile_splits(backend_db):
+    # Saved splits stay per km; the reply re-cuts them per mile, assuming even pace inside each km.
+    # Distances keep 2 decimals, paces and split times are per mile, the summary total has 1 decimal,
+    # and totalKm stays in km for older app builds.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    long_splits = [{"km": 1.0, "seconds": 620}, {"km": 1.0, "seconds": 650}, {"km": 0.04, "seconds": 24}]
+    # Under a mile; a zero and a missing entry are dropped before the cut.
+    short_splits = [{"km": 1.0, "seconds": 620}, {"km": 0, "seconds": 5}, {"km": 0.2}, {"km": 0.2, "seconds": 130}]
+    database.batch([
+        user_row(sub),
+        ("UPDATE users SET units = 'mi' WHERE id = ?", (sub,)),
+        workout_row(sub, None, day="2026-07-15", status="done", workout_id="long", coros_activity_id="act-1",
+                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_s=1294,
+                    actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(long_splits)),
+        workout_row(sub, None, day="2026-07-14", status="done", workout_id="short", coros_activity_id="act-2",
+                    actual_started_at="2026-07-14T18:12:00+10:00", actual_duration_s=750,
+                    actual_distance_km=1.2, actual_avg_hr=138, actual_splits_json=json.dumps(short_splits)),
+        workout_row(sub, None, day="2026-07-13", status="done", workout_id="no-splits", coros_activity_id="act-3",
+                    actual_started_at="2026-07-13T18:12:00+10:00", actual_duration_s=600,
+                    actual_distance_km=1.0, actual_avg_hr=130),
+    ])
+
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL)
+
+    assert listed.status == 200
+    assert listed.body["units"] == "mi"
+    # 4.24 km = 2.63 mi; 2644 s = 0:44.
+    assert listed.body["summary"] == {"runs": 3, "totalKm": "4.2", "totalDistance": "2.6", "movingTime": "0:44"}
+    long_row = listed.body["months"][0]["activities"][0]
+    assert (long_row["id"], long_row["distance"], long_row["avgPace"]) == ("long", "1.27 mi", "17:01")
+
+    pages = {}
+    for workout_id in ("long", "short", "no-splits"):
+        detail = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, JAS_EMAIL)
+        assert detail.status == 200, workout_id
+        assert detail.body["units"] == "mi", workout_id
+        pages[workout_id] = detail.body
+
+    assert (pages["long"]["distance"], pages["long"]["avgPace"]) == ("1.27 mi", "17:01")
+    long_shown = [(s["label"], s["time"], s.get("partial", False)) for s in pages["long"]["splits"]]
+    assert long_shown == [("1", "16:56", False), (".27", "17:19", True)]
+    assert [s["ratio"] for s in pages["long"]["splits"]] == pytest.approx([1016 / 1039, 1.0], abs=0.01)
+    short_shown = [(s["label"], s["time"], s.get("partial", False)) for s in pages["short"]["splits"]]
+    assert short_shown == [(".75", "16:46", True)]
+    assert pages["no-splits"]["splits"] == []
+
+
+def test_activities_follow_the_units_saved_through_patch_me_and_switching_back_restores_the_km_reply(backend_db):
+    # [A1] The Settings toggle is what changes the reply; another user's units never leak in.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, stranger = new_id(), new_id()
+    _me(database, sub)
+    database.batch([user_row(stranger)])
+    splits = [{"km": 1.0, "seconds": 620}, {"km": 1.0, "seconds": 650}, {"km": 0.04, "seconds": 24}]
+    database.batch([
+        workout_row(user, None, day="2026-07-15", status="done", workout_id=f"run-{user}", coros_activity_id=f"a-{user}",
+                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_s=1294,
+                    actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(splits))
+        for user in (sub, stranger)
+    ])
+
+    def replies(user):
+        listed = handle_request(database, "GET", "/activities", _claims(user), None, JAS_EMAIL).body
+        detail = handle_request(database, "GET", f"/activities/run-{user}", _claims(user), None, JAS_EMAIL).body
+        return listed, detail
+
+    km_list, km_detail = replies(sub)
+    assert _patch_me(database, _claims(sub), {"units": "mi"}).status == 200
+
+    mi_list, mi_detail = replies(sub)
+    assert (mi_list["units"], mi_list["summary"]["totalDistance"], mi_list["summary"]["totalKm"]) == ("mi", "1.3", "2.0")
+    assert (mi_detail["units"], mi_detail["distance"], mi_detail["avgPace"]) == ("mi", "1.27 mi", "17:01")
+    assert [s["label"] for s in mi_detail["splits"]] == ["1", ".27"]
+    stranger_list, stranger_detail = replies(stranger)
+    assert (stranger_list["units"], stranger_detail["distance"]) == ("km", "2.04 km")
+    assert [s["label"] for s in stranger_detail["splits"]] == ["1", "2", ".04"]
+
+    assert _patch_me(database, _claims(sub), {"units": "km"}).status == 200
+    assert replies(sub) == (km_list, km_detail)
+    assert (km_detail["distance"], km_detail["avgPace"]) == ("2.04 km", "10:34")
+
+
+@pytest.mark.parametrize("saved_km, full_miles", [
+    ((1.0, 0.615), 1),  # 0.0057 km past a mile = 0.0035 mi: would read ".00"
+    ((1.0, 1.0, 1.0, 1.0, 0.82), 2),  # 4.82 km = 2.995 mi: the last 0.995 mi would read "1.00"
+    ((1.0, 0.61), 1),  # 0.0007 km past a mile is dropped, as a km cut drops it
+])
+def test_a_mile_split_near_a_whole_mile_never_reads_dot_zero_zero_or_one_point_zero_zero(backend_db, saved_km, full_miles):
+    # [A2] A partial split's label is its length in hundredths of a mile, so it must read ".01" to ".99".
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    splits = [{"km": km, "seconds": round(km * 600)} for km in saved_km]
+    database.batch([
+        user_row(sub),
+        ("UPDATE users SET units = 'mi' WHERE id = ?", (sub,)),
+        workout_row(sub, None, day="2026-07-15", status="done", workout_id="run", coros_activity_id="act-1",
+                    actual_duration_s=round(sum(saved_km) * 600), actual_distance_km=sum(saved_km),
+                    actual_splits_json=json.dumps(splits)),
+    ])
+
+    shown = handle_request(database, "GET", "/activities/run", _claims(sub), None, JAS_EMAIL).body["splits"]
+
+    assert [s["label"] for s in shown[:full_miles]] == [str(n) for n in range(1, full_miles + 1)]
+    assert not any(s["partial"] for s in shown[:full_miles])
+    for partial in shown[full_miles:]:
+        assert partial["partial"] and partial["label"] not in (".00", "1.00"), shown
 
 
 def _jas_with_a_profile(database, monkeypatch, instant):

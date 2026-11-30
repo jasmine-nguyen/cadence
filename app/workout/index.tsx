@@ -28,9 +28,10 @@ export default function WorkoutDetail() {
 /** Loads the run from the server; a spinner while it loads, an error view if it can't. */
 function ServerWorkout({ id }: { id: string }) {
   const insets = useSafeAreaInsets();
+  const { settings } = useStore();
   const { data, error, reload } = useServerData(() => fetchWorkout(id));
 
-  if (data) return <WorkoutScreen view={workoutViewFromReply(data)} id={id} />;
+  if (data) return <WorkoutScreen view={workoutViewFromReply(data, settings.units)} id={id} />;
   // A run replaced or removed since Today loaded is gone for good: no Try again.
   const gone = error instanceof ServerError && error.status === 404;
   return (

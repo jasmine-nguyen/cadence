@@ -1,8 +1,8 @@
 import type { WorkoutDetailReply, WorkoutStepBlock } from '@/api/server';
 import { seedWorkout } from '@/state/data';
 import { calendarDay, MONTHS, WEEKDAYS } from '@/state/dates';
-import { formatKm } from '@/state/journey';
-import { IntervalStep, SkipReason, WorkoutBlock } from '@/state/types';
+import { IntervalStep, SkipReason, Units, WorkoutBlock } from '@/state/types';
+import { formatDistance } from '@/state/units';
 
 /** The skip sheet's reasons, also shown in the "Skipped · …" note. Values match the database's skip_reason. */
 export const REASONS: { value: SkipReason; label: string }[] = [
@@ -22,7 +22,7 @@ export interface WorkoutView {
   /** "WED". */
   weekdayLabel: string;
   title: string;
-  /** "Easy run · 2.0 km · ~15 min". */
+  /** Distance in her units, e.g. "Easy run · 2.0 km · ~15 min". */
   meta: string;
   canSkip: boolean;
   /** "Skipped · Too busy today"; null unless she skipped it. */
@@ -57,7 +57,7 @@ function blockFromReply(block: WorkoutStepBlock, i: number): WorkoutBlock {
   return { index, header: 'plain', steps };
 }
 
-export function workoutViewFromReply(reply: WorkoutDetailReply): WorkoutView {
+export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): WorkoutView {
   const d = calendarDay(reply.date);
   const reason = REASONS.find((r) => r.value === reply.skipReason);
   return {
@@ -67,7 +67,7 @@ export function workoutViewFromReply(reply: WorkoutDetailReply): WorkoutView {
     title: reply.title,
     meta: [
       reply.title,
-      reply.distanceKm ? `${formatKm(reply.distanceKm)} km` : null,
+      reply.distanceKm ? formatDistance(reply.distanceKm, units) : null,
       reply.minutes ? `~${reply.minutes} min` : null,
     ]
       .filter(Boolean)

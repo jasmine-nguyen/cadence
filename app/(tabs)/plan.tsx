@@ -18,6 +18,7 @@ import { MultiWeek } from '@/features/plan/MultiWeek';
 import { PlanView, toPlanView } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
+import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
 
@@ -28,11 +29,12 @@ const ALL_WEEKS = -1;
 /** Plan / Calendar — week view · multi-week · reschedule · paused, from the server's plan. */
 export default function Plan() {
   const insets = useSafeAreaInsets();
+  const { settings } = useStore();
   const result = useServerData(fetchPlan);
   const { pause, resume, busy } = usePlanPause(result.reload);
   const { data } = result;
   const state = serverLoadState(result, (d) => 'state' in d);
-  const view = useMemo(() => (data && !('state' in data) ? toPlanView(data) : null), [data]);
+  const view = useMemo(() => (data && !('state' in data) ? toPlanView(data, settings.units) : null), [data, settings.units]);
   const paused = !!view && view.paused;
 
   // A week index or ALL_WEEKS; null opens on the week holding today.

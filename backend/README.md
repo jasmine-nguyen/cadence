@@ -369,7 +369,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
 | `POST /plan/reschedule` | `PlanWeek` | CAD-43 |
 | `POST /plan/pause` (`{"duration": "1week" \| "2weeks" \| "until-resume"}`), `POST /plan/resume` | `PlanReply` (`src/api/server.ts`), resume adds `resumedFrom`; `PauseDuration` | CAD-82 (built) |
-| `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
+| `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `POST /check-in` | `CheckinReason` | CAD-44 |

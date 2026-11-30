@@ -2,11 +2,19 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Card, Text } from '@/components';
 import { RunFigure, WalkFigure } from '@/components/icons';
-import { Activity } from '@/state/types';
+import { Activity, Units } from '@/state/types';
 import { colors, radius as radii, alpha } from '@/theme';
 
-/** One activity-history row: icon tile · title/date · distance/time·pace. */
-export function ActivityRow({ activity, onPress }: { activity: Activity; onPress: () => void }) {
+/** One activity-history row: icon tile · title/date · distance/time·pace (pace per `units`). */
+export function ActivityRow({
+  activity,
+  units,
+  onPress,
+}: {
+  activity: Activity;
+  units: Units;
+  onPress: () => void;
+}) {
   const run = activity.type === 'run';
   return (
     <Card surface="card" radius={radii.card} onPress={onPress} style={styles.row}>
@@ -30,7 +38,7 @@ export function ActivityRow({ activity, onPress }: { activity: Activity; onPress
           {activity.distance}
         </Text>
         <Text variant="meta" color="textSecondary">
-          {activity.movingTime} · {activity.avgPace}/km
+          {activity.movingTime} · {activity.avgPace}/{units}
         </Text>
       </View>
     </Card>
