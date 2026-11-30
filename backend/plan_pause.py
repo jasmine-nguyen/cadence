@@ -135,12 +135,17 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     return ResumeSummary(first_day.isoformat(), shift, len(moved), past_target, _left_off(database, plan, paused_on))
 
 
+def resume_due(today: date, state: PauseState) -> bool:
+    """Whether today is the pause's last day off (or later: a missed night), so tonight resumes the plan."""
+    return bool(state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until)
+
+
 def resume_if_due(database: Database, user_id: str, today: date, state: PauseState) -> ResumeSummary | None:
-    """Resume from tomorrow when today is the pause's last day off (or later: a missed night), else None.
+    """Resume from tomorrow when `resume_due`, else None.
 
     An overdue resume still starts tomorrow, so the runs move further: the conservative choice.
     """
-    if not (state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until):
+    if not resume_due(today, state):
         return None
     return resume_plan(database, user_id, today, today + timedelta(days=1))
 

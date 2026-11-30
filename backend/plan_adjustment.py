@@ -185,6 +185,15 @@ def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
         (user_id, since)))
 
 
+def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
+    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. Read-only."""
+    if adjusted_tonight(database, user_id, now or datetime.now(timezone.utc)):
+        return "already adjusted tonight"
+    if _active_plan(database, user_id) is None:
+        return "no active plan"
+    return None
+
+
 @dataclass
 class AdjustmentOutcome:
     ok: bool
@@ -202,8 +211,9 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     read or the planner fails: nothing is saved then.
     """
     now = now or datetime.now(timezone.utc)
-    if adjusted_tonight(database, user_id, now):
-        return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
+    skip = planner_skip_reason(database, user_id, now)
+    if skip:
+        return AdjustmentOutcome(True, "skipped", skipped_reason=skip)
     try:
         situation = build_situation(database, user_id, today, comparison, coros)
     except Exception as error:  # the COROS daily read: its text may hold account details
