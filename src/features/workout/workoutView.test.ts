@@ -1,5 +1,5 @@
 import type { WorkoutDetailReply } from '@/api/server';
-import { workoutViewFromReply } from '@/features/workout/workoutView';
+import { SKIP_WATCH_NOTE, workoutViewFromReply } from '@/features/workout/workoutView';
 
 const walk = (durationS: number) => ({ kind: 'walk' as const, effort: 'easy', durationS, hrLow: 90, hrHigh: 120 });
 
@@ -86,7 +86,7 @@ describe('workoutViewFromReply', () => {
 
   it.each([
     // [can skip, on the watch today, expected skip-sheet note]
-    [true, true, "Today's run stays on your watch. Just ignore it."],
+    [true, true, SKIP_WATCH_NOTE],
     [true, false, null],
     [false, true, null],
   ] as const)(
