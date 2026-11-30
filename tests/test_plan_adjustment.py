@@ -18,7 +18,7 @@ from backend.coros_client import CorosSession
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import feedback_row, new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -549,6 +549,31 @@ def test_a_move_after_an_unplanned_run_yesterday_and_a_run_today_making_three_in
 
     assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
     assert ("2026-11-24", "planned") not in _workouts(database, user_id)
+
+
+def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7_days(backend_db, monkeypatch):
+    # Tuesday 24 Nov: the last 7 days are Wed 18 to Tue 24 Nov. A done one-off counts (a hard unplanned run still
+    # matters); a rating older than the window or on a run that isn't done stays out.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("too_old", "2026-11-17", "done"), ("first_day", "2026-11-18", "done", "intervals"),
+        ("missed", "2026-11-20", "missed"), ("one_off", "2026-11-22", "done", None, False),
+        ("today", "2026-11-24", "done"))
+    database.batch([
+        feedback_row(user_id, ids["too_old"], "hard"),
+        feedback_row(user_id, ids["first_day"], "hard", note="Legs felt heavy from the start."),
+        feedback_row(user_id, ids["missed"], "easy"),
+        feedback_row(user_id, ids["one_off"], "easy"),
+        feedback_row(user_id, ids["today"], "just_right"),
+    ])
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    assert _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client, monkeypatch).ok
+
+    assert _nightly_data(client.calls[0])["recent_feedback"] == [
+        {"date": "2026-11-18", "session_type": "intervals", "felt": "hard", "note": "Legs felt heavy from the start."},
+        {"date": "2026-11-22", "session_type": "run", "felt": "easy", "note": None},
+        {"date": "2026-11-24", "session_type": "easy_run", "felt": "just_right", "note": None},
+    ]
 
 
 @pytest.mark.parametrize("today, later", [

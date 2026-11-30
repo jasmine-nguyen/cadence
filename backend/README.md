@@ -411,6 +411,8 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
 - 400 `bad request body` (not an object, unknown or missing `felt`, a note that isn't text or is too
   long), 404 `not found` (unknown or someone else's run), 409 `workout not done`. No error writes a row
   or echoes the note.
+- The nightly coach's input carries the last 7 days of ratings and notes (`recent_feedback`, one-offs
+  included). Hard is a reason to hold back; Easy alone never makes the plan harder.
 
 ## Suggest a week
 

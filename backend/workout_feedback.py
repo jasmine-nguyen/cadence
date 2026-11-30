@@ -44,3 +44,13 @@ def next_planned_workout(database: Database, user_id: str, today: date) -> dict 
     minutes = planned_minutes(row)
     return {"date": row["scheduled_date"], "title": row["title"],
             "minutes": round(minutes) if minutes is not None else None}
+
+
+def read_recent_feedback(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """Her ratings for done runs scheduled `first_day`..`last_day` (one-offs too), in date order."""
+    return database.execute(
+        "SELECT w.scheduled_date, w.session_type, w.type, f.felt, f.note FROM feedback f"
+        " JOIN workouts w ON w.id = f.workout_id WHERE f.user_id = ? AND w.status = 'done'"
+        " AND w.scheduled_date BETWEEN ? AND ? ORDER BY w.scheduled_date",
+        (user_id, first_day, last_day),
+    )
