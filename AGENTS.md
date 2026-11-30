@@ -151,7 +151,7 @@ Follow these for every Python file and environment variable you name:
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.
 - Run writes (add, remove) go through coros-mcp.
-- Planner replies (new plan, adjustment) pass `backend/plan_validation.py` (one retry, then `ok: False`). New plans and the suggested week are held to the plan's weekly split there; adjustments aren't yet (run days per week: CAD-76). The nightly check asks the planner on flagged nights (once a night), saves the changes before the COROS sync, and treats not-ok as a failed night: it syncs the unchanged week, then exits non-zero so the CAD-41 alarm emails.
+- Planner replies (new plan, adjustment) pass `backend/plan_validation.py` (one retry, then `ok: False`). New plans and the suggested week are held to the plan's weekly split there; adjustments too, per plan week they touch (counting the rest of a plan week past the coming 7 days). The nightly check asks the planner on flagged nights (once a night), saves the changes before the COROS sync, and treats not-ok as a failed night: it syncs the unchanged week, then exits non-zero so the CAD-41 alarm emails.
 - Cycle data is sensitive: pass only what the planner needs, never log it.
 - `schedule_strength_workout` created two calendar entries from one call in testing — investigate before relying on it.
 - `remove_scheduled_workout` returns `None` on success.
