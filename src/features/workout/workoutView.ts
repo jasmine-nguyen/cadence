@@ -61,7 +61,8 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
   const d = calendarDay(reply.date);
   const reason = REASONS.find((r) => r.value === reply.skipReason);
   return {
-    weekLabel: `Week ${reply.week.number}`,
+    // A run she added has no plan week.
+    weekLabel: reply.week ? `Week ${reply.week.number}` : 'Added run',
     dateLabel: `${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}`,
     weekdayLabel: WEEKDAYS[d.getDay()],
     title: reply.title,

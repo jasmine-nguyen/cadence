@@ -56,6 +56,7 @@ cadence/
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
 │   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
 │   ├── plan_overview.py      # the Plan screen's reply (GET /plan), read-only
+│   ├── ad_hoc_runs.py        # runs she adds in the app (POST /workouts), outside the plan
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
@@ -165,6 +166,7 @@ Follow these for every Python file and environment variable you name:
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night, paused nights included (that's what takes a paused plan's runs off the watch).
 - The app's server (`backend/app_api.py`) takes the user from the login's `sub` only, never from the request, and serves only the email in the secret key `CADENCE_API_ALLOWED_EMAIL` (others get 403, no row written), so the nightly job keeps exactly one user.
 - The app skips a run with `POST /workouts/{id}/skip` (planned, today or later, active plan only). A skipped run is never turned missed, never goes to the planner, and leaves the watch from tomorrow on; today's entry stays on the watch, and the skip sheet tells her so (`onWatchToday`). Today shows a skipped day as a rest day. If she runs a skipped day anyway, the nightly check saves it as an unplanned one-off; the skipped row stays skipped.
+- She adds her own easy run with `POST /workouts` (`backend/ad_hoc_runs.py`): `plan_id` NULL, title `Added run`, from the resume rule's first day (`addFrom`: tomorrow, or the day after from 22:00) to today + 7, one a day. It's a one-off: the planner never sees upcoming ones and a missed one doesn't flag the night; once done it counts like any run. Plan and Today show it (and done one-offs) on its day, outside the plan's totals. Skip is how she removes one: it leaves the watch from tomorrow. Added runs stay on the watch while the plan is paused (skip to remove).
 - The app logs in with plain HTTPS calls to Cognito (`src/auth/cognito.ts`, no Amplify). The refresh token and email live in the iOS keychain (`expo-secure-store`); the ID token stays in memory. Server calls go through `src/api/server.ts`, which sends the **ID token** (the server refuses the access token). MFA is off, so emailed codes are only for confirming a new account or resetting a password.
 - Settings save through `PATCH /me` (units, reminder time with null = off, shoe threshold); sign out also revokes the refresh token.
 - Distances and paces on real-data screens follow her Units setting: app-built text goes through `src/state/units.ts` with `settings.units`; never write " km" or " /km" by hand. Server-built text (Activities) is written in `users.units` and the reply's `units` sets the labels. Every screen moved onto real data must use it. Stored values stay km, and the shoe slider saves km.

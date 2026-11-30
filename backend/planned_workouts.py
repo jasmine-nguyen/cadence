@@ -23,13 +23,14 @@ _LIVE_SELECT_SQL = (
     " ORDER BY {order}"
 )
 # One-off runs the nightly check saved: a rerun sees their activities as extras again, so its decision doesn't change.
-_NO_ONE_OFFS = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
+# Workout Detail leaves them out too: a stray run isn't a planned run.
+NO_ONE_OFFS_SQL = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
 _LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(
-    extra_columns="", statuses="'planned'", one_offs=_NO_ONE_OFFS, order="w.scheduled_date")
+    extra_columns="", statuses="'planned'", one_offs=NO_ONE_OFFS_SQL, order="w.scheduled_date")
 _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.status, w.coros_activity_id",
     statuses="'planned', 'done', 'missed'",
-    one_offs=_NO_ONE_OFFS,
+    one_offs=NO_ONE_OFFS_SQL,
     order="w.created_at, w.id",
 )
 # Past days, so it keeps the one-offs: a run she did counts for run days in a row whoever's entry it came from.
@@ -104,18 +105,27 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)
 
 
+_SCREEN_ROWS_SQL = (
+    "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
+    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
+    " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
+    " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
+    " ORDER BY w.scheduled_date, w.created_at, w.id"
+)
+_PLAN_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id = ?", statuses="'planned', 'done', 'missed', 'skipped'")
+_AD_HOC_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id IS NULL", statuses="'planned', 'done'")
+
+
 def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:
     """The plan's runs from first_day to last_day (ISO dates) that aren't replaced, with their WHY TODAY
     (`why_today`, else the linked adjustment's `reason`) and actuals; by date, oldest row first."""
-    return database.execute(
-        "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.status,"
-        " w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
-        " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
-        " WHERE w.user_id = ? AND w.plan_id = ? AND w.scheduled_date BETWEEN ? AND ?"
-        " AND w.status IN ('planned', 'done', 'missed', 'skipped')"
-        " ORDER BY w.scheduled_date, w.created_at, w.id",
-        (user_id, plan_id, first_day, last_day),
-    )
+    return database.execute(_PLAN_ROWS_SQL, (user_id, plan_id, first_day, last_day))
+
+
+def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """Her runs outside the plan from first_day to last_day, with read_plan_workouts' columns: runs she added (still
+    planned or done) and the done one-offs saved for stray runs. Skipped and missed ones are left out."""
+    return database.execute(_AD_HOC_ROWS_SQL, (user_id, first_day, last_day))
 
 
 DAY_PREFERENCE = ("done", "planned", "missed")

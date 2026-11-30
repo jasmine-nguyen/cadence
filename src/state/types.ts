@@ -101,6 +101,8 @@ export interface PlanDay {
   status: SessionStatus;
   /** Planned/actual distance. Preferred over parsing `meta` when present. */
   distanceKm?: number;
+  /** A run she added that day, not done yet: tapping the day opens it in Workout Detail. */
+  addedRunId?: string;
 }
 
 export interface PlanWeek {

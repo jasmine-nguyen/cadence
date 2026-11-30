@@ -28,7 +28,9 @@ def _no_change_coach():
     return FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
 
 
-def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_planner(backend_db, monkeypatch, capsys):
+def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved_but_asks_no_planner(
+    backend_db, monkeypatch, capsys
+):
     database, backend_name, _, _ = backend_db
     # A weekday as "today", so the Sunday rule doesn't apply.
     now = datetime.now(MELBOURNE).date()
@@ -79,7 +81,7 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_plann
     assert [call["skip_mobile"] for call in coros.login_calls] == [True]  # one sign-in for both reads
     coros.login_calls.clear()
 
-    # Planned strides that COROS never linked to a run: missed, so the planner is needed.
+    # Strides she added herself that COROS never linked to a run: saved missed, but a one-off, so no planner.
     strides = new_id()
     database.execute(*workout_row(user_id, None, day=day, workout_id=strides, title="Strides",
                                   steps_json=json.dumps(easy_run_steps(10)), planned_duration_s=600,
@@ -88,7 +90,7 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_plann
     result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
     out = capsys.readouterr().out
-    assert result.needs_planner is True
+    assert result.needs_planner is False
     assert len(coros.login_calls) == 1
     assert {o.workout_id: o.status for o in result.comparison.outcomes} == {
         easy_run: "completed",
@@ -96,8 +98,8 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_run_asks_the_plann
         strides: "missed",
     }
     assert any(line.startswith("missed Strides") for line in out.splitlines())
-    assert "run_nightly: planner needed" in out
-    assert "everything matches" not in out
+    assert "run_nightly: everything matches, no planner call" in out
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (strides,)) == [{"status": "missed"}]
 
 
 def _weekday_today():

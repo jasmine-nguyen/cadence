@@ -64,6 +64,10 @@ describe('workoutViewFromReply', () => {
     });
   });
 
+  it('labels a run she added, which has no plan week', () => {
+    expect(workoutViewFromReply({ ...reply, title: 'Added run', week: null }, 'km').weekLabel).toBe('Added run');
+  });
+
   it.each([
     // [what changes, reply overrides, units, expected meta, expected skipped note, can skip]
     ['units set to miles', {}, 'mi', 'Easy run · 1.2 mi · ~15 min', null, true],

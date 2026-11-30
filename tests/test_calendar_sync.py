@@ -422,3 +422,41 @@ def test_a_run_whose_repeats_add_up_to_nothing_or_are_malformed_is_skipped(backe
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
     assert changes.add == [] and coros.add_calls == []
+
+
+def test_a_run_she_adds_in_the_app_goes_on_the_watch_beside_that_days_plan_run_and_leaves_it_once_skipped(
+    backend_db, monkeypatch
+):
+    # The run is added and skipped through the app's server (its real clock: day 3 is always addable).
+    # The plan's own "Easy run · 30 min" the same day keeps its separate entry.
+    from backend.app_api import handle_request
+    from backend.calendar_sync import sync_calendar
+
+    email = "jas@example.test"
+    claims = {"sub": new_id(), "email": email, "email_verified": "true"}
+    database = backend_db[0]
+    db.apply_migrations(database)
+    assert handle_request(database, "GET", "/me", claims, None, email).status == 200
+    user_id, plan_id, added_id = claims["sub"], new_id(), new_id()
+    database.batch([
+        plan_row(plan_id, user_id),
+        workout_row(user_id, plan_id, day=melbourne_day(3), steps_json=_steps(30), planned_duration_s=1800),
+    ])
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+
+    added = handle_request(
+        database, "POST", "/workouts", claims, {"id": added_id, "date": melbourne_day(3), "minutes": 30}, email)
+    assert added.status == 200
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert sorted(changes.add) == [(melbourne_day(3), _cadence(30, "Added run")), (melbourne_day(3), _cadence(30))]
+    assert sorted(coros.names()) == [_cadence(30, "Added run"), _cadence(30)]
+    assert _coros_names(database, added_id) == [_cadence(30, "Added run")]
+
+    skipped = handle_request(database, "POST", f"/workouts/{added_id}/skip", claims, {"reason": "too-busy"}, email)
+    assert skipped.status == 200
+
+    after_skip = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert after_skip.remove == [(melbourne_day(3), _cadence(30, "Added run"))]
+    assert coros.names() == [_cadence(30)]

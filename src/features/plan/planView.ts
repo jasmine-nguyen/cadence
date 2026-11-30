@@ -1,4 +1,4 @@
-import type { PlanReply, PlanReplyDay } from '@/api/server';
+import type { PlanReply, PlanReplyDay, PlanReplyExtra } from '@/api/server';
 import { calendarDay, dayMonth, WEEKDAYS } from '@/state/dates';
 import { goalTitle } from '@/state/journey';
 import { PlanDay, PlanWeek, Units } from '@/state/types';
@@ -35,15 +35,37 @@ function meta(day: PlanReplyDay, units: Units): string {
   }
 }
 
+/** "added · 30 min" for a run she added; a done one reads like a done plan run ("2.0 km · done"). */
+function extraMeta(extra: PlanReplyExtra, units: Units): string {
+  const minutes = extra.minutes ? `${extra.minutes} min` : '';
+  if (extra.status === 'done') {
+    return `${extra.distanceKm ? formatDistance(extra.distanceKm, units) : minutes || 'run'} · done`;
+  }
+  return ['added', extra.distanceKm ? formatDistance(extra.distanceKm, units) : minutes].filter(Boolean).join(' · ');
+}
+
+/**
+ * A plan day, plus the runs outside the plan that day: a rest day with one shows it as its run card, a plan day
+ * notes it. Only a run she added that isn't done yet opens (done runs are on Activities).
+ */
 function planDay(day: PlanReplyDay, units: Units): PlanDay {
   const d = calendarDay(day.date);
+  const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate() };
+  const [first] = day.extras;
+  const addedRunId = day.extras.find((e) => e.status !== 'done')?.id;
+  if (day.kind === 'rest') {
+    if (!first) return { ...base, type: 'rest', title: '', meta: '', status: day.status };
+    return { ...base, type: 'run', title: first.title, meta: extraMeta(first, units), status: first.status, addedRunId };
+  }
+  const planMeta = meta(day, units);
   return {
-    weekday: WEEKDAYS[d.getDay()],
-    date: d.getDate(),
+    ...base,
     type: day.kind,
     title: day.title ?? '',
-    meta: day.kind === 'rest' ? '' : meta(day, units),
+    // "extra", not "added": a done extra can be a stray run the nightly check saved.
+    meta: first ? [planMeta, '+ extra run'].filter(Boolean).join(' · ') : planMeta,
     status: day.status,
+    addedRunId,
   };
 }
 

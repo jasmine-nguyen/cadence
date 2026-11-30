@@ -20,13 +20,15 @@ SUNDAY = date(2026, 11, 22)
 RUN, INDOOR, HIKE, WALK, STRENGTH = 100, 101, 104, 900, 402
 EASY = "Cadence · Easy run · 30 min"
 WALKING = "Cadence · Walk · 40 min"
+ADDED = "Cadence · Added run · 20 min"
 
 
 def _planned(workout_id, minutes=None, steps=None, distance_km=None, workout_type="run", title="Easy run",
-             coros_name=EASY, coros_activity_id=None):
+             coros_name=EASY, coros_activity_id=None, plan_id="plan-1"):
     return {
         "coros_activity_id": coros_activity_id,
         "id": workout_id,
+        "plan_id": plan_id,  # None: a run she added in the app
         "scheduled_date": DAY,
         "type": workout_type,
         "title": title,
@@ -115,6 +117,13 @@ CASES = [
      {"w1": ("completed", "a1")}, ["a2", "a3"], False),
     ("unplanned run on a rest day asks the planner", [],
      [_activity("a1", minutes=20)], {}, {}, ["a1"], True),
+    # A run she added is a one-off: missing it (or cutting it short) doesn't wake the planner.
+    ("a missed added run beside a done plan run, no planner",
+     [_planned("run", minutes=30), _planned("added", minutes=20, title="Added run", coros_name=ADDED, plan_id=None)],
+     [_activity("a1", minutes=30)], A1, {"run": ("completed", "a1"), "added": ("missed", None)}, [], False),
+    ("an added run cut short pairs with its watch entry, no unplanned run, no planner",
+     [_planned("added", minutes=20, title="Added run", coros_name=ADDED, plan_id=None)],
+     [_activity("a1", minutes=10)], {ADDED: "a1"}, {"added": ("partial", "a1")}, [], False),
 ]
 
 

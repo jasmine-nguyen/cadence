@@ -18,9 +18,10 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import activity_history, workout_feedback
+from backend.ad_hoc_runs import add_ad_hoc_run, first_addable_day
 from backend.db import Database
 from backend.plan_overview import build_plan_overview
-from backend.plan_pause import PlanPauseError, pause_plan, resume_first_day, resume_plan
+from backend.plan_pause import PlanPauseError, pause_plan, resume_plan
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
 
@@ -161,9 +162,25 @@ def post_workout_skip(database: Database, request: Request) -> Response:
     return Response(status, body)
 
 
+def post_workout(database: Database, request: Request) -> Response:
+    """Add her own easy run (`{"id": uuid, "date": ISO, "minutes": n}`) from the watch's first day to a week ahead."""
+    user_id = request.user_id
+    status, body = add_ad_hoc_run(
+        database, user_id, request.body, _user_today(database, user_id), datetime.now(timezone.utc))
+    return Response(status, body)
+
+
+def _plan_reply(database: Database, user_id: str, today: date) -> dict[str, Any]:
+    """The Plan reply, plus `addFrom` when there's a plan: the first day a run she adds can still reach the watch."""
+    plan = build_plan_overview(database, user_id, today)
+    if plan.get("state") == "none":
+        return plan
+    return {**plan, "addFrom": first_addable_day(datetime.now(timezone.utc), today).isoformat()}
+
+
 def get_plan(database: Database, request: Request) -> Response:
     """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
-    return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
+    return Response(200, _plan_reply(database, request.user_id, _user_today(database, request.user_id)))
 
 
 _PAUSE_DAYS = {"1week": 7, "2weeks": 14, "until-resume": None}  # the pause sheet's choices → days until back
@@ -184,7 +201,7 @@ def post_plan_pause(database: Database, request: Request) -> Response:
         pause_plan(database, user_id, today, today + timedelta(days=days) if days else None)
     except PlanPauseError:
         return Response(409, {"error": "can't pause"})
-    return Response(200, build_plan_overview(database, user_id, today))
+    return Response(200, _plan_reply(database, user_id, today))
 
 
 def post_plan_resume(database: Database, request: Request) -> Response:
@@ -194,13 +211,12 @@ def post_plan_resume(database: Database, request: Request) -> Response:
     """
     user_id = request.user_id
     today = _user_today(database, user_id)
-    # The max keeps resume_plan's "after today" rule if her time zone isn't Melbourne's.
-    first_day = max(resume_first_day(datetime.now(timezone.utc)), today + timedelta(days=1))
+    first_day = first_addable_day(datetime.now(timezone.utc), today)
     try:
         resume_plan(database, user_id, today, first_day)
     except PlanPauseError:
         return Response(409, {"error": "can't resume"})
-    return Response(200, {**build_plan_overview(database, user_id, today), "resumedFrom": first_day.isoformat()})
+    return Response(200, {**_plan_reply(database, user_id, today), "resumedFrom": first_day.isoformat()})
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
@@ -236,6 +252,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "POST /workouts/{id}/skip": post_workout_skip,
     "GET /plan": get_plan,
