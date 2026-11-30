@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, View, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, Button, ScreenScroll } from '@/components';
+import { Text, BackButton, ScreenScroll, ServerLoadState } from '@/components';
 import { Share, Cloud, FileText } from '@/components/icons';
 import { fetchWorkout, loginRefused, ServerError, skipWorkout } from '@/api/server';
+import { serverLoadState } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
@@ -27,29 +28,21 @@ export default function WorkoutDetail() {
 /** Loads the run from the server; a spinner while it loads, an error view if it can't. */
 function ServerWorkout({ id }: { id: string }) {
   const insets = useSafeAreaInsets();
-  const { data, error, loading, reload } = useServerData(() => fetchWorkout(id));
+  const { data, error, reload } = useServerData(() => fetchWorkout(id));
 
   if (data) return <WorkoutScreen view={workoutViewFromReply(data)} id={id} />;
+  // A run replaced or removed since Today loaded is gone for good: no Try again.
   const gone = error instanceof ServerError && error.status === 404;
   return (
     <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
       <View style={styles.topBar}>
         <BackButton color={colors.text} />
       </View>
-      <View style={styles.statusWrap}>
-        {error ? (
-          <>
-            <Text variant="h2" center>
-              {gone ? "This run isn't in your plan any more" : "Couldn't load this workout"}
-            </Text>
-            {gone ? null : (
-              <Button label="Try again" full={false} loading={loading} onPress={reload} style={styles.errorCta} />
-            )}
-          </>
-        ) : (
-          <ActivityIndicator color={colors.textSecondary} />
-        )}
-      </View>
+      <ServerLoadState
+        state={gone ? 'empty' : serverLoadState({ data, error }) === 'error' ? 'error' : 'loading'}
+        onRetry={reload}
+        empty={{ title: "This run isn't in your plan any more", message: 'Go back to see your plan.', titleVariant: 'h2' }}
+      />
     </View>
   );
 }
@@ -199,8 +192,6 @@ const styles = StyleSheet.create({
     paddingTop: 12,
   },
   topLeft: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  statusWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 44, gap: 20 },
-  errorCta: { paddingHorizontal: 34 },
   titleBlock: { paddingHorizontal: 22, paddingTop: 22 },
   dateRow: { flexDirection: 'row', alignItems: 'center' },
   dateText: { letterSpacing: 0.4 },
