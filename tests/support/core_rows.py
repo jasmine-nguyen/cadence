@@ -3,6 +3,8 @@ plus small readers for what tests check after a pause or resume."""
 
 import uuid
 
+from backend import db
+
 CREATED_AT = "2026-11-19T10:00:00+00:00"
 DAY = "2026-11-20"
 
@@ -73,6 +75,21 @@ def workout_row(
         f"INSERT INTO workouts ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
         tuple(columns.values()),
     )
+
+
+def seed_user_plan(database, *workouts, **plan_kwargs):
+    """Migrate, add one user with a plan (`plan_row` kwargs) and insert `workout_row` kwargs for each workout.
+
+    A workout's `plan_id=None` makes it a one-off. Returns (user_id, plan_id).
+    """
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    database.batch([
+        user_row(user_id),
+        plan_row(plan_id, user_id, **plan_kwargs),
+        *[workout_row(user_id, w.pop("plan_id", plan_id), **w) for w in workouts],
+    ])
+    return user_id, plan_id
 
 
 def feedback_row(user_id, workout_id, felt, note=None):

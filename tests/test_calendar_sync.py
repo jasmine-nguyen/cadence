@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from backend import db
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, seed_user_plan, plan_row, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import unreadable_secret
@@ -102,9 +102,7 @@ def test_calendar_gets_the_planned_runs_once_replaced_runs_go_first_and_other_en
 def _setup(backend_db, monkeypatch, workouts, existing=(), copies=1):
     """Migrate, add one user with an active plan and the given workout rows, install the fake COROS."""
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    database.batch([user_row(user_id), plan_row(plan_id, user_id)] + [workout_row(user_id, plan_id, **w) for w in workouts])
+    user_id, plan_id = seed_user_plan(database, *workouts)
     coros = FakeCorosCalendar(copies=copies)
     for offset, name, seconds in existing:
         coros.add_existing(offset, name, seconds)

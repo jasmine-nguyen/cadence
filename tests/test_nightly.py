@@ -15,7 +15,7 @@ import pytest
 from backend import db
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
-from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, user_row, workout_row
+from tests.support.core_rows import new_id, seed_user_plan, pause_state, plan_row, planned_dates, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
@@ -108,12 +108,7 @@ def _weekday_today():
 
 def _one_user_with_runs(database, *workouts):
     """Migrate, add one user with an active plan, and insert `workout_row` kwargs for each workout."""
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    database.batch(
-        [user_row(user_id), plan_row(plan_id, user_id)] + [workout_row(user_id, plan_id, **w) for w in workouts]
-    )
-    return user_id, plan_id
+    return seed_user_plan(database, *workouts)
 
 
 @pytest.mark.parametrize(

@@ -10,8 +10,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from backend import db
-from tests.support.core_rows import new_id, plan_row, planned_dates, user_row, workout_row
+from tests.support.core_rows import new_id, seed_user_plan, plan_row, planned_dates, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
@@ -34,14 +33,8 @@ def _calendar(coros):
 
 def _seed(database, *workouts, status="active", paused_on=None, target_date=None):
     """Migrate, add one user with a plan (starts 2026-11-16, 8 weeks), and insert `workout_row` kwargs."""
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id, status=status),
-        ("UPDATE plans SET paused_on = ?, target_date = ? WHERE id = ?", (paused_on, target_date, plan_id)),
-        *[workout_row(user_id, plan_id, **w) for w in workouts],
-    ])
+    user_id, plan_id = seed_user_plan(database, *workouts, status=status)
+    database.execute("UPDATE plans SET paused_on = ?, target_date = ? WHERE id = ?", (paused_on, target_date, plan_id))
     return user_id, plan_id
 
 

@@ -11,9 +11,8 @@ from datetime import date, datetime, time
 
 import pytest
 
-from backend import db
 from backend.coros_client import CorosSession
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, seed_user_plan, plan_row, user_row, workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import MELBOURNE, RUN_LAP_SPLITS, FakeCorosCalendar, melbourne_day
 
@@ -26,15 +25,7 @@ def _melbourne_7am(offset):
 
 
 def _seed(database, *workouts):
-    """Migrate, add one user with an active plan, and insert `workout_row` kwargs (plan_id=None: a one-off)."""
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id),
-        *[workout_row(user_id, w.pop("plan_id", plan_id), **w) for w in workouts],
-    ])
-    return user_id
+    return seed_user_plan(database, *workouts)[0]
 
 
 def _saved(database, user_id):
@@ -151,3 +142,72 @@ def test_command_dry_run_saves_nothing_and_failures_exit_with_fixed_messages(bac
         if not broken_login:
             assert coros.login_calls == []
     assert _saved(database, user_id) == {"older-run": (None, None)}
+
+
+def test_command_fills_only_the_chosen_users_runs_and_prints_counts(backend_db, monkeypatch, capsys):
+    # [A1] [A2] the real run saves and prints its counts; --user-id picks whose runs, others stay empty.
+    database, backend_name, _, _ = backend_db
+    from backend import activity_details_backfill
+
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    coros.add_activity(-4, activity_id="hers", hour=7)
+    coros.add_activity(-4, activity_id="theirs", hour=8)
+    user_id = _seed(database, dict(workout_id="hers", day=melbourne_day(-4), status="done", coros_activity_id="hers"))
+    other_id, other_plan = new_id(), new_id()
+    database.batch([user_row(other_id), plan_row(other_plan, other_id),
+                    workout_row(other_id, other_plan, workout_id="theirs", day=melbourne_day(-4), status="done",
+                                coros_activity_id="theirs")])
+    monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
+    monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(CREDS))
+
+    # Two users and no --user-id: a fixed error, nothing read or saved.
+    with pytest.raises(SystemExit):
+        activity_details_backfill.main([])
+    assert capsys.readouterr().err.strip() == (
+        "error: activity_details_backfill: expected exactly one user; pass --user-id"
+    )
+
+    counts = ("runs checked 1, start times filled 1, splits filled 1, not on coros 0, no lap data 0,"
+              " split reads failed 0")
+    activity_details_backfill.main(["--user-id", user_id, "--dry-run"])
+    assert f"would fill: {counts}" in capsys.readouterr().out.splitlines()
+    activity_details_backfill.main(["--user-id", user_id])
+    assert f"filled: {counts}" in capsys.readouterr().out.splitlines()
+    assert _saved(database, user_id) == {"hers": (_melbourne_7am(-4), RUN_LAP_SPLITS)}, backend_name
+    assert _saved(database, other_id) == {"theirs": (None, None)}
+
+
+def test_coros_list_failure_keeps_dates_already_saved_and_a_rerun_finishes(backend_db, monkeypatch):
+    # [A3] each date is saved as it's read, so a failed COROS list later on doesn't lose earlier work.
+    database, backend_name, _, _ = backend_db
+    from backend.activity_details_backfill import fill_activity_details
+
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    coros.add_activity(-10, activity_id="early", hour=7)
+    coros.add_activity(-3, activity_id="late", hour=7)
+    user_id = _seed(
+        database,
+        dict(workout_id="early", day=melbourne_day(-10), status="done", coros_activity_id="early"),
+        dict(workout_id="late", day=melbourne_day(-3), status="done", coros_activity_id="late"),
+    )
+    coros_api = sys.modules["coros_mcp.coros_api"]
+    real_fetch = coros_api.fetch_activities
+    late_ymd = melbourne_day(-3).replace("-", "")
+
+    async def fetch_failing_for_late_day(auth, start_day, end_day, page=1, size=30):
+        if start_day <= late_ymd <= end_day:
+            raise ConnectionError("COROS went away")
+        return await real_fetch(auth, start_day, end_day, page=page, size=size)
+
+    monkeypatch.setattr(coros_api, "fetch_activities", fetch_failing_for_late_day)
+    with pytest.raises(ConnectionError):
+        fill_activity_details(database, user_id, CorosSession(CREDS))
+    assert _saved(database, user_id) == {"early": (_melbourne_7am(-10), RUN_LAP_SPLITS), "late": (None, None)}, \
+        backend_name
+
+    monkeypatch.setattr(coros_api, "fetch_activities", real_fetch)
+    fill_activity_details(database, user_id, CorosSession(CREDS))
+    assert _saved(database, user_id) == {"early": (_melbourne_7am(-10), RUN_LAP_SPLITS),
+                                         "late": (_melbourne_7am(-3), RUN_LAP_SPLITS)}
