@@ -6,8 +6,8 @@ Runs on both back ends (`backend_db`: local SQLite and fake Turso).
 from datetime import date, datetime, timezone
 
 from backend import db
-from backend.workout_feedback import next_planned_workout, save_feedback
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from backend.workout_feedback import next_planned_workout, read_recent_feedback, save_feedback
+from tests.support.core_rows import feedback_row, new_id, plan_row, user_row, workout_row
 
 FIRST_SAVE = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
 LATER_SAVE = datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
@@ -76,3 +76,19 @@ def test_there_is_no_next_run_when_her_only_plan_is_paused(backend_db):
     ])
 
     assert next_planned_workout(database, user_id, TODAY) is None
+
+
+def test_recent_feedback_leaves_out_another_users_ratings(backend_db):
+    # [A10] Only her own ratings reach the nightly coach, even for runs on the same day.
+    database = backend_db[0]
+    user_id, other_id = _new_user(database), new_id()
+    database.batch([
+        user_row(other_id),
+        workout_row(user_id, None, day="2026-11-24", status="done", workout_id="hers"),
+        workout_row(other_id, None, day="2026-11-24", status="done", workout_id="theirs"),
+        feedback_row(user_id, "hers", "just_right"),
+        feedback_row(other_id, "theirs", "hard", note="Not hers."),
+    ])
+
+    assert [row["felt"] for row in read_recent_feedback(database, user_id, "2026-11-18", "2026-11-24")] == [
+        "just_right"]
