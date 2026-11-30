@@ -1,5 +1,5 @@
 /**
- * Shared setup for tests that reach Cognito: a test login config and fetch stubs.
+ * Shared setup for tests that reach Cognito or the app's server: a test login config and fetch stubs.
  * Mock the config with `jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule)`
  * and restore fetch with `afterEach(restoreFetch)`.
  */
@@ -21,7 +21,7 @@ export function restoreFetch() {
 }
 
 export function replyWith(status: number, body: object) {
-  const fake = jest.fn().mockResolvedValue({ ok: status < 400, json: async () => body });
+  const fake = jest.fn().mockResolvedValue({ ok: status < 400, status, json: async () => body });
   globalThis.fetch = fake as unknown as typeof fetch;
   return fake;
 }

@@ -360,6 +360,8 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
+| `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
+| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
 | `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanWeek`, `PauseDuration` | CAD-43, CAD-34 |
@@ -391,6 +393,19 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   the one she paused in; the counts cover the whole plan (done as the pause command counts
   it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
   or skipped run ends it.
+
+**`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's planned, done, missed or
+skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm, week: {number, total},
+canSkip, blocks}`; a replaced, unplanned, unknown or other user's run is 404. `blocks` are rebuilt from
+`steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
+group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
+plan.
+
+**`POST /workouts/{id}/skip`** with `{"reason": "not-up-to-it" | "too-busy" | "injury"}` marks a run `canSkip`
+allows as `skipped` with that `skip_reason` and replies with the refreshed `GET /workouts/{id}` body. The same
+reason again is a safe 200 that writes nothing. A bad reason or a body that isn't a JSON object is 400; another
+user's or an unknown run 404; anything else (done, missed, a past day, a paused or finished plan, a different
+reason, or the nightly job saving the run at the same moment) 409 `{"error": "can't skip this run"}`.
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 

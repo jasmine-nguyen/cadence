@@ -10,7 +10,6 @@ import {
   SOMETHING_WENT_WRONG,
   WRONG_CREDENTIALS,
 } from '@/auth/cognito';
-
 import { failToConnect, replyWith, replyWithoutJson, restoreFetch } from '@/test-support/cognito';
 
 jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);

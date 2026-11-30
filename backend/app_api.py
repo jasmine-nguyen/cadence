@@ -21,6 +21,7 @@ from backend import activity_history
 from backend.db import Database
 from backend.plan_overview import build_plan_overview
 from backend.today_summary import build_today
+from backend.workout_detail import build_workout, skip_workout
 
 _DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
 
@@ -132,6 +133,24 @@ def get_today(database: Database, request: Request) -> Response:
     return Response(200, build_today(database, request.user_id, _user_today(database, request.user_id)))
 
 
+def get_workout(database: Database, request: Request) -> Response:
+    """Workout Detail for one of her plan's runs. A replaced, unplanned, unknown or other user's run is 404."""
+    user_id = request.user_id
+    workout = build_workout(database, user_id, request.path_params["id"], _user_today(database, user_id))
+    return Response(200, workout) if workout else Response(404, {"error": "not found"})
+
+
+def post_workout_skip(database: Database, request: Request) -> Response:
+    """Skip one of her planned runs with a reason (`{"reason": ...}`) and return its refreshed detail."""
+    if not isinstance(request.body, dict):
+        return Response(400, {"error": "expected a JSON object"})
+    user_id = request.user_id
+    status, body = skip_workout(
+        database, user_id, request.path_params["id"], request.body.get("reason"), _user_today(database, user_id)
+    )
+    return Response(status, body)
+
+
 def get_plan(database: Database, request: Request) -> Response:
     """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
     return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
@@ -145,6 +164,8 @@ ROUTES: dict[str, Handler] = {
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "GET /workouts/{id}": get_workout,
+    "POST /workouts/{id}/skip": post_workout_skip,
     "GET /plan": get_plan,
 }
 

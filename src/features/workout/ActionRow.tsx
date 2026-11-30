@@ -1,8 +1,7 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { Text } from '@/components';
-import { StretchFigure } from '@/components/icons';
-import { Map, Link2, ArrowRight } from '@/components/icons';
+import { ArrowRight } from '@/components/icons';
 import { colors, alpha } from '@/theme';
 
 interface Action {
@@ -13,24 +12,10 @@ interface Action {
   onPress?: () => void;
 }
 
-/** Four circular icon actions; SKIP WORKOUT is destructive (red). */
+/** Circular icon actions; SKIP WORKOUT is destructive (red). Warm-up stretches, add route and link activity are
+ * designed but have no spec yet, so they're left out until they do. */
 export function ActionRow({ onSkip }: { onSkip: () => void }) {
   const actions: Action[] = [
-    {
-      key: 'warmup',
-      label: 'WARM-UP\nSTRETCHES',
-      icon: <StretchFigure size={20} color={colors.textSecondary} strokeWidth={1.7} />,
-    },
-    {
-      key: 'route',
-      label: 'ADD\nROUTE',
-      icon: <Map size={20} color={colors.textSecondary} strokeWidth={1.7} />,
-    },
-    {
-      key: 'link',
-      label: 'LINK\nACTIVITY',
-      icon: <Link2 size={20} color={colors.textSecondary} strokeWidth={1.7} />,
-    },
     {
       key: 'skip',
       label: 'SKIP\nWORKOUT',
