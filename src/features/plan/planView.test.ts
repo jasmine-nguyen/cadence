@@ -14,6 +14,8 @@ function reply(overrides: Partial<PlanReply> = {}): PlanReply {
     status: 'active',
     pausedOn: null,
     today: '2026-11-25',
+    targetDate: '2026-12-06',
+    pastTarget: false,
     currentWeek: 2,
     totals: { weeksDone: 1, weeksTotal: 2, sessionsDone: 4, sessionsTotal: 9, minutesDone: 125, minutesPlanned: 300 },
     weeks: [
@@ -115,6 +117,12 @@ describe('toPlanView', () => {
       'run · done',
       '40 min · done',
     ]);
+  });
+
+  it('shows the goal date, says when her runs go past it, and shows nothing without one', () => {
+    expect(toPlanView(reply(), 'km')).toMatchObject({ goalLabel: 'Goal · 6 Dec', pastTarget: false });
+    expect(toPlanView(reply({ pastTarget: true }), 'km')).toMatchObject({ goalLabel: 'Goal · 6 Dec', pastTarget: true });
+    expect(toPlanView(reply({ targetDate: null }), 'km')).toMatchObject({ goalLabel: null, pastTarget: false });
   });
 
   it('shows a server pause with the day it started', () => {

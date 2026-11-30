@@ -82,7 +82,7 @@ def _paused(database: Database, user_id: str, plan: dict, today: date) -> dict:
 def build_today(database: Database, user_id: str, today: date) -> dict:
     """The Today reply for `today` (her local date). `{"state": "empty"}` without an active or paused plan."""
     plans = database.execute(
-        "SELECT id, status, start_date, weeks_total, paused_on FROM plans"
+        "SELECT id, status, start_date, weeks_total, paused_on, target_date FROM plans"
         " WHERE user_id = ? AND status IN ('active', 'paused')",
         (user_id,),
     )
@@ -116,6 +116,7 @@ def build_today(database: Database, user_id: str, today: date) -> dict:
             for day in days
         ],
         "workout": workout,
+        "targetDate": plan["target_date"],  # the goal date, None for a plan without one
     }
     if completed:
         reply["result"] = _result(next(row for row in by_day[today] if row["id"] == workout["id"]))

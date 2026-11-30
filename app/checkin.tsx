@@ -3,7 +3,7 @@ import { View, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, SelectRow, GradientTile, Screen, ServerLoadState } from '@/components';
-import { X, MessageCircle, Check } from '@/components/icons';
+import { X, MessageCircle, Check, Trophy } from '@/components/icons';
 import {
   CheckInRefusal,
   CheckInWeek,
@@ -14,8 +14,9 @@ import {
   startCheckIn,
 } from '@/api/server';
 import { useStore } from '@/state/store';
+import { dayMonth } from '@/state/dates';
 import { CheckinReason } from '@/state/types';
-import { colors, screenPadding } from '@/theme';
+import { colors, radius as radii, screenPadding } from '@/theme';
 
 const REASONS: { value: CheckinReason; label: string }[] = [
   { value: 'busy', label: 'Just been busy' },
@@ -42,7 +43,7 @@ type Phase =
   | { name: 'failed' }
   | { name: 'prompt'; missed: number }
   | { name: 'refused'; refusal: CheckInRefusal }
-  | { name: 'done'; before: CheckInWeek; after: CheckInWeek };
+  | { name: 'done'; before: CheckInWeek; after: CheckInWeek; goalShiftDays: number; newTargetDate?: string };
 
 /** "4 runs", "2 easy runs", "rest". */
 function weekRuns({ runs, easyRuns }: CheckInWeek): string {
@@ -97,7 +98,13 @@ export default function Checkin() {
         const { latest } = await fetchCheckIn();
         if (stopped || !latest || latest.status === 'running') return;
         if (latest.status === 'done' && latest.before && latest.after) {
-          setPhase({ name: 'done', before: latest.before, after: latest.after });
+          setPhase({
+            name: 'done',
+            before: latest.before,
+            after: latest.after,
+            goalShiftDays: latest.goalShiftDays ?? 0,
+            newTargetDate: latest.newTargetDate,
+          });
         } else setPhase({ name: 'failed' });
       } catch (e) {
         if (!stopped) await failed(e, { name: 'failed' });
@@ -190,7 +197,9 @@ export default function Checkin() {
             Plan reshaped for you
           </Text>
           <Text variant="body" color="textSecondary" center style={styles.lead}>
-            I've eased this week back so you can restart gently. You're still on track.
+            {phase.goalShiftDays && phase.newTargetDate
+              ? "I've eased this week back and added a gentle restart, so your goal moves a little later."
+              : "I've eased this week back so you can restart gently. You're still on track."}
           </Text>
         </View>
 
@@ -222,6 +231,20 @@ export default function Checkin() {
             </Text>
           </View>
         </View>
+
+        {phase.goalShiftDays && phase.newTargetDate ? (
+          <View style={styles.goalCard}>
+            <Trophy size={20} color={colors.gold} strokeWidth={1.9} />
+            <View>
+              <Text variant="bodySmall" weight="600">
+                Goal → {dayMonth(phase.newTargetDate)}
+              </Text>
+              <Text variant="meta" color="textSecondary">
+                moved {phase.goalShiftDays / 7} week{phase.goalShiftDays === 7 ? '' : 's'} later
+              </Text>
+            </View>
+          </View>
+        ) : null}
 
         <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
           <Button label="See my updated week" onPress={() => router.replace('/(tabs)/plan')} />
@@ -324,4 +347,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   afterTitle: { fontSize: 15 },
+  goalCard: {
+    marginHorizontal: 22,
+    marginTop: 12,
+    backgroundColor: colors.card,
+    borderRadius: radii.card,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+  },
 });

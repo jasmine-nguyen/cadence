@@ -1,6 +1,6 @@
 import type { TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout } from '@/state/data';
-import { calendarDay, dayMonth, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
+import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
 
@@ -20,6 +20,8 @@ export interface TodayView {
   briefing: string;
   /** The missed-runs check-in is due: the bell shows a badge. */
   checkInDue: boolean;
+  /** "Goal · 20 Dec"; null without a goal date. */
+  goalLabel: string | null;
   /** Where she left off; null unless the plan is paused. */
   paused: {
     /** "20 Nov"; null when no pause date was saved. */
@@ -103,6 +105,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     briefing: DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
     checkInDue: reply.state !== 'paused' && !!reply.checkIn?.due,
+    goalLabel: goalDateLabel(reply.targetDate),
   };
 }
 
@@ -137,5 +140,6 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       streak: seedPlan.progress.streak,
     },
     checkInDue: false,
+    goalLabel: null,
   };
 }

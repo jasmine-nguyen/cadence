@@ -161,6 +161,8 @@ interface TodayWeekReply {
   };
   /** Monday first; dates are ISO. No dots while paused. */
   strip: { date: string; isToday: boolean; dot: 'done' | 'today' | 'scheduled' | null }[];
+  /** The plan's goal date, ISO; null for a plan without one. */
+  targetDate: string | null;
 }
 
 /** Whether the missed-runs check-in is due (the bell's badge); null without an active plan. */
@@ -246,6 +248,10 @@ export interface PlanReply {
   pausedOn: string | null;
   /** Her local date, ISO. */
   today: string;
+  /** The goal date, ISO; null for a plan without one. */
+  targetDate: string | null;
+  /** Some of her runs now fall after the goal date (e.g. after a resume). */
+  pastTarget: boolean;
   /** 1-based, into `weeks`. */
   currentWeek: number;
   totals: {
@@ -339,6 +345,9 @@ export interface CheckInRun {
   status: 'running' | 'done' | 'failed';
   before?: CheckInWeek;
   after?: CheckInWeek;
+  /** Once done: how many days the goal date moved (0, 7 or 14), and the new date (ISO) when it moved. */
+  goalShiftDays?: number;
+  newTargetDate?: string;
 }
 
 export interface CheckInReply {

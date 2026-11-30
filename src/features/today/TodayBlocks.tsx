@@ -9,10 +9,13 @@ export function WeekOverviewCard({
   week,
   progress,
   showChevron = true,
+  goalLabel = null,
 }: {
   week: number;
   progress: { workoutsDone: number; workoutsTotal: number; minutesDone: number; minutesPlanned: number };
   showChevron?: boolean;
+  /** "Goal · 20 Dec"; null hides the line. */
+  goalLabel?: string | null;
 }) {
   return (
     <View style={styles.card}>
@@ -44,7 +47,17 @@ export function WeekOverviewCard({
           </Text>
         </Text>
       </View>
+      {goalLabel ? <GoalLine label={goalLabel} /> : null}
     </View>
+  );
+}
+
+/** "Goal · 20 Dec" under a summary card. */
+function GoalLine({ label }: { label: string }) {
+  return (
+    <Text variant="bodySmall" color="textSecondary" style={styles.goalLine}>
+      {label}
+    </Text>
   );
 }
 
@@ -80,10 +93,13 @@ export function WhereYouLeftOff({
   week,
   totalWeeks,
   progress,
+  goalLabel = null,
 }: {
   week: number;
   totalWeeks: number;
   progress: { workoutsDone: number; workoutsTotal: number; streak: number };
+  /** "Goal · 20 Dec"; null hides the line. */
+  goalLabel?: string | null;
 }) {
   return (
     <View style={styles.leftOff}>
@@ -95,6 +111,7 @@ export function WhereYouLeftOff({
         <LeftStat label="Workouts" value={`${progress.workoutsDone}/${progress.workoutsTotal}`} />
         <LeftStat label="Streak" value={`${progress.streak} ${progress.streak === 1 ? 'run' : 'runs'}`} />
       </View>
+      {goalLabel ? <GoalLine label={goalLabel} /> : null}
     </View>
   );
 }
@@ -181,6 +198,7 @@ const styles = StyleSheet.create({
   cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   overviewBar: { marginTop: 16 },
   overviewStats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 13 },
+  goalLine: { marginTop: 10 },
 
   pausedBanner: {
     marginTop: 22,

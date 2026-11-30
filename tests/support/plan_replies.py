@@ -39,6 +39,11 @@ def _run_workout(day, week, session_type, run_min):
     return _workout(day, week, session_type, title, run_s, [_walk(300), middle, _walk(300)])
 
 
+def easy_run_workout(day: date, week: int, run_min: int) -> dict:
+    """One planner easy run (a 5-min walk either side, so `run_min + 10` minutes in all), as in a new plan."""
+    return _run_workout(day, week, "easy_run", run_min)
+
+
 def sample_plan(run_minutes=RUN_MINUTES) -> dict:
     """A valid 10-week plan: 4 runs a week, a deload in week 4, one interval session in week 8."""
     weeks, workouts = [], []

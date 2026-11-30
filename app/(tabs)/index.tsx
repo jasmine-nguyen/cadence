@@ -134,7 +134,7 @@ export default function Today() {
             ) : (
               <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
             )}
-            <WeekOverviewCard week={view.weekNumber} progress={view.overview} />
+            <WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />
           </ScreenScroll>
         </>
       );
@@ -157,6 +157,7 @@ export default function Today() {
                   week={view.paused.week}
                   totalWeeks={view.paused.totalWeeks}
                   progress={view.paused}
+                  goalLabel={view.goalLabel}
                 />
               </>
             ) : null}
@@ -186,7 +187,12 @@ export default function Today() {
                   : router.push('/feedback')
               }
             />
-            <WeekOverviewCard week={view.weekNumber} progress={view.overview} showChevron={false} />
+            <WeekOverviewCard
+              week={view.weekNumber}
+              progress={view.overview}
+              showChevron={false}
+              goalLabel={view.goalLabel}
+            />
           </ScreenScroll>
         </>
       );

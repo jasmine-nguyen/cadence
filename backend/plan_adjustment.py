@@ -24,12 +24,14 @@ from backend.db import Database
 from backend.plan_generation import format_workout_lines
 from backend.planned_workouts import (
     copied_workout_insert, plan_week, planned_minutes, planner_workout_insert, read_active_plan, read_day_workouts,
-    read_held_workouts, read_planned_workouts, read_skipped_workouts, read_workout_for_copy, replace_workout_update,
+    read_held_workouts, read_plan_workouts, read_planned_workouts, read_skipped_workouts, read_workout_for_copy,
+    replace_workout_update,
 )
+from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
-from backend.workout_planner import format_failure
+from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.workout_planners.claude import ask_claude
 
@@ -196,15 +198,44 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "skipped_runs": skipped_runs,
     }
     if check_in is not None:
-        situation["check_in"] = check_in
+        situation["check_in"] = dict(check_in, **_restart_facts(database, user_id, plan, today, split.run_days))
     return situation
 
 
-def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
-                     now: datetime, source: str = "nightly") -> list[dict]:
-    """Save a checked adjustment in one transaction: one `adjustments` row per change (from `source`: 'nightly' or
-    'check_in'), the old runs replaced
-    (today's missed or skipped run keeps its status), then the new runs. Returns each change's {action, kind, from_date, date}."""
+def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
+    """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
+    day of the next plan week they'd start on, her run days and the longest run of this plan week (each restart
+    run's cap), the dates she skipped in the 14 days from there, and the runs either side of that day (for three
+    run days in a row)."""
+    start = date.fromisoformat(plan["start_date"])
+    restart_from = start + timedelta(weeks=plan_week(start, today))
+    week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
+                                   (restart_from - timedelta(days=1)).isoformat())
+    longest = max((planned_minutes(row) or 0 for row in week_rows), default=0)
+    skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
+                                    (restart_from + timedelta(days=13)).isoformat())
+    before = read_held_workouts(database, user_id, (restart_from - timedelta(days=2)).isoformat(),
+                                (restart_from - timedelta(days=1)).isoformat())
+    moving = read_planned_workouts(database, user_id, restart_from.isoformat(),
+                                   (restart_from + timedelta(days=1)).isoformat())
+    return {
+        "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
+        "restart_from": restart_from.isoformat(),
+        "restart_rules": {"run_days": run_days, "longest_run_min": round(longest) or None},
+        "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
+        "runs_before_restart": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
+                                if row["plan_id"] in (plan["id"], None)
+                                and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+        "runs_from_restart": [row["scheduled_date"] for row in moving if row["plan_id"] == plan["id"]
+                              and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+    }
+
+
+def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
+                          source: str = "nightly") -> list[tuple[str, tuple]]:
+    """A checked adjustment's statements for one `database.batch`: one `adjustments` row per change (from `source`:
+    'nightly' or 'check_in'), the old runs replaced (today's missed or skipped run keeps its status), then the new
+    runs. None when it changes nothing."""
     if adjustment["no_change"]:
         return []
     created_at = now.astimezone(timezone.utc).isoformat(timespec="seconds")
@@ -226,7 +257,16 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
                                                  change["reason"], created_at))
         elif action in ("add", "modify"):
             inserts.append(planner_workout_insert(change["workout"], user_id, plan_id, adjustment_id, created_at))
-    database.batch(records + replaced + inserts)  # old rows first: the one-live-workout-per-day index
+    return records + replaced + inserts  # old rows first: the one-live-workout-per-day index
+
+
+def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
+                     now: datetime, source: str = "nightly") -> list[dict]:
+    """Save a checked adjustment in one transaction (`adjustment_statements`). Returns each change's
+    {action, kind, from_date, date}."""
+    statements = adjustment_statements(database, user_id, plan_id, adjustment, now, source)
+    if statements:
+        database.batch(statements)
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 

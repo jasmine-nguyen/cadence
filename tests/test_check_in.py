@@ -11,10 +11,11 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import check_in
-from tests.support.core_rows import new_id, seed_user_with_plan, workout_row
+from backend.planned_workouts import plan_week
+from tests.support.core_rows import new_id, plan_week_row, seed_user_with_plan, workout_row
 from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
-from tests.support.plan_replies import change
+from tests.support.plan_replies import change, easy_run_workout
 
 CREDS = dict(COROS_CREDS, CLAUDE_API_KEY="sk-test-not-real")
 # Wednesday 25 Nov, plan week 2 (the plan starts Mon 16 Nov); 12:00 in Melbourne.
@@ -23,10 +24,10 @@ WEDNESDAY_NOON = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
 EASY_STEPS = json.dumps(easy_run_steps(30))
 
 
-def _seeded(backend_db):
-    """Saturday done, Monday and Tuesday missed, Thursday and Saturday still planned."""
+def _seeded(backend_db, **plan):
+    """Saturday done, Monday and Tuesday missed, Thursday and Saturday still planned. `plan` overrides plan columns."""
     database = backend_db[0]
-    user_id, plan_id = seed_user_with_plan(database)
+    user_id, plan_id = seed_user_with_plan(database, **plan)
     days = {"sat_done": ("2026-11-21", "done"), "mon": ("2026-11-23", "missed"), "tue": ("2026-11-24", "missed"),
             "thu": ("2026-11-26", "planned"), "sat": ("2026-11-28", "planned")}
     ids = {key: new_id() for key in days}
@@ -55,7 +56,11 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
 
     # The coach heard her reason, once.
     (request,) = client.calls
-    assert "injury" in request["messages"][0]["content"]
+    content = request["messages"][0]["content"]
+    assert "injury" in content
+    # A plan without a goal date has no date to move: the coach may only keep it.
+    data = json.loads(content.split("<check_in_data>")[1].split("</check_in_data>")[0])
+    assert data["check_in"]["allowed_goal_shift_days"] == [0]
 
     # Saved as a check-in change, replacing (never editing) Thursday's run; the misses stay missed.
     rows = database.execute(
@@ -213,3 +218,58 @@ def test_a_check_in_whose_watch_update_fails_still_ends_done_with_its_change_sav
 
     assert _status(database, check_in_id) == "done"
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "replaced"
+
+
+def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_goal_date_a_week_later(
+        backend_db, monkeypatch):
+    # A 4-week plan from Mon 16 Nov with its goal on Sun 13 Dec. On Wednesday of week 2 the coach eases this
+    # week (drops Thursday) and adds one restart week from next Monday with 2 short easy runs.
+    database, user_id, plan_id, ids = _seeded(backend_db, weeks_total=4, target_date="2026-12-13")
+    later = {"2026-11-30": new_id(), "2026-12-02": new_id(), "2026-12-07": new_id()}
+    database.batch([
+        *(workout_row(user_id, plan_id, day=day, workout_id=workout_id, steps_json=EASY_STEPS,
+                      planned_duration_s=1800, session_type="easy_run") for day, workout_id in later.items()),
+        plan_week_row(plan_id, 2, title="Build"), plan_week_row(plan_id, 3, title="Steady"),
+        plan_week_row(plan_id, 4, title="Race week"),
+    ])
+    coros_fake = FakeCorosCalendar()
+    coros_fake.install(monkeypatch)
+    reply = {"no_change": False, "summary": "A lighter restart.", "goal_shift_days": 7,
+             "changes": [change("remove", ids["thu"], "2026-11-26", "2026-11-26")],
+             "restart_workouts": [easy_run_workout(date(2026, 11, 30), 3, 15),
+                                  easy_run_workout(date(2026, 12, 3), 3, 15)]}
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=json.dumps(reply)))
+
+    assert _status(database, check_in_id) == "done"
+    # Every run from next Monday moved exactly 7 days (old rows replaced); the restart week holds the coach's runs.
+    for day, workout_id in later.items():
+        assert database.execute("SELECT status FROM workouts WHERE id = ?", (workout_id,))[0]["status"] == "replaced"
+    live = database.execute(
+        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date",
+        (plan_id,))
+    assert [row["scheduled_date"] for row in live] == [
+        "2026-11-28", "2026-11-30", "2026-12-03", "2026-12-07", "2026-12-09", "2026-12-14"]
+    adjustments = database.execute("SELECT source, kind FROM adjustments WHERE plan_id = ?", (plan_id,))
+    assert sorted((a["source"], a["kind"]) for a in adjustments) == [("check_in", "missed"), ("check_in", "reschedule")]
+
+    # The goal date and plan length move with it; week names stay with their weeks.
+    [plan] = database.execute("SELECT target_date, weeks_total FROM plans WHERE id = ?", (plan_id,))
+    assert (plan["target_date"], plan["weeks_total"]) == ("2026-12-20", 5)
+    weeks = database.execute("SELECT week, title FROM plan_weeks WHERE plan_id = ? ORDER BY week", (plan_id,))
+    assert [(w["week"], w["title"]) for w in weeks] == [
+        (2, "Build"), (3, "Restart week"), (4, "Steady"), (5, "Race week")]
+
+    # No gap weeks: every week from this one to the last has at least one run and no more than her 4 run days.
+    runs_per_week = {week: 0 for week in range(2, 6)}
+    for row in database.execute(
+            "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status IN ('planned', 'done', 'missed')"
+            " AND scheduled_date >= '2026-11-23'", (plan_id,)):
+        runs_per_week[plan_week(date(2026, 11, 16), date.fromisoformat(row["scheduled_date"]))] += 1
+    assert all(1 <= runs <= 4 for runs in runs_per_week.values()), runs_per_week
+
+    # The watch gets the coming week (Saturday, and Monday's restart run); the screen gets the real new date.
+    assert [str(call["happen_day"]) for call in coros_fake.add_calls] == ["20261128", "20261130"]
+    latest = check_in.latest_check_in(database, user_id, WEDNESDAY_NOON)
+    assert (latest["goalShiftDays"], latest["newTargetDate"]) == (7, "2026-12-20")

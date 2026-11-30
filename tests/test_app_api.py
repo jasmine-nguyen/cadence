@@ -1189,6 +1189,33 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
     assert (reply["totals"]["sessionsTotal"], reply["totals"]["weeksTotal"]) == (4, 2)
 
 
+def test_plan_and_today_show_the_goal_date_and_the_plan_says_when_her_runs_go_past_it(backend_db, monkeypatch):
+    # Wednesday 18 Nov in Melbourne; a 2-week plan from Mon 16 Nov with its goal on Sun 29 Nov.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
+    database = backend_db[0]
+    sub, plan_id = seed_user_with_plan(database, weeks_total=2, target_date="2026-11-29")
+    late_run = new_id()
+    database.batch([
+        workout_row(sub, plan_id, day="2026-11-18", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-26", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800, status="replaced", workout_id=late_run),
+    ])
+
+    plan = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", False)
+    assert _today(database, sub)["targetDate"] == "2026-11-29"
+
+    # A resume moved a run past the goal: the stored date stays, and the Plan reply says the runs now go past it.
+    database.execute("UPDATE workouts SET status = 'planned' WHERE id = ?", (late_run,))
+    plan = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", True)
+
+    # Paused, "where you left off" still carries the goal date.
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-18' WHERE id = ?", (plan_id,))
+    paused = _today(database, sub)
+    assert (paused["state"], paused["targetDate"]) == ("paused", "2026-11-29")
+
+
 def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span(backend_db, monkeypatch):
     # [A2] Before the start, week 1 and nothing done; after the last run, the last week and every week done.
     # A plan with no saved weeks has no names; a saved name past weeks_total is ignored; a done run

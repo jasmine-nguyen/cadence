@@ -9,7 +9,7 @@ each skip's reason) is for the nightly check and its planner only.
 
 import json
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 from backend.db import Database
 from backend.workout_steps import block_seconds, coros_steps
@@ -41,8 +41,9 @@ _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
 
 
 def read_active_plan(database: Database, user_id: str) -> dict | None:
-    """The user's active plan (id, start_date, days_per_week, strength_days_per_week), or None; a paused one isn't."""
-    rows = database.execute("SELECT id, start_date, days_per_week, strength_days_per_week FROM plans"
+    """The user's active plan (id, start_date, target_date, days_per_week, strength_days_per_week), or None; a paused
+    one isn't."""
+    rows = database.execute("SELECT id, start_date, target_date, days_per_week, strength_days_per_week FROM plans"
                             " WHERE user_id = ? AND status = 'active'", (user_id,))
     return rows[0] if rows else None  # at most one: the one_active_plan index
 
@@ -107,6 +108,23 @@ def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment
 def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
     """Mark a planned workout replaced. A done or missed one keeps its result."""
     return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
+
+
+def shift_planned_workouts_statements(database: Database, user_id: str, plan_id: str, from_date: str, days: int,
+                                      adjustment_id: str, now: str) -> tuple[list[tuple[str, tuple]], list[str]]:
+    """Move every planned run of the plan from `from_date` (ISO) on `days` later: (statements for `database.batch`,
+    the new dates in order). Old rows are replaced first, then copies carrying `adjustment_id` keep their WHY TODAY."""
+    rows = database.execute(
+        f"SELECT id, scheduled_date, {', '.join(COPY_COLUMNS)} FROM workouts"
+        " WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ? ORDER BY scheduled_date",
+        (plan_id, from_date),
+    )
+    moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=days)).isoformat()) for row in rows]
+    # Old rows first: the one-live-workout-per-day index would refuse a new row on a still-planned day.
+    statements = [replace_workout_update(row["id"]) for row, _ in moved]
+    statements += [copied_workout_insert(row, user_id, plan_id, adjustment_id, day, row["why_today"], now)
+                   for row, day in moved]
+    return statements, [day for _, day in moved]
 
 
 def plan_week(start: date, day: date) -> int:

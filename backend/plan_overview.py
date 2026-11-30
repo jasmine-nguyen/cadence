@@ -43,7 +43,7 @@ def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> di
 def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     """The Plan reply for `today` (her local date). `{"state": "none"}` without an active or paused plan."""
     plans = database.execute(
-        "SELECT id, goal_type, status, start_date, weeks_total, paused_on FROM plans"
+        "SELECT id, goal_type, status, start_date, weeks_total, paused_on, target_date FROM plans"
         " WHERE user_id = ? AND status IN ('active', 'paused')",
         (user_id,),
     )
@@ -87,6 +87,10 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         "status": plan["status"],
         "pausedOn": plan["paused_on"],
         "today": today.isoformat(),
+        "targetDate": plan["target_date"],
+        # A resume can move runs past the goal date, which stays put: the screen says so.
+        "pastTarget": bool(plan["target_date"]) and any(
+            row["scheduled_date"] > plan["target_date"] for row in rows if row["status"] != "skipped"),
         "currentWeek": min(max(elapsed_weeks + 1, 1), weeks_count),
         "totals": {
             "weeksDone": min(max(elapsed_weeks, 0), weeks_count),  # weeks whose Sunday is before today

@@ -330,9 +330,63 @@ def check_adjustment(reply, situation: dict) -> list[str]:
 _INJURY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
 
 
+def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
+    """A goal shift of `shift` days: changes stay in this plan week (the rest moves away), and the restart workouts
+    fill exactly the inserted weeks from `restart_from`: each week at least one run and at most her run days, easy
+    runs no longer than this week's longest, never on a date she skipped, never three run days in a row with the
+    runs held either side."""
+    check_in, workouts = situation["check_in"], reply["restart_workouts"]
+    first = _date(check_in["restart_from"])
+    last = first + timedelta(days=shift - 1)
+    start = _date(situation["plan_start_date"])
+    problems = [f"change {index + 1}: with goal_shift_days {shift}, change only dates before {first}"
+                f" (the runs from {first} move {shift} days later)"
+                for index, change in enumerate(reply["changes"])
+                if any((_date(day) or first) >= first for day in (change["date"], change["from_date"]) if day)]
+    rules = check_in["restart_rules"]
+    skipped = set(check_in["skipped_dates_in_restart"])
+    for workout in workouts:
+        day = _date(workout["date"])
+        where = f"restart workout {workout['date']}"
+        if day is None or not first <= day <= last:
+            problems.append(f"{where}: must be from {first} to {last}")
+            continue
+        if workout["week"] != plan_week(start, day):
+            problems.append(f"{where}: is in week {plan_week(start, day)}, not week {workout['week']}")
+        if workout["date"] in skipped:
+            problems.append(f"{where}: was skipped; leave it free")
+        if workout["session_type"] in (*_INJURY_REFUSED_TYPES, "strength"):
+            problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
+        total_s = sum(block["repeat"] * sum(step["duration_s"] for step in block["steps"])
+                      for block in workout["blocks"])
+        cap = rules["longest_run_min"]
+        if cap and total_s > cap * 60:
+            problems.append(f"{where}: {round(total_s / 60)} min; at most {cap}, this week's longest run")
+    problems += _one_per_date_problems(workouts) + _watch_steps_problems(workouts)
+    for offset in range(0, shift, 7):
+        week_start = first + timedelta(days=offset)
+        days = [w for w in workouts if week_start <= (_date(w["date"]) or date.min) <= week_start + timedelta(days=6)]
+        name = f"restart week {offset // 7 + 1}"
+        if not _run_dates(days):
+            problems.append(f"{name}: no runs; a restart week needs at least one")
+        problems += _weekly_split_problems(name, days, rules["run_days"], situation["weekly_split"]["strength_days"],
+                                           full=False)
+        problems += _strength_next_to_run_problems(days)
+    # The runs either side: this week's last two days after the changes, and the first two days once moved.
+    removed = {c["workout_id"] for c in reply["changes"] if c["action"] in ("remove", "move")}
+    edge = [{"date": run["date"], "session_type": "run"} for run in check_in["runs_before_restart"]
+            if run["workout_id"] not in removed]
+    edge += [{"date": c["date"], "session_type": "run"} for c in reply["changes"] if c["action"] != "remove"
+             and first - timedelta(days=2) <= (_date(c["date"]) or date.min) < first]
+    edge += [{"date": (_date(day) + timedelta(days=shift)).isoformat(), "session_type": "run"}
+             for day in check_in["runs_from_restart"]]
+    return problems + _three_runs_in_a_row_problems(workouts + edge)
+
+
 def check_check_in(reply, situation: dict) -> list[str]:
     """Problems with a missed-runs check-in reply for `situation` (which carries `check_in`): the adjustment's own
-    checks, a goal shift from `allowed_goal_shift_days` (with no restart workouts unless it shifts), and after an
+    checks, a goal shift from `allowed_goal_shift_days` (with no restart workouts unless it shifts, and restart
+    weeks that pass `_restart_problems` when it does), and after an
     injury no added run, no longer run and no hard session or benchmark left in the coming week. Never her reason."""
     problems = check_shape(reply, CHECK_IN_JSON_SCHEMA)
     if problems:
@@ -345,6 +399,8 @@ def check_check_in(reply, situation: dict) -> list[str]:
                         f"{', '.join(map(str, check_in['allowed_goal_shift_days']))}")
     if shift == 0 and reply["restart_workouts"]:
         problems.append("restart_workouts must be empty when goal_shift_days is 0")
+    elif shift > 0 and shift in check_in["allowed_goal_shift_days"]:
+        problems += _restart_problems(reply, situation, shift)
     if check_in["reason"] != "injury":
         return problems
     upcoming = {item["workout_id"]: item for item in situation["upcoming"]}

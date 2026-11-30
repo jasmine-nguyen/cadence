@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from backend.db import Database, backend_name, connect
-from backend.planned_workouts import COPY_COLUMNS, copied_workout_insert, replace_workout_update
+from backend.planned_workouts import shift_planned_workouts_statements
 from backend.planned_workouts import plan_week_number
 from backend.secrets import get_secrets
 
@@ -114,30 +114,21 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
         raise PlanPauseError("resume from tomorrow or later")
     paused_on = date.fromisoformat(plan["paused_on"])
     shift = (first_day - paused_on).days  # at least 1: paused_on <= today < first_day
-    rows = database.execute(
-        f"SELECT id, scheduled_date, {', '.join(COPY_COLUMNS)} FROM workouts"
-        " WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ? ORDER BY scheduled_date",
-        (plan["id"], plan["paused_on"]),
-    )
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     adjustment_id = str(uuid.uuid4())
-    moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=shift)).isoformat()) for row in rows]
-
+    shifted, new_days = shift_planned_workouts_statements(
+        database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now)
     statements = [(
         "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
         " VALUES (?, ?, ?, 'app_edit', 'pause', ?, 0, ?)",  # app_edit: this command stands in for the app's button
         (adjustment_id, user_id, plan["id"], f"Back after {shift} days off: the rest of the plan moved {shift} days later.", now),
-    )]
-    # Old rows first: the one-live-workout-per-day index would refuse a new row on a still-planned day.
-    statements += [replace_workout_update(row["id"]) for row, _ in moved]
-    statements += [copied_workout_insert(row, user_id, plan["id"], adjustment_id, day, row["why_today"], now)
-                   for row, day in moved]
+    ), *shifted]
     statements.append(("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL WHERE id = ?", (plan["id"],)))
     database.batch(statements)  # one transaction on both back ends
 
-    last_day = moved[-1][1] if moved else None
+    last_day = new_days[-1] if new_days else None
     past_target = bool(plan["target_date"] and last_day and last_day > plan["target_date"])
-    return ResumeSummary(first_day.isoformat(), shift, len(moved), past_target, _left_off(database, plan, paused_on))
+    return ResumeSummary(first_day.isoformat(), shift, len(new_days), past_target, _left_off(database, plan, paused_on))
 
 
 def resume_first_day(now: datetime) -> date:

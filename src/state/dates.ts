@@ -15,6 +15,11 @@ export function calendarDay(iso: string): Date {
   return new Date(year, month - 1, day);
 }
 
+/** "Goal · 20 Dec"; null without a goal date. */
+export function goalDateLabel(iso: string | null): string | null {
+  return iso ? `Goal · ${dayMonth(iso)}` : null;
+}
+
 /** "20 Nov". */
 export function dayMonth(iso: string): string {
   const d = calendarDay(iso);

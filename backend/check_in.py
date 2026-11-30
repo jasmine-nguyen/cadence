@@ -4,7 +4,8 @@ Misses are counted from the nightly check's saved results, newest first before t
 skipped runs and past runs still planned (a failed night) are passed over, and only misses after the last check-in
 (dismissed or not, a failed one aside) count. "I'm fine" saves a dismissal. "Adjust my plan" records a running
 check-in (`start_check_in`); the plan-build Lambda then asks the coach with her reason (`run_check_in`), saves the
-checked change as a `check_in` adjustment and updates the watch. That counts as the night's change: the nightly
+checked change as a `check_in` adjustment (with any restart weeks, moving the rest of the plan and its goal date
+later by whole weeks) and updates the watch. That counts as the night's change: the nightly
 check doesn't ask the coach again that night.
 
 Her reason is health data: only the worker reads it, it goes to the coach only, never into a reply or a log.
@@ -19,7 +20,9 @@ from datetime import date, datetime, timedelta, timezone
 from backend import plan_generation_runs
 from backend.db import Database
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
-from backend.planned_workouts import plan_week, read_active_plan, read_plan_workouts
+from backend.planned_workouts import (
+    plan_week, planner_workout_insert, read_active_plan, read_plan_workouts, shift_planned_workouts_statements,
+)
 
 CHECK_IN_THRESHOLD = 2
 REASONS = ("busy", "low-energy", "injury")
@@ -135,6 +138,37 @@ def _coming_week_runs(database: Database, user_id: str, plan_id: str, today: dat
     return {"runs": len(rows), "easyRuns": sum(row["session_type"] in EASY_SESSION_TYPES for row in rows)}
 
 
+def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart_from: date, shift: int,
+                           restart_workouts: list[dict], new_target: str, now: datetime) -> list[tuple[str, tuple]]:
+    """Insert `shift` days of checked restart weeks at `restart_from` (a plan-week boundary): every planned run from
+    there moves `shift` days later, each later week name moves with its week, the inserted weeks are named
+    "Restart week", and the goal date and plan length move too. Whole weeks only, so weekdays stay as they were."""
+    assert shift > 0 and shift % 7 == 0  # only the checked 7 or 14 reach here
+    weeks, stamp, adjustment_id = shift // 7, utc_stamp(now), str(uuid.uuid4())
+    statements = [(
+        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+        " VALUES (?, ?, ?, 'check_in', 'reschedule', ?, 1, ?)",
+        (adjustment_id, user_id, plan["id"], f"Restart {'week' if weeks == 1 else 'weeks'} added: the rest of the "
+         f"plan moved {shift} days later.", stamp),
+    )]
+    shifted, _ = shift_planned_workouts_statements(database, user_id, plan["id"], restart_from.isoformat(), shift,
+                                                   adjustment_id, stamp)
+    statements += shifted  # old rows replaced before the restart runs land on their dates
+    statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp)
+                   for workout in restart_workouts]
+    first_week = plan_week(date.fromisoformat(plan["start_date"]), restart_from)
+    # One week at a time, highest first: a single UPDATE could hit the (plan_id, week) key partway through.
+    later = database.execute("SELECT week FROM plan_weeks WHERE plan_id = ? AND week >= ? ORDER BY week DESC",
+                             (plan["id"], first_week))
+    statements += [("UPDATE plan_weeks SET week = week + ? WHERE plan_id = ? AND week = ?",
+                    (weeks, plan["id"], row["week"])) for row in later]
+    statements += [("INSERT INTO plan_weeks (plan_id, week, title) VALUES (?, ?, 'Restart week')",
+                    (plan["id"], first_week + offset)) for offset in range(weeks)]
+    statements.append(("UPDATE plans SET target_date = ?, weeks_total = weeks_total + ? WHERE id = ?",
+                       (new_target, weeks, plan["id"])))
+    return statements
+
+
 def run_check_in(database: Database, secrets: dict, check_in_id: str, today: date, client=None) -> None:
     """The worker: ask the coach with her reason, save its checked change and update the watch.
 
@@ -144,7 +178,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
     """
     from backend.calendar_sync import sync_calendar
     from backend.coros_client import CorosSession
-    from backend.plan_adjustment import adjusted_tonight, apply_adjustment, build_situation
+    from backend.plan_adjustment import adjusted_tonight, adjustment_statements, build_situation
     from backend.workout_comparison import DayComparison
     from backend.workout_planners.claude import ask_claude
 
@@ -175,7 +209,6 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             "missed_in_a_row": len(missed),
             "missed_runs": [{"date": run["scheduled_date"], "week": plan_week(start, date.fromisoformat(run["scheduled_date"])),
                              "session_type": run["session_type"] or run["type"]} for run in missed],
-            "allowed_goal_shift_days": [0],
         })
         result = ask_claude(secrets, lambda planner: planner.check_in(situation), client)
         if not result["ok"]:
@@ -189,12 +222,23 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             return
         before = _coming_week_runs(database, user_id, plan["id"], today)
         # Every change answers the misses, whatever kind the coach named.
-        apply_adjustment(database, user_id, plan["id"],
-                         dict(reply, changes=[dict(change, kind="missed") for change in reply["changes"]]),
-                         now(), source="check_in")
-        summary = {"before": before, "after": _coming_week_runs(database, user_id, plan["id"], today)}
-        database.execute("UPDATE check_ins SET summary_json = ?, goal_shift_days = 0 WHERE id = ?",
-                         (json.dumps(summary), check_in_id))
+        statements = adjustment_statements(
+            database, user_id, plan["id"], dict(reply, changes=[dict(change, kind="missed") for change in reply["changes"]]),
+            now(), source="check_in")
+        shift = reply["goal_shift_days"]
+        new_target = None
+        if shift:
+            new_target = (date.fromisoformat(plan["target_date"]) + timedelta(days=shift)).isoformat()
+            statements += _goal_shift_statements(database, user_id, plan, date.fromisoformat(
+                situation["check_in"]["restart_from"]), shift, reply["restart_workouts"], new_target, now())
+        if statements:
+            database.batch(statements)  # one transaction: the change, the shift and the new goal date
+        summary = {"before": before, "after": _coming_week_runs(database, user_id, plan["id"], today),
+                   "goalShiftDays": shift}
+        if new_target:
+            summary["newTargetDate"] = new_target
+        database.execute("UPDATE check_ins SET summary_json = ?, goal_shift_days = ? WHERE id = ?",
+                         (json.dumps(summary), shift, check_in_id))
     except Exception as error:  # the type only: a message could hold account details
         finish_check_in(database, check_in_id, "failed", now())
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)

@@ -6,6 +6,7 @@ problems (empty when the reply passes).
 """
 
 import itertools
+from datetime import date
 
 import pytest
 
@@ -16,7 +17,7 @@ from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES
 from tests.support.plan_replies import (
     RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, plan_without_week_field,
-    sample_adjustment, sample_plan, sample_situation,
+    easy_run_workout, sample_adjustment, sample_plan, sample_situation,
 )
 
 LAST = len(sample_plan()["workouts"]) - 1
@@ -442,6 +443,24 @@ def _check_in_reply(*changes, goal_shift_days=0, restart_workouts=()):
                 restart_workouts=list(restart_workouts))
 
 
+def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30):
+    """A check-in in plan week 1 (the plan starts Mon 23 Nov) that may add restart weeks from Mon 30 Nov, for a
+    4-run plan whose longest run this week is `longest` minutes."""
+    situation = _check_in_night(reason, upcoming, allowed=(0, 7, 14))
+    situation["plan_start_date"] = "2026-11-23"
+    situation["check_in"].update(
+        restart_from="2026-11-30", restart_rules={"run_days": 4, "longest_run_min": longest},
+        skipped_dates_in_restart=list(skipped),
+        runs_before_restart=[{"workout_id": f"w-{day}", "date": day} for day in before], runs_from_restart=[])
+    return situation
+
+
+def _restart_runs(*days, session_type="easy_run"):
+    """Restart runs on the given days of Dec (30 = Mon 30 Nov), each 25 min in all."""
+    return [dict(easy_run_workout(date(2026, 11 if day == 30 else 12, day), 2, 15), session_type=session_type)
+            for day in days]
+
+
 SHORTER_EASY_RUN = dict(EASY_RUN, date="2026-11-26")  # 20 min, replacing 30
 CHECK_IN_CASES = {
     # (reply, situation, the problem it must report, or None when it passes)
@@ -473,6 +492,33 @@ CHECK_IN_CASES = {
                                "10 is not one of"),
     "restart_workouts_without_a_shift": (_check_in_reply(restart_workouts=[SHORTER_EASY_RUN]), _check_in_night(),
                                          "restart_workouts must be empty"),
+    # A restart week may hold fewer runs than her run days, but at least one and never more.
+    "two_run_restart_week_passes": (_check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+                                    _restart_night(), None),
+    "restart_week_without_a_run": (_check_in_reply(goal_shift_days=14, restart_workouts=_restart_runs(30, 3)),
+                                   _restart_night(), "restart week 2: no runs"),
+    "restart_week_over_her_run_days": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 1, 3, 4, 6)),
+        _restart_night(), "restart week 1: 5 run days; the plan has 4"),
+    "restart_run_on_a_skipped_date": (_check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+                                      _restart_night(skipped=["2026-12-03"]), "was skipped"),
+    "restart_run_longer_than_this_weeks_longest": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+        _restart_night(longest=20), "at most 20"),
+    "restart_hard_session": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3, session_type="fartlek")),
+        _restart_night(), "easy runs only"),
+    "restart_run_outside_the_inserted_weeks": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 7)), _restart_night(),
+        "must be from 2026-11-30 to 2026-12-06"),
+    "three_runs_in_a_row_across_the_restart": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 1)),
+        _restart_night(before=["2026-11-29"]), "three run days in a row"),
+    "a_shift_leaves_the_moving_runs_alone": (
+        _check_in_reply(change("remove", "w-4", "2026-11-30", "2026-11-30"), goal_shift_days=7,
+                        restart_workouts=_restart_runs(1, 3)),
+        _restart_night(upcoming=[_upcoming("w-4", "2026-11-30", 2, "easy_run")]),
+        "change only dates before 2026-11-30"),
 }
 
 
