@@ -12,7 +12,7 @@ from datetime import date, datetime, time
 import pytest
 
 from backend.coros_client import CorosSession
-from tests.support.core_rows import new_id, seed_user_plan, plan_row, user_row, workout_row
+from tests.support.core_rows import seed_user_plan
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import MELBOURNE, RUN_LAP_SPLITS, FakeCorosCalendar, melbourne_day
 
@@ -154,10 +154,8 @@ def test_command_fills_only_the_chosen_users_runs_and_prints_counts(backend_db, 
     coros.add_activity(-4, activity_id="hers", hour=7)
     coros.add_activity(-4, activity_id="theirs", hour=8)
     user_id = _seed(database, dict(workout_id="hers", day=melbourne_day(-4), status="done", coros_activity_id="hers"))
-    other_id, other_plan = new_id(), new_id()
-    database.batch([user_row(other_id), plan_row(other_plan, other_id),
-                    workout_row(other_id, other_plan, workout_id="theirs", day=melbourne_day(-4), status="done",
-                                coros_activity_id="theirs")])
+    other_id, _ = seed_user_plan(database, dict(workout_id="theirs", day=melbourne_day(-4), status="done",
+                                                coros_activity_id="theirs"))
     monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
     monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(CREDS))
 
