@@ -18,6 +18,14 @@ export class ServerError extends Error {
   }
 }
 
+/** A server call failed because the login isn't Jas's or has expired: sign out, don't retry. */
+export function loginRefused(e: unknown): boolean {
+  return (
+    (e instanceof ServerError && e.kind === 'notAllowed') ||
+    (e instanceof AuthError && e.kind === 'signedOut')
+  );
+}
+
 async function send(path: string, init: RequestInit, forceRefresh: boolean): Promise<Response> {
   // The raw ID token: the server's JWT check expects it, and refuses the access token.
   const idToken = await getIdToken(forceRefresh);
@@ -153,4 +161,13 @@ export interface WorkoutDetailReply {
 
 export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {
   return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}`);
+}
+
+/** `POST /workouts/{id}/skip`: marks the run skipped with her reason; replies with the refreshed run. */
+export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDetailReply> {
+  return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}/skip`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
 }

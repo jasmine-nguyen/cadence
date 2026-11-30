@@ -5,13 +5,14 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, BackButton, Button, ScreenScroll } from '@/components';
 import { Share, Cloud, FileText } from '@/components/icons';
-import { fetchWorkout, ServerError } from '@/api/server';
+import { fetchWorkout, loginRefused, ServerError, skipWorkout } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { WorkoutView, workoutViewFromReply, workoutViewFromSeed } from '@/features/workout/workoutView';
+import { useStore } from '@/state/store';
 import { SkipReason } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
 
@@ -28,7 +29,7 @@ function ServerWorkout({ id }: { id: string }) {
   const insets = useSafeAreaInsets();
   const { data, error, loading, reload } = useServerData(() => fetchWorkout(id));
 
-  if (data) return <WorkoutScreen view={workoutViewFromReply(data)} />;
+  if (data) return <WorkoutScreen view={workoutViewFromReply(data)} id={id} />;
   const gone = error instanceof ServerError && error.status === 404;
   return (
     <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
@@ -54,15 +55,41 @@ function ServerWorkout({ id }: { id: string }) {
 }
 
 /** The structured session: header, watch hint, skip, then warm-up, repeats and cool-down. */
-function WorkoutScreen({ view }: { view: WorkoutView }) {
+function WorkoutScreen({ view, id }: { view: WorkoutView; id?: string }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { signOut } = useStore();
   const [skipOpen, setSkipOpen] = useState(false);
+  const [skipping, setSkipping] = useState(false);
+  const [skipError, setSkipError] = useState<string | null>(null);
 
-  const onConfirmSkip = (_reason: SkipReason) => {
+  // Saved as skipped → back to Today, which reloads on focus and shows the rest-day card.
+  // The sample run (no id) saves nothing. A failed save keeps the sheet open with the reason.
+  const onConfirmSkip = async (reason: SkipReason) => {
+    if (id) {
+      setSkipping(true);
+      setSkipError(null);
+      try {
+        await skipWorkout(id, reason);
+      } catch (e) {
+        setSkipping(false);
+        if (loginRefused(e)) {
+          await signOut();
+          return;
+        }
+        const refused = e instanceof ServerError && e.status === 409;
+        setSkipError(refused ? "This run can't be skipped any more" : e instanceof Error ? e.message : String(e));
+        return;
+      }
+      setSkipping(false);
+    }
     setSkipOpen(false);
-    // Marked as skipped → return to Today.
     router.back();
+  };
+
+  const closeSkip = () => {
+    setSkipOpen(false);
+    setSkipError(null);
   };
 
   return (
@@ -150,7 +177,13 @@ function WorkoutScreen({ view }: { view: WorkoutView }) {
         </View>
       </ScreenScroll>
 
-      <SkipSheet visible={skipOpen} onDismiss={() => setSkipOpen(false)} onConfirm={onConfirmSkip} />
+      <SkipSheet
+        visible={skipOpen}
+        onDismiss={closeSkip}
+        onConfirm={onConfirmSkip}
+        busy={skipping}
+        error={skipError}
+      />
     </View>
   );
 }

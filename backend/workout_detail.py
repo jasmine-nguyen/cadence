@@ -46,3 +46,31 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "canSkip": _can_skip(row, today),
         "blocks": step_blocks(parsed[0]) if parsed else [],
     }
+
+
+SKIP_REASONS = ("not-up-to-it", "too-busy", "injury")  # the workouts.skip_reason CHECK
+_CANT_SKIP = {"error": "can't skip this run"}
+
+
+def skip_workout(
+    database: Database, user_id: str, workout_id: str, reason: object, today: date
+) -> tuple[int, dict | None]:
+    """Skip her run with a reason: (status code, reply). A retry with the same reason is a safe 200."""
+    if reason not in SKIP_REASONS:
+        return 400, {"error": "unknown reason"}
+    rows = database.execute(_WORKOUT_SQL, (workout_id, user_id))
+    if not rows:
+        return 404, {"error": "not found"}
+    row = rows[0]
+    if not (row["status"] == "skipped" and row["skip_reason"] == reason):
+        if not _can_skip(row, today):
+            return 409, _CANT_SKIP
+        # The status guard keeps a run the nightly job saved at the same moment.
+        database.execute(
+            "UPDATE workouts SET status = 'skipped', skip_reason = ? WHERE id = ? AND user_id = ? AND status = 'planned'",
+            (reason, workout_id, user_id),
+        )
+    workout = build_workout(database, user_id, workout_id, today)
+    if workout is None or workout["status"] != "skipped" or workout["skipReason"] != reason:
+        return 409, _CANT_SKIP
+    return 200, workout

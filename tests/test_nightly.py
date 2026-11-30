@@ -168,7 +168,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
         database,
         dict(day=day, workout_id="easy", steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
              coros_name="Cadence · Easy run · 30 min"),
-        dict(day=day, workout_id="skipped", status="skipped", planned_duration_s=2400),
+        dict(day=day, workout_id="skipped", status="skipped", skip_reason="too-busy", planned_duration_s=2400),
     )
     database.batch([  # ad-hoc rows: one plan workout per day is live at a time
         workout_row(user_id, None, day=day, workout_id="tempo", planned_duration_s=2400,
@@ -194,6 +194,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
         "strides": ("missed", None, None, None, None),
         "skipped": ("skipped", None, None, None, None),
     }, backend_name
+    assert database.execute("SELECT skip_reason FROM workouts WHERE id = 'skipped'")[0]["skip_reason"] == "too-busy"
 
     # Running it again on the same data gives the same rows and the same decision.
     second = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())

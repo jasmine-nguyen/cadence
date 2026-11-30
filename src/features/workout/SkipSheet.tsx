@@ -10,10 +10,14 @@ interface SkipSheetProps {
   visible: boolean;
   onDismiss: () => void;
   onConfirm: (reason: SkipReason) => void;
+  /** The skip is being saved: the button shows a spinner and can't be tapped again. */
+  busy?: boolean;
+  /** Why the last save failed, shown above the button. */
+  error?: string | null;
 }
 
 /** Skip bottom sheet — reason capture feeds plan adjustment. */
-export function SkipSheet({ visible, onDismiss, onConfirm }: SkipSheetProps) {
+export function SkipSheet({ visible, onDismiss, onConfirm, busy = false, error = null }: SkipSheetProps) {
   const [reason, setReason] = useState<SkipReason>('too-busy');
 
   return (
@@ -39,7 +43,12 @@ export function SkipSheet({ visible, onDismiss, onConfirm }: SkipSheetProps) {
         ))}
       </View>
 
-      <Button label="Skip workout" variant="destructive" onPress={() => onConfirm(reason)} />
+      {error ? (
+        <Text variant="bodySmall" color="red" center style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+      <Button label="Skip workout" variant="destructive" loading={busy} onPress={() => onConfirm(reason)} />
       <Pressable style={styles.keepIt} onPress={onDismiss} hitSlop={6}>
         <Text variant="body" weight="600" color="textSecondary">
           Keep it
@@ -62,5 +71,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 23, marginBottom: 8 },
   copy: { marginBottom: 22 },
   reasons: { gap: 10, marginBottom: 22 },
+  error: { marginBottom: 12 },
   keepIt: { alignItems: 'center', paddingVertical: 12, marginTop: 4 },
 });

@@ -333,7 +333,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
-| `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (GET built) |
+| `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
@@ -370,6 +370,12 @@ canSkip, blocks}`; a replaced, unplanned, unknown or other user's run is 404. `b
 `steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
 group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
 plan.
+
+**`POST /workouts/{id}/skip`** with `{"reason": "not-up-to-it" | "too-busy" | "injury"}` marks a run `canSkip`
+allows as `skipped` with that `skip_reason` and replies with the refreshed `GET /workouts/{id}` body. The same
+reason again is a safe 200 that writes nothing. A bad reason or a body that isn't a JSON object is 400; another
+user's or an unknown run 404; anything else (done, missed, a past day, a paused or finished plan, a different
+reason, or the nightly job saving the run at the same moment) 409 `{"error": "can't skip this run"}`.
 
 ## Suggest a week
 

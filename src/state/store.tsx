@@ -19,17 +19,9 @@ import {
   planGoalTitle,
 } from './data';
 import { buildJourneySummary } from './journey';
-import { AuthError, signIn } from '@/auth/cognito';
+import { signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
-import { fetchMe, fetchToday, ServerError, TodayReply } from '@/api/server';
-
-/** A server call failed because the login isn't Jas's or has expired: sign out, don't retry. */
-function loginRefused(e: unknown): boolean {
-  return (
-    (e instanceof ServerError && e.kind === 'notAllowed') ||
-    (e instanceof AuthError && e.kind === 'signedOut')
-  );
-}
+import { fetchMe, fetchToday, loginRefused, ServerError, TodayReply } from '@/api/server';
 
 const initialOnboarding: OnboardingState = {
   step: 1,

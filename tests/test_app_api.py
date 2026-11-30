@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from backend import app_api, db
+from backend import app_api, db, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, plan_row, user_row, workout_row
@@ -683,3 +683,98 @@ def test_workout_detail_can_skip_only_a_planned_run_of_an_active_plan_from_her_l
     # The same planned run on a paused plan can't be skipped.
     database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (active,))
     assert detail("melbourne-today")["canSkip"] is False
+
+
+def _skip(database, workout_id, body, claims):
+    return handle_request(database, "POST", f"/workouts/{workout_id}/skip", claims, body, JAS_EMAIL)
+
+
+def _status_and_reason(database, workout_id):
+    [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = ?", (workout_id,))
+    return (row["status"], row["skip_reason"])
+
+
+def test_she_can_skip_a_planned_run_with_a_reason_and_a_retry_is_safe_but_other_skips_are_refused(
+    backend_db, monkeypatch
+):
+    # Skip saves status and reason and returns the refreshed detail. Only her planned run of an active plan,
+    # today or later, can be skipped; every refusal writes nothing.
+    database = backend_db[0]
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    database.batch([
+        user_row("someone-else"),
+        plan_row(stranger_plan, "someone-else"),
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-24", workout_id="past", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-23", workout_id="done", status="done", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-22", workout_id="missed", status="missed", planned_duration_s=1800),
+        workout_row("someone-else", stranger_plan, day="2026-11-25", workout_id="theirs", planned_duration_s=600),
+    ])
+    jas = _claims(sub)
+
+    response = _skip(database, "today", {"reason": "too-busy"}, jas)
+
+    assert response.status == 200
+    assert (response.body["id"], response.body["status"], response.body["skipReason"], response.body["canSkip"]) == (
+        "today", "skipped", "too-busy", False)
+    assert _status_and_reason(database, "today") == ("skipped", "too-busy")
+    assert _workout(database, sub, "today").body["skipReason"] == "too-busy"
+
+    # The same tap again (a retry) is fine and changes nothing.
+    again = _skip(database, "today", {"reason": "too-busy"}, jas)
+    assert (again.status, again.body["status"], again.body["skipReason"]) == (200, "skipped", "too-busy")
+
+    stranger = _claims(new_id(), email="stranger@example.test")
+    refused = [
+        # (what's wrong, workout id, body, claims, expected status, expected error or None)
+        ("a different reason on a skipped run", "today", {"reason": "injury"}, jas, 409, "can't skip this run"),
+        ("a reason outside the list", "tomorrow", {"reason": "rainy"}, jas, 400, None),
+        ("no reason", "tomorrow", {}, jas, 400, None),
+        ("a body that isn't a JSON object", "tomorrow", ["too-busy"], jas, 400, None),
+        ("a past day", "past", {"reason": "too-busy"}, jas, 409, "can't skip this run"),
+        ("a done run", "done", {"reason": "too-busy"}, jas, 409, "can't skip this run"),
+        ("a missed run", "missed", {"reason": "too-busy"}, jas, 409, "can't skip this run"),
+        ("another user's run", "theirs", {"reason": "too-busy"}, jas, 404, "not found"),
+        ("an unknown run", "no-such-run", {"reason": "too-busy"}, jas, 404, "not found"),
+        ("a stranger's login", "tomorrow", {"reason": "too-busy"}, stranger, 403, "not allowed"),
+    ]
+    seeded = ("today", "tomorrow", "past", "done", "missed", "theirs")
+    before = {w: _status_and_reason(database, w) for w in seeded}
+    for case, workout_id, body, claims, status, error in refused:
+        response = _skip(database, workout_id, body, claims)
+        assert response.status == status, case
+        if error is not None:
+            assert response.body == {"error": error}, case
+    assert {w: _status_and_reason(database, w) for w in seeded} == before
+
+    # A paused plan's runs can't be skipped either.
+    database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
+    paused = _skip(database, "tomorrow", {"reason": "too-busy"}, jas)
+    assert (paused.status, paused.body) == (409, {"error": "can't skip this run"})
+    assert _status_and_reason(database, "tomorrow") == ("planned", None)
+
+
+def test_a_skip_racing_the_nightly_job_saving_the_run_missed_is_refused_and_keeps_missed(backend_db, monkeypatch):
+    # The nightly job saves the run missed between the skip's check and its update: the skip is refused.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800),
+    ])
+
+    def nightly_saves_missed_first(row, today):
+        database.execute("UPDATE workouts SET status = 'missed' WHERE id = 'today'")
+        return True
+
+    monkeypatch.setattr(workout_detail, "_can_skip", nightly_saves_missed_first)
+
+    response = _skip(database, "today", {"reason": "too-busy"}, _claims(sub))
+
+    assert (response.status, response.body) == (409, {"error": "can't skip this run"})
+    assert _status_and_reason(database, "today") == ("missed", None)

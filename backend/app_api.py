@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from backend import activity_history
 from backend.db import Database
 from backend.today_summary import build_today
-from backend.workout_detail import build_workout
+from backend.workout_detail import build_workout, skip_workout
 
 _DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
 
@@ -106,6 +106,17 @@ def get_workout(database: Database, request: Request) -> Response:
     return Response(200, workout) if workout else Response(404, {"error": "not found"})
 
 
+def post_workout_skip(database: Database, request: Request) -> Response:
+    """Skip one of her planned runs with a reason (`{"reason": ...}`) and return its refreshed detail."""
+    if not isinstance(request.body, dict):
+        return Response(400, {"error": "expected a JSON object"})
+    user_id = request.user_id
+    status, body = skip_workout(
+        database, user_id, request.path_params["id"], request.body.get("reason"), _user_today(database, user_id)
+    )
+    return Response(status, body)
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -114,6 +125,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
     "GET /workouts/{id}": get_workout,
+    "POST /workouts/{id}/skip": post_workout_skip,
 }
 
 
