@@ -257,6 +257,30 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
 
+### Practice run
+
+A practice run reads COROS and the database and decides like a real run, then prints
+what a real run would change and changes nothing: no rows saved, nothing added to or
+removed from COROS. Its first line is `PRACTICE RUN: nothing is saved and COROS isn't changed`.
+
+```sh
+# On the Mac
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --practice
+# On AWS (an on-demand run; the 10pm schedule's event can't turn it on)
+aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+  --payload '{"practice_run": true}' /tmp/out.json && cat /tmp/out.json
+```
+
+- `would save: N done, M missed, K unplanned run(s)` replaces `saved: …` (no splits are read).
+- Claude is never asked: a flagged night prints `would ask the planner …` (or the same skip
+  line a real run would print), and the calendar preview after it is the week before any change.
+  To see Claude's decisions, use the plan adjustment preview below.
+- The calendar preview is `would add …` / `would remove …` lines, as `calendar_sync --dry-run`.
+- A resume night prints `would resume the plan from <tomorrow>` and skips the calendar preview
+  (the runs would move first).
+- On AWS the log's last line is `nightly practice run: ok · …`. A failed practice run still
+  fails the invocation, so the failure alarm emails.
+
 ## App server (`app_api.py`)
 
 The app calls one HTTP API (API Gateway). Its JWT authorizer checks the Cognito
@@ -335,6 +359,9 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
+| `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
+| `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
+| `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanWeek`, `PauseDuration` | CAD-43, CAD-34 |
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
@@ -376,6 +403,19 @@ allows as `skipped` with that `skip_reason` and replies with the refreshed `GET 
 reason again is a safe 200 that writes nothing. A bad reason or a body that isn't a JSON object is 400; another
 user's or an unknown run 404; anything else (done, missed, a past day, a paused or finished plan, a different
 reason, or the nightly job saving the run at the same moment) 409 `{"error": "can't skip this run"}`.
+
+**`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
+
+- No active or paused plan: `{"state": "none"}`.
+- Otherwise `{goalType, status, pausedOn, today, currentWeek, totals, weeks}`. `weeks` are
+  Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
+  have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
+  the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).
+- `days`: 7 × `{date, kind, title, minutes, distanceKm, status}`. `kind` is the run's type or
+  `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
+  or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
+- `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
+  `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
 
 ## Suggest a week
 

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   View,
   Pressable,
@@ -6,30 +6,107 @@ import {
   PanResponder,
   StyleSheet,
   LayoutChangeEvent,
+  ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, StatTile, Chip } from '@/components';
 import { Pause } from '@/components/icons';
+import { fetchPlan } from '@/api/server';
+import { useServerData } from '@/api/useServerData';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { PlanView, toPlanView } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { useStore } from '@/state/store';
-import { seedWeeks, planGoalTitle, planTotals } from '@/state/data';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
 
 const CARD_HEIGHT = 58;
 const LONG_PRESS_MS = 240;
+const ALL_WEEKS = -1;
 
-/** Plan / Calendar — week view · multi-week · reschedule · paused. */
+/** Plan / Calendar — week view · multi-week · reschedule · paused, from the server's plan. */
 export default function Plan() {
   const insets = useSafeAreaInsets();
   const { plan, pausePlan, resumePlan } = useStore();
-  const paused = plan.status === 'paused';
+  const { data, error, loading, reload } = useServerData(fetchPlan);
+  const view = useMemo(() => (data && !('state' in data) ? toPlanView(data) : null), [data]);
+  // Pause/Resume are still local-only (the sheet), so a local pause shows too.
+  const paused = !!view && (view.paused || plan.status === 'paused');
 
-  // 0–3 = week index; 4 = "All weeks" overview.
-  const [tab, setTab] = useState(0);
+  // A week index or ALL_WEEKS; null opens on the week holding today.
+  const [tab, setTab] = useState<number | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
+  const selected = !view
+    ? 0
+    : tab === ALL_WEEKS
+      ? ALL_WEEKS
+      : Math.min(tab ?? view.currentWeekIndex, view.weeks.length - 1);
+
+  let body: React.ReactNode;
+  if (!view) {
+    body = (
+      <View style={styles.message}>
+        {!data && loading ? (
+          <ActivityIndicator color={colors.textSecondary} />
+        ) : !data && error ? (
+          <>
+            <Text variant="h2" center>
+              {"Couldn't load your plan"}
+            </Text>
+            <Text variant="body" color="textSecondary" center>
+              Check your connection and try again.
+            </Text>
+            <Button label="Try again" full={false} loading={loading} onPress={reload} />
+          </>
+        ) : (
+          <>
+            <Text variant="h2" center>
+              No plan yet
+            </Text>
+            <Text variant="body" color="textSecondary" center>
+              Your weeks show up here once your plan is made.
+            </Text>
+          </>
+        )}
+      </View>
+    );
+  } else if (paused) {
+    body = <PausedPlan view={view} onResume={resumePlan} />;
+  } else {
+    body = (
+      <>
+        <View style={styles.tabsRow}>
+          <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
+            {view.weeks.map((w, i) => (
+              <Chip
+                key={w.index}
+                label={`Week ${w.index}`}
+                selected={selected === i}
+                onPress={() => setTab(i)}
+                style={styles.weekChip}
+              />
+            ))}
+            <Chip
+              label="All weeks"
+              selected={selected === ALL_WEEKS}
+              onPress={() => setTab(ALL_WEEKS)}
+              style={styles.weekChip}
+            />
+          </ScreenScroll>
+        </View>
+
+        {selected === ALL_WEEKS ? (
+          <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
+            <MultiWeek weeks={view.weeks} sessionsTotal={view.tiles.sessions.total} />
+          </ScreenScroll>
+        ) : (
+          // Keyed by week so the drag gesture starts fresh on each week's days.
+          <ReschedulableWeek key={selected} days={view.weeks[selected].days} />
+        )}
+      </>
+    );
+  }
 
   return (
     <View style={styles.root}>
@@ -39,44 +116,35 @@ export default function Plan() {
             <Text variant="overline" color="textMuted" style={styles.overline}>
               Your plan
             </Text>
-            <Text variant="h2" style={styles.goal}>
-              {planGoalTitle}
-            </Text>
+            {view ? (
+              <Text variant="h2" style={styles.goal}>
+                {view.goalTitle}
+              </Text>
+            ) : null}
           </View>
-          <PausePill paused={paused} onPress={() => setPauseOpen(true)} />
+          {view ? <PausePill paused={paused} onPress={() => setPauseOpen(true)} /> : null}
         </View>
 
-        {!paused && (
+        {view && !paused && (
           <View style={styles.stats}>
-            <StatTile card value={`${planTotals.weeksDone}`} suffix={`/${planTotals.weeksTotal}`} label="Weeks" />
-            <StatTile card value={`${planTotals.sessionsDone}`} suffix={`/${planTotals.sessionsTotal}`} label="Sessions" />
-            <StatTile card value={`${planTotals.distanceDone}`} suffix={`/${planTotals.distanceTotal} km`} label="Distance" />
+            <StatTile card value={`${view.tiles.weeks.done}`} suffix={`/${view.tiles.weeks.total}`} label="Weeks" />
+            <StatTile
+              card
+              value={`${view.tiles.sessions.done}`}
+              suffix={`/${view.tiles.sessions.total}`}
+              label="Sessions"
+            />
+            <StatTile
+              card
+              value={`${view.tiles.minutes.done}`}
+              suffix={`/${view.tiles.minutes.total} min`}
+              label="Time"
+            />
           </View>
         )}
       </View>
 
-      {paused ? (
-        <PausedPlan onResume={resumePlan} />
-      ) : (
-        <>
-          <View style={styles.tabsRow}>
-            <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
-              {[0, 1, 2, 3].map((i) => (
-                <Chip key={i} label={`Week ${i + 1}`} selected={tab === i} onPress={() => setTab(i)} style={styles.weekChip} />
-              ))}
-              <Chip label="All weeks" selected={tab === 4} onPress={() => setTab(4)} style={styles.weekChip} />
-            </ScreenScroll>
-          </View>
-
-          {tab === 4 ? (
-            <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
-              <MultiWeek weeks={seedWeeks} />
-            </ScreenScroll>
-          ) : (
-            <ReschedulableWeek weekIndex={tab} />
-          )}
-        </>
-      )}
+      {body}
 
       <PausePlanSheet
         visible={pauseOpen}
@@ -105,9 +173,12 @@ function PausePill({ paused, onPress }: { paused: boolean; onPress: () => void }
   );
 }
 
-/** Paused Plan — banner + dimmed weeks + on-hold sessions. */
-function PausedPlan({ onResume }: { onResume: () => void }) {
+/** Paused Plan — banner + dimmed weeks + the current week's sessions on hold. */
+function PausedPlan({ view, onResume }: { view: PlanView; onResume: () => void }) {
   const insets = useSafeAreaInsets();
+  const onHold = view.weeks[view.currentWeekIndex].days.filter(
+    (d) => d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped',
+  );
   return (
     <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
       <View style={styles.pausedBanner}>
@@ -118,39 +189,42 @@ function PausedPlan({ onResume }: { onResume: () => void }) {
           </Text>
         </View>
         <Text variant="bodySmall" color="textSecondary" style={styles.pausedCopy}>
-          Paused on 15 Jul. Your 4-week plan is frozen — resume any time and the remaining weeks
-          shift forward from that day.
+          {view.pausedOnLabel ? `Paused on ${view.pausedOnLabel}. ` : ''}Your {view.weeks.length}-week plan is
+          frozen — resume any time and the remaining weeks shift forward from that day.
         </Text>
         <Button label="Resume plan" onPress={onResume} style={styles.resumeBtn} />
       </View>
 
       <View style={styles.pausedTabs}>
-        {['Week 1', 'Week 2', 'Week 3', 'Week 4'].map((w, i) => (
-          <Chip key={w} label={w} selected={i === 0} selectedColor={colors.stroke} style={styles.weekChip} />
+        {view.weeks.map((w, i) => (
+          <Chip
+            key={w.index}
+            label={`Week ${w.index}`}
+            selected={i === view.currentWeekIndex}
+            selectedColor={colors.stroke}
+            style={styles.weekChip}
+          />
         ))}
       </View>
 
       <View style={styles.onHold}>
-        {seedWeeks[0].days
-          .filter((d) => d.type !== 'rest' && d.status !== 'done')
-          .slice(0, 2)
-          .map((d) => (
-            <View key={d.date} style={styles.onHoldRow}>
-              <View style={styles.dayCol}>
-                <Text variant="overline" weight="700" color="textMuted" style={styles.onHoldWeekday}>
-                  {d.weekday}
-                </Text>
-                <Text variant="cardTitle" weight="700" color="textSecondary">
-                  {d.date}
-                </Text>
-              </View>
-              <View style={styles.onHoldCard}>
-                <Text variant="bodySmall" weight="600" color="textSecondary">
-                  Walk-Run · on hold
-                </Text>
-              </View>
+        {onHold.map((d) => (
+          <View key={d.date} style={styles.onHoldRow}>
+            <View style={styles.dayCol}>
+              <Text variant="overline" weight="700" color="textMuted" style={styles.onHoldWeekday}>
+                {d.weekday}
+              </Text>
+              <Text variant="cardTitle" weight="700" color="textSecondary">
+                {d.date}
+              </Text>
             </View>
-          ))}
+            <View style={styles.onHoldCard}>
+              <Text variant="bodySmall" weight="600" color="textSecondary">
+                {d.title} · on hold
+              </Text>
+            </View>
+          </View>
+        ))}
       </View>
     </ScreenScroll>
   );
@@ -160,15 +234,15 @@ function PausedPlan({ onResume }: { onResume: () => void }) {
  * Week view with long-press drag-to-reschedule. Long-press a session, drag it
  * over another day, release to move it — the rest of the week adapts.
  */
-function ReschedulableWeek({ weekIndex }: { weekIndex: number }) {
+function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
   const insets = useSafeAreaInsets();
-  const [days, setDays] = useState<PlanDay[]>(seedWeeks[weekIndex].days);
+  const [days, setDays] = useState<PlanDay[]>(serverDays);
 
-  // Re-seed when the selected week changes.
-  const seededFor = useRef(weekIndex);
-  if (seededFor.current !== weekIndex) {
-    seededFor.current = weekIndex;
-    setDays(seedWeeks[weekIndex].days);
+  // Re-seed when a new reply arrives: moves stay local until CAD-43.
+  const seededFrom = useRef(serverDays);
+  if (seededFrom.current !== serverDays) {
+    seededFrom.current = serverDays;
+    setDays(serverDays);
   }
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -189,7 +263,8 @@ function ReschedulableWeek({ weekIndex }: { weekIndex: number }) {
     });
   };
 
-  const draggable = (d?: PlanDay) => !!d && d.status !== 'done' && d.type !== 'rest';
+  const draggable = (d?: PlanDay) =>
+    !!d && d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped' && d.status !== 'onhold';
 
   const indexAtPageY = (pageY: number) => {
     const rel = pageY - listPageY.current;
@@ -353,6 +428,7 @@ const styles = StyleSheet.create({
   tabs: { paddingHorizontal: screenPadding.content, gap: 8 },
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
+  message: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 32 },
   weekWrap: { flex: 1 },
   dayList: { paddingTop: 16, gap: 9 },
 

@@ -453,7 +453,7 @@ def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_resul
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
@@ -536,6 +536,102 @@ def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_
     assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
     assert (len(coros.add_calls), len(coros.remove_calls)) == writes
 
+    # [A5] A practice run after tonight's adjustment prints the same skip a real run would, not "would ask".
+    run_nightly(database, CREDS, user_id, melbourne_today(), client=client, practice=True)
+
+    out = capsys.readouterr().out.splitlines()
+    assert "run_nightly: already adjusted tonight, no planner call" in out
+    assert not any(line.startswith("would ask the planner") for line in out)
+    assert len(client.calls) == 1
+
+
+def _all_rows(database):
+    """Every row of the tables a nightly run writes: compared before and after a practice run."""
+    return {table: sorted(json.dumps(dict(row), sort_keys=True, default=str)
+                          for row in database.execute(f"SELECT * FROM {table}"))
+            for table in ("workouts", "adjustments", "plans")}
+
+
+def test_a_practice_run_on_a_missed_run_night_prints_every_change_but_saves_nothing_writes_nothing_to_coros_and_asks_no_planner(
+    backend_db, monkeypatch, capsys
+):
+    # Today's run was missed (a real run saves it and asks the coach), the run 3 days out isn't on the watch
+    # yet (a real run adds it) and a stray Cadence entry sits 2 days out (a real run removes it).
+    database, backend_name, _, _ = backend_db
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.add_existing(2, "Cadence · Strides · 10 min", 600)
+    coros.install(monkeypatch)
+    client = _no_change_coach()
+    before = _all_rows(database)
+    from backend import nightly
+
+    result = nightly.run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id,
+                                 melbourne_today(), client=client, practice=True)
+
+    out = capsys.readouterr().out.splitlines()
+    assert result.needs_planner is True, backend_name
+    assert any(line.startswith("would save: 0 done, 1 missed") for line in out)
+    assert any(line.startswith("would ask the planner") for line in out)
+    assert f"would remove {melbourne_day(2)} Cadence · Strides · 10 min" in out
+    assert f"would add {melbourne_day(3)} Cadence · Easy run · 30 min" in out
+    assert not any(line.startswith(("saved:", "added ", "removed ", "adjusted:")) for line in out)
+    assert _all_rows(database) == before
+    assert (coros.add_calls, coros.remove_calls, coros.calls) == ([], [], [])
+    assert client.calls == []
+
+    # From the command line: the banner comes first, and still nothing is saved or written.
+    _install_cli(monkeypatch, database)
+    nightly.main(["--practice"])
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "PRACTICE RUN: nothing is saved and COROS isn't changed"
+    assert _all_rows(database) == before
+    assert (coros.add_calls, coros.remove_calls, coros.calls) == ([], [], [])
+
+
+def test_a_practice_run_on_a_done_run_night_reports_would_save_one_done_and_reads_no_splits(backend_db, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    user_id, today, coros, _, _ = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
+    before = _all_rows(database)
+    from backend.nightly import run_nightly
+
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), practice=True)
+
+    assert "would save: 1 done, 0 missed, 1 unplanned run(s)" in capsys.readouterr().out.splitlines(), backend_name
+    assert _all_rows(database) == before  # the planned run is still planned, no one-off row
+    assert coros.detail_calls == []
+
+
+@pytest.mark.parametrize("last_day_off, resumes", [(0, True), (1, False)], ids=["resume due", "not yet due"])
+def test_a_practice_run_on_a_paused_night_writes_nothing_and_skips_the_calendar(
+    backend_db, monkeypatch, capsys, last_day_off, resumes
+):
+    database, backend_name, _, _ = backend_db
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    user_id, plan_id = _one_user_with_runs(
+        database, dict(day=melbourne_day(1), workout_id="tomorrow", steps_json=json.dumps(easy_run_steps(30)))
+    )
+    database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
+                     (melbourne_day(-3), melbourne_day(last_day_off), plan_id))
+    coros = FakeCorosCalendar()
+    coros.add_existing(2, "Cadence · Old run · 30 min", 1800)  # a real resume night's sync would remove it
+    coros.install(monkeypatch)
+    before = _all_rows(database)
+    from backend.nightly import run_nightly
+
+    run_nightly(database, CREDS, user_id, melbourne_today(), practice=True)
+
+    out = capsys.readouterr().out.splitlines()
+    assert (f"would resume the plan from {melbourne_day(1)}" in out) is resumes, backend_name
+    assert ("calendar preview skipped: the runs would move first" in out) is resumes
+    assert _all_rows(database) == before  # still paused, nothing moved
+    today = str(melbourne_happen_day(0))
+    assert coros.raw_calls == [(today, today)]  # only today's links: the coming week isn't read
+    assert (coros.schedule_calls, coros.add_calls, coros.remove_calls) == ([], [], [])
+
 
 def test_cli_failed_planner_syncs_the_unchanged_week_then_exits_1_with_a_fixed_message(
     backend_db, monkeypatch, capsys
@@ -554,7 +650,7 @@ def test_cli_failed_planner_syncs_the_unchanged_week_then_exits_1_with_a_fixed_m
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
@@ -597,7 +693,7 @@ def test_cli_unreadable_coros_daily_records_asks_no_coach_syncs_the_week_then_ex
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     out, err = capsys.readouterr()
     assert (exit_info.value.code, err.strip()) == (1, f"error: {message}")
@@ -684,7 +780,7 @@ def test_cli_database_failure_while_saving_the_changes_saves_nothing_and_exits_1
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     assert (exit_info.value.code, capsys.readouterr().err.strip()) == (1, "error: run_nightly: database request failed")
     assert len(client.calls) == 1
@@ -910,7 +1006,7 @@ def test_cli_coros_failure_on_a_resume_night_exits_1_with_a_fixed_message_after_
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
@@ -941,7 +1037,7 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
     coros.install(monkeypatch)
     nightly = _install_cli(monkeypatch, database)
 
-    nightly.main()
+    nightly.main([])
 
     lines = capsys.readouterr().out.splitlines()
     assert lines[:3] == [
@@ -967,7 +1063,7 @@ def test_cli_without_exactly_one_user_exits_1_before_reading_coros(backend_db, m
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.strip() == "error: run_nightly: expected exactly one user"
@@ -1009,7 +1105,7 @@ def test_nightly_reads_the_current_plans_weekly_split_and_stops_on_a_week_with_n
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     err = capsys.readouterr().err.strip()
     assert exit_info.value.code == 1
@@ -1031,7 +1127,7 @@ def test_cli_coros_failure_exits_1_without_showing_the_error_text(backend_db, mo
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
@@ -1047,7 +1143,7 @@ def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypat
     nightly = _install_cli(monkeypatch, database)
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.strip() == "error: run_nightly: database request failed"
@@ -1074,7 +1170,7 @@ def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypa
     monkeypatch.setattr(nightly, "get_secrets", unreadable_secret)
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main()
+        nightly.main([])
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1

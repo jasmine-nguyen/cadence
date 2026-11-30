@@ -11,19 +11,23 @@ calendar for tomorrow plus 6 days; a paused night writes nothing to COROS. A fai
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
-Run from the repo root:  python -m backend.nightly
+A practice run (`--practice`) reads and decides the same way, then prints what a real run would save,
+resume, ask and change on COROS ("would …" lines) and writes nothing. It never asks the planner.
+
+Run from the repo root:  python -m backend.nightly [--practice]
 """
 
+import argparse
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliError, CliStage, cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
-from backend.plan_adjustment import adjust_tonight
-from backend.plan_pause import read_pause_state, resume_if_due
+from backend.plan_adjustment import adjust_tonight, planner_skip_reason
+from backend.plan_pause import read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -45,6 +49,7 @@ class NightlyResult:
     needs_planner: bool
     weekly_split: WeeklySplit | None
     changes: int | None = None  # saved plan changes; None when the planner wasn't asked
+    practice: bool = False  # a practice run: nothing saved, COROS unchanged
 
     def summary(self) -> str:
         """Counts and the planner decision only: no titles, minutes or health data (it goes to the logs)."""
@@ -55,17 +60,21 @@ class NightlyResult:
         return f"{counts}, {len(self.comparison.extras)} extra; {planner}{changes}"
 
 
+PRACTICE_BANNER = "PRACTICE RUN: nothing is saved and COROS isn't changed"
+
+
 def _minutes(value) -> str:
     return "?" if value is None else f"{value:g}"
 
 
 def run_nightly(database: Database, creds: dict, user_id: str, today: date, client=None,
-                stage: CliStage | None = None) -> NightlyResult:
+                stage: CliStage | None = None, practice: bool = False) -> NightlyResult:
     """Compare today's plan with today's COROS activities and save each workout's result.
 
     Prints the weekly split, one line per outcome and extra, then the saved counts. Rerunning on the
     same day is safe: it writes the same values, and only ever turns missed into done, and the planner
     is asked at most once a night. `client` is the Claude client (tests); `stage` names main's error stage.
+    `practice`: print "would …" lines instead of saving, resuming, asking the planner or writing to COROS.
     """
     split = read_weekly_split(database, user_id)
     if split is None:
@@ -80,14 +89,21 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
-    save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
+    if not practice:
+        save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     runs = len(comparison.unplanned_runs)
-    print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
+    saved = "would save" if practice else "saved"
+    print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
 
-    result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split)
+    result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split, practice=practice)
     if pause.paused:
         print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
+        if practice:
+            if resume_due(today, pause):
+                print(f"would resume the plan from {today + timedelta(days=1)}")
+                print("calendar preview skipped: the runs would move first")
+            return result  # a paused night has no sync either way
         resumed = resume_if_due(database, user_id, today, pause)
         if not resumed:
             return result  # a paused plan's runs stay off COROS: no sync
@@ -97,15 +113,27 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     elif not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
     planner_failure = None
-    if result.needs_planner:
+    if result.needs_planner and practice:
+        _preview_planner(database, user_id)
+    elif result.needs_planner:
         print("run_nightly: planner needed")
         if stage is not None:
             stage.name = "planner"
         planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, coros, client, result)
-    _sync_calendar(database, creds, user_id, today, coros)  # after the adjustment: the watch gets the new week
+    _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the watch gets the new week
     if planner_failure:
         raise PlannerError(f"planner failed (status={planner_failure})")
     return result
+
+
+def _preview_planner(database: Database, user_id: str) -> None:
+    """A practice run's planner line: the same skip rules as a real run, and never a call."""
+    skip = planner_skip_reason(database, user_id)
+    if skip:
+        print(f"run_nightly: {skip}, no planner call")
+    else:
+        print("would ask the planner (not asked in a practice run); the calendar preview below is the week before"
+              " any change")
 
 
 def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
@@ -138,16 +166,23 @@ def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, li
     return splits
 
 
-def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession) -> None:
+def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession,
+                   dry_run: bool = False) -> None:
     try:
-        sync_calendar(database, creds, user_id, today, coros=coros)
+        sync_calendar(database, creds, user_id, today, dry_run, coros=coros)
     except (CorosWriteError, TursoError, sqlite3.Error):  # main reports these with their own fixed messages
         raise
     except Exception as error:  # coros-mcp login or list errors: name the stage, keep their text out
         raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
 
 
-def main() -> NightlyResult:
+def main(argv: list[str] | None = None) -> NightlyResult:
+    parser = argparse.ArgumentParser(description="The nightly check: save today's results, adjust and sync COROS.")
+    parser.add_argument("--practice", action="store_true",
+                        help="print what a real run would change; save and write nothing")
+    args = parser.parse_args(argv)
+    if args.practice:
+        print(PRACTICE_BANNER)
     with cli_failures((WeeklySplitError, CorosSyncError, PlannerError), prefix="run_nightly: ") as stage:  # none holds secrets
         secrets = get_secrets()
         if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
@@ -156,7 +191,8 @@ def main() -> NightlyResult:
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, None, hint=None)  # no --user-id flag on the nightly run
         stage.name = "COROS read"
-        return run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date(), stage=stage)
+        return run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date(), stage=stage,
+                           practice=args.practice)
 
 
 if __name__ == "__main__":

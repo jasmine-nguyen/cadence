@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import activity_history
 from backend.db import Database
+from backend.plan_overview import build_plan_overview
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
 
@@ -117,6 +118,11 @@ def post_workout_skip(database: Database, request: Request) -> Response:
     return Response(status, body)
 
 
+def get_plan(database: Database, request: Request) -> Response:
+    """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
+    return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -126,6 +132,7 @@ ROUTES: dict[str, Handler] = {
     "GET /today": get_today,
     "GET /workouts/{id}": get_workout,
     "POST /workouts/{id}/skip": post_workout_skip,
+    "GET /plan": get_plan,
 }
 
 

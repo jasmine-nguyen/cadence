@@ -61,6 +61,8 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
 
   const isToday = day.status === 'today';
   const isDone = day.status === 'done';
+  // Missed or on hold: muted, never draggable.
+  const isMuted = day.status === 'skipped' || day.status === 'onhold';
 
   if (day.type === 'rest') {
     return (
@@ -84,7 +86,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
   const iconColor = day.type === 'long' ? colors.gold : isToday ? colors.accentCyan : colors.textSecondary;
 
   return (
-    <View style={[styles.row, dimmed && styles.dim]}>
+    <View style={[styles.row, (dimmed || isMuted) && styles.dim]}>
       <DayColumn day={day} />
       <Pressable
         onLongPress={onLongPress}
@@ -117,7 +119,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
             </Text>
           ) : null}
         </View>
-        {showGrip && !isDone ? <GripDots size={16} color={colors.textMuted} /> : null}
+        {showGrip && !isDone && !isMuted ? <GripDots size={16} color={colors.textMuted} /> : null}
       </Pressable>
     </View>
   );
