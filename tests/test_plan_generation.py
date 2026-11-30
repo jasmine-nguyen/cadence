@@ -5,7 +5,7 @@ faked: the Claude client (or `generate_plan` itself in `main`), COROS (`sync_cal
 """
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -578,3 +578,80 @@ def test_main_keeps_the_saved_plan_when_the_coros_sync_fails(backend_db, env_cla
     assert len(_saved_workouts(database, user_id)) == 40
     err = capsys.readouterr().err
     assert "error: COROS sync failed (RuntimeError)" in err and "secret-token" not in err
+
+
+# The app's background build steps through analysing → paces (Claude) → scheduling (save) → syncing (COROS) and
+# records how it ended. A COROS failure still ends done (the plan is saved; the nightly check adds the week) with the
+# watch not synced. A failed reply ends failed with nothing saved or synced. A build no longer running (e.g. already
+# marked failed) asks nothing. The output never holds her goal's health values.
+@pytest.mark.parametrize("reply, sync_error, already_failed, status, watch_synced, asks", [
+    (json.dumps(sample_plan()), None, False, "done", 1, 1),
+    (json.dumps(sample_plan()), RuntimeError("secret-token"), False, "done", 0, 1),
+    ("{not json", None, False, "failed", None, 2),
+    (json.dumps(sample_plan()), None, True, "failed", None, 0),
+], ids=["synced", "coros_fails", "reply_fails", "no_longer_running"])
+def test_run_generation_steps_through_the_build_and_records_how_it_ended(
+        backend_db, monkeypatch, capsys, reply, sync_error, already_failed, status, watch_synced, asks):
+    from backend import plan_generation_runs  # imported here so the rest of the file runs without it
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    goal = sample_goal(injuries=["left knee"], age=34, health_conditions=["asthma"])
+    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+    if already_failed:
+        plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
+
+    def current_step():
+        return database.execute("SELECT step FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["step"]
+
+    client = FakeClient(text=reply)
+    create = client.beta.messages.create
+    steps_seen = []
+
+    def create_noting_step(**kwargs):
+        steps_seen.append(current_step())
+        return create(**kwargs)
+
+    client.beta.messages.create = create_noting_step
+    synced = []
+
+    def fake_sync(database, creds, sync_user, today, *args, **kwargs):
+        steps_seen.append(current_step())
+        synced.append((sync_user, today, len(_saved_workouts(database, user_id))))
+        if sync_error:
+            raise sync_error
+
+    monkeypatch.setattr(plan_generation, "sync_calendar", fake_sync)
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert len(client.calls) == asks, backend_name
+    [run] = database.execute(
+        "SELECT status, plan_id, watch_synced FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert (run["status"], run["watch_synced"]) == (status, watch_synced)
+    plans = database.execute("SELECT id, status, start_date FROM plans WHERE user_id = ?", (user_id,))
+    if status == "done":
+        assert steps_seen == ["paces", "syncing"]
+        assert synced == [(user_id, date(2026, 11, 18), 40)]  # saved before the sync, like the command
+        assert plans == [{"id": run["plan_id"], "status": "active", "start_date": "2026-11-23"}]
+    else:
+        assert synced == [] and plans == [] and _saved_workouts(database, user_id) == []
+    output = capsys.readouterr()
+    for private in ("knee", "asthma", "secret-token"):
+        assert private not in output.out + output.err
+
+
+def test_run_generation_asks_nothing_for_a_build_started_more_than_16_minutes_ago(backend_db):
+    # Lambda can deliver the start late; a build past the stale limit already shows failed in the app.
+    from backend import plan_generation_runs
+
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    started = datetime.now(timezone.utc) - plan_generation_runs.STALE_AFTER - timedelta(minutes=1)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), started)
+    client = FakeClient(text=json.dumps(sample_plan()))
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert client.calls == []
+    assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == []

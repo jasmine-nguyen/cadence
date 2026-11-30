@@ -65,6 +65,12 @@ data "aws_iam_policy_document" "api" {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.cadence.arn]
   }
+
+  # Start the plan build (plan_generation.tf) and nothing else.
+  statement {
+    actions   = ["lambda:InvokeFunction"]
+    resources = [aws_lambda_function.plan_generation.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "api" {
@@ -86,8 +92,9 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.cadence.arn
-      PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
+      CADENCE_AWS_SECRET_ID            = aws_secretsmanager_secret.cadence.arn
+      CADENCE_PLAN_GENERATION_FUNCTION = aws_lambda_function.plan_generation.function_name
+      PYTHON_KEYRING_BACKEND           = "keyring.backends.null.Keyring"
     }
   }
 

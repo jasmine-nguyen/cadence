@@ -52,7 +52,7 @@ cadence/
 ├── docs/                     # conventions (decision records: Jas's Obsidian vault, projects/cadence/adr/)
 ├── backend/
 │   ├── nightly.py            # run_nightly() — all logic, no AWS knowledge
-│   ├── handler.py            # thin Lambda handlers: handler (nightly) and api_handler (app's server)
+│   ├── handler.py            # thin Lambda handlers: handler (nightly), api_handler (app's server), plan_generation_handler (app's plan build)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
 │   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
 │   ├── plan_overview.py      # the Plan screen's reply (GET /plan), read-only
@@ -164,6 +164,7 @@ Follow these for every Python file and environment variable you name:
 - Splits come from `fetch_activity_detail`'s lap group with `lapDistance` 100000 (the watch's automatic 1 km laps; `type` -1 is the whole run). Lap distances are in cm and lap `time` in hundredths of a second with pauses left out. Without a 1 km group (a structured workout's per-step laps aren't confirmed to have one), the first other non-whole-run group is cut into km, assuming even pace inside a lap.
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night, paused nights included (that's what takes a paused plan's runs off the watch).
 - The app's server (`backend/app_api.py`) takes the user from the login's `sub` only, never from the request, and serves only the email in the secret key `CADENCE_API_ALLOWED_EMAIL` (others get 403, no row written), so the nightly job keeps exactly one user.
+- The app builds a plan through `POST /plan/generate`: a background Lambda from the same zip (`plan_generation_handler`), one run at a time, never retried; the API Lambda itself still never calls COROS or Claude. Progress is in `plan_generation_runs` (`GET /plan/generate`); its `goal_json` holds health data and is never returned or logged.
 - The app skips a run with `POST /workouts/{id}/skip` (planned, today or later, active plan only). A skipped run is never turned missed, never goes to the planner, and leaves the watch from tomorrow on; today's entry stays on the watch, and the skip sheet tells her so (`onWatchToday`). Today shows a skipped day as a rest day. If she runs a skipped day anyway, the nightly check saves it as an unplanned one-off; the skipped row stays skipped.
 - The app logs in with plain HTTPS calls to Cognito (`src/auth/cognito.ts`, no Amplify). The refresh token and email live in the iOS keychain (`expo-secure-store`); the ID token stays in memory. Server calls go through `src/api/server.ts`, which sends the **ID token** (the server refuses the access token). MFA is off, so emailed codes are only for confirming a new account or resetting a password.
 - Settings save through `PATCH /me` (units, reminder time with null = off, shoe threshold); sign out also revokes the refresh token.
