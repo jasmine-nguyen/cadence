@@ -296,6 +296,9 @@ the same database, and `app_api.handle_request` runs the route.
   needs exactly one user. A missing key refuses everyone.
 - **First `GET /me`** creates the `users` row from the login. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
+- **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM', null = off) and
+  `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
+  value gets 400 `{"error": "bad settings"}` and nothing changes; no row yet gets 404.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
   `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
@@ -364,7 +367,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
-| `GET /settings`, `PATCH /settings` | `SettingsState` | CAD-10 |
+| `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
 The app's login screens are CAD-11.
 
