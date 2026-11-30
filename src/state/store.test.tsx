@@ -6,6 +6,7 @@ import { clearSession } from '@/auth/session';
 import { fetchMe, Me, ServerError, updateMe } from '@/api/server';
 import { seedSettings } from '@/state/data';
 import { StoreProvider, useStore } from '@/state/store';
+import { replyWith, restoreFetch } from '@/test-support/cognito';
 import { meReply } from '@/test-support/server';
 
 jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);
@@ -65,6 +66,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
+afterEach(restoreFetch);
 
 const offline = () => new AuthError('offline', OFFLINE_MESSAGE);
 
@@ -96,14 +98,10 @@ test('[A5] signing out while /me is still on its way keeps the settings cleared'
 
 test('[A6] logging in loads her saved settings', async () => {
   await renderStore();
-  const fetchSpy = jest.spyOn(globalThis, 'fetch' as never).mockResolvedValue({
-    ok: true,
-    json: async () => ({ AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } }),
-  } as never);
+  replyWith(200, { AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } });
   mockFetchMe.mockResolvedValueOnce(meReply({ units: 'mi', reminderTime: '18:00', shoeThresholdKm: 700 }));
   await act(async () => store.logIn('jas@example.test', 'secret-pass'));
   expect(store.settings).toMatchObject({ units: 'mi', dailyReminder: true, shoeThresholdKm: 700 });
-  fetchSpy.mockRestore();
 });
 
 test('[A1] a change shows straight away, saves as the server change, and keeps the saved value', async () => {
