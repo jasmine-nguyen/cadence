@@ -2,17 +2,17 @@
 Claude in one delimited data block that untrusted text can't break out of, under the coaching rules."""
 
 import json
-import re
 
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners.claude import ClaudePlanner
+from tests.support.fake_claude_client import tagged_block
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES, sample_split
 
 
 def _data_block(data):
     user = ClaudePlanner(client=None).build_request(data, PLAN_DATES, sample_split())["messages"][0]["content"]
-    return user, re.search(r"<coros_data>(.*?)</coros_data>", user, re.S).group(1)
+    return user, tagged_block(user, "coros_data")
 
 
 def test_data_block_is_valid_json_of_the_reader_data():
@@ -70,7 +70,7 @@ def test_new_plan_request_carries_the_coaching_rules_and_the_plan_shape_and_fenc
     # The goal goes in one delimited block that a goal value can't close early.
     user = request["messages"][0]["content"]
     assert user.count("<plan_request>") == 1 and user.count("</plan_request>") == 1
-    block = re.search(r"<plan_request>(.*?)</plan_request>", user, re.S).group(1)
+    block = tagged_block(user, "plan_request")
     assert json.loads(block) == PLAN_GOAL
 
 
@@ -114,7 +114,7 @@ def test_adjustment_request_carries_the_coaching_rules_and_the_reply_shape_and_f
     # The night goes in one delimited block that a workout title can't close early.
     user = request["messages"][0]["content"]
     assert user.count("<nightly_data>") == 1 and user.count("</nightly_data>") == 1
-    block = re.search(r"<nightly_data>(.*?)</nightly_data>", user, re.S).group(1)
+    block = tagged_block(user, "nightly_data")
     assert json.loads(block) == NIGHT
 
 

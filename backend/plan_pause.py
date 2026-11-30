@@ -21,6 +21,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
+from backend.planned_workouts import COPY_COLUMNS, copied_workout_insert, replace_workout_update
 from backend.planned_workouts import plan_week_number
 from backend.secrets import get_secrets
 
@@ -109,8 +110,7 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     paused_on = date.fromisoformat(plan["paused_on"])
     shift = (first_day - paused_on).days  # at least 1: paused_on <= today < first_day
     rows = database.execute(
-        "SELECT id, type, title, steps_json, planned_duration_s, planned_distance_km, session_type, why_today,"
-        " scheduled_date FROM workouts"
+        f"SELECT id, scheduled_date, {', '.join(COPY_COLUMNS)} FROM workouts"
         " WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ? ORDER BY scheduled_date",
         (plan["id"], plan["paused_on"]),
     )
@@ -124,14 +124,9 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
         (adjustment_id, user_id, plan["id"], f"Back after {shift} days off: the rest of the plan moved {shift} days later.", now),
     )]
     # Old rows first: the one-live-workout-per-day index would refuse a new row on a still-planned day.
-    statements += [("UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (row["id"],)) for row, _ in moved]
-    statements += [(
-        "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
-        " planned_duration_s, planned_distance_km, session_type, why_today, status, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)",
-        (str(uuid.uuid4()), user_id, plan["id"], adjustment_id, day, row["type"], row["title"], row["steps_json"],
-         row["planned_duration_s"], row["planned_distance_km"], row["session_type"], row["why_today"], now),
-    ) for row, day in moved]
+    statements += [replace_workout_update(row["id"]) for row, _ in moved]
+    statements += [copied_workout_insert(row, user_id, plan["id"], adjustment_id, day, row["why_today"], now)
+                   for row, day in moved]
     statements.append(("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL WHERE id = ?", (plan["id"],)))
     database.batch(statements)  # one transaction on both back ends
 
@@ -140,12 +135,17 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     return ResumeSummary(first_day.isoformat(), shift, len(moved), past_target, _left_off(database, plan, paused_on))
 
 
+def resume_due(today: date, state: PauseState) -> bool:
+    """Whether today is the pause's last day off (or later: a missed night), so tonight resumes the plan."""
+    return bool(state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until)
+
+
 def resume_if_due(database: Database, user_id: str, today: date, state: PauseState) -> ResumeSummary | None:
-    """Resume from tomorrow when today is the pause's last day off (or later: a missed night), else None.
+    """Resume from tomorrow when `resume_due`, else None.
 
     An overdue resume still starts tomorrow, so the runs move further: the conservative choice.
     """
-    if not (state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until):
+    if not resume_due(today, state):
         return None
     return resume_plan(database, user_id, today, today + timedelta(days=1))
 

@@ -111,6 +111,11 @@ export const NEXT_GOALS: { value: GoalType; label: string }[] = [
   { value: '10k', label: 'Train for 10K' },
 ];
 
+/** The goal's headline, e.g. "Run 5K continuously". */
+export function goalTitle(goal: GoalType): string {
+  return NEXT_GOALS.find((g) => g.value === goal)?.label ?? '';
+}
+
 export function nextGoalOptions(finished: GoalType) {
   return NEXT_GOALS.filter((g) => g.value !== finished);
 }

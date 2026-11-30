@@ -14,7 +14,6 @@ Cost: each run is one paid Claude call (Opus, likely under $1), two if the first
 """
 
 import argparse
-import json
 import math
 import sys
 import uuid
@@ -27,9 +26,9 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
+from backend.planned_workouts import planner_workout_insert
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
-from backend.workout_steps import block_seconds, coros_steps
 from backend.workout_planner import format_failure
 from backend.workout_planners.claude import ask_claude
 
@@ -131,11 +130,8 @@ def _check_no_current_plan(database: Database, user_id: str, start_date: str) ->
         raise PlanGenerationError("an old plan still has planned runs; nothing was asked or saved")
 
 
-RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type; every other run session is 'run'
-
-
 def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
-    """Save a checked plan and its runs in one transaction. Returns (plan id, runs saved, strength sessions left out).
+    """Save a checked plan, its weeks and its runs in one transaction. Returns (plan id, runs saved, strength sessions left out).
 
     Strength sessions wait for ADR-007: workouts.type has no strength, so they're counted and skipped.
     """
@@ -147,13 +143,11 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
          goal["start_date"], goal["weeks_total"], plan["rationale"], created_at),
     )]
     runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
+    statements += [planner_workout_insert(workout, user_id, plan_id, None, created_at) for workout in runs]
     statements += [(
-        "INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, steps_json, planned_duration_s,"
-        " session_type, why_today, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)",
-        (str(uuid.uuid4()), user_id, plan_id, workout["date"], RUN_TYPES.get(workout["session_type"], "run"),
-         workout["title"], json.dumps(coros_steps(workout["blocks"])), block_seconds(workout["blocks"]),
-         workout["session_type"], workout["why_today"], created_at),
-    ) for workout in runs]
+        "INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)",
+        (plan_id, week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]),
+    ) for week in plan["weeks"]]
     database.batch(statements)  # one transaction on both back ends: a failure saves nothing
     return plan_id, len(runs), len(plan["workouts"]) - len(runs)
 
@@ -183,7 +177,7 @@ def format_plan(result: dict) -> str:
     plan = result["plan"]
     lines = []
     for week in plan.get("weeks", []):
-        lines += ["", f"Week {week.get('week')} · {week.get('phase')}{' · deload' if week.get('deload') else ''}"
+        lines += ["", f"Week {week.get('week')} · {week.get('title')} · {week.get('phase')}{' · deload' if week.get('deload') else ''}"
                       f" · {week.get('weekly_run_min')} run min · {week.get('focus')}"]
         for workout in plan.get("workouts", []):
             if workout.get("week") != week.get("week"):

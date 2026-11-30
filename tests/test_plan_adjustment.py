@@ -1,20 +1,28 @@
-"""The nightly adjustment preview (`backend/plan_adjustment.py`): ask Claude whether tonight's plan needs
-changing, and print the decision. Read-only: nothing is saved or written to COROS.
+"""The nightly adjustment (`backend/plan_adjustment.py`): ask Claude whether tonight's plan needs changing.
+The preview prints the decision for example nights; `adjust_tonight` builds tonight's data from the database
+and COROS and saves the checked changes.
 
-Seam: `adjust_plan(creds, situation, client=...)` and `format_adjustment(result)`. Only the Claude client
-(network) is faked.
+Seam: `adjust_plan(creds, situation, client=...)`, `format_adjustment(result)` and
+`adjust_tonight(database, creds, user_id, today, comparison, coros, client=..., now=...)`. Only the system
+boundaries are faked: the Claude client, coros-mcp and Turso.
 """
 
 import json
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
-from backend import plan_adjustment
+from backend import db, plan_adjustment
+from backend.coros_client import CorosSession
+from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
-from tests.support.fake_claude_client import FakeClient
+from backend.workout_steps import block_seconds, coros_steps
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.fake_claude_client import FakeClient, tagged_block
+from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
-from tests.support.plan_replies import sample_adjustment, sample_situation
+from tests.support.plan_replies import change, sample_adjustment, sample_plan, sample_situation
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -195,3 +203,401 @@ def test_main_with_one_name_asks_once_for_that_night_dated_in_melbourne(fake_cla
     (_, situation), = calls
     assert situation == plan_adjustment.example_situations(date(2026, 11, 29))["missed_run"]
     assert (situation["today"], situation["is_sunday"]) == ("2026-11-29", True)
+
+
+def _nightly_data(request: dict) -> dict:
+    content = request["messages"][0]["content"]
+    return json.loads(tagged_block(content, "nightly_data"))
+
+
+def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_replacing_old_runs(
+        backend_db, monkeypatch):
+    # Tuesday 24 Nov, plan week 2 (the plan starts Mon 16 Nov): today's easy run was missed, and she ran 30 min
+    # from another entry. The coach moves today's run to Wednesday and Thursday's run to Friday.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id, plan_id, today_run, thursday_run = new_id(), new_id(), new_id(), new_id()
+    steps = json.dumps(easy_run_steps(30))
+    database.batch([
+        user_row(user_id), plan_row(plan_id, user_id),
+        workout_row(user_id, plan_id, day="2026-11-24", status="missed", workout_id=today_run, title="Easy run",
+                    steps_json=steps, planned_duration_s=1800, session_type="easy_run",
+                    coros_name="Cadence · Easy run · 30 min"),
+        workout_row(user_id, plan_id, day="2026-11-26", workout_id=thursday_run, title="Easy run",
+                    steps_json=steps, planned_duration_s=1800, session_type="easy_run",
+                    coros_name="Cadence · Easy run · 30 min"),
+    ])
+    coros_fake = FakeCorosCalendar()
+    coros_fake.daily_records = [SimpleNamespace(date="20261124", avg_sleep_hrv=56, baseline=55, rhr=58,
+                                                training_load=35, training_load_ratio=1.0)]
+    coros_fake.install(monkeypatch)
+    comparison = DayComparison(
+        outcomes=[WorkoutOutcome(today_run, "Easy run", "missed", None, 30.0, None, None)],
+        extras=[{"date": "2026-11-24", "sport_name": "Running", "minutes": 30, "distance_km": 3.1, "avg_hr": 141,
+                 "max_hr": 155, "training_load": 30, "name": "Runna Easy", "activity_id": "act-77",
+                 "sport_type": 100, "duration_s": 1800}],
+    )
+    moved_reason = "Shifted from yesterday — no stress, the week still works."
+    rest_reason = "Keeps a rest day after Wednesday."
+    reply = {"no_change": False, "summary": "Moved the missed run.", "changes": [
+        dict(change("move", today_run, "2026-11-24", "2026-11-25"), reason=moved_reason),
+        dict(change("move", thursday_run, "2026-11-26", "2026-11-27"), reason=rest_reason),
+    ]}
+    client = FakeClient(text=json.dumps(reply))
+
+    outcome = plan_adjustment.adjust_tonight(
+        database, dict(COROS_CREDS, **CREDS), user_id, date(2026, 11, 24), comparison, CorosSession(COROS_CREDS),
+        client=client, now=datetime(2026, 11, 24, 11, 0, tzinfo=timezone.utc))  # 22:00 in Melbourne
+
+    assert (outcome.ok, outcome.status, len(outcome.changes)) == (True, "ok", 2), outcome
+
+    # Tonight's data: how today went, the coming week with plan weeks, recent health signals and the extra run
+    # (date, sport and minutes only: no heart rate or activity id). No cycle source yet.
+    (request,) = client.calls
+    data = _nightly_data(request)
+    assert (data["today"], data["is_sunday"], data["plan_start_date"]) == ("2026-11-24", False, "2026-11-16")
+    (today_outcome,) = data["today_outcomes"]
+    assert {key: today_outcome.get(key) for key in ("workout_id", "date", "status", "session_type", "duration_min")} \
+        == {"workout_id": today_run, "date": "2026-11-24", "status": "missed", "session_type": "easy_run",
+            "duration_min": 30}
+    (upcoming,) = data["upcoming"]
+    assert {key: upcoming.get(key) for key in ("workout_id", "date", "week", "session_type", "duration_min")} == {
+        "workout_id": thursday_run, "date": "2026-11-26", "week": 2, "session_type": "easy_run", "duration_min": 30}
+    assert [day["sleep_hrv"] for day in data["daily"]] == [56]
+    assert data["unplanned_runs"] == [{"date": "2026-11-24", "sport_name": "Running", "minutes": 30}]
+    assert "cycle" not in data and "act-77" not in request["messages"][0]["content"]
+    # The signed-off rule: a missed run she ran about as long anyway counts as done.
+    assert "ran anyway" in request["system"]
+
+    # Saved, replacing rather than editing: today's row stays missed, Thursday's is replaced, and each moved run
+    # is a new row carrying its own adjustment, with the change's reason as WHY TODAY.
+    rows = database.execute(
+        "SELECT scheduled_date, status, title, steps_json, session_type, why_today, adjustment_id, plan_id"
+        " FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))
+    assert [(r["scheduled_date"], r["status"]) for r in rows] == [
+        ("2026-11-24", "missed"), ("2026-11-25", "planned"), ("2026-11-26", "replaced"), ("2026-11-27", "planned")]
+    adjustments = {a["id"]: a for a in database.execute(
+        "SELECT id, plan_id, source, kind, reason, used_ai FROM adjustments WHERE user_id = ?", (user_id,))}
+    assert len(adjustments) == 2
+    for row, why in ((rows[1], moved_reason), (rows[3], rest_reason)):
+        assert (row["title"], row["steps_json"], row["session_type"], row["plan_id"], row["why_today"]) == (
+            "Easy run", steps, "easy_run", plan_id, why)
+        saved = adjustments[row["adjustment_id"]]
+        assert (saved["plan_id"], saved["source"], saved["kind"], saved["reason"], saved["used_ai"]) == (
+            plan_id, "nightly", "missed", why, 1)
+    assert rows[1]["adjustment_id"] != rows[3]["adjustment_id"]
+
+
+# The plan starts Mon 16 Nov (core_rows.plan_row). Tuesday 24 Nov is plan week 2; 22:00 there is 11:00 UTC.
+TUESDAY = date(2026, 11, 24)
+TUESDAY_NIGHT = datetime(2026, 11, 24, 11, 0, tzinfo=timezone.utc)
+EASY_STEPS = json.dumps(easy_run_steps(30))
+_PLAN_RUN = sample_plan()["workouts"][0]  # 20 min: walk 5, run 10, walk 5
+
+
+def _seeded(backend_db, *workouts, plan_status="active"):
+    """A migrated database with one user and plan, plus `workouts`: (key, day, status[, session_type[, plan]])
+    with plan None for an ad-hoc row. Returns (database, user_id, plan_id, {key: workout id})."""
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id, plan_id = new_id(), new_id()
+    ids, rows = {}, [user_row(user_id), plan_row(plan_id, user_id, status=plan_status)]
+    for key, day, status, *rest in workouts:
+        session_type = rest[0] if rest else "easy_run"
+        in_plan = rest[1] if len(rest) > 1 else True
+        ids[key] = new_id()
+        rows.append(workout_row(user_id, plan_id if in_plan else None, day=day, status=status, workout_id=ids[key],
+                                steps_json=EASY_STEPS, planned_duration_s=1800, session_type=session_type,
+                                coros_name="Cadence · Easy run · 30 min" if in_plan else None))
+    database.batch(rows)
+    return database, user_id, plan_id, ids
+
+
+def _missed(workout_id):
+    return DayComparison(outcomes=[WorkoutOutcome(workout_id, "Easy run", "missed", None, 30.0, None, None)], extras=[])
+
+
+def _workouts(database, user_id):
+    return [(r["scheduled_date"], r["status"]) for r in database.execute(
+        "SELECT scheduled_date, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date, status", (user_id,))]
+
+
+def _adjust(database, user_id, comparison, client, monkeypatch, today=TUESDAY, now=TUESDAY_NIGHT, coros=None):
+    (coros or FakeCorosCalendar()).install(monkeypatch)
+    return plan_adjustment.adjust_tonight(database, dict(COROS_CREDS, **CREDS), user_id, today, comparison,
+                                          CorosSession(COROS_CREDS), client=client, now=now)
+
+
+def _new_run(day, session_type="easy_run", title="Easy run"):
+    """A planner workout for `day` whose why_today is change()'s reason, as the prompt asks."""
+    return dict(_PLAN_RUN, date=day, week=2, session_type=session_type,
+                title=title, why_today=change("add")["reason"])
+
+
+def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editing(backend_db, monkeypatch):
+    # [A2] Thursday's run is dropped, Saturday's becomes a long easy run, and Wednesday gains a run.
+    database, user_id, plan_id, ids = _seeded(
+        backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"),
+        ("sat", "2026-11-28", "planned"))
+    long_run = _new_run("2026-11-28", "long_easy_run", "Long easy run")
+    reply = sample_adjustment(
+        change("remove", ids["thu"], "2026-11-26", "2026-11-26"),
+        change("modify", ids["sat"], "2026-11-28", "2026-11-28", workout=long_run),
+        change("add", date="2026-11-25", workout=_new_run("2026-11-25")))
+    client = FakeClient(text=json.dumps(reply))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, [c["action"] for c in outcome.changes]) == (True, ["remove", "modify", "add"]), outcome
+    assert _workouts(database, user_id) == [
+        ("2026-11-24", "missed"), ("2026-11-25", "planned"), ("2026-11-26", "replaced"),
+        ("2026-11-28", "planned"), ("2026-11-28", "replaced")]
+    new = {r["scheduled_date"]: r for r in database.execute(
+        "SELECT scheduled_date, type, title, steps_json, planned_duration_s, session_type, why_today, adjustment_id"
+        " FROM workouts WHERE user_id = ? AND adjustment_id IS NOT NULL", (user_id,))}
+    saturday = new["2026-11-28"]
+    # The modified run's watch steps and length come from its blocks; its type from the session.
+    assert (saturday["type"], saturday["session_type"], saturday["title"]) == ("long", "long_easy_run", "Long easy run")
+    assert json.loads(saturday["steps_json"]) == coros_steps(long_run["blocks"])
+    assert saturday["planned_duration_s"] == block_seconds(long_run["blocks"]) == 1200
+    assert (new["2026-11-25"]["type"], new["2026-11-25"]["why_today"]) == ("run", change("add")["reason"])
+    adjustments = database.execute("SELECT id, kind, source, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
+    assert len(adjustments) == 3 and {(a["kind"], a["source"], a["used_ai"]) for a in adjustments} == {
+        ("missed", "nightly", 1)}
+    assert {r["adjustment_id"] for r in new.values()} < {a["id"] for a in adjustments}
+
+
+def test_adjust_tonight_saves_a_chain_of_moves_onto_days_the_same_reply_frees(backend_db, monkeypatch):
+    # [A3] Wednesday's run moves to Thursday while Thursday's moves to Friday: old rows go first, so the
+    # one-live-workout-per-day index lets both new rows in.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("today", "2026-11-24", "missed"), ("wed", "2026-11-25", "planned"),
+        ("thu", "2026-11-26", "planned"))
+    reply = sample_adjustment(change("move", ids["wed"], "2026-11-25", "2026-11-26"),
+                              change("move", ids["thu"], "2026-11-26", "2026-11-27"))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), FakeClient(text=json.dumps(reply)), monkeypatch)
+
+    assert outcome.ok, outcome
+    assert _workouts(database, user_id) == [
+        ("2026-11-24", "missed"), ("2026-11-25", "replaced"), ("2026-11-26", "planned"), ("2026-11-26", "replaced"),
+        ("2026-11-27", "planned")]
+
+
+@pytest.mark.parametrize("client_kwargs, ok, status, calls", [
+    ({"text": json.dumps(sample_adjustment(no_change=True))}, True, "ok", 1),
+    ({"text": "{not json"}, False, "malformed", 2),
+    ({"error": RuntimeError("boom")}, False, "api_error", 1),
+], ids=["no_change", "bad_reply_twice", "api_error"])
+def test_adjust_tonight_saves_nothing_for_no_change_or_a_failed_planner(backend_db, monkeypatch, client_kwargs, ok,
+                                                                        status, calls):
+    # [A4]
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
+    client = FakeClient(**client_kwargs)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, outcome.changes, len(client.calls)) == (ok, status, [], calls)
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+    assert database.execute("SELECT id FROM adjustments") == []
+
+
+def test_adjust_tonight_runs_once_a_night_and_again_the_next_night(backend_db, monkeypatch):
+    # [A5] A rerun the same Melbourne night asks nothing and saves nothing; the next night asks again.
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    assert _adjust(database, user_id, _missed(ids["today"]), FakeClient(text=move), monkeypatch).ok
+
+    rerun = FakeClient(text=move)
+    later = TUESDAY_NIGHT + timedelta(minutes=50)  # 22:50 the same night
+    outcome = _adjust(database, user_id, _missed(ids["today"]), rerun, monkeypatch, now=later)
+    assert (outcome.ok, outcome.status, rerun.calls) == (True, "skipped", [])
+    assert len(database.execute("SELECT id FROM adjustments")) == 1
+
+    # Just after midnight in Melbourne (13:00 UTC) is a new night.
+    assert plan_adjustment.adjusted_tonight(database, user_id, datetime(2026, 11, 24, 12, 59, tzinfo=timezone.utc))
+    assert not plan_adjustment.adjusted_tonight(database, user_id, datetime(2026, 11, 24, 13, 1, tzinfo=timezone.utc))
+
+
+def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db, monkeypatch):
+    # [A5] A resume or app edit saved today isn't the nightly check's adjustment: tonight still asks.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    database.execute("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+                     " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'x', 0, ?)",
+                     (new_id(), user_id, plan_id, TUESDAY_NIGHT.isoformat(timespec="seconds")))
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    assert _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch).status == "ok"
+    assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize("plan_status", ["paused", None], ids=["paused_plan", "no_plan"])
+def test_adjust_tonight_asks_nothing_without_an_active_plan(backend_db, monkeypatch, plan_status):
+    # [A6]
+    if plan_status:
+        database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), plan_status=plan_status)
+        comparison = _missed(ids["today"])
+    else:
+        database = backend_db[0]
+        db.apply_migrations(database)
+        user_id = new_id()
+        database.execute(*user_row(user_id))
+        comparison = DayComparison(outcomes=[], extras=[])
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    outcome = _adjust(database, user_id, comparison, client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, client.calls) == (True, "skipped", [])
+
+
+def test_a_failed_coros_daily_read_is_a_not_ok_night_with_only_the_error_type(backend_db, monkeypatch):
+    # [A7] The daily read's text could hold account details: only the type name comes back, nothing is asked.
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
+    monkeypatch.setattr(CorosSession, "list_daily_records",
+                        lambda self, first, last: (_ for _ in ()).throw(ConnectionError(COROS_CREDS["COROS_EMAIL"])))
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, outcome.error_type, client.calls) == (
+        False, "situation_error", "ConnectionError", [])
+    assert COROS_CREDS["COROS_EMAIL"] not in repr(outcome)
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
+def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life_events(backend_db, monkeypatch):
+    # [A8] Tuesday 24 Nov, plan week 2 (from Mon 23). Today's run was cut short. Ad-hoc runs, missed runs, last
+    # week's runs and runs beyond tomorrow + 6 days stay out; a row with no session type falls back to its type.
+    database, user_id, plan_id, ids = _seeded(
+        backend_db,
+        ("last_week", "2026-11-22", "done"), ("monday", "2026-11-23", "done", "intervals"),
+        ("monday_missed", "2026-11-23", "missed", "fartlek"),
+        ("adhoc_today", "2026-11-24", "done", "easy_run", False), ("today", "2026-11-24", "done"),
+        ("thu", "2026-11-26", "planned", None), ("adhoc", "2026-11-27", "planned", "easy_run", False),
+        ("last_day", "2026-12-01", "planned"), ("too_far", "2026-12-02", "planned"))
+    database.batch([(
+        "INSERT INTO life_events (id, user_id, kind, start_date, end_date, created_at)"
+        " VALUES (?, ?, ?, ?, ?, '2026-11-19T10:00:00+00:00')", (new_id(), user_id, kind, start, end))
+        for kind, start, end in (("sick", "2026-11-23", None), ("injury", "2026-11-20", "2026-11-23"),
+                                 ("period", "2026-11-24", "2026-11-26"), ("sick", "2026-11-25", None))])
+    comparison = DayComparison(outcomes=[
+        WorkoutOutcome(ids["today"], "Easy run", "partial", "act-1", 30.0, 18, None),
+        WorkoutOutcome(ids["adhoc_today"], "Easy run", "completed", "act-2", 30.0, 30, None)], extras=[])
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    assert _adjust(database, user_id, comparison, client, monkeypatch).ok
+    data = _nightly_data(client.calls[0])
+
+    assert [(o["workout_id"], o["status"], o["actual_min"], o["week"]) for o in data["today_outcomes"]] == [
+        (ids["today"], "done", 18, 2)]
+    assert data["week_so_far"] == [{"date": "2026-11-23", "week": 2, "session_type": "intervals"}]
+    assert [(u["workout_id"], u["week"], u["session_type"]) for u in data["upcoming"]] == [
+        (ids["thu"], 2, "run"), (ids["last_day"], 3, "easy_run")]
+    assert sorted((e["kind"], e["start_date"]) for e in data["life_events"]) == [
+        ("period", "2026-11-24"), ("sick", "2026-11-23")]
+
+
+def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_is_refused(backend_db, monkeypatch):
+    # [A9] Monday 23 Nov is day 1 of plan week 2. She ran Sunday (week 1) and Monday (cut short), so moving
+    # Thursday's run to Tuesday makes Sun, Mon, Tue: three run days in a row. Nothing may be saved.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("sunday", "2026-11-22", "done"), ("today", "2026-11-23", "done"), ("thu", "2026-11-26", "planned"))
+    comparison = DayComparison(outcomes=[WorkoutOutcome(ids["today"], "Easy run", "partial", "a", 30.0, 15, None)],
+                               extras=[])
+    reply = json.dumps(sample_adjustment(change("move", ids["thu"], "2026-11-26", "2026-11-24")))
+    client = FakeClient(text=reply)
+
+    outcome = _adjust(database, user_id, comparison, client, monkeypatch, today=date(2026, 11, 23),
+                      now=datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc))
+
+    assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
+    assert _workouts(database, user_id) == [("2026-11-22", "done"), ("2026-11-23", "done"), ("2026-11-26", "planned")]
+
+
+def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_cap(backend_db, monkeypatch):
+    # [A11] Monday 23 Nov is day 1 of plan week 2; Sunday's intervals were week 1. Swapping Friday's easy run for
+    # intervals is this week's first hard session, so it's saved.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("sunday", "2026-11-22", "done", "intervals"), ("today", "2026-11-23", "missed"),
+        ("fri", "2026-11-27", "planned"))
+    intervals = dict(_new_run("2026-11-27", "intervals", "Intervals"), week=2)
+    reply = json.dumps(sample_adjustment(change("modify", ids["fri"], "2026-11-27", "2026-11-27", workout=intervals)))
+    client = FakeClient(text=reply)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch, today=date(2026, 11, 23),
+                      now=datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc))
+
+    assert (outcome.ok, len(client.calls)) == (True, 1), outcome
+    assert _nightly_data(client.calls[0])["week_so_far"] == [
+        {"date": "2026-11-22", "week": 1, "session_type": "intervals"}]
+
+
+def test_a_move_after_an_unplanned_run_yesterday_and_a_run_today_making_three_in_a_row_is_refused(
+        backend_db, monkeypatch):
+    # [A12] Yesterday she ran from Runna's entry (saved as a done one-off, no plan) and ran today's planned run.
+    # Moving Thursday's run to tomorrow makes three run days in a row; nothing may be saved.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("sunday_missed", "2026-11-22", "missed"), ("sunday_ran", "2026-11-22", "done", "easy_run", False),
+        ("today", "2026-11-23", "done"), ("thu", "2026-11-26", "planned"))
+    comparison = DayComparison(outcomes=[WorkoutOutcome(ids["today"], "Easy run", "completed", "a", 30.0, 30, None)],
+                               extras=[])
+    client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["thu"], "2026-11-26", "2026-11-24"))))
+
+    outcome = _adjust(database, user_id, comparison, client, monkeypatch, today=date(2026, 11, 23),
+                      now=datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc))
+
+    assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
+    assert ("2026-11-24", "planned") not in _workouts(database, user_id)
+
+
+@pytest.mark.parametrize("today, later", [
+    # The coming 7 days end Tue 1 Dec, mid plan week 3 (Mon 30 Nov to Sun 6 Dec): Wednesday's run is past them.
+    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run"}]),
+    # They end Sun 6 Dec, the last day of plan week 3: nothing is past them.
+    (date(2026, 11, 29), []),
+], ids=["window_ends_mid_week", "window_ends_on_the_last_day"])
+def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_past_the_coming_7_days(
+        backend_db, monkeypatch, today, later):
+    # Ad-hoc runs and next plan week's runs stay out.
+    database, user_id, plan_id, _ = _seeded(
+        backend_db, ("wed", "2026-12-02", "planned"), ("adhoc", "2026-12-03", "planned", "easy_run", False),
+        ("next_week", "2026-12-07", "planned"))
+    database.execute("UPDATE plans SET days_per_week = 3, strength_days_per_week = 1 WHERE id = ?", (plan_id,))
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    assert _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client, monkeypatch, today=today).ok
+    data = _nightly_data(client.calls[0])
+
+    assert (data["weekly_split"], data["later_in_plan_week"]) == ({"run_days": 3, "strength_days": 1}, later)
+
+
+def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_with_nothing_saved(
+        backend_db, monkeypatch):
+    # Plan week 2 holds Mon (done), Thu, Sat and Sun: the plan's 4 run days. Today's missed run moved to
+    # Wednesday makes 5, on the first reply and the retry.
+    database, user_id, _, ids = _seeded(
+        backend_db, ("monday", "2026-11-23", "done"), ("today", "2026-11-24", "missed"),
+        ("thu", "2026-11-26", "planned"), ("sat", "2026-11-28", "planned"), ("sun", "2026-11-29", "planned"))
+    client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25"))))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, len(client.calls)) == (False, "invalid", 2), outcome
+    assert "week 2: 5 run days; the plan has 4" in json.dumps(client.calls[1]["messages"])
+    assert _workouts(database, user_id) == [("2026-11-23", "done"), ("2026-11-24", "missed"),
+                                            ("2026-11-26", "planned"), ("2026-11-28", "planned"),
+                                            ("2026-11-29", "planned")]
+    assert database.execute("SELECT id FROM adjustments") == []
+
+
+def test_a_plan_whose_split_cant_work_is_a_situation_error_without_asking_the_planner(backend_db, monkeypatch):
+    # [A4] 5 run days fits the database but not the weekly split's rules: the night stops before any planner call.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"))
+    database.execute("UPDATE plans SET days_per_week = 5 WHERE id = ?", (plan_id,))
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, outcome.error_type, client.calls) == (
+        False, "situation_error", "WeeklySplitError", [])

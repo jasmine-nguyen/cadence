@@ -49,9 +49,12 @@ function WeekChip({ chip }: { chip: PlanWeek['chip'] }) {
 }
 
 /** All weeks at a glance — one card per week with day pips. */
-export function MultiWeek({ weeks }: { weeks: PlanWeek[] }) {
+export function MultiWeek({ weeks, sessionsTotal }: { weeks: PlanWeek[]; sessionsTotal: number }) {
   return (
     <View style={styles.list}>
+      <Text variant="overline" color="textMuted" style={styles.summary}>
+        Your plan · {weeks.length} weeks · {sessionsTotal} sessions
+      </Text>
       {weeks.map((w) => (
         <View key={w.index} style={[styles.weekCard, w.chip === 'goal' && styles.weekCardGoal]}>
           <View style={styles.weekHead}>
@@ -77,7 +80,8 @@ export function MultiWeek({ weeks }: { weeks: PlanWeek[] }) {
 }
 
 const styles = StyleSheet.create({
-  list: { gap: 14 },
+  list: { gap: 14, paddingTop: 16 },
+  summary: { letterSpacing: 0.4 },
   weekCard: { backgroundColor: colors.card, borderRadius: radii.card, paddingVertical: 16, paddingHorizontal: 18 },
   weekCardGoal: { opacity: 0.85 },
   weekHead: {

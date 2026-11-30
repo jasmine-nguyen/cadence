@@ -55,12 +55,13 @@ cadence/
 │   ├── handler.py            # thin Lambda handlers: handler (nightly) and api_handler (app's server)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
 │   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
+│   ├── plan_overview.py      # the Plan screen's reply (GET /plan), read-only
 │   ├── coros_client.py
 │   ├── speediance_client.py  # pending ADR-007
 │   ├── workout_planner.py + workout_planners/claude.py
 │   ├── plan_generation.py    # new plan from config.yaml: saved, then COROS week (--dry-run prints it)
 │   ├── workout_steps.py      # planner blocks → coros-mcp heart-rate steps
-│   ├── plan_adjustment.py    # read-only preview of a nightly plan adjustment
+│   ├── plan_adjustment.py    # nightly plan adjustment: ask Claude, save the changes (+ example preview)
 │   ├── plan_validation.py    # checks planner replies (shape + coaching rules)
 │   ├── db.py
 │   ├── migrations/           # numbered SQL files, applied by python -m backend.db
@@ -150,18 +151,22 @@ Follow these for every Python file and environment variable you name:
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.
 - Run writes (add, remove) go through coros-mcp.
-- Planner replies (new plan, adjustment) pass `backend/plan_validation.py` (one retry, then `ok: False`). New plans and the suggested week are held to the plan's weekly split there; adjustments aren't yet. A caller that saves must treat not-ok as a failed run; turning it into a non-zero Lambda exit so the CAD-41 alarm emails belongs to the card that wires `adjust_plan` into `run_nightly` (`backend/nightly.py`).
+- Planner replies (new plan, adjustment) pass `backend/plan_validation.py` (one retry, then `ok: False`). New plans and the suggested week are held to the plan's weekly split there; adjustments too, per plan week they touch (counting the rest of a plan week past the coming 7 days). The nightly check asks the planner on flagged nights (once a night), saves the changes before the COROS sync, and treats not-ok as a failed night: it syncs the unchanged week, then exits non-zero so the CAD-41 alarm emails.
 - Cycle data is sensitive: pass only what the planner needs, never log it.
 - `schedule_strength_workout` created two calendar entries from one call in testing — investigate before relying on it.
 - `remove_scheduled_workout` returns `None` on success.
 - Run writes go through coros-mcp (`backend/coros_client.py`). Cadence names its workouts `Cadence · <name>` and only ever matches or removes those.
 - A calendar entity started from the watch carries `labelId` = the activity id; the nightly check pairs by that, never by length. Indoor runs are `sportType` 101; coros-mcp doesn't name them, so Cadence names them `Indoor run` (`backend/coros_client.py`).
 - The nightly check saves today's results: done (+ activity id and actuals; partly done = done with fewer minutes) or missed. Done never goes back to missed; a run after 22:00 stays missed for now. Unplanned runs are saved as done one-offs (`plan_id` NULL, no `coros_name`); the day read leaves them out.
+- The Activities screens (`backend/activity_history.py`) read saved `done` workouts only: the app server never calls COROS. The nightly check saves each run's Melbourne start time (`actual_started_at`) and per-km splits (`actual_splits_json`). "Moving time" is COROS's total duration, pauses included.
+- Splits come from `fetch_activity_detail`'s lap group with `lapDistance` 100000 (the watch's automatic 1 km laps; `type` -1 is the whole run). Lap distances are in cm and lap `time` in hundredths of a second with pauses left out. Without a 1 km group (a structured workout's per-step laps aren't confirmed to have one), the first other non-whole-run group is cut into km, assuming even pace inside a lap.
 - The calendar sync (`backend/calendar_sync.py`) owns `Cadence · ` entries for tomorrow plus 6 days; names carry minutes, e.g. `Cadence · Easy run · 30 min`. The nightly check runs it every night unless the plan is paused.
 - The app's server (`backend/app_api.py`) takes the user from the login's `sub` only, never from the request, and serves only the email in the secret key `CADENCE_API_ALLOWED_EMAIL` (others get 403, no row written), so the nightly job keeps exactly one user.
 - The app logs in with plain HTTPS calls to Cognito (`src/auth/cognito.ts`, no Amplify). The refresh token and email live in the iOS keychain (`expo-secure-store`); the ID token stays in memory. Server calls go through `src/api/server.ts`, which sends the **ID token** (the server refuses the access token). MFA is off, so emailed codes are only for confirming a new account or resetting a password.
 - Settings save through `PATCH /me` (units, reminder time with null = off, shoe threshold); sign out also revokes the refresh token.
 - Pause/resume: `python -m backend.plan_pause`. Resume moves remaining planned runs by the days paused (replace, don't edit) and re-syncs COROS. `pause --back <first day back>` stores `paused_until` (the last day off); the nightly check resumes the plan that night, the same way. A paused plan's runs are never live before a resume.
+- Practice run: `python -m backend.nightly --practice` / Lambda event `{"practice_run": true}` prints `would …` lines, never asks Claude and writes nothing; the schedule's `source: schedule` event can't turn it on.
+- Week titles are saved in `plan_weeks` at plan generation; plans made before this have none and show "Week N" (or the phase label when one is saved). A resumed plan can run past `weeks_total`, so the Plan overview's weeks come from the run dates.
 - `backend/config.yaml` (the plan-generation goal settings) holds age and health conditions: it's gitignored, left out of the Lambda zip, and its values go to Claude only, never into output, logs or error messages.
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).

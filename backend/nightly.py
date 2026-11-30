@@ -2,24 +2,32 @@
 
 Reads the current plan's weekly split (stopping on a week with no rest day), then compares
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
-links it made between them, saves each workout's result (done with its actuals, or missed) and
-each unplanned run as a done one-off workout, and decides whether the planner is needed. Every night
+links it made between them, saves each workout's result (done with its actuals, start time and per-km
+splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
+without splits), and decides whether the planner is needed. On a flagged night with an active plan it
+asks the planner and saves its checked changes (once a night). Every night
 that isn't paused (including the night a pause ends, after resuming the plan) then syncs the COROS
-calendar for tomorrow plus 6 days; a paused night writes nothing to COROS. Today only: a run finished
+calendar for tomorrow plus 6 days; a paused night writes nothing to COROS. A failed planner call still
+syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
-Run from the repo root:  python -m backend.nightly
+A practice run (`--practice`) reads and decides the same way, then prints what a real run would save,
+resume, ask and change on COROS ("would …" lines) and writes nothing. It never asks the planner.
+
+Run from the repo root:  python -m backend.nightly [--practice]
 """
 
+import argparse
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from backend.calendar_sync import sync_calendar
-from backend.cli_errors import CliError, cli_failures, resolve_user_id
+from backend.cli_errors import CliError, CliStage, cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
-from backend.plan_pause import read_pause_state, resume_if_due
+from backend.plan_adjustment import adjust_tonight, planner_skip_reason
+from backend.plan_pause import read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -31,29 +39,42 @@ class CorosSyncError(Exception):
     """The nightly calendar sync failed. Its message names only the original error's type."""
 
 
+class PlannerError(Exception):
+    """The nightly planner call failed. Its message names only the failure status."""
+
+
 @dataclass
 class NightlyResult:
     comparison: DayComparison
     needs_planner: bool
     weekly_split: WeeklySplit | None
+    changes: int | None = None  # saved plan changes; None when the planner wasn't asked
+    practice: bool = False  # a practice run: nothing saved, COROS unchanged
 
     def summary(self) -> str:
         """Counts and the planner decision only: no titles, minutes or health data (it goes to the logs)."""
         statuses = [o.status for o in self.comparison.outcomes]
         counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("completed", "partial", "missed"))
         planner = "planner needed" if self.needs_planner else "planner not needed"
-        return f"{counts}, {len(self.comparison.extras)} extra; {planner}"
+        changes = "" if self.changes is None else f", {self.changes} changes"
+        return f"{counts}, {len(self.comparison.extras)} extra; {planner}{changes}"
+
+
+PRACTICE_BANNER = "PRACTICE RUN: nothing is saved and COROS isn't changed"
 
 
 def _minutes(value) -> str:
     return "?" if value is None else f"{value:g}"
 
 
-def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> NightlyResult:
+def run_nightly(database: Database, creds: dict, user_id: str, today: date, client=None,
+                stage: CliStage | None = None, practice: bool = False) -> NightlyResult:
     """Compare today's plan with today's COROS activities and save each workout's result.
 
     Prints the weekly split, one line per outcome and extra, then the saved counts. Rerunning on the
-    same day is safe: it writes the same values, and only ever turns missed into done.
+    same day is safe: it writes the same values, and only ever turns missed into done, and the planner
+    is asked at most once a night. `client` is the Claude client (tests); `stage` names main's error stage.
+    `practice`: print "would …" lines instead of saving, resuming, asking the planner or writing to COROS.
     """
     split = read_weekly_split(database, user_id)
     if split is None:
@@ -68,14 +89,21 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
         print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
     for a in comparison.extras:
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
-    save_day_results(database, user_id, comparison, today)
+    if not practice:
+        save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     runs = len(comparison.unplanned_runs)
-    print(f"saved: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
+    saved = "would save" if practice else "saved"
+    print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
 
-    result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split)
+    result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split, practice=practice)
     if pause.paused:
         print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
+        if practice:
+            if resume_due(today, pause):
+                print(f"would resume the plan from {today + timedelta(days=1)}")
+                print("calendar preview skipped: the runs would move first")
+            return result  # a paused night has no sync either way
         resumed = resume_if_due(database, user_id, today, pause)
         if not resumed:
             return result  # a paused plan's runs stay off COROS: no sync
@@ -84,24 +112,78 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date) -> N
             print("warning: the plan now ends after its target date")
     elif not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
-    else:
+    planner_failure = None
+    if result.needs_planner and practice:
+        _preview_planner(database, user_id)
+    elif result.needs_planner:
         print("run_nightly: planner needed")
-        # The adjustment card calls the planner here, before the sync, so the watch gets the adjusted runs.
-    _sync_calendar(database, creds, user_id, today, coros)
+        if stage is not None:
+            stage.name = "planner"
+        planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, coros, client, result)
+    _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the watch gets the new week
+    if planner_failure:
+        raise PlannerError(f"planner failed (status={planner_failure})")
     return result
 
 
-def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession) -> None:
+def _preview_planner(database: Database, user_id: str) -> None:
+    """A practice run's planner line: the same skip rules as a real run, and never a call."""
+    skip = planner_skip_reason(database, user_id)
+    if skip:
+        print(f"run_nightly: {skip}, no planner call")
+    else:
+        print("would ask the planner (not asked in a practice run); the calendar preview below is the week before"
+              " any change")
+
+
+def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
+                    coros: CorosSession, client, result: NightlyResult) -> str | None:
+    """Ask the planner and print what it changed (no reasons). Returns the failure status, or None."""
+    outcome = adjust_tonight(database, creds, user_id, today, comparison, coros, client)
+    if not outcome.ok:
+        return outcome.status
+    if outcome.skipped_reason:
+        print(f"run_nightly: {outcome.skipped_reason}, no planner call")
+        return None
+    result.changes = len(outcome.changes)
+    if not outcome.changes:
+        print("run_nightly: no change")
+    for change in outcome.changes:
+        print(f"adjusted: {change['action']} {change['kind']} {change.get('from_date') or '-'} → {change['date']}")
+    return None
+
+
+def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, list[dict]]:
+    """Per-km splits for each done and unplanned run: activity id → splits. A failed read is left out."""
+    runs = [o.activity for o in comparison.outcomes if o.activity] + list(comparison.unplanned_runs)
+    splits = {}
+    for activity in runs:
+        try:
+            activity_id = str(activity["activity_id"])
+            splits[activity_id] = coros.list_activity_splits(activity_id, activity["sport_type"])
+        except Exception:  # never fails the night; COROS text and split data stay out of the logs
+            print("splits: not available for one run")
+    return splits
+
+
+def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, coros: CorosSession,
+                   dry_run: bool = False) -> None:
     try:
-        sync_calendar(database, creds, user_id, today, coros=coros)
+        sync_calendar(database, creds, user_id, today, dry_run, coros=coros)
     except (CorosWriteError, TursoError, sqlite3.Error):  # main reports these with their own fixed messages
         raise
     except Exception as error:  # coros-mcp login or list errors: name the stage, keep their text out
         raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
 
 
-def main() -> NightlyResult:
-    with cli_failures((WeeklySplitError, CorosSyncError), prefix="run_nightly: ") as stage:  # neither holds secrets
+def main(argv: list[str] | None = None) -> NightlyResult:
+    parser = argparse.ArgumentParser(description="The nightly check: save today's results, adjust and sync COROS.")
+    parser.add_argument("--practice", action="store_true",
+                        help="print what a real run would change; save and write nothing")
+    args = parser.parse_args(argv)
+    if args.practice:
+        print(PRACTICE_BANNER)
+    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError), prefix="run_nightly: ") as stage:  # none holds secrets
         secrets = get_secrets()
         if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
             raise CliError("COROS credentials missing")
@@ -109,7 +191,8 @@ def main() -> NightlyResult:
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, None, hint=None)  # no --user-id flag on the nightly run
         stage.name = "COROS read"
-        return run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date())
+        return run_nightly(database, secrets, user_id, datetime.now(MELBOURNE).date(), stage=stage,
+                           practice=args.practice)
 
 
 if __name__ == "__main__":

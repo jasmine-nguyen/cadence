@@ -1,18 +1,32 @@
-"""Preview Claude's nightly plan adjustment for fixed example nights. Read-only: no database, no COROS.
+"""Claude's nightly plan adjustment: ask whether tonight's plan needs changing, and save the checked changes.
 
+`adjust_tonight` builds tonight's data from the database and COROS (`build_situation`), asks the planner, and
+saves each change in one transaction (`apply_adjustment`): old runs become 'replaced', new runs carry the
+change's adjustment and its reason as WHY TODAY. The calendar sync then puts the changes on COROS.
+
+`main` previews the decision for fixed example nights instead: no database, no COROS, nothing saved.
 Run from the repo root with one example name, or `all`:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
 
 With no name it lists the examples and calls nothing. Cost: one paid Claude call (Opus) per example night,
 two if the first reply fails the checks, so `all` is five to ten calls. The prompts are
-`backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`. The nightly job doesn't use this yet.
+`backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`.
 """
 
 import sys
-from datetime import date, datetime, timedelta
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone
 
-from backend.coros_client import MELBOURNE
+from backend.coros_client import MELBOURNE, CorosSession
+from backend.db import Database
 from backend.plan_generation import format_workout_lines
+from backend.planned_workouts import (
+    copied_workout_insert, plan_week, planned_minutes, planner_workout_insert, read_day_workouts, read_held_workouts,
+    read_planned_workouts, read_workout_for_copy, replace_workout_update,
+)
+from backend.weekly_split import check_weekly_split
+from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.workout_planners.claude import ask_claude
@@ -39,7 +53,8 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "today": today.isoformat(),
         "is_sunday": today.weekday() == 6,
         "today_outcomes": [{"workout_id": "w-today", "date": today.isoformat(), "title": "Easy run 30 min",
-                            "status": outcome}],
+                            "status": outcome, "session_type": "easy_run", "duration_min": 30,
+                            "actual_min": 30 if outcome == "done" else None}],
         "upcoming": [
             {"workout_id": f"w-{offset}", "date": (today + timedelta(days=offset)).isoformat(), "week": 3,
              "session_type": session_type, "title": title, "duration_min": minutes}
@@ -48,6 +63,9 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "daily": [dict(day, date=(today - timedelta(days=back)).isoformat())
                   for back, day in zip((2, 1, 0), daily)],
         "life_events": [],
+        "unplanned_runs": [],
+        "weekly_split": {"run_days": 4, "strength_days": 0},  # Jas's split
+        "later_in_plan_week": [],
     }
     if cycle is not None:
         night["cycle"] = cycle
@@ -75,6 +93,161 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
     Returns {ok, status, error_type?, usage, duration_ms, adjustment?}.
     """
     return ask_claude(creds, lambda planner: planner.adjust_plan(situation), client)
+
+
+def _active_plan(database: Database, user_id: str) -> dict | None:
+    rows = database.execute("SELECT id, start_date, days_per_week, strength_days_per_week FROM plans"
+                            " WHERE user_id = ? AND status = 'active'", (user_id,))
+    return rows[0] if rows else None  # at most one: the one_active_plan index
+
+
+def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
+                    coros: CorosSession) -> dict | None:
+    """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
+    and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet).
+    Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to."""
+    plan = _active_plan(database, user_id)
+    if plan is None:
+        return None
+    start = date.fromisoformat(plan["start_date"])
+
+    split = check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"])
+
+    def week(day: str) -> int:
+        return plan_week(start, date.fromisoformat(day))
+
+    def item(row: dict) -> dict:
+        minutes = planned_minutes(row)
+        return {"workout_id": row["id"], "date": row["scheduled_date"], "week": week(row["scheduled_date"]),
+                "session_type": row["session_type"] or row["type"], "title": row["title"],
+                "duration_min": round(minutes) if minutes is not None else 0}
+
+    def held_item(row: dict) -> dict:
+        # A workout the planner can't change: only what the weekly rules need.
+        full = item(row)
+        return {key: full[key] for key in ("date", "week", "session_type")}
+
+    rows = {row["id"]: row for row in read_day_workouts(database, user_id, today.isoformat())}
+    today_outcomes = [dict(item(rows[o.workout_id]), status="missed" if o.status == "missed" else "done",
+                           actual_min=o.actual_min)
+                      for o in comparison.outcomes if rows.get(o.workout_id, {}).get("plan_id") == plan["id"]]
+    tomorrow, yesterday, window_end = today + timedelta(days=1), today - timedelta(days=1), today + timedelta(days=7)
+    upcoming = [item(row) for row in read_planned_workouts(
+        database, user_id, tomorrow.isoformat(), window_end.isoformat()) if row["plan_id"] == plan["id"]]
+    # The rest of the plan week the coming 7 days end in, for the weekly split: a run moved into next week counts
+    # against all of that week, not just the days the planner can change.
+    week_end = start + timedelta(weeks=week(window_end.isoformat()), days=-1)
+    later_in_plan_week = [
+        held_item(row)
+        for row in read_planned_workouts(database, user_id, (window_end + timedelta(days=1)).isoformat(),
+                                         week_end.isoformat())
+        if row["plan_id"] == plan["id"]
+    ] if week_end > window_end else []
+    # This plan week so far for the hard-session cap, and always yesterday (whatever its plan week) for three runs
+    # in a row: changes land from tomorrow, so yesterday-today-tomorrow is the only run of three reaching back.
+    # Each item carries its own week, so last week's run doesn't count in this week's cap. Runs she did without a
+    # Cadence entry (done one-offs, no plan) count too: a run from Runna's entry is still a run day.
+    week_start = min(start + timedelta(weeks=week(today.isoformat()) - 1), yesterday)
+    week_so_far = [held_item(row)
+                   for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
+                   if row["plan_id"] in (plan["id"], None)]
+    life_events = database.execute(
+        "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
+        " AND (end_date IS NULL OR end_date >= ?) ORDER BY start_date", (user_id, today.isoformat(), today.isoformat()))
+    return {
+        "today": today.isoformat(),
+        "is_sunday": today.weekday() == 6,
+        "plan_start_date": plan["start_date"],
+        "today_outcomes": today_outcomes,
+        "week_so_far": week_so_far,
+        "upcoming": upcoming,
+        "daily": coros.list_daily_records(today - timedelta(days=6), today),
+        "life_events": life_events,
+        "unplanned_runs": [{"date": run["date"], "sport_name": run["sport_name"], "minutes": run["minutes"]}
+                           for run in comparison.unplanned_runs],
+        "weekly_split": {"run_days": split.run_days, "strength_days": split.strength_days},
+        "later_in_plan_week": later_in_plan_week,
+    }
+
+
+def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
+                     now: datetime) -> list[dict]:
+    """Save a checked adjustment in one transaction: one `adjustments` row per change, the old runs replaced
+    (today's missed run stays missed), then the new runs. Returns each change's {action, kind, from_date, date}."""
+    if adjustment["no_change"]:
+        return []
+    created_at = now.astimezone(timezone.utc).isoformat(timespec="seconds")
+    records, replaced, inserts = [], [], []
+    for change in adjustment["changes"]:
+        adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
+        records.append((
+            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " VALUES (?, ?, ?, 'nightly', ?, ?, 1, ?)",
+            (adjustment_id, user_id, plan_id, change["kind"], change["reason"], created_at),
+        ))
+        if action != "add":
+            replaced.append(replace_workout_update(workout_id))  # a no-op on today's missed row
+        if action == "move":
+            row = read_workout_for_copy(database, user_id, workout_id)
+            if row is None:  # check_adjustment only lets through this user's workouts
+                raise ValueError("a moved workout isn't in the database")
+            inserts.append(copied_workout_insert(row, user_id, plan_id, adjustment_id, change["date"],
+                                                 change["reason"], created_at))
+        elif action in ("add", "modify"):
+            inserts.append(planner_workout_insert(change["workout"], user_id, plan_id, adjustment_id, created_at))
+    database.batch(records + replaced + inserts)  # old rows first: the one-live-workout-per-day index
+    return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
+
+
+def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
+    """Whether the nightly check already saved an adjustment since midnight (Melbourne) of `now`'s day."""
+    midnight = datetime.combine(now.astimezone(MELBOURNE).date(), time.min, tzinfo=MELBOURNE)
+    since = midnight.astimezone(timezone.utc).isoformat(timespec="seconds")
+    return bool(database.execute(
+        "SELECT id FROM adjustments WHERE user_id = ? AND source = 'nightly' AND created_at >= ? LIMIT 1",
+        (user_id, since)))
+
+
+def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
+    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. Read-only."""
+    if adjusted_tonight(database, user_id, now or datetime.now(timezone.utc)):
+        return "already adjusted tonight"
+    if _active_plan(database, user_id) is None:
+        return "no active plan"
+    return None
+
+
+@dataclass
+class AdjustmentOutcome:
+    ok: bool
+    status: str  # "ok", "skipped", "situation_error" or the planner's failure status
+    changes: list[dict] = field(default_factory=list)  # {action, kind, from_date, date}: no reasons
+    skipped_reason: str | None = None
+    error_type: str | None = None  # the failed step's error type name only
+
+
+def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
+                   coros: CorosSession, client=None, now: datetime | None = None) -> AdjustmentOutcome:
+    """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
+
+    Skips (ok) when tonight was already adjusted or there's no active plan. Not ok when tonight's data can't be
+    read or the planner fails: nothing is saved then.
+    """
+    now = now or datetime.now(timezone.utc)
+    skip = planner_skip_reason(database, user_id, now)
+    if skip:
+        return AdjustmentOutcome(True, "skipped", skipped_reason=skip)
+    try:
+        situation = build_situation(database, user_id, today, comparison, coros)
+    except Exception as error:  # the COROS daily read: its text may hold account details
+        return AdjustmentOutcome(False, "situation_error", error_type=type(error).__name__)
+    if situation is None:
+        return AdjustmentOutcome(True, "skipped", skipped_reason="no active plan")
+    result = adjust_plan(creds, situation, client)
+    if not result["ok"]:
+        return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
+    plan_id = _active_plan(database, user_id)["id"]
+    return AdjustmentOutcome(True, "ok", apply_adjustment(database, user_id, plan_id, result["adjustment"], now))
 
 
 def format_adjustment(result: dict) -> str:

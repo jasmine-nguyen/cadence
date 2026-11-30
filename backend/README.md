@@ -196,7 +196,7 @@ The app's picker rules (`src/state/weeklySplit.ts`) must change with `weekly_spl
 
 ## Nightly check (`nightly.py`)
 
-`run_nightly(database, creds, user_id, today)` compares today's live workouts (`planned`,
+`run_nightly(database, creds, user_id, today, client=None)` compares today's live workouts (`planned`,
 plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
 Every night that isn't paused ends with the calendar sync (`calendar_sync.py`): COROS gets
@@ -205,10 +205,17 @@ A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; t
 are already saved, so rerun `python -m backend.calendar_sync`.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
-  `coros_activity_id`, `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
+  `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),
+  `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
   = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
   missed; skipped and replaced rows are never touched. A rerun writes the same values, and turns
   missed into done if the activity has turned up.
+- **Splits:** each done or unplanned run's per-km splits are saved in `actual_splits_json`
+  (`[{"km", "seconds"}]`), read from the watch's automatic 1 km laps (COROS sends cm and
+  hundredths of a second, pauses left out). A run without them (e.g. a structured workout's
+  per-step laps) has its other laps cut into km, assuming even pace inside a lap. A failed lap read prints `splits: not available
+  for one run`, saves the run without splits and never fails the night; a rerun fills them
+  in, and never clears saved ones.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
@@ -226,6 +233,19 @@ are already saved, so rerun `python -m backend.calendar_sync`.
 - **Planner:** needed on Sundays, or when anything is partial or missed, or an
   unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
+  When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude
+  today's outcomes, this plan week so far, the coming 7 days, the last 7 days of COROS signals,
+  today's life events and today's unplanned runs (date, sport, minutes only). A missed run with
+  an unplanned run of about the same length counts as done ("ran anyway": a prompt rule, so a
+  run started from Runna's entry isn't reshuffled). The checked changes are saved in one
+  transaction (old rows `replaced`, one `nightly` adjustment per change with its kind and reason,
+  the reason becoming the new row's WHY TODAY), then the sync puts them on COROS. It prints one
+  `adjusted: <action> <kind> <from> → <date>` line per change, or `run_nightly: no change`;
+  reasons never go to the logs. Once a night: after a saved nightly adjustment the same
+  (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
+  (a no-change night asks again). A failed planner call or an unreadable COROS daily read saves
+  nothing, still syncs the unchanged week, then exits 1 with
+  `run_nightly: planner failed (status=…)` so the failure alarm emails.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
   the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
   Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
@@ -236,6 +256,30 @@ are already saved, so rerun `python -m backend.calendar_sync`.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
+
+### Practice run
+
+A practice run reads COROS and the database and decides like a real run, then prints
+what a real run would change and changes nothing: no rows saved, nothing added to or
+removed from COROS. Its first line is `PRACTICE RUN: nothing is saved and COROS isn't changed`.
+
+```sh
+# On the Mac
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --practice
+# On AWS (an on-demand run; the 10pm schedule's event can't turn it on)
+aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+  --payload '{"practice_run": true}' /tmp/out.json && cat /tmp/out.json
+```
+
+- `would save: N done, M missed, K unplanned run(s)` replaces `saved: …` (no splits are read).
+- Claude is never asked: a flagged night prints `would ask the planner …` (or the same skip
+  line a real run would print), and the calendar preview after it is the week before any change.
+  To see Claude's decisions, use the plan adjustment preview below.
+- The calendar preview is `would add …` / `would remove …` lines, as `calendar_sync --dry-run`.
+- A resume night prints `would resume the plan from <tomorrow>` and skips the calendar preview
+  (the runs would move first).
+- On AWS the log's last line is `nightly practice run: ok · …`. A failed practice run still
+  fails the invocation, so the failure alarm emails.
 
 ## App server (`app_api.py`)
 
@@ -255,6 +299,15 @@ the same database, and `app_api.handle_request` runs the route.
 - **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM', null = off) and
   `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
   value gets 400 `{"error": "bad settings"}` and nothing changes; no row yet gets 404.
+- **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
+  moving h:mm) and the user's `done` workouts grouped by month, newest first;
+  `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
+  Both read saved workouts only, never COROS: a run shows the morning after the nightly
+  check saved it, and runs it never saved (after 22:00, failed nights, walks outside the
+  plan) don't show. Older runs saved before start times show the date alone. "Moving time"
+  is COROS's total duration, pauses included. Only a run's page has splits: each bar is that
+  km's pace, as wide as its pace over the slowest one; a last split under 1 km is labelled
+  by its distance (".04") and drawn cyan. Runs without saved splits show no splits card.
 - **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
   The event (which holds the token) is never logged.
 - The secret is read once per warm Lambda, so a changed allowed email takes effect
@@ -308,8 +361,9 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
-| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-82 |
-| `GET /activities`, `GET /activities/{id}` | `Activity` | CAD-8 |
+| `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
+| `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanWeek`, `PauseDuration` | CAD-43, CAD-34 |
+| `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
@@ -337,6 +391,19 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   the one she paused in; the counts cover the whole plan (done as the pause command counts
   it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
   or skipped run ends it.
+
+**`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
+
+- No active or paused plan: `{"state": "none"}`.
+- Otherwise `{goalType, status, pausedOn, today, currentWeek, totals, weeks}`. `weeks` are
+  Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
+  have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
+  the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).
+- `days`: 7 × `{date, kind, title, minutes, distanceKm, status}`. `kind` is the run's type or
+  `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
+  or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
+- `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
+  `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
 
 ## Suggest a week
 
@@ -417,11 +484,14 @@ at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
-week, and the week after the changes keeps the same rules. A failing reply is
+week, only today's missed workouts can be moved from today, no strength adds,
+and the week after the changes (counting this plan week so far and today's
+moved run) causes no new break of one workout a date, the interval/fartlek
+limit, three runs in a row or leg strength next to a run. Run days per week
+aren't held for adjustments yet (CAD-76). A failing reply is
 sent back to Claude once with its problems; if it fails again the result is
-`ok: False` with `problems` and no plan, and the preview prints them. Turning
-that into a non-zero Lambda exit, so the failure alarm emails, is up to the
-card that wires `adjust_plan` into `run_nightly` (`nightly.py`).
+`ok: False` with `problems` and no plan: the preview prints them, and the
+nightly check fails the night (see Nightly check).
 
 ## Plan adjustment preview
 
@@ -429,7 +499,7 @@ Asks Claude whether tonight's plan needs changing for five fixed example nights
 (`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
-job doesn't use it yet.
+check asks the same prompt with real data (see Nightly check).
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
@@ -442,12 +512,6 @@ two if the first reply fails the checks, so `all` is five to ten.
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;
 the reply passes the same checks (see Reply checks). Add a night as one entry in `example_situations` (`plan_adjustment.py`).
-
-Before the nightly job uses it: `needs_planner` only asks on Sundays and on days
-that didn't go to plan, so a completed weekday with falling HRV or a period due
-never reaches this prompt; decide whether to widen it. Also check the reply in
-code (no change means no changes, dates are in the coming week, add/modify carry
-a workout).
 
 ## COROS official server: not used
 

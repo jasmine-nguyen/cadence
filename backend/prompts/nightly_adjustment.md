@@ -6,8 +6,13 @@ The `<nightly_data>` block holds:
 
 - `today`: today's date (YYYY-MM-DD).
 - `is_sunday`: true on Sunday, the weekly review.
-- `today_outcomes`: today's planned workouts and how they went. Each has `workout_id`, `date`, `title` and `status` (`done` or `missed`; a done run may have fewer minutes than planned).
+- `plan_start_date`: the plan's first day (YYYY-MM-DD). Plan week 1 is its first 7 days, week 2 the next 7, and so on.
+- `today_outcomes`: today's planned workouts and how they went. Each has `workout_id`, `date`, `title`, `status` (`done` or `missed`; a done run may have fewer minutes than planned), `session_type`, `duration_min` (planned minutes) and `actual_min` (minutes run, empty when missed).
+- `week_so_far`: workouts before today that are done or still planned: this plan week's, and always yesterday's (which may be in last week). Each has `date`, `week` and `session_type`. They count for the weekly rules and for run days in a row.
+- `unplanned_runs`: runs she did today that weren't from a Cadence entry. Each has `date`, `sport_name` and `minutes`.
 - `upcoming`: the planned workouts for tomorrow plus 6 days, in date order. Each has `workout_id`, `date`, `week`, `session_type`, `title` and `duration_min`. Any date with no workout is a rest day.
+- `later_in_plan_week`: planned workouts after `upcoming` up to the end of that plan week, which you can't change. Each has `date`, `week` and `session_type`.
+- `weekly_split`: the plan's `run_days` and `strength_days` per plan week.
 - `daily`: recent daily signals, one per day: `sleep_hrv` (nightly sleep HRV), `hrv_baseline` (her own HRV baseline), `rhr` (resting heart rate), `training_load` and `load_ratio`.
 - `cycle` (optional): `phase` and `period_expected_in_days`.
 - `life_events`: anything she told the app (e.g. sick, travel).
@@ -18,7 +23,9 @@ When every workout today was done and the signals are normal, reply `no_change: 
 
 ## Missed workout
 
-Choose the one option that keeps the week sensible:
+If a workout today is missed but `unplanned_runs` holds a run of about the same length, she ran anyway: treat it as done and don't move, drop or swap it.
+
+Otherwise choose the one option that keeps the week sensible:
 
 - **Move** it forward to a free day in `upcoming`, keeping at least one rest day and never more than two run days in a row.
 - **Drop** it (`remove`) if the rest of the week still works without it.
@@ -40,7 +47,9 @@ On Sunday or after a missed run, review all of `upcoming`, not only tomorrow, an
 
 ## Which dates you may change
 
-A change's `date` must be in `upcoming`. A `move` may take a missed workout from today (`from_date` = today); never change anything before today. To turn a session into a rest day, `remove` it: any date with no workout is a rest day.
+A change's `date` must be in `upcoming`. A `move` may take a missed workout from today (`from_date` = today); never change anything before today. Never add strength sessions. To turn a session into a rest day, `remove` it: any date with no workout is a rest day.
+
+Each plan week has at most `weekly_split.run_days` run days and `weekly_split.strength_days` strength days, counting `week_so_far`, today's done workouts, `unplanned_runs`, `upcoming` and `later_in_plan_week`. A run day is a date with a run: two runs on one date count once. A workout moved into next plan week counts there.
 
 ## WHY TODAY
 

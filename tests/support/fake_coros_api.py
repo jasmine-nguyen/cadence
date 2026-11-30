@@ -13,8 +13,13 @@ UTC epoch string, duration_seconds, distance_meters, ...). `sport_name` is named
 coros-mcp does: its own table (no indoor run, 101), else `Sport <n>`, else None with no type. `fetch_activities` filters
 by the UTC date, like a server that doesn't know Melbourne's day; one with no start
 time is always returned. `reported_total` and `raw_schedule` override what the server says.
+
+`fetch_activity_detail` returns RUN_LAP_DETAIL (a real reply's laps) for any activity, unless
+`activity_details` holds one for that id (an exception there is raised for that id only) or
+`activity_detail_error` is set (then it raises that for every id).
 """
 
+import copy
 import os
 import sys
 import types
@@ -64,12 +69,36 @@ def walk_run_steps(repeats=6):
     ]
 
 
+# fetch_activity_detail's laps from a real 2.2 km indoor run (sport 101, 1899 s with pauses), kept to
+# the fields Cadence reads; ids, GPS, timestamps and plan ids removed. Distances are in cm and lap times
+# in hundredths of a second, pauses left out (pauseTime). Group `type` 2 is the watch's automatic
+# 1 km laps (lapDistance 100000); `type` -1 is the whole run as one lap.
+RUN_LAP_DETAIL = {"lapList": [
+    {"fastLapIndexList": [1], "lapDistance": 100000, "type": 2, "lapItemList": [
+        {"lapIndex": 1, "distance": 100000, "totalDistance": 100000, "time": 84594, "pauseTime": 0,
+         "avgPace": 845.95, "avgHr": 129},
+        {"lapIndex": 2, "distance": 100000, "totalDistance": 200000, "time": 76163, "pauseTime": 0,
+         "avgPace": 761.64, "avgHr": 139},
+        {"lapIndex": 3, "distance": 20000, "totalDistance": 220000, "time": 18409, "pauseTime": 10681,
+         "avgPace": 920.45, "avgHr": 132},
+    ]},
+    {"fastLapIndexList": [1], "lapDistance": 220000, "type": -1, "lapItemList": [
+        {"lapIndex": 1, "distance": 220000, "time": 179166, "pauseTime": 10681, "avgHr": 134},
+    ]},
+]}
+RUN_LAP_SPLITS = [{"km": 1.0, "seconds": 846}, {"km": 1.0, "seconds": 762}, {"km": 0.2, "seconds": 184}]
+
 SPORT_NAMES = {100: "Running", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
                402: "Strength"}
 
 
 def _ymd(offset):
     return (datetime.now(MELBOURNE).date() + timedelta(days=offset)).strftime("%Y%m%d")
+
+
+def melbourne_happen_day(offset):
+    """COROS's happenDay (int YYYYMMDD) `offset` days from Melbourne's today."""
+    return int(_ymd(offset))
 
 
 class FakeCorosCalendar:
@@ -93,6 +122,9 @@ class FakeCorosCalendar:
         self.daily_records = []  # SimpleNamespace, shaped like coros-mcp's daily records
         self.daily_calls = []  # (start, end)
         self.raw_schedule = None  # a fetch_schedule_raw reply to return as is
+        self.activity_details = {}  # activity id → fetch_activity_detail reply, instead of RUN_LAP_DETAIL
+        self.activity_detail_error = None  # an exception fetch_activity_detail raises
+        self.detail_calls = []  # (activity_id, sport_type)
 
     def add_existing(self, offset, name, duration_secs, activity_id=None):
         """Put an entry on the calendar `offset` days from Melbourne's today. Returns its idInPlan.
@@ -101,7 +133,7 @@ class FakeCorosCalendar:
         """
         self.next_id += 1
         self.entries.append(
-            {"happenDay": int(_ymd(offset)), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs,
+            {"happenDay": melbourne_happen_day(offset), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs,
              "activity_id": activity_id}
         )
         return str(self.next_id)
@@ -213,6 +245,15 @@ class FakeCorosCalendar:
             total = fake.reported_total if fake.reported_total is not None else len(chosen)
             return chosen[(page - 1) * size: page * size], total
 
+        async def fetch_activity_detail(auth, activity_id, sport_type=0):
+            fake.detail_calls.append((activity_id, sport_type))
+            if fake.activity_detail_error is not None:
+                raise fake.activity_detail_error
+            reply = fake.activity_details.get(activity_id, RUN_LAP_DETAIL)
+            if isinstance(reply, Exception):
+                raise reply
+            return copy.deepcopy(reply)
+
         async def fetch_daily_records(auth, start_day, end_day):
             fake.daily_calls.append((start_day, end_day))
             return fake.daily_records
@@ -235,6 +276,7 @@ class FakeCorosCalendar:
         api.fetch_schedule_raw = fetch_schedule_raw
         api.schedule_workout = schedule_workout
         api.fetch_activities = fetch_activities
+        api.fetch_activity_detail = fetch_activity_detail
         api.fetch_daily_records = fetch_daily_records
         api.schedule_strength_workout = schedule_strength_workout
         api.remove_scheduled_workout = remove_scheduled_workout

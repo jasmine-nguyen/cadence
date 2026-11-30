@@ -7,7 +7,9 @@ login: the mobile login may log Jas's COROS phone app out.
   (nightly sleep-HRV, its baseline, resting HR, training load) and the calendar
   plan for the coming 7 days. Never reads sleep.
 - `list_activities(creds, day)`: the activities completed on a Melbourne date,
-  with their COROS id and sport type (the nightly check's input).
+  with their COROS id, sport type and Melbourne start time (the nightly check's input).
+- `CorosSession.list_activity_splits(activity_id, sport_type)`: a finished run's per-km splits,
+  from the watch's automatic 1 km laps (COROS sends cm and hundredths of a second).
 - `CorosSession.list_linked_activity_ids(day)`: that day's Cadence entries that
   COROS tied to a finished activity (entry name → activity id), so the nightly
   check pairs runs with workouts the way COROS did.
@@ -40,6 +42,8 @@ MAX_PAGES = 10
 # Sport types coros-mcp doesn't name; add more here as they turn up.
 COROS_SPORT_NAMES_MISSING_FROM_LIBRARY = {101: "Indoor run"}
 FALLBACK_SPORT_NAME = "Workout"
+COROS_KM_LAP_CM = 100_000  # an activity's automatic lap length for 1 km laps
+COROS_WHOLE_RUN_LAP_TYPE = -1  # the lap group holding the whole run as one lap
 
 
 def _ymd(day: date) -> str:
@@ -63,11 +67,17 @@ def _minutes(seconds):
     return _seconds(seconds, 60)
 
 
-def _melbourne_date(epoch_seconds):
+def _melbourne_datetime(epoch_seconds):
+    """ISO Melbourne datetime with its UTC offset, or None on bad input."""
     try:
-        return datetime.fromtimestamp(int(epoch_seconds), MELBOURNE).date().isoformat()
+        return datetime.fromtimestamp(int(epoch_seconds), MELBOURNE).isoformat()
     except (TypeError, ValueError, OverflowError, OSError):
         return None
+
+
+def _melbourne_date(epoch_seconds):
+    started_at = _melbourne_datetime(epoch_seconds)
+    return started_at[:10] if started_at else None
 
 
 def _sport_name(summary) -> str:
@@ -105,6 +115,40 @@ def _daily(record) -> dict:
     }
 
 
+def _km_splits(detail) -> list[dict]:
+    """Per-km splits as [{"km", "seconds"}], the last one possibly shorter.
+
+    COROS gives lap distance in cm and lap time in hundredths of a second, pauses left out. The
+    watch's automatic 1 km laps are used as they are. Without them (a structured workout's
+    per-step laps, or laps set in miles) the first other lap group, never the whole-run lap
+    (`type` -1), is cut into km; a lap a km ends inside shares its time out by distance.
+    """
+    groups = [g for g in (detail or {}).get("lapList") or [] if g.get("type") != COROS_WHOLE_RUN_LAP_TYPE]
+    if not groups:
+        return []
+    km_groups = [g for g in groups if g.get("lapDistance") == COROS_KM_LAP_CM]
+    laps = [
+        (lap["distance"] / 100_000, lap["time"] / 100)
+        for lap in (km_groups or groups)[0].get("lapItemList") or []
+        if lap.get("distance") and lap.get("time")
+    ]
+    if km_groups:
+        return [{"km": round(km, 2), "seconds": round(seconds)} for km, seconds in laps]
+    # shortcut: assumes an even pace inside each lap; good enough for per-step laps of a few minutes.
+    splits, km, seconds = [], 0.0, 0.0
+    for lap_km, lap_s in laps:
+        pace = lap_s / lap_km
+        while km + lap_km >= 1 - 1e-9:
+            share = 1 - km
+            splits.append({"km": 1.0, "seconds": round(seconds + share * pace)})
+            lap_km -= share
+            km, seconds = 0.0, 0.0
+        km, seconds = km + lap_km, seconds + lap_km * pace
+    if round(km, 2) > 0:
+        splits.append({"km": round(km, 2), "seconds": round(seconds)})
+    return splits
+
+
 class ScheduledEntry(TypedDict):
     date: str | None  # ISO date
     name: str | None
@@ -113,6 +157,7 @@ class ScheduledEntry(TypedDict):
 
 class CompletedActivity(TypedDict):
     date: str | None  # ISO date in Melbourne
+    started_at: str | None  # ISO datetime in Melbourne, with its UTC offset
     sport_name: str
     minutes: int | None
     distance_km: float | None
@@ -254,12 +299,33 @@ class CorosSession:
             {
                 **_activity(s),
                 "activity_id": s.activity_id,
+                "started_at": _melbourne_datetime(s.start_time),
                 "sport_type": s.sport_type,
                 "duration_s": _seconds(s.duration_seconds),
             }
             for s in asyncio.run(run())
         ]
         return [a for a in activities if a["date"] == day.isoformat()]
+
+    def list_daily_records(self, first_day: date, last_day: date) -> list[dict]:
+        """Daily signals (sleep HRV and its baseline, resting HR, training load and load ratio), one per day."""
+        coros_api = self._coros_api
+
+        async def run():
+            auth = await self._signed_in()
+            return await coros_api.fetch_daily_records(auth, _ymd(first_day), _ymd(last_day))
+
+        return [_daily(record) for record in asyncio.run(run())]
+
+    def list_activity_splits(self, activity_id: str, sport_type: int | None) -> list[dict]:
+        """A finished activity's per-km splits ([{"km", "seconds"}]), or [] without 1 km laps."""
+        coros_api = self._coros_api
+
+        async def run():
+            auth = await self._signed_in()
+            return await coros_api.fetch_activity_detail(auth, str(activity_id), sport_type or 0)
+
+        return _km_splits(asyncio.run(run()))
 
     def list_linked_activity_ids(self, day: date) -> dict[str, str]:
         """Today's Cadence entries that COROS tied to a finished activity: entry name → activity id."""

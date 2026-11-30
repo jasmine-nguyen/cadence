@@ -1,5 +1,6 @@
 """A pretend anthropic client for planner tests: no network, records every request."""
 
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,11 @@ def env_claude_key(tmp_path, monkeypatch):
     secrets.clear_cache()
 
 _THINKING_THEN_TEXT = object()
+
+
+def tagged_block(text: str, tag: str) -> str:
+    """The text inside the <tag>...</tag> block of a request message."""
+    return re.search(rf"<{tag}>(.*?)</{tag}>", text, re.S).group(1)
 
 
 def text_block(text):

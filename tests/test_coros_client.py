@@ -13,7 +13,15 @@ from types import SimpleNamespace
 import pytest
 
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today
+from tests.support.fake_coros_api import (
+    MELBOURNE,
+    RUN_LAP_DETAIL,
+    RUN_LAP_SPLITS,
+    FakeCorosCalendar,
+    easy_run_steps,
+    melbourne_day,
+    melbourne_today,
+)
 
 STEPS = easy_run_steps()
 DAYS_AHEAD = 21
@@ -211,6 +219,26 @@ def test_one_session_signs_in_once_for_a_list_an_add_and_a_remove(monkeypatch):
     assert [call["skip_mobile"] for call in coros.login_calls] == [True]
 
 
+
+def test_a_session_reads_daily_records_for_the_days_asked_on_its_one_sign_in(monkeypatch):
+    # [A10] The nightly adjustment reads the last 7 days' signals on the same sign-in as the calendar.
+    coros = FakeCorosCalendar()
+    coros.daily_records = [SimpleNamespace(date=_day().strftime("%Y%m%d"), avg_sleep_hrv=48.0, baseline=52.0,
+                                           rhr=58, training_load=31, training_load_ratio=0.9)]
+    coros.install(monkeypatch)
+    first = _day() - timedelta(days=6)
+
+    from backend.coros_client import CorosSession
+
+    session = CorosSession(CREDS)
+    session.list_cadence_workouts(first, _day())
+    daily = session.list_daily_records(first, _day())
+
+    assert coros.daily_calls == [(first.strftime("%Y%m%d"), _day().strftime("%Y%m%d"))]
+    assert daily == [{"date": _day().isoformat(), "sleep_hrv": 48.0, "hrv_baseline": 52.0, "rhr": 58,
+                      "training_load": 31, "load_ratio": 0.9}]
+    assert len(coros.login_calls) == 1
+
 def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(monkeypatch):
     coros = FakeCorosCalendar()
     today = [coros.add_activity(0, minutes=20 + n % 5, hour=6 + n % 15) for n in range(35)]
@@ -401,3 +429,36 @@ def test_reader_calendar_window_join_and_estimated_time(monkeypatch):
         {"date": melbourne_day(3), "name": None, "planned_min": None},
         {"date": melbourne_day(7), "name": "Long", "planned_min": 45},
     ]
+
+
+@pytest.mark.parametrize("detail, expected", [
+    (None, RUN_LAP_SPLITS),  # the real reply: cm and hundredths of a second, short last km
+    ({"lapList": []}, []),
+    ({"lapList": [RUN_LAP_DETAIL["lapList"][1]]}, []),  # only the whole-run lap: no 1 km laps
+    # [A1] the whole-run group first: the 1 km group is still the one read
+    ({"lapList": list(reversed(RUN_LAP_DETAIL["lapList"]))}, RUN_LAP_SPLITS),
+    # no 1 km laps (a structured workout's per-step laps, or miles): laps are cut into km, a lap a km
+    # ends inside sharing its time by distance; the whole-run lap is never the one cut
+    ({"lapList": [RUN_LAP_DETAIL["lapList"][1], {"lapDistance": 0, "type": 1, "lapItemList": [
+        {"distance": 150000, "time": 90000}, {"distance": 70000, "time": 49000}]}]},
+     [{"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 650}, {"km": 0.2, "seconds": 140}]),
+    # [A4] one long step lap spans several km, and a km's time comes from the laps it crosses
+    ({"lapList": [{"lapDistance": 0, "type": 1, "lapItemList": [
+        {"distance": 250000, "time": 150000}, {"distance": 30000, "time": 21000},
+        {"distance": 70000, "time": 49000}]}]},
+     [{"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 600}, {"km": 1.0, "seconds": 650},
+      {"km": 0.5, "seconds": 350}]),
+    # [A1] a zero-length lap the watch closed at the stop is left out
+    ({"lapList": [{"lapDistance": 100000, "type": 2, "lapItemList": [
+        {"distance": 100000, "time": 62000}, {"distance": 0, "time": 300}]}]}, [{"km": 1.0, "seconds": 620}]),
+])
+def test_activity_splits_are_per_km_in_km_and_seconds_from_the_watchs_laps(monkeypatch, detail, expected):
+    coros = FakeCorosCalendar()
+    if detail is not None:
+        coros.activity_details["act-1"] = detail
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosSession
+
+    assert CorosSession(CREDS).list_activity_splits("act-1", 101) == expected
+    assert coros.detail_calls == [("act-1", 101)]

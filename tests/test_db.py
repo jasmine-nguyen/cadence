@@ -10,6 +10,7 @@ import pytest
 from backend import db
 from tests.support.core_rows import CREATED_AT, DAY
 from tests.support.core_rows import adjustment_row as _adjustment
+from tests.support.core_rows import feedback_row as _feedback
 from tests.support.core_rows import new_id as _new_id
 from tests.support.core_rows import plan_row as _plan
 from tests.support.core_rows import user_row as _user
@@ -100,7 +101,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
     assert out.splitlines() == [
         "database: turso",
         "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql, 0003_add_paused_on_to_plans.sql,"
-        " 0004_add_plan_reasons.sql",
+        " 0004_add_plan_reasons.sql, 0005_add_activity_details_to_workouts.sql, 0006_create_plan_weeks.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -291,13 +292,6 @@ def _assert_rejected_before_anything_runs(tmp_path, files, expected):
 CORE_TABLES = {"users", "plans", "life_events", "adjustments", "workouts", "feedback"}
 
 
-def _feedback(user_id, workout_id, felt):
-    return (
-        "INSERT INTO feedback (id, user_id, workout_id, felt, created_at) VALUES (?, ?, ?, ?, ?)",
-        (_new_id(), user_id, workout_id, felt, CREATED_AT),
-    )
-
-
 def _count(database, table):
     return database.execute(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
 
@@ -311,6 +305,8 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0002_add_strength_days_to_plans.sql",
         "0003_add_paused_on_to_plans.sql",
         "0004_add_plan_reasons.sql",
+        "0005_add_activity_details_to_workouts.sql",
+        "0006_create_plan_weeks.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -500,7 +496,6 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
 
     database.batch([finished(1), finished(7)])
 
-    workout_sql, workout_params = _workout(user_id, None)
     adj_sql, adj_params = _adjustment(_new_id(), user_id, plan_id)
     refused = {
         "days_per_week 0": finished(0),
@@ -512,12 +507,9 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
         ),
         "goal_type marathon": (_plan(_new_id(), user_id)[0].replace("'5k'", "'marathon'"), _plan(_new_id(), user_id, "finished")[1]),
         "plan status archived": _plan(_new_id(), user_id, status="archived"),
-        "workout type swim": (workout_sql.replace("'run'", "'swim'"), workout_params),
+        "workout type swim": _workout(user_id, None, type="swim"),
         "workout status cancelled": _workout(user_id, None, status="cancelled"),
-        "skip_reason lazy": (
-            workout_sql.replace("coros_activity_id,", "coros_activity_id, skip_reason,").replace("?, ?)", "?, ?, 'lazy')"),
-            workout_params,
-        ),
+        "skip_reason lazy": _workout(user_id, None, skip_reason="lazy"),
         "life event kind cold": _life_event(user_id, kind="cold"),
         "adjustment source manual": (adj_sql.replace("'app_edit'", "'manual'"), adj_params),
         "adjustment kind holiday": (adj_sql.replace("'reschedule'", "'holiday'"), adj_params),
@@ -559,7 +551,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
     ])
 
     assert db.apply_migrations(database) == [
-        "0002_add_strength_days_to_plans.sql", "0003_add_paused_on_to_plans.sql", "0004_add_plan_reasons.sql"]
+        "0002_add_strength_days_to_plans.sql", "0003_add_paused_on_to_plans.sql", "0004_add_plan_reasons.sql",
+        "0005_add_activity_details_to_workouts.sql", "0006_create_plan_weeks.sql"]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [

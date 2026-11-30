@@ -1,0 +1,100 @@
+"""The Plan screen's reply (GET /plan): the whole plan as Mon–Sun weeks with each day's run and status,
+each week's name, and done/total counts over the whole plan.
+
+Read-only, and imports only the database and planned-workout helpers so the app server's cold
+start stays free of COROS and Claude.
+"""
+
+from datetime import date, timedelta
+
+from backend.db import Database
+from backend.planned_workouts import DAY_PREFERENCE, pick_day_workout, planned_minutes, read_plan_workouts
+
+# Older plans saved no week names: the phase stands in when one was saved.
+_PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
+_DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
+
+
+def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> dict:
+    if row is None:
+        return {"date": day.isoformat(), "kind": "rest", "title": None, "minutes": None, "distanceKm": None,
+                "status": "upcoming"}
+    if row["status"] == "done":
+        status = "done"
+    elif paused_on is not None and day >= paused_on:
+        status = "onhold"
+    elif row["status"] in ("missed", "skipped"):
+        status = "skipped"
+    elif day == today:
+        status = "today"
+    else:
+        status = "upcoming"
+    minutes = planned_minutes(row)
+    return {
+        "date": day.isoformat(),
+        "kind": row["type"],
+        "title": row["title"],
+        "minutes": round(minutes) if minutes is not None else None,
+        "distanceKm": row["actual_distance_km"] if status == "done" else None,
+        "status": status,
+    }
+
+
+def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
+    """The Plan reply for `today` (her local date). `{"state": "none"}` without an active or paused plan."""
+    plans = database.execute(
+        "SELECT id, goal_type, status, start_date, weeks_total, paused_on FROM plans"
+        " WHERE user_id = ? AND status IN ('active', 'paused')",
+        (user_id,),
+    )
+    if not plans:  # at most one: the one_active_plan index
+        return {"state": "none"}
+    plan = plans[0]
+    start = date.fromisoformat(plan["start_date"])
+    weeks_total = plan["weeks_total"]
+    paused_on = date.fromisoformat(plan["paused_on"]) if plan["status"] == "paused" and plan["paused_on"] else None
+
+    # A resume moves runs past the planned end, so the weeks run to the latest run (plans start on a Monday).
+    rows = read_plan_workouts(database, user_id, plan["id"], start.isoformat(), "9999-12-31")
+    run_days = [date.fromisoformat(row["scheduled_date"]) for row in rows]
+    last_day = max([start + timedelta(days=7 * weeks_total - 1), *run_days])
+    weeks_count = (last_day - start).days // 7 + 1
+    week_rows = database.execute("SELECT week, title, phase, deload FROM plan_weeks WHERE plan_id = ?", (plan["id"],))
+    # Weeks past the plan's end (after a resume) have no name.
+    saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
+
+    weeks = []
+    for number in range(1, weeks_count + 1):
+        saved = saved_weeks.get(number, {})
+        first_day = start + timedelta(days=7 * (number - 1))
+        days = []
+        for offset in range(7):
+            day = first_day + timedelta(days=offset)
+            day_rows = [row for row in rows if row["scheduled_date"] == day.isoformat()]
+            days.append(_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on))
+        weeks.append({
+            "number": number,
+            "title": saved.get("title") or _PHASE_LABELS.get(saved.get("phase")),
+            "phase": saved.get("phase"),
+            "deload": bool(saved.get("deload")),
+            "days": days,
+        })
+
+    done = [row for row in rows if row["status"] == "done"]
+    elapsed_weeks = (today - start).days // 7
+    return {
+        "goalType": plan["goal_type"],
+        "status": plan["status"],
+        "pausedOn": plan["paused_on"],
+        "today": today.isoformat(),
+        "currentWeek": min(max(elapsed_weeks + 1, 1), weeks_count),
+        "totals": {
+            "weeksDone": min(max(elapsed_weeks, 0), weeks_count),  # weeks whose Sunday is before today
+            "weeksTotal": weeks_total,
+            "sessionsDone": len(done),
+            "sessionsTotal": len(rows),
+            "minutesDone": round(sum(row["actual_duration_s"] or 0 for row in done) / 60),
+            "minutesPlanned": round(sum(planned_minutes(row) or 0 for row in rows)),
+        },
+        "weeks": weeks,
+    }

@@ -13,11 +13,13 @@ Terraform change is needed.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from backend import activity_history
 from backend.db import Database
+from backend.plan_overview import build_plan_overview
 from backend.today_summary import build_today
 
 _DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
@@ -104,14 +106,35 @@ def update_me(database: Database, request: Request) -> Response:
     return Response(200, _profile(database, request.user_id))
 
 
-def get_today(database: Database, request: Request) -> Response:
-    """The Today screen, for today in her time zone (Melbourne when unset or unknown). Writes nothing."""
-    rows = database.execute("SELECT timezone FROM users WHERE id = ?", (request.user_id,))
+def get_activities(database: Database, request: Request) -> Response:
+    """The Activities list: totals and done runs by month, newest first."""
+    return Response(200, activity_history.list_activities(database, request.user_id))
+
+
+def get_activity(database: Database, request: Request) -> Response:
+    """One done run's page. Another user's, a not-done or an unknown id is 404."""
+    activity = activity_history.get_activity(database, request.user_id, request.path_params["id"])
+    return Response(200, activity) if activity else Response(404, {"error": "not found"})
+
+
+def _user_today(database: Database, user_id: str) -> date:
+    """Today in her time zone (Melbourne when unset or unknown)."""
+    rows = database.execute("SELECT timezone FROM users WHERE id = ?", (user_id,))
     try:
         zone = ZoneInfo(rows[0]["timezone"] if rows and rows[0]["timezone"] else _DEFAULT_TIMEZONE)
     except (ZoneInfoNotFoundError, ValueError):
         zone = ZoneInfo(_DEFAULT_TIMEZONE)
-    return Response(200, build_today(database, request.user_id, datetime.now(zone).date()))
+    return datetime.now(zone).date()
+
+
+def get_today(database: Database, request: Request) -> Response:
+    """The Today screen, for today in her time zone. Writes nothing."""
+    return Response(200, build_today(database, request.user_id, _user_today(database, request.user_id)))
+
+
+def get_plan(database: Database, request: Request) -> Response:
+    """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
+    return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
 
 
 Handler = Callable[[Database, Request], Response]
@@ -119,7 +142,10 @@ Handler = Callable[[Database, Request], Response]
 ROUTES: dict[str, Handler] = {
     "GET /me": get_me,
     "PATCH /me": update_me,
+    "GET /activities": get_activities,
+    "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "GET /plan": get_plan,
 }
 
 

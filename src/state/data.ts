@@ -3,7 +3,6 @@ import {
   WeekDay,
   Workout,
   PlanWeek,
-  Activity,
   InsightsData,
   SettingsState,
 } from './types';
@@ -89,16 +88,6 @@ export const seedResult = {
 
 /** Plan goal + per-week schedule (Plan / Calendar screen). */
 export const planGoalTitle = 'Run 5K continuously';
-
-/** Plan-level totals shown in the Plan header stat tiles. */
-export const planTotals = {
-  weeksDone: 1,
-  weeksTotal: 4,
-  sessionsDone: 3,
-  sessionsTotal: 16,
-  distanceDone: 5,
-  distanceTotal: 42,
-};
 
 export const seedWeeks: PlanWeek[] = [
   {
@@ -205,58 +194,6 @@ export const seedGoalResult = {
   time: '44:10',
   pace: '8:47 /km',
 };
-
-/** Completed runs (Activity History). */
-export const seedActivities: Activity[] = [
-  {
-    id: 'a1',
-    title: 'Walk-Run',
-    type: 'run',
-    dateLabel: 'Wed 15 Jul · 6:12pm',
-    distance: '2.04 km',
-    movingTime: '24:12',
-    avgPace: '11:52',
-    avgHr: '146',
-    felt: 'just_right',
-    splits: [
-      { label: '1', ratio: 0.7, time: '11:20' },
-      { label: '2', ratio: 0.82, time: '12:24' },
-      { label: '.04', ratio: 0.55, time: '10:40', partial: true },
-    ],
-  },
-  {
-    id: 'a2',
-    title: 'Walk-Run',
-    type: 'run',
-    dateLabel: 'Mon 13 Jul · 7:02am',
-    distance: '2.01 km',
-    movingTime: '24:40',
-    avgPace: '12:16',
-    avgHr: '144',
-    splits: [
-      { label: '1', ratio: 0.78, time: '12:00' },
-      { label: '2', ratio: 0.85, time: '12:40' },
-      { label: '.01', ratio: 0.5, time: '11:10', partial: true },
-    ],
-  },
-  {
-    id: 'a3',
-    title: 'Easy walk',
-    type: 'walk',
-    dateLabel: 'Sat 11 Jul · 5:40pm',
-    distance: '2.05 km',
-    movingTime: '23:10',
-    avgPace: '11:18',
-    avgHr: '128',
-    splits: [
-      { label: '1', ratio: 0.72, time: '11:05' },
-      { label: '2', ratio: 0.68, time: '11:00' },
-      { label: '.05', ratio: 0.4, time: '10:20', partial: true },
-    ],
-  },
-];
-
-export const activitiesSummary = { runs: 3, totalKm: '6.1', movingTime: '1:12' };
 
 /** Insights dashboard data. */
 export const seedInsights: InsightsData = {
