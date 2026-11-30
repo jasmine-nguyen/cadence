@@ -519,6 +519,11 @@ CHECK_IN_CASES = {
                         restart_workouts=_restart_runs(1, 3)),
         _restart_night(upcoming=[_upcoming("w-4", "2026-11-30", 2, "easy_run")]),
         "change only dates before 2026-11-30"),
+    # [A8] After an injury a shift moves next Tuesday's intervals a week on, out of the coming week, and the coach
+    # may not touch it: the restart weeks are the conservative change, so the reply passes.
+    "injury_shift_moves_next_weeks_hard_session_away": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+        _restart_night("injury", upcoming=[_upcoming("w-5", "2026-12-01", 2, "intervals")]), None),
 }
 
 

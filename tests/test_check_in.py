@@ -273,3 +273,94 @@ def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_
     assert [str(call["happen_day"]) for call in coros_fake.add_calls] == ["20261128", "20261130"]
     latest = check_in.latest_check_in(database, user_id, WEDNESDAY_NOON)
     assert (latest["goalShiftDays"], latest["newTargetDate"]) == (7, "2026-12-20")
+
+
+def _later_runs(database, user_id, plan_id, *days):
+    """Easy 30-min runs still planned on `days`; returns {day: id}."""
+    ids = {day: new_id() for day in days}
+    database.batch([workout_row(user_id, plan_id, day=day, workout_id=workout_id, steps_json=EASY_STEPS,
+                                planned_duration_s=1800, session_type="easy_run") for day, workout_id in ids.items()])
+    return ids
+
+
+def _shift_reply(goal_shift_days, *restart_runs):
+    return json.dumps({"no_change": True, "summary": "A gentle restart.", "goal_shift_days": goal_shift_days,
+                       "changes": [], "restart_workouts": list(restart_runs)})
+
+
+def _check_in_data(request):
+    """The `check_in` facts the coach was sent in one request."""
+    content = request["messages"][0]["content"]
+    return json.loads(content.split("<check_in_data>")[1].split("</check_in_data>")[0])["check_in"]
+
+
+@pytest.mark.parametrize("today", [WEDNESDAY, date(2026, 11, 29)], ids=["wednesday", "sunday"])
+def test_a_check_in_on_a_plan_with_a_goal_date_offers_restart_weeks_from_the_next_plan_week(
+        backend_db, monkeypatch, today):
+    # [A5] Wednesday or Sunday of week 2, the restart weeks start next Monday (on Sunday, that's tomorrow); the coach
+    # hears the goal shifts allowed, the cap (this week's longest run) and the dates she already skipped there.
+    database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
+    database.batch([workout_row(user_id, plan_id, day="2026-12-02", status="skipped", skip_reason="too-busy")])
+    FakeCorosCalendar().install(monkeypatch)
+    client = FakeClient(text=_shift_reply(0))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", today, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, today, client=client)
+
+    data = _check_in_data(client.calls[0])
+    assert data["allowed_goal_shift_days"] == [0, 7, 14]
+    assert data["restart_from"] == "2026-11-30"
+    assert data["restart_rules"] == {"run_days": 4, "longest_run_min": 30}
+    assert data["skipped_dates_in_restart"] == ["2026-12-02"]
+    assert "too-busy" not in json.dumps(data)  # a skip's reason never reaches the restart facts
+
+
+def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_name_two_weeks_on(
+        backend_db, monkeypatch):
+    # [A6] Shift 14 with names saved for every later week: each name moves 2 weeks (a clash-prone renumber), two
+    # "Restart week" rows go in, and the goal date and plan length move by 2 weeks.
+    database, user_id, plan_id, _ = _seeded(backend_db, weeks_total=5, target_date="2026-12-20")
+    moved = _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07", "2026-12-14")
+    database.batch([plan_week_row(plan_id, week, title=title)
+                    for week, title in ((2, "Build"), (3, "Steady"), (4, "Peak"), (5, "Race week"))])
+    FakeCorosCalendar().install(monkeypatch)
+    restart = [easy_run_workout(date(2026, 11, 30), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15),
+               easy_run_workout(date(2026, 12, 8), 4, 15), easy_run_workout(date(2026, 12, 10), 4, 15)]
+    check_in_id, _ = check_in.start_check_in(database, user_id, "low-energy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(14, *restart)))
+
+    assert _status(database, check_in_id) == "done"
+    live = [row["scheduled_date"] for row in database.execute(
+        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
+        " ORDER BY scheduled_date", (plan_id, "2026-11-30"))]
+    assert live == ["2026-11-30", "2026-12-03", "2026-12-08", "2026-12-10",
+                    "2026-12-14", "2026-12-16", "2026-12-21", "2026-12-28"]
+    assert all(database.execute("SELECT status FROM workouts WHERE id = ?", (workout_id,))[0]["status"] == "replaced"
+               for workout_id in moved.values())
+    weeks = database.execute("SELECT week, title FROM plan_weeks WHERE plan_id = ? ORDER BY week", (plan_id,))
+    assert [(w["week"], w["title"]) for w in weeks] == [
+        (2, "Build"), (3, "Restart week"), (4, "Restart week"), (5, "Steady"), (6, "Peak"), (7, "Race week")]
+    [plan] = database.execute("SELECT target_date, weeks_total FROM plans WHERE id = ?", (plan_id,))
+    assert (plan["target_date"], plan["weeks_total"]) == ("2027-01-03", 7)
+    latest = check_in.latest_check_in(database, user_id, WEDNESDAY_NOON)
+    assert (latest["goalShiftDays"], latest["newTargetDate"]) == (14, "2027-01-03")
+
+
+def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend_db, monkeypatch):
+    # [A7] She skipped Mon 7 Dec ahead of time. A 1-week shift moves Mon 30 Nov's run 7 days on: it must not land
+    # on the day she said she can't run (the skip sheet told her it's off the watch).
+    database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
+    _later_runs(database, user_id, plan_id, "2026-11-30")
+    database.batch([workout_row(user_id, plan_id, day="2026-12-07", status="skipped", skip_reason="too-busy",
+                                steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run")])
+    FakeCorosCalendar().install(monkeypatch)
+    restart = [easy_run_workout(date(2026, 12, 1), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15)]
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(7, *restart)))
+
+    assert _status(database, check_in_id) == "done"
+    assert database.execute(
+        "SELECT id FROM workouts WHERE plan_id = ? AND scheduled_date = '2026-12-07' AND status = 'planned'",
+        (plan_id,)) == []

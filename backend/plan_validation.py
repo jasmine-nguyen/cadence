@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from backend.planned_workouts import plan_week
+from backend.workout_steps import block_seconds
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
@@ -357,8 +358,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{where}: was skipped; leave it free")
         if workout["session_type"] in (*_INJURY_REFUSED_TYPES, "strength"):
             problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
-        total_s = sum(block["repeat"] * sum(step["duration_s"] for step in block["steps"])
-                      for block in workout["blocks"])
+        total_s = block_seconds(workout["blocks"])
         cap = rules["longest_run_min"]
         if cap and total_s > cap * 60:
             problems.append(f"{where}: {round(total_s / 60)} min; at most {cap}, this week's longest run")
@@ -404,7 +404,10 @@ def check_check_in(reply, situation: dict) -> list[str]:
     if check_in["reason"] != "injury":
         return problems
     upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
-    after = dict(upcoming)
+    # With a shift, runs from `restart_from` move behind the checked easy restart weeks: they're not this week's.
+    moving_from = check_in.get("restart_from") if shift > 0 else None
+    after = {workout_id: item for workout_id, item in upcoming.items()
+             if moving_from is None or item["date"] < moving_from}
     for index, change in enumerate(reply["changes"]):
         action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
         where = f"change {index + 1} ({action} {workout_id or 'new'})"

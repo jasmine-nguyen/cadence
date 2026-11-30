@@ -113,18 +113,22 @@ def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
 def shift_planned_workouts_statements(database: Database, user_id: str, plan_id: str, from_date: str, days: int,
                                       adjustment_id: str, now: str) -> tuple[list[tuple[str, tuple]], list[str]]:
     """Move every planned run of the plan from `from_date` (ISO) on `days` later: (statements for `database.batch`,
-    the new dates in order). Old rows are replaced first, then copies carrying `adjustment_id` keep their WHY TODAY."""
+    the new dates in order). Old rows are replaced first, then copies carrying `adjustment_id` keep their WHY TODAY.
+    A run that would land on a day she skipped is dropped, not moved: that day stays free."""
     rows = database.execute(
-        f"SELECT id, scheduled_date, {', '.join(COPY_COLUMNS)} FROM workouts"
-        " WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ? ORDER BY scheduled_date",
+        f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM workouts"
+        " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
         (plan_id, from_date),
     )
-    moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=days)).isoformat()) for row in rows]
+    skipped = {row["scheduled_date"] for row in rows if row["status"] == "skipped"}
+    planned = [row for row in rows if row["status"] == "planned"]
+    moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=days)).isoformat()) for row in planned]
     # Old rows first: the one-live-workout-per-day index would refuse a new row on a still-planned day.
     statements = [replace_workout_update(row["id"]) for row, _ in moved]
+    kept = [(row, day) for row, day in moved if day not in skipped]
     statements += [copied_workout_insert(row, user_id, plan_id, adjustment_id, day, row["why_today"], now)
-                   for row, day in moved]
-    return statements, [day for _, day in moved]
+                   for row, day in kept]
+    return statements, [day for _, day in kept]
 
 
 def plan_week(start: date, day: date) -> int:
