@@ -27,6 +27,7 @@ from backend.planned_workouts import (
 )
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
+from backend.workout_feedback import read_recent_feedback
 from backend.workout_planner import format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.workout_planners.claude import ask_claude
@@ -66,6 +67,7 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "unplanned_runs": [],
         "weekly_split": {"run_days": 4, "strength_days": 0},  # Jas's split
         "later_in_plan_week": [],
+        "recent_feedback": [],
     }
     if cycle is not None:
         night["cycle"] = cycle
@@ -105,7 +107,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                     coros: CorosSession) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
     and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet).
-    Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to."""
+    Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to,
+    and her ratings (and notes) of done runs in the last 7 days, one-offs included."""
     plan = _active_plan(database, user_id)
     if plan is None:
         return None
@@ -167,6 +170,12 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                            for run in comparison.unplanned_runs],
         "weekly_split": {"run_days": split.run_days, "strength_days": split.strength_days},
         "later_in_plan_week": later_in_plan_week,
+        "recent_feedback": [
+            {"date": row["scheduled_date"], "session_type": row["session_type"] or row["type"], "felt": row["felt"],
+             "note": row["note"]}
+            for row in read_recent_feedback(database, user_id, (today - timedelta(days=6)).isoformat(),
+                                            today.isoformat())
+        ],
     }
 
 

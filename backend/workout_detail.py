@@ -11,7 +11,7 @@ from backend.workout_steps import step_blocks
 
 _WORKOUT_SQL = (
     "SELECT w.id, w.title, w.scheduled_date, w.session_type, w.status, w.skip_reason, w.steps_json,"
-    " w.planned_duration_s, w.planned_distance_km, p.start_date, p.weeks_total, p.status AS plan_status"
+    " w.planned_duration_s, w.planned_distance_km, w.coros_name, p.start_date, p.weeks_total, p.status AS plan_status"
     " FROM workouts w JOIN plans p ON p.id = w.plan_id"
     " WHERE w.id = ? AND w.user_id = ? AND w.plan_id IS NOT NULL"
     " AND w.status IN ('planned', 'done', 'missed', 'skipped')"
@@ -21,6 +21,12 @@ _WORKOUT_SQL = (
 def _can_skip(row: dict, today: date) -> bool:
     """Only a planned run of an active plan, today or later, can be skipped."""
     return row["status"] == "planned" and row["plan_status"] == "active" and row["scheduled_date"] >= today.isoformat()
+
+
+def _on_watch_today(row: dict, today: date) -> bool:
+    """Today's run the nightly sync already put on the watch; a skip can't take it off (the app server has no COROS
+    login)."""
+    return row["status"] == "planned" and row["scheduled_date"] == today.isoformat() and bool(row["coros_name"])
 
 
 def build_workout(database: Database, user_id: str, workout_id: str, today: date) -> dict | None:
@@ -44,6 +50,7 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "distanceKm": row["planned_distance_km"],
         "week": {"number": week, "total": row["weeks_total"]},
         "canSkip": _can_skip(row, today),
+        "onWatchToday": _on_watch_today(row, today),
         "blocks": step_blocks(parsed[0]) if parsed else [],
     }
 

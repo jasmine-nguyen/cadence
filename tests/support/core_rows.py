@@ -75,10 +75,10 @@ def workout_row(
     )
 
 
-def feedback_row(user_id, workout_id, felt):
+def feedback_row(user_id, workout_id, felt, note=None):
     return (
-        "INSERT INTO feedback (id, user_id, workout_id, felt, created_at) VALUES (?, ?, ?, ?, ?)",
-        (new_id(), user_id, workout_id, felt, CREATED_AT),
+        "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (new_id(), user_id, workout_id, felt, note, CREATED_AT),
     )
 
 

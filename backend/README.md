@@ -371,7 +371,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /plan/pause` (`{"duration": "1week" \| "2weeks" \| "until-resume"}`), `POST /plan/resume` | `PlanReply` (`src/api/server.ts`), resume adds `resumedFrom`; `PauseDuration` | CAD-82 (built) |
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory`, `Activity` | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
-| `POST /workouts/{id}/feedback` | `FeltRating` | CAD-38 |
+| `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
@@ -423,6 +423,18 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
 - `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
   `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
+
+**`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.
+
+- Body: `{"felt": "easy" | "just_right" | "hard", "note"?: text or null}`. The note is trimmed
+  (blank is stored as null) and holds at most 500 characters.
+- 200 `{felt, note, nextUp}`. `nextUp` = `{date, title, minutes}` for her first live planned run
+  of the active plan after today, or null. Saving again overwrites the rating and note (one row per run).
+- 400 `bad request body` (not an object, unknown or missing `felt`, a note that isn't text or is too
+  long), 404 `not found` (unknown or someone else's run), 409 `workout not done`. No error writes a row
+  or echoes the note.
+- The nightly coach's input carries the last 7 days of ratings and notes (`recent_feedback`, one-offs
+  included). Hard is a reason to hold back; Easy alone never makes the plan harder.
 
 ## Suggest a week
 

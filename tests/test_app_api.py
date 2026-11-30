@@ -640,6 +640,7 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         "distanceKm": 2.0,
         "week": {"number": 3, "total": 8},
         "canSkip": True,
+        "onWatchToday": False,
         "blocks": [
             {"header": "warmup", "repeat": 1, "steps": [walk(300)]},
             {"header": "repeat", "repeat": 2, "steps": [
@@ -689,6 +690,39 @@ def test_workout_detail_can_skip_only_a_planned_run_of_an_active_plan_from_her_l
 
 def _skip(database, workout_id, body, claims):
     return handle_request(database, "POST", f"/workouts/{workout_id}/skip", claims, body, JAS_EMAIL)
+
+
+def test_workout_detail_says_todays_run_is_on_the_watch_only_once_synced(backend_db, monkeypatch):
+    # A skip can't take today's entry off the watch (the app server has no COROS login), so the detail says
+    # when today's planned run is already there: dated her local today and synced (coros_name set).
+    database = backend_db[0]
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    synced = "Cadence · Easy run · 30 min"
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800, coros_name=synced),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800,
+                    coros_name=synced),
+    ])
+
+    def on_watch_today(workout_id):
+        response = _workout(database, sub, workout_id)
+        assert response.status == 200, workout_id
+        return response.body["onWatchToday"]
+
+    assert (on_watch_today("today"), on_watch_today("tomorrow")) == (True, False)
+
+    # Today's run not yet synced (the nightly sync hasn't added it) isn't on the watch.
+    database.execute("UPDATE workouts SET coros_name = NULL WHERE id = 'today'")
+    assert on_watch_today("today") is False
+
+    # Synced again, then skipped: the skip reply (and the detail after it) no longer flags it.
+    database.execute("UPDATE workouts SET coros_name = ? WHERE id = 'today'", (synced,))
+    skipped = _skip(database, "today", {"reason": "too-busy"}, _claims(sub))
+    assert (skipped.status, skipped.body["status"], skipped.body["onWatchToday"]) == (200, "skipped", False)
+    assert on_watch_today("today") is False
 
 
 def _status_and_reason(database, workout_id):
@@ -1174,3 +1208,68 @@ def test_a_pause_or_resume_with_no_plan_or_a_non_text_duration_is_refused_and_wr
 
     assert (response.status, response.body) == (status, error)
     assert database.execute("SELECT id FROM plans") == []
+
+
+def _feedback_rows(database):
+    return database.execute("SELECT workout_id, felt, note FROM feedback ORDER BY workout_id")
+
+
+def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags_the_runs_page(
+    backend_db, monkeypatch
+):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne: today's run is done, the next live run is Friday's.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    stranger, plan_id = new_id(), new_id()
+    database.batch(
+        [
+            user_row(stranger),
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-25", status="done", workout_id="done-today",
+                        coros_activity_id="act-1", actual_duration_s=1800, actual_distance_km=2.5),
+            workout_row(sub, plan_id, day="2026-11-24", status="missed", workout_id="missed"),
+            workout_row(sub, plan_id, day="2026-11-26", status="replaced", planned_duration_s=3600),
+            workout_row(sub, None, day="2026-11-26", workout_id="no-plan", planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-27", workout_id="friday", title="Tempo run",
+                        planned_duration_s=1500),
+            workout_row(sub, plan_id, day="2026-11-28", title="Long run", planned_duration_s=2400),
+            workout_row(stranger, None, day="2026-11-25", status="done", workout_id="theirs",
+                        coros_activity_id="act-9"),
+        ]
+    )
+
+    def post(workout_id, body, claims=None):
+        path = "/".join(["", "workouts", workout_id, "feedback"])
+        return handle_request(database, "POST", path, claims or _claims(sub), body, JAS_EMAIL)
+
+    refused = [
+        # (case, workout id, body, expected status, expected body)
+        ("unknown run", "nope", {"felt": "easy"}, 404, {"error": "not found"}),
+        ("another user's run", "theirs", {"felt": "easy"}, 404, {"error": "not found"}),
+        ("missed run", "missed", {"felt": "hard"}, 409, {"error": "workout not done"}),
+        ("planned run", "friday", {"felt": "hard"}, 409, {"error": "workout not done"}),
+        ("unknown rating", "done-today", {"felt": "great"}, 400, {"error": "bad request body"}),
+        ("no rating", "done-today", {"note": "tired"}, 400, {"error": "bad request body"}),
+        ("note not text", "done-today", {"felt": "easy", "note": 5}, 400, {"error": "bad request body"}),
+        ("note too long", "done-today", {"felt": "easy", "note": "x" * 501}, 400, {"error": "bad request body"}),
+        ("not an object", "done-today", ["easy"], 400, {"error": "bad request body"}),
+        ("no body", "done-today", None, 400, {"error": "bad request body"}),
+    ]
+    for case, workout_id, body, status, expected in refused:
+        response = post(workout_id, body)
+        assert (response.status, response.body) == (status, expected), case
+    assert post("done-today", {"felt": "easy"}, _claims(new_id(), email="x@example.test")).status == 403
+    assert _feedback_rows(database) == []
+
+    next_up = {"date": "2026-11-27", "title": "Tempo run", "minutes": 25}
+    first = post("done-today", {"felt": "just_right"})
+    assert (first.status, first.body) == (200, {"felt": "just_right", "note": None, "nextUp": next_up})
+
+    # Saving again overwrites: still one row, now with her note (500 characters is the most allowed).
+    note = "Legs heavy on the hill. " + "x" * 476
+    second = post("done-today", {"felt": "hard", "note": note})
+    assert (second.status, second.body) == (200, {"felt": "hard", "note": note, "nextUp": next_up})
+    assert _feedback_rows(database) == [{"workout_id": "done-today", "felt": "hard", "note": note}]
+
+    detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, JAS_EMAIL)
+    assert (detail.status, detail.body["felt"]) == (200, "hard")

@@ -176,6 +176,7 @@ function WorkoutScreen({ view, id }: { view: WorkoutView; id?: string }) {
         onConfirm={onConfirmSkip}
         busy={skipping}
         error={skipError}
+        watchNote={view.skipWatchNote}
       />
     </View>
   );
