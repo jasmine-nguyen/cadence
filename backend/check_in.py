@@ -59,14 +59,13 @@ def _missed_runs(database: Database, user_id: str, plan_id: str, before: date,
     return missed
 
 
-def _state(count: int) -> dict:
-    return {"due": count >= CHECK_IN_THRESHOLD, "missedInARow": count}
-
-
 def check_in_state(database: Database, user_id: str, today: date) -> dict | None:
     """{due, missedInARow} for her active plan, or None without one."""
     plan = _plan(database, user_id)
-    return _state(len(_missed_runs(database, user_id, plan["id"], today))) if plan else None
+    if plan is None:
+        return None
+    count = len(_missed_runs(database, user_id, plan["id"], today))
+    return {"due": count >= CHECK_IN_THRESHOLD, "missedInARow": count}
 
 
 def _insert(database: Database, user_id: str, plan_id: str, status: str, reason: str | None, missed: list[dict],
@@ -91,10 +90,6 @@ def dismiss_check_in(database: Database, user_id: str, today: date, now: datetim
     return check_in_state(database, user_id, today)
 
 
-def _running(database: Database, user_id: str) -> bool:
-    return bool(database.execute("SELECT id FROM check_ins WHERE user_id = ? AND status = 'running'", (user_id,)))
-
-
 def start_check_in(database: Database, user_id: str, reason: str, today: date,
                    now: datetime) -> tuple[str | None, str | None]:
     """Record a running check-in for the worker: (id, None), or (None, refusal) with nothing saved. Refusals:
@@ -102,8 +97,7 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
     and 'plan_building' (a new plan is being built)."""
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
-    _fail_stale(database, user_id, now)
-    if _running(database, user_id):
+    if check_in_running(database, user_id, now):
         return None, "running"
     plan = _plan(database, user_id)
     missed = _missed_runs(database, user_id, plan["id"], today) if plan else []
@@ -123,7 +117,7 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
 def check_in_running(database: Database, user_id: str, now: datetime) -> bool:
     """Whether a check-in re-plan is running (a stale one is failed first)."""
     _fail_stale(database, user_id, now)
-    return _running(database, user_id)
+    return bool(database.execute("SELECT id FROM check_ins WHERE user_id = ? AND status = 'running'", (user_id,)))
 
 
 def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | None:
