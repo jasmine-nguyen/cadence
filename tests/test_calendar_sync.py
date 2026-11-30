@@ -461,3 +461,55 @@ def test_a_run_she_adds_in_the_app_goes_on_the_watch_beside_that_days_plan_run_a
     after_skip = sync_calendar(database, CREDS, user_id, melbourne_today())
     assert after_skip.remove == [(melbourne_day(3), _cadence(30, "Added run"))]
     assert coros.names() == [_cadence(30)]
+
+
+def test_a_run_she_adds_by_distance_goes_on_the_watch_as_an_easy_distance_run_named_in_km(backend_db, monkeypatch):
+    # Added through the app's server (its real clock: days 2 and 3 are always addable). Her units are km (the
+    # default), so the watch name is in km; a second sync writes nothing.
+    from backend.app_api import handle_request
+    from backend.calendar_sync import sync_calendar
+
+    email = "jas@example.test"
+    claims = login_claims(new_id(), email)
+    database = backend_db[0]
+    db.apply_migrations(database)
+    assert handle_request(database, "GET", "/me", claims, None, email).status == 200
+    user_id, five_km, from_miles = claims["sub"], new_id(), new_id()
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    for run_id, day, km in ((five_km, melbourne_day(2), 5.0), (from_miles, melbourne_day(3), 3.22)):
+        added = handle_request(database, "POST", "/workouts", claims, {"id": run_id, "date": day, "distanceKm": km}, email)
+        assert added.status == 200
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    expected = [(melbourne_day(2), "Cadence · Added run · 5 km"), (melbourne_day(3), "Cadence · Added run · 3.22 km")]
+    assert sorted(changes.add) == expected
+    assert sorted(call["name"] for call in coros.add_calls) == sorted(name for _, name in expected)
+    steps_by_name = {call["name"]: call["steps"] for call in coros.add_calls}
+    assert steps_by_name["Cadence · Added run · 5 km"] == [
+        {"name": "Easy run", "duration_meters": 5000, "intensity_low": 100, "intensity_high": 135}]
+    assert _coros_names(database, five_km, from_miles) == [name for _, name in expected]
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
+
+
+def test_with_units_set_to_miles_a_run_she_adds_by_distance_is_named_in_miles_on_the_watch(backend_db, monkeypatch):
+    from backend.app_api import handle_request
+    from backend.calendar_sync import sync_calendar
+
+    email = "jas@example.test"
+    claims = login_claims(new_id(), email)
+    database = backend_db[0]
+    db.apply_migrations(database)
+    assert handle_request(database, "GET", "/me", claims, None, email).status == 200
+    assert handle_request(database, "PATCH", "/me", claims, {"units": "mi"}, email).status == 200
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    body = {"id": new_id(), "date": melbourne_day(2), "distanceKm": 3.22}  # 2 mi, sent as km by the app
+    assert handle_request(database, "POST", "/workouts", claims, body, email).status == 200
+
+    changes = sync_calendar(database, CREDS, claims["sub"], melbourne_today())
+
+    assert changes.add == [(melbourne_day(2), "Cadence · Added run · 2 mi")]
+    assert coros.add_calls[0]["steps"] == [
+        {"name": "Easy run", "duration_meters": 3220, "intensity_low": 100, "intensity_high": 135}]

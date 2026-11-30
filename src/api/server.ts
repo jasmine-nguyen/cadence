@@ -91,6 +91,8 @@ export interface TodayWorkout {
   /** ISO date. */
   date: string;
   minutes: number | null;
+  /** Planned km; set for a run she added by distance. */
+  distanceKm: number | null;
   /** The WHY TODAY briefing; null when none was saved. */
   why: string | null;
   status: 'planned' | 'done' | 'missed';
@@ -150,7 +152,10 @@ export interface WorkoutStepBlock {
     kind: 'run' | 'walk';
     /** easy / steady / hard; null for a step Cadence didn't name. */
     effort: string | null;
-    durationS: number;
+    /** Null for a distance step. */
+    durationS: number | null;
+    /** Metres, for a distance step (a run she added by distance). */
+    distanceM?: number;
     hrLow: number | null;
     hrHigh: number | null;
   }[];
@@ -261,8 +266,11 @@ export interface AddedRun {
   distanceKm: number | null;
 }
 
+/** `POST /workouts` body: the run's day and either its minutes or its km. */
+export type AddRunBody = { id: string; date: string } & ({ minutes: number } | { distanceKm: number });
+
 /** `POST /workouts`: adds her own easy run. The app makes the id, so a retry with the same body is a safe repeat. */
-export function addRun(body: { id: string; date: string; minutes: number }): Promise<AddedRun> {
+export function addRun(body: AddRunBody): Promise<AddedRun> {
   return serverFetch<AddedRun>('/workouts', { method: 'POST', body: JSON.stringify(body) });
 }
 

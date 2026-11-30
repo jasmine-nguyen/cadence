@@ -1,4 +1,19 @@
-import { addableDays } from '@/features/plan/addRunView';
+import { addableDays, addRunBody } from '@/features/plan/addRunView';
+
+describe('addRunBody', () => {
+  it.each([
+    // [case, length, amount, units, expected length fields]
+    ['minutes go as they are', 'time', 30, 'mi', { minutes: 30 }],
+    ['a distance in km goes as km', 'distance', 5, 'km', { distanceKm: 5 }],
+    ['a distance in miles goes as km, 2 dp', 'distance', 2, 'mi', { distanceKm: 3.22 }],
+  ] as const)('%s', (_case, length, amount, units, expected) => {
+    expect(addRunBody('id-1', '2026-12-03', length, amount, units)).toEqual({
+      id: 'id-1',
+      date: '2026-12-03',
+      ...expected,
+    });
+  });
+});
 
 describe('addableDays', () => {
   it.each([

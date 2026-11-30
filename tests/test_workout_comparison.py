@@ -11,6 +11,7 @@ from datetime import date
 import pytest
 
 from backend.workout_comparison import compare_day, needs_planner
+from backend.workout_steps import easy_distance_steps
 from tests.support.fake_coros_api import SPORT_NAMES, easy_run_steps, walk_run_steps
 
 DAY = "2026-11-18"
@@ -90,6 +91,10 @@ CASES = [
      [_activity("a1", minutes=40, distance_km=4.5)], A1, {"w1": ("completed", "a1")}, [], False),
     ("distance-only plan, 60% of it done", [_planned("w1", distance_km=5.0)],
      [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, [], True),
+    # A run she added by distance: watch steps in metres, no minutes, so it's scored on distance.
+    ("added distance run, 60% of it done",
+     [_planned("w1", steps=easy_distance_steps(5.0), distance_km=5.0, plan_id=None, coros_name=EASY)],
+     [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, [], False),
     # Walk-run: 5 + 6 × (1 + 2) + 5 = 28 planned minutes; 20 is under 80% of that.
     ("walk-run minutes include repeat groups", [_planned("w1", steps=walk_run_steps(6))],
      [_activity("a1", minutes=20)], A1, {"w1": ("partial", "a1")}, [], True),

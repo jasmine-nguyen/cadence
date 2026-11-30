@@ -370,7 +370,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
-| `POST /workouts` (`{"id": uuid, "date": ISO, "minutes": n}`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (timed runs built) |
+| `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 

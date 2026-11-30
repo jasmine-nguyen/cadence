@@ -1,7 +1,13 @@
+import type { AddRunBody } from '@/api/server';
 import { calendarDay, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
+import { Units } from '@/state/types';
+import { kmFromUnits } from '@/state/units';
 
 /** The sheet's minute choices; the server takes 10–120 in steps of 5. */
 export const MINUTE_CHOICES = [15, 20, 30, 45, 60];
+
+/** The sheet's distance choices, in her units (km or mi); the server takes 1–30 km. */
+export const DISTANCE_CHOICES = [2, 3, 5, 8, 10];
 
 /** The latest day a run can be added: the nightly watch update covers tomorrow to a week ahead. */
 const LATEST_DAYS_AHEAD = 7;
@@ -30,4 +36,11 @@ export function addableDays(addFrom: string, today: string): AddableDay[] {
     days.push({ date: isoDate(d), label: `${titleCaseWeekday(WEEKDAYS[d.getDay()])} ${d.getDate()}` });
   }
   return days;
+}
+
+export type RunLength = 'time' | 'distance';
+
+/** The `POST /workouts` body: minutes, or a distance picked in her units and sent as km. */
+export function addRunBody(id: string, date: string, length: RunLength, amount: number, units: Units): AddRunBody {
+  return length === 'time' ? { id, date, minutes: amount } : { id, date, distanceKm: kmFromUnits(amount, units) };
 }

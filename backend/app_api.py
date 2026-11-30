@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from backend import activity_history, workout_feedback
 from backend.ad_hoc_runs import add_ad_hoc_run, first_addable_day
 from backend.db import Database
+from backend.distance_units import read_units
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, pause_plan, resume_plan
 from backend.today_summary import build_today
@@ -109,22 +110,16 @@ def update_me(database: Database, request: Request) -> Response:
     return Response(200, _profile(database, request.user_id))
 
 
-def _units(database: Database, user_id: str) -> str:
-    """Her saved Units setting, 'km' without a users row (the column's default)."""
-    rows = database.execute("SELECT units FROM users WHERE id = ?", (user_id,))
-    return rows[0]["units"] if rows and rows[0]["units"] else "km"
-
-
 def get_activities(database: Database, request: Request) -> Response:
     """The Activities list: totals and done runs by month, newest first."""
-    units = _units(database, request.user_id)
+    units = read_units(database, request.user_id)
     return Response(200, activity_history.list_activities(database, request.user_id, units))
 
 
 def get_activity(database: Database, request: Request) -> Response:
     """One done run's page. Another user's, a not-done or an unknown id is 404."""
     activity = activity_history.get_activity(
-        database, request.user_id, request.path_params["id"], _units(database, request.user_id)
+        database, request.user_id, request.path_params["id"], read_units(database, request.user_id)
     )
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
 

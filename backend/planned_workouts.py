@@ -141,33 +141,41 @@ def pick_day_workout(rows: list[dict], preference: tuple[str, ...] = DAY_PREFERE
     return None
 
 
-def _step_minutes(steps: list[dict]) -> float:
-    """Total minutes of coros-mcp steps, counting a repeat group ({"repeat": n, "steps": [...]}) n times."""
+def _step_total(steps: list[dict], key: str) -> float:
+    """Total `key` ("duration_minutes" or "duration_meters") of coros-mcp steps, counting a repeat group
+    ({"repeat": n, "steps": [...]}) n times. A step with neither key is invalid (KeyError)."""
     total = 0
     for step in steps:
         if "repeat" in step:
             if type(step["repeat"]) is not int or step["repeat"] < 0:
                 raise ValueError("repeat must be a whole number")
-            total += step["repeat"] * _step_minutes(step["steps"])
+            total += step["repeat"] * _step_total(step["steps"], key)
+        elif "duration_minutes" in step or "duration_meters" in step:
+            total += step.get(key, 0)
         else:
-            total += step["duration_minutes"]
+            raise KeyError(key)
     return total
 
 
 def parse_steps(steps_json) -> tuple[list[dict], float] | None:
-    """The coros-mcp step list and its total minutes, or None if it's missing, unparseable or zero minutes long."""
+    """The coros-mcp step list and its total minutes (0 for distance-only steps), or None if it's missing,
+    unparseable, or has neither minutes nor metres."""
     try:
         steps = json.loads(steps_json)
-        minutes = _step_minutes(steps)
+        if not isinstance(steps, list):
+            return None
+        minutes = _step_total(steps, "duration_minutes")
+        meters = _step_total(steps, "duration_meters")
     except (TypeError, ValueError, KeyError):
         return None
-    return (steps, minutes) if isinstance(steps, list) and minutes > 0 else None
+    return (steps, minutes) if minutes > 0 or meters > 0 else None
 
 
 def planned_minutes(row: dict) -> float | None:
-    """A planned workout's minutes: its steps' total, else `planned_duration_s`, else None."""
+    """A planned workout's minutes: its steps' total, else `planned_duration_s`, else None (a distance-only run, so
+    it's measured on `planned_distance_km`)."""
     parsed = parse_steps(row.get("steps_json"))
-    if parsed is not None:
+    if parsed is not None and parsed[1] > 0:
         return parsed[1]
     seconds = row.get("planned_duration_s")
     return seconds / 60 if seconds else None

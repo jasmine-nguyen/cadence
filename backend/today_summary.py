@@ -47,6 +47,7 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict]) -> dict | None:
         "sessionType": row["session_type"],
         "date": row["scheduled_date"],
         "minutes": _minutes(planned_minutes(row)),
+        "distanceKm": row["planned_distance_km"],
         "why": row["why_today"] or row["adjustment_reason"],
         "status": row["status"],
     }

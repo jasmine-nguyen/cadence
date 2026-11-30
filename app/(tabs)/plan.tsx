@@ -150,6 +150,7 @@ export default function Plan() {
           onDismiss={() => setAddOpen(false)}
           addFrom={data.addFrom}
           today={data.today}
+          units={settings.units}
           onChanged={result.reload}
         />
       ) : null}

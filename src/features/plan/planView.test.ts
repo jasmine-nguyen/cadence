@@ -127,12 +127,15 @@ describe('toPlanView', () => {
       ...rest('2026-12-03'),
       extras: [{ id: 'stray', title: 'Outdoor run', minutes: 25, distanceKm: 3.2, status: 'done' }],
     };
+    // Added by distance: 2 mi, saved as 3.22 km.
+    week3.days[4] = { ...rest('2026-12-04'), extras: [{ ...added, id: 'added-3', minutes: null, distanceKm: 3.22 }] };
     const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'mi');
 
-    expect(view.weeks[2].days.slice(1, 4)).toMatchObject([
+    expect(view.weeks[2].days.slice(1, 5)).toMatchObject([
       { type: 'run', title: 'Added run', meta: 'added · 45 min', status: 'upcoming', addedRunId: 'added-1' },
       { type: 'run', title: 'Easy run', meta: '30 min · + extra run', addedRunId: 'added-2' },
       { type: 'run', title: 'Outdoor run', meta: '2.0 mi · done', status: 'done', addedRunId: undefined },
+      { type: 'run', title: 'Added run', meta: 'added · 2.0 mi', addedRunId: 'added-3' },
     ]);
     // The pips still measure the plan itself.
     expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
