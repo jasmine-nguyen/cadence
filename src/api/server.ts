@@ -11,7 +11,11 @@ export const NOT_ALLOWED_MESSAGE = "This account can't use Cadence.";
 export class ServerError extends Error {
   readonly kind: 'notAllowed' | 'other';
 
-  constructor(readonly status: number) {
+  /** `body`: the server's JSON error reply, e.g. `{ error, rule }`; null when it had none. */
+  constructor(
+    readonly status: number,
+    readonly body: unknown = null,
+  ) {
     super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
     this.name = 'ServerError';
     this.kind = status === 403 ? 'notAllowed' : 'other';
@@ -47,7 +51,7 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
 async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res = await send(path, init, false);
   if (res.status === 401) res = await send(path, init, true);
-  if (!res.ok) throw new ServerError(res.status);
+  if (!res.ok) throw new ServerError(res.status, await res.json().catch(() => null));
   return (await res.json()) as T;
 }
 
@@ -188,6 +192,8 @@ export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDeta
 
 /** One day of the plan; a rest day has no title, minutes or distance. */
 export interface PlanReplyDay {
+  /** The run's workout id; null on a rest day. */
+  id?: string | null;
   /** ISO date. */
   date: string;
   kind: 'run' | 'walk' | 'long' | 'rest';
@@ -218,6 +224,26 @@ export interface PlanReply {
   };
   /** `title` is null for weeks with no saved name. */
   weeks: { number: number; title: string | null; phase: string | null; deload: boolean; days: PlanReplyDay[] }[];
+  /** ISO date: the first day a run can be moved to (tomorrow, or the day after from 10pm Melbourne). */
+  earliestMoveDate: string;
+}
+
+/** `POST /workouts/{id}/reschedule`'s reply: the refreshed plan and when the watch catches up. */
+export interface RescheduleReply extends PlanReply {
+  watchUpdate: 'tonight' | 'tomorrow_night';
+  /** ISO date the watch still shows a moved run on (already synced, too late to update); null when none. */
+  stillOnWatch: string | null;
+}
+
+/**
+ * Moves her planned run to `date` (ISO) in its week, swapping with a planned run already there. A 409 whose body
+ * has a `rule` broke the week's rules; any other 409 or a 404 means the run changed meanwhile.
+ */
+export function rescheduleWorkout(id: string, date: string): Promise<RescheduleReply> {
+  return serverFetch<RescheduleReply>(`/workouts/${encodeURIComponent(id)}/reschedule`, {
+    method: 'POST',
+    body: JSON.stringify({ date }),
+  });
 }
 
 export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {

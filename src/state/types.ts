@@ -101,6 +101,10 @@ export interface PlanDay {
   status: SessionStatus;
   /** Planned/actual distance. Preferred over parsing `meta` when present. */
   distanceKm?: number;
+  /** The server's workout id (null on a rest day); unset on seeded data. */
+  id?: string | null;
+  /** ISO date; unset on seeded data. */
+  isoDate?: string;
 }
 
 export interface PlanWeek {

@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   View,
   Pressable,
+  Alert,
   Animated,
   PanResponder,
   StyleSheet,
@@ -10,14 +11,15 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState } from '@/components';
 import { Pause } from '@/components/icons';
-import { fetchPlan } from '@/api/server';
+import { fetchPlan, loginRefused, rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { serverLoadState } from '@/api/serverLoadState';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
-import { PlanView, toPlanView } from '@/features/plan/planView';
+import { draggable, dropMove, PlanView, toPlanView } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
+import { calendarDay, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
@@ -91,7 +93,12 @@ export default function Plan() {
           </ScreenScroll>
         ) : (
           // Keyed by week so the drag gesture starts fresh on each week's days.
-          <ReschedulableWeek key={selected} days={view.weeks[selected].days} />
+          <ReschedulableWeek
+            key={selected}
+            days={view.weeks[selected].days}
+            earliestMoveDate={view.earliestMoveDate}
+            onChanged={result.reload}
+          />
         )}
       </>
     );
@@ -220,20 +227,93 @@ function PausedPlan({ view, onResume, busy }: { view: PlanView; onResume: () => 
   );
 }
 
+// The server's week-rule codes, in her words.
+const RULE_MESSAGES: Record<string, string> = {
+  three_in_a_row: 'That would make three run days in a row. Try another day.',
+  hard_sessions: 'That would put two hard sessions in one week. Try another day.',
+  strength_next_to_run: 'That would put leg strength next to a run. Try another day.',
+  one_per_date: 'That day already has a session. Try another day.',
+  split: "That would change your week's run days. Try another day.",
+};
+
+/** The note after a saved move: when the watch catches up, and a day it still shows the old run on. */
+function watchNote(reply: RescheduleReply): string {
+  const note = `Your watch updates ${reply.watchUpdate === 'tonight' ? 'tonight' : 'tomorrow night'} at 10pm.`;
+  if (!reply.stillOnWatch) return note;
+  const weekday = titleCaseWeekday(WEEKDAYS[calendarDay(reply.stillOnWatch).getDay()]);
+  return `${note} Your watch still shows this run on ${weekday}: ignore it.`;
+}
+
+/** The days with the cards in rows `a` and `b` traded; each row keeps its date. */
+function swapCards(days: PlanDay[], a: number, b: number): PlanDay[] {
+  const card = (from: PlanDay, row: PlanDay) => ({ ...from, weekday: row.weekday, date: row.date, isoDate: row.isoDate });
+  return days.map((d, i) => (i === a ? card(days[b], d) : i === b ? card(days[a], d) : d));
+}
+
 /**
  * Week view with long-press drag-to-reschedule. Long-press a session, drag it
- * over another day, release to move it — the rest of the week adapts.
+ * over another day, release to move it there (swapping with a run already on it).
+ * The server saves it and refuses a move that breaks the week's rules.
  */
-function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
+function ReschedulableWeek({
+  days: serverDays,
+  earliestMoveDate,
+  onChanged,
+}: {
+  days: PlanDay[];
+  earliestMoveDate: string;
+  /** Reloads the plan from the server. */
+  onChanged: () => void;
+}) {
   const insets = useSafeAreaInsets();
+  const { loadToday, signOut } = useStore();
   const [days, setDays] = useState<PlanDay[]>(serverDays);
+  const [note, setNote] = useState<string | null>(null);
 
-  // Re-seed when a new reply arrives: moves stay local until CAD-43.
+  // Re-seed when a new reply arrives (after a move, or a reload).
   const seededFrom = useRef(serverDays);
   if (seededFrom.current !== serverDays) {
     seededFrom.current = serverDays;
     setDays(serverDays);
   }
+
+  // The pan handlers are made once, so they read the latest values through refs.
+  const daysRef = useRef(days);
+  daysRef.current = days;
+  const earliestRef = useRef(earliestMoveDate);
+  earliestRef.current = earliestMoveDate;
+  const busyRef = useRef(false); // a move is saving: ignore new drags
+
+  const saveMove = async (from: number, to: number, move: { workoutId: string; date: string }) => {
+    busyRef.current = true;
+    const before = daysRef.current;
+    setDays(swapCards(before, from, to));
+    try {
+      const reply = await rescheduleWorkout(move.workoutId, move.date);
+      setNote(watchNote(reply));
+      onChanged();
+      await loadToday();
+    } catch (e) {
+      setDays(before);
+      if (loginRefused(e)) {
+        await signOut();
+      } else if (e instanceof ServerError && (e.status === 409 || e.status === 404)) {
+        const rule = (e.body as { rule?: string } | null)?.rule;
+        if (rule) {
+          Alert.alert(RULE_MESSAGES[rule] ?? "That move breaks your week's rules. Try another day.");
+        } else {
+          Alert.alert('This run has just changed.');
+          onChanged();
+        }
+      } else {
+        Alert.alert("Couldn't move your run. Try again.");
+      }
+    } finally {
+      busyRef.current = false;
+    }
+  };
+  const saveMoveRef = useRef(saveMove);
+  saveMoveRef.current = saveMove;
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [targetIndex, setTargetIndex] = useState<number | null>(null);
@@ -253,16 +333,13 @@ function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
     });
   };
 
-  const draggable = (d?: PlanDay) =>
-    !!d && d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped' && d.status !== 'onhold';
-
   const indexAtPageY = (pageY: number) => {
     const rel = pageY - listPageY.current;
     for (let i = 0; i < rowLayouts.current.length; i++) {
       const r = rowLayouts.current[i];
       if (r && rel >= r.y && rel <= r.y + r.h) return i;
     }
-    return rel < 0 ? 0 : days.length - 1;
+    return rel < 0 ? 0 : daysRef.current.length - 1;
   };
 
   const clearTimer = () => {
@@ -289,7 +366,7 @@ function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
         const pageY = e.nativeEvent.pageY;
         grabStartY.current = pageY;
         const idx = indexAtPageY(pageY);
-        if (draggable(days[idx])) {
+        if (!busyRef.current && draggable(daysRef.current[idx])) {
           longPressTimer.current = setTimeout(() => {
             grabbedRef.current = idx;
             targetRef.current = idx;
@@ -316,15 +393,9 @@ function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
       onPanResponderRelease: () => {
         const from = grabbedRef.current;
         const to = targetRef.current;
-        if (from !== null && to !== null && from !== to) {
-          setDays((prev) => {
-            const next = [...prev];
-            const [moved] = next.splice(from, 1);
-            next.splice(to, 0, moved);
-            return next;
-          });
-        }
+        const move = from !== null && to !== null ? dropMove(daysRef.current, from, to, earliestRef.current) : null;
         reset();
+        if (move && from !== null && to !== null && !busyRef.current) void saveMoveRef.current(from, to, move);
       },
       onPanResponderTerminate: reset,
     }),
@@ -335,6 +406,11 @@ function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
 
   return (
     <View style={styles.weekWrap}>
+      {note ? (
+        <Text variant="meta" color="textSecondary" style={[styles.body, styles.watchNote]}>
+          {note}
+        </Text>
+      ) : null}
       <View ref={listRef} onLayout={onListLayout} style={[styles.body, styles.dayList]} {...pan.panHandlers}>
         {days.map((day, i) => {
           const ghost = !dragging ? null : i === dragIndex ? 'source' : i === targetIndex ? 'target' : null;
@@ -419,6 +495,7 @@ const styles = StyleSheet.create({
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
   weekWrap: { flex: 1 },
+  watchNote: { paddingTop: 12 },
   dayList: { paddingTop: 16, gap: 9 },
 
   pausedBanner: {

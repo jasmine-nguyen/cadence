@@ -362,10 +362,10 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
-| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
+| `GET /plan`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-34 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
-| `POST /plan/reschedule` | `PlanWeek` | CAD-43 |
+| `POST /workouts/{id}/reschedule` (`{"date": "YYYY-MM-DD"}`) | `RescheduleReply` (`src/api/server.ts`) | CAD-43 (built) |
 | `POST /plan/pause` (`{"duration": "1week" \| "2weeks" \| "until-resume"}`), `POST /plan/resume` | `PlanReply` (`src/api/server.ts`), resume adds `resumedFrom`; `PauseDuration` | CAD-82 (built) |
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
@@ -412,15 +412,35 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
 - No active or paused plan: `{"state": "none"}`.
-- Otherwise `{goalType, status, pausedOn, today, currentWeek, totals, weeks}`. `weeks` are
+- Otherwise `{goalType, status, pausedOn, today, currentWeek, totals, weeks, earliestMoveDate}`
+  (`earliestMoveDate`: the first day a run can be moved to; pause and resume replies carry it too). `weeks` are
   Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
   have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
   the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).
-- `days`: 7 × `{date, kind, title, minutes, distanceKm, status}`. `kind` is the run's type or
+- `days`: 7 × `{id, date, kind, title, minutes, distanceKm, status}` (`id`: the workout's, null on a rest day). `kind` is the run's type or
   `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
 - `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
   `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
+
+**`POST /workouts/{id}/reschedule`** (`backend/workout_reschedule.py`) with `{"date": "YYYY-MM-DD"}` moves one of
+her planned runs to another day of its Mon–Sun plan week; a planned run already there swaps days with it. No AI.
+
+- Every resulting date must be on or after the earliest move day (`earliest_move_day` in `plan_pause.py`, shared
+  with resume): tomorrow, or the day after from 22:00 Melbourne, because the watch catches up at the nightly sync.
+- 409 `{"error": "can't move this run"}`: a done, missed or skipped run, one dated before today, a paused plan, a
+  target before the earliest move day or in another week, a target holding a done, missed or skipped run, or a
+  swap that would put a run before the earliest move day. 400 for a bad body or date (never echoed), 404 for an
+  unknown, other user's or replaced run (so a retry after a move is 404).
+- The week's rules are checked in plain code (`check_reschedule`: one session a date, one hard session a week,
+  never three run days in a row (across the week's edges too), no leg strength next to a run, the weekly split).
+  A move that newly breaks one is 409 `{"error": "breaks the week's rules", "rule": code}` and saves nothing.
+- Saved like every plan change: old rows `replaced`, copies on the new dates under one `app_edit` / `reschedule`
+  adjustment, all or nothing (`replace_all_or_fail`): if the nightly check saved a run meanwhile, the batch rolls
+  back and the reply is 409 `{"error": "run changed"}`.
+- 200: the `GET /plan` reply plus `watchUpdate` (`tonight`, or `tomorrow_night` from 22:00 Melbourne) and
+  `stillOnWatch` (the day the watch still shows a moved run on, when it was synced and that day is before the
+  earliest move day; else null).
 
 **`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.
 

@@ -60,10 +60,13 @@ def read_held_workouts(database: Database, user_id: str, first_day: str, last_da
 RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type; every other run session is 'run'
 # What a copy of a workout keeps: everything but its date, status, results and COROS name.
 COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_s", "planned_distance_km", "session_type", "why_today")
-_INSERT_SQL = (
+_INSERT_INTO = (
     "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, status, created_at)"
-    " VALUES (?, ?, ?, ?, ?, {marks}, 'planned', ?)"
-).format(columns=", ".join(COPY_COLUMNS), marks=", ".join("?" * len(COPY_COLUMNS)))
+).format(columns=", ".join(COPY_COLUMNS))
+_INSERT_VALUES = "?, ?, ?, ?, ?, {marks}, 'planned', ?".format(marks=", ".join("?" * len(COPY_COLUMNS)))
+_INSERT_SQL = f"{_INSERT_INTO} VALUES ({_INSERT_VALUES})"
+# The same insert, run only while its adjustment row exists (see `replace_all_or_fail`).
+_GUARDED_INSERT_SQL = f"{_INSERT_INTO} SELECT {_INSERT_VALUES} WHERE EXISTS (SELECT 1 FROM adjustments WHERE id = ?)"
 
 
 def read_workout_for_copy(database: Database, user_id: str, workout_id: str) -> dict | None:
@@ -161,3 +164,28 @@ def planned_minutes(row: dict) -> float | None:
         return parsed[1]
     seconds = row.get("planned_duration_s")
     return seconds / 60 if seconds else None
+
+
+def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str, plan_id: str, kind: str,
+                        reason: str, created_at: str) -> list[tuple[str, tuple]]:
+    """Two statements for `database.batch`: mark every one of `workout_ids` replaced, then save the app's
+    adjustment (source 'app_edit', no AI).
+
+    All or nothing: if any of them is no longer planned (the nightly check saved it done or missed meanwhile),
+    `changes()` (the rows the update just changed) falls short, the adjustment's `kind` becomes NULL, its NOT NULL
+    constraint fails, and the whole batch rolls back. Insert the copies after these with `guarded_copy_insert`.
+    """
+    marks = ", ".join("?" * len(workout_ids))
+    return [
+        (f"UPDATE workouts SET status = 'replaced' WHERE id IN ({marks}) AND status = 'planned'", tuple(workout_ids)),
+        ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+         " VALUES (?, ?, ?, 'app_edit', CASE WHEN changes() = ? THEN ? END, ?, 0, ?)",
+         (adjustment_id, user_id, plan_id, len(workout_ids), kind, reason, created_at)),
+    ]
+
+
+def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: str, day: str,
+                        why_today: str | None, now: str) -> tuple[str, tuple]:
+    """`copied_workout_insert`, inserted only while the adjustment `adjustment_id` exists."""
+    _, params = copied_workout_insert(row, user_id, plan_id, adjustment_id, day, why_today, now)
+    return _GUARDED_INSERT_SQL, (*params, adjustment_id)

@@ -317,3 +317,25 @@ def check_adjustment(reply, situation: dict) -> list[str]:
         problems.append(f"coming week: {after_min} min after {before_min}; over the 10% rule "
                         "(20% while under 60 min a week)")
     return problems
+
+
+
+def check_reschedule(before: list[dict], after: list[dict], split) -> list[tuple[str, str]]:
+    """(rule code, problem) for each week rule a moved run breaks that the week didn't already break.
+
+    `before` and `after` are the plan week's planned and done items (`{date, week, session_type, title}`) before
+    and after the move, plus the day before its Monday and the day after its Sunday so runs in a row count across
+    the week's edges. `split` is the plan's WeeklySplit. The edge days never move, so their weeks' problems drop out.
+    """
+    def problems(items: list[dict]) -> list[tuple[str, str]]:
+        weeks = sorted({item["week"] for item in items})
+        return ([("one_per_date", p) for p in _one_per_date_problems(items)]
+                + [("hard_sessions", p) for p in _hard_session_problems(items)]
+                + [("three_in_a_row", p) for p in _three_runs_in_a_row_problems(items)]
+                + [("strength_next_to_run", p) for p in _strength_next_to_run_problems(items)]
+                + [("split", p) for week in weeks for p in _weekly_split_problems(
+                    f"week {week}", [item for item in items if item["week"] == week],
+                    split.run_days, split.strength_days, full=False)])
+
+    already = problems(before)
+    return [problem for problem in problems(after) if problem not in already]

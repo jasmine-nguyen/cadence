@@ -19,6 +19,8 @@ export interface PlanView {
   };
   /** Every week of the reply: after a resume there can be more than the plan's planned weeks. */
   weeks: PlanWeek[];
+  /** ISO date: the first day a run can be moved to. */
+  earliestMoveDate: string;
 }
 
 function meta(day: PlanReplyDay, units: Units): string {
@@ -44,6 +46,8 @@ function planDay(day: PlanReplyDay, units: Units): PlanDay {
     title: day.title ?? '',
     meta: day.kind === 'rest' ? '' : meta(day, units),
     status: day.status,
+    id: day.id ?? null,
+    isoDate: day.date,
   };
 }
 
@@ -80,5 +84,31 @@ export function toPlanView(reply: PlanReply, units: Units): PlanView {
       pips: pips(week.days, week.number === last),
       days: week.days.map((day) => planDay(day, units)),
     })),
+    earliestMoveDate: reply.earliestMoveDate,
   };
+}
+
+/** Whether a day's run can be picked up and moved: a run still to do, not done, missed or on hold. */
+export function draggable(day?: PlanDay): boolean {
+  return !!day && day.type !== 'rest' && day.status !== 'done' && day.status !== 'skipped' && day.status !== 'onhold';
+}
+
+/**
+ * What to send when the run in row `from` is dropped on row `to`: the run's id and the new ISO date (the server
+ * swaps it with a run already there), or null for a drop the server would refuse. Every resulting date must be on
+ * or after `earliestMoveDate`, and a done or missed day can't take a run.
+ */
+export function dropMove(
+  days: PlanDay[],
+  from: number,
+  to: number,
+  earliestMoveDate: string,
+): { workoutId: string; date: string } | null {
+  const source = days[from];
+  const target = days[to];
+  if (from === to || !draggable(source) || !source.id || !source.isoDate || !target?.isoDate) return null;
+  if (target.isoDate < earliestMoveDate || target.status === 'done' || target.status === 'skipped') return null;
+  // A swap puts the target's run on the source's day, which must be late enough for the watch too.
+  if (target.type !== 'rest' && source.isoDate < earliestMoveDate) return null;
+  return { workoutId: source.id, date: target.isoDate };
 }

@@ -17,7 +17,7 @@ _DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
 
 def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> dict:
     if row is None:
-        return {"date": day.isoformat(), "kind": "rest", "title": None, "minutes": None, "distanceKm": None,
+        return {"id": None, "date": day.isoformat(), "kind": "rest", "title": None, "minutes": None, "distanceKm": None,
                 "status": "upcoming"}
     if row["status"] == "done":
         status = "done"
@@ -31,6 +31,7 @@ def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> di
         status = "upcoming"
     minutes = planned_minutes(row)
     return {
+        "id": row["id"],
         "date": day.isoformat(),
         "kind": row["type"],
         "title": row["title"],

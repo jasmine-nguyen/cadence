@@ -1382,3 +1382,167 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 
     detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, JAS_EMAIL)
     assert (detail.status, detail.body["felt"]) == (200, "hard")
+
+
+def _reschedule(database, sub, workout_id, body):
+    return handle_request(database, "POST", f"/workouts/{workout_id}/reschedule", _claims(sub), body, JAS_EMAIL)
+
+
+def _live_runs(database, plan_id):
+    """The plan's planned and done runs as {date: (id, title, status, adjustment_id)}."""
+    rows = database.execute(
+        "SELECT id, scheduled_date, title, status, adjustment_id FROM workouts"
+        " WHERE plan_id = ? AND status IN ('planned', 'done')", (plan_id,))
+    return {r["scheduled_date"]: (r["id"], r["title"], r["status"], r["adjustment_id"]) for r in rows}
+
+
+def _reply_day(reply, iso_date):
+    return next(d for w in reply["weeks"] for d in w["days"] if d["date"] == iso_date)
+
+
+def test_she_can_move_or_swap_a_planned_run_within_its_week_from_the_earliest_move_day_and_rule_breaks_save_nothing(
+    backend_db, monkeypatch
+):
+    # Tue 1 Dec in Melbourne (AEDT, UTC+11). 10:00Z is 21:00 there, so the earliest move day is tomorrow (Wed 2);
+    # 11:30Z is 22:30, after the nightly watch update, so it's Thu 3. Week Mon 30 Nov - Sun 6 Dec.
+    database = backend_db[0]
+    at_9pm = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    at_10_30pm = datetime(2026, 12, 1, 11, 30, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, at_9pm)
+    plan_id = new_id()
+    synced = "Cadence · Easy run · 30 min"
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-30", workout_id="mon", status="done", session_type="easy_run",
+                    planned_duration_s=1800, actual_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-01", workout_id="tue", title="Easy run", session_type="easy_run",
+                    planned_duration_s=1800, coros_name=synced),
+        workout_row(sub, plan_id, day="2026-12-03", workout_id="thu", title="Easy run", session_type="easy_run",
+                    planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-05", workout_id="sat", type="long", title="Long run",
+                    session_type="long_easy_run", planned_duration_s=2700),
+    ])
+
+    # A move to a rest day: the old row is replaced by a planned copy on the new date, under one app adjustment.
+    moved = _reschedule(database, sub, "sat", {"date": "2026-12-06"})
+    assert moved.status == 200
+    assert (moved.body["earliestMoveDate"], moved.body["watchUpdate"], moved.body["stillOnWatch"]) == (
+        "2026-12-02", "tonight", None)
+    runs = _live_runs(database, plan_id)
+    assert sorted(runs) == ["2026-11-30", "2026-12-01", "2026-12-03", "2026-12-06"]
+    sun_id, sun_title, sun_status, adjustment_id = runs["2026-12-06"]
+    assert (sun_title, sun_status) == ("Long run", "planned")
+    assert database.execute("SELECT status FROM workouts WHERE id = 'sat'")[0]["status"] == "replaced"
+    [adjustment] = database.execute("SELECT source, kind, used_ai FROM adjustments WHERE id = ?", (adjustment_id,))
+    assert (adjustment["source"], adjustment["kind"], adjustment["used_ai"]) == ("app_edit", "reschedule", 0)
+    assert (_reply_day(moved.body, "2026-12-06")["id"], _reply_day(moved.body, "2026-12-05")["id"]) == (sun_id, None)
+    assert _reply_day(moved.body, "2026-12-05")["kind"] == "rest"
+
+    # A retry with the old id finds nothing to move.
+    assert _reschedule(database, sub, "sat", {"date": "2026-12-06"}).status == 404
+
+    # A drop on another planned run's day swaps the two.
+    swapped = _reschedule(database, sub, "thu", {"date": "2026-12-06"})
+    assert swapped.status == 200
+    runs = _live_runs(database, plan_id)
+    assert sorted(runs) == ["2026-11-30", "2026-12-01", "2026-12-03", "2026-12-06"]
+    assert (runs["2026-12-03"][1], runs["2026-12-06"][1]) == ("Long run", "Easy run")
+    assert {runs["2026-12-03"][2], runs["2026-12-06"][2]} == {"planned"}
+    assert len(database.execute("SELECT id FROM adjustments")) == 2
+    long_id = runs["2026-12-03"][0]
+
+    def saved():
+        return (_live_runs(database, plan_id), len(database.execute("SELECT id FROM adjustments")))
+
+    before = saved()
+    refused = [
+        # (what's wrong, workout id, body, expected status, expected body or None)
+        ("three run days in a row (Mon done, Tue, Wed)", long_id, {"date": "2026-12-02"}, 409,
+         {"error": "breaks the week's rules", "rule": "three_in_a_row"}),
+        ("a done run", "mon", {"date": "2026-12-02"}, 409, {"error": "can't move this run"}),
+        ("a target of today", long_id, {"date": "2026-12-01"}, 409, {"error": "can't move this run"}),
+        ("another plan week", long_id, {"date": "2026-12-08"}, 409, {"error": "can't move this run"}),
+        ("a target holding a done run", "tue", {"date": "2026-11-30"}, 409, {"error": "can't move this run"}),
+        ("a swap that puts a run on today", "tue", {"date": "2026-12-03"}, 409, {"error": "can't move this run"}),
+        ("not a date", long_id, {"date": "next friday"}, 400, None),
+        ("no body", long_id, None, 400, None),
+        ("an unknown run", "no-such-run", {"date": "2026-12-02"}, 404, None),
+    ]
+    for case, workout_id, body, status, error in refused:
+        response = _reschedule(database, sub, workout_id, body)
+        assert response.status == status, case
+        if error is not None:
+            assert response.body == error, case
+        assert "next friday" not in json.dumps(response.body), case
+    assert saved() == before
+
+    # At 22:30 tonight's watch update has run: tomorrow is refused, and moving today's synced run says the
+    # watch still shows it today.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(at_10_30pm))
+    late_tomorrow = _reschedule(database, sub, "tue", {"date": "2026-12-02"})
+    assert (late_tomorrow.status, late_tomorrow.body) == (409, {"error": "can't move this run"})
+    late = _reschedule(database, sub, "tue", {"date": "2026-12-04"})
+    assert late.status == 200
+    assert (late.body["earliestMoveDate"], late.body["watchUpdate"], late.body["stillOnWatch"]) == (
+        "2026-12-03", "tomorrow_night", "2026-12-01")
+    assert sorted(_live_runs(database, plan_id)) == ["2026-11-30", "2026-12-03", "2026-12-04", "2026-12-06"]
+
+    # A paused plan can't be edited.
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-01' WHERE id = ?", (plan_id,))
+    paused_before = saved()
+    paused = _reschedule(database, sub, long_id, {"date": "2026-12-05"})
+    assert (paused.status, paused.body) == (409, {"error": "can't move this run"})
+    assert saved() == paused_before
+
+
+def test_a_move_whose_run_the_nightly_check_saves_meanwhile_saves_nothing_and_a_lost_turso_reply_is_checked(
+    backend_db, monkeypatch
+):
+    # 21:00 Tue 1 Dec in Melbourne: the earliest move day is Wed 2. Thu and Sat are planned.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-12-03", workout_id="thu", session_type="easy_run"),
+        workout_row(sub, plan_id, day="2026-12-05", workout_id="sat", session_type="easy_run"),
+    ])
+    real_batch = database.batch
+
+    def saved():
+        return (_live_runs(database, plan_id), database.execute("SELECT id FROM adjustments"))
+
+    # The nightly check saves a run done just before the move's save runs: a move and a swap save nothing.
+    for case, flipped, body in [("a move", "thu", {"date": "2026-12-04"}), ("a swap", "sat", {"date": "2026-12-03"})]:
+        before = saved()
+
+        def batch_after_the_nightly_save(statements, flipped=flipped):
+            real_batch([("UPDATE workouts SET status = 'done' WHERE id = ?", (flipped,))])
+            real_batch(statements)
+
+        monkeypatch.setattr(database, "batch", batch_after_the_nightly_save)
+        response = _reschedule(database, sub, flipped, body)
+        assert (response.status, response.body) == (409, {"error": "run changed"}), case
+        monkeypatch.setattr(database, "batch", real_batch)
+        database.execute("UPDATE workouts SET status = 'planned' WHERE id = ?", (flipped,))
+        assert saved() == before, case
+
+    # Turso unreachable before the save: the error goes up (the handler's 503) and nothing is saved.
+    def unreachable(statements):
+        raise db.TursoError("Turso unreachable")
+
+    before = saved()
+    monkeypatch.setattr(database, "batch", unreachable)
+    with pytest.raises(db.TursoError):
+        _reschedule(database, sub, "thu", {"date": "2026-12-04"})
+    assert saved() == before
+
+    # The save committed but its reply was lost: the move is found and confirmed.
+    def committed_then_lost(statements):
+        real_batch(statements)
+        raise db.TursoError("Turso unreachable")
+
+    monkeypatch.setattr(database, "batch", committed_then_lost)
+    moved = _reschedule(database, sub, "thu", {"date": "2026-12-04"})
+    assert moved.status == 200
+    assert sorted(_live_runs(database, plan_id)) == ["2026-12-04", "2026-12-05"]
