@@ -81,3 +81,6 @@ api-creds.json
 *.tfvars.json
 crash.log
 crash.*.log
+
+# watchman temp files
+.watchman-cookie-*
