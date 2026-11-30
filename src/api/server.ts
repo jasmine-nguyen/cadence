@@ -124,9 +124,13 @@ export interface TodayWorkout {
   /** ISO date. */
   date: string;
   minutes: number | null;
+  /** Planned km; set for a run she added by distance. */
+  distanceKm: number | null;
   /** The WHY TODAY briefing; null when none was saved. */
   why: string | null;
   status: 'planned' | 'done' | 'missed';
+  /** A run outside the plan (one she added, or a stray run saved done) on a day with no plan run. */
+  adHoc?: boolean;
 }
 
 /** What COROS recorded for today's done run. */
@@ -183,13 +187,16 @@ export interface WorkoutStepBlock {
     kind: 'run' | 'walk';
     /** easy / steady / hard; null for a step Cadence didn't name. */
     effort: string | null;
-    durationS: number;
+    /** Null for a distance step. */
+    durationS: number | null;
+    /** Metres, for a distance step (a run she added by distance). */
+    distanceM?: number;
     hrLow: number | null;
     hrHigh: number | null;
   }[];
 }
 
-/** `GET /workouts/{id}`: one of her plan's runs. */
+/** `GET /workouts/{id}`: one of her plan's runs, or a run she added. */
 export interface WorkoutDetailReply {
   id: string;
   title: string;
@@ -200,8 +207,9 @@ export interface WorkoutDetailReply {
   skipReason: SkipReason | null;
   minutes: number | null;
   distanceKm: number | null;
-  week: { number: number; total: number };
-  /** Planned, today or later, active plan. */
+  /** Null for a run she added. */
+  week: { number: number; total: number } | null;
+  /** Planned, today or later, active plan (or a run she added). */
   canSkip: boolean;
   /** Planned, today, already synced to the watch. */
   onWatchToday: boolean;
@@ -231,6 +239,18 @@ export interface PlanReplyDay {
   /** What COROS recorded; only for a done run. */
   distanceKm: number | null;
   status: 'done' | 'today' | 'upcoming' | 'skipped' | 'onhold';
+  /** Runs outside the plan that day: ones she added (planned or done) and stray runs saved done. */
+  extras: PlanReplyExtra[];
+}
+
+/** A run outside the plan on a Plan day. */
+export interface PlanReplyExtra {
+  id: string;
+  title: string;
+  minutes: number | null;
+  /** Planned, or what COROS recorded once done. */
+  distanceKm: number | null;
+  status: 'done' | 'today' | 'upcoming';
 }
 
 /** `GET /plan` with a plan: Mon–Sun weeks (more than weeksTotal after a resume) and whole-plan counts. */
@@ -241,6 +261,8 @@ export interface PlanReply {
   pausedOn: string | null;
   /** Her local date, ISO. */
   today: string;
+  /** ISO: the first day a run she adds can still reach the watch (tomorrow, or the day after from 10pm). */
+  addFrom: string;
   /** 1-based, into `weeks`. */
   currentWeek: number;
   totals: {
@@ -267,6 +289,24 @@ export function pausePlan(duration: PauseDuration): Promise<PlanReply> {
 /** `POST /plan/resume`: moves the remaining runs later; `resumedFrom` is the ISO day they start again. */
 export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
   return serverFetch<PlanReply & { resumedFrom: string }>('/plan/resume', { method: 'POST' });
+}
+
+/** A run she added, as saved. */
+export interface AddedRun {
+  id: string;
+  /** ISO date. */
+  date: string;
+  title: string;
+  minutes: number | null;
+  distanceKm: number | null;
+}
+
+/** `POST /workouts` body: the run's day and either its minutes or its km. */
+export type AddRunBody = { id: string; date: string } & ({ minutes: number } | { distanceKm: number });
+
+/** `POST /workouts`: adds her own easy run. The app makes the id, so a retry with the same body is a safe repeat. */
+export function addRun(body: AddRunBody): Promise<AddedRun> {
+  return serverFetch<AddedRun>('/workouts', { method: 'POST', body: JSON.stringify(body) });
 }
 
 /** Her next live planned run, for the screen after a save. */

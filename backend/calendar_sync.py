@@ -5,7 +5,8 @@ plan, or ad-hoc) are the desired calendar. Only entries named `Cadence · …` a
 removed, so Runna's and Jas's own entries are never touched. Removals go first, then adds,
 and a second run right after writes nothing.
 
-An entry's name is `Cadence · <title> · <N> min` (N = total step minutes), saved in
+An entry's name is `Cadence · <title> · <N> min` (N = total step minutes), or `· <N> km` (or `mi`, her
+Units setting, 2 dp) for a distance-only run (`planned_distance_km`), saved in
 `workouts.coros_name` once synced and reused after that. Heart-rate-only changes with the
 same title and minutes aren't spotted.
 
@@ -20,6 +21,7 @@ from datetime import date, datetime, timezone
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, cadence_name
 from backend.db import Database, backend_name, connect
+from backend.distance_units import in_units, read_units
 from backend.planned_workouts import parse_steps, read_planned_workouts
 from backend.secrets import get_secrets
 from backend.week_suggestion import plan_dates
@@ -44,6 +46,7 @@ class _Desired:
 
 def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
     desired = _Desired()
+    units = read_units(database, user_id)
     for row in read_planned_workouts(database, user_id, dates[0], dates[-1]):
         day, parsed = row["scheduled_date"], parse_steps(row["steps_json"])
         if parsed is None:
@@ -52,7 +55,11 @@ def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
                 desired.protected.add((day, row["coros_name"]))
             continue
         steps, minutes = parsed
-        pair = (day, row["coros_name"] or cadence_name(f"{row['title']} · {minutes:g} min"))
+        if minutes > 0:
+            length = f"{minutes:g} min"
+        else:  # a distance-only run: in her units, e.g. 3.22 km reads "2 mi"
+            length = f"{round(in_units(row['planned_distance_km'], units), 2):g} {units}"
+        pair = (day, row["coros_name"] or cadence_name(f"{row['title']} · {length}"))
         desired.steps.setdefault(pair, steps)
         desired.row_ids.setdefault(pair, []).append(row["id"])
     return desired

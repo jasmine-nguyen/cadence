@@ -1,0 +1,46 @@
+import type { AddRunBody } from '@/api/server';
+import { calendarDay, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
+import { Units } from '@/state/types';
+import { kmFromUnits } from '@/state/units';
+
+/** The sheet's minute choices; the server takes 10–120 in steps of 5. */
+export const MINUTE_CHOICES = [15, 20, 30, 45, 60];
+
+/** The sheet's distance choices, in her units (km or mi); the server takes 1–30 km. */
+export const DISTANCE_CHOICES = [2, 3, 5, 8, 10];
+
+/** The latest day a run can be added: the nightly watch update covers tomorrow to a week ahead. */
+const LATEST_DAYS_AHEAD = 7;
+
+/** Shown in the sheet: today's run can't reach the watch, and the nightly check saves it anyway. */
+export const TODAY_NOTE = "Today's run? Just go: your run is saved tonight.";
+
+export interface AddableDay {
+  /** ISO date, sent to the server. */
+  date: string;
+  /** "Thu 3". */
+  label: string;
+}
+
+function isoDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The days she can add a run to: from `addFrom` (the server's, after the 10pm rule) to `today` + 7. */
+export function addableDays(addFrom: string, today: string): AddableDay[] {
+  const last = calendarDay(today);
+  last.setDate(last.getDate() + LATEST_DAYS_AHEAD);
+  const days: AddableDay[] = [];
+  for (const d = calendarDay(addFrom); d <= last; d.setDate(d.getDate() + 1)) {
+    days.push({ date: isoDate(d), label: `${titleCaseWeekday(WEEKDAYS[d.getDay()])} ${d.getDate()}` });
+  }
+  return days;
+}
+
+export type RunLength = 'time' | 'distance';
+
+/** The `POST /workouts` body: minutes, or a distance picked in her units and sent as km. */
+export function addRunBody(id: string, date: string, length: RunLength, amount: number, units: Units): AddRunBody {
+  return length === 'time' ? { id, date, minutes: amount } : { id, date, distanceKm: kmFromUnits(amount, units) };
+}

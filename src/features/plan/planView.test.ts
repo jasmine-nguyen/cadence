@@ -3,9 +3,9 @@ import { toPlanView } from '@/features/plan/planView';
 
 type ReplyDay = PlanReply['weeks'][number]['days'][number];
 
-const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming' });
+const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming', extras: [] });
 const run = (date: string, kind: 'run' | 'long', title: string, minutes: number, status: string, distanceKm: number | null = null): ReplyDay =>
-  ({ date, kind, title, minutes, distanceKm, status }) as ReplyDay;
+  ({ date, kind, title, minutes, distanceKm, status, extras: [] }) as ReplyDay;
 
 /** Mon 16 Nov start, 2 planned weeks; a resume pushed the last runs into a third week. Today is Wed 25 Nov. */
 function reply(overrides: Partial<PlanReply> = {}): PlanReply {
@@ -115,6 +115,30 @@ describe('toPlanView', () => {
       'run · done',
       '40 min · done',
     ]);
+  });
+
+  it('shows runs outside the plan on their day; only a run she added that is not done yet opens', () => {
+    const base = reply();
+    const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
+    const added = { id: 'added-1', title: 'Added run', minutes: 45, distanceKm: null, status: 'upcoming' as const };
+    week3.days[1] = { ...rest('2026-12-01'), extras: [added] }; // a rest day
+    week3.days[2] = { ...run('2026-12-02', 'run', 'Easy run', 30, 'upcoming'), extras: [{ ...added, id: 'added-2' }] };
+    week3.days[3] = {
+      ...rest('2026-12-03'),
+      extras: [{ id: 'stray', title: 'Outdoor run', minutes: 25, distanceKm: 3.2, status: 'done' }],
+    };
+    // Added by distance: 2 mi, saved as 3.22 km.
+    week3.days[4] = { ...rest('2026-12-04'), extras: [{ ...added, id: 'added-3', minutes: null, distanceKm: 3.22 }] };
+    const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'mi');
+
+    expect(view.weeks[2].days.slice(1, 5)).toMatchObject([
+      { type: 'run', title: 'Added run', meta: 'added · 45 min', status: 'upcoming', addedRunId: 'added-1' },
+      { type: 'run', title: 'Easy run', meta: '30 min · + extra run', addedRunId: 'added-2' },
+      { type: 'run', title: 'Outdoor run', meta: '2.0 mi · done', status: 'done', addedRunId: undefined },
+      { type: 'run', title: 'Added run', meta: 'added · 2.0 mi', addedRunId: 'added-3' },
+    ]);
+    // The pips still measure the plan itself.
+    expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
   });
 
   it('shows a server pause with the day it started', () => {

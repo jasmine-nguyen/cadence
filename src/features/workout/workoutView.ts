@@ -42,14 +42,16 @@ function durationLabel(seconds: number): string {
   return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
-function stepFromReply(step: WorkoutStepBlock['steps'][number]): IntervalStep {
+function stepFromReply(step: WorkoutStepBlock['steps'][number], units: Units): IntervalStep {
   const band = step.hrLow != null && step.hrHigh != null ? `${step.hrLow}–${step.hrHigh} bpm` : null;
   const detail = [step.effort, band].filter(Boolean).join(' · ');
-  return { label: durationLabel(step.durationS), detail: detail || undefined, kind: step.kind };
+  // A distance step (a run she added by distance) has metres and no time.
+  const label = step.durationS != null ? durationLabel(step.durationS) : formatDistance((step.distanceM ?? 0) / 1000, units);
+  return { label, detail: detail || undefined, kind: step.kind };
 }
 
-function blockFromReply(block: WorkoutStepBlock, i: number): WorkoutBlock {
-  const steps = block.steps.map(stepFromReply);
+function blockFromReply(block: WorkoutStepBlock, i: number, units: Units): WorkoutBlock {
+  const steps = block.steps.map((step) => stepFromReply(step, units));
   const index = i + 1;
   if (block.header === 'warmup') return { index, header: 'warmup', title: 'Warm-Up', steps };
   if (block.header === 'repeat') return { index, header: 'repeat', repeat: block.repeat, steps };
@@ -61,7 +63,8 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
   const d = calendarDay(reply.date);
   const reason = REASONS.find((r) => r.value === reply.skipReason);
   return {
-    weekLabel: `Week ${reply.week.number}`,
+    // A run she added has no plan week.
+    weekLabel: reply.week ? `Week ${reply.week.number}` : 'Added run',
     dateLabel: `${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}`,
     weekdayLabel: WEEKDAYS[d.getDay()],
     title: reply.title,
@@ -75,7 +78,7 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
     canSkip: reply.canSkip,
     skippedNote: reply.status === 'skipped' ? `Skipped${reason ? ` · ${reason.label}` : ''}` : null,
     skipWatchNote: reply.canSkip && reply.onWatchToday ? SKIP_WATCH_NOTE : null,
-    blocks: reply.blocks.map(blockFromReply),
+    blocks: reply.blocks.map((block, i) => blockFromReply(block, i, units)),
   };
 }
 

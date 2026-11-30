@@ -375,6 +375,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
+| `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
@@ -392,7 +393,8 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   run after today) or null. A run done today shows `done`, so mark today by `isToday`.
 - `workout`: today's run (done, else planned, else missed) as `{id, title, sessionType,
   date, minutes, why, status}`; `why` is `why_today`, else the linked adjustment's
-  reason. Null on a rest day.
+  reason. With no plan run today, a run outside the plan (added, or a stray run saved done) with
+  `adHoc: true`. Null on a rest day. Strip dots count runs outside the plan; `week`'s totals don't.
 - Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
   avgPaceSPerKm}` from what COROS recorded (no pace without a distance).
 - A paused plan: `state` is `paused`, `workout` null, no strip dots, and `paused` =
@@ -401,12 +403,19 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
   or skipped run ends it.
 
-**`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's planned, done, missed or
-skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm, week: {number, total},
-canSkip, blocks}`; a replaced, unplanned, unknown or other user's run is 404. `blocks` are rebuilt from
+**`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's (or her added) planned,
+done, missed or skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm,
+week: {number, total} (null for an added run), canSkip, blocks}`; a replaced, unknown or other user's run, or a
+stray run's done one-off, is 404. `blocks` are rebuilt from
 `steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
 group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
-plan.
+plan (or an added run).
+
+**`POST /workouts`** (`backend/ad_hoc_runs.py`) adds her own easy run `{"id", "date", "minutes"}` (`plan_id`
+NULL, title `Added run`, one easy heart-rate step). The app makes the id (a UUID), so a retry is a safe 200
+with the same reply `{id, date, title, minutes, distanceKm}`. Minutes 10–120 in steps of 5, else 400. The day
+runs from `addFrom` (on `GET /plan`: tomorrow, or the day after from 22:00 Melbourne) to today + 7, one live
+added run a day, else 409. Another user's id is 409.
 
 **`POST /workouts/{id}/skip`** with `{"reason": "not-up-to-it" | "too-busy" | "injury"}` marks a run `canSkip`
 allows as `skipped` with that `skip_reason` and replies with the refreshed `GET /workouts/{id}` body. The same
@@ -417,14 +426,17 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
 - No active or paused plan: `{"state": "none"}`.
-- Otherwise `{goalType, status, pausedOn, today, currentWeek, totals, weeks}`. `weeks` are
+- Otherwise `{goalType, status, pausedOn, today, addFrom, currentWeek, totals, weeks}` (`addFrom`: the
+  first day `POST /workouts` takes; pause and resume replies carry it too). `weeks` are
   Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
   have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
   the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).
 - `days`: 7 × `{date, kind, title, minutes, distanceKm, status}`. `kind` is the run's type or
   `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
-- `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
+  `extras`: runs outside the plan that day (added ones still planned or done, stray runs saved done) as
+  `{id, title, minutes, distanceKm, status: done | today | upcoming}`; skipped and missed ones are left out.
+- `totals` cover the whole plan, never `extras`: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
   `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
 
 **`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.

@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import { Alert } from 'react-native';
-import { loginRefused, pausePlan, resumePlan, ServerError } from '@/api/server';
+import { pausePlan, resumePlan } from '@/api/server';
+import { useServerChange } from '@/features/useServerChange';
 import { calendarDay, dayMonth, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
-import { useStore } from '@/state/store';
 import { PauseDuration } from '@/state/types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -23,39 +22,20 @@ export function resumedMessage(resumedFrom: string, today: string): string {
  * (or a refused one, to show the truth) it reloads Today, then calls `onChanged`.
  */
 export function usePlanPause(onChanged?: () => void) {
-  const { loadToday, signOut } = useStore();
-  const [busy, setBusy] = useState(false);
+  const { run, busy } = useServerChange(onChanged);
 
-  const run = async (call: () => Promise<void>, refusedMessage: string, failedMessage: string) => {
-    setBusy(true);
-    try {
-      await call();
-    } catch (e) {
-      if (loginRefused(e)) {
-        await signOut();
-        return;
-      }
-      const refused = e instanceof ServerError && e.status === 409;
-      Alert.alert(refused ? refusedMessage : failedMessage);
-      if (!refused) return;
-    } finally {
-      setBusy(false);
-    }
-    await loadToday();
-    onChanged?.();
-  };
-
-  const pause = (duration: PauseDuration) =>
-    run(
+  const pause = async (duration: PauseDuration) => {
+    await run(
       async () => {
         await pausePlan(duration);
       },
       'Your plan was already paused.',
       "Couldn't pause your plan. Try again.",
     );
+  };
 
-  const resume = () =>
-    run(
+  const resume = async () => {
+    await run(
       async () => {
         const reply = await resumePlan();
         Alert.alert('Plan resumed', resumedMessage(reply.resumedFrom, reply.today));
@@ -63,6 +43,7 @@ export function usePlanPause(onChanged?: () => void) {
       "Can't resume this plan from the app.",
       "Couldn't resume your plan. Try again.",
     );
+  };
 
   return { pause, resume, busy };
 }

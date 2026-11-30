@@ -20,6 +20,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, user_row
 from tests.support.fake_coros_api import COROS_CREDS
+from tests.support.login_claims import login_claims
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import ONBOARDING_BODY
 
@@ -207,7 +208,7 @@ class _BrokenDatabase:
 
 
 def _allowed_claims():
-    return {"sub": new_id(), "email": API_EMAIL, "email_verified": "true"}
+    return login_claims(new_id(), API_EMAIL)
 
 
 def _install_api_secret(monkeypatch, secret):

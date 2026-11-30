@@ -12,6 +12,7 @@ import pytest
 from backend import db
 from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.database import TOKEN
+from tests.support.login_claims import login_claims
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.fake_coros_api import (
@@ -412,6 +413,100 @@ def test_a_run_whose_repeats_add_up_to_nothing_or_are_malformed_is_skipped(backe
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())
 
     assert changes.add == [] and coros.add_calls == []
+
+
+def _jas_through_the_app_server(backend_db, monkeypatch):
+    """Jas logged in to the app's server (profile made by GET /me) and a fake COROS calendar: (database, user_id,
+    coros, app), where app(method, path, body) calls the server as her."""
+    from backend.app_api import handle_request
+
+    email = "jas@example.test"
+    claims = login_claims(new_id(), email)
+    database = backend_db[0]
+    db.apply_migrations(database)
+
+    def app(method, path, body=None):
+        return handle_request(database, method, path, claims, body, email)
+
+    assert app("GET", "/me").status == 200
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    return database, claims["sub"], coros, app
+
+
+def test_a_run_she_adds_in_the_app_goes_on_the_watch_beside_that_days_plan_run_and_leaves_it_once_skipped(
+    backend_db, monkeypatch
+):
+    # The run is added and skipped through the app's server (its real clock: day 3 is always addable).
+    # The plan's own "Easy run · 30 min" the same day keeps its separate entry.
+    from backend.calendar_sync import sync_calendar
+
+    database, user_id, coros, app = _jas_through_the_app_server(backend_db, monkeypatch)
+    plan_id, added_id = new_id(), new_id()
+    database.batch([
+        plan_row(plan_id, user_id),
+        workout_row(user_id, plan_id, day=melbourne_day(3), steps_json=_steps(30), planned_duration_s=1800),
+    ])
+
+    assert app("POST", "/workouts", {"id": added_id, "date": melbourne_day(3), "minutes": 30}).status == 200
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert sorted(changes.add) == [(melbourne_day(3), _cadence(30, "Added run")), (melbourne_day(3), _cadence(30))]
+    assert sorted(coros.names()) == [_cadence(30, "Added run"), _cadence(30)]
+    assert _coros_names(database, added_id) == [_cadence(30, "Added run")]
+
+    assert app("POST", f"/workouts/{added_id}/skip", {"reason": "too-busy"}).status == 200
+
+    after_skip = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert after_skip.remove == [(melbourne_day(3), _cadence(30, "Added run"))]
+    assert coros.names() == [_cadence(30)]
+
+
+@pytest.mark.parametrize("units, five_km_name, two_miles_name", [
+    ("km", "Cadence · Added run · 5 km", "Cadence · Added run · 3.22 km"),
+    ("mi", "Cadence · Added run · 3.11 mi", "Cadence · Added run · 2 mi"),
+])
+def test_a_run_she_adds_by_distance_goes_on_the_watch_as_an_easy_distance_run_named_in_her_units(
+    backend_db, monkeypatch, units, five_km_name, two_miles_name
+):
+    # Added through the app's server (its real clock: days 2 and 3 are always addable). 3.22 km is 2 mi, sent as km
+    # by the app. A second sync writes nothing.
+    from backend.calendar_sync import sync_calendar
+
+    database, user_id, coros, app = _jas_through_the_app_server(backend_db, monkeypatch)
+    assert app("PATCH", "/me", {"units": units}).status == 200
+    five_km, from_miles = new_id(), new_id()
+    for run_id, day, km in ((five_km, melbourne_day(2), 5.0), (from_miles, melbourne_day(3), 3.22)):
+        assert app("POST", "/workouts", {"id": run_id, "date": day, "distanceKm": km}).status == 200
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    expected = [(melbourne_day(2), five_km_name), (melbourne_day(3), two_miles_name)]
+    assert sorted(changes.add) == expected
+    steps_by_name = {call["name"]: call["steps"] for call in coros.add_calls}
+    assert sorted(steps_by_name) == sorted(name for _, name in expected)
+    assert steps_by_name[five_km_name] == [
+        {"name": "Easy run", "duration_meters": 5000, "intensity_low": 100, "intensity_high": 135}]
+    assert _coros_names(database, five_km, from_miles) == [name for _, name in expected]
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
+
+
+def test_a_distance_run_already_on_the_watch_keeps_its_entry_when_she_switches_units(backend_db, monkeypatch):
+    # [A4] Its watch name is in the units she had when it was first synced; switching to miles later doesn't
+    # remove and re-add it under a new name.
+    from backend.calendar_sync import sync_calendar
+
+    database, user_id, coros, app = _jas_through_the_app_server(backend_db, monkeypatch)
+    run_id = new_id()
+    assert app("POST", "/workouts", {"id": run_id, "date": melbourne_day(3), "distanceKm": 5.0}).status == 200
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == [
+        (melbourne_day(3), "Cadence · Added run · 5 km")]
+
+    assert app("PATCH", "/me", {"units": "mi"}).status == 200
+    again = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert (again.add, again.remove) == ([], [])
+    assert coros.names() == ["Cadence · Added run · 5 km"]
 
 
 def _coros_synced_at(database, user_id):

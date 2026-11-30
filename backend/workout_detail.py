@@ -1,4 +1,5 @@
-"""The Workout Detail reply: one of her plan's runs, with its watch steps as display blocks. Read-only.
+"""The Workout Detail reply: one of her plan's runs or a run she added, with its watch steps as display blocks.
+Read-only. A stray run the nightly check saved as a done one-off isn't a planned run, so it doesn't open here.
 
 Imports only the database and the workout readers, so the app server's cold start stays free of COROS and Claude.
 """
@@ -6,21 +7,21 @@ Imports only the database and the workout readers, so the app server's cold star
 from datetime import date
 
 from backend.db import Database
-from backend.planned_workouts import parse_steps, plan_week_number, planned_minutes
+from backend.planned_workouts import NO_ONE_OFFS_SQL, parse_steps, plan_week_number, planned_minutes
 from backend.workout_steps import step_blocks
 
 _WORKOUT_SQL = (
-    "SELECT w.id, w.title, w.scheduled_date, w.session_type, w.status, w.skip_reason, w.steps_json,"
+    "SELECT w.id, w.plan_id, w.title, w.scheduled_date, w.session_type, w.status, w.skip_reason, w.steps_json,"
     " w.planned_duration_s, w.planned_distance_km, w.coros_name, p.start_date, p.weeks_total, p.status AS plan_status"
-    " FROM workouts w JOIN plans p ON p.id = w.plan_id"
-    " WHERE w.id = ? AND w.user_id = ? AND w.plan_id IS NOT NULL"
-    " AND w.status IN ('planned', 'done', 'missed', 'skipped')"
-)
+    " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
+    " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'done', 'missed', 'skipped')"
+) + NO_ONE_OFFS_SQL
 
 
 def _can_skip(row: dict, today: date) -> bool:
-    """Only a planned run of an active plan, today or later, can be skipped."""
-    return row["status"] == "planned" and row["plan_status"] == "active" and row["scheduled_date"] >= today.isoformat()
+    """Only a planned run, today or later, of an active plan or added by her, can be skipped."""
+    return (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
+            and (row["plan_id"] is None or row["plan_status"] == "active"))
 
 
 def _on_watch_today(row: dict, today: date) -> bool:
@@ -30,15 +31,18 @@ def _on_watch_today(row: dict, today: date) -> bool:
 
 
 def build_workout(database: Database, user_id: str, workout_id: str, today: date) -> dict | None:
-    """The run's reply, its blocks rebuilt from the steps sent to COROS. None for a replaced, unplanned, unknown or
-    other user's run."""
+    """The run's reply, its blocks rebuilt from the steps sent to COROS; `week` is None for a run she added. None for
+    a replaced, unplanned (a stray run's one-off), unknown or other user's run."""
     rows = database.execute(_WORKOUT_SQL, (workout_id, user_id))
     if not rows:
         return None
     row = rows[0]
     minutes = planned_minutes(row)
     parsed = parse_steps(row["steps_json"])
-    week = plan_week_number(row["start_date"], row["weeks_total"], date.fromisoformat(row["scheduled_date"]))
+    week = None if row["plan_id"] is None else {
+        "number": plan_week_number(row["start_date"], row["weeks_total"], date.fromisoformat(row["scheduled_date"])),
+        "total": row["weeks_total"],
+    }
     return {
         "id": row["id"],
         "title": row["title"],
@@ -48,7 +52,7 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "skipReason": row["skip_reason"],
         "minutes": round(minutes) if minutes is not None else None,
         "distanceKm": row["planned_distance_km"],
-        "week": {"number": week, "total": row["weeks_total"]},
+        "week": week,
         "canSkip": _can_skip(row, today),
         "onWatchToday": _on_watch_today(row, today),
         "blocks": step_blocks(parsed[0]) if parsed else [],

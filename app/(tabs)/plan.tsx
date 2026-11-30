@@ -8,11 +8,13 @@ import {
   LayoutChangeEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { Pause } from '@/components/icons';
 import { fetchPlan } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
+import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { PlanView, toPlanView } from '@/features/plan/planView';
@@ -41,6 +43,8 @@ export default function Plan() {
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const router = useRouter();
   const selected = !view
     ? 0
     : tab === ALL_WEEKS
@@ -95,7 +99,12 @@ export default function Plan() {
           </ScreenScroll>
         ) : (
           // Keyed by week so the drag gesture starts fresh on each week's days.
-          <ReschedulableWeek key={selected} days={view.weeks[selected].days} />
+          <ReschedulableWeek
+            key={selected}
+            days={view.weeks[selected].days}
+            onOpenAdded={(id) => router.push({ pathname: '/workout', params: { id } })}
+            footer={<Button label="Add a run" variant="outline" onPress={() => setAddOpen(true)} style={styles.addBtn} />}
+          />
         )}
       </>
     );
@@ -138,6 +147,17 @@ export default function Plan() {
       </View>
 
       {body}
+
+      {data && !('state' in data) ? (
+        <AddRunSheet
+          visible={addOpen}
+          onDismiss={() => setAddOpen(false)}
+          addFrom={data.addFrom}
+          today={data.today}
+          units={settings.units}
+          onChanged={result.reload}
+        />
+      ) : null}
 
       <PausePlanSheet
         visible={pauseOpen}
@@ -242,9 +262,22 @@ function PausedPlan({
  * Week view with long-press drag-to-reschedule. Long-press a session, drag it
  * over another day, release to move it — the rest of the week adapts.
  */
-function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
+function ReschedulableWeek({
+  days: serverDays,
+  onOpenAdded,
+  footer,
+}: {
+  days: PlanDay[];
+  /** A tap on a day with a run she added opens it. */
+  onOpenAdded: (id: string) => void;
+  /** Below the days, outside the drag gesture so its taps get through. */
+  footer: React.ReactNode;
+}) {
   const insets = useSafeAreaInsets();
   const [days, setDays] = useState<PlanDay[]>(serverDays);
+  // The gesture is made once: it reads the latest days and callback through refs.
+  const latest = useRef({ days, onOpenAdded });
+  latest.current = { days, onOpenAdded };
 
   // Re-seed when a new reply arrives: moves stay local until CAD-43.
   const seededFrom = useRef(serverDays);
@@ -271,8 +304,14 @@ function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
     });
   };
 
+  // A day with a run she added isn't draggable: a tap opens that run instead.
   const draggable = (d?: PlanDay) =>
-    !!d && d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped' && d.status !== 'onhold';
+    !!d &&
+    !d.addedRunId &&
+    d.type !== 'rest' &&
+    d.status !== 'done' &&
+    d.status !== 'skipped' &&
+    d.status !== 'onhold';
 
   const indexAtPageY = (pageY: number) => {
     const rel = pageY - listPageY.current;
@@ -331,7 +370,12 @@ function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
           setTargetIndex(idx);
         }
       },
-      onPanResponderRelease: () => {
+      onPanResponderRelease: (e) => {
+        const pageY = e.nativeEvent.pageY;
+        if (grabbedRef.current === null && Math.abs(pageY - grabStartY.current) <= 10) {
+          const addedRunId = latest.current.days[indexAtPageY(pageY)]?.addedRunId;
+          if (addedRunId) latest.current.onOpenAdded(addedRunId);
+        }
         const from = grabbedRef.current;
         const to = targetRef.current;
         if (from !== null && to !== null && from !== to) {
@@ -374,6 +418,7 @@ function ReschedulableWeek({ days: serverDays }: { days: PlanDay[] }) {
           );
         })}
       </View>
+      {!dragging ? <View style={styles.body}>{footer}</View> : null}
 
       {dragging && draggedDay && (
         <>
@@ -440,6 +485,7 @@ const styles = StyleSheet.create({
   weekReloadBanner: { marginTop: 16, marginHorizontal: screenPadding.content },
   weekWrap: { flex: 1 },
   dayList: { paddingTop: 16, gap: 9 },
+  addBtn: { marginTop: 14 },
 
   pausedBanner: {
     marginTop: 18,
