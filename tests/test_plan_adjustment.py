@@ -18,7 +18,7 @@ from backend.coros_client import CorosSession
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
-from tests.support.core_rows import feedback_row, new_id, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -395,8 +395,8 @@ def test_adjust_tonight_tells_the_coach_each_skip_and_its_reason_and_saves_a_mov
     # already skipped ahead, and yesterday's run was a silent miss. An old plan's skip is left out. The coach
     # moves today's skipped run to Wednesday.
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id, old_plan_id = new_id(), new_id(), new_id()
+    user_id, plan_id = seed_user_with_plan(database)
+    old_plan_id = new_id()
     ids = {key: new_id() for key in ("today", "past_injury", "missed", "thu", "future", "old_plan")}
 
     def run(key, day, status, plan=plan_id, **extra):
@@ -405,7 +405,7 @@ def test_adjust_tonight_tells_the_coach_each_skip_and_its_reason_and_saves_a_mov
                            coros_name="Cadence · Easy run · 30 min", **extra)
 
     database.batch([
-        user_row(user_id), plan_row(old_plan_id, user_id, status="finished"), plan_row(plan_id, user_id),
+        plan_row(old_plan_id, user_id, status="finished"),
         run("old_plan", "2026-11-22", "skipped", plan=old_plan_id, skip_reason="injury"),
         run("past_injury", "2026-11-21", "skipped", skip_reason="injury"),
         run("missed", "2026-11-23", "missed"),
