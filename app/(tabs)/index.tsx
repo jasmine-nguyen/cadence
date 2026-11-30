@@ -2,7 +2,7 @@ import React, { useCallback, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR } from '@/components';
+import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { Cloud, User, CalendarPlus } from '@/components/icons';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
@@ -17,7 +17,6 @@ import {
   PausedBanner,
   WhereYouLeftOff,
   RestNote,
-  SyncErrorBanner,
   COROS_SYNC_ERROR,
   corosSyncBanner,
 } from '@/features/today/TodayBlocks';
@@ -66,7 +65,7 @@ function StaleSyncBanner({ syncedAt, onRetry }: { syncedAt: string | null; onRet
   if (sync.kind === 'fresh') return null;
   return (
     <View style={styles.bannerTop}>
-      <SyncErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
+      <ErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
     </View>
   );
 }
@@ -263,7 +262,7 @@ export default function Today() {
         <>
           <SimpleHeader topInset={insets.top} />
           <ScreenScroll contentContainerStyle={[styles.body, styles.bannerTop, bodyPad]}>
-            <SyncErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
+            <ErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>
