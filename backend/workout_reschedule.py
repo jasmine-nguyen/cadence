@@ -41,8 +41,8 @@ _SOURCE_SQL = (
 )
 
 
-def _parse_date(text: object) -> date | None:
-    if not isinstance(text, str) or not _ISO_DATE.fullmatch(text):
+def _parse_date(text: str) -> date | None:
+    if not _ISO_DATE.fullmatch(text):
         return None
     try:
         return date.fromisoformat(text)
@@ -79,7 +79,7 @@ def _saved(database: Database, moves: dict[str, date], adjustment_id: str) -> bo
             and sorted(row["scheduled_date"] for row in copies) == sorted(day.isoformat() for day in moves.values()))
 
 
-def reschedule_workout(database: Database, user_id: str, workout_id: str, new_date: object, today: date,
+def reschedule_workout(database: Database, user_id: str, workout_id: str, new_date: str, today: date,
                        now: datetime) -> tuple[int, dict]:
     """Move her run to `new_date` (ISO text), or swap it with the planned run already there: (status code, body).
 
