@@ -294,6 +294,69 @@ def test_with_units_set_to_miles_activities_show_miles_and_a_runs_page_is_re_cut
     assert pages["no-splits"]["splits"] == []
 
 
+def test_activities_follow_the_units_saved_through_patch_me_and_switching_back_restores_the_km_reply(backend_db):
+    # [A1] The Settings toggle is what changes the reply; another user's units never leak in.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, stranger = new_id(), new_id()
+    _me(database, sub)
+    database.batch([user_row(stranger)])
+    splits = [{"km": 1.0, "seconds": 620}, {"km": 1.0, "seconds": 650}, {"km": 0.04, "seconds": 24}]
+    database.batch([
+        workout_row(user, None, day="2026-07-15", status="done", workout_id=f"run-{user}", coros_activity_id=f"a-{user}",
+                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_s=1294,
+                    actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(splits))
+        for user in (sub, stranger)
+    ])
+
+    def replies(user):
+        listed = handle_request(database, "GET", "/activities", _claims(user), None, JAS_EMAIL).body
+        detail = handle_request(database, "GET", f"/activities/run-{user}", _claims(user), None, JAS_EMAIL).body
+        return listed, detail
+
+    km_list, km_detail = replies(sub)
+    assert _patch_me(database, _claims(sub), {"units": "mi"}).status == 200
+
+    mi_list, mi_detail = replies(sub)
+    assert (mi_list["units"], mi_list["summary"]["totalDistance"], mi_list["summary"]["totalKm"]) == ("mi", "1.3", "2.0")
+    assert (mi_detail["units"], mi_detail["distance"], mi_detail["avgPace"]) == ("mi", "1.27 mi", "17:01")
+    assert [s["label"] for s in mi_detail["splits"]] == ["1", ".27"]
+    stranger_list, stranger_detail = replies(stranger)
+    assert (stranger_list["units"], stranger_detail["distance"]) == ("km", "2.04 km")
+    assert [s["label"] for s in stranger_detail["splits"]] == ["1", "2", ".04"]
+
+    assert _patch_me(database, _claims(sub), {"units": "km"}).status == 200
+    assert replies(sub) == (km_list, km_detail)
+    assert (km_detail["distance"], km_detail["avgPace"]) == ("2.04 km", "10:34")
+
+
+@pytest.mark.parametrize("saved_km, full_miles", [
+    ((1.0, 0.615), 1),  # 0.0057 km past a mile = 0.0035 mi: would read ".00"
+    ((1.0, 1.0, 1.0, 1.0, 0.82), 2),  # 4.82 km = 2.995 mi: the last 0.995 mi would read "1.00"
+    ((1.0, 0.61), 1),  # 0.0007 km past a mile is dropped, as a km cut drops it
+])
+def test_a_mile_split_near_a_whole_mile_never_reads_dot_zero_zero_or_one_point_zero_zero(backend_db, saved_km, full_miles):
+    # [A2] A partial split's label is its length in hundredths of a mile, so it must read ".01" to ".99".
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    splits = [{"km": km, "seconds": round(km * 600)} for km in saved_km]
+    database.batch([
+        user_row(sub),
+        ("UPDATE users SET units = 'mi' WHERE id = ?", (sub,)),
+        workout_row(sub, None, day="2026-07-15", status="done", workout_id="run", coros_activity_id="act-1",
+                    actual_duration_s=round(sum(saved_km) * 600), actual_distance_km=sum(saved_km),
+                    actual_splits_json=json.dumps(splits)),
+    ])
+
+    shown = handle_request(database, "GET", "/activities/run", _claims(sub), None, JAS_EMAIL).body["splits"]
+
+    assert [s["label"] for s in shown[:full_miles]] == [str(n) for n in range(1, full_miles + 1)]
+    assert not any(s["partial"] for s in shown[:full_miles])
+    for partial in shown[full_miles:]:
+        assert partial["partial"] and partial["label"] not in (".00", "1.00"), shown
+
+
 def _jas_with_a_profile(database, monkeypatch, instant):
     """Freeze the server's clock at `instant` and create Jas's user row through GET /me; returns her sub."""
     db.apply_migrations(database)

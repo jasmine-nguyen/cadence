@@ -66,11 +66,14 @@ def _splits(splits_json, units: str) -> list[dict]:
     pieces = [(s["km"], s["seconds"]) for s in json.loads(splits_json or "[]") if s.get("km") and s.get("seconds")]
     if units == "mi":
         pieces = cut_into_splits(pieces, KM_PER_MILE)
+    # A leftover that reads ".00" in her units (a few metres past a whole mile) isn't a split.
+    pieces = [(km, seconds) for km, seconds in pieces if round(_in_units(km, units), 2) > 0]
     lengths = [_in_units(km, units) for km, _ in pieces]
     paces = [seconds / length for (_, seconds), length in zip(pieces, lengths)]
     return [
         {
-            "label": f"{length:.2f}".lstrip("0") if length < 1 - 1e-9 else str(number),
+            # Capped at ".99": a split just short of a whole unit would otherwise read "1.00".
+            "label": f"{min(length, 0.99):.2f}".lstrip("0") if length < 1 - 1e-9 else str(number),
             "ratio": round(pace / max(paces), 3),
             "time": _clock(pace),
             "partial": length < 1 - 1e-9,
