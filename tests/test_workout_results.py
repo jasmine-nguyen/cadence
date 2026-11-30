@@ -6,10 +6,9 @@ rows, reruns and done-never-goes-back-to-missed are covered end to end in `tests
 
 from datetime import date
 
-from backend import db
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_results import save_day_results
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import seed_user_with_plan, workout_row
 
 
 def _outcome(workout_id, activity=None):
@@ -29,11 +28,8 @@ def test_skipped_replaced_and_already_saved_activities_are_left_alone(backend_db
     # The app may skip or replace a row after the comparison read it; and an activity already on a
     # replaced row (UNIQUE coros_activity_id) mustn't be saved a second time or fail the batch.
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
+    user_id, plan_id = seed_user_with_plan(database)
     database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id),
         workout_row(user_id, plan_id, workout_id="old", status="replaced", coros_activity_id="a1"),
         workout_row(user_id, None, workout_id="new"),
         workout_row(user_id, None, workout_id="skipped", status="skipped"),
@@ -57,11 +53,8 @@ def test_unplanned_runs_are_saved_once_as_done_one_off_workouts(backend_db):
     # Runs among the extras become done workouts with no plan; walks aren't saved. An activity
     # already on another row (UNIQUE coros_activity_id) isn't saved again and doesn't fail the batch.
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
+    user_id, plan_id = seed_user_with_plan(database)
     database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id),
         workout_row(user_id, plan_id, workout_id="old", status="replaced", coros_activity_id="a-old"),
         workout_row(user_id, None, workout_id="planned"),
     ])

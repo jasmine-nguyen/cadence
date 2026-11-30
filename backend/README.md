@@ -228,12 +228,16 @@ are already saved, so rerun `python -m backend.calendar_sync`.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
-- **Planner:** needed on Sundays, or when anything is partial or missed, or an
-  unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
+- **Planner:** needed on Sundays, or when anything is partial or missed, an
+  unplanned run was done, or she skipped today's run in the app (the `saved:` line adds
+  `, N skipped`; never the reason). Unplanned walks and strength are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
   When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude
   today's outcomes, this plan week so far, the coming 7 days, the last 7 days of COROS signals,
-  today's life events and today's unplanned runs (date, sport, minutes only). A missed run with
+  today's life events, today's unplanned runs (date, sport, minutes only) and her skips with
+  their reasons: today's as a movable outcome, the last 6 days' and coming week's as
+  `skipped_runs`. Each reason gets its own prompt rule (too busy: move it; not up to it: go
+  easier; injury: hold back), and no change may land on a skipped date. A missed run with
   an unplanned run of about the same length counts as done ("ran anyway": a prompt rule, so a
   run started from Runna's entry isn't reshuffled). The checked changes are saved in one
   transaction (old rows `replaced`, one `nightly` adjustment per change with its kind and reason,
@@ -551,8 +555,9 @@ nightly check fails the night (see Nightly check).
 
 ## Plan adjustment preview
 
-Asks Claude whether tonight's plan needs changing for five fixed example nights
-(`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`) and
+Asks Claude whether tonight's plan needs changing for eight fixed example nights
+(`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`,
+`skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
 check asks the same prompt with real data (see Nightly check).
@@ -563,7 +568,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 Give one night's name instead of `all` to run just that one; with no name it
 lists them and calls nothing. **Cost:** one paid Claude Opus call per night,
-two if the first reply fails the checks, so `all` is five to ten.
+two if the first reply fails the checks, so `all` is eight to sixteen.
 
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;
