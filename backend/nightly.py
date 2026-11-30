@@ -4,7 +4,8 @@ Reads the current plan's weekly split (stopping on a week with no rest day), the
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
-without splits), and decides whether the planner is needed. On a flagged night with an active plan it
+without splits), and decides whether the planner is needed (a Sunday, a missed run, or a run she skipped today
+in the app). On a flagged night with an active plan it
 asks the planner and saves its checked changes (once a night). Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
@@ -29,7 +30,7 @@ from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_adjustment import adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, resume_due, resume_if_due
-from backend.planned_workouts import read_day_workouts
+from backend.planned_workouts import read_day_workouts, read_skipped_workouts
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
@@ -84,6 +85,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         print(f"weekly split: {split.describe()}")
     pause = read_pause_state(database, user_id)
     planned = read_day_workouts(database, user_id, today.isoformat())
+    skipped = read_skipped_workouts(database, user_id, today.isoformat(), today.isoformat())  # reasons never printed
     coros = CorosSession(creds)  # one sign-in for both reads
     comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
     for o in comparison.outcomes:
@@ -95,9 +97,11 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     runs = len(comparison.unplanned_runs)
     saved = "would save" if practice else "saved"
-    print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed, {runs} unplanned run(s)")
+    skips = f", {len(skipped)} skipped" if skipped else ""
+    print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
 
-    result = NightlyResult(comparison, not pause.paused and needs_planner(comparison, today), split, practice=practice)
+    flagged = needs_planner(comparison, today, skipped_today=bool(skipped))
+    result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
     if pause.paused:
         print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
         if practice and resume_due(today, pause):

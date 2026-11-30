@@ -13,6 +13,9 @@ export function meReply(settings: Partial<Me> = {}): Me {
     weightKg: null,
     heightCm: null,
     sex: null,
+    runningBackground: null,
+    runsPerWeekNow: null,
+    injuries: null,
     ...settings,
   };
 }

@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from backend import db
-from tests.support.core_rows import new_id, seed_user_plan, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import unreadable_secret
@@ -39,12 +39,9 @@ def test_calendar_gets_the_planned_runs_once_replaced_runs_go_first_and_other_en
     today = melbourne_today()
     day1, day3 = melbourne_day(1), melbourne_day(3)
 
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
+    user_id, plan_id = seed_user_with_plan(database)
     new_run, old_run, replacement = new_id(), new_id(), new_id()
     database.batch([
-        user_row(user_id),
-        plan_row(plan_id, user_id),
         workout_row(user_id, plan_id, day=day1, workout_id=new_run, steps_json=_steps(30), planned_duration_s=1800),
         # Day 3's 30-min run was synced earlier, then replaced by a 20-min run.
         workout_row(
@@ -102,7 +99,7 @@ def test_calendar_gets_the_planned_runs_once_replaced_runs_go_first_and_other_en
 def _setup(backend_db, monkeypatch, workouts, existing=(), copies=1):
     """Migrate, add one user with an active plan and the given workout rows, install the fake COROS."""
     database = backend_db[0]
-    user_id, plan_id = seed_user_plan(database, *workouts)
+    user_id, plan_id = seed_user_with_plan(database, *workouts)
     coros = FakeCorosCalendar(copies=copies)
     for offset, name, seconds in existing:
         coros.add_existing(offset, name, seconds)
@@ -245,17 +242,12 @@ def test_only_tomorrow_to_tomorrow_plus_6_is_synced_and_todays_entry_is_left_alo
 def test_only_this_users_runs_of_a_live_plan_or_ad_hoc_are_wanted(backend_db, monkeypatch):
     # [A2] [A3]
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, other_user = new_id(), new_id()
-    paused, finished, replaced, other_plan = new_id(), new_id(), new_id(), new_id()
+    user_id, paused = seed_user_with_plan(database, status="paused", paused_until=melbourne_day(3))
+    other_user, other_plan = seed_user_with_plan(database)
+    finished, replaced = new_id(), new_id()
     database.batch([
-        user_row(user_id),
-        user_row(other_user),
-        plan_row(paused, user_id, status="paused"),
-        ("UPDATE plans SET paused_until = ? WHERE id = ?", (melbourne_day(3), paused)),
         plan_row(finished, user_id, status="finished"),
         plan_row(replaced, user_id, status="replaced"),
-        plan_row(other_plan, other_user),
         workout_row(user_id, paused, day=melbourne_day(2), steps_json=_steps(30), coros_name=_cadence(30, "Paused")),
         workout_row(user_id, paused, day=melbourne_day(3), title="On resume day", steps_json=_steps(30)),
         workout_row(user_id, paused, day=melbourne_day(4), steps_json=_steps(30)),

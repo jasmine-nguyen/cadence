@@ -228,12 +228,16 @@ are already saved, so rerun `python -m backend.calendar_sync`.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
-- **Planner:** needed on Sundays, or when anything is partial or missed, or an
-  unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
+- **Planner:** needed on Sundays, or when anything is partial or missed, an
+  unplanned run was done, or she skipped today's run in the app (the `saved:` line adds
+  `, N skipped`; never the reason). Unplanned walks and strength are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
   When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude
   today's outcomes, this plan week so far, the coming 7 days, the last 7 days of COROS signals,
-  today's life events and today's unplanned runs (date, sport, minutes only). A missed run with
+  today's life events, today's unplanned runs (date, sport, minutes only) and her skips with
+  their reasons: today's as a movable outcome, the last 6 days' and coming week's as
+  `skipped_runs`. Each reason gets its own prompt rule (too busy: move it; not up to it: go
+  easier; injury: hold back), and no change may land on a skipped date. A missed run with
   an unplanned run of about the same length counts as done ("ran anyway": a prompt rule, so a
   run started from Runna's entry isn't reshuffled). The checked changes are saved in one
   transaction (old rows `replaced`, one `nightly` adjustment per change with its kind and reason,
@@ -359,7 +363,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | Address | Shape (`types.ts`) | Card |
 | --- | --- | --- |
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
-| `POST /onboarding`, `GET /plan/status` | `OnboardingState` | CAD-36 |
+| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
 | `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
@@ -501,6 +505,33 @@ Code counts the weeks (`weeks_between`); Claude follows
 (`workout_planner.py`) sets. Days not listed are rest days. Every second week
 one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.
 
+### App plan generation
+
+The app starts a plan with `POST /plan/generate`. Claude takes minutes and the
+HTTP API answers within 30 seconds, so the API saves her answers on her
+profile (age, weight, height, sex, `running_background`, `runs_per_week_now`,
+`injuries_json`), records a `plan_generation_runs` row and starts the
+`cadence-plan-generation` Lambda (same zip, `backend.handler.plan_generation_handler`)
+without waiting, sending only the run id. That Lambda runs the command's steps
+(`run_generation`), saving each on the row for `GET /plan/generate`: `analysing`
+(refuse a clash), `paces` (Claude), `scheduling` (save), `syncing` (COROS). A
+COROS failure still ends `done` with `watchSynced: false`; the nightly check
+adds the week. The app sends no target date (the goal's default length) and no
+health conditions.
+
+- **One at a time, never retried:** a unique index allows one running build per
+  user, the API refuses (409) when a plan exists, and Lambda's async retries are
+  off. A start Lambda can't deliver within 60 seconds is dropped.
+- **Stale rule:** a build still running after 16 minutes (the Lambda stops at 15)
+  shows `failed`, and the worker asks nothing for one. A Claude retry can use
+  up the 900s limit (2 × 540s client timeout); `save_plan`'s single batch means
+  nothing is half-saved.
+- **Near 22:00:** a build finishing then can sync COROS at the same time as the
+  nightly check.
+- **Cost:** one paid Opus call per build, two if the first reply fails the checks.
+- The goal (age, injuries) is kept in the run row for the worker only: never in
+  a reply, a log or the async payload.
+
 ### Reply checks
 
 `plan_validation.py` checks every new plan and adjustment before anything can
@@ -524,8 +555,9 @@ nightly check fails the night (see Nightly check).
 
 ## Plan adjustment preview
 
-Asks Claude whether tonight's plan needs changing for five fixed example nights
-(`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`) and
+Asks Claude whether tonight's plan needs changing for eight fixed example nights
+(`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`,
+`skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
 check asks the same prompt with real data (see Nightly check).
@@ -536,7 +568,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 Give one night's name instead of `all` to run just that one; with no name it
 lists them and calls nothing. **Cost:** one paid Claude Opus call per night,
-two if the first reply fails the checks, so `all` is five to ten.
+two if the first reply fails the checks, so `all` is eight to sixteen.
 
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;

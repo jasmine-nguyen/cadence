@@ -18,7 +18,7 @@ from backend.coros_client import CorosSession
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
-from tests.support.core_rows import feedback_row, new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -103,13 +103,14 @@ def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():
 def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cycle_data(today):
     nights = plan_adjustment.example_situations(today)
 
-    assert set(nights) == {"normal", "missed_run", "period_soon", "low_recovery", "sunday_review"}
+    assert set(nights) == {"normal", "missed_run", "period_soon", "low_recovery", "sunday_review",
+                           "skipped_too_busy", "skipped_not_up_to_it", "skipped_injury"}
     assert [name for name, night in nights.items() if "cycle" in night] == ["period_soon"]
     for name, night in nights.items():
         sunday = date.fromisoformat(night["today"]).weekday() == 6
-        missed = any(outcome["status"] == "missed" for outcome in night["today_outcomes"])
+        missed = any(outcome["status"] in ("missed", "skipped") for outcome in night["today_outcomes"])
         assert night["is_sunday"] is sunday, name
-        # Every rule's night is one the nightly check sends to the planner: a Sunday or a miss.
+        # Every rule's night is one the nightly check sends to the planner: a Sunday, a miss or a skip.
         if name != "normal":
             assert sunday or missed, name
         assert all(night["today"] < item["date"] for item in night["upcoming"]), name
@@ -127,6 +128,11 @@ def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cy
     assert nights["period_soon"]["is_sunday"] and nights["sunday_review"]["is_sunday"]
     assert any(outcome["status"] == "missed" for outcome in nights["missed_run"]["today_outcomes"])
     assert any(outcome["status"] == "missed" for outcome in nights["low_recovery"]["today_outcomes"])
+    # One skip night per reason, each with intervals ahead for the easing rules.
+    for reason in ("too-busy", "not-up-to-it", "injury"):
+        night = nights[f"skipped_{reason.replace('-', '_')}"]
+        assert [(o["status"], o["skip_reason"]) for o in night["today_outcomes"]] == [("skipped", reason)]
+        assert "intervals" in {item["session_type"] for item in night["upcoming"]}
     low = nights["low_recovery"]["daily"]
     assert all(day["sleep_hrv"] < day["hrv_baseline"] for day in low) and low[-1]["load_ratio"] > 1.3
 
@@ -156,13 +162,13 @@ def test_main_all_asks_once_per_example_and_exits_by_result(fake_claude, capsys,
     calls, replies = fake_claude
     ok = {"ok": True, "status": "ok", "adjustment": NO_CHANGE, "usage": {}, "duration_ms": 1}
     failed = {"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}
-    replies += [ok, ok if second_ok else failed, ok, ok, ok]
+    replies += [ok, ok if second_ok else failed] + [ok] * 6
 
     assert plan_adjustment.main(["all"]) == code
 
-    assert len(calls) == 5
+    assert len(calls) == 8
     assert {creds["CLAUDE_API_KEY"] for creds, _ in calls} == {"sk-from-env"}
-    assert capsys.readouterr().out.count("Nothing was saved") == (5 if second_ok else 4)
+    assert capsys.readouterr().out.count("Nothing was saved") == (8 if second_ok else 7)
 
 
 EASY_30 = {
@@ -215,11 +221,10 @@ def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_
     # Tuesday 24 Nov, plan week 2 (the plan starts Mon 16 Nov): today's easy run was missed, and she ran 30 min
     # from another entry. The coach moves today's run to Wednesday and Thursday's run to Friday.
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id, today_run, thursday_run = new_id(), new_id(), new_id(), new_id()
+    user_id, plan_id = seed_user_with_plan(database)
+    today_run, thursday_run = new_id(), new_id()
     steps = json.dumps(easy_run_steps(30))
     database.batch([
-        user_row(user_id), plan_row(plan_id, user_id),
         workout_row(user_id, plan_id, day="2026-11-24", status="missed", workout_id=today_run, title="Easy run",
                     steps_json=steps, planned_duration_s=1800, session_type="easy_run",
                     coros_name="Cadence · Easy run · 30 min"),
@@ -299,9 +304,8 @@ def _seeded(backend_db, *workouts, plan_status="active"):
     """A migrated database with one user and plan, plus `workouts`: (key, day, status[, session_type[, plan]])
     with plan None for an ad-hoc row. Returns (database, user_id, plan_id, {key: workout id})."""
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id, plan_id = new_id(), new_id()
-    ids, rows = {}, [user_row(user_id), plan_row(plan_id, user_id, status=plan_status)]
+    user_id, plan_id = seed_user_with_plan(database, status=plan_status)
+    ids, rows = {}, []
     for key, day, status, *rest in workouts:
         session_type = rest[0] if rest else "easy_run"
         in_plan = rest[1] if len(rest) > 1 else True
@@ -309,7 +313,8 @@ def _seeded(backend_db, *workouts, plan_status="active"):
         rows.append(workout_row(user_id, plan_id if in_plan else None, day=day, status=status, workout_id=ids[key],
                                 steps_json=EASY_STEPS, planned_duration_s=1800, session_type=session_type,
                                 coros_name="Cadence · Easy run · 30 min" if in_plan else None))
-    database.batch(rows)
+    if rows:
+        database.batch(rows)
     return database, user_id, plan_id, ids
 
 
@@ -382,6 +387,63 @@ def test_adjust_tonight_saves_a_chain_of_moves_onto_days_the_same_reply_frees(ba
     assert _workouts(database, user_id) == [
         ("2026-11-24", "missed"), ("2026-11-25", "replaced"), ("2026-11-26", "planned"), ("2026-11-26", "replaced"),
         ("2026-11-27", "planned")]
+
+
+def test_adjust_tonight_tells_the_coach_each_skip_and_its_reason_and_saves_a_move_of_todays_skip(
+        backend_db, monkeypatch):
+    # Tuesday 24 Nov: today's run was skipped (too busy), Saturday's was skipped for an injury, Friday's is
+    # already skipped ahead, and yesterday's run was a silent miss. An old plan's skip is left out. The coach
+    # moves today's skipped run to Wednesday.
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    old_plan_id = new_id()
+    ids = {key: new_id() for key in ("today", "past_injury", "missed", "thu", "future", "old_plan")}
+
+    def run(key, day, status, plan=plan_id, **extra):
+        return workout_row(user_id, plan, day=day, status=status, workout_id=ids[key], steps_json=EASY_STEPS,
+                           planned_duration_s=1800, session_type="easy_run",
+                           coros_name="Cadence · Easy run · 30 min", **extra)
+
+    database.batch([
+        plan_row(old_plan_id, user_id, status="finished"),
+        run("old_plan", "2026-11-22", "skipped", plan=old_plan_id, skip_reason="injury"),
+        run("past_injury", "2026-11-21", "skipped", skip_reason="injury"),
+        run("missed", "2026-11-23", "missed"),
+        run("today", "2026-11-24", "skipped", skip_reason="too-busy"),
+        run("thu", "2026-11-26", "planned"),
+        run("future", "2026-11-27", "skipped", skip_reason="not-up-to-it"),
+    ])
+    reply = sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25", kind="skip"))
+    client = FakeClient(text=json.dumps(reply))
+
+    outcome = _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client, monkeypatch)
+
+    assert (outcome.ok, len(outcome.changes)) == (True, 1), outcome
+
+    # Today's skip is a movable outcome with its reason; other skips (last 6 days and the coming week) are
+    # background the coach can't change. No other plan's skips.
+    (request,) = client.calls
+    data = _nightly_data(request)
+    (today_outcome,) = data["today_outcomes"]
+    assert {key: today_outcome.get(key) for key in ("workout_id", "date", "status", "skip_reason")} == {
+        "workout_id": ids["today"], "date": "2026-11-24", "status": "skipped", "skip_reason": "too-busy"}
+    assert sorted((r["date"], r["week"], r["session_type"], r["reason"]) for r in data["skipped_runs"]) == [
+        ("2026-11-21", 1, "easy_run", "injury"), ("2026-11-27", 2, "easy_run", "not-up-to-it")]
+    assert [u["workout_id"] for u in data["upcoming"]] == [ids["thu"]]
+    assert ids["old_plan"] not in request["messages"][0]["content"]
+    # The signed-off rules: each reason is named, and a skipped run she ran anyway isn't made up.
+    for reason in ("too-busy", "not-up-to-it", "injury"):
+        assert f"`{reason}`" in request["system"], reason
+    assert "about the same length as today's skipped one, she ran anyway" in request["system"]
+
+    # Saved replacing, not editing: today's row stays skipped with its reason; the copy is planned Wednesday,
+    # under a `skip` adjustment.
+    today_row, = database.execute("SELECT status, skip_reason FROM workouts WHERE id = ?", (ids["today"],))
+    assert today_row == {"status": "skipped", "skip_reason": "too-busy"}
+    moved, = database.execute(
+        "SELECT w.status, w.session_type, a.kind, a.source FROM workouts w JOIN adjustments a"
+        " ON a.id = w.adjustment_id WHERE w.user_id = ? AND w.scheduled_date = '2026-11-25'", (user_id,))
+    assert moved == {"status": "planned", "session_type": "easy_run", "kind": "skip", "source": "nightly"}
 
 
 @pytest.mark.parametrize("client_kwargs, ok, status, calls", [
