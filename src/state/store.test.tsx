@@ -265,3 +265,15 @@ test('[A3] a newer watch sync that Today reads also shows in Settings, without r
   expect(store.today).toMatchObject({ corosSyncedAt: '2026-11-29T11:04:00+00:00' });
   expect(store.settings.corosSyncedAt).toBe('2026-11-29T11:04:00+00:00');
 });
+
+test.each([
+  ['a Today reply with no plan', 200, { state: 'empty' }],
+  ['a Today reload that fails', 500, { message: 'boom' }],
+])('[A4] %s keeps the watch sync time Settings already has', async (_case, status, body) => {
+  await signedInWith({ corosSyncedAt: '2026-11-29T11:04:00+00:00' });
+  replyWith(status, body);
+
+  await act(async () => store.loadToday());
+
+  expect(store.settings.corosSyncedAt).toBe('2026-11-29T11:04:00+00:00');
+});
