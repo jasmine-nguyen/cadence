@@ -18,10 +18,9 @@ from dataclasses import dataclass
 from datetime import date
 
 from backend.coros_client import CompletedActivity
-from backend.planned_workouts import planned_minutes
+from backend.planned_workouts import COMPLETE_SHARE, planned_minutes
 
 RUN_SPORT_TYPES = frozenset({100, 101, 102, 103})  # Running, Indoor, Trail, Track
-COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
 
 
 @dataclass

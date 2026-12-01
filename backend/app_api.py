@@ -147,11 +147,12 @@ def _user_today(database: Database, user_id: str) -> date:
 
 def get_today(database: Database, request: Request) -> Response:
     """The Today screen, for today in her time zone, with her last watch sync when she has a plan. Writes nothing."""
-    today = build_today(database, request.user_id, _user_today(database, request.user_id))
+    user_id = request.user_id
+    today = build_today(database, user_id, _user_today(database, user_id), units=read_units(database, user_id))
     if today["state"] != "empty":
         # A plan's user row always exists (plans.user_id is a foreign key).
         today["corosSyncedAt"] = database.execute(
-            "SELECT coros_synced_at FROM users WHERE id = ?", (request.user_id,)
+            "SELECT coros_synced_at FROM users WHERE id = ?", (user_id,)
         )[0]["coros_synced_at"]
     return Response(200, today)
 

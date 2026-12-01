@@ -14,6 +14,10 @@ from datetime import date
 from backend.db import Database
 from backend.workout_steps import block_seconds, coros_steps
 
+# The share of its planned minutes that makes a run count as done in full: the nightly check's
+# "completed" vs "partial", and the Today line's "as planned" vs "shorter".
+COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
+
 _LIVE_SELECT_SQL = (
     "SELECT w.id, w.plan_id, w.scheduled_date, w.type, w.title, w.steps_json, w.coros_name,"
     " w.planned_duration_s, w.planned_distance_km, w.session_type{extra_columns}"

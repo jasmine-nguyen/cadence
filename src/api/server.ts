@@ -144,6 +144,8 @@ export interface TodayResult {
   durationS: number | null;
   /** Missing without a distance (e.g. an indoor run). */
   avgPaceSPerKm?: number;
+  /** The coach's line after this run, in her units. Missing on older servers. */
+  coachMessage?: string;
 }
 
 /** Where she left off: the counts cover the whole plan, not this week. */

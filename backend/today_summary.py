@@ -1,8 +1,8 @@
 """The Today screen's reply: today's run with its WHY TODAY, this week's strip and totals, today's result
-once it's done, where she left off while paused, or 'empty'.
+once it's done (with the coach's post-run line), where she left off while paused, or 'empty'.
 
-Read-only, and imports only the database and planned-workout helpers so the app server's cold
-start stays free of COROS and Claude.
+Read-only, and imports only the database, planned-workout, feedback and post-run-line helpers so the
+app server's cold start stays free of COROS and Claude.
 """
 
 from datetime import date, timedelta
@@ -15,6 +15,8 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_plan_workouts,
 )
+from backend.post_run_message import post_run_message
+from backend.workout_feedback import next_planned_workout
 
 
 def _minutes(value: float | None) -> int | None:
@@ -89,8 +91,9 @@ def _paused(database: Database, user_id: str, plan: dict, today: date) -> dict:
     }
 
 
-def build_today(database: Database, user_id: str, today: date) -> dict:
-    """The Today reply for `today` (her local date). `{"state": "empty"}` without an active or paused plan."""
+def build_today(database: Database, user_id: str, today: date, units: str = "km") -> dict:
+    """The Today reply for `today` (her local date), its text in `units` ('km' or 'mi').
+    `{"state": "empty"}` without an active or paused plan."""
     plans = database.execute(
         "SELECT id, status, start_date, weeks_total, paused_on FROM plans"
         " WHERE user_id = ? AND status IN ('active', 'paused')",
@@ -132,7 +135,14 @@ def build_today(database: Database, user_id: str, today: date) -> dict:
     }
     if completed:
         today_rows = by_day[today] + ad_hoc_by_day[today]
-        reply["result"] = _result(next(row for row in today_rows if row["id"] == workout["id"]))
+        row = next(row for row in today_rows if row["id"] == workout["id"])
+        reply["result"] = _result(row)
+        if not workout.get("adHoc"):  # an added run has no plan minutes to compare: the app's neutral line covers it
+            # The rating only: the note may hold health details.
+            felt = database.execute(
+                "SELECT felt FROM feedback WHERE workout_id = ? AND user_id = ?", (row["id"], user_id))
+            reply["result"]["coachMessage"] = post_run_message(
+                row, felt[0]["felt"] if felt else None, next_planned_workout(database, user_id, today), units, today)
     if paused:
         reply["paused"] = _paused(database, user_id, plan, today)
     return reply

@@ -5,7 +5,10 @@ database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 """
 
 import json
+import subprocess
+import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -579,12 +582,85 @@ def test_today_with_a_run_done_today_is_completed_with_the_distance_time_and_pac
     assert body["week"]["minutesPlanned"] == 80
     # 1530 s over 2.55 km is 600 s (10:00) per km.
     assert body["state"] == "completed"
-    assert body["result"] == {"distanceKm": 2.55, "durationS": 1530, "avgPaceSPerKm": 600}
+    assert body["result"] | {"coachMessage": None} == {"distanceKm": 2.55, "durationS": 1530, "avgPaceSPerKm": 600,
+                                                        "coachMessage": None}
 
     # A run with no distance recorded (e.g. an indoor run) has no pace.
     database.execute("UPDATE workouts SET actual_distance_km = 0 WHERE id = ?", (done_id,))
     result = _today(database, sub)["result"]
     assert (result["distanceKm"], result["durationS"], result.get("avgPaceSPerKm")) == (0, 1530, None)
+
+
+def test_today_completed_carries_the_coachs_line_in_her_units_with_her_rating_and_next_session(
+    backend_db, monkeypatch
+):
+    # Wed 25 Nov in Melbourne: today's run is done and rated, Thursday is a rest day, Friday has the next run.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, done_id = new_id(), new_id()
+    database.batch(
+        [
+            ("UPDATE users SET units = 'mi' WHERE id = ?", (sub,)),
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
+                        planned_duration_s=1800, actual_duration_s=1530, actual_distance_km=2.55),
+            feedback_row(sub, done_id, "easy", note="left knee a bit sore"),
+            workout_row(sub, plan_id, day="2026-11-27", title="Long run", planned_duration_s=3000),
+        ]
+    )
+    planned_before = planned_dates(database, plan_id)
+
+    message = _today(database, sub)["result"]["coachMessage"]
+
+    # 2.55 km is 1.58 mi; 1530 s over it is 16:06 per mile.
+    for fragment in ("1.58 mi", "25:30", "16:06 /mi", "It felt easy", "rest tomorrow, then Long run on Friday"):
+        assert fragment in message, (fragment, message)
+    assert "km" not in message and "knee" not in message
+    # Built on each load from saved data: the same reply again, and nothing written.
+    assert _today(database, sub)["result"]["coachMessage"] == message
+    assert planned_dates(database, plan_id) == planned_before
+
+    # A day that isn't completed carries no message.
+    database.execute("UPDATE workouts SET status = 'planned' WHERE id = ?", (done_id,))
+    body = _today(database, sub)
+    assert body["state"] == "planned" and "result" not in body
+
+
+def test_the_app_server_loads_without_coros_or_claude_code():
+    # A fresh interpreter, so modules other tests imported don't count: the server's cold start stays light.
+    loaded = subprocess.run(
+        [sys.executable, "-c", "import sys, backend.app_api; print(' '.join(sys.modules))"],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True, timeout=30,
+    ).stdout.split()
+    assert [name for name in loaded if name.startswith(("backend.coros_client", "coros_mcp", "anthropic"))] == []
+
+
+def test_today_completed_line_names_the_next_live_session_and_follows_a_changed_rating_in_km_by_default(
+    backend_db, monkeypatch
+):
+    # [A5] Wed 25 Nov: tomorrow's replaced run isn't live, so the next session is Friday's long run, by its title.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, done_id = new_id(), new_id()
+    database.batch(
+        [
+            plan_row(plan_id, sub),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
+                        planned_duration_s=1800, actual_duration_s=1800, actual_distance_km=3.0),
+            workout_row(sub, plan_id, day="2026-11-26", status="replaced", title="Tempo run"),
+            workout_row(sub, plan_id, day="2026-11-27", title="Long run", type="long",
+                        planned_duration_s=2400),
+        ]
+    )
+
+    before = _today(database, sub)["result"]["coachMessage"]
+    database.batch([feedback_row(sub, done_id, "hard")])
+    after = _today(database, sub)["result"]["coachMessage"]
+
+    assert "3.00 km" in before and "10:00 /km" in before and "/mi" not in before
+    assert before.endswith("Rest tomorrow, then Long run on Friday."), before
+    assert "Tempo run" not in before
+    assert after.endswith("It felt hard, so rest up well: rest tomorrow, then Long run on Friday."), after
 
 
 def test_today_uses_her_saved_time_zone_for_her_date(backend_db, monkeypatch):
@@ -721,7 +797,8 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
 
     body = _today(database, sub)
 
-    assert (body["state"], body["result"]) == ("completed", {"distanceKm": 3.0, "durationS": None})
+    assert body["state"] == "completed"
+    assert body["result"] | {"coachMessage": None} == {"distanceKm": 3.0, "durationS": None, "coachMessage": None}
 
 
 def _workout(database, sub, workout_id):

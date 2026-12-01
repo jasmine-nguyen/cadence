@@ -26,7 +26,7 @@ _DONE_SQL = (
 )
 
 
-def _clock(seconds: int) -> str:
+def format_clock(seconds: int) -> str:
     """m:ss, or h:mm:ss from an hour up."""
     hours, rest = divmod(round(seconds), 3600)
     minutes, secs = divmod(rest, 60)
@@ -38,11 +38,16 @@ def _hours_minutes(seconds: int) -> str:
     return f"{hours}:{minutes:02d}"
 
 
-def _pace(seconds, km, units: str) -> str:
+def format_pace(seconds, km, units: str) -> str:
     """m:ss per km or mile, or "–" without a time or distance."""
     if not seconds or not km:
         return MISSING
-    return _clock(seconds / in_units(km, units))
+    return format_clock(seconds / in_units(km, units))
+
+
+def format_distance(km, units: str) -> str:
+    """"5.02 km" or "3.12 mi", or "–" without a distance."""
+    return f"{in_units(km, units):.2f} {units}" if km is not None else MISSING
 
 
 def _when(row) -> date | datetime:
@@ -72,7 +77,7 @@ def _splits(splits_json, units: str) -> list[dict]:
             # Capped at ".99": a split just short of a whole unit would otherwise read "1.00".
             "label": f"{min(length, 0.99):.2f}".lstrip("0") if length < 1 - 1e-9 else str(number),
             "ratio": round(pace / max(paces), 3),
-            "time": _clock(pace),
+            "time": format_clock(pace),
             "partial": length < 1 - 1e-9,
         }
         for number, (length, pace) in enumerate(zip(lengths, paces), start=1)
@@ -86,9 +91,9 @@ def _activity(row, units: str, with_splits: bool = False) -> dict:
         "title": row["title"],
         "type": "walk" if row["type"] == "walk" else "run",
         "dateLabel": _date_label(_when(row)),
-        "distance": f"{in_units(km, units):.2f} {units}" if km is not None else MISSING,
-        "movingTime": _clock(seconds) if seconds is not None else MISSING,
-        "avgPace": _pace(seconds, km, units),
+        "distance": format_distance(km, units),
+        "movingTime": format_clock(seconds) if seconds is not None else MISSING,
+        "avgPace": format_pace(seconds, km, units),
         "avgHr": str(hr) if hr is not None else MISSING,
         "splits": _splits(row["actual_splits_json"], units) if with_splits else [],
     }
