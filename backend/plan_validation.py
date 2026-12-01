@@ -336,7 +336,8 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     before_min = sum(item["duration_min"] for item in before_items)
     after_min = sum(item["duration_min"] for workout_id, item in after.items() if workout_id not in moved_from_today)
     if after_min * 60 > _volume_limit(before_min * 60):
-        problems.append(f"coming week: {after_min} min after {before_min}; over the 10% rule "
+        window = "coming week" if last == _date(today) + timedelta(days=7) else f"tomorrow to {last.isoformat()}"
+        problems.append(f"{window}: {after_min} min after {before_min}; over the 10% rule "
                         "(20% while under 60 min a week)")
     if situation.get("return_from_break"):
         problems += _easy_only_problems(applied, upcoming, after, "after a long break")

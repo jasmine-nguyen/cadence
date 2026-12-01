@@ -975,8 +975,8 @@ def test_the_coach_is_asked_before_the_first_run_back_only_after_14_or_more_days
     from backend.plan_pause import resume_plan
 
     now = datetime.now(MELBOURNE).date()
-    if resumed_by == "app":
-        today = _weekday_today()
+    if resumed_by == "app":  # Mon-Fri, so neither tonight nor the next night is a Sunday
+        today = now - timedelta(days=max(0, now.weekday() - 4))
     else:
         today = now + timedelta(days=(6 - now.weekday()) % 7)
     paused_on = today - timedelta(days=days_paused)
@@ -999,9 +999,19 @@ def test_the_coach_is_asked_before_the_first_run_back_only_after_14_or_more_days
     if resumed_by == "app":
         resume_plan(database, user_id, today, today + timedelta(days=1))
     FakeCorosCalendar().install(monkeypatch)
-    client = _no_change_coach()
     from backend.nightly import run_nightly
 
+    if resumed_by == "app":  # a practice run first: it previews the ask, never calls the coach and records nothing
+        practice_client = _no_change_coach()
+        run_nightly(database, CREDS, user_id, today, client=practice_client, practice=True)
+
+        practice_out = capsys.readouterr().out.splitlines()
+        assert practice_client.calls == []
+        assert ("run_nightly: back after a long break, planner needed" in practice_out) is coach_asked
+        assert any(line.startswith("would ask the planner") for line in practice_out) is coach_asked
+        assert database.execute("SELECT id FROM adjustments WHERE coach_asked_at IS NOT NULL") == []
+
+    client = _no_change_coach()
     result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client)
 
     out = capsys.readouterr().out
@@ -1015,11 +1025,13 @@ def test_the_coach_is_asked_before_the_first_run_back_only_after_14_or_more_days
         assert data["return_from_break"] == {"days_off": days_paused + 7, "first_run_back": first_run_back}
         assert [item["date"] for item in data["upcoming"]] == [first_run_back, (today + timedelta(days=8)).isoformat()]
 
-    # A practice run that night previews the ask but never calls the coach.
-    practice_client = _no_change_coach()
-    run_nightly(database, CREDS, user_id, today, client=practice_client, practice=True)
+    # Once per resume: after a valid "no change", the next night before the first run back asks no coach.
+    next_client = _no_change_coach()
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id,
+                         today + timedelta(days=1), client=next_client)
 
-    assert practice_client.calls == []
+    assert next_client.calls == []
+    assert "run_nightly: back after a long break, planner needed" not in capsys.readouterr().out.splitlines()
 
 
 def test_after_a_long_break_the_coach_must_ease_intervals_first_run_back_and_isnt_asked_again_once_it_has(

@@ -14,7 +14,7 @@ Pause can take a return date (`--back`, the first day back): it's stored as `pau
 last day off), and the nightly check resumes the plan from that day the same way (`resume_if_due`).
 
 After a resume that follows `LONG_BREAK_DAYS`+ days without a run, `read_return_from_break` flags the nights before
-the first run back (until the coach changes something), so the nightly check asks the coach to ease it.
+the first run back (once per resume: `mark_break_coach_asked`), so the nightly check asks the coach to ease it.
 
 Run from the repo root:  python -m backend.plan_pause pause [--back YYYY-MM-DD] | resume [--from YYYY-MM-DD] [--user-id ID]
 """
@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from backend.db import Database, backend_name, connect
 from backend.planned_workouts import adjustment_insert, shift_planned_workouts_statements
 from backend.planned_workouts import plan_week_number, read_active_plan
+from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
 
 _MELBOURNE = ZoneInfo("Australia/Melbourne")  # not coros_client's: the app server mustn't load COROS code
@@ -170,32 +171,55 @@ def resume_if_due(database: Database, user_id: str, today: date, state: PauseSta
 def read_return_from_break(database: Database, user_id: str, today: date) -> dict | None:
     """`{days_off, first_run_back}` on a night before the first run back from the active plan's latest resume, when
     she'll have gone `LONG_BREAK_DAYS`+ days without a run by then (counted from her last done run, or the plan's
-    start without one) and the coach hasn't changed the plan since the resume; else None. Read-only, no health data."""
+    start without one), the coach hasn't answered a long-break night for this resume yet (`mark_break_coach_asked`)
+    and hasn't changed the plan since the resume; else None. Read-only, no health data.
+
+    The first run back is her earliest planned run on or after the resume's first day, so a skipped or moved run
+    passes the flag on to the next one."""
     plan = read_active_plan(database, user_id)
-    if plan is None:
+    resume = plan and _latest_resume(database, plan["id"])
+    if not resume or resume["coach_asked_at"]:
         return None
-    resumes = database.execute(  # app_edit only: the coach's own `pause`-kind changes are never the marker
-        "SELECT id, created_at FROM adjustments WHERE plan_id = ? AND source = 'app_edit' AND kind = 'pause'"
-        " ORDER BY created_at DESC LIMIT 1", (plan["id"],))
-    if not resumes:
+    # Any status: the resume's first day stays put after the coach or a skip replaces its rows.
+    [start] = database.execute("SELECT MIN(scheduled_date) AS day FROM workouts WHERE adjustment_id = ?",
+                               (resume["id"],))
+    if start["day"] is None:
         return None
-    resume = resumes[0]
-    # Any status: the row the resume moved stays the marker after the coach replaces it.
-    [first] = database.execute("SELECT MIN(scheduled_date) AS day FROM workouts WHERE adjustment_id = ?", (resume["id"],))
+    [first] = database.execute(
+        "SELECT MIN(scheduled_date) AS day FROM workouts WHERE plan_id = ? AND status = 'planned'"
+        f" AND scheduled_date >= ? AND COALESCE(session_type, '') NOT IN ({', '.join('?' * len(NON_RUN_SESSION_TYPES))})",
+        (plan["id"], start["day"], *NON_RUN_SESSION_TYPES))
     if first["day"] is None or today.isoformat() >= first["day"]:
         return None
     if database.execute(
-            "SELECT id FROM adjustments WHERE plan_id = ? AND source IN ('nightly', 'check_in') AND created_at >= ?"
+            "SELECT id FROM adjustments WHERE plan_id = ? AND source IN ('nightly', 'check_in') AND created_at > ?"
             " LIMIT 1", (plan["id"], resume["created_at"])):
         return None  # the coach has already acted
     [last] = database.execute(
         "SELECT MAX(scheduled_date) AS day FROM workouts WHERE user_id = ? AND status = 'done' AND scheduled_date < ?",
         (user_id, first["day"]))
-    first_run_back = date.fromisoformat(first["day"])
-    days_off = (first_run_back - date.fromisoformat(last["day"] or plan["start_date"])).days
+    days_off = (date.fromisoformat(first["day"]) - date.fromisoformat(last["day"] or plan["start_date"])).days
     if days_off < LONG_BREAK_DAYS:
         return None
     return {"days_off": days_off, "first_run_back": first["day"]}
+
+
+def mark_break_coach_asked(database: Database, user_id: str, now: datetime) -> None:
+    """Record that the coach answered a long-break night for the active plan's latest resume, so a valid
+    "no change" isn't asked (and paid for) again every night before the first run back."""
+    plan = read_active_plan(database, user_id)
+    resume = plan and _latest_resume(database, plan["id"])
+    if resume:
+        database.execute("UPDATE adjustments SET coach_asked_at = ? WHERE id = ?",
+                         (now.astimezone(timezone.utc).isoformat(timespec="seconds"), resume["id"]))
+
+
+def _latest_resume(database: Database, plan_id: str) -> dict | None:
+    """The plan's latest resume adjustment, or None. app_edit only: the coach's own `pause`-kind changes aren't one."""
+    rows = database.execute(
+        "SELECT id, created_at, coach_asked_at FROM adjustments WHERE plan_id = ? AND source = 'app_edit'"
+        " AND kind = 'pause' ORDER BY created_at DESC LIMIT 1", (plan_id,))
+    return rows[0] if rows else None
 
 
 def main() -> None:

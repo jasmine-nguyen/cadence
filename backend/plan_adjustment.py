@@ -21,7 +21,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database
 from backend.plan_generation import format_workout_lines
-from backend.plan_pause import read_return_from_break
+from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
     adjustment_insert, copied_workout_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
@@ -123,7 +123,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
     `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
     `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is. Otherwise, on a night
-before her first run back after a long break, `return_from_break` (`days_off`, `first_run_back`) asks for it eased,
+    before her first run back after a long break, `return_from_break` (`days_off`, `first_run_back`) asks for it eased,
     and `upcoming` runs through the first week back (`first_run_back` + 6) when that ends after the coming 7 days."""
     plan = read_active_plan(database, user_id)
     if plan is None:
@@ -343,6 +343,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     result = adjust_plan(creds, situation, client)
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
+    if "return_from_break" in situation:  # once per resume: a valid "no change" isn't asked again
+        mark_break_coach_asked(database, user_id, now)
     # A check-in can save while the coach answers (minutes): one change a night, so the first one saved wins.
     if adjusted_tonight(database, user_id, now):
         return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")

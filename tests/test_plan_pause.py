@@ -6,7 +6,7 @@ The seam is the command `main()` (pause / resume). Only the system boundaries ar
 
 import json
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -460,9 +460,9 @@ def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_
     if last_run:
         database.batch([workout_row(user_id, plan_id if plan_run else None, day=last_run, status="done")])
     resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
-    if coach_source:  # the coach's own `pause`-kind change: never taken for the resume
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        database.batch([adjustment_insert(new_id(), user_id, plan_id, coach_source, "pause", "Eased.", True, now)])
+    if coach_source:  # the coach's own `pause`-kind change, a minute after the resume: never taken for the resume
+        later = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(timespec="seconds")
+        database.batch([adjustment_insert(new_id(), user_id, plan_id, coach_source, "pause", "Eased.", True, later)])
 
     assert read_return_from_break(database, user_id, date.fromisoformat(night)) == expected
 
@@ -483,3 +483,39 @@ def test_a_long_break_is_read_from_the_latest_resume_not_an_earlier_short_one(ba
 
     assert read_return_from_break(database, user_id, date(2026, 11, 20)) == {
         "days_off": 23, "first_run_back": "2026-11-22"}
+
+
+def test_a_long_break_is_flagged_once_per_resume_once_the_coach_has_answered(backend_db):
+    # A valid "no change" saves no adjustment, so the resume itself records that the coach was asked.
+    database = backend_db[0]
+    from backend.plan_pause import mark_break_coach_asked, read_return_from_break, resume_plan
+
+    user_id, _ = seed_user_with_plan(database, dict(day="2026-11-02", workout_id="first back"),
+                                     status="paused", paused_on="2026-11-01", start_date="2026-10-01")
+    resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
+    assert read_return_from_break(database, user_id, date(2026, 11, 20)) is not None
+
+    mark_break_coach_asked(database, user_id, datetime.now(timezone.utc))
+
+    assert read_return_from_break(database, user_id, date(2026, 11, 20)) is None
+    assert read_return_from_break(database, user_id, date(2026, 11, 21)) is None
+
+
+@pytest.mark.parametrize("change", ["skipped", "replaced"], ids=["first run skipped", "first run moved"])
+def test_the_first_run_back_is_her_earliest_planned_run_from_the_resume_so_a_skip_or_move_keeps_the_flag(
+    backend_db, change
+):
+    # The resume moves 2 Nov → 22 Nov and 4 Nov → 24 Nov. Skipping (or moving away) the 22 Nov run makes 24 Nov
+    # the first run back, so the night of 22 Nov is still before it.
+    database = backend_db[0]
+    from backend.plan_pause import read_return_from_break, resume_plan
+
+    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-11-02", workout_id="first back"),
+                                           dict(day="2026-11-04", workout_id="second back"),
+                                           status="paused", paused_on="2026-11-01", start_date="2026-10-01")
+    resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
+    database.execute("UPDATE workouts SET status = ? WHERE plan_id = ? AND scheduled_date = '2026-11-22'"
+                     " AND status = 'planned'", (change, plan_id))
+
+    assert read_return_from_break(database, user_id, date(2026, 11, 22)) == {
+        "days_off": 54, "first_run_back": "2026-11-24"}
