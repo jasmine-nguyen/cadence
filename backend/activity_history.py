@@ -13,6 +13,7 @@ import json
 from datetime import date, datetime
 
 from backend.db import Database
+from backend.distance_units import in_units
 from backend.run_splits import KM_PER_MILE, cut_into_splits
 
 MISSING = "–"
@@ -25,7 +26,7 @@ _DONE_SQL = (
 )
 
 
-def _clock(seconds: int) -> str:
+def format_clock(seconds: int) -> str:
     """m:ss, or h:mm:ss from an hour up."""
     hours, rest = divmod(round(seconds), 3600)
     minutes, secs = divmod(rest, 60)
@@ -37,15 +38,16 @@ def _hours_minutes(seconds: int) -> str:
     return f"{hours}:{minutes:02d}"
 
 
-def _in_units(km: float, units: str) -> float:
-    return km / KM_PER_MILE if units == "mi" else km
-
-
-def _pace(seconds, km, units: str) -> str:
+def format_pace(seconds, km, units: str) -> str:
     """m:ss per km or mile, or "–" without a time or distance."""
     if not seconds or not km:
         return MISSING
-    return _clock(seconds / _in_units(km, units))
+    return format_clock(seconds / in_units(km, units))
+
+
+def format_distance(km, units: str) -> str:
+    """"5.02 km" or "3.12 mi", or "–" without a distance."""
+    return f"{in_units(km, units):.2f} {units}" if km is not None else MISSING
 
 
 def _when(row) -> date | datetime:
@@ -67,15 +69,15 @@ def _splits(splits_json, units: str) -> list[dict]:
     if units == "mi":
         pieces = cut_into_splits(pieces, KM_PER_MILE)
     # A leftover that reads ".00" in her units (a few metres past a whole mile) isn't a split.
-    pieces = [(km, seconds) for km, seconds in pieces if round(_in_units(km, units), 2) > 0]
-    lengths = [_in_units(km, units) for km, _ in pieces]
+    pieces = [(km, seconds) for km, seconds in pieces if round(in_units(km, units), 2) > 0]
+    lengths = [in_units(km, units) for km, _ in pieces]
     paces = [seconds / length for (_, seconds), length in zip(pieces, lengths)]
     return [
         {
             # Capped at ".99": a split just short of a whole unit would otherwise read "1.00".
             "label": f"{min(length, 0.99):.2f}".lstrip("0") if length < 1 - 1e-9 else str(number),
             "ratio": round(pace / max(paces), 3),
-            "time": _clock(pace),
+            "time": format_clock(pace),
             "partial": length < 1 - 1e-9,
         }
         for number, (length, pace) in enumerate(zip(lengths, paces), start=1)
@@ -89,9 +91,9 @@ def _activity(row, units: str, with_splits: bool = False) -> dict:
         "title": row["title"],
         "type": "walk" if row["type"] == "walk" else "run",
         "dateLabel": _date_label(_when(row)),
-        "distance": f"{_in_units(km, units):.2f} {units}" if km is not None else MISSING,
-        "movingTime": _clock(seconds) if seconds is not None else MISSING,
-        "avgPace": _pace(seconds, km, units),
+        "distance": format_distance(km, units),
+        "movingTime": format_clock(seconds) if seconds is not None else MISSING,
+        "avgPace": format_pace(seconds, km, units),
         "avgHr": str(hr) if hr is not None else MISSING,
         "splits": _splits(row["actual_splits_json"], units) if with_splits else [],
     }
@@ -118,7 +120,7 @@ def list_activities(database: Database, user_id: str, units: str) -> dict:
         "summary": {
             "runs": len(rows),
             "totalKm": f"{total_km:.1f}",
-            "totalDistance": f"{_in_units(total_km, units):.1f}",
+            "totalDistance": f"{in_units(total_km, units):.1f}",
             "movingTime": _hours_minutes(total_s),
         },
         "months": months,

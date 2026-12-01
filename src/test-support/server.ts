@@ -16,6 +16,7 @@ export function meReply(settings: Partial<Me> = {}): Me {
     runningBackground: null,
     runsPerWeekNow: null,
     injuries: null,
+    corosSyncedAt: null,
     ...settings,
   };
 }

@@ -1,16 +1,23 @@
-"""Plan weeks and live skipped runs (`backend/planned_workouts.py`).
+"""Planned workouts (`backend/planned_workouts.py`): which plan week a date falls in, saved watch steps read back,
+live skipped runs, and saving moved runs.
 
-Seams: `plan_week(start, day)`, week 1 being the 7 days from the plan's start, and the skipped read
-(`read_skipped_workouts`) on both back ends.
+Seams: `plan_week(start, day)`, week 1 being the 7 days from the plan's start; `parse_steps` and `planned_minutes`;
+the skipped read (`read_skipped_workouts`) on both back ends; `replace_all_or_fail` with `guarded_copy_insert` in
+one `database.batch`, all or nothing on both back ends.
 """
 
+import json
+import sqlite3
 from datetime import date
 
 import pytest
 
 from backend import db
-from backend.planned_workouts import plan_week, read_skipped_workouts
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from backend.planned_workouts import (
+    guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_skipped_workouts, read_workout_for_copy,
+    replace_all_or_fail,
+)
+from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
 
 START = date(2026, 11, 23)  # a Monday
 
@@ -27,6 +34,79 @@ PLAN_WEEK_CASES = {
 def test_a_date_falls_in_the_plan_week_counted_in_7_days_from_the_start(day, week):
     assert plan_week(START, day) == week
 
+
+def test_a_guarded_replace_moves_every_run_or_rolls_back_everything_when_one_is_no_longer_planned(backend_db):
+    # [A1] replace_all_or_fail + guarded_copy_insert: all rows replaced and copied under one adjustment, or none.
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    database.batch([
+        workout_row(user_id, plan_id, day="2026-12-03", workout_id="thu", planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-12-05", workout_id="sat", title="Long run", type="long"),
+    ])
+
+    def move_statements(adjustment_id):
+        # Both runs move a day later, onto free days, so only the replace guard can stop the batch.
+        statements = replace_all_or_fail(["thu", "sat"], adjustment_id, user_id, plan_id, "reschedule",
+                                         "Moved Thu and Sat in the app.", "2026-12-01T10:00:00+00:00")
+        for workout_id, day in (("thu", "2026-12-04"), ("sat", "2026-12-06")):
+            row = read_workout_for_copy(database, user_id, workout_id)
+            statements.append(guarded_copy_insert(row, user_id, plan_id, adjustment_id, day, "Moved.",
+                                                  "2026-12-01T10:00:00+00:00"))
+        return statements
+
+    def state():
+        rows = database.execute("SELECT id, scheduled_date, title, status FROM workouts ORDER BY id")
+        return [tuple(r.values()) for r in rows], database.execute("SELECT id, kind, source FROM adjustments")
+
+    # The nightly check saved Saturday done meanwhile: the batch fails and nothing changes.
+    database.execute("UPDATE workouts SET status = 'done' WHERE id = 'sat'")
+    before = state()
+    with pytest.raises((sqlite3.IntegrityError, db.TursoSqlError)):
+        database.batch(move_statements(new_id()))
+    assert state() == before
+
+    # Both still planned: both replaced, one adjustment, a planned copy of each on its new day.
+    database.execute("UPDATE workouts SET status = 'planned' WHERE id = 'sat'")
+    adjustment_id = new_id()
+    database.batch(move_statements(adjustment_id))
+    assert [r["status"] for r in database.execute("SELECT status FROM workouts WHERE id IN ('thu', 'sat')")] == [
+        "replaced", "replaced"]
+    assert database.execute("SELECT kind, source, used_ai FROM adjustments") == [
+        {"kind": "reschedule", "source": "app_edit", "used_ai": 0}]
+    copies = database.execute(
+        "SELECT scheduled_date, title, planned_duration_s, status FROM workouts WHERE adjustment_id = ?"
+        " ORDER BY scheduled_date", (adjustment_id,))
+    assert copies == [
+        {"scheduled_date": "2026-12-04", "title": "Easy run", "planned_duration_s": 1800, "status": "planned"},
+        {"scheduled_date": "2026-12-06", "title": "Long run", "planned_duration_s": None, "status": "planned"},
+    ]
+
+
+# [A1] A run she added by distance has metres and no minutes: the watch sync still sends it, and every reader that
+# measures it falls back to its planned km (planned_minutes None, not 0).
+_EASY = {"name": "Easy run", "intensity_low": 100, "intensity_high": 135}
+STEP_CASES = {
+    "distance_only": ([dict(_EASY, duration_meters=5000)], 0, None),
+    "distance_in_a_repeat_group": ([{"repeat": 4, "steps": [dict(_EASY, duration_meters=400)]}], 0, None),
+    "timed_still_counts_its_minutes": ([dict(_EASY, duration_minutes=30)], 30, 30),
+    "time_and_distance_counts_the_minutes": ([dict(_EASY, duration_minutes=10), dict(_EASY, duration_meters=1000)],
+                                             10, 10),
+    "zero_metres_is_nothing": ([dict(_EASY, duration_meters=0)], None, None),
+    "metres_as_text_is_unreadable": ([dict(_EASY, duration_meters="5000")], None, None),
+    "a_step_with_no_length_is_unreadable": ([dict(_EASY, duration_meters=5000), _EASY], None, None),
+}
+
+
+@pytest.mark.parametrize("steps, parsed_minutes, minutes", STEP_CASES.values(), ids=STEP_CASES)
+def test_distance_steps_parse_with_no_minutes_so_the_run_is_measured_on_its_planned_km(steps, parsed_minutes, minutes):
+    steps_json = json.dumps(steps)
+
+    parsed = parse_steps(steps_json)
+
+    assert (parsed[1] if parsed else None) == parsed_minutes
+    if parsed:
+        assert parsed[0] == steps
+    assert planned_minutes({"steps_json": steps_json, "planned_duration_s": None}) == minutes
 
 
 def test_the_skipped_read_returns_only_live_skips_in_range_with_their_reason(backend_db):

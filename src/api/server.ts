@@ -20,7 +20,8 @@ export const NOT_ALLOWED_MESSAGE = "This account can't use Cadence.";
 
 /**
  * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`).
- * `code` is the reply's `error` text when it had one, e.g. 'plan exists'.
+ * `code` is the reply's `error` text when it had one, e.g. 'plan exists';
+ * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row'.
  */
 export class ServerError extends Error {
   readonly kind: 'notAllowed' | 'other';
@@ -28,6 +29,7 @@ export class ServerError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly rule?: string,
   ) {
     super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
     this.name = 'ServerError';
@@ -64,20 +66,22 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
 async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res = await send(path, init, false);
   if (res.status === 401) res = await send(path, init, true);
-  if (!res.ok) throw new ServerError(res.status, await errorCode(res));
+  if (!res.ok) {
+    const { error, rule } = await errorFields(res);
+    throw new ServerError(res.status, error, rule);
+  }
   return (await res.json()) as T;
 }
 
-/** The `error` text of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
-async function errorCode(res: Response): Promise<string | undefined> {
+/** The `error` and `rule` texts of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
+async function errorFields(res: Response): Promise<{ error?: string; rule?: string }> {
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
   try {
-    const body: unknown = await res.json();
+    const body = (await res.json()) as { code?: unknown; error?: unknown; rule?: unknown } | null;
     // A refusal with a `code` (e.g. 'adjusted_tonight') names it there; others in `error`.
-    const { code, error } = (body as { code?: unknown; error?: unknown } | null) ?? {};
-    if (typeof code === 'string') return code;
-    return typeof error === 'string' ? error : undefined;
+    return { error: text(body?.code) ?? text(body?.error), rule: text(body?.rule) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -96,6 +100,8 @@ export interface Me {
   runsPerWeekNow: number | null;
   /** Null until onboarding saved them; [] = none. */
   injuries: Injury[] | null;
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt: string | null;
 }
 
 export function fetchMe(): Promise<Me> {
@@ -125,9 +131,13 @@ export interface TodayWorkout {
   /** ISO date. */
   date: string;
   minutes: number | null;
+  /** Planned km; set for a run she added by distance. */
+  distanceKm: number | null;
   /** The WHY TODAY briefing; null when none was saved. */
   why: string | null;
   status: 'planned' | 'done' | 'missed';
+  /** A run outside the plan (one she added, or a stray run saved done) on a day with no plan run. */
+  adHoc?: boolean;
 }
 
 /** What COROS recorded for today's done run. */
@@ -136,6 +146,8 @@ export interface TodayResult {
   durationS: number | null;
   /** Missing without a distance (e.g. an indoor run). */
   avgPaceSPerKm?: number;
+  /** The coach's line after this run, in her units. Missing on older servers. */
+  coachMessage?: string;
 }
 
 /** Where she left off: the counts cover the whole plan, not this week. */
@@ -151,6 +163,8 @@ export interface TodayPaused {
 }
 
 interface TodayWeekReply {
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt?: string | null;
   week: {
     number: number;
     total: number;
@@ -190,13 +204,16 @@ export interface WorkoutStepBlock {
     kind: 'run' | 'walk';
     /** easy / steady / hard; null for a step Cadence didn't name. */
     effort: string | null;
-    durationS: number;
+    /** Null for a distance step. */
+    durationS: number | null;
+    /** Metres, for a distance step (a run she added by distance). */
+    distanceM?: number;
     hrLow: number | null;
     hrHigh: number | null;
   }[];
 }
 
-/** `GET /workouts/{id}`: one of her plan's runs. */
+/** `GET /workouts/{id}`: one of her plan's runs, or a run she added. */
 export interface WorkoutDetailReply {
   id: string;
   title: string;
@@ -207,8 +224,9 @@ export interface WorkoutDetailReply {
   skipReason: SkipReason | null;
   minutes: number | null;
   distanceKm: number | null;
-  week: { number: number; total: number };
-  /** Planned, today or later, active plan. */
+  /** Null for a run she added. */
+  week: { number: number; total: number } | null;
+  /** Planned, today or later, active plan (or a run she added). */
   canSkip: boolean;
   /** Planned, today, already synced to the watch. */
   onWatchToday: boolean;
@@ -230,6 +248,8 @@ export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDeta
 
 /** One day of the plan; a rest day has no title, minutes or distance. */
 export interface PlanReplyDay {
+  /** The run's workout id; null on a rest day. */
+  id?: string | null;
   /** ISO date. */
   date: string;
   kind: 'run' | 'walk' | 'long' | 'rest';
@@ -238,6 +258,18 @@ export interface PlanReplyDay {
   /** What COROS recorded; only for a done run. */
   distanceKm: number | null;
   status: 'done' | 'today' | 'upcoming' | 'skipped' | 'onhold';
+  /** Runs outside the plan that day: ones she added (planned or done) and stray runs saved done. */
+  extras: PlanReplyExtra[];
+}
+
+/** A run outside the plan on a Plan day. */
+export interface PlanReplyExtra {
+  id: string;
+  title: string;
+  minutes: number | null;
+  /** Planned, or what COROS recorded once done. */
+  distanceKm: number | null;
+  status: 'done' | 'today' | 'upcoming';
 }
 
 /** `GET /plan` with a plan: Mon–Sun weeks (more than weeksTotal after a resume) and whole-plan counts. */
@@ -252,6 +284,8 @@ export interface PlanReply {
   targetDate: string | null;
   /** Some of her runs now fall after the goal date (e.g. after a resume). */
   pastTarget: boolean;
+  /** ISO: the first day a run she moves or adds can still reach the watch (tomorrow, or the day after from 10pm). */
+  earliestChangeDate: string;
   /** 1-based, into `weeks`. */
   currentWeek: number;
   totals: {
@@ -266,6 +300,24 @@ export interface PlanReply {
   weeks: { number: number; title: string | null; phase: string | null; deload: boolean; days: PlanReplyDay[] }[];
 }
 
+/** `POST /workouts/{id}/reschedule`'s reply: the refreshed plan and when the watch catches up. */
+export interface RescheduleReply extends PlanReply {
+  watchUpdate: 'tonight' | 'tomorrow_night';
+  /** ISO date the watch still shows a moved run on (already synced, too late to update); null when none. */
+  stillOnWatch: string | null;
+}
+
+/**
+ * Moves her planned run to `date` (ISO) in its week, swapping with a planned run already there. A 409 whose body
+ * has a `rule` broke the week's rules; any other 409 or a 404 means the run changed meanwhile.
+ */
+export function rescheduleWorkout(id: string, date: string): Promise<RescheduleReply> {
+  return serverFetch<RescheduleReply>(`/workouts/${encodeURIComponent(id)}/reschedule`, {
+    method: 'POST',
+    body: JSON.stringify({ date }),
+  });
+}
+
 export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {
   return serverFetch<PlanReply | { state: 'none' }>('/plan');
 }
@@ -278,6 +330,24 @@ export function pausePlan(duration: PauseDuration): Promise<PlanReply> {
 /** `POST /plan/resume`: moves the remaining runs later; `resumedFrom` is the ISO day they start again. */
 export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
   return serverFetch<PlanReply & { resumedFrom: string }>('/plan/resume', { method: 'POST' });
+}
+
+/** A run she added, as saved. */
+export interface AddedRun {
+  id: string;
+  /** ISO date. */
+  date: string;
+  title: string;
+  minutes: number | null;
+  distanceKm: number | null;
+}
+
+/** `POST /workouts` body: the run's day and either its minutes or its km. */
+export type AddRunBody = { id: string; date: string } & ({ minutes: number } | { distanceKm: number });
+
+/** `POST /workouts`: adds her own easy run. The app makes the id, so a retry with the same body is a safe repeat. */
+export function addRun(body: AddRunBody): Promise<AddedRun> {
+  return serverFetch<AddedRun>('/workouts', { method: 'POST', body: JSON.stringify(body) });
 }
 
 /** Her next live planned run, for the screen after a save. */

@@ -3,6 +3,7 @@ import {
   fetchCheckIn,
   fetchPlanGeneration,
   pausePlan,
+  rescheduleWorkout,
   resumePlan,
   ServerError,
   skipWorkout,
@@ -104,6 +105,15 @@ test('a refused check-in rejects with the refusal code, not the generic error', 
   const error = await startCheckIn('busy').catch((e: unknown) => e);
 
   expect(error).toMatchObject({ status: 409, code: 'adjusted_tonight' });
+});
+
+test("a move refused for the week's rules rejects with its code and rule", async () => {
+  replyWith(409, { error: "breaks the week's rules", rule: 'three_in_a_row' });
+
+  const error = await rescheduleWorkout('run-1', '2026-12-03').catch((e: unknown) => e);
+
+  expect(error).toBeInstanceOf(ServerError);
+  expect(error).toMatchObject({ status: 409, code: "breaks the week's rules", rule: 'three_in_a_row' });
 });
 
 test('a refused resume rejects with a ServerError carrying the 409', async () => {

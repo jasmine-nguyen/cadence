@@ -229,7 +229,7 @@ Shown once the plan's **final session** is completed. Every number is derived fr
 - `insights`: `{ consistency, weeklyVolume{km,deltaPct,bars[]}, easyPct, recovery{restHr,hrv,sleep,readiness}, benchmark{value,delta}, shoe{name,km,threshold} }` — `dataReady` flags drive the building state
 - `feedback`: `{ workoutId, felt:'easy'|'just_right'|'hard', note }`
 - `checkin`: `{ missedCount, reason, adjusted{beforeRuns,afterRuns,goalDateBefore,goalDateAfter} }`
-- `settings`: `{ dailyReminder, reminderTime, units:'km'|'mi', shoeThresholdKm, corosConnected }`
+- `settings`: `{ dailyReminder, reminderTime, units:'km'|'mi', shoeThresholdKm, corosSyncedAt }`
 - Data sources: plan generation (AI), weather (for planned time), COROS/Intervals.icu metrics — all surfaced in-app, never via redirect.
 
 ## Assets

@@ -100,6 +100,12 @@ export interface PlanDay {
   status: SessionStatus;
   /** Planned/actual distance. Preferred over parsing `meta` when present. */
   distanceKm?: number;
+  /** The server's workout id (null on a rest day); unset on seeded data. */
+  id?: string | null;
+  /** ISO date; unset on seeded data. */
+  isoDate?: string;
+  /** A run she added that day, not done yet: tapping the day opens it in Workout Detail. */
+  addedRunId?: string;
 }
 
 export interface PlanWeek {
@@ -185,7 +191,8 @@ export interface SettingsState {
   reminderTime: string;
   units: Units;
   shoeThresholdKm: number;
-  corosConnected: boolean;
+  /** UTC ISO time of the last successful watch sync; null = never. */
+  corosSyncedAt: string | null;
 }
 
 export type FeltRating = 'easy' | 'just_right' | 'hard';

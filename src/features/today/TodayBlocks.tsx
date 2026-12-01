@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Text, Button, SegmentedProgress } from '@/components';
-import { ChevronRight, Pause, AlertTriangle, RefreshCw, Zap } from '@/components/icons';
+import { ChevronRight, Pause, Zap } from '@/components/icons';
 import { colors, radius as radii, alpha } from '@/theme';
 
 /** Week overview card — segmented progress + workouts/minutes summary (plans set time, not distance). */
@@ -145,46 +145,20 @@ export function RestNote({
   );
 }
 
-/** Designed copy (COROS sync), kept for the preview until CAD-17 records the last sync. */
+/** Designed copy (COROS sync), for the dev switcher's seeded error preview. */
 export const COROS_SYNC_ERROR = {
   title: "Couldn't sync with COROS",
   message: 'Last synced 2 days ago. Your workout is still here — metrics may be out of date.',
   retryLabel: 'Retry sync',
 };
 
-/** Today · Error — red-tinted error banner with a retry button. */
-export function SyncErrorBanner({
-  title,
-  message,
-  retryLabel,
-  onRetry,
-}: {
-  title: string;
-  message: string;
-  retryLabel: string;
-  onRetry: () => void;
-}) {
-  return (
-    <View style={styles.errorBanner}>
-      <AlertTriangle size={22} color={colors.red} strokeWidth={1.9} style={styles.errorIcon} />
-      <View style={styles.errorBody}>
-        <Text variant="cardTitle" weight="600" style={styles.errorTitle}>
-          {title}
-        </Text>
-        <Text variant="meta" color="textSecondary" style={styles.errorCopy}>
-          {message}
-        </Text>
-        <Button
-          label={retryLabel}
-          variant="destructive"
-          full={false}
-          onPress={onRetry}
-          icon={<RefreshCw size={14} color={colors.onAccent} strokeWidth={2.2} />}
-          style={styles.retryBtn}
-        />
-      </View>
-    </View>
-  );
+/** The real COROS warning, with the last sync's `label` ('Last synced 2 days ago'). Retry only re-reads Cadence. */
+export function corosSyncBanner(label: string) {
+  return {
+    title: "Couldn't sync with COROS",
+    message: `${label}. Cadence syncs with your watch at 10pm. Your workout is still here — metrics may be out of date.`,
+    retryLabel: 'Check again',
+  };
 }
 
 const styles = StyleSheet.create({
@@ -233,20 +207,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 16,
   },
-
-  errorBanner: {
-    flexDirection: 'row',
-    gap: 13,
-    alignItems: 'flex-start',
-    backgroundColor: alpha.redBanner,
-    borderWidth: 1,
-    borderColor: alpha.redBorder,
-    borderRadius: radii.card,
-    padding: 16,
-  },
-  errorIcon: { marginTop: 1 },
-  errorBody: { flex: 1 },
-  errorTitle: { fontSize: 15 },
-  errorCopy: { marginTop: 3, lineHeight: 19 },
-  retryBtn: { alignSelf: 'flex-start', marginTop: 12, paddingVertical: 9, paddingHorizontal: 16, borderRadius: 10 },
 });

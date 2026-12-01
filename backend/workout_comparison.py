@@ -9,16 +9,18 @@ workout never synced to the watch (no `coros_name`) can't be linked, so it reads
 
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
+
+A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other, but a
+missed or partial one doesn't make the day go off plan, so it never wakes the planner.
 """
 
 from dataclasses import dataclass
 from datetime import date
 
 from backend.coros_client import CompletedActivity
-from backend.planned_workouts import planned_minutes
+from backend.planned_workouts import COMPLETE_SHARE, planned_minutes
 
 RUN_SPORT_TYPES = frozenset({100, 101, 102, 103})  # Running, Indoor, Trail, Track
-COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
 
 
 @dataclass
@@ -30,6 +32,7 @@ class WorkoutOutcome:
     planned_min: float | None
     actual_min: int | None
     activity: CompletedActivity | None  # the paired activity, for its saved actuals
+    ad_hoc: bool = False  # a run she added, outside the plan
 
 
 @dataclass
@@ -44,8 +47,9 @@ class DayComparison:
 
     @property
     def all_matched(self) -> bool:
-        """Every workout completed and no unplanned run. Unplanned walks or strength don't count."""
-        return all(o.status == "completed" for o in self.outcomes) and not self.unplanned_runs
+        """Every plan workout completed and no unplanned run. Runs she added, and unplanned walks or strength,
+        don't count."""
+        return all(o.status == "completed" or o.ad_hoc for o in self.outcomes) and not self.unplanned_runs
 
 
 def _target(row: dict) -> tuple[str, float] | None:
@@ -80,7 +84,8 @@ def compare_day(
 
     outcomes = []
     for row in planned:
-        outcome = WorkoutOutcome(row["id"], row["title"], "missed", None, planned_minutes(row), None, None)
+        outcome = WorkoutOutcome(row["id"], row["title"], "missed", None, planned_minutes(row), None, None,
+                                 ad_hoc=row.get("plan_id") is None)
         if row["id"] in paired:
             activity = by_id[paired[row["id"]]]
             target = _target(row)

@@ -33,9 +33,7 @@ def _calendar(coros):
 
 def _seed(database, *workouts, status="active", paused_on=None, target_date=None):
     """Migrate, add one user with a plan (starts 2026-11-16, 8 weeks), and insert `workout_row` kwargs."""
-    user_id, plan_id = seed_user_with_plan(database, status=status, paused_on=paused_on, target_date=target_date)
-    if workouts:
-        database.batch([workout_row(user_id, plan_id, **w) for w in workouts])
+    user_id, plan_id = seed_user_with_plan(database, *workouts, status=status, paused_on=paused_on, target_date=target_date)
     return user_id, plan_id
 
 
@@ -419,3 +417,17 @@ def test_resume_moves_every_run_even_onto_a_day_she_skipped(backend_db):
         ("2026-12-02", "replaced"), ("2026-12-04", "replaced"), ("2026-12-09", "planned"), ("2026-12-11", "planned"),
         ("2026-12-11", "skipped"),
     ]
+
+
+def test_the_earliest_change_day_is_the_resume_day_but_never_before_tomorrow_in_her_own_time_zone():
+    from backend.plan_pause import earliest_change_day
+
+    at_9pm = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)  # 21:00 Tue 1 Dec in Melbourne
+    cases = [
+        # (now, her today, earliest change day)
+        (at_9pm, date(2026, 12, 1), date(2026, 12, 2)),
+        (datetime(2026, 12, 1, 11, 30, tzinfo=timezone.utc), date(2026, 12, 1), date(2026, 12, 3)),  # 22:30
+        (at_9pm, date(2026, 12, 2), date(2026, 12, 3)),  # her time zone is already on Wed
+    ]
+    for now, today, earliest in cases:
+        assert earliest_change_day(now, today) == earliest, (now, today)

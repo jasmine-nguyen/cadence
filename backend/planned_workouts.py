@@ -14,6 +14,10 @@ from datetime import date, timedelta
 from backend.db import Database
 from backend.workout_steps import block_seconds, coros_steps
 
+# The share of its planned minutes that makes a run count as done in full: the nightly check's
+# "completed" vs "partial", and the Today line's "as planned" vs "shorter".
+COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
+
 _LIVE_SELECT_SQL = (
     "SELECT w.id, w.plan_id, w.scheduled_date, w.type, w.title, w.steps_json, w.coros_name,"
     " w.planned_duration_s, w.planned_distance_km, w.session_type{extra_columns}"
@@ -24,13 +28,14 @@ _LIVE_SELECT_SQL = (
     " ORDER BY {order}"
 )
 # One-off runs the nightly check saved: a rerun sees their activities as extras again, so its decision doesn't change.
-_NO_ONE_OFFS = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
+# Workout Detail leaves them out too: a stray run isn't a planned run.
+NO_ONE_OFFS_SQL = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
 _LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(
-    extra_columns="", statuses="'planned'", one_offs=_NO_ONE_OFFS, order="w.scheduled_date")
+    extra_columns="", statuses="'planned'", one_offs=NO_ONE_OFFS_SQL, order="w.scheduled_date")
 _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.status, w.coros_activity_id",
     statuses="'planned', 'done', 'missed'",
-    one_offs=_NO_ONE_OFFS,
+    one_offs=NO_ONE_OFFS_SQL,
     order="w.created_at, w.id",
 )
 # Past days, so it keeps the one-offs: a run she did counts for run days in a row whoever's entry it came from.
@@ -76,10 +81,13 @@ def read_skipped_workouts(database: Database, user_id: str, first_day: str, last
 RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type; every other run session is 'run'
 # What a copy of a workout keeps: everything but its date, status, results and COROS name.
 COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_s", "planned_distance_km", "session_type", "why_today")
-_INSERT_SQL = (
+_INSERT_INTO = (
     "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, status, created_at)"
-    " VALUES (?, ?, ?, ?, ?, {marks}, 'planned', ?)"
-).format(columns=", ".join(COPY_COLUMNS), marks=", ".join("?" * len(COPY_COLUMNS)))
+).format(columns=", ".join(COPY_COLUMNS))
+_INSERT_VALUES = "?, ?, ?, ?, ?, {marks}, 'planned', ?".format(marks=", ".join("?" * len(COPY_COLUMNS)))
+_INSERT_SQL = f"{_INSERT_INTO} VALUES ({_INSERT_VALUES})"
+# The same insert, run only while its adjustment row exists (see `replace_all_or_fail`).
+_GUARDED_INSERT_SQL = f"{_INSERT_INTO} SELECT {_INSERT_VALUES} WHERE EXISTS (SELECT 1 FROM adjustments WHERE id = ?)"
 
 
 def read_workout_for_copy(database: Database, user_id: str, workout_id: str) -> dict | None:
@@ -143,18 +151,27 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)
 
 
+_SCREEN_ROWS_SQL = (
+    "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
+    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
+    " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
+    " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
+    " ORDER BY w.scheduled_date, w.created_at, w.id"
+)
+_PLAN_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id = ?", statuses="'planned', 'done', 'missed', 'skipped'")
+_AD_HOC_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id IS NULL", statuses="'planned', 'done'")
+
+
 def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:
     """The plan's runs from first_day to last_day (ISO dates) that aren't replaced, with their WHY TODAY
     (`why_today`, else the linked adjustment's `reason`) and actuals; by date, oldest row first."""
-    return database.execute(
-        "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.status,"
-        " w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
-        " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
-        " WHERE w.user_id = ? AND w.plan_id = ? AND w.scheduled_date BETWEEN ? AND ?"
-        " AND w.status IN ('planned', 'done', 'missed', 'skipped')"
-        " ORDER BY w.scheduled_date, w.created_at, w.id",
-        (user_id, plan_id, first_day, last_day),
-    )
+    return database.execute(_PLAN_ROWS_SQL, (user_id, plan_id, first_day, last_day))
+
+
+def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """Her runs outside the plan from first_day to last_day, with read_plan_workouts' columns: runs she added (still
+    planned or done) and the done one-offs saved for stray runs. Skipped and missed ones are left out."""
+    return database.execute(_AD_HOC_ROWS_SQL, (user_id, first_day, last_day))
 
 
 DAY_PREFERENCE = ("done", "planned", "missed")
@@ -170,33 +187,66 @@ def pick_day_workout(rows: list[dict], preference: tuple[str, ...] = DAY_PREFERE
     return None
 
 
-def _step_minutes(steps: list[dict]) -> float:
-    """Total minutes of coros-mcp steps, counting a repeat group ({"repeat": n, "steps": [...]}) n times."""
+def _step_total(steps: list[dict], key: str) -> float:
+    """Total `key` ("duration_minutes" or "duration_meters") of coros-mcp steps, counting a repeat group
+    ({"repeat": n, "steps": [...]}) n times. A step with neither key is invalid (KeyError)."""
     total = 0
     for step in steps:
         if "repeat" in step:
             if type(step["repeat"]) is not int or step["repeat"] < 0:
                 raise ValueError("repeat must be a whole number")
-            total += step["repeat"] * _step_minutes(step["steps"])
+            total += step["repeat"] * _step_total(step["steps"], key)
+        elif "duration_minutes" in step or "duration_meters" in step:
+            total += step.get(key, 0)
         else:
-            total += step["duration_minutes"]
+            raise KeyError(key)
     return total
 
 
 def parse_steps(steps_json) -> tuple[list[dict], float] | None:
-    """The coros-mcp step list and its total minutes, or None if it's missing, unparseable or zero minutes long."""
+    """The coros-mcp step list and its total minutes (0 for distance-only steps), or None if it's missing,
+    unparseable, or has neither minutes nor metres."""
     try:
         steps = json.loads(steps_json)
-        minutes = _step_minutes(steps)
+        if not isinstance(steps, list):
+            return None
+        minutes = _step_total(steps, "duration_minutes")
+        meters = _step_total(steps, "duration_meters")
     except (TypeError, ValueError, KeyError):
         return None
-    return (steps, minutes) if isinstance(steps, list) and minutes > 0 else None
+    return (steps, minutes) if minutes > 0 or meters > 0 else None
 
 
 def planned_minutes(row: dict) -> float | None:
-    """A planned workout's minutes: its steps' total, else `planned_duration_s`, else None."""
+    """A planned workout's minutes: its steps' total, else `planned_duration_s`, else None (a distance-only run, so
+    it's measured on `planned_distance_km`)."""
     parsed = parse_steps(row.get("steps_json"))
-    if parsed is not None:
+    if parsed is not None and parsed[1] > 0:
         return parsed[1]
     seconds = row.get("planned_duration_s")
     return seconds / 60 if seconds else None
+
+
+def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str, plan_id: str, kind: str,
+                        reason: str, created_at: str) -> list[tuple[str, tuple]]:
+    """Two statements for `database.batch`: mark every one of `workout_ids` replaced, then save the app's
+    adjustment (source 'app_edit', no AI).
+
+    All or nothing: if any of them is no longer planned (the nightly check saved it done or missed meanwhile),
+    `changes()` (the rows the update just changed) falls short, the adjustment's `kind` becomes NULL, its NOT NULL
+    constraint fails, and the whole batch rolls back. Insert the copies after these with `guarded_copy_insert`.
+    """
+    marks = ", ".join("?" * len(workout_ids))
+    return [
+        (f"UPDATE workouts SET status = 'replaced' WHERE id IN ({marks}) AND status = 'planned'", tuple(workout_ids)),
+        ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+         " VALUES (?, ?, ?, 'app_edit', CASE WHEN changes() = ? THEN ? END, ?, 0, ?)",
+         (adjustment_id, user_id, plan_id, len(workout_ids), kind, reason, created_at)),
+    ]
+
+
+def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: str, day: str,
+                        why_today: str | None, now: str) -> tuple[str, tuple]:
+    """`copied_workout_insert`, inserted only while the adjustment `adjustment_id` exists."""
+    _, params = copied_workout_insert(row, user_id, plan_id, adjustment_id, day, why_today, now)
+    return _GUARDED_INSERT_SQL, (*params, adjustment_id)

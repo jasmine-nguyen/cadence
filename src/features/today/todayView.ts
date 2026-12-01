@@ -34,7 +34,7 @@ export interface TodayView {
   } | null;
 }
 
-/** A neutral "Nice work" line on real data until the coach replies to each run (CAD-1). */
+/** The neutral "Nice work" line, the fallback when the server sends no message. */
 const DONE_BRIEFING = 'Run saved from your watch. Rest up and recover well before the next one.';
 
 export interface TodayCard {
@@ -42,7 +42,7 @@ export interface TodayCard {
   id?: string;
   title: string;
   dateLabel: string;
-  /** "~40 min"; empty when the run has no planned minutes. */
+  /** "~40 min", else the planned distance in her units; empty when the run has neither. */
   metaLabel: string;
   /** The WHY TODAY briefing; null hides the panel. */
   why: string | null;
@@ -73,12 +73,15 @@ function pausedFromReply(paused: TodayPaused): NonNullable<TodayView['paused']> 
   };
 }
 
-function cardFromReply(workout: TodayWorkout): TodayCard {
+function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
+  let metaLabel = '';
+  if (workout.minutes) metaLabel = `~${workout.minutes} min`;
+  else if (workout.distanceKm) metaLabel = formatDistance(workout.distanceKm, units); // a run she added by distance
   return {
     id: workout.id,
     title: workout.title,
     dateLabel: dateLabel(workout.date),
-    metaLabel: workout.minutes ? `~${workout.minutes} min` : '',
+    metaLabel,
     why: workout.why,
   };
 }
@@ -100,9 +103,9 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     weekNumber: number,
     progress: overview.workoutsTotal ? overview.workoutsDone / overview.workoutsTotal : 0,
     overview,
-    workout: reply.workout ? cardFromReply(reply.workout) : null,
+    workout: reply.workout ? cardFromReply(reply.workout, units) : null,
     result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
-    briefing: DONE_BRIEFING,
+    briefing: (reply.state === 'completed' && reply.result.coachMessage) || DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
     checkInDue: reply.state !== 'paused' && !!reply.checkIn?.due,
     goalLabel: goalDateLabel(reply.targetDate),

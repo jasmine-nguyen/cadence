@@ -140,9 +140,15 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         return {key: full[key] for key in ("date", "week", "session_type")}
 
     rows = {row["id"]: row for row in read_day_workouts(database, user_id, today.isoformat())}
+
+    def today_counts(outcome) -> bool:
+        # The plan's runs, and a run she added once done (a run day like any other); a missed added run stays out.
+        plan_id = rows.get(outcome.workout_id, {"plan_id": ""}).get("plan_id")
+        return plan_id == plan["id"] or (plan_id is None and outcome.status != "missed")
+
     today_outcomes = [dict(item(rows[o.workout_id]), status="missed" if o.status == "missed" else "done",
                            actual_min=o.actual_min)
-                      for o in comparison.outcomes if rows.get(o.workout_id, {}).get("plan_id") == plan["id"]]
+                      for o in comparison.outcomes if today_counts(o)]
     tomorrow, yesterday, window_end = today + timedelta(days=1), today - timedelta(days=1), today + timedelta(days=7)
     skipped_runs = []
     for row in read_skipped_workouts(database, user_id, (today - timedelta(days=6)).isoformat(),

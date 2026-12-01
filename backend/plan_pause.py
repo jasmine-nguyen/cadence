@@ -136,8 +136,18 @@ def resume_first_day(now: datetime) -> date:
 
     From 22:00 tonight's watch update has run, so tomorrow's run couldn't reach the watch.
     """
-    local = now.astimezone(_MELBOURNE)
-    return local.date() + timedelta(days=1 if local.hour < NIGHTLY_CHECK_HOUR else 2)
+    return now.astimezone(_MELBOURNE).date() + timedelta(days=2 if nightly_check_done(now) else 1)
+
+
+def nightly_check_done(now: datetime) -> bool:
+    """Whether tonight's nightly check (the watch update) has already run at `now` (aware): from 22:00 Melbourne."""
+    return now.astimezone(_MELBOURNE).hour >= NIGHTLY_CHECK_HOUR
+
+
+def earliest_change_day(now: datetime, today: date) -> date:
+    """The first day an app change (a resume, a moved or added run) can land on: `resume_first_day`, and never before
+    tomorrow in her own time zone (`today`) when that isn't Melbourne's."""
+    return max(resume_first_day(now), today + timedelta(days=1))
 
 
 def resume_due(today: date, state: PauseState) -> bool:
