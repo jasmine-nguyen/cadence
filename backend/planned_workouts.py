@@ -111,16 +111,18 @@ def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
 
 
 def shift_planned_workouts_statements(database: Database, user_id: str, plan_id: str, from_date: str, days: int,
-                                      adjustment_id: str, now: str) -> tuple[list[tuple[str, tuple]], list[str]]:
+                                      adjustment_id: str, now: str, keep_off_skipped_days: bool = False,
+                                      ) -> tuple[list[tuple[str, tuple]], list[str]]:
     """Move every planned run of the plan from `from_date` (ISO) on `days` later: (statements for `database.batch`,
     the new dates in order). Old rows are replaced first, then copies carrying `adjustment_id` keep their WHY TODAY.
-    A run that would land on a day she skipped is dropped, not moved: that day stays free."""
+    With `keep_off_skipped_days` (check-ins), a run that would land on a day she skipped is dropped, not moved:
+    that day stays free. Resume leaves it off and moves every run."""
     rows = database.execute(
         f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM workouts"
         " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
         (plan_id, from_date),
     )
-    skipped = {row["scheduled_date"] for row in rows if row["status"] == "skipped"}
+    skipped = {row["scheduled_date"] for row in rows if row["status"] == "skipped" and keep_off_skipped_days}
     planned = [row for row in rows if row["status"] == "planned"]
     moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=days)).isoformat()) for row in planned]
     # Old rows first: the one-live-workout-per-day index would refuse a new row on a still-planned day.

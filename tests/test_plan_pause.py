@@ -394,3 +394,28 @@ def test_an_app_resume_starts_tomorrow_in_melbourne_until_22_00_then_the_day_aft
     ]
     for now, first_day in cases:
         assert resume_first_day(now) == first_day, now
+
+
+def test_resume_moves_every_run_even_onto_a_day_she_skipped(backend_db):
+    # Shift is 7 days. She skipped Fri 11 Dec ahead of the pause: resume still moves Fri 4 Dec's run there (only a
+    # check-in keeps skipped days free), so it counts as moved and lands past the goal date.
+    database = backend_db[0]
+    from backend.plan_pause import resume_plan
+
+    user_id, plan_id = _seed(
+        database,
+        dict(day="2026-12-02", workout_id="kept"),
+        dict(day="2026-12-04", workout_id="moved"),
+        dict(day="2026-12-11", status="skipped", skip_reason="too-busy", workout_id="skip"),
+        status="paused", paused_on="2026-12-01", target_date="2026-12-10",
+    )
+
+    resumed = resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    assert (resumed.moved, resumed.past_target) == (2, True)
+    rows = database.execute("SELECT id, scheduled_date, status FROM workouts WHERE plan_id = ? ORDER BY scheduled_date,"
+                            " status", (plan_id,))
+    assert [(r["scheduled_date"], r["status"]) for r in rows] == [
+        ("2026-12-02", "replaced"), ("2026-12-04", "replaced"), ("2026-12-09", "planned"), ("2026-12-11", "planned"),
+        ("2026-12-11", "skipped"),
+    ]

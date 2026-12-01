@@ -428,7 +428,7 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   (replace + copy, the shared `shift_planned_workouts_statements` resume uses), a `check_in`/`reschedule`
   adjustment, later `plan_weeks` renumbered (names stay with their weeks), "Restart week" rows inserted, and
   `plans.target_date` and `weeks_total` moved. Whole weeks only, so every weekday keeps its runs and rest days;
-  a run that would land on a day she already skipped is dropped (resume shares this). After an injury, runs from
+  a run that would land on a day she already skipped is dropped (check-ins only: resume moves every run). After an injury, runs from
   `restart_from` aren't held to the injury rules: they move behind the easy restart weeks. It counts as the night's change: the nightly check still
   saves results and syncs, but doesn't ask the coach.
 - Her reason is health data: it's sent to Claude only, never in a reply or a log.

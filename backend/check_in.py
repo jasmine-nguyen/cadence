@@ -152,7 +152,7 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
          f"plan moved {shift} days later.", stamp),
     )]
     shifted, _ = shift_planned_workouts_statements(database, user_id, plan["id"], restart_from.isoformat(), shift,
-                                                   adjustment_id, stamp)
+                                                   adjustment_id, stamp, keep_off_skipped_days=True)
     statements += shifted  # old rows replaced before the restart runs land on their dates
     statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp)
                    for workout in restart_workouts]
