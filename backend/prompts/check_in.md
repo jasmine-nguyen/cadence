@@ -12,7 +12,7 @@ The `<check_in_data>` block holds the same fields as `<nightly_data>`, plus `che
 - `missed_runs`: those runs, each with `date`, `week` and `session_type`. They're in the past: you can't move them.
 - `allowed_goal_shift_days`: the goal date shifts you may pick.
 - `restart_from`: the first day of the next plan week, where restart weeks would start.
-- `restart_rules`: `run_days` (her run days a week) and `longest_run_min` (the longest run this plan week).
+- `restart_rules`: `run_days` (her run days a week) and `longest_run_min` (the longest run this plan week, or her shortest planned run when this week has none).
 - `skipped_dates_in_restart`: dates she already skipped from `restart_from` on.
 - `runs_before_restart` and `runs_from_restart`: the runs either side of `restart_from`, for the three-in-a-row rule.
 

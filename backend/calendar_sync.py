@@ -10,13 +10,19 @@ Units setting, 2 dp) for a distance-only run (`planned_distance_km`), saved in
 `workouts.coros_name` once synced and reused after that. Heart-rate-only changes with the
 same title and minutes aren't spotted.
 
+One sync runs at a time per user (`calendar_sync_locks`): a second one waits for the first to finish, then reads the
+calendar it left.
+
 Run from the repo root:  python -m backend.calendar_sync [--dry-run] [--user-id ID]
 """
 
 import argparse
+import time
+import uuid
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, cadence_name
@@ -85,6 +91,32 @@ def plan_calendar_changes(desired: set[Pair], actual: list[Pair], protected: set
     return changes
 
 
+LOCK_STALE_AFTER = timedelta(minutes=3)  # a sync is a handful of COROS calls: a lock this old has stopped
+_LOCK_WAIT = timedelta(minutes=4)  # past LOCK_STALE_AFTER, so a stopped sync's lock is always taken over
+_LOCK_POLL_S = 2
+
+
+@contextmanager
+def _sync_lock(database: Database, user_id: str):
+    """Hold the user's watch-update lock, waiting while another sync holds it."""
+    token, deadline = str(uuid.uuid4()), datetime.now(timezone.utc) + _LOCK_WAIT
+    while True:
+        now = datetime.now(timezone.utc)
+        database.execute("DELETE FROM calendar_sync_locks WHERE user_id = ? AND locked_at < ?",
+                         (user_id, (now - LOCK_STALE_AFTER).isoformat(timespec="seconds")))
+        database.execute("INSERT INTO calendar_sync_locks (user_id, token, locked_at) VALUES (?, ?, ?)"
+                         " ON CONFLICT DO NOTHING", (user_id, token, now.isoformat(timespec="seconds")))
+        if database.execute("SELECT token FROM calendar_sync_locks WHERE user_id = ? AND token = ?", (user_id, token)):
+            break
+        if now > deadline:
+            raise RuntimeError("another watch update is still running")
+        time.sleep(_LOCK_POLL_S)
+    try:
+        yield
+    finally:
+        database.execute("DELETE FROM calendar_sync_locks WHERE user_id = ? AND token = ?", (user_id, token))
+
+
 def sync_calendar(
     database: Database,
     creds: dict,
@@ -98,8 +130,17 @@ def sync_calendar(
     """Make COROS's Cadence entries for tomorrow plus 6 days match the planned runs. Prints each change.
 
     A passed `coros` session's sign-in is reused; otherwise one sign-in covers the read and every write.
-    A finished real sync saves `now` (default: the current UTC time) as her last watch sync.
+    A finished real sync saves `now` (default: the current UTC time) as her last watch sync. A real sync waits for
+    any other of hers to finish first (`_sync_lock`).
     """
+    if dry_run:
+        return _sync(database, creds, user_id, today, True, coros, now)
+    with _sync_lock(database, user_id):
+        return _sync(database, creds, user_id, today, False, coros, now)
+
+
+def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: bool, coros: CorosSession | None,
+          now: datetime | None) -> CalendarChanges:
     dates = plan_dates(today)
     desired = _desired(database, user_id, dates)
     coros = coros or CorosSession(creds)

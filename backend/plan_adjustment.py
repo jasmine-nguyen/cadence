@@ -18,14 +18,13 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
-from backend.check_in import check_in_running
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database
 from backend.plan_generation import format_workout_lines
 from backend.planned_workouts import (
-    copied_workout_insert, plan_week, planned_minutes, planner_workout_insert, read_active_plan, read_day_workouts,
-    read_held_workouts, read_plan_workouts, read_planned_workouts, read_skipped_workouts, read_workout_for_copy,
-    replace_workout_update,
+    adjustment_insert, copied_workout_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
+    read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
+    read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.weekly_split import check_weekly_split
@@ -175,7 +174,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     # in a row: changes land from tomorrow, so yesterday-today-tomorrow is the only run of three reaching back.
     # Each item carries its own week, so last week's run doesn't count in this week's cap. Runs she did without a
     # Cadence entry (done one-offs, no plan) count too: a run from Runna's entry is still a run day.
-    week_start = min(start + timedelta(weeks=week(today.isoformat()) - 1), yesterday)
+    week_start = min(plan_week_start(start, today), yesterday)
     week_so_far = [held_item(row)
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] in (plan["id"], None)]
@@ -208,16 +207,23 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     return situation
 
 
+RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned minutes at all
+
+
 def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
     day of the next plan week they'd start on, her run days and the longest run of this plan week (each restart
     run's cap), the dates she skipped in the 14 days from there, and the runs either side of that day (for three
     run days in a row)."""
     start = date.fromisoformat(plan["start_date"])
-    restart_from = start + timedelta(weeks=plan_week(start, today))
+    restart_from = plan_week_start(start, today) + timedelta(weeks=1)
     week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
                                    (restart_from - timedelta(days=1)).isoformat())
     longest = max((planned_minutes(row) or 0 for row in week_rows), default=0)
+    if not longest:  # nothing planned this week: hold restart runs to her shortest run in the plan
+        plan_minutes = [planned_minutes(row) or 0 for row in read_plan_workouts(
+            database, user_id, plan["id"], plan["start_date"], "9999-12-31")]
+        longest = min((minutes for minutes in plan_minutes if minutes), default=RESTART_RUN_FALLBACK_MIN)
     skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
                                     (restart_from + timedelta(days=13)).isoformat())
     before = read_held_workouts(database, user_id, (restart_from - timedelta(days=2)).isoformat(),
@@ -227,7 +233,7 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
     return {
         "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
         "restart_from": restart_from.isoformat(),
-        "restart_rules": {"run_days": run_days, "longest_run_min": round(longest) or None},
+        "restart_rules": {"run_days": run_days, "longest_run_min": max(round(longest), 1)},
         "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
         "runs_before_restart": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
                                 if row["plan_id"] in (plan["id"], None)
@@ -248,11 +254,8 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
     records, replaced, inserts = [], [], []
     for change in adjustment["changes"]:
         adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
-        records.append((
-            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
-            (adjustment_id, user_id, plan_id, source, change["kind"], change["reason"], created_at),
-        ))
+        records.append(adjustment_insert(adjustment_id, user_id, plan_id, source, change["kind"], change["reason"],
+                                         True, created_at))
         if action != "add":
             replaced.append(replace_workout_update(workout_id))  # a no-op on today's missed or skipped row
         if action == "move":
@@ -287,13 +290,11 @@ def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
 
 
 def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
-    """Why tonight's planner call is skipped ('already adjusted tonight', 'check-in running' or 'no active plan'),
-    or None. A running check-in is about to change the plan: the night leaves the coach to it. Read-only."""
+    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. A check-in
+    still running doesn't hold the night: it may fail, and the first change saved wins (`adjust_tonight`). Read-only."""
     now = now or datetime.now(timezone.utc)
     if adjusted_tonight(database, user_id, now):
         return "already adjusted tonight"
-    if check_in_running(database, user_id, now):
-        return "check-in running"
     if read_active_plan(database, user_id) is None:
         return "no active plan"
     return None

@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from backend.db import Database, backend_name, connect
-from backend.planned_workouts import shift_planned_workouts_statements
+from backend.planned_workouts import adjustment_insert, shift_planned_workouts_statements
 from backend.planned_workouts import plan_week_number
 from backend.secrets import get_secrets
 
@@ -118,11 +118,9 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     adjustment_id = str(uuid.uuid4())
     shifted, new_days = shift_planned_workouts_statements(
         database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now)
-    statements = [(
-        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-        " VALUES (?, ?, ?, 'app_edit', 'pause', ?, 0, ?)",  # app_edit: this command stands in for the app's button
-        (adjustment_id, user_id, plan["id"], f"Back after {shift} days off: the rest of the plan moved {shift} days later.", now),
-    ), *shifted]
+    statements = [adjustment_insert(  # app_edit: this command stands in for the app's button
+        adjustment_id, user_id, plan["id"], "app_edit", "pause",
+        f"Back after {shift} days off: the rest of the plan moved {shift} days later.", False, now), *shifted]
     statements.append(("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL WHERE id = ?", (plan["id"],)))
     database.batch(statements)  # one transaction on both back ends
 

@@ -146,6 +146,19 @@ def plan_week(start: date, day: date) -> int:
     return (day - start).days // 7 + 1
 
 
+def plan_week_start(start: date, day: date) -> date:
+    """The first day of the plan week `day` falls in."""
+    return start + timedelta(weeks=plan_week(start, day) - 1)
+
+
+def adjustment_insert(adjustment_id: str, user_id: str, plan_id: str, source: str, kind: str, reason: str,
+                      used_ai: bool, created_at: str) -> tuple[str, tuple]:
+    """One `adjustments` row as a statement for `database.batch`."""
+    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (adjustment_id, user_id, plan_id, source, kind, reason, int(used_ai), created_at))
+
+
 def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     """The plan week `day` falls in, counted from `start_date` (ISO) and clamped to 1..weeks_total."""
     return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)

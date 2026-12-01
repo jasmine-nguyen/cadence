@@ -21,7 +21,7 @@ from backend import plan_generation_runs
 from backend.db import Database
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
 from backend.planned_workouts import (
-    plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts,
+    adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts,
     shift_planned_workouts_statements,
 )
 
@@ -152,12 +152,10 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
     "Restart week", and the goal date and plan length move too. Whole weeks only, so weekdays stay as they were."""
     assert shift > 0 and shift % 7 == 0  # only the checked 7 or 14 reach here
     weeks, stamp, adjustment_id = shift // 7, utc_stamp(now), str(uuid.uuid4())
-    statements = [(
-        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-        " VALUES (?, ?, ?, 'check_in', 'reschedule', ?, 1, ?)",
-        (adjustment_id, user_id, plan["id"], f"Restart {'week' if weeks == 1 else 'weeks'} added: the rest of the "
-         f"plan moved {shift} days later.", stamp),
-    )]
+    statements = [adjustment_insert(
+        adjustment_id, user_id, plan["id"], "check_in", "reschedule",
+        f"Restart {'week' if weeks == 1 else 'weeks'} added: the rest of the plan moved {shift} days later.", True,
+        stamp)]
     shifted, _ = shift_planned_workouts_statements(database, user_id, plan["id"], restart_from.isoformat(), shift,
                                                    adjustment_id, stamp, keep_off_skipped_days=True)
     statements += shifted  # old rows replaced before the restart runs land on their dates

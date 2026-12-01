@@ -371,7 +371,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
         total_s = block_seconds(workout["blocks"])
         cap = rules["longest_run_min"]
-        if cap and total_s > cap * 60:
+        if total_s > cap * 60:
             problems.append(f"{where}: {round(total_s / 60)} min; at most {cap}, this week's longest run")
     problems += _one_per_date_problems(workouts) + _watch_steps_problems(workouts)
     for offset in range(0, shift, 7):

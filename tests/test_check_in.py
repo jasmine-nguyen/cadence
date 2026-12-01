@@ -358,6 +358,28 @@ def test_a_check_in_on_a_plan_with_a_goal_date_offers_restart_weeks_from_the_nex
     assert "too-busy" not in json.dumps(data)  # a skip's reason never reaches the restart facts
 
 
+def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_no_planned_minutes(
+        backend_db, monkeypatch):
+    # This week's two misses carry no minutes: the cap falls back to her shortest run in the plan, never to none.
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, target_date="2026-12-20")
+    database.batch([
+        workout_row(user_id, plan_id, day="2026-11-23", status="missed"),
+        workout_row(user_id, plan_id, day="2026-11-24", status="missed"),
+        workout_row(user_id, plan_id, day="2026-12-01", steps_json=json.dumps(easy_run_steps(25)), planned_duration_s=1500,
+                    session_type="easy_run"),
+        workout_row(user_id, plan_id, day="2026-12-03", steps_json=json.dumps(easy_run_steps(40)), planned_duration_s=2400,
+                    session_type="easy_run"),
+    ])
+    FakeCorosCalendar().install(monkeypatch)
+    client = FakeClient(text=_shift_reply(0))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert _check_in_data(client.calls[0])["restart_rules"]["longest_run_min"] == 25
+
+
 def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_name_two_weeks_on(
         backend_db, monkeypatch):
     # [A6] Shift 14 with names saved for every later week: each name moves 2 weeks (a clash-prone renumber), two
