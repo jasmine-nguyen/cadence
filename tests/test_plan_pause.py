@@ -392,3 +392,17 @@ def test_an_app_resume_starts_tomorrow_in_melbourne_until_22_00_then_the_day_aft
     ]
     for now, first_day in cases:
         assert resume_first_day(now) == first_day, now
+
+
+def test_the_earliest_change_day_is_the_resume_day_but_never_before_tomorrow_in_her_own_time_zone():
+    from backend.plan_pause import earliest_change_day
+
+    at_9pm = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)  # 21:00 Tue 1 Dec in Melbourne
+    cases = [
+        # (now, her today, earliest change day)
+        (at_9pm, date(2026, 12, 1), date(2026, 12, 2)),
+        (datetime(2026, 12, 1, 11, 30, tzinfo=timezone.utc), date(2026, 12, 1), date(2026, 12, 3)),  # 22:30
+        (at_9pm, date(2026, 12, 2), date(2026, 12, 3)),  # her time zone is already on Wed
+    ]
+    for now, today, earliest in cases:
+        assert earliest_change_day(now, today) == earliest, (now, today)

@@ -2,10 +2,9 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { View, Animated, Easing, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
-import { Screen, SERVER_ERROR, ServerLoadState, Text } from '@/components';
+import { ErrorBanner, Screen, SERVER_ERROR, ServerLoadState, Text } from '@/components';
 import { Zap, CheckDisc } from '@/components/icons';
 import { checklistDone, usePlanGeneration } from '@/features/onboarding/planGeneration';
-import { SyncErrorBanner } from '@/features/today/TodayBlocks';
 import { useStore } from '@/state/store';
 import { colors } from '@/theme';
 
@@ -128,7 +127,7 @@ export default function Generating() {
       <View style={styles.center}>
         {state === 'failed' ? (
           <View style={styles.banner}>
-            <SyncErrorBanner
+            <ErrorBanner
               {...(unreachable
                 ? SERVER_ERROR
                 : {

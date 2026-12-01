@@ -2,7 +2,7 @@ import React, { useCallback, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR } from '@/components';
+import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { Cloud, User, CalendarPlus } from '@/components/icons';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
@@ -17,14 +17,15 @@ import {
   PausedBanner,
   WhereYouLeftOff,
   RestNote,
-  SyncErrorBanner,
   COROS_SYNC_ERROR,
+  corosSyncBanner,
 } from '@/features/today/TodayBlocks';
 import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
+import { watchSyncStatus } from '@/state/watchSync';
 import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
 import { colors, radius as radii, screenPadding } from '@/theme';
@@ -54,6 +55,17 @@ function SimpleHeader({ topInset }: { topInset: number }) {
         Today
       </Text>
       <User size={24} color={colors.text} strokeWidth={1.7} />
+    </View>
+  );
+}
+
+/** The red COROS warning when the last watch sync (UTC ISO, null = never) is out of date; nothing when fresh. */
+function StaleSyncBanner({ syncedAt, onRetry }: { syncedAt: string | null; onRetry: () => void }) {
+  const sync = watchSyncStatus(syncedAt, new Date());
+  if (sync.kind === 'fresh') return null;
+  return (
+    <View style={styles.bannerTop}>
+      <ErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
     </View>
   );
 }
@@ -101,6 +113,9 @@ export default function Today() {
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
   // A real error with no earlier reply knows no run.
   const errorWorkout = real && !hasPlan ? null : view.workout;
+  // Only a real reply with a plan knows the last watch sync; the seed preview never warns.
+  const staleSync =
+    real && hasPlan ? <StaleSyncBanner syncedAt={today.corosSyncedAt ?? null} onRetry={loadToday} /> : null;
 
   if (today === null && !todayLoadFailed) {
     return (
@@ -124,6 +139,7 @@ export default function Today() {
             onBell={() => router.push('/checkin')}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+            {staleSync}
             <SectionHeader />
             {view.workout ? (
               <>
@@ -144,6 +160,7 @@ export default function Today() {
         <>
           <TodayHeader variant="paused" week={view.strip} weekLabel="Paused" onBell={() => router.push('/checkin')} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+            {staleSync}
             {view.paused ? (
               <>
                 {/* The seed preview resumes on the phone only. */}
@@ -170,6 +187,7 @@ export default function Today() {
         <>
           <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+            {staleSync}
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>
@@ -243,8 +261,8 @@ export default function Today() {
       content = (
         <>
           <SimpleHeader topInset={insets.top} />
-          <ScreenScroll contentContainerStyle={[styles.body, styles.errorBody, bodyPad]}>
-            <SyncErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
+          <ScreenScroll contentContainerStyle={[styles.body, styles.bannerTop, bodyPad]}>
+            <ErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
             <View style={styles.sectionOnly}>
               <Text variant="h2">Today's workout</Text>
             </View>
@@ -266,7 +284,7 @@ export default function Today() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   body: { paddingHorizontal: screenPadding.content },
-  errorBody: { paddingTop: 20 },
+  bannerTop: { paddingTop: 20 },
   section: {
     flexDirection: 'row',
     justifyContent: 'space-between',

@@ -1,4 +1,4 @@
-import type { PlanReply, PlanReplyDay } from '@/api/server';
+import type { PlanReply, PlanReplyDay, PlanReplyExtra } from '@/api/server';
 import { calendarDay, dayMonth, WEEKDAYS } from '@/state/dates';
 import { goalTitle } from '@/state/journey';
 import { PlanDay, PlanWeek, Units } from '@/state/types';
@@ -19,6 +19,8 @@ export interface PlanView {
   };
   /** Every week of the reply: after a resume there can be more than the plan's planned weeks. */
   weeks: PlanWeek[];
+  /** ISO date: the first day a run can be moved to. */
+  earliestChangeDate: string;
 }
 
 function meta(day: PlanReplyDay, units: Units): string {
@@ -35,15 +37,37 @@ function meta(day: PlanReplyDay, units: Units): string {
   }
 }
 
+/** "added · 30 min" for a run she added; a done one reads like a done plan run ("2.0 km · done"). */
+function extraMeta(extra: PlanReplyExtra, units: Units): string {
+  const minutes = extra.minutes ? `${extra.minutes} min` : '';
+  if (extra.status === 'done') {
+    return `${extra.distanceKm ? formatDistance(extra.distanceKm, units) : minutes || 'run'} · done`;
+  }
+  return ['added', extra.distanceKm ? formatDistance(extra.distanceKm, units) : minutes].filter(Boolean).join(' · ');
+}
+
+/**
+ * A plan day, plus the runs outside the plan that day: a rest day with one shows it as its run card, a plan day
+ * notes it. Only a run she added that isn't done yet opens (done runs are on Activities).
+ */
 function planDay(day: PlanReplyDay, units: Units): PlanDay {
   const d = calendarDay(day.date);
+  const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), id: day.id ?? null, isoDate: day.date };
+  const [first] = day.extras;
+  const addedRunId = day.extras.find((e) => e.status !== 'done')?.id;
+  if (day.kind === 'rest') {
+    if (!first) return { ...base, type: 'rest', title: '', meta: '', status: day.status };
+    return { ...base, type: 'run', title: first.title, meta: extraMeta(first, units), status: first.status, addedRunId };
+  }
+  const planMeta = meta(day, units);
   return {
-    weekday: WEEKDAYS[d.getDay()],
-    date: d.getDate(),
+    ...base,
     type: day.kind,
     title: day.title ?? '',
-    meta: day.kind === 'rest' ? '' : meta(day, units),
+    // "extra", not "added": a done extra can be a stray run the nightly check saved.
+    meta: first ? [planMeta, '+ extra run'].filter(Boolean).join(' · ') : planMeta,
     status: day.status,
+    addedRunId,
   };
 }
 
@@ -80,5 +104,42 @@ export function toPlanView(reply: PlanReply, units: Units): PlanView {
       pips: pips(week.days, week.number === last),
       days: week.days.map((day) => planDay(day, units)),
     })),
+    earliestChangeDate: reply.earliestChangeDate,
   };
+}
+
+/**
+ * Whether a day's run can be picked up and moved: a plan run still to do, not done, missed or on hold.
+ * A run she added isn't: a tap opens it instead.
+ */
+export function draggable(day?: PlanDay): boolean {
+  return (
+    !!day &&
+    !day.addedRunId &&
+    day.type !== 'rest' &&
+    day.status !== 'done' &&
+    day.status !== 'skipped' &&
+    day.status !== 'onhold'
+  );
+}
+
+/**
+ * What to send when the run in row `from` is dropped on row `to`: the run's id and the new ISO date (the server
+ * swaps it with a run already there), or null for a drop the server would refuse. Every resulting date must be on
+ * or after `earliestChangeDate`, and a done or missed day, or one with a run she added, can't take a run.
+ */
+export function dropMove(
+  days: PlanDay[],
+  from: number,
+  to: number,
+  earliestChangeDate: string,
+): { workoutId: string; date: string } | null {
+  const source = days[from];
+  const target = days[to];
+  if (from === to || !draggable(source) || !source.id || !source.isoDate || !target?.isoDate) return null;
+  if (target.isoDate < earliestChangeDate || target.status === 'done' || target.status === 'skipped') return null;
+  if (target.addedRunId) return null;
+  // A swap puts the target's run on the source's day, which must be late enough for the watch too.
+  if (target.type !== 'rest' && source.isoDate < earliestChangeDate) return null;
+  return { workoutId: source.id, date: target.isoDate };
 }

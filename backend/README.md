@@ -199,6 +199,7 @@ plus `done`/`missed` saved by an earlier run that day) with the activities COROS
 recorded today (its activity list, not its calendar). "Today" is Melbourne's date, not UTC.
 Every night ends with the calendar sync (`calendar_sync.py`), paused nights included: COROS gets
 tomorrow plus 6 days, sharing the check's sign-in. A rerun prints `nothing to change`.
+Every finished real sync (not `--dry-run`, not a failed write) stamps `users.coros_synced_at` (UTC).
 A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
 are already saved, so rerun `python -m backend.calendar_sync`.
 
@@ -362,18 +363,19 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 
 | Address | Shape (`types.ts`) | Card |
 | --- | --- | --- |
-| `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe | CAD-35 (built) |
+| `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe / `corosSyncedAt` | CAD-35 (built) |
 | `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
-| `GET /today` | `TodayReply` (`src/api/server.ts`) | CAD-37 (built) |
+| `GET /today` | `TodayReply` (`src/api/server.ts`), non-empty replies add `corosSyncedAt` | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
-| `GET /plan`, `POST /plan/reschedule`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-43, CAD-34 |
+| `GET /plan`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-34 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
-| `POST /plan/reschedule` | `PlanWeek` | CAD-43 |
+| `POST /workouts/{id}/reschedule` (`{"date": "YYYY-MM-DD"}`) | `RescheduleReply` (`src/api/server.ts`) | CAD-43 (built) |
 | `POST /plan/pause` (`{"duration": "1week" \| "2weeks" \| "until-resume"}`), `POST /plan/resume` | `PlanReply` (`src/api/server.ts`), resume adds `resumedFrom`; `PauseDuration` | CAD-82 (built) |
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
+| `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `POST /check-in` | `CheckinReason` | CAD-44 |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
@@ -391,7 +393,8 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   run after today) or null. A run done today shows `done`, so mark today by `isToday`.
 - `workout`: today's run (done, else planned, else missed) as `{id, title, sessionType,
   date, minutes, why, status}`; `why` is `why_today`, else the linked adjustment's
-  reason. Null on a rest day.
+  reason. With no plan run today, a run outside the plan (added, or a stray run saved done) with
+  `adHoc: true`. Null on a rest day. Strip dots count runs outside the plan; `week`'s totals don't.
 - Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
   avgPaceSPerKm, coachMessage}` from what COROS recorded (no pace without a distance).
   `coachMessage` is the "Nice work" line (`backend/post_run_message.py`): two plain-code
@@ -403,12 +406,19 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
   or skipped run ends it.
 
-**`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's planned, done, missed or
-skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm, week: {number, total},
-canSkip, blocks}`; a replaced, unplanned, unknown or other user's run is 404. `blocks` are rebuilt from
+**`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's (or her added) planned,
+done, missed or skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm,
+week: {number, total} (null for an added run), canSkip, blocks}`; a replaced, unknown or other user's run, or a
+stray run's done one-off, is 404. `blocks` are rebuilt from
 `steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
 group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
-plan.
+plan (or an added run).
+
+**`POST /workouts`** (`backend/ad_hoc_runs.py`) adds her own easy run `{"id", "date", "minutes"}` (`plan_id`
+NULL, title `Added run`, one easy heart-rate step). The app makes the id (a UUID), so a retry is a safe 200
+with the same reply `{id, date, title, minutes, distanceKm}`. Minutes 10–120 in steps of 5, else 400. The day
+runs from `earliestChangeDate` (on `GET /plan`: tomorrow, or the day after from 22:00 Melbourne) to today + 7, one live
+added run a day, else 409. Another user's id is 409.
 
 **`POST /workouts/{id}/skip`** with `{"reason": "not-up-to-it" | "too-busy" | "injury"}` marks a run `canSkip`
 allows as `skipped` with that `skip_reason` and replies with the refreshed `GET /workouts/{id}` body. The same
@@ -419,15 +429,38 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
 - No active or paused plan: `{"state": "none"}`.
-- Otherwise `{goalType, status, pausedOn, today, currentWeek, totals, weeks}`. `weeks` are
+- Otherwise `{goalType, status, pausedOn, today, earliestChangeDate, currentWeek, totals, weeks}`
+  (`earliestChangeDate`: the first day a run can be moved to or added on, `earliest_change_day`; pause and
+  resume replies carry it too). `weeks` are
   Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
   have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
   the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).
-- `days`: 7 × `{date, kind, title, minutes, distanceKm, status}`. `kind` is the run's type or
+- `days`: 7 × `{id, date, kind, title, minutes, distanceKm, status}` (`id`: the workout's, null on a rest day). `kind` is the run's type or
   `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
-- `totals` cover the whole plan: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
+  `extras`: runs outside the plan that day (added ones still planned or done, stray runs saved done) as
+  `{id, title, minutes, distanceKm, status: done | today | upcoming}`; skipped and missed ones are left out.
+- `totals` cover the whole plan, never `extras`: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
   `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
+
+**`POST /workouts/{id}/reschedule`** (`backend/workout_reschedule.py`) with `{"date": "YYYY-MM-DD"}` moves one of
+her planned runs to another day of its Mon–Sun plan week; a planned run already there swaps days with it. No AI.
+
+- Every resulting date must be on or after the earliest change day (`earliest_change_day` in `plan_pause.py`, shared
+  with resume and added runs): tomorrow, or the day after from 22:00 Melbourne, because the watch catches up at the nightly sync.
+- 409 `{"error": "can't move this run"}`: a done, missed or skipped run, one dated before today, a paused plan, a
+  target before the earliest change day or in another week, a target holding a done, missed or skipped run, or a
+  swap that would put a run before the earliest change day. 400 for a bad body or date (never echoed), 404 for an
+  unknown, other user's or replaced run (so a retry after a move is 404).
+- The week's rules are checked in plain code (`check_reschedule`: one session a date, one hard session a week,
+  never three run days in a row (across the week's edges too), no leg strength next to a run, the weekly split).
+  A move that newly breaks one is 409 `{"error": "breaks the week's rules", "rule": code}` and saves nothing.
+- Saved like every plan change: old rows `replaced`, copies on the new dates under one `app_edit` / `reschedule`
+  adjustment, all or nothing (`replace_all_or_fail`): if the nightly check saved a run meanwhile, the batch rolls
+  back and the reply is 409 `{"error": "run changed"}`.
+- 200: the `GET /plan` reply plus `watchUpdate` (`tonight`, or `tomorrow_night` from 22:00 Melbourne) and
+  `stillOnWatch` (the day the watch still shows a moved run on, when it was synced and that day is before the
+  earliest change day; else null).
 
 **`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.
 
@@ -607,11 +640,14 @@ COROS shows one entry, remove it, and check the calendar is clean.
 
 ## Sync the plan to COROS (`calendar_sync.py`)
 
-`sync_calendar(database, creds, user_id, today, dry_run=False)` makes COROS's
+`sync_calendar(database, creds, user_id, today, dry_run=False, *, coros=None, now=None)` makes COROS's
 `Cadence · ` entries for tomorrow plus 6 days (Melbourne) match the `workouts` rows
 with status `planned` (of an active plan, or ad-hoc runs; a paused plan's runs only
 after it's resumed). Runna's and Jas's own entries are never listed or removed.
 
+- **Last sync:** a finished real sync, even one with nothing to change, saves `now` (default: the current
+  UTC time) in `users.coros_synced_at`, in the same batch as the `coros_name` updates. A dry run or a failed
+  COROS write leaves it alone. The app warns once it's over 26 hours old.
 - **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
   matched by (date, name). A run whose title and minutes stay the same but whose

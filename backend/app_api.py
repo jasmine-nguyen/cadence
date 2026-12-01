@@ -18,10 +18,12 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend import activity_history, plan_generation_runs, workout_feedback
+from backend import activity_history, plan_generation_runs, workout_feedback, workout_reschedule
+from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.db import Database
+from backend.distance_units import read_units
 from backend.plan_overview import build_plan_overview
-from backend.plan_pause import PlanPauseError, pause_plan, resume_first_day, resume_plan
+from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
 
@@ -68,7 +70,7 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
     row = database.execute(
         "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
-        " running_background, runs_per_week_now, injuries_json FROM users WHERE id = ?",
+        " running_background, runs_per_week_now, injuries_json, coros_synced_at FROM users WHERE id = ?",
         (user_id,),
     )[0]
     return {
@@ -85,6 +87,7 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "runningBackground": row["running_background"],
         "runsPerWeekNow": row["runs_per_week_now"],
         "injuries": json.loads(row["injuries_json"]) if row["injuries_json"] else None,
+        "corosSyncedAt": row["coros_synced_at"],
     }
 
 
@@ -118,22 +121,16 @@ def update_me(database: Database, request: Request) -> Response:
     return Response(200, _profile(database, request.user_id))
 
 
-def _units(database: Database, user_id: str) -> str:
-    """Her saved Units setting, 'km' without a users row (the column's default)."""
-    rows = database.execute("SELECT units FROM users WHERE id = ?", (user_id,))
-    return rows[0]["units"] if rows and rows[0]["units"] else "km"
-
-
 def get_activities(database: Database, request: Request) -> Response:
     """The Activities list: totals and done runs by month, newest first."""
-    units = _units(database, request.user_id)
+    units = read_units(database, request.user_id)
     return Response(200, activity_history.list_activities(database, request.user_id, units))
 
 
 def get_activity(database: Database, request: Request) -> Response:
     """One done run's page. Another user's, a not-done or an unknown id is 404."""
     activity = activity_history.get_activity(
-        database, request.user_id, request.path_params["id"], _units(database, request.user_id)
+        database, request.user_id, request.path_params["id"], read_units(database, request.user_id)
     )
     return Response(200, activity) if activity else Response(404, {"error": "not found"})
 
@@ -149,9 +146,15 @@ def _user_today(database: Database, user_id: str) -> date:
 
 
 def get_today(database: Database, request: Request) -> Response:
-    """The Today screen, for today in her time zone. Writes nothing."""
+    """The Today screen, for today in her time zone, with her last watch sync when she has a plan. Writes nothing."""
     user_id = request.user_id
-    return Response(200, build_today(database, user_id, _user_today(database, user_id), units=_units(database, user_id)))
+    today = build_today(database, user_id, _user_today(database, user_id), units=read_units(database, user_id))
+    if today["state"] != "empty":
+        # A plan's user row always exists (plans.user_id is a foreign key).
+        today["corosSyncedAt"] = database.execute(
+            "SELECT coros_synced_at FROM users WHERE id = ?", (user_id,)
+        )[0]["coros_synced_at"]
+    return Response(200, today)
 
 
 def get_workout(database: Database, request: Request) -> Response:
@@ -172,9 +175,26 @@ def post_workout_skip(database: Database, request: Request) -> Response:
     return Response(status, body)
 
 
+def post_workout(database: Database, request: Request) -> Response:
+    """Add her own easy run (`{"id": uuid, "date": ISO, "minutes": n}`) from the watch's first day to a week ahead."""
+    user_id = request.user_id
+    status, body = add_ad_hoc_run(
+        database, user_id, request.body, _user_today(database, user_id), datetime.now(timezone.utc))
+    return Response(status, body)
+
+
+def _plan_reply(database: Database, user_id: str, today: date) -> dict[str, Any]:
+    """The Plan reply, plus `earliestChangeDate` when there's a plan: the first day a run she moves or adds can
+    still reach the watch."""
+    plan = build_plan_overview(database, user_id, today)
+    if plan.get("state") == "none":
+        return plan
+    return {**plan, "earliestChangeDate": earliest_change_day(datetime.now(timezone.utc), today).isoformat()}
+
+
 def get_plan(database: Database, request: Request) -> Response:
     """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
-    return Response(200, build_plan_overview(database, request.user_id, _user_today(database, request.user_id)))
+    return Response(200, _plan_reply(database, request.user_id, _user_today(database, request.user_id)))
 
 
 _PAUSE_DAYS = {"1week": 7, "2weeks": 14, "until-resume": None}  # the pause sheet's choices → days until back
@@ -195,7 +215,7 @@ def post_plan_pause(database: Database, request: Request) -> Response:
         pause_plan(database, user_id, today, today + timedelta(days=days) if days else None)
     except PlanPauseError:
         return Response(409, {"error": "can't pause"})
-    return Response(200, build_plan_overview(database, user_id, today))
+    return Response(200, _plan_reply(database, user_id, today))
 
 
 def post_plan_resume(database: Database, request: Request) -> Response:
@@ -205,13 +225,12 @@ def post_plan_resume(database: Database, request: Request) -> Response:
     """
     user_id = request.user_id
     today = _user_today(database, user_id)
-    # The max keeps resume_plan's "after today" rule if her time zone isn't Melbourne's.
-    first_day = max(resume_first_day(datetime.now(timezone.utc)), today + timedelta(days=1))
+    first_day = earliest_change_day(datetime.now(timezone.utc), today)
     try:
         resume_plan(database, user_id, today, first_day)
     except PlanPauseError:
         return Response(409, {"error": "can't resume"})
-    return Response(200, {**build_plan_overview(database, user_id, today), "resumedFrom": first_day.isoformat()})
+    return Response(200, {**_plan_reply(database, user_id, today), "resumedFrom": first_day.isoformat()})
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
@@ -237,6 +256,27 @@ def post_workout_feedback(database: Database, request: Request) -> Response:
     next_up = workout_feedback.next_planned_workout(
         database, request.user_id, _user_today(database, request.user_id))
     return Response(200, {"felt": body["felt"], "note": note, "nextUp": next_up})
+
+
+def post_workout_reschedule(database: Database, request: Request) -> Response:
+    """Move her planned run to another day of its week (`{"date": "YYYY-MM-DD"}`), swapping with a planned run
+    already there, and reply with the refreshed plan.
+
+    `watchUpdate` says when the watch catches up ("tonight", or "tomorrow_night" from 22:00 Melbourne);
+    `stillOnWatch` is the day the watch still shows a moved run on, or null.
+    """
+    body = request.body
+    if not isinstance(body, dict) or not isinstance(body.get("date"), str):
+        return Response(400, {"error": "bad date"})  # fixed text: never echo the input
+    user_id = request.user_id
+    today = _user_today(database, user_id)
+    now = datetime.now(timezone.utc)
+    status, result = workout_reschedule.reschedule_workout(
+        database, user_id, request.path_params["id"], body["date"], today, now)
+    if status != 200:
+        return Response(status, result)
+    return Response(200, {**_plan_reply(database, user_id, today), **result,
+                          "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
 
 
 _SEXES = ("female", "male", "na")
@@ -306,12 +346,14 @@ ROUTES: dict[str, Handler] = {
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "POST /workouts/{id}/skip": post_workout_skip,
     "GET /plan": get_plan,
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /workouts/{id}/feedback": post_workout_feedback,
+    "POST /workouts/{id}/reschedule": post_workout_reschedule,
     "POST /plan/generate": post_plan_generate,
     "GET /plan/generate": get_plan_generate,
 }

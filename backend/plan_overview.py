@@ -1,5 +1,6 @@
 """The Plan screen's reply (GET /plan): the whole plan as Mon–Sun weeks with each day's run and status,
-each week's name, and done/total counts over the whole plan.
+each week's name, and done/total counts over the whole plan. Each day's `extras` are her runs outside the plan
+(ones she added, done one-offs); the totals stay plan-only.
 
 Read-only, and imports only the database and planned-workout helpers so the app server's cold
 start stays free of COROS and Claude.
@@ -8,7 +9,13 @@ start stays free of COROS and Claude.
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.planned_workouts import DAY_PREFERENCE, pick_day_workout, planned_minutes, read_plan_workouts
+from backend.planned_workouts import (
+    DAY_PREFERENCE,
+    pick_day_workout,
+    planned_minutes,
+    read_ad_hoc_workouts,
+    read_plan_workouts,
+)
 
 # Older plans saved no week names: the phase stands in when one was saved.
 _PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
@@ -17,7 +24,7 @@ _DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
 
 def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> dict:
     if row is None:
-        return {"date": day.isoformat(), "kind": "rest", "title": None, "minutes": None, "distanceKm": None,
+        return {"id": None, "date": day.isoformat(), "kind": "rest", "title": None, "minutes": None, "distanceKm": None,
                 "status": "upcoming"}
     if row["status"] == "done":
         status = "done"
@@ -31,12 +38,28 @@ def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> di
         status = "upcoming"
     minutes = planned_minutes(row)
     return {
+        "id": row["id"],
         "date": day.isoformat(),
         "kind": row["type"],
         "title": row["title"],
         "minutes": round(minutes) if minutes is not None else None,
         "distanceKm": row["actual_distance_km"] if status == "done" else None,
         "status": status,
+    }
+
+
+def _extra(row: dict, today: date) -> dict:
+    """A run outside the plan: its planned minutes (a stray run has none: its actual minutes) and done distance."""
+    done = row["status"] == "done"
+    minutes = planned_minutes(row)
+    if minutes is None and done and row["actual_duration_s"]:
+        minutes = row["actual_duration_s"] / 60
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "minutes": round(minutes) if minutes is not None else None,
+        "distanceKm": row["actual_distance_km"] if done else row["planned_distance_km"],
+        "status": "done" if done else "today" if row["scheduled_date"] == today.isoformat() else "upcoming",
     }
 
 
@@ -62,6 +85,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     week_rows = database.execute("SELECT week, title, phase, deload FROM plan_weeks WHERE plan_id = ?", (plan["id"],))
     # Weeks past the plan's end (after a resume) have no name.
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
+    extras = read_ad_hoc_workouts(database, user_id, start.isoformat(), last_day.isoformat())
 
     weeks = []
     for number in range(1, weeks_count + 1):
@@ -71,7 +95,10 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         for offset in range(7):
             day = first_day + timedelta(days=offset)
             day_rows = [row for row in rows if row["scheduled_date"] == day.isoformat()]
-            days.append(_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on))
+            days.append({
+                **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
+                "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
+            })
         weeks.append({
             "number": number,
             "title": saved.get("title") or _PHASE_LABELS.get(saved.get("phase")),

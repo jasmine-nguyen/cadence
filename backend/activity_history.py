@@ -13,6 +13,7 @@ import json
 from datetime import date, datetime
 
 from backend.db import Database
+from backend.distance_units import in_units
 from backend.run_splits import KM_PER_MILE, cut_into_splits
 
 MISSING = "–"
@@ -35,10 +36,6 @@ def format_clock(seconds: int) -> str:
 def _hours_minutes(seconds: int) -> str:
     hours, minutes = divmod(round(seconds / 60), 60)
     return f"{hours}:{minutes:02d}"
-
-
-def in_units(km: float, units: str) -> float:
-    return km / KM_PER_MILE if units == "mi" else km
 
 
 def format_pace(seconds, km, units: str) -> str:

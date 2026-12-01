@@ -3,10 +3,10 @@ import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, ScreenScroll, ServerLoadState } from '@/components';
+import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { Share, Cloud, FileText } from '@/components/icons';
 import { fetchWorkout, loginRefused, ServerError, skipWorkout } from '@/api/server';
-import { serverLoadState } from '@/api/serverLoadState';
+import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
@@ -31,9 +31,17 @@ function ServerWorkout({ id }: { id: string }) {
   const { settings } = useStore();
   const { data, error, reload } = useServerData(() => fetchWorkout(id));
 
-  if (data) return <WorkoutScreen view={workoutViewFromReply(data, settings.units)} id={id} />;
-  // A run replaced or removed since Today loaded is gone for good: no Try again.
+  // A run replaced or removed since Today loaded is gone for good: no Try again, even over stale data.
   const gone = error instanceof ServerError && error.status === 404;
+  if (data && !gone) {
+    return (
+      <WorkoutScreen
+        view={workoutViewFromReply(data, settings.units)}
+        id={id}
+        onReloadFailed={reloadFailed({ data, error }) ? reload : undefined}
+      />
+    );
+  }
   return (
     <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
       <View style={styles.topBar}>
@@ -49,7 +57,16 @@ function ServerWorkout({ id }: { id: string }) {
 }
 
 /** The structured session: header, watch hint, skip, then warm-up, repeats and cool-down. */
-function WorkoutScreen({ view, id }: { view: WorkoutView; id?: string }) {
+function WorkoutScreen({
+  view,
+  id,
+  onReloadFailed,
+}: {
+  view: WorkoutView;
+  id?: string;
+  /** Set when the latest reload failed: shows the server warning with Try again above the stale run. */
+  onReloadFailed?: () => void;
+}) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { signOut } = useStore();
@@ -108,6 +125,10 @@ function WorkoutScreen({ view, id }: { view: WorkoutView; id?: string }) {
           </View>
           <Share size={22} color={colors.text} strokeWidth={1.8} />
         </View>
+
+        {onReloadFailed ? (
+          <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
+        ) : null}
 
         <View style={styles.titleBlock}>
           <View style={styles.dateRow}>
@@ -194,6 +215,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
   },
   topLeft: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  reloadBanner: { marginHorizontal: screenPadding.content, marginTop: 16 },
   titleBlock: { paddingHorizontal: 22, paddingTop: 22 },
   dateRow: { flexDirection: 'row', alignItems: 'center' },
   dateText: { letterSpacing: 0.4 },

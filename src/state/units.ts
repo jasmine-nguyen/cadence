@@ -18,6 +18,11 @@ export function formatDistance(km: number, units: Units): string {
   return `${perUnit(km, units).toFixed(1)} ${units}`;
 }
 
+/** A distance she picked in her units, as km for the server (2 dp, e.g. 2 mi → 3.22). */
+export function kmFromUnits(value: number, units: Units): number {
+  return Math.round((units === 'mi' ? value * KM_PER_MILE : value) * 100) / 100;
+}
+
 /** "11:52 /km" / "19:06 /mi". */
 export function formatPace(secondsPerKm: number, units: Units): string {
   return `${formatClock(units === 'mi' ? secondsPerKm * KM_PER_MILE : secondsPerKm)} /${units}`;
