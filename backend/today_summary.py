@@ -6,7 +6,7 @@ Read-only, and imports only the database, planned-workout, feedback and post-run
 app server's cold start stays free of COROS and Claude.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from backend.check_in import check_in_state
 from backend.db import Database
@@ -93,8 +93,8 @@ def _paused(database: Database, user_id: str, plan: dict, today: date) -> dict:
     }
 
 
-def build_today(database: Database, user_id: str, today: date, units: str = "km") -> dict:
-    """The Today reply for `today` (her local date), its text in `units` ('km' or 'mi').
+def build_today(database: Database, user_id: str, today: date, now: datetime, units: str = "km") -> dict:
+    """The Today reply for `today` (her local date) at `now`, its text in `units` ('km' or 'mi').
     `{"state": "empty"}` without an active or paused plan."""
     plans = database.execute(
         "SELECT id, status, start_date, weeks_total, paused_on, target_date FROM plans"
@@ -149,5 +149,5 @@ def build_today(database: Database, user_id: str, today: date, units: str = "km"
     if paused:
         reply["paused"] = _paused(database, user_id, plan, today)
     else:
-        reply["checkIn"] = check_in_state(database, user_id, today)  # {due, missedInARow}: the bell's badge
+        reply["checkIn"] = check_in_state(database, user_id, today, now)  # {due, missedInARow}: the bell's badge
     return reply

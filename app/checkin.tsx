@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, SelectRow, GradientTile, Screen, ServerLoadState } from '@/components';
+import { Text, Button, SelectRow, GradientTile, Screen, ServerLoadState, ErrorBanner } from '@/components';
 import { X, MessageCircle, Check, Trophy } from '@/components/icons';
 import {
   CheckInRefusal,
@@ -25,6 +25,8 @@ const REASONS: { value: CheckinReason; label: string }[] = [
 ];
 
 const POLL_MS = 2000;
+/** How long the screen waits on the coach before saying to check back later. */
+const WAIT_MS = 60_000;
 
 /** One plain line for each reason the server won't start a check-in right now. */
 const REFUSALS: Partial<Record<CheckInRefusal, { title: string; message: string }>> = {
@@ -35,15 +37,44 @@ const REFUSALS: Partial<Record<CheckInRefusal, { title: string; message: string 
   plan_building: { title: 'Hang tight', message: 'Your new plan is still being built.' },
 };
 
+/** The screens that are one line and a button. */
+const EMPTY_STATES = {
+  notDue: {
+    title: "You're on track",
+    message: "No check-in needed. I'll ask if a couple of runs slip by.",
+  },
+  failed: {
+    title: "Couldn't reshape your week",
+    message: 'Nothing was changed. Try again in a moment.',
+  },
+  slow: {
+    title: 'Still working on it',
+    message: 'The coach is still reshaping your week. Check back in a few minutes.',
+  },
+  // Saved, but its before/after summary wasn't.
+  updated: {
+    title: 'Plan reshaped for you',
+    message: 'Your plan was updated. Open the Plan tab to see your week.',
+  },
+};
+type EmptyPhase = keyof typeof EMPTY_STATES;
+
 type Phase =
   | { name: 'loading' }
   | { name: 'error' }
-  | { name: 'notDue' }
   | { name: 'running' }
-  | { name: 'failed' }
+  | { name: EmptyPhase }
   | { name: 'prompt'; missed: number }
   | { name: 'refused'; refusal: CheckInRefusal }
-  | { name: 'done'; before: CheckInWeek; after: CheckInWeek; goalShiftDays: number; newTargetDate?: string };
+  | {
+      name: 'done';
+      before: CheckInWeek;
+      after: CheckInWeek;
+      goalShiftDays: number;
+      newTargetDate?: string;
+    };
+
+const isEmptyPhase = (phase: Phase): phase is { name: EmptyPhase } => phase.name in EMPTY_STATES;
 
 /** "4 runs", "2 easy runs", "rest". */
 function weekRuns({ runs, easyRuns }: CheckInWeek): string {
@@ -58,6 +89,7 @@ export default function Checkin() {
   const { signOut } = useStore();
   const [reason, setReason] = useState<CheckinReason>('low-energy');
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
+  const [dismissFailed, setDismissFailed] = useState(false);
   const mounted = useRef(true);
 
   const failed = useCallback(
@@ -93,7 +125,14 @@ export default function Checkin() {
   useEffect(() => {
     if (phase.name !== 'running') return;
     let stopped = false;
+    const giveUpAt = Date.now() + WAIT_MS;
     const timer = setInterval(async () => {
+      if (Date.now() > giveUpAt) {
+        stopped = true;
+        clearInterval(timer);
+        setPhase({ name: 'slow' });
+        return;
+      }
       try {
         const { latest } = await fetchCheckIn();
         if (stopped || !latest || latest.status === 'running') return;
@@ -105,7 +144,7 @@ export default function Checkin() {
             goalShiftDays: latest.goalShiftDays ?? 0,
             newTargetDate: latest.newTargetDate,
           });
-        } else setPhase({ name: 'failed' });
+        } else setPhase({ name: latest.status === 'done' ? 'updated' : 'failed' });
       } catch (e) {
         if (!stopped) await failed(e, { name: 'failed' });
       }
@@ -131,13 +170,13 @@ export default function Checkin() {
 
   // ✕ and "I'm fine" both keep the plan: these misses stop bringing the check-in up.
   const dismiss = async () => {
+    setDismissFailed(false);
     try {
       await dismissCheckIn();
     } catch (e) {
-      if (loginRefused(e)) {
-        await signOut();
-        return;
-      }
+      if (loginRefused(e)) await signOut();
+      else if (mounted.current) setDismissFailed(true); // not saved: stay, so the badge coming back isn't a surprise
+      return;
     }
     router.back();
   };
@@ -150,22 +189,21 @@ export default function Checkin() {
     );
   }
 
-  if (phase.name === 'notDue' || phase.name === 'refused' || phase.name === 'failed') {
+  if (phase.name === 'refused' || isEmptyPhase(phase)) {
     const close = { label: 'OK', onPress: () => router.back() };
+    const actions = {
+      notDue: close,
+      slow: close,
+      failed: { label: 'Try again', onPress: () => void load() },
+      updated: {
+        label: 'See my updated week',
+        onPress: () => router.replace('/(tabs)/plan'),
+      },
+    };
     const empty =
       phase.name === 'refused'
         ? { ...REFUSALS[phase.refusal]!, action: close }
-        : phase.name === 'failed'
-          ? {
-              title: "Couldn't reshape your week",
-              message: 'Nothing was changed. Try again in a moment.',
-              action: { label: 'Try again', onPress: () => void load() },
-            }
-          : {
-              title: "You're on track",
-              message: "No check-in needed. I'll ask if a couple of runs slip by.",
-              action: close,
-            };
+        : { ...EMPTY_STATES[phase.name], action: actions[phase.name] };
     return (
       <Screen>
         <ServerLoadState state="empty" empty={empty} />
@@ -240,7 +278,8 @@ export default function Checkin() {
                 Goal → {dayMonth(phase.newTargetDate)}
               </Text>
               <Text variant="meta" color="textSecondary">
-                moved {phase.goalShiftDays / 7} week{phase.goalShiftDays === 7 ? '' : 's'} later
+                moved {phase.goalShiftDays / 7} week
+                {phase.goalShiftDays === 7 ? '' : 's'} later
               </Text>
             </View>
           </View>
@@ -269,8 +308,8 @@ export default function Checkin() {
           Life happens — let's regroup
         </Text>
         <Text variant="body" color="textSecondary" center style={styles.lead}>
-          You've missed the last {phase.missed} sessions. No guilt here — tell me what's going on and I'll
-          reshape the week so it still fits.
+          You've missed the last {phase.missed} sessions. No guilt here — tell me what's going on and I'll reshape the
+          week so it still fits.
         </Text>
       </View>
 
@@ -278,6 +317,14 @@ export default function Checkin() {
         {REASONS.map((r) => (
           <SelectRow key={r.value} label={r.label} selected={reason === r.value} onPress={() => setReason(r.value)} />
         ))}
+        {dismissFailed ? (
+          <ErrorBanner
+            title="Couldn't save that"
+            message="Your plan stays as it is, but I'll keep asking until this is saved. Check your connection and try again."
+            retryLabel="Try again"
+            onRetry={() => void dismiss()}
+          />
+        ) : null}
       </View>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
@@ -294,9 +341,19 @@ export default function Checkin() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  reshaping: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingBottom: 80 },
+  reshaping: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    paddingBottom: 80,
+  },
   closeRow: { paddingHorizontal: 24, alignItems: 'flex-end' },
-  promptTop: { paddingHorizontal: screenPadding.form, paddingTop: 20, alignItems: 'center' },
+  promptTop: {
+    paddingHorizontal: screenPadding.form,
+    paddingTop: 20,
+    alignItems: 'center',
+  },
   avatar: { marginBottom: 22 },
   h1: { fontSize: 25, marginBottom: 12, lineHeight: 31 },
   lead: { lineHeight: 24 },
@@ -309,7 +366,11 @@ const styles = StyleSheet.create({
   },
   keep: { alignItems: 'center', paddingTop: 12 },
 
-  adjustedTop: { paddingHorizontal: screenPadding.form, alignItems: 'center', paddingBottom: 4 },
+  adjustedTop: {
+    paddingHorizontal: screenPadding.form,
+    alignItems: 'center',
+    paddingBottom: 4,
+  },
   successDisc: {
     width: 64,
     height: 64,
@@ -336,7 +397,12 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.stroke,
   },
   strike: { textDecorationLine: 'line-through' },
-  afterRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14 },
+  afterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
   afterLeft: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   afterTile: {
     width: 34,

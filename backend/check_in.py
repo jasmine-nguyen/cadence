@@ -1,8 +1,8 @@
 """The missed-runs check-in: after `CHECK_IN_THRESHOLD` missed runs in a row, the app asks her why and offers a re-plan.
 
-Misses are counted from the nightly check's saved results, newest first before today: a done run ends the count,
-skipped runs and past runs still planned (a failed night) are passed over, and only misses after the last check-in
-(dismissed or not, a failed one aside) count. "I'm fine" saves a dismissal. "Adjust my plan" records a running
+Misses are counted from the nightly check's saved results, newest first before today: a done run ends the count
+(a run outside the plan too), skipped runs and past runs still planned (a failed night) are passed over, and only
+misses after the last check-in (dismissed or not, a failed or stopped one aside) count. "I'm fine" saves a dismissal. "Adjust my plan" records a running
 check-in (`start_check_in`); the plan-build Lambda then asks the coach with her reason (`run_check_in`), saves the
 checked change as a `check_in` adjustment (with any restart weeks, moving the rest of the plan and its goal date
 later by whole weeks) and updates the watch. That counts as the night's change: the nightly
@@ -21,7 +21,8 @@ from backend import plan_generation_runs
 from backend.db import Database
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
 from backend.planned_workouts import (
-    plan_week, planner_workout_insert, read_active_plan, read_plan_workouts, shift_planned_workouts_statements,
+    plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts,
+    shift_planned_workouts_statements,
 )
 
 CHECK_IN_THRESHOLD = 2
@@ -29,17 +30,23 @@ REASONS = ("busy", "low-energy", "injury")
 EASY_SESSION_TYPES = ("easy_run", "walk_run", "long_easy_run")
 
 
-def _missed_runs(database: Database, user_id: str, plan_id: str, before: date,
+def _missed_runs(database: Database, user_id: str, plan_id: str, before: date, now: datetime,
                  exclude_id: str | None = None) -> list[dict]:
-    """The missed runs in a row before `before`, newest first, after the last check-in (other than `exclude_id`)."""
+    """The missed runs in a row before `before`, newest first, after the last check-in (other than `exclude_id`) and
+    the last run she did outside the plan. A check-in still running past `STALE_AFTER` has stopped: it doesn't count."""
     [last] = database.execute(
         "SELECT max(missed_through) AS through FROM check_ins WHERE user_id = ? AND plan_id = ?"
-        " AND status != 'failed' AND id IS NOT ?",
-        (user_id, plan_id, exclude_id),
+        " AND status != 'failed' AND NOT (status = 'running' AND created_at < ?) AND id IS NOT ?",
+        (user_id, plan_id, utc_stamp(now - STALE_AFTER), exclude_id),
     )
+    last_day = (before - timedelta(days=1)).isoformat()
     first = (date.fromisoformat(last["through"]) + timedelta(days=1)).isoformat() if last["through"] else "0001-01-01"
+    done_outside = [row["scheduled_date"] for row in read_ad_hoc_workouts(database, user_id, first, last_day)
+                    if row["status"] == "done"]
+    if done_outside:
+        first = (date.fromisoformat(max(done_outside)) + timedelta(days=1)).isoformat()
     missed = []
-    for row in reversed(read_plan_workouts(database, user_id, plan_id, first, (before - timedelta(days=1)).isoformat())):
+    for row in reversed(read_plan_workouts(database, user_id, plan_id, first, last_day)):
         if row["status"] == "done":
             break
         if row["status"] == "missed":
@@ -47,12 +54,12 @@ def _missed_runs(database: Database, user_id: str, plan_id: str, before: date,
     return missed
 
 
-def check_in_state(database: Database, user_id: str, today: date) -> dict | None:
-    """{due, missedInARow} for her active plan, or None without one."""
+def check_in_state(database: Database, user_id: str, today: date, now: datetime) -> dict | None:
+    """{due, missedInARow} for her active plan, or None without one. Read-only."""
     plan = read_active_plan(database, user_id)
     if plan is None:
         return None
-    count = len(_missed_runs(database, user_id, plan["id"], today))
+    count = len(_missed_runs(database, user_id, plan["id"], today, now))
     return {"due": count >= CHECK_IN_THRESHOLD, "missedInARow": count}
 
 
@@ -72,10 +79,10 @@ def dismiss_check_in(database: Database, user_id: str, today: date, now: datetim
     plan = read_active_plan(database, user_id)
     if plan is None:
         return None
-    missed = _missed_runs(database, user_id, plan["id"], today)
+    missed = _missed_runs(database, user_id, plan["id"], today, now)
     if len(missed) >= CHECK_IN_THRESHOLD:
         _insert(database, user_id, plan["id"], "dismissed", None, missed, now)
-    return check_in_state(database, user_id, today)
+    return check_in_state(database, user_id, today, now)
 
 
 def start_check_in(database: Database, user_id: str, reason: str, today: date,
@@ -89,7 +96,7 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
     if check_in_running(database, user_id, now):
         return None, "running"
     plan = read_active_plan(database, user_id)
-    missed = _missed_runs(database, user_id, plan["id"], today) if plan else []
+    missed = _missed_runs(database, user_id, plan["id"], today, now) if plan else []
     if len(missed) < CHECK_IN_THRESHOLD:
         return None, "not_due"
     if adjusted_tonight(database, user_id, now):
@@ -199,10 +206,11 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         finish_check_in(database, check_in_id, "failed", now())
         print(f"{label}: the plan changed since it started; nothing was asked", file=sys.stderr)
         return
+    saved = False
     try:
         start = date.fromisoformat(plan["start_date"])
         missed = _missed_runs(database, user_id, plan["id"], date.fromisoformat(row["missed_through"]) + timedelta(days=1),
-                              exclude_id=check_in_id)
+                              now(), exclude_id=check_in_id)
         coros = CorosSession(secrets)
         situation = build_situation(database, user_id, today, DayComparison([], []), coros, check_in={
             "reason": row["reason"],
@@ -233,6 +241,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
                 situation["check_in"]["restart_from"]), shift, reply["restart_workouts"], new_target, now())
         if statements:
             database.batch(statements)  # one transaction: the change, the shift and the new goal date
+            saved = True
         summary = {"before": before, "after": _coming_week_runs(database, user_id, plan["id"], today),
                    "goalShiftDays": shift}
         if new_target:
@@ -240,9 +249,12 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         database.execute("UPDATE check_ins SET summary_json = ?, goal_shift_days = ? WHERE id = ?",
                          (json.dumps(summary), shift, check_in_id))
     except Exception as error:  # the type only: a message could hold account details
-        finish_check_in(database, check_in_id, "failed", now())
-        print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
-        return
+        if not saved:
+            finish_check_in(database, check_in_id, "failed", now())
+            print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
+            return
+        # The change is saved, so the check-in is done (its misses are used up); only the before/after is missing.
+        print(f"{label}: the change is saved, but its summary wasn't ({type(error).__name__})", file=sys.stderr)
     try:
         sync_calendar(database, secrets, user_id, today, coros=coros)
     except Exception as error:

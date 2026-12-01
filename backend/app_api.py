@@ -154,7 +154,8 @@ def _user_today(database: Database, user_id: str) -> date:
 def get_today(database: Database, request: Request) -> Response:
     """The Today screen, for today in her time zone, with her last watch sync when she has a plan. Writes nothing."""
     user_id = request.user_id
-    today = build_today(database, user_id, _user_today(database, user_id), units=read_units(database, user_id))
+    today = build_today(database, user_id, _user_today(database, user_id), datetime.now(timezone.utc),
+                        units=read_units(database, user_id))
     if today["state"] != "empty":
         # A plan's user row always exists (plans.user_id is a foreign key).
         today["corosSyncedAt"] = database.execute(
@@ -351,7 +352,7 @@ def get_check_in(database: Database, request: Request) -> Response:
 
     `latest` is her newest re-plan; `before`/`after` are the coming 7 days' planned {runs, easyRuns}. Never her reason."""
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    return Response(200, {"checkIn": check_in.check_in_state(database, user_id, _user_today(database, user_id)),
+    return Response(200, {"checkIn": check_in.check_in_state(database, user_id, _user_today(database, user_id), now),
                           "latest": check_in.latest_check_in(database, user_id, now)})
 
 

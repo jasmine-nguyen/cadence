@@ -209,6 +209,25 @@ def check_new_plan(reply, goal: dict) -> list[str]:
     return problems
 
 
+def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None = None) -> tuple[dict, set]:
+    """The coming week by workout id once `changes` apply (removes dropped, moves on their new date, adds and
+    modifies as their new workout), and the ids of today's missed or skipped workouts (`movable_today`) moved in."""
+    after = {workout_id: dict(item) for workout_id, item in upcoming.items()}
+    moved_from_today = set()
+    for index, change in enumerate(changes):
+        action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
+        if action == "remove":
+            after.pop(workout_id, None)
+        elif action == "move" and workout_id in after:
+            after[workout_id]["date"] = change["date"]
+        elif action == "move" and movable_today and workout_id in movable_today:
+            after[workout_id] = dict(movable_today[workout_id], date=change["date"])
+            moved_from_today.add(workout_id)
+        elif action != "move" and workout is not None:
+            after[workout_id or f"new-{index}"] = dict(workout)
+    return after, moved_from_today
+
+
 def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, hard sessions,
@@ -230,8 +249,7 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
     problems += [f"{workout_id}: changed more than once" for workout_id, count in ids.items() if count > 1]
 
-    after = {workout_id: dict(item) for workout_id, item in upcoming.items()}
-    moved_from_today = set()
+    applied = []  # the changes that name a workout they may change, in order
     for index, change in enumerate(changes):
         action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
         where = f"change {index + 1} ({action} {workout_id or 'new'})"
@@ -266,15 +284,8 @@ def check_adjustment(reply, situation: dict) -> list[str]:
         if action == "remove" and change["date"] != change["from_date"]:
             problems.append(f"{where}: a remove's date must be its from_date")
 
-        if action == "remove":
-            after.pop(workout_id, None)
-        elif action == "move" and workout_id in after:
-            after[workout_id]["date"] = change["date"]
-        elif action == "move":  # today's missed or skipped workout, on its new date
-            after[workout_id] = dict(movable_today[workout_id], date=change["date"])
-            moved_from_today.add(workout_id)
-        elif workout is not None:
-            after[workout_id or f"new-{index}"] = dict(workout)
+        applied.append(change)
+    after, moved_from_today = _week_after(applied, upcoming, movable_today)
 
     # Only problems the changes cause: a coming week that already broke a rule doesn't block every night.
     # Workouts already held (this plan week so far, today's done ones) count in both views.
@@ -406,8 +417,7 @@ def check_check_in(reply, situation: dict) -> list[str]:
     upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
     # With a shift, runs from `restart_from` move behind the checked easy restart weeks: they're not this week's.
     moving_from = check_in.get("restart_from") if shift > 0 else None
-    after = {workout_id: item for workout_id, item in upcoming.items()
-             if moving_from is None or item["date"] < moving_from}
+    after, _ = _week_after(reply["changes"], upcoming)
     for index, change in enumerate(reply["changes"]):
         action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
         where = f"change {index + 1} ({action} {workout_id or 'new'})"
@@ -420,12 +430,9 @@ def check_check_in(reply, situation: dict) -> list[str]:
                     "duration_min"]:
                 problems.append(f"{where}: after an injury, keep minutes the same or lower "
                                 f"({workout['duration_min']} after {upcoming[workout_id]['duration_min']})")
-        if action == "remove":
-            after.pop(workout_id, None)
-        elif action == "modify" and workout is not None and workout_id in after:
-            after[workout_id] = workout
     problems += [f"{item['date']}: after an injury, turn this {item['session_type']} session into an easy run or rest"
-                 for item in after.values() if item["session_type"] in _INJURY_REFUSED_TYPES]
+                 for item in after.values() if item["session_type"] in _INJURY_REFUSED_TYPES
+                 and (moving_from is None or item["date"] < moving_from)]
     return problems
 
 

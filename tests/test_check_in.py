@@ -78,7 +78,7 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
     [row] = database.execute("SELECT status, summary_json FROM check_ins WHERE id = ?", (check_in_id,))
     assert row["status"] == "done"
     summary = json.loads(row["summary_json"])
-    assert summary["before"] != summary["after"]
+    assert (summary["before"], summary["after"]) == ({"runs": 2, "easyRuns": 2}, {"runs": 1, "easyRuns": 1})
 
 
 @pytest.mark.parametrize("days, plan_status, expected", [
@@ -100,7 +100,17 @@ def test_missed_runs_in_a_row_count_from_saved_results_before_today(backend_db, 
     user_id, plan_id = seed_user_with_plan(database, status=plan_status)
     database.batch([workout_row(user_id, plan_id, day=day, status=status) for day, status in days])
 
-    assert check_in.check_in_state(database, user_id, WEDNESDAY) == expected
+    assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON) == expected
+
+
+def test_a_run_she_did_outside_the_plan_ends_the_missed_runs_count(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    database.batch([workout_row(user_id, plan_id, day="2026-11-20", status="missed"),
+                    workout_row(user_id, None, day="2026-11-22", status="done"),
+                    workout_row(user_id, plan_id, day="2026-11-23", status="missed")])
+
+    assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON) == {"due": False, "missedInARow": 1}
 
 
 def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_failed_reply_saves_nothing(
@@ -126,7 +136,7 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
     database.execute("DELETE FROM adjustments WHERE id = ?", (adjustment_id,))
 
     # A failed check-in doesn't use up the misses: she can try again, here onto a plan that was replaced.
-    assert check_in.check_in_state(database, user_id, WEDNESDAY)["due"] is True
+    assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON)["due"] is True
     check_in_id = started()
     database.execute("UPDATE plans SET status = 'replaced' WHERE id = ?", (plan_id,))
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
@@ -198,6 +208,39 @@ def test_a_check_in_stuck_past_the_worker_limit_fails_and_no_longer_blocks_a_new
 
     assert (refusal, bool(later)) == (None, True)
     assert _status(database, stuck) == "failed"
+
+
+def test_a_check_in_whose_worker_stopped_no_longer_hides_the_badge(backend_db):
+    # Read-only: the stopped check-in is left for the next start or GET /check-in to mark failed.
+    database, user_id, _, _ = _seeded(backend_db)
+    check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON)["due"] is False
+    assert check_in.check_in_state(database, user_id, WEDNESDAY,
+                                   WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1))["due"] is True
+
+
+def test_a_check_in_whose_summary_fails_after_its_change_is_saved_still_ends_done(backend_db, monkeypatch):
+    # The change is saved, so the check-in must use up its misses rather than ask her again.
+    database, user_id, _, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    real_week_runs, calls = check_in._coming_week_runs, []
+
+    def fails_after_the_save(*args):
+        calls.append(args)
+        if len(calls) > 1:  # the "after" read, once the change is saved
+            raise ConnectionError("Turso unreachable")
+        return real_week_runs(*args)
+
+    monkeypatch.setattr(check_in, "_coming_week_runs", fails_after_the_save)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
+                          client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
+
+    assert _status(database, check_in_id) == "done"
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "replaced"
+    assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON)["due"] is False
 
 
 def test_a_check_in_whose_watch_update_fails_still_ends_done_with_its_change_saved(backend_db, monkeypatch):
