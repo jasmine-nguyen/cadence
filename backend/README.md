@@ -259,6 +259,13 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   `would remove`): the app's server pauses and resumes (`POST /plan/pause`, `POST /plan/resume`)
   without a COROS login, so the watch catches up here. An app resume from 22:00 Melbourne
   starts the day after tomorrow (`resume_first_day`), since tonight's sync has already run.
+- **Back after a long break:** after a resume that follows 14+ days without a run
+  (`plan_pause.read_return_from_break`), a night before the first run back prints
+  `run_nightly: back after a long break, planner needed` and asks the coach to ease the first
+  week back (easy runs only, none added or longer). It asks once per resume: any valid reply,
+  "no change" included, sets `coach_asked_at` on the resume's adjustment row. The coach sees the
+  whole first week back, which can end after tomorrow + 6: a run it eases past that reaches the
+  watch on a later night's sync.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.

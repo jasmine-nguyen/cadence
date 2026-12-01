@@ -231,8 +231,8 @@ def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None 
 def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, hard sessions,
-    the weekly split per plan week, three runs in a row, leg strength, minutes). Today's done workouts, this plan
-    week so far and the rest of a plan week past the coming 7 days count too."""
+    the weekly split per plan week, three runs in a row, leg strength, minutes; easy-only after a long break). Today's
+    done workouts, this plan week so far and the rest of a plan week past the coming 7 days count too."""
     problems = check_shape(reply, ADJUSTMENT_JSON_SCHEMA)
     if problems:
         return problems
@@ -246,6 +246,9 @@ def check_adjustment(reply, situation: dict) -> list[str]:
                      | {run["date"] for run in situation["skipped_runs"]})
     done_today = [o for o in situation["today_outcomes"] if o["status"] == "done"]
     first, last = _date(today) + timedelta(days=1), _date(today) + timedelta(days=7)
+    back = situation.get("return_from_break")
+    if back:  # the whole first week back, which may end after the coming 7 days
+        last = max(last, _date(back["first_run_back"]) + timedelta(days=6))
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
     problems += [f"{workout_id}: changed more than once" for workout_id, count in ids.items() if count > 1]
 
@@ -333,13 +336,16 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     before_min = sum(item["duration_min"] for item in before_items)
     after_min = sum(item["duration_min"] for workout_id, item in after.items() if workout_id not in moved_from_today)
     if after_min * 60 > _volume_limit(before_min * 60):
-        problems.append(f"coming week: {after_min} min after {before_min}; over the 10% rule "
+        window = "coming week" if last == _date(today) + timedelta(days=7) else f"tomorrow to {last.isoformat()}"
+        problems.append(f"{window}: {after_min} min after {before_min}; over the 10% rule "
                         "(20% while under 60 min a week)")
+    if situation.get("return_from_break"):
+        problems += _easy_only_problems(applied, upcoming, after, "after a long break")
     return problems
 
 
-# Never after an injury: hard sessions, and the benchmark (a best effort).
-_INJURY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
+# Never after an injury or a long break: hard sessions, and the benchmark (a best effort).
+_EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
 
 
 def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
@@ -367,7 +373,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{where}: is in week {plan_week(start, day)}, not week {workout['week']}")
         if workout["date"] in skipped:
             problems.append(f"{where}: was skipped; leave it free")
-        if workout["session_type"] in (*_INJURY_REFUSED_TYPES, "strength"):
+        if workout["session_type"] in (*_EASY_ONLY_REFUSED_TYPES, "strength"):
             problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
         total_s = block_seconds(workout["blocks"])
         cap = rules["longest_run_min"]
@@ -418,20 +424,30 @@ def check_check_in(reply, situation: dict) -> list[str]:
     # With a shift, runs from `restart_from` move behind the checked easy restart weeks: they're not this week's.
     moving_from = check_in.get("restart_from") if shift > 0 else None
     after, _ = _week_after(reply["changes"], upcoming)
-    for index, change in enumerate(reply["changes"]):
+    return problems + _easy_only_problems(reply["changes"], upcoming, after, "after an injury", moving_from)
+
+
+def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: str,
+                        moving_from: str | None = None) -> list[str]:
+    """An easy-only coming week (`why`: "after an injury", "after a long break"): no added run, no hard session or
+    benchmark put in, no run made longer, and none left in `after` (the week once the changes apply) before
+    `moving_from` (the first date that moves away, or None)."""
+    problems = []
+    for index, change in enumerate(changes):
         action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
         where = f"change {index + 1} ({action} {workout_id or 'new'})"
         if action == "add":
-            problems.append(f"{where}: after an injury, add no runs")
+            problems.append(f"{where}: {why}, add no runs")
         if action in ("add", "modify") and workout is not None:
-            if workout["session_type"] in _INJURY_REFUSED_TYPES:
-                problems.append(f"{where}: after an injury, no {workout['session_type']} sessions")
-            if action == "modify" and workout_id in upcoming and workout["duration_min"] > upcoming[workout_id][
-                    "duration_min"]:
-                problems.append(f"{where}: after an injury, keep minutes the same or lower "
-                                f"({workout['duration_min']} after {upcoming[workout_id]['duration_min']})")
-    problems += [f"{item['date']}: after an injury, turn this {item['session_type']} session into an easy run or rest"
-                 for item in after.values() if item["session_type"] in _INJURY_REFUSED_TYPES
+            if workout["session_type"] in _EASY_ONLY_REFUSED_TYPES:
+                problems.append(f"{where}: {why}, no {workout['session_type']} sessions")
+            # The saved run takes its length from the blocks, so a short `duration_min` can't hide longer blocks.
+            minutes = max(workout["duration_min"], round(block_seconds(workout["blocks"]) / 60))
+            if action == "modify" and workout_id in upcoming and minutes > upcoming[workout_id]["duration_min"]:
+                problems.append(f"{where}: {why}, keep minutes the same or lower "
+                                f"({minutes} after {upcoming[workout_id]['duration_min']})")
+    problems += [f"{item['date']}: {why}, turn this {item['session_type']} session into an easy run or rest"
+                 for item in after.values() if item["session_type"] in _EASY_ONLY_REFUSED_TYPES
                  and (moving_from is None or item["date"] < moving_from)]
     return problems
 
