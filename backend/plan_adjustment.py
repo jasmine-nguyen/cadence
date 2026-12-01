@@ -123,7 +123,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
     `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
     `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is. Otherwise, on a night
-before her first run back after a long break, `return_from_break` (`days_off`, `first_run_back`) asks for it eased."""
+before her first run back after a long break, `return_from_break` (`days_off`, `first_run_back`) asks for it eased,
+    and `upcoming` runs through the first week back (`first_run_back` + 6) when that ends after the coming 7 days."""
     plan = read_active_plan(database, user_id)
     if plan is None:
         return None
@@ -156,6 +157,10 @@ before her first run back after a long break, `return_from_break` (`days_off`, `
                            actual_min=o.actual_min)
                       for o in comparison.outcomes if today_counts(o)]
     tomorrow, yesterday, window_end = today + timedelta(days=1), today - timedelta(days=1), today + timedelta(days=7)
+    # Not on a check-in: its goal shift moves hard runs from `restart_from`, which the easy-only check can't see.
+    back = read_return_from_break(database, user_id, today) if check_in is None else None
+    if back is not None:  # the coach sees (and eases) the whole first week back, even past the coming 7 days
+        window_end = max(window_end, date.fromisoformat(back["first_run_back"]) + timedelta(days=6))
     skipped_runs = []
     for row in read_skipped_workouts(database, user_id, (today - timedelta(days=6)).isoformat(),
                                      window_end.isoformat()):
@@ -211,10 +216,8 @@ before her first run back after a long break, `return_from_break` (`days_off`, `
     }
     if check_in is not None:
         situation["check_in"] = dict(check_in, **_restart_facts(database, user_id, plan, today, split.run_days))
-    else:  # not on a check-in: its goal shift moves hard runs from `restart_from`, which the easy-only check can't see
-        back = read_return_from_break(database, user_id, today)
-        if back is not None:
-            situation["return_from_break"] = back
+    if back is not None:
+        situation["return_from_break"] = back
     return situation
 
 

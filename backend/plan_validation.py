@@ -246,6 +246,9 @@ def check_adjustment(reply, situation: dict) -> list[str]:
                      | {run["date"] for run in situation["skipped_runs"]})
     done_today = [o for o in situation["today_outcomes"] if o["status"] == "done"]
     first, last = _date(today) + timedelta(days=1), _date(today) + timedelta(days=7)
+    back = situation.get("return_from_break")
+    if back:  # the whole first week back, which may end after the coming 7 days
+        last = max(last, _date(back["first_run_back"]) + timedelta(days=6))
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
     problems += [f"{workout_id}: changed more than once" for workout_id, count in ids.items() if count > 1]
 
@@ -437,10 +440,11 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
         if action in ("add", "modify") and workout is not None:
             if workout["session_type"] in _EASY_ONLY_REFUSED_TYPES:
                 problems.append(f"{where}: {why}, no {workout['session_type']} sessions")
-            if action == "modify" and workout_id in upcoming and workout["duration_min"] > upcoming[workout_id][
-                    "duration_min"]:
+            # The saved run takes its length from the blocks, so a short `duration_min` can't hide longer blocks.
+            minutes = max(workout["duration_min"], round(block_seconds(workout["blocks"]) / 60))
+            if action == "modify" and workout_id in upcoming and minutes > upcoming[workout_id]["duration_min"]:
                 problems.append(f"{where}: {why}, keep minutes the same or lower "
-                                f"({workout['duration_min']} after {upcoming[workout_id]['duration_min']})")
+                                f"({minutes} after {upcoming[workout_id]['duration_min']})")
     problems += [f"{item['date']}: {why}, turn this {item['session_type']} session into an easy run or rest"
                  for item in after.values() if item["session_type"] in _EASY_ONLY_REFUSED_TYPES
                  and (moving_from is None or item["date"] < moving_from)]

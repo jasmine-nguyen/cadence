@@ -988,6 +988,9 @@ def test_the_coach_is_asked_before_the_first_run_back_only_after_14_or_more_days
         # An easy first run back: the no-change coach's reply then passes (intervals would have to be eased).
         dict(day=(paused_on + timedelta(days=1)).isoformat(), workout_id="first back", title="Easy run",
              session_type="easy_run", planned_duration_s=1800, steps_json=steps),
+        # Moves to the first week back's last day, past the coming 7 days: the coach must still see it.
+        dict(day=(paused_on + timedelta(days=7)).isoformat(), workout_id="week back ends", title="Easy run",
+             session_type="easy_run", planned_duration_s=1800, steps_json=steps),
         start_date=(paused_on - timedelta(days=28)).isoformat(), weeks_total=16,
     )
     paused_until = today.isoformat() if resumed_by == "return date" else None
@@ -1010,12 +1013,66 @@ def test_the_coach_is_asked_before_the_first_run_back_only_after_14_or_more_days
         data = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "nightly_data"))
         first_run_back = (today + timedelta(days=2)).isoformat()
         assert data["return_from_break"] == {"days_off": days_paused + 7, "first_run_back": first_run_back}
+        assert [item["date"] for item in data["upcoming"]] == [first_run_back, (today + timedelta(days=8)).isoformat()]
 
     # A practice run that night previews the ask but never calls the coach.
     practice_client = _no_change_coach()
     run_nightly(database, CREDS, user_id, today, client=practice_client, practice=True)
 
     assert practice_client.calls == []
+
+
+def test_after_a_long_break_the_coach_must_ease_intervals_first_run_back_and_isnt_asked_again_once_it_has(
+    backend_db, monkeypatch, capsys
+):
+    # [A1] Intervals are her first run back after 27 days without a run: "no change" fails the night and saves
+    # nothing; an eased run (kind `pause`) is saved, and the next night before that run asks no coach.
+    database = backend_db[0]
+    from backend.nightly import PlannerError, run_nightly
+    from backend.plan_pause import resume_plan
+    from tests.support.plan_replies import easy_run_workout
+
+    now = datetime.now(MELBOURNE).date()
+    today = now - timedelta(days=max(0, now.weekday() - 4))  # Mon-Fri, so neither night is a Sunday
+    paused_on = today - timedelta(days=20)
+    start = paused_on - timedelta(days=28)
+    first_back = today + timedelta(days=2)
+    steps = json.dumps(easy_run_steps(30))
+    user_id, plan_id = seed_user_with_plan(
+        database,
+        dict(day=(paused_on - timedelta(days=5)).isoformat(), status="done", planned_duration_s=1800, steps_json=steps),
+        dict(day=(paused_on + timedelta(days=1)).isoformat(), workout_id="first back", title="Intervals",
+             session_type="intervals", planned_duration_s=1800, steps_json=steps),
+        start_date=start.isoformat(), weeks_total=16, status="paused", paused_on=paused_on.isoformat(),
+    )
+    resume_plan(database, user_id, today, today + timedelta(days=1))
+    FakeCorosCalendar().install(monkeypatch)
+    creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
+
+    with pytest.raises(PlannerError):
+        run_nightly(database, creds, user_id, today, client=_no_change_coach())
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+
+    [moved] = database.execute("SELECT id FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
+                               (first_back.isoformat(),))  # the resume's copy of "first back"
+    eased = easy_run_workout(first_back, (first_back - start).days // 7 + 1, 15)  # 25 min, from 30
+    coach = FakeClient(text=json.dumps(sample_adjustment(change(
+        "modify", moved["id"], first_back.isoformat(), first_back.isoformat(), workout=eased, kind="pause"))))
+    result = run_nightly(database, creds, user_id, today, client=coach)
+
+    assert result.changes == 1
+    assert [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE source = 'nightly'")] == [
+        "pause"]
+    [live] = database.execute("SELECT session_type FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
+                              (first_back.isoformat(),))
+    assert live["session_type"] == "easy_run"
+
+    capsys.readouterr()
+    next_coach = _no_change_coach()
+    result = run_nightly(database, creds, user_id, today + timedelta(days=1), client=next_coach)
+
+    assert result.needs_planner is False and next_coach.calls == []
+    assert "run_nightly: back after a long break, planner needed" not in capsys.readouterr().out.splitlines()
 
 
 @pytest.mark.parametrize(

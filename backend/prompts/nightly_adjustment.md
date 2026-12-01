@@ -10,7 +10,7 @@ The `<nightly_data>` block holds:
 - `today_outcomes`: today's planned workouts and how they went. Each has `workout_id`, `date`, `title`, `status` (`done`, `missed` or `skipped`; a done run may have fewer minutes than planned), `session_type`, `duration_min` (planned minutes) and `actual_min` (minutes run, empty when missed or skipped). A skipped one also has `skip_reason`: `too-busy`, `not-up-to-it` or `injury`.
 - `week_so_far`: workouts before today that are done or still planned: this plan week's, and always yesterday's (which may be in last week). Each has `date`, `week` and `session_type`. They count for the weekly rules and for run days in a row.
 - `unplanned_runs`: runs she did today that weren't from a Cadence entry. Each has `date`, `sport_name` and `minutes`.
-- `upcoming`: the planned workouts for tomorrow plus 6 days, in date order. Each has `workout_id`, `date`, `week`, `session_type`, `title` and `duration_min`. Any date with no workout is a rest day.
+- `upcoming`: the planned workouts for tomorrow plus 6 days (after a long break, through `first_run_back` plus 6 days when that's later), in date order. Each has `workout_id`, `date`, `week`, `session_type`, `title` and `duration_min`. Any date with no workout is a rest day.
 - `later_in_plan_week`: planned workouts after `upcoming` up to the end of that plan week, which you can't change. Each has `date`, `week` and `session_type`.
 - `weekly_split`: the plan's `run_days` and `strength_days` per plan week.
 - `daily`: recent daily signals, one per day: `sleep_hrv` (nightly sleep HRV), `hrv_baseline` (her own HRV baseline), `rhr` (resting heart rate), `training_load` and `load_ratio`.

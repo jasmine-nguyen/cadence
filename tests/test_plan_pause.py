@@ -465,3 +465,21 @@ def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_
         database.batch([adjustment_insert(new_id(), user_id, plan_id, coach_source, "pause", "Eased.", True, now)])
 
     assert read_return_from_break(database, user_id, date.fromisoformat(night)) == expected
+
+
+def test_a_long_break_is_read_from_the_latest_resume_not_an_earlier_short_one(backend_db):
+    # [A3] Paused 1 Nov, back 2 Nov (a short break), paused again 2 Nov, back 21 Nov: the night of 20 Nov counts
+    # from her last run (30 Oct) to the run the second resume moved (22 Nov).
+    database = backend_db[0]
+    from backend.plan_pause import pause_plan, read_return_from_break, resume_plan
+
+    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-10-30", status="done"),
+                                           dict(day="2026-11-02", workout_id="first back"),
+                                           status="paused", paused_on="2026-11-01", start_date="2026-10-01")
+    resume_plan(database, user_id, date(2026, 11, 1), date(2026, 11, 2))
+    database.execute("UPDATE adjustments SET created_at = '2026-11-01T00:00:00+00:00' WHERE plan_id = ?", (plan_id,))
+    pause_plan(database, user_id, date(2026, 11, 2))
+    resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
+
+    assert read_return_from_break(database, user_id, date(2026, 11, 20)) == {
+        "days_off": 23, "first_run_back": "2026-11-22"}

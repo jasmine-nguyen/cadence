@@ -539,11 +539,14 @@ def test_a_check_in_reply_keeps_the_goal_shift_allowed_and_eases_off_after_an_in
         assert any(problem in found for found in problems), problems
 
 
-def _back_after_break(return_from_break=True):
+def _back_after_break(return_from_break=True, late_intervals=False):
     """sample_situation() (Tue 24 Nov, an easy 30 min run on Thu 26) with intervals on Sat 28: the nights before
-    her first run back (Thu 26) after 20 days without a run, or the same night without a break."""
+    her first run back (Thu 26) after 20 days without a run, or the same night without a break. `late_intervals`
+    adds intervals on Wed 2 Dec: the first week back's last day, past the coming 7 days."""
     situation = sample_situation()
     situation["upcoming"] = situation["upcoming"] + [_upcoming("w-3", "2026-11-28", 1, "intervals")]
+    if late_intervals:
+        situation["upcoming"].append(_upcoming("w-4", "2026-12-02", 2, "intervals"))
     if return_from_break:
         situation["return_from_break"] = {"days_off": 20, "first_run_back": "2026-11-26"}
     return situation
@@ -561,12 +564,25 @@ BACK_AFTER_BREAK_CASES = {
         sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause",
                                  workout=dict(SHORTER_EASY_RUN, duration_min=35)), _EASED[1]),
         _back_after_break(), "after a long break, keep minutes the same or lower"),
+    # The saved run's length comes from its blocks (`planner_workout_insert`), not its `duration_min`.
+    "first_run_blocks_longer_than_its_minutes_say": (
+        sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause", workout=dict(
+            SHORTER_EASY_RUN, blocks=[{"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": 2700}]}],
+        )), _EASED[1]),
+        _back_after_break(), "after a long break, keep minutes the same or lower"),
     "first_run_made_the_benchmark": (
         sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause",
                                  workout=dict(SHORTER_EASY_RUN, session_type="benchmark")), _EASED[1]),
         _back_after_break(), "after a long break, no benchmark sessions"),
     "leaves_the_intervals": (sample_adjustment(_EASED[0]), _back_after_break(),
                              "after a long break, turn this intervals session into an easy run or rest"),
+    "leaves_intervals_on_the_first_weeks_last_day": (
+        sample_adjustment(*_EASED), _back_after_break(late_intervals=True),
+        "2026-12-02: after a long break, turn this intervals session into an easy run or rest"),
+    "eases_intervals_on_the_first_weeks_last_day_passes": (
+        sample_adjustment(*_EASED, change("modify", "w-4", "2026-12-02", "2026-12-02", kind="pause",
+                                          workout=dict(EASY_RUN, date="2026-12-02"))),
+        _back_after_break(late_intervals=True), None),
     "no_break_may_keep_the_intervals": (sample_adjustment(change("remove", "w-2", "2026-11-26", "2026-11-26")),
                                         _back_after_break(return_from_break=False), None),
 }
