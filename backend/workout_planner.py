@@ -89,7 +89,7 @@ NEW_PLAN_JSON_SCHEMA = _object({
 # Tonight's decision: no change, or a list of changes to the coming week, each with its WHY TODAY reason.
 # Like new plans, replies are checked by `backend/plan_validation.py`.
 ADJUSTMENT_ACTIONS = ("add", "move", "remove", "modify")
-ADJUSTMENT_KINDS = ("missed", "fatigue", "period", "sick", "reschedule", "skip")  # a subset of adjustments.kind
+ADJUSTMENT_KINDS = ("missed", "fatigue", "period", "sick", "reschedule", "skip", "pause")  # a subset of adjustments.kind
 
 ADJUSTMENT_JSON_SCHEMA = _object({
     "no_change": {"type": "boolean"},

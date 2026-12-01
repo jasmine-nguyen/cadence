@@ -5,11 +5,13 @@ today's (Melbourne) planned workouts with the activities COROS recorded today an
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
 without splits), and decides whether the planner is needed (a Sunday, a missed run, or a run she skipped today
-in the app). On a flagged night with an active plan it
+in the app), or a night before her first run back from a resume after 14+ days without a run
+(`read_return_from_break`). On a flagged night with an active plan it
 asks the planner and saves its checked changes (once a night). Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
-COROS login, so this is where the watch catches up). A paused night never asks the planner. A failed planner call still
+COROS login, so this is where the watch catches up). A paused night never asks the planner; the night a return
+date resumes the plan asks only after a long break. A failed planner call still
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
@@ -29,7 +31,7 @@ from backend.cli_errors import CliStage, cli_failures, require_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_adjustment import adjust_tonight, planner_skip_reason
-from backend.plan_pause import read_pause_state, resume_due, resume_if_due
+from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts, read_skipped_workouts
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -102,8 +104,9 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
 
     flagged = needs_planner(comparison, today, skipped_today=bool(skipped))
     result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
+    resumed = None
     if pause.paused:
-        print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}, no planner call")
+        print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}")
         if practice and resume_due(today, pause):
             print(f"would resume the plan from {today + timedelta(days=1)}")
             print("calendar preview skipped: the runs would move first")
@@ -115,6 +118,13 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             if resumed.past_target:
                 print("warning: the plan now ends after its target date")
         # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).
+    back = None if pause.paused and not resumed else read_return_from_break(database, user_id, today)
+    # A resume night asks only after a long break: `flagged` was decided while the plan was paused.
+    result.needs_planner = back is not None if pause.paused else flagged or back is not None
+    if back is not None:
+        print("run_nightly: back after a long break, planner needed")
+    elif pause.paused:
+        print("run_nightly: no planner call")
     elif not result.needs_planner:
         print("run_nightly: everything matches, no planner call")
     planner_failure = None

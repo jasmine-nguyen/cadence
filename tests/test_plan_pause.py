@@ -431,3 +431,37 @@ def test_the_earliest_change_day_is_the_resume_day_but_never_before_tomorrow_in_
     ]
     for now, today, earliest in cases:
         assert earliest_change_day(now, today) == earliest, (now, today)
+
+
+@pytest.mark.parametrize(
+    "last_run, plan_run, night, coach_source, expected",
+    [
+        ("2026-10-25", True, "2026-11-20", None, {"days_off": 28, "first_run_back": "2026-11-22"}),
+        ("2026-11-08", False, "2026-11-21", None, {"days_off": 14, "first_run_back": "2026-11-22"}),
+        ("2026-11-09", False, "2026-11-21", None, None),
+        (None, True, "2026-11-20", None, {"days_off": 52, "first_run_back": "2026-11-22"}),
+        ("2026-10-25", True, "2026-11-22", None, None),
+        ("2026-10-25", True, "2026-11-20", "nightly", None),
+        ("2026-10-25", True, "2026-11-20", "check_in", None),
+    ],
+    ids=["28 days without a run", "14 days, a one-off run during the pause", "13 days", "no run: from the plan start",
+         "the night of the first run back", "the coach already eased it", "a check-in already changed it"],
+)
+def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_until_the_coach_acts(
+    backend_db, last_run, plan_run, night, coach_source, expected
+):
+    # Plan starts 1 Oct, paused 1 Nov, resumed on 20 Nov from 21 Nov: the 2 Nov run moves to 22 Nov.
+    database = backend_db[0]
+    from backend.plan_pause import read_return_from_break, resume_plan
+    from backend.planned_workouts import adjustment_insert
+
+    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-11-02", workout_id="first back"),
+                                           status="paused", paused_on="2026-11-01", start_date="2026-10-01")
+    if last_run:
+        database.batch([workout_row(user_id, plan_id if plan_run else None, day=last_run, status="done")])
+    resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
+    if coach_source:  # the coach's own `pause`-kind change: never taken for the resume
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        database.batch([adjustment_insert(new_id(), user_id, plan_id, coach_source, "pause", "Eased.", True, now)])
+
+    assert read_return_from_break(database, user_id, date.fromisoformat(night)) == expected

@@ -104,15 +104,15 @@ def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cy
     nights = plan_adjustment.example_situations(today)
 
     assert set(nights) == {"normal", "missed_run", "period_soon", "low_recovery", "sunday_review",
-                           "skipped_too_busy", "skipped_not_up_to_it", "skipped_injury"}
+                           "skipped_too_busy", "skipped_not_up_to_it", "skipped_injury", "back_after_break"}
     assert [name for name, night in nights.items() if "cycle" in night] == ["period_soon"]
     for name, night in nights.items():
         sunday = date.fromisoformat(night["today"]).weekday() == 6
         missed = any(outcome["status"] in ("missed", "skipped") for outcome in night["today_outcomes"])
         assert night["is_sunday"] is sunday, name
-        # Every rule's night is one the nightly check sends to the planner: a Sunday, a miss or a skip.
+        # Every rule's night is one the nightly check sends to the planner: a Sunday, a miss, a skip or a long break.
         if name != "normal":
-            assert sunday or missed, name
+            assert sunday or missed or "return_from_break" in night, name
         assert all(night["today"] < item["date"] for item in night["upcoming"]), name
         assert all(outcome["workout_id"] for outcome in night["today_outcomes"]), name
         # [A2] The coming week is tomorrow + 6 days, each item carries its week, and it keeps a rest day.
@@ -133,6 +133,8 @@ def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cy
         night = nights[f"skipped_{reason.replace('-', '_')}"]
         assert [(o["status"], o["skip_reason"]) for o in night["today_outcomes"]] == [("skipped", reason)]
         assert "intervals" in {item["session_type"] for item in night["upcoming"]}
+    back = nights["back_after_break"]
+    assert back["return_from_break"]["days_off"] >= 14 and "intervals" in {i["session_type"] for i in back["upcoming"]}
     low = nights["low_recovery"]["daily"]
     assert all(day["sleep_hrv"] < day["hrv_baseline"] for day in low) and low[-1]["load_ratio"] > 1.3
 
@@ -162,13 +164,13 @@ def test_main_all_asks_once_per_example_and_exits_by_result(fake_claude, capsys,
     calls, replies = fake_claude
     ok = {"ok": True, "status": "ok", "adjustment": NO_CHANGE, "usage": {}, "duration_ms": 1}
     failed = {"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}
-    replies += [ok, ok if second_ok else failed] + [ok] * 6
+    replies += [ok, ok if second_ok else failed] + [ok] * 7
 
     assert plan_adjustment.main(["all"]) == code
 
-    assert len(calls) == 8
+    assert len(calls) == 9
     assert {creds["CLAUDE_API_KEY"] for creds, _ in calls} == {"sk-from-env"}
-    assert capsys.readouterr().out.count("Nothing was saved") == (8 if second_ok else 7)
+    assert capsys.readouterr().out.count("Nothing was saved") == (9 if second_ok else 8)
 
 
 EASY_30 = {

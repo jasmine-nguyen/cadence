@@ -9,7 +9,7 @@ Run from the repo root with one example name, or `all`:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
 
 With no name it lists the examples and calls nothing. Cost: one paid Claude call (Opus) per example night,
-two if the first reply fails the checks, so `all` is eight to sixteen calls. The prompts are
+two if the first reply fails the checks, so `all` is nine to eighteen calls. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`.
 """
 
@@ -21,6 +21,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database
 from backend.plan_generation import format_workout_lines
+from backend.plan_pause import read_return_from_break
 from backend.planned_workouts import (
     adjustment_insert, copied_workout_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
@@ -51,9 +52,9 @@ _WEEK = [
 
 
 def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = None,
-           skip_reason: str | None = None) -> dict:
+           skip_reason: str | None = None, back_from_break: bool = False) -> dict:
     """One example night: today's easy run with `outcome` (done/missed/skipped, with `skip_reason`), then the
-    coming week."""
+    coming week. `back_from_break`: no run today, and tomorrow is her first run back after 20 days without one."""
     today_outcome = {"workout_id": "w-today", "date": today.isoformat(), "title": "Easy run 30 min",
                      "status": outcome, "session_type": "easy_run", "duration_min": 30,
                      "actual_min": 30 if outcome == "done" else None}
@@ -79,12 +80,16 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
     }
     if cycle is not None:
         night["cycle"] = cycle
+    if back_from_break:
+        night["today_outcomes"] = []
+        night["return_from_break"] = {"days_off": 20, "first_run_back": (today + timedelta(days=1)).isoformat()}
     return night
 
 
 def example_situations(today: date) -> dict[str, dict]:
     """The example nights, one per rule. Each is a night the nightly check would send to the planner
-    (a Sunday, a day that didn't go to plan or a skipped run), except `normal`, which checks the default.
+    (a Sunday, a day that didn't go to plan, a skipped run or the night before her first run back after a long
+    break), except `normal`, which checks the default.
     Add more nights (e.g. CAD-20's scenarios) as one entry each."""
     sunday = today + timedelta(days=(6 - today.weekday()) % 7)
     return {
@@ -97,6 +102,7 @@ def example_situations(today: date) -> dict[str, dict]:
         "skipped_too_busy": _night(today, "skipped", _NORMAL_DAILY, skip_reason="too-busy"),
         "skipped_not_up_to_it": _night(today, "skipped", _NORMAL_DAILY, skip_reason="not-up-to-it"),
         "skipped_injury": _night(today, "skipped", _NORMAL_DAILY, skip_reason="injury"),
+        "back_after_break": _night(today, "done", _NORMAL_DAILY, back_from_break=True),
     }
 
 
@@ -116,7 +122,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
     `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
-    `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is."""
+    `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is. Otherwise, on a night
+before her first run back after a long break, `return_from_break` (`days_off`, `first_run_back`) asks for it eased."""
     plan = read_active_plan(database, user_id)
     if plan is None:
         return None
@@ -204,6 +211,10 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     }
     if check_in is not None:
         situation["check_in"] = dict(check_in, **_restart_facts(database, user_id, plan, today, split.run_days))
+    else:  # not on a check-in: its goal shift moves hard runs from `restart_from`, which the easy-only check can't see
+        back = read_return_from_break(database, user_id, today)
+        if back is not None:
+            situation["return_from_break"] = back
     return situation
 
 

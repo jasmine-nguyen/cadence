@@ -539,6 +539,51 @@ def test_a_check_in_reply_keeps_the_goal_shift_allowed_and_eases_off_after_an_in
         assert any(problem in found for found in problems), problems
 
 
+def _back_after_break(return_from_break=True):
+    """sample_situation() (Tue 24 Nov, an easy 30 min run on Thu 26) with intervals on Sat 28: the nights before
+    her first run back (Thu 26) after 20 days without a run, or the same night without a break."""
+    situation = sample_situation()
+    situation["upcoming"] = situation["upcoming"] + [_upcoming("w-3", "2026-11-28", 1, "intervals")]
+    if return_from_break:
+        situation["return_from_break"] = {"days_off": 20, "first_run_back": "2026-11-26"}
+    return situation
+
+
+_EASED = (change("modify", "w-2", "2026-11-26", "2026-11-26", workout=SHORTER_EASY_RUN, kind="pause"),
+          change("modify", "w-3", "2026-11-28", "2026-11-28", workout=dict(EASY_RUN, date="2026-11-28"), kind="pause"))
+BACK_AFTER_BREAK_CASES = {
+    # (reply, situation, the problem it must report, or None when it passes)
+    "eased_first_run_and_hard_session_turned_easy_passes": (sample_adjustment(*_EASED), _back_after_break(), None),
+    "add": (sample_adjustment(*_EASED, change("add", date="2026-11-29", workout=dict(EASY_RUN, date="2026-11-29"),
+                                              kind="pause")),
+            _back_after_break(), "after a long break, add no runs"),
+    "longer_first_run": (
+        sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause",
+                                 workout=dict(SHORTER_EASY_RUN, duration_min=35)), _EASED[1]),
+        _back_after_break(), "after a long break, keep minutes the same or lower"),
+    "first_run_made_the_benchmark": (
+        sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause",
+                                 workout=dict(SHORTER_EASY_RUN, session_type="benchmark")), _EASED[1]),
+        _back_after_break(), "after a long break, no benchmark sessions"),
+    "leaves_the_intervals": (sample_adjustment(_EASED[0]), _back_after_break(),
+                             "after a long break, turn this intervals session into an easy run or rest"),
+    "no_break_may_keep_the_intervals": (sample_adjustment(change("remove", "w-2", "2026-11-26", "2026-11-26")),
+                                        _back_after_break(return_from_break=False), None),
+}
+
+
+@pytest.mark.parametrize("reply, situation, problem", BACK_AFTER_BREAK_CASES.values(), ids=BACK_AFTER_BREAK_CASES)
+def test_after_a_long_break_the_coming_week_must_be_easy_runs_no_longer_than_planned_and_no_added_runs(
+    reply, situation, problem
+):
+    problems = check_adjustment(reply, situation)
+
+    if problem is None:
+        assert problems == []
+    else:
+        assert any(problem in found for found in problems), problems
+
+
 def _december_items(days: list[tuple[int, tuple[str, str]]]) -> list[dict]:
     """`check_reschedule` items from (day of December 2026, (session_type, title)): plan week 4 is Mon 7 - Sun 13."""
     return [{"date": f"2026-12-{day:02d}", "week": 3 if day < 7 else 4 if day < 14 else 5,
