@@ -21,7 +21,8 @@ The main Terraform stack:
   `cadence-api`, whose role may invoke this one function only. Its own role
   writes its logs and reads the secret, nothing else. Async retries are off
   and a start older than 60 seconds is dropped: each try is a paid Claude call.
-  See "App plan generation" in `backend/README.md`.
+  See "App plan generation" in `backend/README.md`. The same Lambda also runs
+  the app's missed-runs check-in re-plans (an event with `check_in_id`).
 
 - Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5
   monthly AWS budget (see Alerts).

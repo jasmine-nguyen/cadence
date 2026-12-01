@@ -24,6 +24,7 @@ from backend.plan_validation import check_reschedule
 from backend.planned_workouts import (
     guarded_copy_insert,
     plan_week,
+    plan_week_start,
     read_held_workouts,
     read_plan_workouts,
     read_workout_for_copy,
@@ -53,7 +54,7 @@ def _parse_date(text: str) -> date | None:
 def _breaks_rules(database: Database, user_id: str, start: date, origin: date, moves: dict[str, date]) -> str | None:
     """The code of the first week rule the moves newly break, or None. The week's planned and done runs count,
     plus two days either side (three runs in a row across the edges)."""
-    monday = start + timedelta(weeks=plan_week(start, origin) - 1)
+    monday = plan_week_start(start, origin)
     held = read_held_workouts(database, user_id, (monday - timedelta(days=2)).isoformat(),
                               (monday + timedelta(days=8)).isoformat())
 

@@ -1,5 +1,5 @@
 import type { PlanReply, PlanReplyDay, PlanReplyExtra } from '@/api/server';
-import { calendarDay, dayMonth, WEEKDAYS } from '@/state/dates';
+import { calendarDay, dayMonth, goalDateLabel, WEEKDAYS } from '@/state/dates';
 import { goalTitle } from '@/state/journey';
 import { PlanDay, PlanWeek, Units } from '@/state/types';
 import { formatDistance } from '@/state/units';
@@ -10,6 +10,10 @@ export interface PlanView {
   paused: boolean;
   /** "25 Nov"; null when not paused or no pause date was saved. */
   pausedOnLabel: string | null;
+  /** "Goal · 20 Dec"; null without a goal date. */
+  goalLabel: string | null;
+  /** Some runs now fall after the goal date: the screen says so. */
+  pastTarget: boolean;
   /** Into `weeks`: the week holding today. */
   currentWeekIndex: number;
   tiles: {
@@ -91,6 +95,8 @@ export function toPlanView(reply: PlanReply, units: Units): PlanView {
     goalTitle: goalTitle(reply.goalType),
     paused,
     pausedOnLabel: paused && reply.pausedOn ? dayMonth(reply.pausedOn) : null,
+    goalLabel: goalDateLabel(reply.targetDate),
+    pastTarget: reply.pastTarget,
     currentWeekIndex: reply.currentWeek - 1,
     tiles: {
       weeks: { done: totals.weeksDone, total: last },

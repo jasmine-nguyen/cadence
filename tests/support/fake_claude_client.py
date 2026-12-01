@@ -1,6 +1,7 @@
 """A pretend anthropic client for planner tests: no network, records every request."""
 
 import re
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -65,3 +66,18 @@ class FakeClient:
             id="msg_test", type="message", role="assistant", model="claude-opus-5-5", stop_reason=stop_reason,
             content=content, usage=SimpleNamespace(input_tokens=4200, output_tokens=1900),
         )
+
+
+class SavesAdjustmentDuringCall(FakeClient):
+    """The coach takes minutes to answer; another job saves an adjustment (`source`, at `created_at`) meanwhile."""
+
+    def __init__(self, database, user_id, plan_id, source, created_at, text):
+        super().__init__(text=text)
+        self._row = (user_id, plan_id, source, created_at.isoformat(timespec="seconds"))
+        self._database = database
+
+    def _create(self, **kwargs):
+        self._database.execute(
+            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " VALUES (?, ?, ?, ?, 'missed', 'Moved a run.', 1, ?)", (str(uuid.uuid4()), *self._row))
+        return super()._create(**kwargs)

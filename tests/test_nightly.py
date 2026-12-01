@@ -532,6 +532,30 @@ def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_
     assert len(client.calls) == 1
 
 
+def test_after_a_check_in_changed_the_plan_today_the_night_saves_the_miss_and_updates_the_watch_without_the_coach(
+        backend_db, monkeypatch, capsys):
+    # A missed-runs check-in counts as the night's change: the coach isn't asked twice in one night.
+    database = backend_db[0]
+    from tests.support.fake_coros_api import melbourne_today
+
+    user_id, plan_id, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.install(monkeypatch)
+    database.execute(
+        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+        " VALUES (?, ?, ?, 'check_in', 'missed', 'A lighter restart.', 1, ?)",
+        (new_id(), user_id, plan_id, datetime.now(MELBOURNE).isoformat(timespec="seconds")))
+    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
+    from backend.nightly import run_nightly
+
+    run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, melbourne_today(), client=client)
+
+    assert client.calls == []
+    assert "run_nightly: already adjusted tonight, no planner call" in capsys.readouterr().out.splitlines()
+    assert database.execute("SELECT status FROM workouts WHERE id = 'today'")[0]["status"] == "missed"
+    assert (melbourne_happen_day(3), "Cadence · Easy run · 30 min") in [
+        (entry["happenDay"], entry["name"]) for entry in coros.entries]
+
+
 def _all_rows(database):
     """Every row of the tables a nightly run writes: compared before and after a practice run."""
     return {table: sorted(json.dumps(dict(row), sort_keys=True, default=str)

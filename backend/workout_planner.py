@@ -105,6 +105,15 @@ ADJUSTMENT_JSON_SCHEMA = _object({
     "summary": {"type": "string"},
 })
 
+# A missed-runs check-in: an adjustment, plus how far the goal date moves (whole restart weeks) and the restart
+# weeks' workouts. `situation.check_in.allowed_goal_shift_days` narrows the shift; `check_check_in` checks it.
+GOAL_SHIFT_DAYS = (0, 7, 14)
+CHECK_IN_JSON_SCHEMA = _object({
+    **ADJUSTMENT_JSON_SCHEMA["properties"],
+    "goal_shift_days": {"type": "integer", "enum": list(GOAL_SHIFT_DAYS)},
+    "restart_workouts": {"type": "array", "items": PLAN_WORKOUT_SCHEMA},
+})
+
 
 @dataclass
 class PlannedDay:

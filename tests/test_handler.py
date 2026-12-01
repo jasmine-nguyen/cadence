@@ -18,13 +18,14 @@ from backend.app_api import Response
 from backend.db import TursoError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
-from tests.support.core_rows import new_id, user_row
-from tests.support.fake_coros_api import COROS_CREDS
+from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.fake_coros_api import COROS_CREDS, melbourne_day
 from tests.support.login_claims import login_claims
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import ONBOARDING_BODY
 
 PLAN_GENERATE = "/plan" + "/generate"
+CHECK_IN = "/check" + "-in"
 
 
 def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_error(
@@ -376,3 +377,41 @@ def test_the_plan_build_lambda_runs_the_given_build_for_today_in_melbourne_and_i
 
     assert builds == [(database, {"CLAUDE_API_KEY": "sk-test-not-real"}, "run-1", date(2026, 12, 1))]
     assert "sk-test" not in "".join(capsys.readouterr())
+
+
+def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_lambda_runs_it(backend_db, monkeypatch):
+    from backend import check_in
+    from backend.handler import api_handler, plan_generation_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+    fake_boto3 = sys.modules["boto3"]
+    secrets_client = fake_boto3.client
+    invokes = []
+
+    class FakeLambda:
+        def invoke(self, **kwargs):
+            invokes.append(kwargs)
+
+    monkeypatch.setattr(
+        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, claims["sub"])] + [
+        workout_row(claims["sub"], plan_id, day=melbourne_day(offset), status="missed") for offset in (-2, -1)])
+
+    started = api_handler(_api_event(claims, "POST", CHECK_IN, json.dumps({"reason": "busy"})), None)
+
+    assert started["statusCode"] == 202
+    check_in_id = json.loads(started["body"])["id"]
+    assert invokes == [{"FunctionName": "cadence-plan-generation", "InvocationType": "Event",
+                        "Payload": json.dumps({"check_in_id": check_in_id})}]
+
+    runs = []
+    monkeypatch.setattr(check_in, "run_check_in", lambda database_, creds, id_, today: runs.append((id_, today)))
+    plan_generation_handler(json.loads(invokes[0]["Payload"]), None)
+    assert runs == [(check_in_id, date.fromisoformat(melbourne_day(0)))]

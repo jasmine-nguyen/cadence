@@ -19,7 +19,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
 from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
-from tests.support.fake_claude_client import FakeClient, tagged_block
+from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import change, sample_adjustment, sample_plan, sample_situation
@@ -492,6 +492,37 @@ def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db, mo
 
     assert _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch).status == "ok"
     assert len(client.calls) == 1
+
+
+def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answered(backend_db, monkeypatch):
+    # One change a night: the first one saved wins.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    client = SavesAdjustmentDuringCall(database, user_id, plan_id, "check_in", TUESDAY_NIGHT + timedelta(minutes=2),
+                                      move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, len(client.calls)) == (True, "skipped", 1)
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
+def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(backend_db, monkeypatch):
+    # The check-in may still fail: tonight's miss mustn't depend on it, so the nightly check asks and saves.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    database.execute(
+        "INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count, created_at,"
+        " updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)",
+        (new_id(), user_id, plan_id, *[(TUESDAY_NIGHT - timedelta(minutes=2)).isoformat()] * 2))
+    client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25"))))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, monkeypatch)
+
+    assert (outcome.ok, outcome.status, len(client.calls)) == (True, "ok", 1)
+    assert [row["source"] for row in database.execute("SELECT source FROM adjustments")] == ["nightly"]
 
 
 @pytest.mark.parametrize("plan_status", ["paused", None], ids=["paused_plan", "no_plan"])

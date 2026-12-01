@@ -1,4 +1,4 @@
-import type { TodayReply, TodayResult } from '@/api/server';
+import type { CheckInState, TodayReply, TodayResult } from '@/api/server';
 import { todayViewFromReply } from '@/features/today/todayView';
 
 describe('todayViewFromReply', () => {
@@ -18,8 +18,45 @@ describe('todayViewFromReply', () => {
         why: null,
         status: 'planned',
       },
+      checkIn: null,
+      targetDate: null,
     };
     expect(todayViewFromReply(reply, 'km').workout).toMatchObject({ id: 'run-42', title: 'Easy run' });
+  });
+
+  it('badges the bell only while the missed-runs check-in is due', () => {
+    const planned = (checkIn: CheckInState): Extract<TodayReply, { state: 'planned' }> => ({
+      state: 'planned',
+      week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 2, minutesDone: 0, minutesPlanned: 60 },
+      strip: [{ date: '2026-11-25', isToday: true, dot: null }],
+      workout: null,
+      checkIn,
+      targetDate: null,
+    });
+
+    expect(todayViewFromReply(planned({ due: true, missedInARow: 2 }), 'km').checkInDue).toBe(true);
+    expect(todayViewFromReply(planned({ due: false, missedInARow: 1 }), 'km').checkInDue).toBe(false);
+    expect(todayViewFromReply(planned(null), 'km').checkInDue).toBe(false);
+  });
+
+  it('shows the goal date while planned and paused, and nothing for a plan without one', () => {
+    const week = { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 2, minutesDone: 0, minutesPlanned: 60 };
+    const strip = [{ date: '2026-11-25', isToday: true, dot: null as null }];
+    const planned = (targetDate: string | null): Extract<TodayReply, { state: 'planned' }> => ({
+      state: 'planned', week, strip, workout: null, checkIn: null, targetDate,
+    });
+    const paused: Extract<TodayReply, { state: 'paused' }> = {
+      state: 'paused',
+      week,
+      strip,
+      workout: null,
+      targetDate: '2026-12-20',
+      paused: { pausedOn: '2026-11-25', week: 2, weeksTotal: 8, planWorkoutsDone: 3, planWorkoutsTotal: 20, streak: 1 },
+    };
+
+    expect(todayViewFromReply(planned('2026-12-20'), 'km').goalLabel).toBe('Goal · 20 Dec');
+    expect(todayViewFromReply(paused, 'km').goalLabel).toBe('Goal · 20 Dec');
+    expect(todayViewFromReply(planned(null), 'km').goalLabel).toBeNull();
   });
 
   const completed = (result: TodayResult): Extract<TodayReply, { state: 'completed' }> => ({
@@ -37,6 +74,8 @@ describe('todayViewFromReply', () => {
       status: 'done',
     },
     result,
+    checkIn: null,
+    targetDate: null,
   });
 
   it.each([
@@ -60,6 +99,8 @@ describe('todayViewFromReply', () => {
         status: 'planned',
         adHoc: true,
       },
+      checkIn: null,
+      targetDate: null,
     };
     expect(todayViewFromReply(reply, units).workout?.metaLabel).toBe(expected);
   });

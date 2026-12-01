@@ -6,6 +6,7 @@ in-memory calendar) and Turso (the `backend_db` fixture runs each test on both b
 
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -543,3 +544,53 @@ def test_only_a_finished_real_sync_saves_the_sync_time_on_her_profile(backend_db
     stamped = outcome in ("adds a run", "nothing to change")
     assert _coros_synced_at(database, user_id) == (now.isoformat() if stamped else None)
     assert _coros_synced_at(database, other_user) is None
+
+
+def test_a_sync_waits_for_another_one_of_hers_to_finish_so_a_run_is_added_once(backend_db, monkeypatch):
+    # The nightly check and a check-in's re-plan both sync at 22:00: the second reads the calendar the first left.
+    from backend import calendar_sync
+
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    database.batch([workout_row(user_id, plan_id, day=melbourne_day(1), steps_json=_steps(30),
+                                planned_duration_s=1800)])
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    database.execute("INSERT INTO calendar_sync_locks (user_id, token, locked_at) VALUES (?, 'the-other-sync', ?)",
+                     (user_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+
+    waited = []
+
+    def the_other_sync_finishes(seconds):
+        # It added the run, then let go of the lock.
+        waited.append(seconds)
+        calendar_sync._sync(database, CREDS, user_id, melbourne_today(), False, None, None)
+        database.execute("DELETE FROM calendar_sync_locks WHERE token = 'the-other-sync'")
+
+    monkeypatch.setattr(calendar_sync.time, "sleep", the_other_sync_finishes)
+
+    calendar_sync.sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert len(waited) == 1
+    assert coros.names() == ["Cadence · Easy run · 30 min"]
+    assert database.execute("SELECT user_id FROM calendar_sync_locks") == []
+
+
+def test_a_sync_takes_over_the_lock_of_one_that_stopped(backend_db, monkeypatch):
+    from backend import calendar_sync
+
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database)
+    FakeCorosCalendar().install(monkeypatch)
+    stopped_at = datetime.now(timezone.utc) - calendar_sync.LOCK_STALE_AFTER - timedelta(minutes=1)
+    database.execute("INSERT INTO calendar_sync_locks (user_id, token, locked_at) VALUES (?, 'stopped', ?)",
+                     (user_id, stopped_at.isoformat(timespec="seconds")))
+
+    def never_waits(seconds):
+        raise AssertionError("a stopped sync's lock must not make her wait")
+
+    monkeypatch.setattr(calendar_sync.time, "sleep", never_waits)
+
+    calendar_sync.sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert database.execute("SELECT user_id FROM calendar_sync_locks") == []

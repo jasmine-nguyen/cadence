@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from backend import app_api, db, workout_detail
+from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
@@ -1299,6 +1299,33 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
     assert (reply["totals"]["sessionsTotal"], reply["totals"]["weeksTotal"]) == (4, 2)
 
 
+def test_plan_and_today_show_the_goal_date_and_the_plan_says_when_her_runs_go_past_it(backend_db, monkeypatch):
+    # Wednesday 18 Nov in Melbourne; a 2-week plan from Mon 16 Nov with its goal on Sun 29 Nov.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
+    database = backend_db[0]
+    sub, plan_id = seed_user_with_plan(database, weeks_total=2, target_date="2026-11-29")
+    late_run = new_id()
+    database.batch([
+        workout_row(sub, plan_id, day="2026-11-18", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-26", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800, status="replaced", workout_id=late_run),
+    ])
+
+    plan = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", False)
+    assert _today(database, sub)["targetDate"] == "2026-11-29"
+
+    # A resume moved a run past the goal: the stored date stays, and the Plan reply says the runs now go past it.
+    database.execute("UPDATE workouts SET status = 'planned' WHERE id = ?", (late_run,))
+    plan = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", True)
+
+    # Paused, "where you left off" still carries the goal date.
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-18' WHERE id = ?", (plan_id,))
+    paused = _today(database, sub)
+    assert (paused["state"], paused["targetDate"]) == ("paused", "2026-11-29")
+
+
 def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span(backend_db, monkeypatch):
     # [A2] Before the start, week 1 and nothing done; after the last run, the last week and every week done.
     # A plan with no saved weeks has no names; a saved name past weeks_total is ignored; a done run
@@ -2071,3 +2098,112 @@ def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them
     me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
     assert {key: me[key] for key in ("age", "weightKg", "heightCm", "sex", "injuries")} == {
         "age": None, "weightKg": None, "heightCm": None, "sex": None, "injuries": []}
+
+
+CHECK_IN = "/check" + "-in"
+
+
+def test_two_missed_runs_in_a_row_bring_up_the_check_in_which_she_can_dismiss_or_start_but_not_on_an_adjusted_night(
+        backend_db, monkeypatch):
+    # Plan week 2 (the plan starts Mon 16 Nov): Saturday's run was done, then Monday's and Tuesday's were missed.
+    # On Wednesday Today flags the check-in; "I'm fine" clears it. Two more misses bring it back on Sunday, where a
+    # nightly change saved after midnight refuses a start; once that's gone a start hands only its id to the worker.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-21", status="done"),
+        workout_row(sub, plan_id, day="2026-11-23", status="missed"),
+        workout_row(sub, plan_id, day="2026-11-24", status="missed"),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="thu"),
+        workout_row(sub, plan_id, day="2026-11-28", workout_id="sat"),
+    ])
+    started = []
+
+    def call(method, path, body=None):
+        return handle_request(database, method, path, _claims(sub), body, JAS_EMAIL, start_check_in=started.append)
+
+    assert _today(database, sub)["checkIn"] == {"due": True, "missedInARow": 2}
+
+    dismissed = call("POST", CHECK_IN + "/dismiss")
+    assert dismissed.status == 200 and dismissed.body["checkIn"]["due"] is False
+    assert _today(database, sub)["checkIn"]["due"] is False
+    assert call("POST", CHECK_IN, {"reason": "busy"}).status == 409  # not due any more
+    assert started == []
+
+    # Sunday 29 Nov, 12:00 in Melbourne: Thursday's and Saturday's runs were missed since the dismissal.
+    database.execute("UPDATE workouts SET status = 'missed' WHERE id IN ('thu', 'sat')")
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 29, 1, 0, tzinfo=timezone.utc)))
+    assert _today(database, sub)["checkIn"] == {"due": True, "missedInARow": 2}
+
+    for body in ({"reason": "bored-secret"}, {}, None):
+        assert call("POST", CHECK_IN, body).status == 400, body
+
+    database.execute(
+        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+        " VALUES (?, ?, ?, 'nightly', 'missed', 'Moved a run.', 1, '2026-11-28T14:00:00+00:00')",  # 01:00 Melbourne
+        (new_id(), sub, plan_id))
+    refused = call("POST", CHECK_IN, {"reason": "injury"})
+    assert (refused.status, refused.body["code"]) == (409, "adjusted_tonight")
+    assert started == []
+    assert database.execute("SELECT id FROM check_ins WHERE status = 'running'") == []
+    database.execute("DELETE FROM adjustments WHERE user_id = ?", (sub,))
+
+    first = call("POST", CHECK_IN, {"reason": "injury"})
+    assert first.status == 202
+    assert first.body == {"id": first.body["id"], "status": "running"}
+    assert started == [first.body["id"]]
+
+    status = call("GET", CHECK_IN)
+    assert status.status == 200 and status.body["latest"]["status"] == "running"
+    assert "injury" not in json.dumps(status.body)  # her reason is health data: never sent back
+    assert _today(database, sub)["checkIn"]["due"] is False
+
+
+def test_a_check_in_and_a_plan_build_never_run_at_the_same_time(backend_db, monkeypatch):
+    # A build still syncing its saved plan refuses a check-in; a running check-in refuses a build (here after the
+    # plan was finished by hand, so nothing else stops it).
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")])
+    started = []
+
+    def call(method, path, body=None):
+        return handle_request(database, method, path, _claims(sub), body, JAS_EMAIL,
+                              start_plan_generation=started.append, start_check_in=started.append)
+
+    build_id = plan_generation_runs.start_run(database, sub, {}, datetime(2026, 11, 25, 0, 59, tzinfo=timezone.utc))
+    refused = call("POST", CHECK_IN, {"reason": "busy"})
+    assert (refused.status, refused.body["code"], started) == (409, "plan_building", [])
+
+    plan_generation_runs.finish_run(database, build_id, "done", datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    assert call("POST", CHECK_IN, {"reason": "busy"}).status == 202
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    assert call("POST", PLAN_GENERATE, ONBOARDING_BODY).status == 409
+    assert len(started) == 1
+
+
+def test_a_check_in_whose_worker_cannot_start_fails_at_once_so_she_can_try_again(backend_db, monkeypatch):
+    # [A5] A 503 must not leave a 'running' row behind: that would refuse her retry as 'running' for 16 minutes.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")])
+
+    def lambda_down(check_in_id):
+        raise RuntimeError("invoke failed")
+
+    down = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, JAS_EMAIL,
+                          start_check_in=lambda_down)
+    assert down.status == 503
+    assert handle_request(database, "GET", CHECK_IN, _claims(sub), None, JAS_EMAIL).body == {
+        "checkIn": {"due": True, "missedInARow": 2}, "latest": {"status": "failed"}}
+
+    started = []
+    retry = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, JAS_EMAIL,
+                           start_check_in=started.append)
+    assert (retry.status, started) == (202, [retry.body["id"]])

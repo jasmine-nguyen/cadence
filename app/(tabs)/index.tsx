@@ -136,6 +136,7 @@ export default function Today() {
             week={view.strip}
             weekLabel={view.weekLabel}
             progress={view.progress}
+            badge={view.checkInDue}
             onBell={() => router.push('/checkin')}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
@@ -149,7 +150,7 @@ export default function Today() {
             ) : (
               <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
             )}
-            <WeekOverviewCard week={view.weekNumber} progress={view.overview} />
+            <WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />
           </ScreenScroll>
         </>
       );
@@ -173,6 +174,7 @@ export default function Today() {
                   week={view.paused.week}
                   totalWeeks={view.paused.totalWeeks}
                   progress={view.paused}
+                  goalLabel={view.goalLabel}
                 />
               </>
             ) : null}
@@ -203,7 +205,12 @@ export default function Today() {
                   : router.push('/feedback')
               }
             />
-            <WeekOverviewCard week={view.weekNumber} progress={view.overview} showChevron={false} />
+            <WeekOverviewCard
+              week={view.weekNumber}
+              progress={view.overview}
+              showChevron={false}
+              goalLabel={view.goalLabel}
+            />
           </ScreenScroll>
         </>
       );

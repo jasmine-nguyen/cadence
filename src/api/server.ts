@@ -5,6 +5,7 @@ import type {
   Ability,
   ActivityDetail,
   ActivityHistory,
+  CheckinReason,
   FeltRating,
   GoalType,
   Injury,
@@ -76,8 +77,9 @@ async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> 
 async function errorFields(res: Response): Promise<{ error?: string; rule?: string }> {
   const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
   try {
-    const body = (await res.json()) as { error?: unknown; rule?: unknown } | null;
-    return { error: text(body?.error), rule: text(body?.rule) };
+    const body = (await res.json()) as { code?: unknown; error?: unknown; rule?: unknown } | null;
+    // A refusal with a `code` (e.g. 'adjusted_tonight') names it there; others in `error`.
+    return { error: text(body?.code) ?? text(body?.error), rule: text(body?.rule) };
   } catch {
     return {};
   }
@@ -173,13 +175,21 @@ interface TodayWeekReply {
   };
   /** Monday first; dates are ISO. No dots while paused. */
   strip: { date: string; isToday: boolean; dot: 'done' | 'today' | 'scheduled' | null }[];
+  /** The plan's goal date, ISO; null for a plan without one. */
+  targetDate: string | null;
 }
 
-/** `GET /today`: 'empty' without a plan, else this Mon–Sun week and today's run (null on a rest day). */
+/** Whether the missed-runs check-in is due (the bell's badge); null without an active plan. */
+export type CheckInState = { due: boolean; missedInARow: number } | null;
+
+/**
+ * `GET /today`: 'empty' without a plan, else this Mon–Sun week and today's run (null on a rest day).
+ * An active plan's reply also says whether the missed-runs check-in is due.
+ */
 export type TodayReply =
   | { state: 'empty' }
-  | (TodayWeekReply & { state: 'planned'; workout: TodayWorkout | null })
-  | (TodayWeekReply & { state: 'completed'; workout: TodayWorkout; result: TodayResult })
+  | (TodayWeekReply & { state: 'planned'; workout: TodayWorkout | null; checkIn: CheckInState })
+  | (TodayWeekReply & { state: 'completed'; workout: TodayWorkout; result: TodayResult; checkIn: CheckInState })
   | (TodayWeekReply & { state: 'paused'; workout: null; paused: TodayPaused });
 
 export function fetchToday(): Promise<TodayReply> {
@@ -270,6 +280,10 @@ export interface PlanReply {
   pausedOn: string | null;
   /** Her local date, ISO. */
   today: string;
+  /** The goal date, ISO; null for a plan without one. */
+  targetDate: string | null;
+  /** Some of her runs now fall after the goal date (e.g. after a resume). */
+  pastTarget: boolean;
   /** ISO: the first day a run she moves or adds can still reach the watch (tomorrow, or the day after from 10pm). */
   earliestChangeDate: string;
   /** 1-based, into `weeks`. */
@@ -388,4 +402,45 @@ export function startPlanGeneration(body: PlanGenerationStart): Promise<PlanGene
 
 export function fetchPlanGeneration(): Promise<PlanGenerationReply> {
   return serverFetch<PlanGenerationReply>('/plan/generate');
+}
+
+/** Her planned runs from tomorrow to 7 days out, before or after a check-in re-plan. */
+export interface CheckInWeek {
+  runs: number;
+  easyRuns: number;
+}
+
+/** Her newest check-in re-plan; `before`/`after` once it's done. Never carries her reason. */
+export interface CheckInRun {
+  status: 'running' | 'done' | 'failed';
+  before?: CheckInWeek;
+  after?: CheckInWeek;
+  /** Once done: how many days the goal date moved (0, 7 or 14), and the new date (ISO) when it moved. */
+  goalShiftDays?: number;
+  newTargetDate?: string;
+}
+
+export interface CheckInReply {
+  checkIn: CheckInState;
+  latest: CheckInRun | null;
+}
+
+/** Why a check-in couldn't start (a 409's code). */
+export type CheckInRefusal = 'not_due' | 'adjusted_tonight' | 'plan_building' | 'running';
+
+export function fetchCheckIn(): Promise<CheckInReply> {
+  return serverFetch<CheckInReply>('/check-in');
+}
+
+/** "Adjust my plan": starts the coach's re-plan in the background; follow it with `fetchCheckIn`. */
+export function startCheckIn(reason: CheckinReason): Promise<{ id: string; status: 'running' }> {
+  return serverFetch<{ id: string; status: 'running' }>('/check-in', {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** "I'm fine — keep it as is": these misses no longer bring up the check-in. */
+export function dismissCheckIn(): Promise<{ checkIn: CheckInState }> {
+  return serverFetch<{ checkIn: CheckInState }>('/check-in/dismiss', { method: 'POST' });
 }

@@ -9,7 +9,8 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from backend.planned_workouts import plan_week
-from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
+from backend.workout_steps import block_seconds
+from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
 # Every other session type is a run, including the database's own types (`run`, `walk`, `long`) in an adjustment.
@@ -28,7 +29,7 @@ def check_shape(value, schema: dict, path: str = "reply") -> list[str]:
     if expected and (not isinstance(value, _TYPES[expected]) or (expected == "integer" and isinstance(value, bool))):
         return [f"{path}: expected {expected}, got {type(value).__name__}"]
     if "enum" in schema and value not in schema["enum"]:
-        return [f"{path}: {value!r} is not one of {', '.join(schema['enum'])}"]
+        return [f"{path}: {value!r} is not one of {', '.join(map(str, schema['enum']))}"]
     problems = []
     if expected == "object":
         properties = schema.get("properties", {})
@@ -208,6 +209,25 @@ def check_new_plan(reply, goal: dict) -> list[str]:
     return problems
 
 
+def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None = None) -> tuple[dict, set]:
+    """The coming week by workout id once `changes` apply (removes dropped, moves on their new date, adds and
+    modifies as their new workout), and the ids of today's missed or skipped workouts (`movable_today`) moved in."""
+    after = {workout_id: dict(item) for workout_id, item in upcoming.items()}
+    moved_from_today = set()
+    for index, change in enumerate(changes):
+        action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
+        if action == "remove":
+            after.pop(workout_id, None)
+        elif action == "move" and workout_id in after:
+            after[workout_id]["date"] = change["date"]
+        elif action == "move" and movable_today and workout_id in movable_today:
+            after[workout_id] = dict(movable_today[workout_id], date=change["date"])
+            moved_from_today.add(workout_id)
+        elif action != "move" and workout is not None:
+            after[workout_id or f"new-{index}"] = dict(workout)
+    return after, moved_from_today
+
+
 def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, hard sessions,
@@ -229,8 +249,7 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
     problems += [f"{workout_id}: changed more than once" for workout_id, count in ids.items() if count > 1]
 
-    after = {workout_id: dict(item) for workout_id, item in upcoming.items()}
-    moved_from_today = set()
+    applied = []  # the changes that name a workout they may change, in order
     for index, change in enumerate(changes):
         action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
         where = f"change {index + 1} ({action} {workout_id or 'new'})"
@@ -265,15 +284,8 @@ def check_adjustment(reply, situation: dict) -> list[str]:
         if action == "remove" and change["date"] != change["from_date"]:
             problems.append(f"{where}: a remove's date must be its from_date")
 
-        if action == "remove":
-            after.pop(workout_id, None)
-        elif action == "move" and workout_id in after:
-            after[workout_id]["date"] = change["date"]
-        elif action == "move":  # today's missed or skipped workout, on its new date
-            after[workout_id] = dict(movable_today[workout_id], date=change["date"])
-            moved_from_today.add(workout_id)
-        elif workout is not None:
-            after[workout_id or f"new-{index}"] = dict(workout)
+        applied.append(change)
+    after, moved_from_today = _week_after(applied, upcoming, movable_today)
 
     # Only problems the changes cause: a coming week that already broke a rule doesn't block every night.
     # Workouts already held (this plan week so far, today's done ones) count in both views.
@@ -325,6 +337,103 @@ def check_adjustment(reply, situation: dict) -> list[str]:
                         "(20% while under 60 min a week)")
     return problems
 
+
+# Never after an injury: hard sessions, and the benchmark (a best effort).
+_INJURY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
+
+
+def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
+    """A goal shift of `shift` days: changes stay in this plan week (the rest moves away), and the restart workouts
+    fill exactly the inserted weeks from `restart_from`: each week at least one run and at most her run days, easy
+    runs no longer than this week's longest, never on a date she skipped, never three run days in a row with the
+    runs held either side."""
+    check_in, workouts = situation["check_in"], reply["restart_workouts"]
+    first = _date(check_in["restart_from"])
+    last = first + timedelta(days=shift - 1)
+    start = _date(situation["plan_start_date"])
+    problems = [f"change {index + 1}: with goal_shift_days {shift}, change only dates before {first}"
+                f" (the runs from {first} move {shift} days later)"
+                for index, change in enumerate(reply["changes"])
+                if any((_date(day) or first) >= first for day in (change["date"], change["from_date"]) if day)]
+    rules = check_in["restart_rules"]
+    skipped = set(check_in["skipped_dates_in_restart"])
+    for workout in workouts:
+        day = _date(workout["date"])
+        where = f"restart workout {workout['date']}"
+        if day is None or not first <= day <= last:
+            problems.append(f"{where}: must be from {first} to {last}")
+            continue
+        if workout["week"] != plan_week(start, day):
+            problems.append(f"{where}: is in week {plan_week(start, day)}, not week {workout['week']}")
+        if workout["date"] in skipped:
+            problems.append(f"{where}: was skipped; leave it free")
+        if workout["session_type"] in (*_INJURY_REFUSED_TYPES, "strength"):
+            problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
+        total_s = block_seconds(workout["blocks"])
+        cap = rules["longest_run_min"]
+        if total_s > cap * 60:
+            problems.append(f"{where}: {round(total_s / 60)} min; at most {cap}, this week's longest run")
+    problems += _one_per_date_problems(workouts) + _watch_steps_problems(workouts)
+    for offset in range(0, shift, 7):
+        week_start = first + timedelta(days=offset)
+        days = [w for w in workouts if week_start <= (_date(w["date"]) or date.min) <= week_start + timedelta(days=6)]
+        name = f"restart week {offset // 7 + 1}"
+        if not _run_dates(days):
+            problems.append(f"{name}: no runs; a restart week needs at least one")
+        problems += _weekly_split_problems(name, days, rules["run_days"], situation["weekly_split"]["strength_days"],
+                                           full=False)
+        problems += _strength_next_to_run_problems(days)
+    # The runs either side: this week's last two days after the changes, and the first two days once moved.
+    removed = {c["workout_id"] for c in reply["changes"] if c["action"] in ("remove", "move")}
+    edge = [{"date": run["date"], "session_type": "run"} for run in check_in["runs_before_restart"]
+            if run["workout_id"] not in removed]
+    edge += [{"date": c["date"], "session_type": "run"} for c in reply["changes"] if c["action"] != "remove"
+             and first - timedelta(days=2) <= (_date(c["date"]) or date.min) < first]
+    edge += [{"date": (_date(day) + timedelta(days=shift)).isoformat(), "session_type": "run"}
+             for day in check_in["runs_from_restart"]]
+    return problems + _three_runs_in_a_row_problems(workouts + edge)
+
+
+def check_check_in(reply, situation: dict) -> list[str]:
+    """Problems with a missed-runs check-in reply for `situation` (which carries `check_in`): the adjustment's own
+    checks, a goal shift from `allowed_goal_shift_days` (with no restart workouts unless it shifts, and restart
+    weeks that pass `_restart_problems` when it does), and after an
+    injury no added run, no longer run and no hard session or benchmark left in the coming week. Never her reason."""
+    problems = check_shape(reply, CHECK_IN_JSON_SCHEMA)
+    if problems:
+        return problems
+    problems = check_adjustment({key: reply[key] for key in ADJUSTMENT_JSON_SCHEMA["properties"]}, situation)
+    check_in = situation["check_in"]
+    shift = reply["goal_shift_days"]
+    if shift not in check_in["allowed_goal_shift_days"]:
+        problems.append(f"goal_shift_days {shift} must be one of "
+                        f"{', '.join(map(str, check_in['allowed_goal_shift_days']))}")
+    if shift == 0 and reply["restart_workouts"]:
+        problems.append("restart_workouts must be empty when goal_shift_days is 0")
+    elif shift > 0 and shift in check_in["allowed_goal_shift_days"]:
+        problems += _restart_problems(reply, situation, shift)
+    if check_in["reason"] != "injury":
+        return problems
+    upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
+    # With a shift, runs from `restart_from` move behind the checked easy restart weeks: they're not this week's.
+    moving_from = check_in.get("restart_from") if shift > 0 else None
+    after, _ = _week_after(reply["changes"], upcoming)
+    for index, change in enumerate(reply["changes"]):
+        action, workout_id, workout = change["action"], change["workout_id"], change["workout"]
+        where = f"change {index + 1} ({action} {workout_id or 'new'})"
+        if action == "add":
+            problems.append(f"{where}: after an injury, add no runs")
+        if action in ("add", "modify") and workout is not None:
+            if workout["session_type"] in _INJURY_REFUSED_TYPES:
+                problems.append(f"{where}: after an injury, no {workout['session_type']} sessions")
+            if action == "modify" and workout_id in upcoming and workout["duration_min"] > upcoming[workout_id][
+                    "duration_min"]:
+                problems.append(f"{where}: after an injury, keep minutes the same or lower "
+                                f"({workout['duration_min']} after {upcoming[workout_id]['duration_min']})")
+    problems += [f"{item['date']}: after an injury, turn this {item['session_type']} session into an easy run or rest"
+                 for item in after.values() if item["session_type"] in _INJURY_REFUSED_TYPES
+                 and (moving_from is None or item["date"] < moving_from)]
+    return problems
 
 
 def check_reschedule(before: list[dict], after: list[dict], split) -> list[tuple[str, str]]:

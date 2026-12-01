@@ -375,8 +375,8 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /activities`, `GET /activities/{id}` | `ActivityHistory` (with `units`, `summary.totalDistance`), `ActivityDetail` (`Activity` + `units`) | CAD-8 (built) |
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
+| `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
-| `POST /check-in` | `CheckinReason` | CAD-44 |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 
 The app's login screens are CAD-11.
@@ -405,6 +405,40 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   the one she paused in; the counts cover the whole plan (done as the pause command counts
   it), unlike `week`'s this-week counts. `streak` = runs done in a row before today; a missed
   or skipped run ends it.
+- An active plan's reply also has `checkIn` = `{due, missedInARow}` (see the check-in below).
+- Planned and paused replies carry `targetDate` (the goal date, ISO; null without one).
+
+**Missed-runs check-in** (`backend/check_in.py`, `check_ins` table). Misses are counted from the nightly
+check's saved results before today, newest first: a done run ends the count, skipped runs and past runs still
+planned are passed over, and only misses after the last check-in (dismissed, running or done) count. At 2 in a
+row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger it.
+
+- `GET /check-in`: `{checkIn: {due, missedInARow} | null, latest: {status, before?, after?, goalShiftDays?,
+  newTargetDate?} | null}`. `latest`
+  is her newest re-plan; `before`/`after` are the planned `{runs, easyRuns}` from tomorrow to 7 days out (the dates the coach may change), from the
+  saved rows. Never her reason.
+- `POST /check-in/dismiss` ("I'm fine" or ✕): saves a dismissal, so these misses stop counting. 200 `{checkIn}`.
+- `POST /check-in` with her reason: 202 `{id, status: running}` and starts the `cadence-plan-generation` Lambda
+  with `{"check_in_id": ...}` only. 400 on a bad reason; 409 `{error, code}` with `code` `not_due`,
+  `adjusted_tonight` (a nightly or check-in change saved since Melbourne midnight), `plan_building` or `running`;
+  503 if the Lambda can't be started. `POST /plan/generate` is refused with 409 while a check-in runs.
+- The worker (`run_check_in`) re-checks that the plan wasn't changed tonight and is still the same plan, asks
+  Claude once (`backend/prompts/check_in.md` after the nightly rules; one retry), checks the reply
+  (`check_check_in`: after an injury no added run, no longer run, no `intervals`, `fartlek` or `benchmark`
+  left), saves it as `check_in` adjustments (kind `missed`) and syncs COROS. A failed check-in saves nothing and
+  doesn't use up the misses, so she can try again.
+- **Goal date shift.** On a plan with a `target_date` the coach may pick `goal_shift_days` 7 or 14: one or two
+  restart weeks from the next plan week's Monday (`restart_from`), filled with its `restart_workouts` (easy runs,
+  1 to her run days a week, none longer than this week's longest, never on a skipped date). Its `changes` then
+  stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later
+  (replace + copy, the shared `shift_planned_workouts_statements` resume uses), a `check_in`/`reschedule`
+  adjustment, later `plan_weeks` renumbered (names stay with their weeks), "Restart week" rows inserted, and
+  `plans.target_date` and `weeks_total` moved. Whole weeks only, so every weekday keeps its runs and rest days;
+  a run that would land on a day she already skipped is dropped (check-ins only: resume moves every run). After an injury, runs from
+  `restart_from` aren't held to the injury rules: they move behind the easy restart weeks. It counts as the night's change: the nightly check still
+  saves results and syncs, but doesn't ask the coach.
+- Her reason is health data: it's sent to Claude only, never in a reply or a log.
+- **Cost:** one paid Opus call per check-in, two if the first reply fails the checks.
 
 **`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's (or her added) planned,
 done, missed or skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm,
@@ -429,9 +463,10 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
 - No active or paused plan: `{"state": "none"}`.
-- Otherwise `{goalType, status, pausedOn, today, earliestChangeDate, currentWeek, totals, weeks}`
-  (`earliestChangeDate`: the first day a run can be moved to or added on, `earliest_change_day`; pause and
-  resume replies carry it too). `weeks` are
+- Otherwise `{goalType, status, pausedOn, today, earliestChangeDate, targetDate, pastTarget, currentWeek, totals,
+  weeks}` (`earliestChangeDate`: the first day a run can be moved to or added on, `earliest_change_day`; pause
+  and resume replies carry it too). `targetDate` is the goal date (null without one); `pastTarget` is true when
+  a run that isn't skipped falls after it (e.g. after a resume, which leaves the date alone). `weeks` are
   Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
   have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
   the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).

@@ -22,13 +22,15 @@ from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database
 from backend.plan_generation import format_workout_lines
 from backend.planned_workouts import (
-    copied_workout_insert, plan_week, planned_minutes, planner_workout_insert, read_day_workouts, read_held_workouts,
-    read_planned_workouts, read_skipped_workouts, read_workout_for_copy, replace_workout_update,
+    adjustment_insert, copied_workout_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
+    read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
+    read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
+from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
-from backend.workout_planner import format_failure
+from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.workout_planners.claude import ask_claude
 
@@ -106,21 +108,16 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
     return ask_claude(creds, lambda planner: planner.adjust_plan(situation), client)
 
 
-def _active_plan(database: Database, user_id: str) -> dict | None:
-    rows = database.execute("SELECT id, start_date, days_per_week, strength_days_per_week FROM plans"
-                            " WHERE user_id = ? AND status = 'active'", (user_id,))
-    return rows[0] if rows else None  # at most one: the one_active_plan index
-
-
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
-                    coros: CorosSession) -> dict | None:
+                    coros: CorosSession, check_in: dict | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
     and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet).
     Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
-    `skipped_runs`, which the planner can't change. Reasons go to the planner only."""
-    plan = _active_plan(database, user_id)
+    `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
+    `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is."""
+    plan = read_active_plan(database, user_id)
     if plan is None:
         return None
     start = date.fromisoformat(plan["start_date"])
@@ -177,14 +174,14 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     # in a row: changes land from tomorrow, so yesterday-today-tomorrow is the only run of three reaching back.
     # Each item carries its own week, so last week's run doesn't count in this week's cap. Runs she did without a
     # Cadence entry (done one-offs, no plan) count too: a run from Runna's entry is still a run day.
-    week_start = min(start + timedelta(weeks=week(today.isoformat()) - 1), yesterday)
+    week_start = min(plan_week_start(start, today), yesterday)
     week_so_far = [held_item(row)
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] in (plan["id"], None)]
     life_events = database.execute(
         "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
         " AND (end_date IS NULL OR end_date >= ?) ORDER BY start_date", (user_id, today.isoformat(), today.isoformat()))
-    return {
+    situation = {
         "today": today.isoformat(),
         "is_sunday": today.weekday() == 6,
         "plan_start_date": plan["start_date"],
@@ -205,23 +202,60 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         ],
         "skipped_runs": skipped_runs,
     }
+    if check_in is not None:
+        situation["check_in"] = dict(check_in, **_restart_facts(database, user_id, plan, today, split.run_days))
+    return situation
 
 
-def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
-                     now: datetime) -> list[dict]:
-    """Save a checked adjustment in one transaction: one `adjustments` row per change, the old runs replaced
-    (today's missed or skipped run keeps its status), then the new runs. Returns each change's {action, kind, from_date, date}."""
+RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned minutes at all
+
+
+def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
+    """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
+    day of the next plan week they'd start on, her run days and the longest run of this plan week (each restart
+    run's cap), the dates she skipped in the 14 days from there, and the runs either side of that day (for three
+    run days in a row)."""
+    start = date.fromisoformat(plan["start_date"])
+    restart_from = plan_week_start(start, today) + timedelta(weeks=1)
+    week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
+                                   (restart_from - timedelta(days=1)).isoformat())
+    longest = max((planned_minutes(row) or 0 for row in week_rows), default=0)
+    if not longest:  # nothing planned this week: hold restart runs to her shortest run in the plan
+        plan_minutes = [planned_minutes(row) or 0 for row in read_plan_workouts(
+            database, user_id, plan["id"], plan["start_date"], "9999-12-31")]
+        longest = min((minutes for minutes in plan_minutes if minutes), default=RESTART_RUN_FALLBACK_MIN)
+    skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
+                                    (restart_from + timedelta(days=13)).isoformat())
+    before = read_held_workouts(database, user_id, (restart_from - timedelta(days=2)).isoformat(),
+                                (restart_from - timedelta(days=1)).isoformat())
+    moving = read_planned_workouts(database, user_id, restart_from.isoformat(),
+                                   (restart_from + timedelta(days=1)).isoformat())
+    return {
+        "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
+        "restart_from": restart_from.isoformat(),
+        "restart_rules": {"run_days": run_days, "longest_run_min": max(round(longest), 1)},
+        "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
+        "runs_before_restart": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
+                                if row["plan_id"] in (plan["id"], None)
+                                and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+        "runs_from_restart": [row["scheduled_date"] for row in moving if row["plan_id"] == plan["id"]
+                              and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+    }
+
+
+def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
+                          source: str = "nightly") -> list[tuple[str, tuple]]:
+    """A checked adjustment's statements for one `database.batch`: one `adjustments` row per change (from `source`:
+    'nightly' or 'check_in'), the old runs replaced (today's missed or skipped run keeps its status), then the new
+    runs. None when it changes nothing."""
     if adjustment["no_change"]:
         return []
     created_at = now.astimezone(timezone.utc).isoformat(timespec="seconds")
     records, replaced, inserts = [], [], []
     for change in adjustment["changes"]:
         adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
-        records.append((
-            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " VALUES (?, ?, ?, 'nightly', ?, ?, 1, ?)",
-            (adjustment_id, user_id, plan_id, change["kind"], change["reason"], created_at),
-        ))
+        records.append(adjustment_insert(adjustment_id, user_id, plan_id, source, change["kind"], change["reason"],
+                                         True, created_at))
         if action != "add":
             replaced.append(replace_workout_update(workout_id))  # a no-op on today's missed or skipped row
         if action == "move":
@@ -232,24 +266,36 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
                                                  change["reason"], created_at))
         elif action in ("add", "modify"):
             inserts.append(planner_workout_insert(change["workout"], user_id, plan_id, adjustment_id, created_at))
-    database.batch(records + replaced + inserts)  # old rows first: the one-live-workout-per-day index
+    return records + replaced + inserts  # old rows first: the one-live-workout-per-day index
+
+
+def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
+                     now: datetime) -> list[dict]:
+    """Save a checked adjustment in one transaction (`adjustment_statements`). Returns each change's
+    {action, kind, from_date, date}."""
+    statements = adjustment_statements(database, user_id, plan_id, adjustment, now)
+    if statements:
+        database.batch(statements)
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
 def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
-    """Whether the nightly check already saved an adjustment since midnight (Melbourne) of `now`'s day."""
+    """Whether the nightly check or a missed-runs check-in already saved an adjustment since midnight (Melbourne)
+    of `now`'s day: either counts as that night's change."""
     midnight = datetime.combine(now.astimezone(MELBOURNE).date(), time.min, tzinfo=MELBOURNE)
     since = midnight.astimezone(timezone.utc).isoformat(timespec="seconds")
     return bool(database.execute(
-        "SELECT id FROM adjustments WHERE user_id = ? AND source = 'nightly' AND created_at >= ? LIMIT 1",
+        "SELECT id FROM adjustments WHERE user_id = ? AND source IN ('nightly', 'check_in') AND created_at >= ? LIMIT 1",
         (user_id, since)))
 
 
 def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
-    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. Read-only."""
-    if adjusted_tonight(database, user_id, now or datetime.now(timezone.utc)):
+    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. A check-in
+    still running doesn't hold the night: it may fail, and the first change saved wins (`adjust_tonight`). Read-only."""
+    now = now or datetime.now(timezone.utc)
+    if adjusted_tonight(database, user_id, now):
         return "already adjusted tonight"
-    if _active_plan(database, user_id) is None:
+    if read_active_plan(database, user_id) is None:
         return "no active plan"
     return None
 
@@ -283,7 +329,10 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     result = adjust_plan(creds, situation, client)
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
-    plan_id = _active_plan(database, user_id)["id"]
+    # A check-in can save while the coach answers (minutes): one change a night, so the first one saved wins.
+    if adjusted_tonight(database, user_id, now):
+        return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
+    plan_id = read_active_plan(database, user_id)["id"]
     return AdjustmentOutcome(True, "ok", apply_adjustment(database, user_id, plan_id, result["adjustment"], now))
 
 

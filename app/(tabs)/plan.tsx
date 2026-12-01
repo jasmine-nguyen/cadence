@@ -127,6 +127,12 @@ export default function Plan() {
                 {view.goalTitle}
               </Text>
             ) : null}
+            {view?.goalLabel ? (
+              <Text variant="bodySmall" color="textSecondary">
+                {view.goalLabel}
+                {view.pastTarget ? ' · your runs now go past this date' : ''}
+              </Text>
+            ) : null}
           </View>
           {view ? <PausePill paused={paused} onPress={() => setPauseOpen(true)} /> : null}
         </View>

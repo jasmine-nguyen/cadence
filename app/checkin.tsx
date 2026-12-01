@@ -1,9 +1,20 @@
-import React, { useState } from 'react';
-import { View, Pressable, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { View, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, SelectRow, GradientTile } from '@/components';
+import { Text, Button, SelectRow, GradientTile, Screen, ServerLoadState, ErrorBanner } from '@/components';
 import { X, MessageCircle, Check, Trophy } from '@/components/icons';
+import {
+  CheckInRefusal,
+  CheckInWeek,
+  dismissCheckIn,
+  fetchCheckIn,
+  loginRefused,
+  ServerError,
+  startCheckIn,
+} from '@/api/server';
+import { useStore } from '@/state/store';
+import { dayMonth } from '@/state/dates';
 import { CheckinReason } from '@/state/types';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
@@ -13,14 +24,207 @@ const REASONS: { value: CheckinReason; label: string }[] = [
   { value: 'injury', label: 'A niggle or minor injury' },
 ];
 
-/** Missed-session check-in — prompt (reasons) → adjusted (what changed). */
+const POLL_MS = 2000;
+/** How long the screen waits on the coach before saying to check back later. */
+const WAIT_MS = 60_000;
+
+/** One plain line for each reason the server won't start a check-in right now. */
+const REFUSALS: Partial<Record<CheckInRefusal, { title: string; message: string }>> = {
+  adjusted_tonight: {
+    title: 'Your plan was just updated',
+    message: 'Your plan was just updated tonight. Check in again tomorrow.',
+  },
+  plan_building: { title: 'Hang tight', message: 'Your new plan is still being built.' },
+};
+
+/** The screens that are one line and a button. */
+const EMPTY_STATES = {
+  notDue: {
+    title: "You're on track",
+    message: "No check-in needed. I'll ask if a couple of runs slip by.",
+  },
+  failed: {
+    title: "Couldn't reshape your week",
+    message: 'Nothing was changed. Try again in a moment.',
+  },
+  slow: {
+    title: 'Still working on it',
+    message: 'The coach is still reshaping your week. Check back in a few minutes.',
+  },
+  // Saved, but its before/after summary wasn't.
+  updated: {
+    title: 'Plan reshaped for you',
+    message: 'Your plan was updated. Open the Plan tab to see your week.',
+  },
+};
+type EmptyPhase = keyof typeof EMPTY_STATES;
+
+type Phase =
+  | { name: 'loading' }
+  | { name: 'error' }
+  | { name: 'running' }
+  | { name: EmptyPhase }
+  | { name: 'prompt'; missed: number }
+  | { name: 'refused'; refusal: CheckInRefusal }
+  | {
+      name: 'done';
+      before: CheckInWeek;
+      after: CheckInWeek;
+      goalShiftDays: number;
+      newTargetDate?: string;
+    };
+
+const isEmptyPhase = (phase: Phase): phase is { name: EmptyPhase } => phase.name in EMPTY_STATES;
+
+/** "4 runs", "2 easy runs", "rest". */
+function weekRuns({ runs, easyRuns }: CheckInWeek): string {
+  if (runs === 0) return 'rest';
+  return `${runs}${easyRuns === runs ? ' easy' : ''} run${runs === 1 ? '' : 's'}`;
+}
+
+/** Missed-session check-in — prompt (reasons) → the coach reshapes the week → adjusted (before vs after). */
 export default function Checkin() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { signOut } = useStore();
   const [reason, setReason] = useState<CheckinReason>('low-energy');
-  const [adjusted, setAdjusted] = useState(false);
+  const [phase, setPhase] = useState<Phase>({ name: 'loading' });
+  const [dismissFailed, setDismissFailed] = useState(false);
+  const mounted = useRef(true);
 
-  if (adjusted) {
+  const failed = useCallback(
+    async (e: unknown, fallback: Phase) => {
+      if (loginRefused(e)) await signOut();
+      else if (mounted.current) setPhase(fallback);
+    },
+    [signOut],
+  );
+
+  const load = useCallback(async () => {
+    setPhase({ name: 'loading' });
+    try {
+      const { checkIn, latest } = await fetchCheckIn();
+      if (!mounted.current) return;
+      if (latest?.status === 'running') setPhase({ name: 'running' });
+      else if (checkIn?.due) setPhase({ name: 'prompt', missed: checkIn.missedInARow });
+      else setPhase({ name: 'notDue' });
+    } catch (e) {
+      await failed(e, { name: 'error' });
+    }
+  }, [failed]);
+
+  useEffect(() => {
+    mounted.current = true;
+    void load();
+    return () => {
+      mounted.current = false;
+    };
+  }, [load]);
+
+  // Follow the coach's re-plan until it's done or failed.
+  useEffect(() => {
+    if (phase.name !== 'running') return;
+    let stopped = false;
+    const giveUpAt = Date.now() + WAIT_MS;
+    const timer = setInterval(async () => {
+      if (Date.now() > giveUpAt) {
+        stopped = true;
+        clearInterval(timer);
+        setPhase({ name: 'slow' });
+        return;
+      }
+      try {
+        const { latest } = await fetchCheckIn();
+        if (stopped || !latest || latest.status === 'running') return;
+        if (latest.status === 'done' && latest.before && latest.after) {
+          setPhase({
+            name: 'done',
+            before: latest.before,
+            after: latest.after,
+            goalShiftDays: latest.goalShiftDays ?? 0,
+            newTargetDate: latest.newTargetDate,
+          });
+        } else setPhase({ name: latest.status === 'done' ? 'updated' : 'failed' });
+      } catch (e) {
+        if (!stopped) await failed(e, { name: 'failed' });
+      }
+    }, POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [phase.name, failed]);
+
+  const adjust = async () => {
+    setPhase({ name: 'running' });
+    try {
+      await startCheckIn(reason);
+    } catch (e) {
+      const code = e instanceof ServerError && e.status === 409 ? (e.code as CheckInRefusal) : undefined;
+      if (code === 'running') return; // already reshaping: keep following it
+      if (code === 'not_due') setPhase({ name: 'notDue' });
+      else if (code && REFUSALS[code]) setPhase({ name: 'refused', refusal: code });
+      else await failed(e, { name: 'failed' });
+    }
+  };
+
+  // ✕ and "I'm fine" both keep the plan: these misses stop bringing the check-in up.
+  const dismiss = async () => {
+    setDismissFailed(false);
+    try {
+      await dismissCheckIn();
+    } catch (e) {
+      if (loginRefused(e)) await signOut();
+      else if (mounted.current) setDismissFailed(true); // not saved: stay, so the badge coming back isn't a surprise
+      return;
+    }
+    router.back();
+  };
+
+  if (phase.name === 'loading' || phase.name === 'error') {
+    return (
+      <Screen>
+        <ServerLoadState state={phase.name} onRetry={() => void load()} />
+      </Screen>
+    );
+  }
+
+  if (phase.name === 'refused' || isEmptyPhase(phase)) {
+    const close = { label: 'OK', onPress: () => router.back() };
+    const actions = {
+      notDue: close,
+      slow: close,
+      failed: { label: 'Try again', onPress: () => void load() },
+      updated: {
+        label: 'See my updated week',
+        onPress: () => router.replace('/(tabs)/plan'),
+      },
+    };
+    const empty =
+      phase.name === 'refused'
+        ? { ...REFUSALS[phase.refusal]!, action: close }
+        : { ...EMPTY_STATES[phase.name], action: actions[phase.name] };
+    return (
+      <Screen>
+        <ServerLoadState state="empty" empty={empty} />
+      </Screen>
+    );
+  }
+
+  if (phase.name === 'running') {
+    return (
+      <Screen>
+        <View style={styles.reshaping}>
+          <ActivityIndicator color={colors.accentCyan} />
+          <Text variant="body" color="textSecondary" center>
+            Reshaping your week…
+          </Text>
+        </View>
+      </Screen>
+    );
+  }
+
+  if (phase.name === 'done') {
     return (
       <View style={styles.root}>
         <View style={[styles.adjustedTop, { paddingTop: insets.top + 24 }]}>
@@ -31,14 +235,16 @@ export default function Checkin() {
             Plan reshaped for you
           </Text>
           <Text variant="body" color="textSecondary" center style={styles.lead}>
-            I've eased this week back and pushed your 5K goal out by a few days. You're still on track.
+            {phase.newTargetDate
+              ? "I've eased this week back and added a gentle restart, so your goal moves a little later."
+              : "I've eased this week back so you can restart gently. You're still on track."}
           </Text>
         </View>
 
         <View style={styles.beforeAfterCard}>
           <View style={styles.beforeRow}>
             <Text variant="meta" weight="500" color="textMuted" style={styles.strike}>
-              This week · 4 runs
+              Coming week · {weekRuns(phase.before)}
             </Text>
             <Text variant="meta" color="textMuted">
               before
@@ -51,7 +257,7 @@ export default function Checkin() {
               </View>
               <View>
                 <Text variant="cardTitle" weight="700" style={styles.afterTitle}>
-                  This week · 2 easy runs
+                  Coming week · {weekRuns(phase.after)}
                 </Text>
                 <Text variant="meta" color="accentGreen">
                   lighter restart
@@ -64,17 +270,20 @@ export default function Checkin() {
           </View>
         </View>
 
-        <View style={styles.goalCard}>
-          <Trophy size={20} color={colors.gold} strokeWidth={1.9} />
-          <View>
-            <Text variant="bodySmall" weight="600">
-              5K goal → 20 Aug
-            </Text>
-            <Text variant="meta" color="textSecondary">
-              moved 11 days later
-            </Text>
+        {phase.newTargetDate ? (
+          <View style={styles.goalCard}>
+            <Trophy size={20} color={colors.gold} strokeWidth={1.9} />
+            <View>
+              <Text variant="bodySmall" weight="600">
+                Goal → {dayMonth(phase.newTargetDate)}
+              </Text>
+              <Text variant="meta" color="textSecondary">
+                moved {phase.goalShiftDays / 7} week
+                {phase.goalShiftDays === 7 ? '' : 's'} later
+              </Text>
+            </View>
           </View>
-        </View>
+        ) : null}
 
         <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
           <Button label="See my updated week" onPress={() => router.replace('/(tabs)/plan')} />
@@ -86,7 +295,7 @@ export default function Checkin() {
   return (
     <View style={styles.root}>
       <View style={[styles.closeRow, { paddingTop: insets.top + 12 }]}>
-        <Pressable hitSlop={12} onPress={() => router.back()} accessibilityLabel="Dismiss">
+        <Pressable hitSlop={12} onPress={() => void dismiss()} accessibilityLabel="Dismiss">
           <X size={24} color={colors.textSecondary} strokeWidth={2} />
         </Pressable>
       </View>
@@ -99,8 +308,8 @@ export default function Checkin() {
           Life happens — let's regroup
         </Text>
         <Text variant="body" color="textSecondary" center style={styles.lead}>
-          You've missed the last 3 sessions. No guilt here — tell me what's going on and I'll reshape
-          the week so it still fits.
+          You've missed the last {phase.missed} sessions. No guilt here — tell me what's going on and I'll reshape the
+          week so it still fits.
         </Text>
       </View>
 
@@ -108,11 +317,19 @@ export default function Checkin() {
         {REASONS.map((r) => (
           <SelectRow key={r.value} label={r.label} selected={reason === r.value} onPress={() => setReason(r.value)} />
         ))}
+        {dismissFailed ? (
+          <ErrorBanner
+            title="Couldn't save that"
+            message="Your plan stays as it is, but I'll keep asking until this is saved. Check your connection and try again."
+            retryLabel="Try again"
+            onRetry={() => void dismiss()}
+          />
+        ) : null}
       </View>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
-        <Button label="Adjust my plan" onPress={() => setAdjusted(true)} />
-        <Pressable style={styles.keep} onPress={() => router.back()} hitSlop={6}>
+        <Button label="Adjust my plan" onPress={() => void adjust()} />
+        <Pressable style={styles.keep} onPress={() => void dismiss()} hitSlop={6}>
           <Text variant="body" weight="600" color="textSecondary">
             I'm fine — keep it as is
           </Text>
@@ -124,8 +341,19 @@ export default function Checkin() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  reshaping: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    paddingBottom: 80,
+  },
   closeRow: { paddingHorizontal: 24, alignItems: 'flex-end' },
-  promptTop: { paddingHorizontal: screenPadding.form, paddingTop: 20, alignItems: 'center' },
+  promptTop: {
+    paddingHorizontal: screenPadding.form,
+    paddingTop: 20,
+    alignItems: 'center',
+  },
   avatar: { marginBottom: 22 },
   h1: { fontSize: 25, marginBottom: 12, lineHeight: 31 },
   lead: { lineHeight: 24 },
@@ -138,7 +366,11 @@ const styles = StyleSheet.create({
   },
   keep: { alignItems: 'center', paddingTop: 12 },
 
-  adjustedTop: { paddingHorizontal: screenPadding.form, alignItems: 'center', paddingBottom: 4 },
+  adjustedTop: {
+    paddingHorizontal: screenPadding.form,
+    alignItems: 'center',
+    paddingBottom: 4,
+  },
   successDisc: {
     width: 64,
     height: 64,
@@ -165,7 +397,12 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.stroke,
   },
   strike: { textDecorationLine: 'line-through' },
-  afterRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14 },
+  afterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 14,
+  },
   afterLeft: { flexDirection: 'row', alignItems: 'center', gap: 11 },
   afterTile: {
     width: 34,

@@ -9,7 +9,7 @@ each skip's reason) is for the nightly check and its planner only.
 
 import json
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 from backend.db import Database
 from backend.workout_steps import block_seconds, coros_steps
@@ -43,6 +43,14 @@ _LIVE_HELD_SQL = _LIVE_SELECT_SQL.format(
     extra_columns="", statuses="'planned', 'done'", one_offs="", order="w.scheduled_date")
 _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.skip_reason", statuses="'skipped'", one_offs="", order="w.scheduled_date")
+
+
+def read_active_plan(database: Database, user_id: str) -> dict | None:
+    """The user's active plan (id, start_date, target_date, days_per_week, strength_days_per_week), or None; a paused
+    one isn't."""
+    rows = database.execute("SELECT id, start_date, target_date, days_per_week, strength_days_per_week FROM plans"
+                            " WHERE user_id = ? AND status = 'active'", (user_id,))
+    return rows[0] if rows else None  # at most one: the one_active_plan index
 
 
 def read_planned_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
@@ -110,9 +118,45 @@ def replace_workout_update(workout_id: str) -> tuple[str, tuple]:
     return "UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (workout_id,)
 
 
+def shift_planned_workouts_statements(database: Database, user_id: str, plan_id: str, from_date: str, days: int,
+                                      adjustment_id: str, now: str, keep_off_skipped_days: bool = False,
+                                      ) -> tuple[list[tuple[str, tuple]], list[str]]:
+    """Move every planned run of the plan from `from_date` (ISO) on `days` later: (statements for `database.batch`,
+    the new dates in order). Old rows are replaced first, then copies carrying `adjustment_id` keep their WHY TODAY.
+    With `keep_off_skipped_days` (check-ins), a run that would land on a day she skipped is dropped, not moved:
+    that day stays free. Resume leaves it off and moves every run."""
+    rows = database.execute(
+        f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM workouts"
+        " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
+        (plan_id, from_date),
+    )
+    skipped = {row["scheduled_date"] for row in rows if row["status"] == "skipped" and keep_off_skipped_days}
+    planned = [row for row in rows if row["status"] == "planned"]
+    moved = [(row, (date.fromisoformat(row["scheduled_date"]) + timedelta(days=days)).isoformat()) for row in planned]
+    # Old rows first: the one-live-workout-per-day index would refuse a new row on a still-planned day.
+    statements = [replace_workout_update(row["id"]) for row, _ in moved]
+    kept = [(row, day) for row, day in moved if day not in skipped]
+    statements += [copied_workout_insert(row, user_id, plan_id, adjustment_id, day, row["why_today"], now)
+                   for row, day in kept]
+    return statements, [day for _, day in kept]
+
+
 def plan_week(start: date, day: date) -> int:
     """The plan week `day` falls in, week 1 being the 7 days from `start`; 0 or less before the plan starts."""
     return (day - start).days // 7 + 1
+
+
+def plan_week_start(start: date, day: date) -> date:
+    """The first day of the plan week `day` falls in."""
+    return start + timedelta(weeks=plan_week(start, day) - 1)
+
+
+def adjustment_insert(adjustment_id: str, user_id: str, plan_id: str, source: str, kind: str, reason: str,
+                      used_ai: bool, created_at: str) -> tuple[str, tuple]:
+    """One `adjustments` row as a statement for `database.batch`."""
+    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (adjustment_id, user_id, plan_id, source, kind, reason, int(used_ai), created_at))
 
 
 def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
