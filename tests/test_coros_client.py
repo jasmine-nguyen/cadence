@@ -8,7 +8,6 @@ Only the system boundary is faked: coros-mcp, as an in-memory calendar put in
 import json
 import sys
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
@@ -18,6 +17,7 @@ from tests.support.fake_coros_api import (
     RUN_LAP_DETAIL,
     RUN_LAP_SPLITS,
     FakeCorosCalendar,
+    daily_record,
     easy_run_steps,
     melbourne_day,
     melbourne_today,
@@ -223,8 +223,8 @@ def test_one_session_signs_in_once_for_a_list_an_add_and_a_remove(monkeypatch):
 def test_a_session_reads_daily_records_for_the_days_asked_on_its_one_sign_in(monkeypatch):
     # [A10] The nightly adjustment reads the last 7 days' signals on the same sign-in as the calendar.
     coros = FakeCorosCalendar()
-    coros.daily_records = [SimpleNamespace(date=_day().strftime("%Y%m%d"), avg_sleep_hrv=48.0, baseline=52.0,
-                                           rhr=58, training_load=31, training_load_ratio=0.9)]
+    coros.daily_records = [daily_record(_day(), sleep_hrv=48.0, baseline=52.0, interval_list=(44, 49, 55, 60),
+                                        rhr=58, training_load=31, training_load_ratio=0.9)]
     coros.install(monkeypatch)
     first = _day() - timedelta(days=6)
 
@@ -235,8 +235,8 @@ def test_a_session_reads_daily_records_for_the_days_asked_on_its_one_sign_in(mon
     daily = session.list_daily_records(first, _day())
 
     assert coros.daily_calls == [(first.strftime("%Y%m%d"), _day().strftime("%Y%m%d"))]
-    assert daily == [{"date": _day().isoformat(), "sleep_hrv": 48.0, "hrv_baseline": 52.0, "rhr": 58,
-                      "training_load": 31, "load_ratio": 0.9}]
+    assert daily == [{"date": _day().isoformat(), "sleep_hrv": 48.0, "hrv_baseline": 52.0,
+                      "hrv_range": [44, 49, 55, 60], "rhr": 58, "training_load": 31, "load_ratio": 0.9}]
     assert len(coros.login_calls) == 1
 
 def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(monkeypatch):
@@ -342,8 +342,8 @@ def _read(coros, monkeypatch):
 def test_reader_reads_28_days_and_next_7_without_mobile_login(monkeypatch):
     coros = FakeCorosCalendar()
     coros.add_activity(-3, minutes=30, distance_km=2.4, name="Morning run")
-    coros.daily_records = [SimpleNamespace(date=_ymd(-1), avg_sleep_hrv=48.0, baseline=52.0, rhr=58,
-                                           training_load=31, training_load_ratio=0.9)]
+    coros.daily_records = [daily_record(melbourne_today() - timedelta(days=1), sleep_hrv=48.0, baseline=52.0,
+                                        interval_list=None, rhr=58, training_load=31, training_load_ratio=0.9)]
     coros.add_existing(2, "Easy 30", 1800)
     coros.add_existing(20, "Later", 1800)  # outside the plan week
 
@@ -358,8 +358,8 @@ def test_reader_reads_28_days_and_next_7_without_mobile_login(monkeypatch):
             {"date": melbourne_day(-3),"sport_name": "Running", "minutes": 30, "distance_km": 2.4, "avg_hr": 135,
              "max_hr": 150, "training_load": 30, "name": "Morning run"}
         ],
-        "daily": [{"date": melbourne_day(-1),"sleep_hrv": 48.0, "hrv_baseline": 52.0, "rhr": 58, "training_load": 31,
-                   "load_ratio": 0.9}],
+        "daily": [{"date": melbourne_day(-1),"sleep_hrv": 48.0, "hrv_baseline": 52.0, "hrv_range": None, "rhr": 58,
+                   "training_load": 31, "load_ratio": 0.9}],
         "planned": [{"date": melbourne_day(2),"name": "Easy 30", "planned_min": 30}],
         "sleep_available": False,
     }

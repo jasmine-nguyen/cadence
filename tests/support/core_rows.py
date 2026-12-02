@@ -1,6 +1,6 @@
 """Shared row builders for the core tables (each returns an (sql, params) pair for `execute` / `batch`),
-`seed_user_with_plan` (migrate, then save a user with a plan), and small readers for what tests check
-after a pause or resume."""
+`new_user` (migrate, then save a user with no plan), `seed_user_with_plan` (migrate, then save a user with a plan),
+and small readers for what tests check after a pause or resume."""
 
 import uuid
 
@@ -39,6 +39,14 @@ def plan_row(plan_id, user_id, status="active", days_per_week=4, start_date="202
         f"INSERT INTO plans ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
         tuple(columns.values()),
     )
+
+
+def new_user(database):
+    """Migrate, then save one user with no plan. Returns the user_id."""
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.execute(*user_row(user_id))
+    return user_id
 
 
 def seed_user_with_plan(database, *workouts, **plan_overrides):

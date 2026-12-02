@@ -215,6 +215,15 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   per-step laps) has its other laps cut into km, assuming even pace inside a lap. A failed lap read prints `splits: not available
   for one run`, saves the run without splits and never fails the night; a rerun fills them
   in, and never clears saved ones.
+- **Recovery signals** (`recovery_signals.py`): every night the last 7 days' COROS daily records
+  (sleep HRV, its baseline, its normal range as sent, resting HR, training load, load ratio) are
+  saved in `daily_signals`, one row per day; a rerun overwrites. A failed read prints
+  `daily signals: not available (<error type>)` and the night carries on with the days saved before.
+  Health data: the values are never printed. A practice run prints `would save daily signals for N days`.
+  `summarise_recovery` turns the last 7 days into a plain-code summary (every limit in the constants
+  block at the top of the file): poor on any one sign (sleep HRV under 90% of its baseline on 2 of
+  the last 3 nights, resting HR 5+ bpm over the earlier days' average, load ratio 1.5+). A missing
+  value is never a sign.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
@@ -231,10 +240,14 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   activities are listed as `extra`.
 - **Planner:** needed on Sundays, or when anything is partial or missed, an
   unplanned run was done, or she skipped today's run in the app (the `saved:` line adds
-  `, N skipped`; never the reason). Unplanned walks and strength are listed but don't trigger it.
+  `, N skipped`; never the reason), or with poor recovery when the active plan holds an intervals,
+  fartlek, benchmark or long run in the next 3 days (no reason printed). Unplanned walks and strength
+  are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
   When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude
-  today's outcomes, this plan week so far, the coming 7 days, the last 7 days of COROS signals,
+  today's outcomes, this plan week so far, the coming 7 days, the recovery summary of the saved
+  last 7 days (never the raw days; with poor recovery the checks keep the next 3 days easy or rest,
+  nothing added or made longer, kind `fatigue`),
   today's life events, today's unplanned runs (date, sport, minutes only) and her skips with
   their reasons: today's as a movable outcome, the last 6 days' and coming week's as
   `skipped_runs`. Each reason gets its own prompt rule (too busy: move it; not up to it: go
@@ -246,7 +259,7 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   `adjusted: <action> <kind> <from> → <date>` line per change, or `run_nightly: no change`;
   reasons never go to the logs. Once a night: after a saved nightly adjustment the same
   (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
-  (a no-change night asks again). A failed planner call or an unreadable COROS daily read saves
+  (a no-change night asks again). A failed planner call saves
   nothing, still syncs the unchanged week, then exits 1 with
   `run_nightly: planner failed (status=…)` so the failure alarm emails.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)

@@ -1,6 +1,6 @@
 """Claude's nightly plan adjustment: ask whether tonight's plan needs changing, and save the checked changes.
 
-`adjust_tonight` builds tonight's data from the database and COROS (`build_situation`), asks the planner, and
+`adjust_tonight` builds tonight's data from the database (`build_situation`), asks the planner, and
 saves each change in one transaction (`apply_adjustment`): old runs become 'replaced', new runs carry the
 change's adjustment and its reason as WHY TODAY. The calendar sync then puts the changes on COROS.
 
@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
-from backend.coros_client import MELBOURNE, CorosSession
+from backend.coros_client import MELBOURNE
 from backend.db import Database
 from backend.plan_generation import format_workout_lines
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
@@ -28,6 +28,7 @@ from backend.planned_workouts import (
     read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES
+from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
@@ -35,8 +36,9 @@ from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.workout_planners.claude import ask_claude
 
+# Example nights' last 3 days (oldest first), summarised the same way as a real night's (`summarise_recovery`).
 _NORMAL_DAILY = [{"sleep_hrv": 56, "hrv_baseline": 55, "rhr": 58, "training_load": 35, "load_ratio": 1.0}] * 3
-_LOW_DAILY = [
+_LOW_DAILY = [  # HRV low every night and a high load ratio
     {"sleep_hrv": 46, "hrv_baseline": 55, "rhr": 61, "training_load": 62, "load_ratio": 1.5},
     {"sleep_hrv": 44, "hrv_baseline": 55, "rhr": 62, "training_load": 65, "load_ratio": 1.55},
     {"sleep_hrv": 43, "hrv_baseline": 55, "rhr": 62, "training_load": 66, "load_ratio": 1.6},
@@ -69,8 +71,8 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
              "session_type": session_type, "title": title, "duration_min": minutes}
             for offset, session_type, title, minutes in _WEEK
         ],
-        "daily": [dict(day, date=(today - timedelta(days=back)).isoformat())
-                  for back, day in zip((2, 1, 0), daily)],
+        "recovery": summarise_recovery([dict(day, date=(today - timedelta(days=back)).isoformat())
+                                        for back, day in zip((2, 1, 0), daily)], today),
         "life_events": [],
         "unplanned_runs": [],
         "weekly_split": {"run_days": 4, "strength_days": 0},  # Jas's split
@@ -115,9 +117,10 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
 
 
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
-                    coros: CorosSession, check_in: dict | None = None) -> dict | None:
+                    check_in: dict | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
     and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet).
+    Recovery is the plain-code summary of the saved last 7 days (`recovery`), never the raw days.
     Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
@@ -200,7 +203,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "today_outcomes": today_outcomes,
         "week_so_far": week_so_far,
         "upcoming": upcoming,
-        "daily": coros.list_daily_records(today - timedelta(days=6), today),
+        "recovery": summarise_recovery(read_daily_signals(
+            database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today), today),
         "life_events": life_events,
         "unplanned_runs": [{"date": run["date"], "sport_name": run["sport_name"], "minutes": run["minutes"]}
                            for run in comparison.unplanned_runs],
@@ -324,19 +328,20 @@ class AdjustmentOutcome:
 
 
 def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
-                   coros: CorosSession, client=None, now: datetime | None = None) -> AdjustmentOutcome:
+                   client=None, now: datetime | None = None) -> AdjustmentOutcome:
     """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
 
     Skips (ok) when tonight was already adjusted or there's no active plan. Not ok when tonight's data can't be
-    read or the planner fails: nothing is saved then.
+    read from the database (no COROS call here: recovery comes from the saved daily signals) or the planner fails:
+    nothing is saved then.
     """
     now = now or datetime.now(timezone.utc)
     skip = planner_skip_reason(database, user_id, now)
     if skip:
         return AdjustmentOutcome(True, "skipped", skipped_reason=skip)
     try:
-        situation = build_situation(database, user_id, today, comparison, coros)
-    except Exception as error:  # the COROS daily read: its text may hold account details
+        situation = build_situation(database, user_id, today, comparison)
+    except Exception as error:  # the database read: the type only, its text may hold connection details
         return AdjustmentOutcome(False, "situation_error", error_type=type(error).__name__)
     if situation is None:
         return AdjustmentOutcome(True, "skipped", skipped_reason="no active plan")

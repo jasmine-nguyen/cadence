@@ -40,6 +40,19 @@ def melbourne_day(offset):
     return (melbourne_today() + timedelta(days=offset)).isoformat()
 
 
+def daily_record(day, sleep_hrv=31.7, baseline=30.4, interval_list=(24, 27, 33, 37), rhr=57,
+                 training_load=42, training_load_ratio=1.23):
+    """One of coros-mcp's DailyRecords for `day` (a date), with Jas's normal numbers unless overridden.
+
+    Pass None for a value the watch didn't record (e.g. no watch overnight).
+    """
+    return types.SimpleNamespace(
+        date=day.strftime("%Y%m%d"), avg_sleep_hrv=sleep_hrv, baseline=baseline,
+        interval_list=None if interval_list is None else list(interval_list),
+        rhr=rhr, training_load=training_load, training_load_ratio=training_load_ratio,
+    )
+
+
 COROS_CREDS = {"COROS_EMAIL": "jas.coros@example.com", "COROS_PASSWORD": "c0r0s-Sup3rS3cret!", "COROS_REGION": "us"}
 
 
