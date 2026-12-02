@@ -41,6 +41,14 @@ def plan_row(plan_id, user_id, status="active", days_per_week=4, start_date="202
     )
 
 
+def new_user(database):
+    """Migrate, then save one user with no plan. Returns the user_id."""
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.execute(*user_row(user_id))
+    return user_id
+
+
 def seed_user_with_plan(database, *workouts, **plan_overrides):
     """Migrate, then save one user with a plan (active, 4 run days, starts 2026-11-16, 8 weeks unless overridden)
     and a `workout_row` for each workout's kwargs (`plan_id=None` makes it a one-off). Returns (user_id, plan_id)."""

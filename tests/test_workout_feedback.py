@@ -5,20 +5,12 @@ Runs on both back ends (`backend_db`: local SQLite and fake Turso).
 
 from datetime import date, datetime, timezone
 
-from backend import db
 from backend.workout_feedback import next_planned_workout, read_recent_feedback, save_feedback
-from tests.support.core_rows import feedback_row, new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import feedback_row, new_id, new_user, plan_row, user_row, workout_row
 
 FIRST_SAVE = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
 LATER_SAVE = datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
 TODAY = date(2026, 11, 25)
-
-
-def _new_user(database):
-    db.apply_migrations(database)
-    user_id = new_id()
-    database.execute(*user_row(user_id))
-    return user_id
 
 
 def _feedback(database):
@@ -28,7 +20,7 @@ def _feedback(database):
 def test_a_blank_note_is_stored_as_null_and_a_resave_keeps_the_first_saved_time(backend_db):
     # [A5] [A6]
     database = backend_db[0]
-    user_id = _new_user(database)
+    user_id = new_user(database)
     database.execute(*workout_row(user_id, None, day="2026-11-25", status="done", workout_id="one-off",
                                   coros_activity_id="act-1"))
 
@@ -45,7 +37,7 @@ def test_a_blank_note_is_stored_as_null_and_a_resave_keeps_the_first_saved_time(
 def test_the_next_run_is_the_first_live_planned_run_of_her_active_plan_after_today(backend_db):
     # [A7] [A8]
     database = backend_db[0]
-    user_id = _new_user(database)
+    user_id = new_user(database)
     active = new_id()
     database.batch([
         plan_row(active, user_id),
@@ -68,7 +60,7 @@ def test_the_next_run_is_the_first_live_planned_run_of_her_active_plan_after_tod
 def test_there_is_no_next_run_when_her_only_plan_is_paused(backend_db):
     # [A9]
     database = backend_db[0]
-    user_id = _new_user(database)
+    user_id = new_user(database)
     paused = new_id()
     database.batch([
         plan_row(paused, user_id, status="paused", paused_on="2026-11-20"),
@@ -81,7 +73,7 @@ def test_there_is_no_next_run_when_her_only_plan_is_paused(backend_db):
 def test_recent_feedback_leaves_out_another_users_ratings(backend_db):
     # [A10] Only her own ratings reach the nightly coach, even for runs on the same day.
     database = backend_db[0]
-    user_id, other_id = _new_user(database), new_id()
+    user_id, other_id = new_user(database), new_id()
     database.batch([
         user_row(other_id),
         workout_row(user_id, None, day="2026-11-24", status="done", workout_id="hers"),
