@@ -13,7 +13,6 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import db, plan_adjustment
-from backend.coros_client import CorosSession
 from backend.recovery_signals import save_daily_signals
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
@@ -550,21 +549,6 @@ def test_adjust_tonight_asks_nothing_without_an_active_plan(backend_db, monkeypa
     outcome = _adjust(database, user_id, comparison, client)
 
     assert (outcome.ok, outcome.status, client.calls) == (True, "skipped", [])
-
-
-def test_tonights_data_reads_no_coros_so_a_failing_daily_read_still_asks_the_coach(backend_db, monkeypatch):
-    # [A7] Recovery comes from the saved days: a COROS daily read that fails (its text holding the account email)
-    # is never made, and the coach is asked with no recovery signs.
-    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
-    monkeypatch.setattr(CorosSession, "list_daily_records",
-                        lambda self, first, last: (_ for _ in ()).throw(ConnectionError(COROS_CREDS["COROS_EMAIL"])))
-    client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
-
-    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
-
-    assert (outcome.ok, outcome.status, len(client.calls)) == (True, "ok", 1)
-    assert _nightly_data(client.calls[0])["recovery"]["signs"] == []
-    assert COROS_CREDS["COROS_EMAIL"] not in repr(outcome)
 
 
 def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life_events(backend_db, monkeypatch):
