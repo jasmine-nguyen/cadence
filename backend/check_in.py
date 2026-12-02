@@ -210,7 +210,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         missed = _missed_runs(database, user_id, plan["id"], date.fromisoformat(row["missed_through"]) + timedelta(days=1),
                               now(), exclude_id=check_in_id)
         coros = CorosSession(secrets)
-        situation = build_situation(database, user_id, today, DayComparison([], []), coros, check_in={
+        situation = build_situation(database, user_id, today, DayComparison([], []), check_in={
             "reason": row["reason"],
             "missed_in_a_row": len(missed),
             "missed_runs": [{"date": run["scheduled_date"], "week": plan_week(start, date.fromisoformat(run["scheduled_date"])),

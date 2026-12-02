@@ -763,20 +763,17 @@ def test_cli_failed_planner_syncs_the_unchanged_week_then_exits_1_with_a_fixed_m
         (e["happenDay"], e["name"]) for e in coros.entries]
 
 
-@pytest.mark.parametrize("sync_fails, message", [
-    (False, "run_nightly: planner failed (status=situation_error)"),
-    (True, "run_nightly: COROS sync failed (RuntimeError)"),
-], ids=["sync_ok", "sync_also_fails"])
-def test_cli_unreadable_coros_daily_records_asks_no_coach_syncs_the_week_then_exits_1(
-    backend_db, monkeypatch, capsys, sync_fails, message
+@pytest.mark.parametrize("sync_fails", [False, True], ids=["sync_ok", "sync_also_fails"])
+def test_cli_unreadable_coros_daily_records_still_asks_the_coach_and_syncs_the_week(
+    backend_db, monkeypatch, capsys, sync_fails
 ):
-    # [A1] The daily read's text may hold the account email: the night fails with the status only, after the
-    # unchanged week goes on COROS. A sync failure is reported first (it raises before the planner failure).
+    # [A1] The daily read's text may hold the account email: it's noted by its type only, and the night carries on
+    # (coach asked, week on COROS). Only a sync failure fails the night.
     import anthropic
 
     database = backend_db[0]
 
-    user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
+    _, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
     _fail_the_daily_read(monkeypatch)
     if sync_fails:
@@ -786,14 +783,18 @@ def test_cli_unreadable_coros_daily_records_asks_no_coach_syncs_the_week_then_ex
     nightly = _install_cli(monkeypatch, database)
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
 
-    with pytest.raises(SystemExit) as exit_info:
+    if sync_fails:
+        with pytest.raises(SystemExit) as exit_info:
+            nightly.main([])
+        assert exit_info.value.code == 1
+    else:
         nightly.main([])
 
     out, err = capsys.readouterr()
-    assert (exit_info.value.code, err.strip()) == (1, f"error: {message}")
+    assert err.strip() == ("error: run_nightly: COROS sync failed (RuntimeError)" if sync_fails else "")
+    assert "daily signals: not available (ConnectionError)" in out.splitlines()
     assert CREDS["COROS_EMAIL"] not in out + err
-    assert client.calls == []
-    assert database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,)) == []
+    assert len(client.calls) == 1
     if not sync_fails:
         assert (melbourne_happen_day(3), "Cadence · Easy run · 30 min") in [
             (e["happenDay"], e["name"]) for e in coros.entries]
@@ -1491,3 +1492,53 @@ def test_only_a_skip_of_todays_run_in_the_active_plan_flags_the_night(backend_db
 
     assert (result.needs_planner, client.calls) == (False, []), backend_name
     assert "run_nightly: everything matches, no planner call" in capsys.readouterr().out
+
+
+_POOR_HRV = dict(sleep_hrv=21.3, baseline=30.4)  # more than 10% under her own baseline
+_NO_WATCH = dict(sleep_hrv=None, baseline=None, interval_list=None, rhr=None, training_load=None,
+                 training_load_ratio=None)
+RECOVERY_NIGHTS = {
+    # (each of the last 7 days' numbers, oldest first; the plan's workout to ease: days ahead and session type
+    #  (a None plan makes it her own added run); whether the coach is asked)
+    "hrv_low_3_nights_with_intervals_in_2_days": ([{}] * 4 + [_POOR_HRV] * 3, (2, "intervals", True), True),
+    "hrv_low_with_a_long_run_in_3_days": ([{}] * 4 + [_POOR_HRV] * 3, (3, "long_easy_run", True), True),
+    "load_ratio_high_with_a_benchmark_tomorrow": ([{}] * 6 + [dict(training_load_ratio=1.6)],
+                                                  (1, "benchmark", True), True),
+    "hrv_low_with_only_an_easy_run_ahead": ([{}] * 4 + [_POOR_HRV] * 3, (1, "easy_run", True), False),
+    "hrv_low_with_intervals_4_days_away": ([{}] * 4 + [_POOR_HRV] * 3, (4, "intervals", True), False),
+    "hrv_low_with_only_her_own_added_run_ahead": ([{}] * 4 + [_POOR_HRV] * 3, (1, "intervals", False), False),
+    "her_normal_numbers_with_intervals_tomorrow": ([{}] * 7, (1, "intervals", True), False),
+    "no_watch_all_week_with_intervals_tomorrow": ([_NO_WATCH] * 7, (1, "intervals", True), False),
+}
+
+
+@pytest.mark.parametrize("nights, ahead, asked", RECOVERY_NIGHTS.values(), ids=RECOVERY_NIGHTS)
+def test_poor_recovery_asks_the_coach_only_with_a_hard_session_or_long_run_in_the_next_3_days(
+    backend_db, monkeypatch, capsys, nights, ahead, asked
+):
+    # Poor recovery (any one sign) flags an otherwise quiet weekday night only when the plan holds something to
+    # ease in the next 3 days; the coach's eased week is saved as kind `fatigue`. Missing signals never flag,
+    # and no health number is printed.
+    database = backend_db[0]
+    today = _weekday_today()
+    days_ahead, session_type, in_plan = ahead
+    hard_day = (today + timedelta(days=days_ahead)).isoformat()
+    user_id, _ = seed_user_with_plan(database, dict(
+        day=hard_day, workout_id="hard", title="Hard run", session_type=session_type, planned_duration_s=1800,
+        steps_json=json.dumps(easy_run_steps(30)), **({} if in_plan else {"plan_id": None})))
+    coros = FakeCorosCalendar()
+    coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
+                           for index, values in enumerate(nights)]
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    coach = FakeClient(text=json.dumps(sample_adjustment(
+        change("remove", workout_id="hard", from_date=hard_day, date=hard_day, kind="fatigue"))))
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=coach)
+
+    out = capsys.readouterr().out
+    assert not any(value in out for value in ("21.3", "30.4"))
+    assert result.needs_planner is asked
+    assert len(coach.calls) == (1 if asked else 0)
+    kinds = [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,))]
+    assert kinds == (["fatigue"] if asked else [])

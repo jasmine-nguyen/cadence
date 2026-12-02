@@ -5,8 +5,10 @@ today's (Melbourne) planned workouts with the activities COROS recorded today an
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
 without splits), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
-read is noted by its error type and the night carries on), and decides whether the planner is needed (a Sunday, a missed run, or a run she skipped today
-in the app), or a night before her first run back from a resume after 14+ days without a run
+read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
+code (`summarise_recovery`, never printed), and decides whether the planner is needed (a Sunday, a missed run, a run
+she skipped today in the app, poor recovery with a hard session, benchmark or long run in the next 3 days), or a night
+before her first run back from a resume after 14+ days without a run
 (`read_return_from_break`). On a flagged night with an active plan it
 asks the planner and saves its checked changes (once a night). Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
@@ -34,7 +36,9 @@ from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_adjustment import adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts, read_skipped_workouts
-from backend.recovery_signals import save_daily_signals
+from backend.recovery_signals import (
+    RECOVERY_WINDOW_DAYS, poor_recovery_needs_coach, read_daily_signals, save_daily_signals, summarise_recovery,
+)
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
@@ -108,8 +112,12 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         print(f"would save daily signals for {len(daily_signals)} days")
     elif daily_signals is not None:
         save_daily_signals(database, user_id, daily_signals, datetime.now(MELBOURNE))
+    if daily_signals is None:  # tonight's read failed: judge the days saved on earlier nights
+        daily_signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+    recovery = summarise_recovery(daily_signals, today)  # never printed: health data
 
-    flagged = needs_planner(comparison, today, skipped_today=bool(skipped))
+    flagged = needs_planner(comparison, today, skipped_today=bool(skipped),
+                            poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery))
     result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
     resumed = None
     if pause.paused:
@@ -141,7 +149,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         print("run_nightly: planner needed")
         if stage is not None:
             stage.name = "planner"
-        planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, coros, client, result)
+        planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result)
     _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the watch gets the new week
     if planner_failure:
         raise PlannerError(f"planner failed (status={planner_failure})")
@@ -159,9 +167,9 @@ def _preview_planner(database: Database, user_id: str) -> None:
 
 
 def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
-                    coros: CorosSession, client, result: NightlyResult) -> str | None:
+                    client, result: NightlyResult) -> str | None:
     """Ask the planner and print what it changed (no reasons). Returns the failure status, or None."""
-    outcome = adjust_tonight(database, creds, user_id, today, comparison, coros, client)
+    outcome = adjust_tonight(database, creds, user_id, today, comparison, client)
     if not outcome.ok:
         return outcome.status
     if outcome.skipped_reason:

@@ -13,7 +13,7 @@ The `<nightly_data>` block holds:
 - `upcoming`: the planned workouts for tomorrow plus 6 days (after a long break, through `first_run_back` plus 6 days when that's later), in date order. Each has `workout_id`, `date`, `week`, `session_type`, `title` and `duration_min`. Any date with no workout is a rest day.
 - `later_in_plan_week`: planned workouts after `upcoming` up to the end of that plan week, which you can't change. Each has `date`, `week` and `session_type`.
 - `weekly_split`: the plan's `run_days` and `strength_days` per plan week.
-- `daily`: recent daily signals, one per day: `sleep_hrv` (nightly sleep HRV), `hrv_baseline` (her own HRV baseline), `rhr` (resting heart rate), `training_load` and `load_ratio`.
+- `recovery`: a summary of her last 7 days of watch signals, already judged in code: `poor` (true when any sign shows), `signs` (any of `hrv_low`: sleep HRV well under her own baseline on 2 of the last 3 nights; `rhr_up`: resting heart rate clearly above her recent average; `load_ratio_high`: a high training load ratio), the counts behind them (`hrv_low_nights` of `hrv_nights_with_data`, `rhr_above_average_bpm`, `load_ratio`; empty when the watch had no data) and `easy_days`, the days from tomorrow to keep easy when `poor`.
 - `cycle` (optional): `phase` and `period_expected_in_days`.
 - `life_events`: anything she told the app (e.g. sick, travel).
 - `skipped_runs`: other runs she skipped in the app, in the last 6 days and the coming week, which you can't change. Each has `date`, `week`, `session_type` and `reason` (`too-busy`, `not-up-to-it` or `injury`).
@@ -55,7 +55,14 @@ In the luteal phase, or when her period is expected within about 3 days, go easi
 
 ## Recovery
 
-Signals of poor recovery are sleep HRV clearly below her own `hrv_baseline` for 2 or more days (a falling HRV trend), or a high `load_ratio` (high training load). Then swap a hard session for an easy run or a rest day. Use only these signals; there is no sleep rule.
+When `recovery.poor` is true, ease the next `easy_days` days (from tomorrow):
+
+- Turn every intervals, fartlek and benchmark session there into an easy run of the same or fewer minutes, or a rest day.
+- Shorten a long run there, or make it a rest day, when the signs are strong (more than one sign, or every recent night low).
+- Never add a run and never make a run longer, anywhere in `upcoming`.
+- Use `kind: fatigue` and say in the reason that recovery looks low.
+
+A missing value isn't a sign: only `signs` count. Use only `recovery`; there is no sleep rule.
 
 ## How her runs felt
 

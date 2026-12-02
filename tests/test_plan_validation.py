@@ -526,6 +526,12 @@ CHECK_IN_CASES = {
     "injury_shift_moves_next_weeks_hard_session_away": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
         _restart_night("injury", upcoming=[_upcoming("w-5", "2026-12-01", 2, "intervals")]), None),
+    # With poor recovery on Sat 28 Nov, Tuesday's intervals are within the 3 easy days, but the shift moves them a
+    # week on: the check-in's own restart checks hold them, so the reply passes.
+    "poor_recovery_shift_moves_the_hard_session_away": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+        dict(_restart_night(upcoming=[_upcoming("w-5", "2026-12-01", 2, "intervals")]), today="2026-11-28",
+             recovery={"poor": True, "signs": ["hrv_low"], "easy_days": 3}), None),
 }
 
 
@@ -631,3 +637,49 @@ def test_a_moved_run_is_refused_only_for_a_week_rule_the_move_newly_breaks(week,
     after = _december_items([(move.get(day, day), session) for day, session in week.items()])
 
     assert [code for code, _ in check_reschedule(before, after, WeeklySplit(run_days=4, strength_days=1))] == codes
+
+
+def _poor_recovery_night(poor=True):
+    """sample_situation() (Tue 24 Nov) with intervals tomorrow (Wed 25), an easy 30 min run on Thu 26 and
+    intervals on Mon 30 (6 days ahead, past the 3 days to keep easy), on a night with poor recovery or not."""
+    situation = sample_situation()
+    situation["upcoming"] = [_upcoming("w-3", "2026-11-25", 1, "intervals"), *situation["upcoming"],
+                             _upcoming("w-5", "2026-11-30", 2, "intervals")]
+    situation["recovery"] = {"poor": poor, "signs": ["hrv_low"] if poor else [], "easy_days": 3}
+    return situation
+
+
+_EASED_FOR_FATIGUE = change("modify", "w-3", "2026-11-25", "2026-11-25", kind="fatigue",
+                            workout=dict(EASY_RUN, date="2026-11-25"))
+POOR_RECOVERY_CASES = {
+    # (reply, situation, refused)
+    "intervals_tomorrow_turned_easy_passes": (sample_adjustment(_EASED_FOR_FATIGUE), _poor_recovery_night(), False),
+    "intervals_tomorrow_rested_passes": (sample_adjustment(change("remove", "w-3", "2026-11-25", "2026-11-25",
+                                                                  kind="fatigue")), _poor_recovery_night(), False),
+    "intervals_tomorrow_left_in_place": (sample_adjustment(no_change=True), _poor_recovery_night(), True),
+    "intervals_tomorrow_made_fartlek": (
+        sample_adjustment(change("modify", "w-3", "2026-11-25", "2026-11-25", kind="fatigue",
+                                 workout=dict(EASY_RUN, date="2026-11-25", session_type="fartlek"))),
+        _poor_recovery_night(), True),
+    "easy_run_made_longer": (
+        sample_adjustment(_EASED_FOR_FATIGUE, change("modify", "w-2", "2026-11-26", "2026-11-26", kind="fatigue",
+                                                     workout=easy_run_workout(date(2026, 11, 26), 1, 35))),
+        _poor_recovery_night(), True),
+    "run_added_6_days_ahead": (
+        sample_adjustment(_EASED_FOR_FATIGUE, change("add", date="2026-11-29", kind="fatigue",
+                                                     workout=dict(EASY_RUN, date="2026-11-29"))),
+        _poor_recovery_night(), True),
+    "fine_recovery_may_keep_the_intervals": (sample_adjustment(no_change=True), _poor_recovery_night(poor=False),
+                                             False),
+}
+
+
+@pytest.mark.parametrize("reply, situation, refused", POOR_RECOVERY_CASES.values(), ids=POOR_RECOVERY_CASES)
+def test_with_poor_recovery_the_next_3_days_must_be_eased_and_no_run_added_or_made_longer(reply, situation, refused):
+    # Intervals 6 days ahead may stay: only the next 3 days must be easy or rest. Never harder, anywhere.
+    problems = check_adjustment(reply, situation)
+
+    if refused:
+        assert any("poor recovery" in problem for problem in problems), problems
+    else:
+        assert problems == []
