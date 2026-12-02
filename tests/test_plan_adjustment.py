@@ -9,7 +9,6 @@ boundaries are faked: the Claude client, coros-mcp and Turso.
 
 import json
 from datetime import date, datetime, timedelta, timezone
-from types import SimpleNamespace
 
 import pytest
 

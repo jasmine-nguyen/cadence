@@ -8,7 +8,6 @@ Only the system boundary is faked: coros-mcp, as an in-memory calendar put in
 import json
 import sys
 from datetime import datetime, timedelta
-from types import SimpleNamespace
 
 import pytest
 
