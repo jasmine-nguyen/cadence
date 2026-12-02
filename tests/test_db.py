@@ -120,7 +120,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         "applied: 0001_create_core_tables.sql, 0002_add_strength_days_to_plans.sql, 0003_add_paused_on_to_plans.sql,"
         " 0004_add_plan_reasons.sql, 0005_add_activity_details_to_workouts.sql, 0006_create_plan_weeks.sql,"
         " 0007_create_plan_generation_runs.sql, 0008_add_coros_synced_at_to_users.sql, 0009_create_check_ins.sql,"
-        " 0010_create_calendar_sync_locks.sql, 0011_add_coach_asked_at_to_adjustments.sql",
+        " 0010_create_calendar_sync_locks.sql, 0011_add_coach_asked_at_to_adjustments.sql,"
+        " 0012_add_push_reminders_to_users.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -401,6 +402,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0009_create_check_ins.sql",
         "0010_create_calendar_sync_locks.sql",
         "0011_add_coach_asked_at_to_adjustments.sql",
+        "0012_add_push_reminders_to_users.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -653,7 +655,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         "0002_add_strength_days_to_plans.sql", "0003_add_paused_on_to_plans.sql", "0004_add_plan_reasons.sql",
         "0005_add_activity_details_to_workouts.sql", "0006_create_plan_weeks.sql",
         "0007_create_plan_generation_runs.sql", "0008_add_coros_synced_at_to_users.sql", "0009_create_check_ins.sql",
-        "0010_create_calendar_sync_locks.sql", "0011_add_coach_asked_at_to_adjustments.sql"]
+        "0010_create_calendar_sync_locks.sql", "0011_add_coach_asked_at_to_adjustments.sql",
+        "0012_add_push_reminders_to_users.sql"]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [

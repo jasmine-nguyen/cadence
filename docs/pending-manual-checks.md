@@ -166,6 +166,17 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 7. [ ] **No pace targets** and **no mention of sleep**.
 8. [ ] **Feels right to you.** If anything is off, note it so the prompt can be tuned and run again.
 
+## Daily reminder (CAD-18)
+
+Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone.
+
+1. [ ] **Turn it on.** Settings → Daily reminder on: iOS asks to allow notifications. Allow.
+2. [ ] **It arrives.** On a day with a planned run, at 6 PM (Melbourne) or within 15 minutes after: "Easy run · 30 min" (the run's name and minutes) with "Tap for why today". No WHY TODAY text or anything about your health in it.
+3. [ ] **Tapping opens Today**, with the app closed and with it in the background. Reopening the app afterwards doesn't jump to Today again.
+4. [ ] **Only once** that day, and **none** on a rest day, a skipped day, or while the plan is paused.
+5. [ ] **Switch off or sign out:** no reminder the next run day.
+6. [ ] **Refused prompt.** If you tap Don't Allow, the switch stays on and says to turn on notifications for Cadence in iPhone Settings.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.

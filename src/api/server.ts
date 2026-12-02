@@ -70,6 +70,7 @@ async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> 
     const { error, rule } = await errorFields(res);
     throw new ServerError(res.status, error, rule);
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
@@ -114,6 +115,11 @@ export type SettingsChange = Partial<Pick<Me, 'units' | 'reminderTime' | 'shoeTh
 /** Saves the given settings; replies with the whole profile, like `fetchMe`. */
 export function updateMe(change: SettingsChange): Promise<Me> {
   return serverFetch<Me>('/me', { method: 'PATCH', body: JSON.stringify(change) });
+}
+
+/** Register this phone for the daily reminder (an Expo push token), or null to stop them (sign out). */
+export function savePushToken(token: string | null): Promise<void> {
+  return serverFetch<void>('/me/push-token', { method: 'PUT', body: JSON.stringify({ token }) });
 }
 
 export function fetchActivities(): Promise<ActivityHistory> {

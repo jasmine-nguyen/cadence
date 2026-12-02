@@ -109,7 +109,7 @@ resource "aws_iam_role" "scheduler" {
 data "aws_iam_policy_document" "scheduler" {
   statement {
     actions   = ["lambda:InvokeFunction"]
-    resources = [aws_lambda_function.nightly.arn]
+    resources = [aws_lambda_function.nightly.arn, aws_lambda_function.reminder.arn]
   }
 }
 

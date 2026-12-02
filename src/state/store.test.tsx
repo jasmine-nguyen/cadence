@@ -3,7 +3,8 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { Alert } from 'react-native';
 import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
 import { clearSession } from '@/auth/session';
-import { fetchMe, Me, ServerError, updateMe } from '@/api/server';
+import { fetchMe, Me, savePushToken, ServerError, updateMe } from '@/api/server';
+import { notificationsModule as notifications, permission, PUSH_TOKEN } from '@/test-support/notifications';
 import { seedSettings } from '@/state/data';
 import { StoreProvider, useStore } from '@/state/store';
 import { replyWith, restoreFetch } from '@/test-support/cognito';
@@ -21,10 +22,13 @@ jest.mock('@/api/server', () => ({
   ...jest.requireActual('@/api/server'),
   fetchMe: jest.fn(),
   updateMe: jest.fn(),
+  savePushToken: jest.fn(async () => {}),
 }));
+jest.mock('expo-notifications', () => require('@/test-support/notifications').notificationsModule);
 
 const mockFetchMe = fetchMe as jest.MockedFunction<typeof fetchMe>;
 const mockUpdateMe = updateMe as jest.MockedFunction<typeof updateMe>;
+const mockSavePushToken = savePushToken as jest.MockedFunction<typeof savePushToken>;
 
 
 /** A reply the test settles by hand, to put replies in any order. */
@@ -276,4 +280,49 @@ test.each([
   await act(async () => store.loadToday());
 
   expect(store.settings.corosSyncedAt).toBe('2026-11-29T11:04:00+00:00');
+});
+
+test.each([
+  ['she allows notifications', permission('granted'), [[PUSH_TOKEN]], false],
+  ['she refuses notifications', permission('denied'), [], true],
+])('turning the reminder on asks iOS and registers the phone: %s', async (_case, answer, saved, warned) => {
+  await signedInWith({});
+  notifications.getPermissionsAsync.mockResolvedValueOnce(permission('undetermined'));
+  notifications.requestPermissionsAsync.mockResolvedValueOnce(answer);
+  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '18:00' }));
+
+  await act(async () => store.saveSettings({ dailyReminder: true }));
+
+  expect(mockSavePushToken.mock.calls).toEqual(saved);
+  expect(alert).toHaveBeenCalledTimes(warned ? 1 : 0);
+  expect(store.settings.dailyReminder).toBe(true); // a refused prompt leaves the switch as saved
+});
+
+test.each([
+  ['already allowed: refreshes the token', permission('granted'), [[PUSH_TOKEN]]],
+  ['not asked yet: no prompt at start-up', permission('undetermined'), []],
+])('a restart with the reminder on %s', async (_case, now, saved) => {
+  notifications.getPermissionsAsync.mockResolvedValueOnce(now);
+
+  await signedInWith({ reminderTime: '18:00' });
+
+  expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(mockSavePushToken.mock.calls).toEqual(saved);
+});
+
+test('sign out stops reminders to this phone before the login is cleared, even when that call fails', async () => {
+  await signedInWith({});
+  const order: string[] = [];
+  mockSavePushToken.mockImplementationOnce(async (token) => {
+    order.push(`token ${token}`);
+    throw offline();
+  });
+  jest.mocked(clearSession).mockImplementationOnce(async () => {
+    order.push('login cleared');
+  });
+
+  await act(async () => store.signOut());
+
+  expect(order).toEqual(['token null', 'login cleared']);
+  expect(store.auth.status).toBe('signedOut');
 });

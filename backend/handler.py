@@ -2,7 +2,8 @@
 
 `handler` runs the nightly check. `api_handler` serves the app's server addresses
 (`backend/app_api.py`) behind API Gateway's login check. `plan_generation_handler` runs a plan
-build the app started (`POST /plan/generate`), as its own Lambda from the same zip.
+build the app started (`POST /plan/generate`), as its own Lambda from the same zip. `reminder_handler` sends the
+daily reminder (`backend/daily_reminder.py`) every 15 minutes, likewise.
 """
 
 import base64
@@ -97,6 +98,21 @@ def api_handler(event, context):
     except (TursoError, SecretsError, sqlite3.Error):
         return _response(503, {"error": "server unavailable"})
     return _response(response.status, response.body)
+
+
+def reminder_handler(event, context):
+    """One 15-minute schedule tick: send today's reminder if it's due. Logs fixed lines only, never the message or
+    the token; a failure raises a fixed error so the invocation counts as failed."""
+    from backend import daily_reminder
+
+    secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every run
+    try:
+        sent = daily_reminder.send_reminder_now(secrets.get_secrets())
+    except Exception as error:
+        print(f"reminder: failed ({type(error).__name__})", file=sys.stderr)
+        raise RuntimeError("reminder failed") from None
+    print("reminder: sent" if sent else "reminder: not due")
+    return {"status": "sent" if sent else "not due"}
 
 
 def plan_generation_handler(event, context):
