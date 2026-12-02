@@ -18,7 +18,14 @@ from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates
 from tests.support.fake_claude_client import FakeClient, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
-from tests.support.fake_coros_api import MELBOURNE, RUN_LAP_SPLITS, FakeCorosCalendar, easy_run_steps, melbourne_happen_day
+from tests.support.fake_coros_api import (
+    MELBOURNE,
+    RUN_LAP_SPLITS,
+    FakeCorosCalendar,
+    daily_record,
+    easy_run_steps,
+    melbourne_happen_day,
+)
 from tests.support.repo import REPO_ROOT
 
 
@@ -409,8 +416,6 @@ def test_every_night_saves_the_last_7_days_recovery_signals_a_rerun_overwrites_a
 ):
     # One row per day (a day without the watch keeps its empty values); a practice run only counts them; a
     # failed read is noted by its type only and the night carries on.
-    from tests.support.fake_coros_api import daily_record
-
     database, backend_name, _, _ = backend_db
     today = _weekday_today()
     user_id, _ = seed_user_with_plan(database)
@@ -452,10 +457,7 @@ def test_every_night_saves_the_last_7_days_recovery_signals_a_rerun_overwrites_a
     assert _saved_daily_signals(database, user_id) == week
     capsys.readouterr()
 
-    async def failing_daily_records(auth, start_day, end_day):
-        raise ConnectionError(f"daily records refused for {CREDS['COROS_EMAIL']}")
-
-    monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "fetch_daily_records", failing_daily_records)
+    _fail_the_daily_read(monkeypatch)
 
     result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
@@ -464,6 +466,15 @@ def test_every_night_saves_the_last_7_days_recovery_signals_a_rerun_overwrites_a
     assert "daily signals: not available (ConnectionError)" in out.splitlines()
     assert CREDS["COROS_EMAIL"] not in out
     assert _saved_daily_signals(database, user_id) == week
+
+
+def _fail_the_daily_read(monkeypatch):
+    """COROS's daily-records read fails, with the account email in its text."""
+
+    async def failing_daily_records(auth, start_day, end_day):
+        raise ConnectionError(f"daily records refused for {CREDS['COROS_EMAIL']}")
+
+    monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "fetch_daily_records", failing_daily_records)
 
 
 def _fail_the_calendar_week_read(monkeypatch):
@@ -767,11 +778,7 @@ def test_cli_unreadable_coros_daily_records_asks_no_coach_syncs_the_week_then_ex
 
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
-
-    async def failing_daily_records(auth, start_day, end_day):
-        raise ConnectionError(f"daily records refused for {CREDS['COROS_EMAIL']}")
-
-    monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "fetch_daily_records", failing_daily_records)
+    _fail_the_daily_read(monkeypatch)
     if sync_fails:
         _fail_the_calendar_week_read(monkeypatch)
     client = _no_change_coach()
@@ -919,10 +926,14 @@ def test_a_paused_plan_never_asks_the_planner_and_its_runs_leave_the_watch(
     coros.add_activity(offset, minutes=40)  # a holiday run: an extra activity
     # The paused plan's entry on the watch: the night's watch update takes it off (the app's server can't).
     coros.add_existing(offset + 2, "Cadence · Old run · 30 min", 1800)
+    coros.daily_records = [daily_record(sunday)]
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
     result = run_nightly(database, CREDS, user_id, sunday)
+
+    # [A4] A paused night still saves the recovery signals: every night, not only planned ones.
+    assert [row["date"] for row in _saved_daily_signals(database, user_id)] == [sunday.isoformat()]
 
     assert result.needs_planner is False
     assert result.comparison.outcomes == []
