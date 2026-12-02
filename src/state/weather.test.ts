@@ -1,0 +1,54 @@
+import type { WeatherReply } from '@/api/server';
+import { Cloud, CloudLightning, CloudRain, CloudSnow, CloudSun, Sun } from '@/components/icons';
+import { conditionIcon, weatherCard, weatherChip } from '@/state/weather';
+
+const forecast = (overrides: Partial<WeatherReply> = {}): WeatherReply => ({
+  date: '2026-11-25',
+  time: '18:00',
+  tempC: 13,
+  rainChance: 0,
+  condition: 'cloudy',
+  ...overrides,
+});
+
+const DRY = '0% rain — no need to reschedule';
+
+describe('the forecast for her run reads as Today’s chip and Workout Detail’s card', () => {
+  it('shows the temperature on Today’s chip', () => {
+    expect(weatherChip(forecast())).toBe('13°');
+  });
+
+  it.each<[string, Partial<WeatherReply>, string, string]>([
+    ['a dry evening is good to go', {}, '13° & cloudy at 6pm · good to go', DRY],
+    ['a morning run on the half hour', { time: '06:30', condition: 'clear' }, '13° & clear at 6:30am · good to go', DRY],
+    ['partly cloudy reads as two words', { condition: 'partly-cloudy' }, '13° & partly cloudy at 6pm · good to go', DRY],
+    [
+      'a 60% rain chance suggests moving it',
+      { condition: 'rain', rainChance: 60 },
+      '13° & rain at 6pm · rain likely',
+      '60% rain — you could move it to another day',
+    ],
+    [
+      'storms are called out first',
+      { condition: 'storm', rainChance: 70, tempC: 31 },
+      '31° & storm at 6pm · storms likely',
+      '70% rain — you could move it to another day',
+    ],
+    ['a hot evening says take it easy', { tempC: 30, condition: 'clear' }, '30° & clear at 6pm · hot · take it easy', DRY],
+  ])('%s', (_case, overrides, summary, detail) => {
+    expect(weatherCard(forecast(overrides))).toMatchObject({ summary, detail });
+  });
+});
+
+it.each([
+  ['clear', Sun],
+  ['partly-cloudy', CloudSun],
+  ['cloudy', Cloud],
+  ['fog', Cloud],
+  ['drizzle', CloudRain],
+  ['rain', CloudRain],
+  ['snow', CloudSnow],
+  ['storm', CloudLightning],
+] as const)('a %s forecast shows its own glyph', (condition, icon) => {
+  expect(conditionIcon(condition)).toBe(icon);
+});
