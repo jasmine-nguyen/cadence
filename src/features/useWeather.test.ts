@@ -9,9 +9,22 @@ jest.mock('@/api/server', () => ({
 }));
 const mockFetch = fetchWeather as jest.MockedFunction<typeof fetchWeather>;
 
-const forecast = (date: string): WeatherReply => ({
+// Focus runs the effect like a mount; `refocus` runs the latest one again, as coming back to the screen does.
+const mockFocus: { effect?: () => void } = {};
+jest.mock('expo-router', () => {
+  const { useEffect } = jest.requireActual('react');
+  return {
+    useFocusEffect: (effect: () => void) => {
+      mockFocus.effect = effect;
+      useEffect(effect, [effect]);
+    },
+  };
+});
+const refocus = () => act(async () => mockFocus.effect?.());
+
+const forecast = (date: string, time = '18:00'): WeatherReply => ({
   date,
-  time: '18:00',
+  time,
   tempC: 13,
   rainChance: 0,
   condition: 'cloudy',
@@ -52,6 +65,26 @@ test('the forecast clears when the run no longer wants one', async () => {
   await rerender();
   expect(result.current).toBeNull();
   expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
+test('coming back to the screen fetches again, so a changed reminder time shows', async () => {
+  mockFetch.mockResolvedValueOnce(forecast('2026-11-25'));
+  mockFetch.mockResolvedValueOnce(forecast('2026-11-25', '07:00'));
+  const { result } = await renderHook(() => useWeather('2026-11-25'));
+  expect(result.current?.time).toBe('18:00');
+
+  await refocus();
+  expect(mockFetch).toHaveBeenCalledTimes(2);
+  expect(result.current?.time).toBe('07:00');
+});
+
+test('a failed fetch on coming back hides the old forecast', async () => {
+  mockFetch.mockResolvedValueOnce(forecast('2026-11-25'));
+  mockFetch.mockRejectedValueOnce(new Error('Network request failed'));
+  const { result } = await renderHook(() => useWeather('2026-11-25'));
+
+  await refocus();
+  expect(result.current).toBeNull();
 });
 
 test('a reply for a date she has moved on from is dropped', async () => {

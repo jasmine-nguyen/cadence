@@ -36,11 +36,25 @@ describe('the forecast for her run reads as Today’s chip and Workout Detail’
     ],
     ['a hot evening says take it easy', { tempC: 30, condition: 'clear' }, '30° & clear at 6pm · hot · take it easy', DRY],
     // [A11] Boundaries: 49% stays dry, 29° isn't hot, midnight and noon read as 12am / 12pm.
+    ['a 49% rain chance on a cloudy evening is still good to go', { rainChance: 49 }, '13° & cloudy at 6pm · good to go', '49% rain — no need to reschedule'],
+    // Rain or drizzle never reads "good to go", however low the chance.
     [
-      'a 49% rain chance is still good to go',
+      'drizzle at a 49% chance is called out',
       { condition: 'drizzle', rainChance: 49 },
-      '13° & drizzle at 6pm · good to go',
+      '13° & drizzle at 6pm · drizzle possible',
       '49% rain — no need to reschedule',
+    ],
+    [
+      'rain at a 0% chance is called out',
+      { condition: 'rain' },
+      '13° & rain at 6pm · rain possible',
+      DRY,
+    ],
+    [
+      'light rain is called out before heat',
+      { condition: 'rain', rainChance: 20, tempC: 31 },
+      '31° & rain at 6pm · rain possible',
+      '20% rain — no need to reschedule',
     ],
     [
       'exactly 50% rain suggests moving it',

@@ -62,18 +62,26 @@ def test_the_temperature_is_rounded_to_the_nearest_degree(monkeypatch, temperatu
     assert weather_forecast.read_forecast(DAY, "18:00")["tempC"] == shown
 
 
-def test_weather_codes_read_as_the_apps_condition_words(monkeypatch):
-    # [A9] Every WMO code Open-Meteo sends, at the edges of each group.
-    expected = {
-        0: "clear", 1: "clear", 2: "partly-cloudy", 3: "cloudy", 45: "fog", 48: "fog",
-        51: "drizzle", 57: "drizzle", 61: "rain", 67: "rain", 80: "rain", 82: "rain",
-        71: "snow", 77: "snow", 85: "snow", 86: "snow", 95: "storm", 96: "storm", 99: "storm",
-    }
+@pytest.mark.parametrize(
+    ("condition", "codes"),
+    [
+        ("clear", [0, 1]),
+        ("partly-cloudy", [2]),
+        ("cloudy", [3]),
+        ("fog", [45, 48]),
+        ("drizzle", [51, 53, 55, 56, 57]),
+        ("rain", [61, 63, 65, 66, 67, 80, 81, 82]),  # 80–82: rain showers
+        ("snow", [71, 73, 75, 77, 85, 86]),
+        ("storm", [95, 96, 99]),
+    ],
+)
+def test_weather_codes_read_as_the_apps_condition_words(monkeypatch, condition, codes):
+    # [A9] Every WMO code Open-Meteo sends.
     seen = {}
-    for code in expected:
+    for code in codes:
         _serve(monkeypatch, weather_code=[code] * 24)
         seen[code] = weather_forecast.read_forecast(DAY, "18:00")["condition"]
-    assert seen == expected
+    assert seen == dict.fromkeys(codes, condition)
 
 
 @pytest.mark.parametrize(

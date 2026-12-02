@@ -37,10 +37,11 @@ function hourLabel(time: string): string {
   return minutes ? `${hour12}:${String(minutes).padStart(2, '0')}${suffix}` : `${hour12}${suffix}`;
 }
 
-/** Conservative: storms first, then rain, then heat. */
+/** Conservative: storms first, then rain, then heat. Rain or drizzle is never "good to go". */
 function readiness(w: WeatherReply): string {
   if (w.condition === 'storm') return 'storms likely';
   if (w.rainChance >= RAIN_LIKELY_PERCENT) return 'rain likely';
+  if (w.condition === 'rain' || w.condition === 'drizzle') return `${w.condition} possible`;
   if (w.tempC >= HOT_C) return 'hot · take it easy';
   return 'good to go';
 }
