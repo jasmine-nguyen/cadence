@@ -103,7 +103,7 @@ def sample_situation() -> dict:
                             "session_type": "easy_run", "duration_min": 30, "actual_min": None}],
         "upcoming": [{"workout_id": "w-2", "date": "2026-11-26", "week": 1, "session_type": "easy",
                       "title": "Easy run", "duration_min": 30}],
-        "daily": [], "life_events": [], "unplanned_runs": [],
+        "recovery": {"poor": False, "signs": [], "easy_days": 3}, "life_events": [], "unplanned_runs": [],
         "weekly_split": {"run_days": 4, "strength_days": 0}, "later_in_plan_week": [], "skipped_runs": [],
     }
 

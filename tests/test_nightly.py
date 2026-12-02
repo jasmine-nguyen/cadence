@@ -1542,3 +1542,33 @@ def test_poor_recovery_asks_the_coach_only_with_a_hard_session_or_long_run_in_th
     assert len(coach.calls) == (1 if asked else 0)
     kinds = [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,))]
     assert kinds == (["fatigue"] if asked else [])
+
+
+def test_a_failed_daily_read_judges_recovery_from_the_days_saved_on_earlier_nights(backend_db, monkeypatch, capsys):
+    # [A1] Tonight's COROS read fails, but the last nights saved low HRV: with intervals tomorrow the coach is
+    # still asked (from the saved days), and the read's text (the account email) never shows.
+    from backend.recovery_signals import save_daily_signals
+
+    database = backend_db[0]
+    today = _weekday_today()
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    user_id, _ = seed_user_with_plan(database, dict(
+        day=tomorrow, workout_id="hard", title="Intervals", session_type="intervals", planned_duration_s=1800,
+        steps_json=json.dumps(easy_run_steps(30))))
+    save_daily_signals(database, user_id, [
+        {"date": (today - timedelta(days=back)).isoformat(), "sleep_hrv": 21.3, "hrv_baseline": 30.4}
+        for back in (2, 1, 0)], datetime.now(MELBOURNE))
+    FakeCorosCalendar().install(monkeypatch)
+    _fail_the_daily_read(monkeypatch)
+    from backend.nightly import run_nightly
+
+    coach = FakeClient(text=json.dumps(sample_adjustment(
+        change("remove", workout_id="hard", from_date=tomorrow, date=tomorrow, kind="fatigue"))))
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=coach)
+
+    out = capsys.readouterr().out
+    assert "daily signals: not available (ConnectionError)" in out.splitlines()
+    assert CREDS["COROS_EMAIL"] not in out
+    assert (result.needs_planner, len(coach.calls)) == (True, 1)
+    assert [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,))] == [
+        "fatigue"]

@@ -645,8 +645,13 @@ def _poor_recovery_night(poor=True):
     situation = sample_situation()
     situation["upcoming"] = [_upcoming("w-3", "2026-11-25", 1, "intervals"), *situation["upcoming"],
                              _upcoming("w-5", "2026-11-30", 2, "intervals")]
-    situation["recovery"] = {"poor": poor, "signs": ["hrv_low"] if poor else [], "easy_days": 3}
+    situation["recovery"].update(poor=poor, signs=["hrv_low"] if poor else [])
     return situation
+
+
+def _hard_on(day):
+    """A poor-recovery Tue 24 Nov with only intervals on `day` and the easy run on Thu 26."""
+    return dict(_poor_recovery_night(), upcoming=[*sample_situation()["upcoming"], _upcoming("w-4", day, 1, "intervals")])
 
 
 _EASED_FOR_FATIGUE = change("modify", "w-3", "2026-11-25", "2026-11-25", kind="fatigue",
@@ -671,6 +676,13 @@ POOR_RECOVERY_CASES = {
         _poor_recovery_night(), True),
     "fine_recovery_may_keep_the_intervals": (sample_adjustment(no_change=True), _poor_recovery_night(poor=False),
                                              False),
+    # [A3] The 3 days end on Fri 27: intervals left there are refused, on Sat 28 they may stay.
+    "intervals_left_on_the_3rd_day": (sample_adjustment(no_change=True), _hard_on("2026-11-27"), True),
+    "intervals_left_on_the_4th_day_pass": (sample_adjustment(no_change=True), _hard_on("2026-11-28"), False),
+    # [A4] A hard session moved into the 3 days is refused, even with tomorrow's eased.
+    "intervals_moved_into_the_3_days": (
+        sample_adjustment(_EASED_FOR_FATIGUE, change("move", "w-5", "2026-11-30", "2026-11-27", kind="fatigue")),
+        _poor_recovery_night(), True),
 }
 
 

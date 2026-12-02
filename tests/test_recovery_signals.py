@@ -96,6 +96,10 @@ SUMMARY_CASES = {
     "no_watch_all_week": (_week(*[(back, {"sleep_hrv": None, "hrv_baseline": None, "rhr": None, "load_ratio": None})
                                   for back in range(7)]), []),
     "no_days_at_all": ([], []),
+    # [A5] A day before the 7-day window (a low resting HR) doesn't drag the average down, and an undated one is skipped.
+    "days_outside_the_window_are_left_out": (
+        _week((0, {"rhr": 60})) + [{"date": (TODAY - timedelta(days=7)).isoformat(), "rhr": 30},
+                                   {"date": None, "rhr": 30}], []),
 }
 
 
