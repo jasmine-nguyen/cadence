@@ -1,7 +1,10 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 
-/** Renders `useHook` in a bare component. `result.current` is its latest value; `unmount` is safe to call twice. */
+/**
+ * Renders `useHook` in a bare component. `result.current` is its latest value; `rerender` renders it
+ * again (e.g. after a variable `useHook` reads changed); `unmount` is safe to call twice.
+ */
 export async function renderHook<T>(useHook: () => T) {
   const result = {} as { current: T };
   function Probe() {
@@ -12,9 +15,12 @@ export async function renderHook<T>(useHook: () => T) {
   await act(async () => {
     renderer = TestRenderer.create(React.createElement(Probe));
   });
+  const rerender = async () => {
+    await act(async () => renderer?.update(React.createElement(Probe)));
+  };
   const unmount = () => {
     act(() => renderer?.unmount());
     renderer = undefined;
   };
-  return { result, unmount };
+  return { result, rerender, unmount };
 }

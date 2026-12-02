@@ -4,6 +4,7 @@ Seam: `handle_request(database, method, path, claims, body, allowed_email)`. Onl
 database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 """
 
+import http.client
 import json
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
 from tests.support.core_rows import planned_dates, seed_user_with_plan, user_row, workout_row
+from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY
@@ -2207,3 +2209,70 @@ def test_a_check_in_whose_worker_cannot_start_fails_at_once_so_she_can_try_again
     retry = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, JAS_EMAIL,
                            start_check_in=started.append)
     assert (retry.status, started) == (202, [retry.body["id"]])
+
+
+def _weather(database, sub, day, email=JAS_EMAIL):
+    return handle_request(database, "GET", f"/weather/{day}", _claims(sub, email=email), None, JAS_EMAIL)
+
+
+def test_weather_is_the_melbourne_forecast_at_her_reminder_time_else_6pm_and_any_failure_is_a_503(
+    backend_db, monkeypatch
+):
+    database = backend_db[0]
+    # 01:30 on 25 Nov in Melbourne: her today is 2026-11-25.
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        return open_meteo_hours(url)
+
+    monkeypatch.setattr("backend.weather_forecast._fetch_json", fetch)
+
+    # Reminder off: the run is taken to be at 6pm, at a fixed Melbourne point.
+    reply = _weather(database, sub, "2026-11-25")
+    assert (reply.status, reply.body) == (
+        200,
+        {"date": "2026-11-25", "time": "18:00", "tempC": 18, "rainChance": 18, "condition": "cloudy"},
+    )
+    assert "latitude=-37.81" in urls[-1] and "longitude=144.96" in urls[-1]
+
+    # Her reminder time sets the hour (minutes rounded down); today + 6 is the window's last day.
+    database.execute("UPDATE users SET reminder_time = '07:45' WHERE id = ?", (sub,))
+    reply = _weather(database, sub, "2026-12-01")
+    assert reply.status == 200
+    assert (reply.body["date"], reply.body["tempC"], reply.body["rainChance"]) == ("2026-12-01", 7, 7)
+
+    fetched = len(urls)
+    for day, status, body in [
+        ("not-a-date", 400, {"error": "bad date"}),
+        ("2026-11-24", 404, {"error": "no forecast"}),  # yesterday, her time
+        ("2026-12-02", 404, {"error": "no forecast"}),  # today + 7
+    ]:
+        refused = _weather(database, sub, day)
+        assert (refused.status, refused.body) == (status, body), day
+    assert len(urls) == fetched  # refused dates never call the weather service
+
+    # A stranger is refused the usual way; a login with no profile row yet gets 404.
+    assert _weather(database, new_id(), "2026-11-25", email="stranger@example.test").status == 403
+    assert _weather(database, new_id(), "2026-11-25").status == 404
+
+    # Any failure of the weather service is a 503, which the app hides.
+    def raising(error):
+        def fetch(url):
+            raise error
+
+        return fetch
+
+    for case, broken in [
+        ("timeout", raising(TimeoutError())),
+        ("connection reset", raising(ConnectionResetError())),
+        ("cut-off reply", raising(http.client.IncompleteRead(b""))),
+        ("bad JSON", raising(ValueError("Expecting value"))),
+        ("hour missing", lambda url: open_meteo_hours(
+            url, time=[], temperature_2m=[], precipitation_probability=[], weather_code=[])),
+        ("null temperature", lambda url: open_meteo_hours(url, temperature_2m=[None] * 24)),
+    ]:
+        monkeypatch.setattr("backend.weather_forecast._fetch_json", broken)
+        failed = _weather(database, sub, "2026-11-25")
+        assert (failed.status, failed.body) == (503, {"error": "weather unavailable"}), case
