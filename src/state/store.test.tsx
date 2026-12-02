@@ -326,3 +326,44 @@ test('sign out stops reminders to this phone before the login is cleared, even w
   expect(order).toEqual(['token null', 'login cleared']);
   expect(store.auth.status).toBe('signedOut');
 });
+
+test('[A8] a fresh sign-in with the reminder on refreshes an allowed phone token without prompting', async () => {
+  await renderStore();
+  notifications.getPermissionsAsync.mockResolvedValueOnce(permission('granted'));
+  replyWith(200, { AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } });
+  mockFetchMe.mockResolvedValueOnce(meReply({ reminderTime: '18:00' }));
+
+  await act(async () => store.logIn('jas@example.test', 'secret-pass'));
+
+  expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(mockSavePushToken.mock.calls).toEqual([[PUSH_TOKEN]]);
+});
+
+test.each([
+  // (what happens, the change, how the save goes)
+  ['the reminder save fails offline', { dailyReminder: true }, () => mockUpdateMe.mockRejectedValueOnce(offline())],
+  ['only units change', { units: 'mi' as const }, () => mockUpdateMe.mockResolvedValueOnce(meReply({ units: 'mi' }))],
+  ['turning the reminder off', { dailyReminder: false }, () => mockUpdateMe.mockResolvedValueOnce(meReply({}))],
+])('[A9] no iOS prompt and no phone registered when %s', async (_case, change, reply) => {
+  await signedInWith({});
+  reply();
+
+  await act(async () => store.saveSettings(change));
+
+  expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
+  expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(mockSavePushToken).not.toHaveBeenCalled();
+});
+
+test('[A10] no push token on this phone (e.g. a simulator) keeps the reminder on with no warning', async () => {
+  await signedInWith({});
+  notifications.getPermissionsAsync.mockResolvedValueOnce(permission('granted'));
+  notifications.getExpoPushTokenAsync.mockRejectedValueOnce(new Error('no APNs token'));
+  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '18:00' }));
+
+  await act(async () => store.saveSettings({ dailyReminder: true }));
+
+  expect(store.settings.dailyReminder).toBe(true);
+  expect(alert).not.toHaveBeenCalled();
+  expect(mockSavePushToken).not.toHaveBeenCalled();
+});
