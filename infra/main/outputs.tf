@@ -30,3 +30,7 @@ output "user_pool_id" {
 output "user_pool_client_id" {
   value = aws_cognito_user_pool_client.app.id
 }
+
+output "reminder_function_name" {
+  value = aws_lambda_function.reminder.function_name
+}

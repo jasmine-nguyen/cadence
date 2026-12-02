@@ -60,6 +60,7 @@ def test_only_the_allowed_verified_login_gets_its_profile_and_the_user_comes_fro
         "email": JAS_EMAIL,
         "timezone": "Australia/Melbourne",
         "units": "km",
+        "dailyReminder": False,
         "reminderTime": None,
         "shoeThresholdKm": None,
         "age": None,
@@ -1119,12 +1120,12 @@ def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreig
     before = _me(database, sub)
 
     saved = _patch_me(database, _claims(sub), {"units": "mi", "reminderTime": "18:00"})
-    expected = {**before, "units": "mi", "reminderTime": "18:00"}
+    expected = {**before, "units": "mi", "dailyReminder": True, "reminderTime": "18:00"}
     assert (saved.status, saved.body) == (200, expected)
 
-    # Only the given settings change; null turns the reminder off.
+    # Only the given settings change; null turns the reminder off and keeps her time for switching back on.
     shoe = _patch_me(database, _claims(sub), {"shoeThresholdKm": 650, "reminderTime": None})
-    expected = {**expected, "shoeThresholdKm": 650, "reminderTime": None}
+    expected = {**expected, "shoeThresholdKm": 650, "dailyReminder": False}
     assert (shoe.status, shoe.body) == (200, expected)
     assert _me(database, sub) == expected
 
@@ -1152,6 +1153,47 @@ def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreig
         response = _patch_me(database, claims, body)
         assert (response.status, response.body) == (status, reply), case
     assert _me(database, sub) == expected
+    assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
+
+
+def test_her_phone_registers_for_reminders_and_sign_out_clears_it_without_the_token_ever_coming_back(backend_db):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    before = _me(database, sub)
+    token = "ExponentPushToken[abcDEF123_-xyz]"
+
+    def put(body, claims=None):
+        return handle_request(database, "PUT", "/me/push-token", claims or _claims(sub), body, JAS_EMAIL)
+
+    def saved_token():
+        [row] = database.execute("SELECT push_token FROM users WHERE id = ?", (sub,))
+        return row["push_token"]
+
+    saved = put({"token": token})
+    assert saved.status == 204
+    assert token not in repr(saved.body)
+    assert saved_token() == token
+    assert _me(database, sub) == before  # the token is never in her profile
+
+    refused = [
+        # (what's wrong, body, claims, expected status)
+        ("not an Expo token", {"token": "abc123"}, None, 400),
+        ("Expo token with a space", {"token": "ExponentPushToken[abc 123]"}, None, 400),
+        ("token as a number", {"token": 123}, None, 400),
+        ("no token key", {}, None, 400),
+        ("not an object", [token], None, 400),
+        ("stranger", {"token": "ExponentPushToken[other]"}, _claims(new_id(), email="stranger@example.test"), 403),
+    ]
+    for case, body, claims, status in refused:
+        response = put(body, claims)
+        assert response.status == status, case
+        assert "abc" not in repr(response.body) and "other" not in repr(response.body), case
+    assert saved_token() == token
+
+    cleared = put({"token": None})
+    assert cleared.status == 204
+    assert saved_token() is None
     assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
 
 

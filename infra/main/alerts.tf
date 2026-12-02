@@ -1,4 +1,4 @@
-# Failure alerting: one email per failed nightly run, plus a monthly cost budget.
+# Failure alerting: one email per failed nightly run or daily reminder, plus a monthly cost budget.
 
 # No kms_master_key_id: the AWS-managed SNS key blocks CloudWatch alarms from publishing.
 resource "aws_sns_topic" "nightly_alerts" {
@@ -16,12 +16,17 @@ resource "aws_sns_topic_subscription" "nightly_alerts_email" {
 # period puts the alarm back to OK minutes later, so each failed night sends a fresh email.
 # No ok_actions: an "OK" email would read as "fixed".
 # By choice there's no "didn't run at all" alarm: a night the schedule never fires is silent.
-resource "aws_cloudwatch_metric_alarm" "nightly_errors" {
-  alarm_name          = "${local.name}-errors"
-  alarm_description   = "The 22:00 nightly run failed. Check: aws logs tail /aws/lambda/${local.name} --since 1h"
+# The reminder only fails on the tick it's due (once a day), so it emails at most once a day too.
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  for_each = {
+    (local.name)          = "The 22:00 nightly run failed"
+    (local.reminder_name) = "The daily reminder failed to send"
+  }
+  alarm_name          = "${each.key}-errors"
+  alarm_description   = "${each.value}. Check: aws logs tail /aws/lambda/${each.key} --since 1h"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
-  dimensions          = { FunctionName = aws_lambda_function.nightly.function_name }
+  dimensions          = { FunctionName = each.key }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1
@@ -29,6 +34,12 @@ resource "aws_cloudwatch_metric_alarm" "nightly_errors" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.nightly_alerts.arn]
+  depends_on          = [aws_lambda_function.nightly, aws_lambda_function.reminder]
+}
+
+moved {
+  from = aws_cloudwatch_metric_alarm.nightly_errors
+  to   = aws_cloudwatch_metric_alarm.errors["cadence-nightly"]
 }
 
 # Covers the whole account (today that's Cadence). Emails directly, not through SNS, so the

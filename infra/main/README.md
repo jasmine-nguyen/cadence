@@ -23,6 +23,12 @@ The main Terraform stack:
   and a start older than 60 seconds is dropped: each try is a paid Claude call.
   See "App plan generation" in `backend/README.md`. The same Lambda also runs
   the app's missed-runs check-in re-plans (an event with `check_in_id`).
+- The daily reminder (`reminder.tf`): a fourth Lambda, `cadence-reminder`
+  (same zip, handler `backend.handler.reminder_handler`, 30s), run every 15
+  minutes by its own Scheduler schedule in `Australia/Melbourne` (the scheduler
+  role invokes it too). It sends the push through Expo's push service when her
+  reminder time falls in that quarter hour. Its role writes its logs and reads
+  the secret only. No retries: the next tick is 15 minutes away.
 
 - Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5
   monthly AWS budget (see Alerts).
@@ -121,7 +127,7 @@ Logs are kept 30 days.
 
 ## Alerts
 
-- One email per failed run, timeouts included (alarm `cadence-nightly-errors`).
+- One email per failed run, timeouts included (alarm `cadence-nightly-errors`), and per failed daily reminder (`cadence-reminder-errors`).
   No "OK" email follows.
 - No email when the job doesn't start at all: a deliberate choice.
 - Budget: an email when the month's actual AWS cost goes over US$5 (whole

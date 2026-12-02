@@ -309,9 +309,12 @@ the same database, and `app_api.handle_request` runs the route.
   needs exactly one user. A missing key refuses everyone.
 - **First `GET /me`** creates the `users` row from the login. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
-- **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM', null = off) and
+- **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM' turns the reminder on; null turns it off and keeps the time, shown as `dailyReminder: false`) and
   `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
   value gets 400 `{"error": "bad settings"}` and nothing changes; no row yet gets 404.
+- **`PUT /me/push-token`** (`{"token": "ExponentPushToken[...]"}`, or `{"token": null}` on
+  sign-out) saves the phone the daily reminder goes to, and replies 204. Anything else gets a
+  fixed 400. The token is never echoed, returned by `GET /me` or logged.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
   `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
@@ -384,6 +387,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
+| `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 | `GET /weather/{date}` | `WeatherReply` (`src/api/server.ts`) | CAD-12 (built) |
 

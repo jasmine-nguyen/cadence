@@ -16,20 +16,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import (activity_history, check_in, plan_generation_runs, weather_forecast, workout_feedback,
                      workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
+from backend.daily_reminder import user_zone
 from backend.db import Database
 from backend.distance_units import read_units
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, skip_workout
-
-_DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
-
 
 def _no_plan_generation_starter(run_id: str) -> None:
     raise RuntimeError("no plan generation starter")
@@ -76,7 +73,7 @@ def get_me(database: Database, request: Request) -> Response:
 def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
     row = database.execute(
-        "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
+        "SELECT id, email, timezone, units, reminder_on, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
         " running_background, runs_per_week_now, injuries_json, coros_synced_at FROM users WHERE id = ?",
         (user_id,),
     )[0]
@@ -85,7 +82,8 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "email": row["email"],
         "timezone": row["timezone"],
         "units": row["units"],
-        "reminderTime": row["reminder_time"],
+        "dailyReminder": bool(row["reminder_on"]),
+        "reminderTime": row["reminder_time"],  # kept while the reminder is off
         "shoeThresholdKm": row["shoe_threshold_km"],
         "age": row["age"],
         "weightKg": row["weight_kg"],
@@ -123,9 +121,31 @@ def update_me(database: Database, request: Request) -> Response:
         return Response(400, {"error": "bad settings"})  # fixed text: never echo the input
     if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
         return Response(404, {"error": "no profile"})
-    assignments = ", ".join(f"{_SETTINGS_COLUMNS[key]} = ?" for key in change)
-    database.execute(f"UPDATE users SET {assignments} WHERE id = ?", (*change.values(), request.user_id))
+    # A reminder time turns the reminder on; null turns it off and keeps the time for switching back on.
+    if "reminderTime" in change and change["reminderTime"] is None:
+        del change["reminderTime"]
+        assignments = ["reminder_on = 0"]
+    else:
+        assignments = ["reminder_on = 1"] if "reminderTime" in change else []
+    assignments += [f"{_SETTINGS_COLUMNS[key]} = ?" for key in change]
+    database.execute(f"UPDATE users SET {', '.join(assignments)} WHERE id = ?", (*change.values(), request.user_id))
     return Response(200, _profile(database, request.user_id))
+
+
+_PUSH_TOKEN = re.compile(r"ExponentPushToken\[[A-Za-z0-9_-]+\]")
+
+
+def put_push_token(database: Database, request: Request) -> Response:
+    """Register her phone for the daily reminder (`{"token": "ExponentPushToken[...]"}`), or forget it
+    (`{"token": null}`, on sign-out). Replies 204: the token is never echoed or returned."""
+    body = request.body
+    if not isinstance(body, dict) or "token" not in body:
+        return Response(400, {"error": "bad push token"})  # fixed text: never echo the input
+    token = body["token"]
+    if token is not None and not (isinstance(token, str) and _PUSH_TOKEN.fullmatch(token)):
+        return Response(400, {"error": "bad push token"})
+    database.execute("UPDATE users SET push_token = ? WHERE id = ?", (token, request.user_id))
+    return Response(204)
 
 
 def get_activities(database: Database, request: Request) -> Response:
@@ -145,11 +165,7 @@ def get_activity(database: Database, request: Request) -> Response:
 def _user_today(database: Database, user_id: str) -> date:
     """Today in her time zone (Melbourne when unset or unknown)."""
     rows = database.execute("SELECT timezone FROM users WHERE id = ?", (user_id,))
-    try:
-        zone = ZoneInfo(rows[0]["timezone"] if rows and rows[0]["timezone"] else _DEFAULT_TIMEZONE)
-    except (ZoneInfoNotFoundError, ValueError):
-        zone = ZoneInfo(_DEFAULT_TIMEZONE)
-    return datetime.now(zone).date()
+    return datetime.now(user_zone(rows[0]["timezone"] if rows else None)).date()
 
 
 def get_today(database: Database, request: Request) -> Response:
@@ -411,6 +427,7 @@ Handler = Callable[[Database, Request], Response]
 ROUTES: dict[str, Handler] = {
     "GET /me": get_me,
     "PATCH /me": update_me,
+    "PUT /me/push-token": put_push_token,
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
