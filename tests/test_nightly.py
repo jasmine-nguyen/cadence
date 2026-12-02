@@ -394,6 +394,78 @@ def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rer
     assert "nothing to change" in capsys.readouterr().out.splitlines()
 
 
+def _saved_daily_signals(database, user_id):
+    rows = database.execute(
+        "SELECT date, sleep_hrv, hrv_baseline, hrv_range_json, rhr, training_load, load_ratio"
+        " FROM daily_signals WHERE user_id = ? ORDER BY date",
+        (user_id,),
+    )
+    return [dict(row, hrv_range_json=None if row["hrv_range_json"] is None else json.loads(row["hrv_range_json"]))
+            for row in rows]
+
+
+def test_every_night_saves_the_last_7_days_recovery_signals_a_rerun_overwrites_and_none_are_printed(
+    backend_db, monkeypatch, capsys
+):
+    # One row per day (a day without the watch keeps its empty values); a practice run only counts them; a
+    # failed read is noted by its type only and the night carries on.
+    from tests.support.fake_coros_api import daily_record
+
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    user_id, _ = seed_user_with_plan(database)
+    no_watch = today - timedelta(days=2)
+    coros = FakeCorosCalendar()
+    coros.daily_records = [
+        daily_record(today - timedelta(days=back)) for back in range(6, -1, -1) if today - timedelta(days=back) != no_watch
+    ] + [daily_record(no_watch, sleep_hrv=None, baseline=None, interval_list=None, rhr=None, training_load=None,
+                      training_load_ratio=None)]
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    def expected(day, **values):
+        row = dict(date=day.isoformat(), sleep_hrv=31.7, hrv_baseline=30.4, hrv_range_json=[24, 27, 33, 37], rhr=57,
+                   training_load=42, load_ratio=1.23)
+        return dict(row, **values)
+
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), practice=True)
+
+    assert "would save daily signals for 7 days" in capsys.readouterr().out.splitlines(), backend_name
+    assert _saved_daily_signals(database, user_id) == []
+
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+
+    out = capsys.readouterr().out
+    assert ((today - timedelta(days=6)).strftime("%Y%m%d"), today.strftime("%Y%m%d")) in coros.daily_calls
+    week = [expected(today - timedelta(days=back)) for back in range(6, -1, -1)]
+    week[4] = expected(no_watch, sleep_hrv=None, hrv_baseline=None, hrv_range_json=None, rhr=None,
+                       training_load=None, load_ratio=None)
+    assert _saved_daily_signals(database, user_id) == week
+    assert not any(value in out for value in ("31.7", "30.4", "1.23"))
+
+    # A rerun the same night with today's numbers changed overwrites today's row, nothing added.
+    coros.daily_records = [r for r in coros.daily_records if r.date != today.strftime("%Y%m%d")] + [
+        daily_record(today, sleep_hrv=25.5, rhr=63, training_load_ratio=1.61)]
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+
+    week[6] = expected(today, sleep_hrv=25.5, rhr=63, load_ratio=1.61)
+    assert _saved_daily_signals(database, user_id) == week
+    capsys.readouterr()
+
+    async def failing_daily_records(auth, start_day, end_day):
+        raise ConnectionError(f"daily records refused for {CREDS['COROS_EMAIL']}")
+
+    monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "fetch_daily_records", failing_daily_records)
+
+    result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+
+    out = capsys.readouterr().out
+    assert result.needs_planner is False
+    assert "daily signals: not available (ConnectionError)" in out.splitlines()
+    assert CREDS["COROS_EMAIL"] not in out
+    assert _saved_daily_signals(database, user_id) == week
+
+
 def _fail_the_calendar_week_read(monkeypatch):
     """The sync's read of tomorrow plus 6 days fails, with the password in its text; today's reads still work."""
     api = sys.modules["coros_mcp.coros_api"]

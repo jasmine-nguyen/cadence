@@ -4,7 +4,7 @@ Uses the community library coros-mcp (as a library), always through its web
 login: the mobile login may log Jas's COROS phone app out.
 
 - `CorosReader.read(today)`: the last 28 days of activities, the daily records
-  (nightly sleep-HRV, its baseline, resting HR, training load) and the calendar
+  (nightly sleep-HRV, its baseline and normal range, resting HR, training load) and the calendar
   plan for the coming 7 days. Never reads sleep.
 - `list_activities(creds, day)`: the activities completed on a Melbourne date,
   with their COROS id, sport type and Melbourne start time (the nightly check's input).
@@ -111,6 +111,7 @@ def _daily(record) -> dict:
         "date": _iso_from_ymd(record.date) or record.date,
         "sleep_hrv": record.avg_sleep_hrv,
         "hrv_baseline": record.baseline,
+        "hrv_range": record.interval_list,  # COROS's normal range as sent (percentile bands, exact meaning unknown)
         "rhr": record.rhr,
         "training_load": record.training_load,
         "load_ratio": record.training_load_ratio,
@@ -298,7 +299,7 @@ class CorosSession:
         return [a for a in activities if a["date"] == day.isoformat()]
 
     def list_daily_records(self, first_day: date, last_day: date) -> list[dict]:
-        """Daily signals (sleep HRV and its baseline, resting HR, training load and load ratio), one per day."""
+        """Daily signals (sleep HRV, its baseline and normal range, resting HR, training load and load ratio), one per day."""
         coros_api = self._coros_api
 
         async def run():

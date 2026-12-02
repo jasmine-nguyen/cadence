@@ -4,7 +4,8 @@ Reads the current plan's weekly split (stopping on a week with no rest day), the
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
-without splits), and decides whether the planner is needed (a Sunday, a missed run, or a run she skipped today
+without splits), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
+read is noted by its error type and the night carries on), and decides whether the planner is needed (a Sunday, a missed run, or a run she skipped today
 in the app), or a night before her first run back from a resume after 14+ days without a run
 (`read_return_from_break`). On a flagged night with an active plan it
 asks the planner and saves its checked changes (once a night). Every night then syncs the COROS
@@ -33,6 +34,7 @@ from backend.db import Database, TursoError, backend_name, connect
 from backend.plan_adjustment import adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts, read_skipped_workouts
+from backend.recovery_signals import save_daily_signals
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
@@ -101,6 +103,11 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     saved = "would save" if practice else "saved"
     skips = f", {len(skipped)} skipped" if skipped else ""
     print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
+    daily_signals = _read_daily_signals(coros, today)
+    if daily_signals is not None and practice:
+        print(f"would save daily signals for {len(daily_signals)} days")
+    elif daily_signals is not None:
+        save_daily_signals(database, user_id, daily_signals, datetime.now(MELBOURNE))
 
     flagged = needs_planner(comparison, today, skipped_today=bool(skipped))
     result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
@@ -177,6 +184,15 @@ def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, li
         if run_splits is not None:
             splits[str(activity["activity_id"])] = run_splits
     return splits
+
+
+def _read_daily_signals(coros: CorosSession, today: date) -> list[dict] | None:
+    """The last 7 days' recovery signals, or None when the read fails (printed by error type only)."""
+    try:
+        return coros.list_daily_records(today - timedelta(days=6), today)
+    except Exception as error:  # never fails the night; COROS text and health data stay out of the logs
+        print(f"daily signals: not available ({type(error).__name__})")
+        return None
 
 
 def read_run_splits(coros: CorosSession, activity: dict) -> list[dict] | None:

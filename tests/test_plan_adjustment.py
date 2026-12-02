@@ -20,7 +20,7 @@ from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
 from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall, tagged_block
-from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
+from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, daily_record, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import change, sample_adjustment, sample_plan, sample_situation
 
@@ -235,8 +235,8 @@ def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_
                     coros_name="Cadence · Easy run · 30 min"),
     ])
     coros_fake = FakeCorosCalendar()
-    coros_fake.daily_records = [SimpleNamespace(date="20261124", avg_sleep_hrv=56, baseline=55, rhr=58,
-                                                training_load=35, training_load_ratio=1.0)]
+    coros_fake.daily_records = [daily_record(date(2026, 11, 24), sleep_hrv=56, baseline=55, rhr=58,
+                                             training_load=35, training_load_ratio=1.0)]
     coros_fake.install(monkeypatch)
     comparison = DayComparison(
         outcomes=[WorkoutOutcome(today_run, "Easy run", "missed", None, 30.0, None, None)],

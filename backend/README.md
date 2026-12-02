@@ -215,6 +215,11 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   per-step laps) has its other laps cut into km, assuming even pace inside a lap. A failed lap read prints `splits: not available
   for one run`, saves the run without splits and never fails the night; a rerun fills them
   in, and never clears saved ones.
+- **Recovery signals** (`recovery_signals.py`): every night the last 7 days' COROS daily records
+  (sleep HRV, its baseline, its normal range as sent, resting HR, training load, load ratio) are
+  saved in `daily_signals`, one row per day; a rerun overwrites. A failed read prints
+  `daily signals: not available (<error type>)` and the night carries on. Health data: the values are
+  never printed. A practice run prints `would save daily signals for N days`.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
