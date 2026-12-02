@@ -35,6 +35,28 @@ describe('the forecast for her run reads as Today’s chip and Workout Detail’
       '70% rain — you could move it to another day',
     ],
     ['a hot evening says take it easy', { tempC: 30, condition: 'clear' }, '30° & clear at 6pm · hot · take it easy', DRY],
+    // [A11] Boundaries: 49% stays dry, 29° isn't hot, midnight and noon read as 12am / 12pm.
+    [
+      'a 49% rain chance is still good to go',
+      { condition: 'drizzle', rainChance: 49 },
+      '13° & drizzle at 6pm · good to go',
+      '49% rain — no need to reschedule',
+    ],
+    [
+      'exactly 50% rain suggests moving it',
+      { rainChance: 50 },
+      '13° & cloudy at 6pm · rain likely',
+      '50% rain — you could move it to another day',
+    ],
+    ['29° is not hot', { tempC: 29 }, '29° & cloudy at 6pm · good to go', DRY],
+    [
+      'rain is called out before heat',
+      { tempC: 32, rainChance: 80 },
+      '32° & cloudy at 6pm · rain likely',
+      '80% rain — you could move it to another day',
+    ],
+    ['a midnight run', { time: '00:00' }, '13° & cloudy at 12am · good to go', DRY],
+    ['a noon run', { time: '12:00' }, '13° & cloudy at 12pm · good to go', DRY],
   ])('%s', (_case, overrides, summary, detail) => {
     expect(weatherCard(forecast(overrides))).toMatchObject({ summary, detail });
   });

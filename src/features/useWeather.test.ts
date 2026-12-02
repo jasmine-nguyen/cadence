@@ -41,6 +41,19 @@ test.each([
   expect(result.current).toBeNull();
 });
 
+// [A12] She skips today's run: the screen stops asking (null date) and the old chip goes.
+test('the forecast clears when the run no longer wants one', async () => {
+  mockFetch.mockResolvedValueOnce(forecast('2026-11-25'));
+  let date: string | null = '2026-11-25';
+  const { result, rerender } = await renderHook(() => useWeather(date));
+  expect(result.current).toEqual(forecast('2026-11-25'));
+
+  date = null;
+  await rerender();
+  expect(result.current).toBeNull();
+  expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
 test('a reply for a date she has moved on from is dropped', async () => {
   let resolveOld: (w: WeatherReply) => void = () => {};
   mockFetch.mockReturnValueOnce(new Promise((resolve) => (resolveOld = resolve)));

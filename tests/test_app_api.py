@@ -10,7 +10,6 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -19,6 +18,7 @@ from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
 from tests.support.core_rows import planned_dates, seed_user_with_plan, user_row, workout_row
+from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY
@@ -2211,18 +2211,6 @@ def test_a_check_in_whose_worker_cannot_start_fails_at_once_so_she_can_try_again
     assert (retry.status, started) == (202, [retry.body["id"]])
 
 
-def _open_meteo_hours(url, **overrides):
-    """A fake Open-Meteo hourly reply for the url's start_date: at hour H it's H.4°, H% rain chance, overcast."""
-    day = parse_qs(urlparse(url).query)["start_date"][0]
-    hourly = {
-        "time": [f"{day}T{hour:02d}:00" for hour in range(24)],
-        "temperature_2m": [hour + 0.4 for hour in range(24)],
-        "precipitation_probability": list(range(24)),
-        "weather_code": [3] * 24,
-    }
-    return {"hourly": {**hourly, **overrides}}
-
-
 def _weather(database, sub, day, email=JAS_EMAIL):
     return handle_request(database, "GET", f"/weather/{day}", _claims(sub, email=email), None, JAS_EMAIL)
 
@@ -2237,7 +2225,7 @@ def test_weather_is_the_melbourne_forecast_at_her_reminder_time_else_6pm_and_any
 
     def fetch(url):
         urls.append(url)
-        return _open_meteo_hours(url)
+        return open_meteo_hours(url)
 
     monkeypatch.setattr("backend.weather_forecast._fetch_json", fetch)
 
@@ -2281,9 +2269,9 @@ def test_weather_is_the_melbourne_forecast_at_her_reminder_time_else_6pm_and_any
         ("connection reset", raising(ConnectionResetError())),
         ("cut-off reply", raising(http.client.IncompleteRead(b""))),
         ("bad JSON", raising(ValueError("Expecting value"))),
-        ("hour missing", lambda url: _open_meteo_hours(
+        ("hour missing", lambda url: open_meteo_hours(
             url, time=[], temperature_2m=[], precipitation_probability=[], weather_code=[])),
-        ("null temperature", lambda url: _open_meteo_hours(url, temperature_2m=[None] * 24)),
+        ("null temperature", lambda url: open_meteo_hours(url, temperature_2m=[None] * 24)),
     ]:
         monkeypatch.setattr("backend.weather_forecast._fetch_json", broken)
         failed = _weather(database, sub, "2026-11-25")
