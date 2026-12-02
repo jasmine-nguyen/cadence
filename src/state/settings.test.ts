@@ -45,6 +45,18 @@ describe('settings saved on the server show on the Settings screen and save back
     expect(shown).toEqual({ ...change, reminderTime: '6:00 PM', corosSyncedAt: null });
   });
 
+  // A time picked in the Settings sheet (shown 12-hour) saves as the server's 'HH:MM'.
+  it.each([
+    ['5:00 AM', '05:00'],
+    ['7:15 AM', '07:15'],
+    ['12:00 AM', '00:00'],
+    ['12:45 PM', '12:45'],
+    ['6:00 PM', '18:00'],
+    ['9:45 PM', '21:45'],
+  ])('a reminder time picked as %s saves as %s', (picked, saved) => {
+    expect(settingsPatch({ reminderTime: picked })).toEqual({ reminderTime: saved });
+  });
+
   // [A9] Any 'HH:MM' the server accepts reads as a 12-hour time.
   it.each([
     ['00:00', '12:00 AM'],

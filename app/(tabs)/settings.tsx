@@ -5,6 +5,7 @@ import { Text, ScreenScroll, Toggle, Slider, GradientTile } from '@/components';
 import { Bell, Clock, Shoe, Ruler, Pause, RefreshCw, ChevronRight } from '@/components/icons';
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
+import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useStore } from '@/state/store';
 import { formatShoeDistance } from '@/state/units';
@@ -17,6 +18,7 @@ export default function SettingsScreen() {
   const { auth, settings, saveSettings, signOut: endSession } = useStore();
   const { pause, busy: pausing } = usePlanPause();
   const [pauseOpen, setPauseOpen] = useState(false);
+  const [timeOpen, setTimeOpen] = useState(false);
   // The shoe value while dragging; saved once on release.
   const [shoeDraft, setShoeDraft] = useState<number | null>(null);
   const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
@@ -60,7 +62,13 @@ export default function SettingsScreen() {
               onValueChange={(v) => void saveSettings({ dailyReminder: v })}
             />
           </Row>
-          <Row icon={<Clock size={20} color={colors.textSecondary} strokeWidth={1.8} />} label="Reminder time">
+          <Row
+            icon={<Clock size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+            label="Reminder time"
+            // Picking a time saves it, which would turn reminders on: only while the switch is on.
+            onPress={settings.dailyReminder ? () => setTimeOpen(true) : undefined}
+            dimmed={!settings.dailyReminder}
+          >
             <Text variant="body" weight="500" color="textSecondary">
               {settings.reminderTime}
             </Text>
@@ -135,6 +143,15 @@ export default function SettingsScreen() {
           void pause(d);
         }}
       />
+      <ReminderTimeSheet
+        visible={timeOpen}
+        selected={settings.reminderTime}
+        onDismiss={() => setTimeOpen(false)}
+        onPick={(time) => {
+          setTimeOpen(false);
+          void saveSettings({ reminderTime: time });
+        }}
+      />
     </View>
   );
 }
@@ -156,16 +173,21 @@ function Row({
   children,
   onPress,
   divider,
+  dimmed,
 }: {
   icon: React.ReactNode;
   label: string;
   children?: React.ReactNode;
   onPress?: () => void;
   divider?: boolean;
+  dimmed?: boolean;
 }) {
   const Container = onPress ? Pressable : View;
   return (
-    <Container onPress={onPress} style={[styles.row, styles.rowFlex, divider && styles.divider]}>
+    <Container
+      onPress={onPress}
+      style={[styles.row, styles.rowFlex, divider && styles.divider, dimmed && styles.dimmed]}
+    >
       <View style={styles.rowLeft}>
         {icon}
         <Text variant="body" weight="500">
@@ -196,6 +218,7 @@ const styles = StyleSheet.create({
   rowFlex: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   divider: { borderBottomWidth: 1, borderBottomColor: colors.stroke },
+  dimmed: { opacity: 0.45 },
   sliderHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   statusDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.accentGreen },
   statusDotWarning: { backgroundColor: colors.gold },

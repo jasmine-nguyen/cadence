@@ -176,6 +176,7 @@ Notifications are a native add-on: test on a new TestFlight build. Before buildi
 4. [ ] **Only once** that day, and **none** on a rest day, a skipped day, or while the plan is paused.
 5. [ ] **Switch off or sign out:** no reminder the next run day.
 6. [ ] **Refused prompt.** If you tap Don't Allow, the switch stays on and says to turn on notifications for Cadence in iPhone Settings.
+7. [ ] **Pick a time.** Tap Reminder time: a sheet lists 5:00 AM to 9:45 PM in 15-minute steps with the current one ticked. Pick one a little ahead: the row shows it and the reminder arrives then (a time already passed today waits for tomorrow). Switch off and on again: the picked time stays. With the switch off the row is dimmed and doesn't open.
 
 ## Known gaps (not bugs, so don't fail a check on these)
 

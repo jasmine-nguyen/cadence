@@ -226,7 +226,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       putSettings((s) => ({ ...s, ...change }));
       try {
-        const reply = await updateMe(settingsPatch(change));
+        const reply = await updateMe(settingsPatch(change, previous.reminderTime));
         putSettings((s) => ifStillLatest(settingsFromMe(reply, s))(s));
         if (change.dailyReminder === true) await registerQuietly(true);
       } catch (e) {

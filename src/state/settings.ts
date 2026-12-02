@@ -3,7 +3,7 @@ import type { SettingsState } from './types';
 
 /** Settings as the server saves them (`/me`) ↔ as the Settings screen shows them. */
 
-/** The reminder time the switch turns on (CAD-18 may make it editable). 'HH:MM', 24-hour. */
+/** The reminder time before one is picked. 'HH:MM', 24-hour. */
 export const DEFAULT_REMINDER_TIME = '18:00';
 /** Shoe replacement threshold when none is saved. */
 export const DEFAULT_SHOE_THRESHOLD_KM = 500;
@@ -13,6 +13,13 @@ export function displayTime(hhmm: string): string {
   const [hours, minutes] = hhmm.split(':').map(Number);
   const hour12 = hours % 12 === 0 ? 12 : hours % 12;
   return `${hour12}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
+}
+
+/** '6:00 PM' → '18:00' (the reverse of `displayTime`). */
+export function savedTime(shown: string): string {
+  const [, hour12, minutes, half] = /^(\d{1,2}):(\d{2}) (AM|PM)$/.exec(shown) ?? [];
+  const hours = (Number(hour12) % 12) + (half === 'PM' ? 12 : 0);
+  return `${String(hours).padStart(2, '0')}:${minutes}`;
 }
 
 /** The screen's settings from `/me`, including the last watch sync. */
@@ -27,11 +34,19 @@ export function settingsFromMe(me: Me, base: SettingsState): SettingsState {
   };
 }
 
-/** A screen change as `PATCH /me` takes it: the reminder switch saves a time, or null for off. */
-export function settingsPatch(change: Partial<SettingsState>): SettingsChange {
+/**
+ * A screen change as `PATCH /me` takes it. The reminder switch saves the shown time
+ * (`shownTime`, e.g. '7:15 AM'), or null for off; a picked time saves as itself.
+ */
+export function settingsPatch(
+  change: Partial<SettingsState>,
+  shownTime: string = displayTime(DEFAULT_REMINDER_TIME),
+): SettingsChange {
   const patch: SettingsChange = {};
   if (change.dailyReminder !== undefined) {
-    patch.reminderTime = change.dailyReminder ? DEFAULT_REMINDER_TIME : null;
+    patch.reminderTime = change.dailyReminder ? savedTime(change.reminderTime ?? shownTime) : null;
+  } else if (change.reminderTime !== undefined) {
+    patch.reminderTime = savedTime(change.reminderTime);
   }
   if (change.units !== undefined) patch.units = change.units;
   if (change.shoeThresholdKm !== undefined) patch.shoeThresholdKm = change.shoeThresholdKm;

@@ -367,3 +367,21 @@ test('[A10] no push token on this phone (e.g. a simulator) keeps the reminder on
   expect(alert).not.toHaveBeenCalled();
   expect(mockSavePushToken).not.toHaveBeenCalled();
 });
+
+test('a picked reminder time is saved, and turning the switch off and on again keeps it', async () => {
+  await signedInWith({ reminderTime: '18:00' });
+
+  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '07:15' }));
+  await act(async () => store.saveSettings({ reminderTime: '7:15 AM' }));
+  expect(mockUpdateMe).toHaveBeenLastCalledWith({ reminderTime: '07:15' });
+  expect(store.settings).toMatchObject({ dailyReminder: true, reminderTime: '7:15 AM' });
+
+  mockUpdateMe.mockResolvedValueOnce(meReply({}));
+  await act(async () => store.saveSettings({ dailyReminder: false }));
+  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '07:15' }));
+  await act(async () => store.saveSettings({ dailyReminder: true }));
+
+  expect(mockUpdateMe).toHaveBeenLastCalledWith({ reminderTime: '07:15' });
+  expect(store.settings).toMatchObject({ dailyReminder: true, reminderTime: '7:15 AM' });
+  expect(alert).not.toHaveBeenCalled();
+});
