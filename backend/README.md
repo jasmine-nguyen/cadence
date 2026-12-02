@@ -389,6 +389,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
+| `GET /weather/{date}` | `WeatherReply` (`src/api/server.ts`) | CAD-12 (built) |
 
 The app's login screens are CAD-11.
 
@@ -458,6 +459,18 @@ stray run's done one-off, is 404. `blocks` are rebuilt from
 `steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
 group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
 plan (or an added run).
+
+**`GET /weather/{date}`** (`backend/weather_forecast.py`) is the forecast for her run on that day:
+`{date, time, tempC, rainChance, condition}`, `condition` one of `clear`, `partly-cloudy`, `cloudy`, `fog`,
+`drizzle`, `rain`, `snow`, `storm`. The hour is her reminder time (`users.reminder_time`, minutes dropped), else
+18:00 (the app's default reminder), since runs have no set time. 400 `bad date`; 404 `no forecast` before her
+today, from today + 7, or with no user row; 503 `weather unavailable` on any weather-service failure (3s
+timeout). The app hides the weather on any non-200.
+
+- **Open-Meteo**: free for non-commercial use (about 10k calls a day), no API key (nothing for Secrets Manager),
+  hourly rain chance. Only `weather_forecast.py` knows it, so switching services changes one file.
+- A fixed Melbourne CBD point (-37.81, 144.96): her location is never asked for, sent or stored. Nothing is
+  cached; each screen load calls Open-Meteo once. Temperatures are °C whatever her Units.
 
 **`POST /workouts`** (`backend/ad_hoc_runs.py`) adds her own easy run `{"id", "date", "minutes"}` (`plan_id`
 NULL, title `Added run`, one easy heart-rate step). The app makes the id (a UUID), so a retry is a safe 200

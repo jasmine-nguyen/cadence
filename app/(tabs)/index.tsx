@@ -3,7 +3,8 @@ import { View, StyleSheet } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
-import { Cloud, User, CalendarPlus } from '@/components/icons';
+import { User, CalendarPlus } from '@/components/icons';
+import type { WeatherCondition } from '@/api/server';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
   PlannedWorkoutCard,
@@ -24,20 +25,23 @@ import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/tod
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { usePlanPause } from '@/features/usePlanPause';
+import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
 import { watchSyncStatus } from '@/state/watchSync';
+import { conditionIcon, weatherChip } from '@/state/weather';
 import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
 /** Section header "Today's workout" + weather. */
-function SectionHeader({ temp }: { temp?: string }) {
+function SectionHeader({ temp, condition = 'cloudy' }: { temp?: string; condition?: WeatherCondition }) {
+  const Icon = conditionIcon(condition);
   return (
     <View style={styles.section}>
       <Text variant="h2">Today's workout</Text>
       {temp ? (
         <View style={styles.weather}>
-          <Cloud size={24} color={colors.textSecondary} strokeWidth={1.8} />
+          <Icon size={24} color={colors.textSecondary} strokeWidth={1.8} />
           <Text variant="cardTitle" weight="500" color="textSecondary">
             {temp}
           </Text>
@@ -106,6 +110,10 @@ export default function Today() {
   // switcher is previewing a state the data doesn't have, so the seed data renders.
   const real = (todayState === 'error' && todayLoadFailed) || (today !== null && todayState === today.state);
   const hasPlan = today !== null && today.state !== 'empty';
+  // Only today's real, still-planned run gets a forecast; the seed preview shows no chip.
+  const weather = useWeather(
+    real && today?.state === 'planned' && today.workout?.status === 'planned' ? today.workout.date : null,
+  );
   const view: TodayView = real && hasPlan ? todayViewFromReply(today, settings.units) : todayViewFromSeed(todayState);
   // The real run opens by its id; the seed preview opens the sample run.
   const workoutId = view.workout?.id;
@@ -141,7 +149,7 @@ export default function Today() {
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {staleSync}
-            <SectionHeader />
+            <SectionHeader temp={weather ? weatherChip(weather) : undefined} condition={weather?.condition} />
             {view.workout ? (
               <>
                 <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />

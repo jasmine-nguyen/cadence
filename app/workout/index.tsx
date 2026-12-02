@@ -4,7 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
-import { Share, Cloud, FileText } from '@/components/icons';
+import { Share, FileText } from '@/components/icons';
 import { fetchWorkout, loginRefused, ServerError, skipWorkout } from '@/api/server';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
@@ -13,7 +13,9 @@ import { StepBlock } from '@/features/workout/WorkoutSteps';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { WorkoutView, workoutViewFromReply, workoutViewFromSeed } from '@/features/workout/workoutView';
+import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
+import { conditionIcon, weatherCard } from '@/state/weather';
 import { SkipReason } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
 
@@ -30,13 +32,15 @@ function ServerWorkout({ id }: { id: string }) {
   const insets = useSafeAreaInsets();
   const { settings } = useStore();
   const { data, error, reload } = useServerData(() => fetchWorkout(id));
+  // Only a still-planned run gets a forecast; it hides on any failure.
+  const weather = useWeather(data?.status === 'planned' ? data.date : null);
 
   // A run replaced or removed since Today loaded is gone for good: no Try again, even over stale data.
   const gone = error instanceof ServerError && error.status === 404;
   if (data && !gone) {
     return (
       <WorkoutScreen
-        view={workoutViewFromReply(data, settings.units)}
+        view={{ ...workoutViewFromReply(data, settings.units), weather: weather ? weatherCard(weather) : undefined }}
         id={id}
         onReloadFailed={reloadFailed({ data, error }) ? reload : undefined}
       />
@@ -73,6 +77,7 @@ function WorkoutScreen({
   const [skipOpen, setSkipOpen] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [skipError, setSkipError] = useState<string | null>(null);
+  const WeatherIcon = conditionIcon(view.weather?.condition ?? 'cloudy');
 
   // Saved as skipped → back to Today, which reloads on focus and shows the rest-day card.
   // The sample run (no id) saves nothing. A failed save keeps the sheet open with the reason.
@@ -155,7 +160,7 @@ function WorkoutScreen({
         {view.weather ? (
           <View style={styles.weatherCard}>
             <View style={styles.weatherTile}>
-              <Cloud size={20} color={colors.accentCyan} strokeWidth={1.9} />
+              <WeatherIcon size={20} color={colors.accentCyan} strokeWidth={1.9} />
             </View>
             <View style={styles.weatherText}>
               <Text variant="bodySmall" weight="600">

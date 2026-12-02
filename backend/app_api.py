@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from backend import activity_history, check_in, plan_generation_runs, workout_feedback, workout_reschedule
+from backend import (activity_history, check_in, plan_generation_runs, weather_forecast, workout_feedback,
+                     workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
 from backend.db import Database
@@ -185,6 +186,26 @@ def get_workout(database: Database, request: Request) -> Response:
     user_id = request.user_id
     workout = build_workout(database, user_id, request.path_params["id"], _user_today(database, user_id))
     return Response(200, workout) if workout else Response(404, {"error": "not found"})
+
+
+DEFAULT_RUN_TIME = "18:00"  # matches the app's default reminder time (src/state/settings.ts)
+
+
+def get_weather(database: Database, request: Request) -> Response:
+    """The forecast at her planned run time (her reminder time, else 6pm) for a day in the forecast window."""
+    try:
+        day = date.fromisoformat(request.path_params["date"])
+    except ValueError:
+        return Response(400, {"error": "bad date"})
+    user_id = request.user_id
+    today = _user_today(database, user_id)
+    if not today <= day < today + timedelta(days=weather_forecast.FORECAST_DAYS):
+        return Response(404, {"error": "no forecast"})
+    rows = database.execute("SELECT reminder_time FROM users WHERE id = ?", (user_id,))
+    if not rows:
+        return Response(404, {"error": "no forecast"})
+    forecast = weather_forecast.read_forecast(day, rows[0]["reminder_time"] or DEFAULT_RUN_TIME)
+    return Response(200, forecast) if forecast else Response(503, {"error": "weather unavailable"})
 
 
 def post_workout_skip(database: Database, request: Request) -> Response:
@@ -412,6 +433,7 @@ ROUTES: dict[str, Handler] = {
     "GET /today": get_today,
     "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
+    "GET /weather/{date}": get_weather,
     "POST /workouts/{id}/skip": post_workout_skip,
     "GET /plan": get_plan,
     "POST /plan/pause": post_plan_pause,

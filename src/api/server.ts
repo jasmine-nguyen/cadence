@@ -286,6 +286,25 @@ export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {
   return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}`);
 }
 
+export type WeatherCondition = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm';
+
+/** The Melbourne forecast at her planned run time (her reminder time, else 6pm). */
+export interface WeatherReply {
+  /** ISO date. */
+  date: string;
+  /** 'HH:00', the forecast hour. */
+  time: string;
+  tempC: number;
+  /** Percent. */
+  rainChance: number;
+  condition: WeatherCondition;
+}
+
+/** `GET /weather/{date}`: 404 outside the 7-day window, 503 when the weather service fails. */
+export function fetchWeather(date: string): Promise<WeatherReply> {
+  return serverFetch<WeatherReply>(`/weather/${encodeURIComponent(date)}`);
+}
+
 /** `POST /workouts/{id}/skip`: marks the run skipped with her reason; replies with the refreshed run. */
 export function skipWorkout(
   id: string,
