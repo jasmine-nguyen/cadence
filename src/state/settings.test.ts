@@ -36,12 +36,15 @@ describe('settings saved on the server show on the Settings screen and save back
   });
 
   it('turns screen changes into the server change, and a saved change reads back the same', () => {
-    expect(settingsPatch({ dailyReminder: true })).toEqual({ reminderTime: '18:00' });
-    expect(settingsPatch({ dailyReminder: false })).toEqual({ reminderTime: null });
-    expect(settingsPatch({ units: 'mi', shoeThresholdKm: 650 })).toEqual({ units: 'mi', shoeThresholdKm: 650 });
+    expect(settingsPatch({ dailyReminder: true }, '6:00 PM')).toEqual({ reminderTime: '18:00' });
+    expect(settingsPatch({ dailyReminder: false }, '6:00 PM')).toEqual({ reminderTime: null });
+    expect(settingsPatch({ units: 'mi', shoeThresholdKm: 650 }, '6:00 PM')).toEqual({
+      units: 'mi',
+      shoeThresholdKm: 650,
+    });
 
     const change = { dailyReminder: true, units: 'mi', shoeThresholdKm: 650 } as const;
-    const shown = settingsFromMe(meReply(settingsPatch(change)), base);
+    const shown = settingsFromMe(meReply(settingsPatch(change, '6:00 PM')), base);
     expect(shown).toEqual({ ...change, reminderTime: '6:00 PM', corosSyncedAt: null });
   });
 
@@ -54,7 +57,7 @@ describe('settings saved on the server show on the Settings screen and save back
     ['6:00 PM', '18:00'],
     ['9:45 PM', '21:45'],
   ])('a reminder time picked as %s saves as %s', (picked, saved) => {
-    expect(settingsPatch({ reminderTime: picked })).toEqual({ reminderTime: saved });
+    expect(settingsPatch({ reminderTime: picked }, '6:00 PM')).toEqual({ reminderTime: saved });
   });
 
   // [A9] Any 'HH:MM' the server accepts reads as a 12-hour time.

@@ -38,10 +38,7 @@ export function settingsFromMe(me: Me, base: SettingsState): SettingsState {
  * A screen change as `PATCH /me` takes it. The reminder switch saves the shown time
  * (`shownTime`, e.g. '7:15 AM'), or null for off; a picked time saves as itself.
  */
-export function settingsPatch(
-  change: Partial<SettingsState>,
-  shownTime: string = displayTime(DEFAULT_REMINDER_TIME),
-): SettingsChange {
+export function settingsPatch(change: Partial<SettingsState>, shownTime: string): SettingsChange {
   const patch: SettingsChange = {};
   if (change.dailyReminder !== undefined) {
     patch.reminderTime = change.dailyReminder ? savedTime(change.reminderTime ?? shownTime) : null;
