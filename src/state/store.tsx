@@ -24,7 +24,23 @@ import { buildJourneySummary } from './journey';
 import { signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, fetchToday, loginRefused, Me, ServerError, TodayReply, updateMe } from '@/api/server';
+import { forgetPushToken, registerForReminders } from '@/notifications/pushRegistration';
 import { settingsFromMe, settingsPatch } from './settings';
+
+/**
+ * Register this phone for the daily reminder. `ask` (turning the switch on) may show iOS's prompt, and says so
+ * when notifications are off; on load it only refreshes an allowed phone's token. Failures never block anything.
+ */
+async function registerQuietly(ask: boolean): Promise<void> {
+  try {
+    const result = await registerForReminders({ ask });
+    if (result === 'denied' && ask) {
+      Alert.alert('Notifications are off', 'Turn on notifications for Cadence in iPhone Settings.');
+    }
+  } catch {
+    // No push token (e.g. a simulator) or offline: the reminder stays saved; the next load tries again.
+  }
+}
 
 // Blank profile and no target date (no picker yet); the background and goal keep the design's defaults.
 const initialOnboarding: OnboardingState = {
@@ -164,6 +180,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     signOuts.current += 1;
     latestSave.current = {};
     putSettings(() => seedSettings);
+    // Before the login is cleared, while the call can still be made; a failure mustn't stop the sign out.
+    await forgetPushToken().catch(() => {});
     await clearSession();
   }, [putSettings]);
 
@@ -177,6 +195,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (signOuts.current === started) {
         putSettings((s) => settingsFromMe(me, s));
         setOnboarding((o) => onboardingFromMe(me, o));
+        if (me.dailyReminder) void registerQuietly(false);
       }
     } catch (e) {
       // Offline or a server hiccup keeps her logged in.
@@ -207,8 +226,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       putSettings((s) => ({ ...s, ...change }));
       try {
-        const reply = await updateMe(settingsPatch(change));
+        const reply = await updateMe(settingsPatch(change, previous.reminderTime));
         putSettings((s) => ifStillLatest(settingsFromMe(reply, s))(s));
+        if (change.dailyReminder === true) await registerQuietly(true);
       } catch (e) {
         if (loginRefused(e)) {
           await signOut();
@@ -248,6 +268,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setAuth({ status: 'signedIn', email: me.email });
         putSettings((s) => settingsFromMe(me, s));
         setOnboarding((o) => onboardingFromMe(me, o));
+        if (me.dailyReminder) void registerQuietly(false);
       } catch (e) {
         // Only Jas's account is let in: don't keep anyone else's login.
         if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();

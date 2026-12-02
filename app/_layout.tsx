@@ -1,7 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect } from 'react';
 import { DarkTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useReminderTap } from '@/notifications/pushRegistration';
 import { StoreProvider, useStore } from '@/state/store';
 import { colors } from '@/theme';
 
@@ -33,11 +34,23 @@ function SignedOutRedirect() {
   return null;
 }
 
+/** A tapped reminder opens Today once she's signed in and the start screen has redirected (a cold start too). */
+function ReminderTapRedirect() {
+  const { auth } = useStore();
+  const segments = useSegments();
+  const router = useRouter();
+  const pastStart = segments[0] !== undefined && segments[0] !== 'login';
+  const open = useCallback((route: '/(tabs)') => router.push(route), [router]);
+  useReminderTap(auth.status === 'signedIn' && pastStart, open);
+  return null;
+}
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StoreProvider>
         <SignedOutRedirect />
+        <ReminderTapRedirect />
         <ThemeProvider value={navTheme}>
           <StatusBar style="light" />
           <Stack

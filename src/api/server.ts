@@ -1,6 +1,10 @@
-import { cadenceConfig } from '@/config';
-import { AuthError, OFFLINE_MESSAGE, SOMETHING_WENT_WRONG } from '@/auth/cognito';
-import { getIdToken } from '@/auth/session';
+import { cadenceConfig } from "@/config";
+import {
+  AuthError,
+  OFFLINE_MESSAGE,
+  SOMETHING_WENT_WRONG,
+} from "@/auth/cognito";
+import { getIdToken } from "@/auth/session";
 import type {
   Ability,
   ActivityDetail,
@@ -12,7 +16,7 @@ import type {
   PauseDuration,
   Sex,
   SkipReason,
-} from '@/state/types';
+} from "@/state/types";
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -24,7 +28,7 @@ export const NOT_ALLOWED_MESSAGE = "This account can't use Cadence.";
  * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row'.
  */
 export class ServerError extends Error {
-  readonly kind: 'notAllowed' | 'other';
+  readonly kind: "notAllowed" | "other";
 
   constructor(
     readonly status: number,
@@ -32,20 +36,24 @@ export class ServerError extends Error {
     readonly rule?: string,
   ) {
     super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
-    this.name = 'ServerError';
-    this.kind = status === 403 ? 'notAllowed' : 'other';
+    this.name = "ServerError";
+    this.kind = status === 403 ? "notAllowed" : "other";
   }
 }
 
 /** A server call failed because the login isn't Jas's or has expired: sign out, don't retry. */
 export function loginRefused(e: unknown): boolean {
   return (
-    (e instanceof ServerError && e.kind === 'notAllowed') ||
-    (e instanceof AuthError && e.kind === 'signedOut')
+    (e instanceof ServerError && e.kind === "notAllowed") ||
+    (e instanceof AuthError && e.kind === "signedOut")
   );
 }
 
-async function send(path: string, init: RequestInit, forceRefresh: boolean): Promise<Response> {
+async function send(
+  path: string,
+  init: RequestInit,
+  forceRefresh: boolean,
+): Promise<Response> {
   // The raw ID token: the server's JWT check expects it, and refuses the access token.
   const idToken = await getIdToken(forceRefresh);
   try {
@@ -53,33 +61,46 @@ async function send(path: string, init: RequestInit, forceRefresh: boolean): Pro
       ...init,
       headers: {
         ...init.headers,
-        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
         Authorization: `Bearer ${idToken}`,
       },
     });
   } catch {
-    throw new AuthError('offline', OFFLINE_MESSAGE);
+    throw new AuthError("offline", OFFLINE_MESSAGE);
   }
 }
 
 /** An authorised call. A 401 refreshes the login once and retries once. */
-async function serverFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function serverFetch<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
   let res = await send(path, init, false);
   if (res.status === 401) res = await send(path, init, true);
   if (!res.ok) {
     const { error, rule } = await errorFields(res);
     throw new ServerError(res.status, error, rule);
   }
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
 /** The `error` and `rule` texts of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
-async function errorFields(res: Response): Promise<{ error?: string; rule?: string }> {
-  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+async function errorFields(
+  res: Response,
+): Promise<{ error?: string; rule?: string }> {
+  const text = (v: unknown) => (typeof v === "string" ? v : undefined);
   try {
-    const body = (await res.json()) as { code?: unknown; error?: unknown; rule?: unknown } | null;
+    const body = (await res.json()) as {
+      code?: unknown;
+      error?: unknown;
+      rule?: unknown;
+    } | null;
     // A refusal with a `code` (e.g. 'adjusted_tonight') names it there; others in `error`.
-    return { error: text(body?.code) ?? text(body?.error), rule: text(body?.rule) };
+    return {
+      error: text(body?.code) ?? text(body?.error),
+      rule: text(body?.rule),
+    };
   } catch {
     return {};
   }
@@ -90,6 +111,8 @@ export interface Me {
   email: string;
   timezone: string | null;
   units: string | null;
+  dailyReminder: boolean;
+  /** 'HH:MM'; kept while the reminder is off; null = never picked. */
   reminderTime: string | null;
   shoeThresholdKm: number | null;
   age: number | null;
@@ -105,19 +128,32 @@ export interface Me {
 }
 
 export function fetchMe(): Promise<Me> {
-  return serverFetch<Me>('/me');
+  return serverFetch<Me>("/me");
 }
 
-/** The settings `PATCH /me` saves; `reminderTime` is 'HH:MM', null = off. */
-export type SettingsChange = Partial<Pick<Me, 'units' | 'reminderTime' | 'shoeThresholdKm'>>;
+/** The settings `PATCH /me` saves; `reminderTime` 'HH:MM' turns the reminder on at that time, null turns it off (the time is kept). */
+export type SettingsChange = Partial<
+  Pick<Me, "units" | "reminderTime" | "shoeThresholdKm">
+>;
 
 /** Saves the given settings; replies with the whole profile, like `fetchMe`. */
 export function updateMe(change: SettingsChange): Promise<Me> {
-  return serverFetch<Me>('/me', { method: 'PATCH', body: JSON.stringify(change) });
+  return serverFetch<Me>("/me", {
+    method: "PATCH",
+    body: JSON.stringify(change),
+  });
+}
+
+/** Register this phone for the daily reminder (an Expo push token), or null to stop them (sign out). */
+export function savePushToken(token: string | null): Promise<void> {
+  return serverFetch<void>("/me/push-token", {
+    method: "PUT",
+    body: JSON.stringify({ token }),
+  });
 }
 
 export function fetchActivities(): Promise<ActivityHistory> {
-  return serverFetch<ActivityHistory>('/activities');
+  return serverFetch<ActivityHistory>("/activities");
 }
 
 export function fetchActivity(id: string): Promise<ActivityDetail> {
@@ -135,7 +171,7 @@ export interface TodayWorkout {
   distanceKm: number | null;
   /** The WHY TODAY briefing; null when none was saved. */
   why: string | null;
-  status: 'planned' | 'done' | 'missed';
+  status: "planned" | "done" | "missed";
   /** A run outside the plan (one she added, or a stray run saved done) on a day with no plan run. */
   adHoc?: boolean;
 }
@@ -174,7 +210,11 @@ interface TodayWeekReply {
     minutesPlanned: number;
   };
   /** Monday first; dates are ISO. No dots while paused. */
-  strip: { date: string; isToday: boolean; dot: 'done' | 'today' | 'scheduled' | null }[];
+  strip: {
+    date: string;
+    isToday: boolean;
+    dot: "done" | "today" | "scheduled" | null;
+  }[];
   /** The plan's goal date, ISO; null for a plan without one. */
   targetDate: string | null;
 }
@@ -187,21 +227,30 @@ export type CheckInState = { due: boolean; missedInARow: number } | null;
  * An active plan's reply also says whether the missed-runs check-in is due.
  */
 export type TodayReply =
-  | { state: 'empty' }
-  | (TodayWeekReply & { state: 'planned'; workout: TodayWorkout | null; checkIn: CheckInState })
-  | (TodayWeekReply & { state: 'completed'; workout: TodayWorkout; result: TodayResult; checkIn: CheckInState })
-  | (TodayWeekReply & { state: 'paused'; workout: null; paused: TodayPaused });
+  | { state: "empty" }
+  | (TodayWeekReply & {
+      state: "planned";
+      workout: TodayWorkout | null;
+      checkIn: CheckInState;
+    })
+  | (TodayWeekReply & {
+      state: "completed";
+      workout: TodayWorkout;
+      result: TodayResult;
+      checkIn: CheckInState;
+    })
+  | (TodayWeekReply & { state: "paused"; workout: null; paused: TodayPaused });
 
 export function fetchToday(): Promise<TodayReply> {
-  return serverFetch<TodayReply>('/today');
+  return serverFetch<TodayReply>("/today");
 }
 
 /** One block of a run, rebuilt from the steps sent to the watch. A block done once has `repeat` 1. */
 export interface WorkoutStepBlock {
-  header: 'warmup' | 'repeat' | 'cooldown' | 'plain';
+  header: "warmup" | "repeat" | "cooldown" | "plain";
   repeat: number;
   steps: {
-    kind: 'run' | 'walk';
+    kind: "run" | "walk";
     /** easy / steady / hard; null for a step Cadence didn't name. */
     effort: string | null;
     /** Null for a distance step. */
@@ -220,7 +269,7 @@ export interface WorkoutDetailReply {
   /** ISO date. */
   date: string;
   sessionType: string | null;
-  status: 'planned' | 'done' | 'missed' | 'skipped';
+  status: "planned" | "done" | "missed" | "skipped";
   skipReason: SkipReason | null;
   minutes: number | null;
   distanceKm: number | null;
@@ -237,13 +286,38 @@ export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {
   return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}`);
 }
 
+export type WeatherCondition = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm';
+
+/** The Melbourne forecast at her planned run time (her reminder time, else 6pm). */
+export interface WeatherReply {
+  /** ISO date. */
+  date: string;
+  /** 'HH:00', the forecast hour. */
+  time: string;
+  tempC: number;
+  /** Percent. */
+  rainChance: number;
+  condition: WeatherCondition;
+}
+
+/** `GET /weather/{date}`: 404 outside the 7-day window, 503 when the weather service fails. */
+export function fetchWeather(date: string): Promise<WeatherReply> {
+  return serverFetch<WeatherReply>(`/weather/${encodeURIComponent(date)}`);
+}
+
 /** `POST /workouts/{id}/skip`: marks the run skipped with her reason; replies with the refreshed run. */
-export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDetailReply> {
-  return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}/skip`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason }),
-  });
+export function skipWorkout(
+  id: string,
+  reason: SkipReason,
+): Promise<WorkoutDetailReply> {
+  return serverFetch<WorkoutDetailReply>(
+    `/workouts/${encodeURIComponent(id)}/skip`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
 }
 
 /** One day of the plan; a rest day has no title, minutes or distance. */
@@ -252,12 +326,12 @@ export interface PlanReplyDay {
   id?: string | null;
   /** ISO date. */
   date: string;
-  kind: 'run' | 'walk' | 'long' | 'rest';
+  kind: "run" | "walk" | "long" | "rest";
   title: string | null;
   minutes: number | null;
   /** What COROS recorded; only for a done run. */
   distanceKm: number | null;
-  status: 'done' | 'today' | 'upcoming' | 'skipped' | 'onhold';
+  status: "done" | "today" | "upcoming" | "skipped" | "onhold";
   /** Runs outside the plan that day: ones she added (planned or done) and stray runs saved done. */
   extras: PlanReplyExtra[];
 }
@@ -269,13 +343,13 @@ export interface PlanReplyExtra {
   minutes: number | null;
   /** Planned, or what COROS recorded once done. */
   distanceKm: number | null;
-  status: 'done' | 'today' | 'upcoming';
+  status: "done" | "today" | "upcoming";
 }
 
 /** `GET /plan` with a plan: Mon–Sun weeks (more than weeksTotal after a resume) and whole-plan counts. */
 export interface PlanReply {
   goalType: GoalType;
-  status: 'active' | 'paused';
+  status: "active" | "paused";
   /** ISO date; null when active or not saved. */
   pausedOn: string | null;
   /** Her local date, ISO. */
@@ -297,12 +371,18 @@ export interface PlanReply {
     minutesPlanned: number;
   };
   /** `title` is null for weeks with no saved name. */
-  weeks: { number: number; title: string | null; phase: string | null; deload: boolean; days: PlanReplyDay[] }[];
+  weeks: {
+    number: number;
+    title: string | null;
+    phase: string | null;
+    deload: boolean;
+    days: PlanReplyDay[];
+  }[];
 }
 
 /** `POST /workouts/{id}/reschedule`'s reply: the refreshed plan and when the watch catches up. */
 export interface RescheduleReply extends PlanReply {
-  watchUpdate: 'tonight' | 'tomorrow_night';
+  watchUpdate: "tonight" | "tomorrow_night";
   /** ISO date the watch still shows a moved run on (already synced, too late to update); null when none. */
   stillOnWatch: string | null;
 }
@@ -311,25 +391,36 @@ export interface RescheduleReply extends PlanReply {
  * Moves her planned run to `date` (ISO) in its week, swapping with a planned run already there. A 409 whose body
  * has a `rule` broke the week's rules; any other 409 or a 404 means the run changed meanwhile.
  */
-export function rescheduleWorkout(id: string, date: string): Promise<RescheduleReply> {
-  return serverFetch<RescheduleReply>(`/workouts/${encodeURIComponent(id)}/reschedule`, {
-    method: 'POST',
-    body: JSON.stringify({ date }),
-  });
+export function rescheduleWorkout(
+  id: string,
+  date: string,
+): Promise<RescheduleReply> {
+  return serverFetch<RescheduleReply>(
+    `/workouts/${encodeURIComponent(id)}/reschedule`,
+    {
+      method: "POST",
+      body: JSON.stringify({ date }),
+    },
+  );
 }
 
-export function fetchPlan(): Promise<PlanReply | { state: 'none' }> {
-  return serverFetch<PlanReply | { state: 'none' }>('/plan');
+export function fetchPlan(): Promise<PlanReply | { state: "none" }> {
+  return serverFetch<PlanReply | { state: "none" }>("/plan");
 }
 
 /** `POST /plan/pause`: pauses the active plan from today; replies with the refreshed plan. */
 export function pausePlan(duration: PauseDuration): Promise<PlanReply> {
-  return serverFetch<PlanReply>('/plan/pause', { method: 'POST', body: JSON.stringify({ duration }) });
+  return serverFetch<PlanReply>("/plan/pause", {
+    method: "POST",
+    body: JSON.stringify({ duration }),
+  });
 }
 
 /** `POST /plan/resume`: moves the remaining runs later; `resumedFrom` is the ISO day they start again. */
 export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
-  return serverFetch<PlanReply & { resumedFrom: string }>('/plan/resume', { method: 'POST' });
+  return serverFetch<PlanReply & { resumedFrom: string }>("/plan/resume", {
+    method: "POST",
+  });
 }
 
 /** A run she added, as saved. */
@@ -343,11 +434,16 @@ export interface AddedRun {
 }
 
 /** `POST /workouts` body: the run's day and either its minutes or its km. */
-export type AddRunBody = { id: string; date: string } & ({ minutes: number } | { distanceKm: number });
+export type AddRunBody = { id: string; date: string } & (
+  { minutes: number } | { distanceKm: number }
+);
 
 /** `POST /workouts`: adds her own easy run. The app makes the id, so a retry with the same body is a safe repeat. */
 export function addRun(body: AddRunBody): Promise<AddedRun> {
-  return serverFetch<AddedRun>('/workouts', { method: 'POST', body: JSON.stringify(body) });
+  return serverFetch<AddedRun>("/workouts", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 /** Her next live planned run, for the screen after a save. */
@@ -366,12 +462,19 @@ export interface FeedbackReply {
 }
 
 /** Save how her done run felt. Saving again overwrites it. */
-export function postFeedback(workoutId: string, felt: FeltRating, note: string | null): Promise<FeedbackReply> {
-  return serverFetch<FeedbackReply>(`/workouts/${encodeURIComponent(workoutId)}/feedback`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ felt, note }),
-  });
+export function postFeedback(
+  workoutId: string,
+  felt: FeltRating,
+  note: string | null,
+): Promise<FeedbackReply> {
+  return serverFetch<FeedbackReply>(
+    `/workouts/${encodeURIComponent(workoutId)}/feedback`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ felt, note }),
+    },
+  );
 }
 
 /**
@@ -380,28 +483,38 @@ export function postFeedback(workoutId: string, felt: FeltRating, note: string |
  */
 export interface PlanGenerationStart {
   profile: { age?: number; weightKg?: number; heightCm?: number; sex?: Sex };
-  background: { ability?: Ability; runsPerWeekNow?: number; injuries: Exclude<Injury, 'none'>[] };
+  background: {
+    ability?: Ability;
+    runsPerWeekNow?: number;
+    injuries: Exclude<Injury, "none">[];
+  };
   goal: { type?: GoalType; runDays?: number; strengthDays: number };
 }
 
-export type PlanGenerationStep = 'analysing' | 'paces' | 'scheduling' | 'syncing';
+export type PlanGenerationStep =
+  "analysing" | "paces" | "scheduling" | "syncing";
 
 /** Her latest plan build; `status` 'none' before she has started one. */
 export interface PlanGenerationReply {
   id?: string;
-  status: 'none' | 'running' | 'done' | 'failed';
+  status: "none" | "running" | "done" | "failed";
   step?: PlanGenerationStep;
   /** False when the plan saved but COROS didn't take it; the nightly check adds the week. */
   watchSynced?: boolean;
 }
 
 /** Starts building a plan in the background. Refused with a 409 coded 'plan exists' or 'already building'. */
-export function startPlanGeneration(body: PlanGenerationStart): Promise<PlanGenerationReply> {
-  return serverFetch<PlanGenerationReply>('/plan/generate', { method: 'POST', body: JSON.stringify(body) });
+export function startPlanGeneration(
+  body: PlanGenerationStart,
+): Promise<PlanGenerationReply> {
+  return serverFetch<PlanGenerationReply>("/plan/generate", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export function fetchPlanGeneration(): Promise<PlanGenerationReply> {
-  return serverFetch<PlanGenerationReply>('/plan/generate');
+  return serverFetch<PlanGenerationReply>("/plan/generate");
 }
 
 /** Her planned runs from tomorrow to 7 days out, before or after a check-in re-plan. */
@@ -412,7 +525,7 @@ export interface CheckInWeek {
 
 /** Her newest check-in re-plan; `before`/`after` once it's done. Never carries her reason. */
 export interface CheckInRun {
-  status: 'running' | 'done' | 'failed';
+  status: "running" | "done" | "failed";
   before?: CheckInWeek;
   after?: CheckInWeek;
   /** Once done: how many days the goal date moved (0, 7 or 14), and the new date (ISO) when it moved. */
@@ -426,21 +539,26 @@ export interface CheckInReply {
 }
 
 /** Why a check-in couldn't start (a 409's code). */
-export type CheckInRefusal = 'not_due' | 'adjusted_tonight' | 'plan_building' | 'running';
+export type CheckInRefusal =
+  "not_due" | "adjusted_tonight" | "plan_building" | "running";
 
 export function fetchCheckIn(): Promise<CheckInReply> {
-  return serverFetch<CheckInReply>('/check-in');
+  return serverFetch<CheckInReply>("/check-in");
 }
 
 /** "Adjust my plan": starts the coach's re-plan in the background; follow it with `fetchCheckIn`. */
-export function startCheckIn(reason: CheckinReason): Promise<{ id: string; status: 'running' }> {
-  return serverFetch<{ id: string; status: 'running' }>('/check-in', {
-    method: 'POST',
+export function startCheckIn(
+  reason: CheckinReason,
+): Promise<{ id: string; status: "running" }> {
+  return serverFetch<{ id: string; status: "running" }>("/check-in", {
+    method: "POST",
     body: JSON.stringify({ reason }),
   });
 }
 
 /** "I'm fine — keep it as is": these misses no longer bring up the check-in. */
 export function dismissCheckIn(): Promise<{ checkIn: CheckInState }> {
-  return serverFetch<{ checkIn: CheckInState }>('/check-in/dismiss', { method: 'POST' });
+  return serverFetch<{ checkIn: CheckInState }>("/check-in/dismiss", {
+    method: "POST",
+  });
 }

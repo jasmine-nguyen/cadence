@@ -415,3 +415,61 @@ def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_la
     monkeypatch.setattr(check_in, "run_check_in", lambda database_, creds, id_, today: runs.append((id_, today)))
     plan_generation_handler(json.loads(invokes[0]["Payload"]), None)
     assert runs == [(check_in_id, date.fromisoformat(melbourne_day(0)))]
+
+
+def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_lines_and_forgets_a_dead_phone(
+    backend_db, monkeypatch, capsys
+):
+    import io
+    import urllib.error
+
+    from backend import daily_reminder
+    from backend.handler import reminder_handler
+    from tests.support.core_rows import seed_user_with_plan
+
+    database = backend_db[0]
+    token = "ExponentPushToken[abcDEF123_-xyz]"
+    user_id, _ = seed_user_with_plan(
+        database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
+    database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00', push_token = ? WHERE id = ?", (token, user_id))
+    _install_api_secret(monkeypatch, {})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    monkeypatch.setattr(daily_reminder, "datetime", frozen_datetime(datetime(2026, 12, 3, 7, 5, tzinfo=timezone.utc)))
+    posted, replies = [], []
+
+    class FakeExpo:  # Expo's push service: the outside boundary
+        def open(self, request, timeout):
+            posted.append((request.full_url, json.loads(request.data)))
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return io.BytesIO(json.dumps(reply).encode())
+
+    monkeypatch.setattr(daily_reminder, "_opener", FakeExpo())
+
+    replies.append({"data": {"status": "ok", "id": "ticket-1"}})
+    assert reminder_handler({"source": "schedule"}, None) == {"status": "sent"}
+    assert reminder_handler({"source": "schedule"}, None) == {"status": "not due"}
+    assert posted == [("https://exp.host/--/api/v2/push/send", {
+        "to": token, "title": "Easy run · 30 min", "body": "Tap for why today", "sound": "default",
+        "data": {"screen": "today"}})]
+    assert capsys.readouterr().out.splitlines() == ["reminder: sent", "reminder: not due"]
+
+    failures = [
+        # (Expo's reply, the error class logged, whether the token is forgotten)
+        ({"data": {"status": "error", "details": {"error": "DeviceNotRegistered"}}}, "DeviceNotRegistered", True),
+        ({"errors": [{"code": "DeviceNotRegistered", "message": f"{token} is not registered"}]},
+         "DeviceNotRegistered", True),
+        ({"data": {"status": "error", "message": f"{token} rate limited"}}, "PushError", False),
+        (urllib.error.URLError("down"), "PushError", False),
+    ]
+    for reply, logged, forgotten in failures:
+        database.execute("UPDATE users SET reminder_sent_on = NULL, push_token = ? WHERE id = ?", (token, user_id))
+        replies.append(reply)
+        with pytest.raises(RuntimeError) as error_info:
+            reminder_handler({"source": "schedule"}, None)
+        out, err = capsys.readouterr()
+        assert (out, err.splitlines(), str(error_info.value)) == ("", [f"reminder: failed ({logged})"],
+                                                                   "reminder failed"), logged
+        [row] = database.execute("SELECT push_token, reminder_sent_on FROM users WHERE id = ?", (user_id,))
+        assert row == {"push_token": None if forgotten else token, "reminder_sent_on": "2026-12-03"}, logged

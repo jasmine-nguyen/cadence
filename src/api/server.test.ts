@@ -5,6 +5,7 @@ import {
   pausePlan,
   rescheduleWorkout,
   resumePlan,
+  savePushToken,
   ServerError,
   skipWorkout,
   startCheckIn,
@@ -53,6 +54,28 @@ test('[A8] a settings save is a JSON PATCH to /me with her login, and returns th
   expect(init.headers).toMatchObject({ 'Content-Type': 'application/json', Authorization: 'Bearer id-token' });
   expect(JSON.parse(init.body)).toEqual({ units: 'mi', reminderTime: null });
 });
+
+test.each([['ExponentPushToken[phone]'], [null]])(
+  'savePushToken PUTs %s as JSON with her login and takes the empty 204 reply',
+  async (token) => {
+    const fake = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 204,
+      json: async () => {
+        throw new SyntaxError('Unexpected end of JSON input');
+      },
+    });
+    globalThis.fetch = fake as unknown as typeof fetch;
+
+    await expect(savePushToken(token)).resolves.toBeUndefined();
+
+    const [url, init] = fake.mock.calls[0];
+    expect(url).toBe('https://api.test/me/push-token');
+    expect(init.method).toBe('PUT');
+    expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token' });
+    expect(JSON.parse(init.body)).toEqual({ token });
+  },
+);
 
 const planGenerationBody = {
   profile: { age: 34, sex: 'female' as const },

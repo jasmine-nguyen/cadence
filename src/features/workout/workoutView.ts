@@ -1,4 +1,4 @@
-import type { WorkoutDetailReply, WorkoutStepBlock } from '@/api/server';
+import type { WeatherCondition, WorkoutDetailReply, WorkoutStepBlock } from '@/api/server';
 import { seedWorkout } from '@/state/data';
 import { calendarDay, MONTHS, WEEKDAYS } from '@/state/dates';
 import { IntervalStep, SkipReason, Units, WorkoutBlock } from '@/state/types';
@@ -30,8 +30,8 @@ export interface WorkoutView {
   /** Shown in the skip sheet; null unless today's run is already on the watch. */
   skipWatchNote: string | null;
   blocks: WorkoutBlock[];
-  /** Only the seed preview has a weather card. */
-  weather?: { summary: string; detail: string };
+  /** From `GET /weather` for a planned run, or the seed preview's sample (no condition: a cloud). */
+  weather?: { summary: string; detail: string; condition?: WeatherCondition };
 }
 
 /** Seconds as "5 min", "30 s" or "2 min 30 s". */

@@ -146,7 +146,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # urllib then raises HTTPError with the 3xx code
 
 
-_opener = urllib.request.build_opener(_NoRedirect)
+# Shared by every HTTPS call that sends a secret (Turso, Expo push).
+NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _sql_error(error: dict[str, Any]) -> TursoSqlError:
@@ -174,7 +175,7 @@ class TursoDatabase:
             headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
         )
         try:
-            with _opener.open(http_request, timeout=TURSO_TIMEOUT_SECONDS) as response:
+            with NO_REDIRECT_OPENER.open(http_request, timeout=TURSO_TIMEOUT_SECONDS) as response:
                 raw = response.read()
         except urllib.error.HTTPError as error:
             raise TursoError(f"Turso request failed: HTTP {error.code}") from None

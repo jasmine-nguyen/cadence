@@ -7,6 +7,7 @@ export function meReply(settings: Partial<Me> = {}): Me {
     email: 'jas@example.test',
     timezone: null,
     units: 'km',
+    dailyReminder: false,
     reminderTime: null,
     shoeThresholdKm: null,
     age: null,
