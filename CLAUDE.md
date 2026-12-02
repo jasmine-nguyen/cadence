@@ -2,7 +2,7 @@
 
 # Setup
 
-Create the root venv once (in a worktree too: each needs its own), and install again whenever a `requirements*.txt` changes: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r backend/requirements.txt -r backend/requirements-dev.txt`. Then use `.venv/bin/python` for the build graph and the backend tests. Each worktree also needs `npm ci` (again whenever `package-lock.json` changes) for the app checks. Cloud sessions do this automatically (`.claude/hooks/cloud-setup.sh`).
+Create the root venv once (in a worktree too: each needs its own), and install again whenever a `requirements*.txt` changes: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt -r backend/requirements.txt -r backend/requirements-dev.txt`. Then use `.venv/bin/python` for the build graph and the backend tests. Each worktree also needs `npm ci` (again whenever `package-lock.json` changes) for the app checks. If its `node_modules` is a link to the main checkout's (herdr worktrees), remove the link first with `rm node_modules` (never `rm -rf node_modules/`): `npm ci` through the link empties the main checkout's packages. Cloud sessions do this automatically (`.claude/hooks/cloud-setup.sh`).
 
 # Architecture
 
