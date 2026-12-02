@@ -1,6 +1,6 @@
 """Shared row builders for the core tables (each returns an (sql, params) pair for `execute` / `batch`),
-`seed_user_with_plan` (migrate, then save a user with a plan), and small readers for what tests check
-after a pause or resume."""
+`new_user` (migrate, then save a user with no plan), `seed_user_with_plan` (migrate, then save a user with a plan),
+and small readers for what tests check after a pause or resume."""
 
 import uuid
 

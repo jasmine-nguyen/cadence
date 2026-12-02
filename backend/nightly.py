@@ -37,7 +37,7 @@ from backend.plan_adjustment import adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts, read_skipped_workouts
 from backend.recovery_signals import (
-    RECOVERY_WINDOW_DAYS, poor_recovery_needs_coach, read_daily_signals, save_daily_signals, summarise_recovery,
+    RECOVERY_WINDOW_DAYS, dated_days, poor_recovery_needs_coach, read_daily_signals, save_daily_signals, summarise_recovery,
 )
 from backend.secrets import get_secrets
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
@@ -109,7 +109,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
     daily_signals = _read_daily_signals(coros, today)
     if daily_signals is not None and practice:
-        print(f"would save daily signals for {len(daily_signals)} days")
+        print(f"would save daily signals for {len(dated_days(daily_signals))} days")
     elif daily_signals is not None:
         save_daily_signals(database, user_id, daily_signals, datetime.now(MELBOURNE))
     if daily_signals is None:  # tonight's read failed: judge the days saved on earlier nights
@@ -195,9 +195,9 @@ def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, li
 
 
 def _read_daily_signals(coros: CorosSession, today: date) -> list[dict] | None:
-    """The last 7 days' recovery signals, or None when the read fails (printed by error type only)."""
+    """The last `RECOVERY_WINDOW_DAYS` days' recovery signals, or None when the read fails (printed by error type only)."""
     try:
-        return coros.list_daily_records(today - timedelta(days=6), today)
+        return coros.list_daily_records(today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
     except Exception as error:  # never fails the night; COROS text and health data stay out of the logs
         print(f"daily signals: not available ({type(error).__name__})")
         return None

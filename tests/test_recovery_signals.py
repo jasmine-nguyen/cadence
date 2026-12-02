@@ -128,3 +128,14 @@ def test_the_saved_days_read_back_oldest_first_within_the_dates_asked(backend_db
 
     assert read_daily_signals(database, user_id, date(2026, 11, 27), date(2026, 12, 3)) == [
         _day("2026-12-01"), _day("2026-12-03")], backend_db[1]
+
+
+def test_a_day_sent_as_compact_digits_is_saved_and_overwritten_under_its_dashed_date(backend_db):
+    # One date spelling per day, so a rerun's 2026-12-02 overwrites the 20261202 row instead of adding a second.
+    database = backend_db[0]
+    user_id = new_user(database)
+
+    save_daily_signals(database, user_id, [_day("20261202")], FIRST_SAVE)
+    save_daily_signals(database, user_id, [_day("2026-12-02", rhr=61)], RERUN)
+
+    assert [(row["date"], row["rhr"]) for row in _rows(database)] == [("2026-12-02", 61)], backend_db[1]

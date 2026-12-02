@@ -29,17 +29,24 @@ RECOVERY_EASY_DAYS = 3  # with poor recovery, tomorrow and the next 2 days stay 
 EASABLE_SESSION_TYPES = (*HARD_SESSION_TYPES, "benchmark", "long_easy_run", "long")
 
 
+def dated_days(days: list[dict]) -> list[dict]:
+    """The days with an ISO date, each with its date written the one canonical way (YYYY-MM-DD)."""
+    dated = []
+    for day in days:
+        try:
+            dated.append(dict(day, date=date.fromisoformat(str(day.get("date"))).isoformat()))
+        except ValueError:
+            continue
+    return dated
+
+
 def save_daily_signals(database: Database, user_id: str, days: list[dict], now: datetime) -> None:
     """Save (or overwrite) one row per day in `days` (CorosSession.list_daily_records shape), all or nothing.
 
-    Days without an ISO date are left out.
+    Days without an ISO date are left out (`dated_days`).
     """
     statements = []
-    for day in days:
-        try:
-            date.fromisoformat(str(day.get("date")))
-        except ValueError:
-            continue
+    for day in dated_days(days):
         hrv_range = day.get("hrv_range")
         statements.append((
             "INSERT INTO daily_signals (user_id, date, sleep_hrv, hrv_baseline, hrv_range_json, rhr, training_load,"
@@ -83,11 +90,8 @@ def summarise_recovery(days: list[dict], today: date) -> dict:
     date, or outside the window, are left out; a missing value never counts as a sign."""
     first = today - timedelta(days=RECOVERY_WINDOW_DAYS - 1)
     by_day = {}
-    for day in days:
-        try:
-            when = date.fromisoformat(str(day.get("date")))
-        except ValueError:
-            continue
+    for day in dated_days(days):
+        when = date.fromisoformat(day["date"])
         if first <= when <= today:
             by_day[when] = day
     signs = []

@@ -332,7 +332,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
 
     Skips (ok) when tonight was already adjusted or there's no active plan. Not ok when tonight's data can't be
-    read or the planner fails: nothing is saved then.
+    read from the database (no COROS call here: recovery comes from the saved daily signals) or the planner fails:
+    nothing is saved then.
     """
     now = now or datetime.now(timezone.utc)
     skip = planner_skip_reason(database, user_id, now)

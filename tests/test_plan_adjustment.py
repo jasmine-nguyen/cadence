@@ -222,7 +222,7 @@ def _nightly_data(request: dict) -> dict:
 
 
 def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_replacing_old_runs(
-        backend_db, monkeypatch):
+        backend_db):
     # Tuesday 24 Nov, plan week 2 (the plan starts Mon 16 Nov): today's easy run was missed, and she ran 30 min
     # from another entry. The coach moves today's run to Wednesday and Thursday's run to Friday.
     database = backend_db[0]
@@ -346,7 +346,7 @@ def _new_run(day, session_type="easy_run", title="Easy run"):
                 title=title, why_today=change("add")["reason"])
 
 
-def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editing(backend_db, monkeypatch):
+def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editing(backend_db):
     # [A2] Thursday's run is dropped, Saturday's becomes a long easy run, and Wednesday gains a run.
     database, user_id, plan_id, ids = _seeded(
         backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"),
@@ -379,7 +379,7 @@ def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editi
     assert {r["adjustment_id"] for r in new.values()} < {a["id"] for a in adjustments}
 
 
-def test_adjust_tonight_saves_a_chain_of_moves_onto_days_the_same_reply_frees(backend_db, monkeypatch):
+def test_adjust_tonight_saves_a_chain_of_moves_onto_days_the_same_reply_frees(backend_db):
     # [A3] Wednesday's run moves to Thursday while Thursday's moves to Friday: old rows go first, so the
     # one-live-workout-per-day index lets both new rows in.
     database, user_id, _, ids = _seeded(
@@ -397,7 +397,7 @@ def test_adjust_tonight_saves_a_chain_of_moves_onto_days_the_same_reply_frees(ba
 
 
 def test_adjust_tonight_tells_the_coach_each_skip_and_its_reason_and_saves_a_move_of_todays_skip(
-        backend_db, monkeypatch):
+        backend_db):
     # Tuesday 24 Nov: today's run was skipped (too busy), Saturday's was skipped for an injury, Friday's is
     # already skipped ahead, and yesterday's run was a silent miss. An old plan's skip is left out. The coach
     # moves today's skipped run to Wednesday.
@@ -458,7 +458,7 @@ def test_adjust_tonight_tells_the_coach_each_skip_and_its_reason_and_saves_a_mov
     ({"text": "{not json"}, False, "malformed", 2),
     ({"error": RuntimeError("boom")}, False, "api_error", 1),
 ], ids=["no_change", "bad_reply_twice", "api_error"])
-def test_adjust_tonight_saves_nothing_for_no_change_or_a_failed_planner(backend_db, monkeypatch, client_kwargs, ok,
+def test_adjust_tonight_saves_nothing_for_no_change_or_a_failed_planner(backend_db, client_kwargs, ok,
                                                                         status, calls):
     # [A4]
     database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
@@ -471,7 +471,7 @@ def test_adjust_tonight_saves_nothing_for_no_change_or_a_failed_planner(backend_
     assert database.execute("SELECT id FROM adjustments") == []
 
 
-def test_adjust_tonight_runs_once_a_night_and_again_the_next_night(backend_db, monkeypatch):
+def test_adjust_tonight_runs_once_a_night_and_again_the_next_night(backend_db):
     # [A5] A rerun the same Melbourne night asks nothing and saves nothing; the next night asks again.
     database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
     move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
@@ -488,7 +488,7 @@ def test_adjust_tonight_runs_once_a_night_and_again_the_next_night(backend_db, m
     assert not plan_adjustment.adjusted_tonight(database, user_id, datetime(2026, 11, 24, 13, 1, tzinfo=timezone.utc))
 
 
-def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db, monkeypatch):
+def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db):
     # [A5] A resume or app edit saved today isn't the nightly check's adjustment: tonight still asks.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
                                               ("thu", "2026-11-26", "planned"))
@@ -501,7 +501,7 @@ def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db, mo
     assert len(client.calls) == 1
 
 
-def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answered(backend_db, monkeypatch):
+def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answered(backend_db):
     # One change a night: the first one saved wins.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
                                               ("thu", "2026-11-26", "planned"))
@@ -516,7 +516,7 @@ def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answ
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
 
 
-def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(backend_db, monkeypatch):
+def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(backend_db):
     # The check-in may still fail: tonight's miss mustn't depend on it, so the nightly check asks and saves.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
                                               ("thu", "2026-11-26", "planned"))
@@ -533,7 +533,7 @@ def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(back
 
 
 @pytest.mark.parametrize("plan_status", ["paused", None], ids=["paused_plan", "no_plan"])
-def test_adjust_tonight_asks_nothing_without_an_active_plan(backend_db, monkeypatch, plan_status):
+def test_adjust_tonight_asks_nothing_without_an_active_plan(backend_db, plan_status):
     # [A6]
     if plan_status:
         database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), plan_status=plan_status)
@@ -551,7 +551,7 @@ def test_adjust_tonight_asks_nothing_without_an_active_plan(backend_db, monkeypa
     assert (outcome.ok, outcome.status, client.calls) == (True, "skipped", [])
 
 
-def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life_events(backend_db, monkeypatch):
+def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life_events(backend_db):
     # [A8] Tuesday 24 Nov, plan week 2 (from Mon 23). Today's run was cut short. Ad-hoc runs, missed runs, last
     # week's runs and runs beyond tomorrow + 6 days stay out; a row with no session type falls back to its type.
     database, user_id, plan_id, ids = _seeded(
@@ -583,7 +583,7 @@ def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life
         ("period", "2026-11-24"), ("sick", "2026-11-23")]
 
 
-def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_is_refused(backend_db, monkeypatch):
+def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_is_refused(backend_db):
     # [A9] Monday 23 Nov is day 1 of plan week 2. She ran Sunday (week 1) and Monday (cut short), so moving
     # Thursday's run to Tuesday makes Sun, Mon, Tue: three run days in a row. Nothing may be saved.
     database, user_id, _, ids = _seeded(
@@ -600,7 +600,7 @@ def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_i
     assert _workouts(database, user_id) == [("2026-11-22", "done"), ("2026-11-23", "done"), ("2026-11-26", "planned")]
 
 
-def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_cap(backend_db, monkeypatch):
+def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_cap(backend_db):
     # [A11] Monday 23 Nov is day 1 of plan week 2; Sunday's intervals were week 1. Swapping Friday's easy run for
     # intervals is this week's first hard session, so it's saved.
     database, user_id, _, ids = _seeded(
@@ -619,7 +619,7 @@ def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_
 
 
 def test_a_move_after_an_unplanned_run_yesterday_and_a_run_today_making_three_in_a_row_is_refused(
-        backend_db, monkeypatch):
+        backend_db):
     # [A12] Yesterday she ran from Runna's entry (saved as a done one-off, no plan) and ran today's planned run.
     # Moving Thursday's run to tomorrow makes three run days in a row; nothing may be saved.
     database, user_id, _, ids = _seeded(
@@ -636,7 +636,7 @@ def test_a_move_after_an_unplanned_run_yesterday_and_a_run_today_making_three_in
     assert ("2026-11-24", "planned") not in _workouts(database, user_id)
 
 
-def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7_days(backend_db, monkeypatch):
+def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7_days(backend_db):
     # Tuesday 24 Nov: the last 7 days are Wed 18 to Tue 24 Nov. A done one-off counts (a hard unplanned run still
     # matters); a rating older than the window or on a run that isn't done stays out.
     database, user_id, _, ids = _seeded(
@@ -668,7 +668,7 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
     (date(2026, 11, 29), []),
 ], ids=["window_ends_mid_week", "window_ends_on_the_last_day"])
 def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_past_the_coming_7_days(
-        backend_db, monkeypatch, today, later):
+        backend_db, today, later):
     # Ad-hoc runs and next plan week's runs stay out.
     database, user_id, plan_id, _ = _seeded(
         backend_db, ("wed", "2026-12-02", "planned"), ("adhoc", "2026-12-03", "planned", "easy_run", False),
@@ -683,7 +683,7 @@ def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_pas
 
 
 def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_with_nothing_saved(
-        backend_db, monkeypatch):
+        backend_db):
     # Plan week 2 holds Mon (done), Thu, Sat and Sun: the plan's 4 run days. Today's missed run moved to
     # Wednesday makes 5, on the first reply and the retry.
     database, user_id, _, ids = _seeded(
@@ -701,7 +701,7 @@ def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_
     assert database.execute("SELECT id FROM adjustments") == []
 
 
-def test_a_plan_whose_split_cant_work_is_a_situation_error_without_asking_the_planner(backend_db, monkeypatch):
+def test_a_plan_whose_split_cant_work_is_a_situation_error_without_asking_the_planner(backend_db):
     # [A4] 5 run days fits the database but not the weekly split's rules: the night stops before any planner call.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"))
     database.execute("UPDATE plans SET days_per_week = 5 WHERE id = ?", (plan_id,))
@@ -714,7 +714,7 @@ def test_a_plan_whose_split_cant_work_is_a_situation_error_without_asking_the_pl
 
 
 def test_a_run_she_added_and_did_today_is_a_run_day_so_moving_a_missed_run_to_tomorrow_making_three_is_refused(
-        backend_db, monkeypatch):
+        backend_db):
     # [A10] Monday 23 Nov: she ran Sunday's plan run, missed today's plan run but did the run she added for today
     # from its watch entry. Moving today's missed run to tomorrow makes Sun, Mon, Tue three run days in a row: a done
     # added run counts like any run she did, so nothing may be saved.
@@ -735,7 +735,7 @@ def test_a_run_she_added_and_did_today_is_a_run_day_so_moving_a_missed_run_to_to
     assert ("2026-11-24", "planned") not in _workouts(database, user_id)
 
 
-def test_a_run_she_added_and_missed_today_cant_be_moved_by_the_planner(backend_db, monkeypatch):
+def test_a_run_she_added_and_missed_today_cant_be_moved_by_the_planner(backend_db):
     # [A11] A missed added run is a one-off: it never reaches the planner, so a reply moving it is refused and
     # nothing is saved, while today's missed plan run still can be.
     database, user_id, _, ids = _seeded(
