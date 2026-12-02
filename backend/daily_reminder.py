@@ -92,11 +92,11 @@ _opener = db.NO_REDIRECT_OPENER  # a redirect would send the token to a host nob
 
 def _is_device_not_registered(reply: dict) -> bool:
     """Expo names a dead token in the ticket's `details.error`, or as a top-level error."""
-    tickets = reply.get("data")
-    tickets = tickets if isinstance(tickets, list) else [tickets]
-    details = [ticket.get("details") for ticket in tickets if isinstance(ticket, dict)]
-    return any(isinstance(item, dict) and "DeviceNotRegistered" in (item.get("error"), item.get("code"))
-               for item in [*details, *(reply.get("errors") or [])])
+    ticket = reply.get("data") if isinstance(reply.get("data"), dict) else {}  # one message sent: one ticket
+    if (ticket.get("details") or {}).get("error") == "DeviceNotRegistered":
+        return True
+    return any(isinstance(error, dict) and error.get("code") == "DeviceNotRegistered"
+               for error in reply.get("errors") or [])
 
 
 def send_expo_push(token: str, title: str, body: str) -> None:

@@ -136,8 +136,6 @@ def put_push_token(database: Database, request: Request) -> Response:
     token = body["token"]
     if token is not None and not (isinstance(token, str) and _PUSH_TOKEN.fullmatch(token)):
         return Response(400, {"error": "bad push token"})
-    if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
-        return Response(404, {"error": "no profile"})
     database.execute("UPDATE users SET push_token = ? WHERE id = ?", (token, request.user_id))
     return Response(204)
 
