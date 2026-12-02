@@ -1,74 +1,122 @@
-import type { Me } from '@/api/server';
-import { displayTime, settingsFromMe, settingsPatch } from '@/state/settings';
-import type { SettingsState } from '@/state/types';
-import { meReply } from '@/test-support/server';
+import type { Me } from "@/api/server";
+import { displayTime, settingsFromMe, settingsPatch } from "@/state/settings";
+import type { SettingsState } from "@/state/types";
+import { meReply } from "@/test-support/server";
 
 // What the screen holds before /me arrives.
 const base: SettingsState = {
   dailyReminder: true,
-  reminderTime: '9:00 AM',
-  units: 'mi',
+  reminderTime: "9:00 AM",
+  units: "mi",
   shoeThresholdKm: 700,
-  corosSyncedAt: '2026-11-01T11:04:00+00:00',
+  corosSyncedAt: "2026-11-01T11:04:00+00:00",
 };
 
-
-describe('settings saved on the server show on the Settings screen and save back', () => {
+describe("settings saved on the server show on the Settings screen and save back", () => {
   it.each<[string, Partial<Me>, SettingsState]>([
     [
-      'nothing saved yet: reminder off, 500 km, kilometres, never synced',
-      { units: null, reminderTime: null, shoeThresholdKm: null, corosSyncedAt: null },
-      { dailyReminder: false, reminderTime: '6:00 PM', units: 'km', shoeThresholdKm: 500, corosSyncedAt: null },
-    ],
-    [
-      'her saved values and last watch sync',
-      { units: 'mi', reminderTime: '18:00', shoeThresholdKm: 650, corosSyncedAt: '2026-11-29T11:04:00+00:00' },
+      "nothing saved yet: reminder off, 500 km, kilometres, never synced",
       {
-        dailyReminder: true,
-        reminderTime: '6:00 PM',
-        units: 'mi',
-        shoeThresholdKm: 650,
-        corosSyncedAt: '2026-11-29T11:04:00+00:00',
+        units: null,
+        dailyReminder: false,
+        reminderTime: null,
+        shoeThresholdKm: null,
+        corosSyncedAt: null,
+      },
+      {
+        dailyReminder: false,
+        reminderTime: "6:00 PM",
+        units: "km",
+        shoeThresholdKm: 500,
+        corosSyncedAt: null,
       },
     ],
-  ])('%s', (_case, saved, shown) => {
+    [
+      "her saved values and last watch sync",
+      {
+        units: "mi",
+        dailyReminder: true,
+        reminderTime: "18:00",
+        shoeThresholdKm: 650,
+        corosSyncedAt: "2026-11-29T11:04:00+00:00",
+      },
+      {
+        dailyReminder: true,
+        reminderTime: "6:00 PM",
+        units: "mi",
+        shoeThresholdKm: 650,
+        corosSyncedAt: "2026-11-29T11:04:00+00:00",
+      },
+    ],
+    [
+      "reminder off with a picked time: the time is kept for switching back on",
+      { dailyReminder: false, reminderTime: "07:15" },
+      {
+        ...base,
+        dailyReminder: false,
+        reminderTime: "7:15 AM",
+        units: "km",
+        shoeThresholdKm: 500,
+        corosSyncedAt: null,
+      },
+    ],
+  ])("%s", (_case, saved, shown) => {
     expect(settingsFromMe(meReply(saved), base)).toEqual(shown);
   });
 
-  it('turns screen changes into the server change, and a saved change reads back the same', () => {
-    expect(settingsPatch({ dailyReminder: true }, '6:00 PM')).toEqual({ reminderTime: '18:00' });
-    expect(settingsPatch({ dailyReminder: false }, '6:00 PM')).toEqual({ reminderTime: null });
-    expect(settingsPatch({ units: 'mi', shoeThresholdKm: 650 }, '6:00 PM')).toEqual({
-      units: 'mi',
+  it("turns screen changes into the server change, and a saved change reads back the same", () => {
+    expect(settingsPatch({ dailyReminder: true }, "6:00 PM")).toEqual({
+      reminderTime: "18:00",
+    });
+    expect(settingsPatch({ dailyReminder: false }, "6:00 PM")).toEqual({
+      reminderTime: null,
+    });
+    expect(
+      settingsPatch({ units: "mi", shoeThresholdKm: 650 }, "6:00 PM"),
+    ).toEqual({
+      units: "mi",
       shoeThresholdKm: 650,
     });
 
-    const change = { dailyReminder: true, units: 'mi', shoeThresholdKm: 650 } as const;
-    const shown = settingsFromMe(meReply(settingsPatch(change, '6:00 PM')), base);
-    expect(shown).toEqual({ ...change, reminderTime: '6:00 PM', corosSyncedAt: null });
+    const change = {
+      dailyReminder: true,
+      units: "mi",
+      shoeThresholdKm: 650,
+    } as const;
+    const shown = settingsFromMe(
+      meReply({ ...settingsPatch(change, "6:00 PM"), dailyReminder: true }),
+      base,
+    );
+    expect(shown).toEqual({
+      ...change,
+      reminderTime: "6:00 PM",
+      corosSyncedAt: null,
+    });
   });
 
   // A time picked in the Settings sheet (shown 12-hour) saves as the server's 'HH:MM'.
   it.each([
-    ['5:00 AM', '05:00'],
-    ['7:15 AM', '07:15'],
-    ['12:00 AM', '00:00'],
-    ['12:45 PM', '12:45'],
-    ['6:00 PM', '18:00'],
-    ['9:45 PM', '21:45'],
-  ])('a reminder time picked as %s saves as %s', (picked, saved) => {
-    expect(settingsPatch({ reminderTime: picked }, '6:00 PM')).toEqual({ reminderTime: saved });
+    ["5:00 AM", "05:00"],
+    ["7:15 AM", "07:15"],
+    ["12:00 AM", "00:00"],
+    ["12:45 PM", "12:45"],
+    ["6:00 PM", "18:00"],
+    ["9:45 PM", "21:45"],
+  ])("a reminder time picked as %s saves as %s", (picked, saved) => {
+    expect(settingsPatch({ reminderTime: picked }, "6:00 PM")).toEqual({
+      reminderTime: saved,
+    });
   });
 
   // [A9] Any 'HH:MM' the server accepts reads as a 12-hour time.
   it.each([
-    ['00:00', '12:00 AM'],
-    ['00:30', '12:30 AM'],
-    ['09:05', '9:05 AM'],
-    ['11:59', '11:59 AM'],
-    ['12:00', '12:00 PM'],
-    ['23:59', '11:59 PM'],
-  ])('a saved reminder at %s shows as %s', (saved, shown) => {
+    ["00:00", "12:00 AM"],
+    ["00:30", "12:30 AM"],
+    ["09:05", "9:05 AM"],
+    ["11:59", "11:59 AM"],
+    ["12:00", "12:00 PM"],
+    ["23:59", "11:59 PM"],
+  ])("a saved reminder at %s shows as %s", (saved, shown) => {
     expect(displayTime(saved)).toBe(shown);
   });
 });

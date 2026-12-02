@@ -195,7 +195,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (signOuts.current === started) {
         putSettings((s) => settingsFromMe(me, s));
         setOnboarding((o) => onboardingFromMe(me, o));
-        if (me.reminderTime !== null) void registerQuietly(false);
+        if (me.dailyReminder) void registerQuietly(false);
       }
     } catch (e) {
       // Offline or a server hiccup keeps her logged in.
@@ -268,7 +268,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setAuth({ status: 'signedIn', email: me.email });
         putSettings((s) => settingsFromMe(me, s));
         setOnboarding((o) => onboardingFromMe(me, o));
-        if (me.reminderTime !== null) void registerQuietly(false);
+        if (me.dailyReminder) void registerQuietly(false);
       } catch (e) {
         // Only Jas's account is let in: don't keep anyone else's login.
         if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();

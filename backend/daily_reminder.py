@@ -47,8 +47,8 @@ def read_due_reminder(database: Database, user_id: str, now: datetime) -> dict |
     Due: the reminder is on, a phone is registered, her local time is in [reminder time, + 15 min), it hasn't gone
     out today, the plan is active (not paused) and today has a planned run (a skipped day has none)."""
     rows = database.execute(
-        "SELECT timezone, reminder_time, push_token, reminder_sent_on FROM users WHERE id = ?", (user_id,))
-    if not rows or not rows[0]["reminder_time"] or not rows[0]["push_token"]:
+        "SELECT timezone, reminder_on, reminder_time, push_token, reminder_sent_on FROM users WHERE id = ?", (user_id,))
+    if not rows or not rows[0]["reminder_on"] or not rows[0]["reminder_time"] or not rows[0]["push_token"]:
         return None
     user = rows[0]
     local_now = now.astimezone(user_zone(user["timezone"]))
@@ -123,6 +123,8 @@ def send_expo_push(token: str, title: str, body: str) -> None:
     reply = reply if isinstance(reply, dict) else {}
     if _is_device_not_registered(reply):
         raise DeviceNotRegistered("Expo push: device not registered")
+    # shortcut: only the ticket is read; a dead phone that Apple reports later, in Expo's push receipts, keeps
+    # failing silently. Upgrade if reminders stop arriving: save the ticket id and read getReceipts next tick.
     ticket = reply.get("data")
     if status != 200 or not isinstance(ticket, dict) or ticket.get("status") != "ok":
         raise PushError(f"Expo push failed: HTTP {status}")

@@ -309,7 +309,7 @@ the same database, and `app_api.handle_request` runs the route.
   needs exactly one user. A missing key refuses everyone.
 - **First `GET /me`** creates the `users` row from the login. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
-- **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM', null = off) and
+- **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM' turns the reminder on; null turns it off and keeps the time, shown as `dailyReminder: false`) and
   `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
   value gets 400 `{"error": "bad settings"}` and nothing changes; no row yet gets 404.
 - **`PUT /me/push-token`** (`{"token": "ExponentPushToken[...]"}`, or `{"token": null}` on

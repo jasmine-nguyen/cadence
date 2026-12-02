@@ -431,7 +431,7 @@ def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_l
     token = "ExponentPushToken[abcDEF123_-xyz]"
     user_id, _ = seed_user_with_plan(
         database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
-    database.execute("UPDATE users SET reminder_time = '18:00', push_token = ? WHERE id = ?", (token, user_id))
+    database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00', push_token = ? WHERE id = ?", (token, user_id))
     _install_api_secret(monkeypatch, {})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     monkeypatch.setattr(daily_reminder, "datetime", frozen_datetime(datetime(2026, 12, 3, 7, 5, tzinfo=timezone.utc)))

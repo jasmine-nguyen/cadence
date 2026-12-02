@@ -72,7 +72,7 @@ def get_me(database: Database, request: Request) -> Response:
 def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
     row = database.execute(
-        "SELECT id, email, timezone, units, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
+        "SELECT id, email, timezone, units, reminder_on, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
         " running_background, runs_per_week_now, injuries_json, coros_synced_at FROM users WHERE id = ?",
         (user_id,),
     )[0]
@@ -81,7 +81,8 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "email": row["email"],
         "timezone": row["timezone"],
         "units": row["units"],
-        "reminderTime": row["reminder_time"],
+        "dailyReminder": bool(row["reminder_on"]),
+        "reminderTime": row["reminder_time"],  # kept while the reminder is off
         "shoeThresholdKm": row["shoe_threshold_km"],
         "age": row["age"],
         "weightKg": row["weight_kg"],
@@ -119,8 +120,14 @@ def update_me(database: Database, request: Request) -> Response:
         return Response(400, {"error": "bad settings"})  # fixed text: never echo the input
     if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
         return Response(404, {"error": "no profile"})
-    assignments = ", ".join(f"{_SETTINGS_COLUMNS[key]} = ?" for key in change)
-    database.execute(f"UPDATE users SET {assignments} WHERE id = ?", (*change.values(), request.user_id))
+    # A reminder time turns the reminder on; null turns it off and keeps the time for switching back on.
+    if "reminderTime" in change and change["reminderTime"] is None:
+        del change["reminderTime"]
+        assignments = ["reminder_on = 0"]
+    else:
+        assignments = ["reminder_on = 1"] if "reminderTime" in change else []
+    assignments += [f"{_SETTINGS_COLUMNS[key]} = ?" for key in change]
+    database.execute(f"UPDATE users SET {', '.join(assignments)} WHERE id = ?", (*change.values(), request.user_id))
     return Response(200, _profile(database, request.user_id))
 
 

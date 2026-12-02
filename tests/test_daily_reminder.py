@@ -34,10 +34,11 @@ def _easy_run(**columns):
     return {"day": TODAY, "title": "Easy run", "planned_duration_s": 1800, "why_today": HEALTH_LINE, **columns}
 
 
-def _seed(database, workouts, reminder_time="18:00", push_token=TOKEN, **plan_overrides):
+def _seed(database, workouts, reminder_time="18:00", push_token=TOKEN, reminder_on=1, **plan_overrides):
     user_id, _ = seed_user_with_plan(database, *workouts, **plan_overrides)
     database.execute(
-        "UPDATE users SET reminder_time = ?, push_token = ? WHERE id = ?", (reminder_time, push_token, user_id)
+        "UPDATE users SET reminder_on = ?, reminder_time = ?, push_token = ? WHERE id = ?",
+        (reminder_on, reminder_time, push_token, user_id),
     )
     return user_id
 
@@ -75,7 +76,7 @@ def test_a_reminder_naming_only_the_run_goes_once_at_her_time_on_run_days_and_ne
         ("rest day", [_easy_run(day="2026-12-04")], {}, AT_6PM),
         ("skipped day", [_easy_run(status="skipped", skip_reason="too-busy")], {}, AT_6PM),
         ("plan paused", [_easy_run()], {"status": "paused", "paused_on": "2026-12-01"}, AT_6PM),
-        ("reminder switched off", [_easy_run()], {"reminder_time": None}, AT_6PM),
+        ("reminder switched off, time kept", [_easy_run()], {"reminder_on": 0}, AT_6PM),
         ("no phone registered", [_easy_run()], {"push_token": None}, AT_6PM),
     ]
     for case, workouts, settings, now in not_due:

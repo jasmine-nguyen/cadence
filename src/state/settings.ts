@@ -26,7 +26,7 @@ export function savedTime(shown: string): string {
 export function settingsFromMe(me: Me, base: SettingsState): SettingsState {
   return {
     ...base,
-    dailyReminder: me.reminderTime !== null,
+    dailyReminder: me.dailyReminder,
     reminderTime: displayTime(me.reminderTime ?? DEFAULT_REMINDER_TIME),
     units: me.units === 'mi' ? 'mi' : 'km',
     shoeThresholdKm: me.shoeThresholdKm ?? DEFAULT_SHOE_THRESHOLD_KM,

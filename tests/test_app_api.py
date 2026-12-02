@@ -58,6 +58,7 @@ def test_only_the_allowed_verified_login_gets_its_profile_and_the_user_comes_fro
         "email": JAS_EMAIL,
         "timezone": "Australia/Melbourne",
         "units": "km",
+        "dailyReminder": False,
         "reminderTime": None,
         "shoeThresholdKm": None,
         "age": None,
@@ -1117,12 +1118,12 @@ def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreig
     before = _me(database, sub)
 
     saved = _patch_me(database, _claims(sub), {"units": "mi", "reminderTime": "18:00"})
-    expected = {**before, "units": "mi", "reminderTime": "18:00"}
+    expected = {**before, "units": "mi", "dailyReminder": True, "reminderTime": "18:00"}
     assert (saved.status, saved.body) == (200, expected)
 
-    # Only the given settings change; null turns the reminder off.
+    # Only the given settings change; null turns the reminder off and keeps her time for switching back on.
     shoe = _patch_me(database, _claims(sub), {"shoeThresholdKm": 650, "reminderTime": None})
-    expected = {**expected, "shoeThresholdKm": 650, "reminderTime": None}
+    expected = {**expected, "shoeThresholdKm": 650, "dailyReminder": False}
     assert (shoe.status, shoe.body) == (200, expected)
     assert _me(database, sub) == expected
 

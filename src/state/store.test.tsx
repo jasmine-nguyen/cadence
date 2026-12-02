@@ -1,35 +1,49 @@
-import React from 'react';
-import TestRenderer, { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
-import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
-import { clearSession } from '@/auth/session';
-import { fetchMe, Me, savePushToken, ServerError, updateMe } from '@/api/server';
-import { notificationsModule as notifications, permission, PUSH_TOKEN } from '@/test-support/notifications';
-import { seedSettings } from '@/state/data';
-import { StoreProvider, useStore } from '@/state/store';
-import { replyWith, restoreFetch } from '@/test-support/cognito';
-import { meReply } from '@/test-support/server';
-import { planGenerationRequest } from '@/features/onboarding/planGeneration';
+import React from "react";
+import TestRenderer, { act } from "react-test-renderer";
+import { Alert } from "react-native";
+import { AuthError, OFFLINE_MESSAGE } from "@/auth/cognito";
+import { clearSession } from "@/auth/session";
+import {
+  fetchMe,
+  Me,
+  savePushToken,
+  ServerError,
+  updateMe,
+} from "@/api/server";
+import {
+  notificationsModule as notifications,
+  permission,
+  PUSH_TOKEN,
+} from "@/test-support/notifications";
+import { seedSettings } from "@/state/data";
+import { StoreProvider, useStore } from "@/state/store";
+import { replyWith, restoreFetch } from "@/test-support/cognito";
+import { meReply } from "@/test-support/server";
+import { planGenerationRequest } from "@/features/onboarding/planGeneration";
 
-jest.mock('@/config', () => require('@/test-support/cognito').testConfigModule);
-jest.mock('@/auth/session', () => ({
+jest.mock("@/config", () => require("@/test-support/cognito").testConfigModule);
+jest.mock("@/auth/session", () => ({
   clearSession: jest.fn(async () => {}),
   saveSession: jest.fn(async () => {}),
-  getIdToken: jest.fn(async () => 'id-token'),
+  getIdToken: jest.fn(async () => "id-token"),
   restoreSession: jest.fn(async () => null),
 }));
-jest.mock('@/api/server', () => ({
-  ...jest.requireActual('@/api/server'),
+jest.mock("@/api/server", () => ({
+  ...jest.requireActual("@/api/server"),
   fetchMe: jest.fn(),
   updateMe: jest.fn(),
   savePushToken: jest.fn(async () => {}),
 }));
-jest.mock('expo-notifications', () => require('@/test-support/notifications').notificationsModule);
+jest.mock(
+  "expo-notifications",
+  () => require("@/test-support/notifications").notificationsModule,
+);
 
 const mockFetchMe = fetchMe as jest.MockedFunction<typeof fetchMe>;
 const mockUpdateMe = updateMe as jest.MockedFunction<typeof updateMe>;
-const mockSavePushToken = savePushToken as jest.MockedFunction<typeof savePushToken>;
-
+const mockSavePushToken = savePushToken as jest.MockedFunction<
+  typeof savePushToken
+>;
 
 /** A reply the test settles by hand, to put replies in any order. */
 function pending<T>() {
@@ -62,22 +76,34 @@ async function renderStore() {
 async function signedInWith(saved: Partial<Me>) {
   await renderStore();
   mockFetchMe.mockResolvedValueOnce(meReply(saved));
-  await act(async () => store.setAuth({ status: 'signedIn', email: 'jas@example.test' }));
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
   await act(async () => store.checkAccount());
 }
 
 let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
-  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
 });
 afterEach(restoreFetch);
 
-const offline = () => new AuthError('offline', OFFLINE_MESSAGE);
+const offline = () => new AuthError("offline", OFFLINE_MESSAGE);
 
-test('[A5] a restart loads her saved settings from /me, and sign out puts the empty-profile values back', async () => {
-  await signedInWith({ units: 'mi', reminderTime: '18:00', shoeThresholdKm: 650 });
-  expect(store.settings).toEqual({ ...seedSettings, units: 'mi', dailyReminder: true, shoeThresholdKm: 650 });
+test("[A5] a restart loads her saved settings from /me, and sign out puts the empty-profile values back", async () => {
+  await signedInWith({
+    units: "mi",
+    dailyReminder: true,
+    reminderTime: "18:00",
+    shoeThresholdKm: 650,
+  });
+  expect(store.settings).toEqual({
+    ...seedSettings,
+    units: "mi",
+    dailyReminder: true,
+    shoeThresholdKm: 650,
+  });
 
   await act(async () => store.signOut());
   expect(store.settings).toEqual(seedSettings);
@@ -89,77 +115,123 @@ const savedAnswers: Partial<Me> = {
   age: 41,
   weightKg: 64.5,
   heightCm: 165,
-  sex: 'na',
-  runningBackground: 'occasional',
+  sex: "na",
+  runningBackground: "occasional",
   runsPerWeekNow: 5,
   injuries: [],
 };
 test.each([
-  ['a restart', () => signedInWith(savedAnswers)],
+  ["a restart", () => signedInWith(savedAnswers)],
   [
-    'a fresh sign-in',
+    "a fresh sign-in",
     async () => {
       await renderStore();
-      replyWith(200, { AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } });
+      replyWith(200, {
+        AuthenticationResult: {
+          IdToken: "id",
+          RefreshToken: "r",
+          ExpiresIn: 3600,
+        },
+      });
       mockFetchMe.mockResolvedValueOnce(meReply(savedAnswers));
-      await act(async () => store.logIn('jas@example.test', 'secret-pass'));
+      await act(async () => store.logIn("jas@example.test", "secret-pass"));
     },
   ],
-])('%s prefills onboarding from her saved profile and background', async (_when, signIn) => {
-  await signIn();
+])(
+  "%s prefills onboarding from her saved profile and background",
+  async (_when, signIn) => {
+    await signIn();
 
-  expect(store.onboarding.profile).toEqual({ age: 41, weight: 64.5, height: 165, sex: 'na' });
-  expect(store.onboarding.background).toEqual({ ability: 'occasional', frequency: 3, injuries: ['none'] });
-});
+    expect(store.onboarding.profile).toEqual({
+      age: 41,
+      weight: 64.5,
+      height: 165,
+      sex: "na",
+    });
+    expect(store.onboarding.background).toEqual({
+      ability: "occasional",
+      frequency: 3,
+      injuries: ["none"],
+    });
+  },
+);
 
 // [A4] Answers she has already typed win over the saved ones; fields never saved keep the onboarding defaults.
-test('a restart prefill keeps her typed answers and the defaults for anything never saved', async () => {
+test("a restart prefill keeps her typed answers and the defaults for anything never saved", async () => {
   await renderStore();
   const defaults = store.onboarding.background;
-  act(() => store.setOnboarding((o) => ({ ...o, profile: { age: 29, sex: 'male' } })));
-  mockFetchMe.mockResolvedValueOnce(meReply({ age: 41, weightKg: 64.5, sex: 'female' }));
-  await act(async () => store.setAuth({ status: 'signedIn', email: 'jas@example.test' }));
+  act(() =>
+    store.setOnboarding((o) => ({ ...o, profile: { age: 29, sex: "male" } })),
+  );
+  mockFetchMe.mockResolvedValueOnce(
+    meReply({ age: 41, weightKg: 64.5, sex: "female" }),
+  );
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
   await act(async () => store.checkAccount());
 
-  expect(store.onboarding.profile).toEqual({ age: 29, weight: 64.5, height: undefined, sex: 'male' });
+  expect(store.onboarding.profile).toEqual({
+    age: 29,
+    weight: 64.5,
+    height: undefined,
+    sex: "male",
+  });
   expect(store.onboarding.background).toEqual(defaults);
 });
 
 // [A5] A first build sends no made-up profile values and no target date (the seeded 34/72/178 and '9 Aug 2026' are gone).
-test('a fresh onboarding sends no profile numbers, no target date and 0 strength days', async () => {
+test("a fresh onboarding sends no profile numbers, no target date and 0 strength days", async () => {
   await renderStore();
 
-  const body = JSON.parse(JSON.stringify(planGenerationRequest(store.onboarding)));
+  const body = JSON.parse(
+    JSON.stringify(planGenerationRequest(store.onboarding)),
+  );
   expect(body.profile).toEqual({});
-  expect(body.goal).toEqual({ type: '5k', runDays: 4, strengthDays: 0 });
+  expect(body.goal).toEqual({ type: "5k", runDays: 4, strengthDays: 0 });
 });
 
-test('[A5] signing out while /me is still on its way keeps the settings cleared', async () => {
+test("[A5] signing out while /me is still on its way keeps the settings cleared", async () => {
   await renderStore();
   const reply = pending<Me>();
   mockFetchMe.mockReturnValueOnce(reply.promise);
-  await act(async () => store.setAuth({ status: 'signedIn', email: 'jas@example.test' }));
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
   let check!: Promise<void>;
   act(() => {
     check = store.checkAccount();
   });
   await act(async () => store.signOut());
   await act(async () => {
-    reply.resolve(meReply({ units: 'mi', shoeThresholdKm: 650 }));
+    reply.resolve(meReply({ units: "mi", shoeThresholdKm: 650 }));
     await check;
   });
   expect(store.settings).toEqual(seedSettings);
 });
 
-test('[A6] logging in loads her saved settings', async () => {
+test("[A6] logging in loads her saved settings", async () => {
   await renderStore();
-  replyWith(200, { AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } });
-  mockFetchMe.mockResolvedValueOnce(meReply({ units: 'mi', reminderTime: '18:00', shoeThresholdKm: 700 }));
-  await act(async () => store.logIn('jas@example.test', 'secret-pass'));
-  expect(store.settings).toMatchObject({ units: 'mi', dailyReminder: true, shoeThresholdKm: 700 });
+  replyWith(200, {
+    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
+  });
+  mockFetchMe.mockResolvedValueOnce(
+    meReply({
+      units: "mi",
+      dailyReminder: true,
+      reminderTime: "18:00",
+      shoeThresholdKm: 700,
+    }),
+  );
+  await act(async () => store.logIn("jas@example.test", "secret-pass"));
+  expect(store.settings).toMatchObject({
+    units: "mi",
+    dailyReminder: true,
+    shoeThresholdKm: 700,
+  });
 });
 
-test('[A1] a change shows straight away, saves as the server change, and keeps the saved value', async () => {
+test("[A1] a change shows straight away, saves as the server change, and keeps the saved value", async () => {
   await signedInWith({});
   const reply = pending<Me>();
   mockUpdateMe.mockReturnValueOnce(reply.promise);
@@ -169,25 +241,33 @@ test('[A1] a change shows straight away, saves as the server change, and keeps t
     save = store.saveSettings({ dailyReminder: true });
   });
   expect(store.settings.dailyReminder).toBe(true);
-  expect(mockUpdateMe).toHaveBeenCalledWith({ reminderTime: '18:00' });
+  expect(mockUpdateMe).toHaveBeenCalledWith({ reminderTime: "18:00" });
 
   await act(async () => {
-    reply.resolve(meReply({ reminderTime: '18:00' }));
+    reply.resolve(meReply({ dailyReminder: true, reminderTime: "18:00" }));
     await save;
   });
-  expect(store.settings).toMatchObject({ dailyReminder: true, reminderTime: '6:00 PM' });
+  expect(store.settings).toMatchObject({
+    dailyReminder: true,
+    reminderTime: "6:00 PM",
+  });
   expect(alert).not.toHaveBeenCalled();
 });
 
-test('[A2] a failed save puts back only the setting it changed, and tells her', async () => {
+test("[A2] a failed save puts back only the setting it changed, and tells her", async () => {
   await signedInWith({ shoeThresholdKm: 500 });
   const units = pending<Me>();
   const shoe = pending<Me>();
-  mockUpdateMe.mockReturnValueOnce(units.promise).mockReturnValueOnce(shoe.promise);
+  mockUpdateMe
+    .mockReturnValueOnce(units.promise)
+    .mockReturnValueOnce(shoe.promise);
 
   let saves!: Promise<void>[];
   act(() => {
-    saves = [store.saveSettings({ units: 'mi' }), store.saveSettings({ shoeThresholdKm: 650 })];
+    saves = [
+      store.saveSettings({ units: "mi" }),
+      store.saveSettings({ shoeThresholdKm: 650 }),
+    ];
   });
   await act(async () => {
     shoe.resolve(meReply({ shoeThresholdKm: 650 }));
@@ -195,122 +275,157 @@ test('[A2] a failed save puts back only the setting it changed, and tells her', 
     await Promise.all(saves);
   });
 
-  expect(store.settings).toMatchObject({ units: 'km', shoeThresholdKm: 650 });
-  expect(alert).toHaveBeenCalledWith("Couldn't save", 'Check your connection and try again.');
-  expect(store.auth.status).toBe('signedIn');
+  expect(store.settings).toMatchObject({ units: "km", shoeThresholdKm: 650 });
+  expect(alert).toHaveBeenCalledWith(
+    "Couldn't save",
+    "Check your connection and try again.",
+  );
+  expect(store.auth.status).toBe("signedIn");
 });
 
 test.each([
-  ['the older reply succeeds last', (a: ReturnType<typeof pending<Me>>) => a.resolve(meReply({ units: 'mi' }))],
-  ['the older save fails last', (a: ReturnType<typeof pending<Me>>) => a.reject(offline())],
-])('[A3] km→mi then mi→km: %s, and the screen still ends on km', async (_case, settleOld) => {
-  await signedInWith({ units: 'km' });
-  const a = pending<Me>();
-  const b = pending<Me>();
-  mockUpdateMe.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+  [
+    "the older reply succeeds last",
+    (a: ReturnType<typeof pending<Me>>) => a.resolve(meReply({ units: "mi" })),
+  ],
+  [
+    "the older save fails last",
+    (a: ReturnType<typeof pending<Me>>) => a.reject(offline()),
+  ],
+])(
+  "[A3] km→mi then mi→km: %s, and the screen still ends on km",
+  async (_case, settleOld) => {
+    await signedInWith({ units: "km" });
+    const a = pending<Me>();
+    const b = pending<Me>();
+    mockUpdateMe.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
 
-  let saves!: Promise<void>[];
-  act(() => {
-    saves = [store.saveSettings({ units: 'mi' })];
-  });
-  act(() => {
-    saves.push(store.saveSettings({ units: 'km' }));
-  });
-  await act(async () => {
-    b.resolve(meReply({ units: 'km' }));
-    await saves[1];
-  });
-  await act(async () => {
-    settleOld(a);
-    await saves[0];
-  });
+    let saves!: Promise<void>[];
+    act(() => {
+      saves = [store.saveSettings({ units: "mi" })];
+    });
+    act(() => {
+      saves.push(store.saveSettings({ units: "km" }));
+    });
+    await act(async () => {
+      b.resolve(meReply({ units: "km" }));
+      await saves[1];
+    });
+    await act(async () => {
+      settleOld(a);
+      await saves[0];
+    });
 
-  expect(store.settings.units).toBe('km');
-});
+    expect(store.settings.units).toBe("km");
+  },
+);
 
 test.each([
-  ['the login is refused', () => new ServerError(403)],
-  ['the login has expired', () => new AuthError('signedOut', 'Signed out')],
-])('[A4] a save when %s signs her out instead of showing an error', async (_case, error) => {
-  await signedInWith({ units: 'km' });
-  mockUpdateMe.mockRejectedValueOnce(error());
+  ["the login is refused", () => new ServerError(403)],
+  ["the login has expired", () => new AuthError("signedOut", "Signed out")],
+])(
+  "[A4] a save when %s signs her out instead of showing an error",
+  async (_case, error) => {
+    await signedInWith({ units: "km" });
+    mockUpdateMe.mockRejectedValueOnce(error());
 
-  await act(async () => store.saveSettings({ units: 'mi' }));
+    await act(async () => store.saveSettings({ units: "mi" }));
 
-  expect(store.auth.status).toBe('signedOut');
-  expect(clearSession).toHaveBeenCalled();
-  expect(store.settings).toEqual(seedSettings);
-  expect(alert).not.toHaveBeenCalled();
-});
+    expect(store.auth.status).toBe("signedOut");
+    expect(clearSession).toHaveBeenCalled();
+    expect(store.settings).toEqual(seedSettings);
+    expect(alert).not.toHaveBeenCalled();
+  },
+);
 
-test('[A4] a save that comes back after sign out does not fill her settings back in', async () => {
-  await signedInWith({ units: 'km' });
+test("[A4] a save that comes back after sign out does not fill her settings back in", async () => {
+  await signedInWith({ units: "km" });
   const reply = pending<Me>();
   mockUpdateMe.mockReturnValueOnce(reply.promise);
   let save!: Promise<void>;
   act(() => {
-    save = store.saveSettings({ units: 'mi' });
+    save = store.saveSettings({ units: "mi" });
   });
   await act(async () => store.signOut());
   await act(async () => {
-    reply.resolve(meReply({ units: 'mi' }));
+    reply.resolve(meReply({ units: "mi" }));
     await save;
   });
   expect(store.settings).toEqual(seedSettings);
 });
 
-test('[A3] a newer watch sync that Today reads also shows in Settings, without restarting the app', async () => {
+test("[A3] a newer watch sync that Today reads also shows in Settings, without restarting the app", async () => {
   // The app opened before last night's check, so /me had the night before's sync.
-  await signedInWith({ corosSyncedAt: '2026-11-28T11:04:00+00:00' });
-  replyWith(200, { state: 'planned', workout: null, corosSyncedAt: '2026-11-29T11:04:00+00:00' });
+  await signedInWith({ corosSyncedAt: "2026-11-28T11:04:00+00:00" });
+  replyWith(200, {
+    state: "planned",
+    workout: null,
+    corosSyncedAt: "2026-11-29T11:04:00+00:00",
+  });
 
   await act(async () => store.loadToday());
 
-  expect(store.today).toMatchObject({ corosSyncedAt: '2026-11-29T11:04:00+00:00' });
-  expect(store.settings.corosSyncedAt).toBe('2026-11-29T11:04:00+00:00');
+  expect(store.today).toMatchObject({
+    corosSyncedAt: "2026-11-29T11:04:00+00:00",
+  });
+  expect(store.settings.corosSyncedAt).toBe("2026-11-29T11:04:00+00:00");
 });
 
 test.each([
-  ['a Today reply with no plan', 200, { state: 'empty' }],
-  ['a Today reload that fails', 500, { message: 'boom' }],
-])('[A4] %s keeps the watch sync time Settings already has', async (_case, status, body) => {
-  await signedInWith({ corosSyncedAt: '2026-11-29T11:04:00+00:00' });
-  replyWith(status, body);
+  ["a Today reply with no plan", 200, { state: "empty" }],
+  ["a Today reload that fails", 500, { message: "boom" }],
+])(
+  "[A4] %s keeps the watch sync time Settings already has",
+  async (_case, status, body) => {
+    await signedInWith({ corosSyncedAt: "2026-11-29T11:04:00+00:00" });
+    replyWith(status, body);
 
-  await act(async () => store.loadToday());
+    await act(async () => store.loadToday());
 
-  expect(store.settings.corosSyncedAt).toBe('2026-11-29T11:04:00+00:00');
-});
-
-test.each([
-  ['she allows notifications', permission('granted'), [[PUSH_TOKEN]], false],
-  ['she refuses notifications', permission('denied'), [], true],
-])('turning the reminder on asks iOS and registers the phone: %s', async (_case, answer, saved, warned) => {
-  await signedInWith({});
-  notifications.getPermissionsAsync.mockResolvedValueOnce(permission('undetermined'));
-  notifications.requestPermissionsAsync.mockResolvedValueOnce(answer);
-  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '18:00' }));
-
-  await act(async () => store.saveSettings({ dailyReminder: true }));
-
-  expect(mockSavePushToken.mock.calls).toEqual(saved);
-  expect(alert).toHaveBeenCalledTimes(warned ? 1 : 0);
-  expect(store.settings.dailyReminder).toBe(true); // a refused prompt leaves the switch as saved
-});
+    expect(store.settings.corosSyncedAt).toBe("2026-11-29T11:04:00+00:00");
+  },
+);
 
 test.each([
-  ['already allowed: refreshes the token', permission('granted'), [[PUSH_TOKEN]]],
-  ['not asked yet: no prompt at start-up', permission('undetermined'), []],
-])('a restart with the reminder on %s', async (_case, now, saved) => {
+  ["she allows notifications", permission("granted"), [[PUSH_TOKEN]], false],
+  ["she refuses notifications", permission("denied"), [], true],
+])(
+  "turning the reminder on asks iOS and registers the phone: %s",
+  async (_case, answer, saved, warned) => {
+    await signedInWith({});
+    notifications.getPermissionsAsync.mockResolvedValueOnce(
+      permission("undetermined"),
+    );
+    notifications.requestPermissionsAsync.mockResolvedValueOnce(answer);
+    mockUpdateMe.mockResolvedValueOnce(
+      meReply({ dailyReminder: true, reminderTime: "18:00" }),
+    );
+
+    await act(async () => store.saveSettings({ dailyReminder: true }));
+
+    expect(mockSavePushToken.mock.calls).toEqual(saved);
+    expect(alert).toHaveBeenCalledTimes(warned ? 1 : 0);
+    expect(store.settings.dailyReminder).toBe(true); // a refused prompt leaves the switch as saved
+  },
+);
+
+test.each([
+  [
+    "already allowed: refreshes the token",
+    permission("granted"),
+    [[PUSH_TOKEN]],
+  ],
+  ["not asked yet: no prompt at start-up", permission("undetermined"), []],
+])("a restart with the reminder on %s", async (_case, now, saved) => {
   notifications.getPermissionsAsync.mockResolvedValueOnce(now);
 
-  await signedInWith({ reminderTime: '18:00' });
+  await signedInWith({ dailyReminder: true, reminderTime: "18:00" });
 
   expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
   expect(mockSavePushToken.mock.calls).toEqual(saved);
 });
 
-test('sign out stops reminders to this phone before the login is cleared, even when that call fails', async () => {
+test("sign out stops reminders to this phone before the login is cleared, even when that call fails", async () => {
   await signedInWith({});
   const order: string[] = [];
   mockSavePushToken.mockImplementationOnce(async (token) => {
@@ -318,22 +433,28 @@ test('sign out stops reminders to this phone before the login is cleared, even w
     throw offline();
   });
   jest.mocked(clearSession).mockImplementationOnce(async () => {
-    order.push('login cleared');
+    order.push("login cleared");
   });
 
   await act(async () => store.signOut());
 
-  expect(order).toEqual(['token null', 'login cleared']);
-  expect(store.auth.status).toBe('signedOut');
+  expect(order).toEqual(["token null", "login cleared"]);
+  expect(store.auth.status).toBe("signedOut");
 });
 
-test('[A8] a fresh sign-in with the reminder on refreshes an allowed phone token without prompting', async () => {
+test("[A8] a fresh sign-in with the reminder on refreshes an allowed phone token without prompting", async () => {
   await renderStore();
-  notifications.getPermissionsAsync.mockResolvedValueOnce(permission('granted'));
-  replyWith(200, { AuthenticationResult: { IdToken: 'id', RefreshToken: 'r', ExpiresIn: 3600 } });
-  mockFetchMe.mockResolvedValueOnce(meReply({ reminderTime: '18:00' }));
+  notifications.getPermissionsAsync.mockResolvedValueOnce(
+    permission("granted"),
+  );
+  replyWith(200, {
+    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
+  });
+  mockFetchMe.mockResolvedValueOnce(
+    meReply({ dailyReminder: true, reminderTime: "18:00" }),
+  );
 
-  await act(async () => store.logIn('jas@example.test', 'secret-pass'));
+  await act(async () => store.logIn("jas@example.test", "secret-pass"));
 
   expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
   expect(mockSavePushToken.mock.calls).toEqual([[PUSH_TOKEN]]);
@@ -341,25 +462,46 @@ test('[A8] a fresh sign-in with the reminder on refreshes an allowed phone token
 
 test.each([
   // (what happens, the change, how the save goes)
-  ['the reminder save fails offline', { dailyReminder: true }, () => mockUpdateMe.mockRejectedValueOnce(offline())],
-  ['only units change', { units: 'mi' as const }, () => mockUpdateMe.mockResolvedValueOnce(meReply({ units: 'mi' }))],
-  ['turning the reminder off', { dailyReminder: false }, () => mockUpdateMe.mockResolvedValueOnce(meReply({}))],
-])('[A9] no iOS prompt and no phone registered when %s', async (_case, change, reply) => {
+  [
+    "the reminder save fails offline",
+    { dailyReminder: true },
+    () => mockUpdateMe.mockRejectedValueOnce(offline()),
+  ],
+  [
+    "only units change",
+    { units: "mi" as const },
+    () => mockUpdateMe.mockResolvedValueOnce(meReply({ units: "mi" })),
+  ],
+  [
+    "turning the reminder off",
+    { dailyReminder: false },
+    () => mockUpdateMe.mockResolvedValueOnce(meReply({})),
+  ],
+])(
+  "[A9] no iOS prompt and no phone registered when %s",
+  async (_case, change, reply) => {
+    await signedInWith({});
+    reply();
+
+    await act(async () => store.saveSettings(change));
+
+    expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
+    expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+    expect(mockSavePushToken).not.toHaveBeenCalled();
+  },
+);
+
+test("[A10] no push token on this phone (e.g. a simulator) keeps the reminder on with no warning", async () => {
   await signedInWith({});
-  reply();
-
-  await act(async () => store.saveSettings(change));
-
-  expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
-  expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
-  expect(mockSavePushToken).not.toHaveBeenCalled();
-});
-
-test('[A10] no push token on this phone (e.g. a simulator) keeps the reminder on with no warning', async () => {
-  await signedInWith({});
-  notifications.getPermissionsAsync.mockResolvedValueOnce(permission('granted'));
-  notifications.getExpoPushTokenAsync.mockRejectedValueOnce(new Error('no APNs token'));
-  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '18:00' }));
+  notifications.getPermissionsAsync.mockResolvedValueOnce(
+    permission("granted"),
+  );
+  notifications.getExpoPushTokenAsync.mockRejectedValueOnce(
+    new Error("no APNs token"),
+  );
+  mockUpdateMe.mockResolvedValueOnce(
+    meReply({ dailyReminder: true, reminderTime: "18:00" }),
+  );
 
   await act(async () => store.saveSettings({ dailyReminder: true }));
 
@@ -368,20 +510,56 @@ test('[A10] no push token on this phone (e.g. a simulator) keeps the reminder on
   expect(mockSavePushToken).not.toHaveBeenCalled();
 });
 
-test('a picked reminder time is saved, and turning the switch off and on again keeps it', async () => {
-  await signedInWith({ reminderTime: '18:00' });
+test("a picked reminder time is saved, and turning the switch off and on again keeps it", async () => {
+  await signedInWith({ dailyReminder: true, reminderTime: "18:00" });
 
-  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '07:15' }));
-  await act(async () => store.saveSettings({ reminderTime: '7:15 AM' }));
-  expect(mockUpdateMe).toHaveBeenLastCalledWith({ reminderTime: '07:15' });
-  expect(store.settings).toMatchObject({ dailyReminder: true, reminderTime: '7:15 AM' });
+  mockUpdateMe.mockResolvedValueOnce(
+    meReply({ dailyReminder: true, reminderTime: "07:15" }),
+  );
+  await act(async () => store.saveSettings({ reminderTime: "7:15 AM" }));
+  expect(mockUpdateMe).toHaveBeenLastCalledWith({ reminderTime: "07:15" });
+  expect(store.settings).toMatchObject({
+    dailyReminder: true,
+    reminderTime: "7:15 AM",
+  });
 
-  mockUpdateMe.mockResolvedValueOnce(meReply({}));
+  mockUpdateMe.mockResolvedValueOnce(
+    meReply({ dailyReminder: false, reminderTime: "07:15" }),
+  );
   await act(async () => store.saveSettings({ dailyReminder: false }));
-  mockUpdateMe.mockResolvedValueOnce(meReply({ reminderTime: '07:15' }));
+  expect(store.settings).toMatchObject({
+    dailyReminder: false,
+    reminderTime: "7:15 AM",
+  });
+  mockUpdateMe.mockResolvedValueOnce(
+    meReply({ dailyReminder: true, reminderTime: "07:15" }),
+  );
   await act(async () => store.saveSettings({ dailyReminder: true }));
 
-  expect(mockUpdateMe).toHaveBeenLastCalledWith({ reminderTime: '07:15' });
-  expect(store.settings).toMatchObject({ dailyReminder: true, reminderTime: '7:15 AM' });
+  expect(mockUpdateMe).toHaveBeenLastCalledWith({ reminderTime: "07:15" });
+  expect(store.settings).toMatchObject({
+    dailyReminder: true,
+    reminderTime: "7:15 AM",
+  });
   expect(alert).not.toHaveBeenCalled();
+});
+
+test("after a restart with the reminder off, turning it on keeps the time she picked", async () => {
+  // The server keeps her time while the reminder is off.
+  await signedInWith({ dailyReminder: false, reminderTime: "07:15" });
+  expect(store.settings).toMatchObject({
+    dailyReminder: false,
+    reminderTime: "7:15 AM",
+  });
+
+  mockUpdateMe.mockResolvedValueOnce(
+    meReply({ dailyReminder: true, reminderTime: "07:15" }),
+  );
+  await act(async () => store.saveSettings({ dailyReminder: true }));
+
+  expect(mockUpdateMe).toHaveBeenLastCalledWith({ reminderTime: "07:15" });
+  expect(store.settings).toMatchObject({
+    dailyReminder: true,
+    reminderTime: "7:15 AM",
+  });
 });
