@@ -151,7 +151,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Review nightly adjustments (CAD-39)
 
-Twelve paid Claude calls (one per example night, up to two if a reply fails the checks). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`. It saves nothing.
+Twelve to twenty-four paid Claude calls (one per example night, two if a reply fails the checks). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`. It saves nothing.
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all

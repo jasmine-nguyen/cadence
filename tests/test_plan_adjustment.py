@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import db, plan_adjustment
+from backend.plan_validation import check_adjustment
 from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, save_daily_signals
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
@@ -21,7 +22,6 @@ from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_wi
 from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
-from backend.plan_validation import check_adjustment
 from tests.support.plan_replies import change, easy_run_workout, sample_adjustment, sample_plan, sample_situation
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
@@ -184,7 +184,7 @@ def test_example_situations_cover_each_rule_and_only_the_cycle_nights_carry_cycl
 # [A1] Each new example night lets the checks pass the coach's right answer and refuse a wrong one, so the paid
 # preview shows the coach's judgement rather than "Nothing was saved".
 _NIGHTS = plan_adjustment.example_situations(date(2026, 11, 23))  # Fri 27 Nov, Wed 25 Nov, Mon 23 Nov
-_EASY_FRIDAY = easy_run_workout(date(2026, 11, 27), 3, 20)
+_EASY_RUN = easy_run_workout(date(2026, 11, 27), 3, 20)
 
 
 @pytest.mark.parametrize("name, reply, passes", [
@@ -192,10 +192,10 @@ _EASY_FRIDAY = easy_run_workout(date(2026, 11, 27), 3, 20)
     # Monday puts two hard sessions in the next Mon–Sun week and three run days in a row.
     ("missed_hard_friday", sample_adjustment(change("move", "w-today", "2026-11-27", "2026-11-30")), False),
     ("period_soon_low_hrv", sample_adjustment(
-        change("modify", "w-2", "2026-11-27", "2026-11-27", workout=_EASY_FRIDAY, kind="period")), True),
+        change("modify", "w-2", "2026-11-27", "2026-11-27", workout=_EASY_RUN, kind="period")), True),
     ("period_soon_low_hrv", sample_adjustment(no_change=True), False),
     ("low_sleep_hrv_two_nights", sample_adjustment(
-        change("modify", "w-2", "2026-11-25", "2026-11-25", workout=dict(_EASY_FRIDAY, date="2026-11-25"),
+        change("modify", "w-2", "2026-11-25", "2026-11-25", workout=dict(_EASY_RUN, date="2026-11-25"),
                kind="fatigue")), True),
     ("low_sleep_hrv_two_nights", sample_adjustment(no_change=True), False),
 ], ids=["friday-to-saturday", "friday-to-monday", "period-eased", "period-unchanged", "sleep-eased",
