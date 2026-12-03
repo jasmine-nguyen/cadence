@@ -232,7 +232,8 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, hard sessions,
     the weekly split per plan week, three runs in a row, leg strength, minutes; easy-only after a long break; with
-    poor recovery, nothing added or harder and no hard session or benchmark left in the next `easy_days`). Today's
+    poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`; not on a check-in), nothing added
+    or harder and no hard session or benchmark left in the next `easy_days`). Today's
     done workouts, this plan week so far and the rest of a plan week past the coming 7 days count too."""
     problems = check_shape(reply, ADJUSTMENT_JSON_SCHEMA)
     if problems:
@@ -347,6 +348,12 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     if recovery.get("poor") and "check_in" not in situation:
         easy_until = _date(today) + timedelta(days=recovery["easy_days"] + 1)
         problems += _easy_only_problems(applied, upcoming, after, "with poor recovery", easy_until.isoformat())
+    # Around her period (`cycle.easy_days`), the same easy-only days. Poor recovery already holds that window, so
+    # it isn't checked twice. Neutral wording: problems never carry cycle data.
+    cycle_days = (situation.get("cycle") or {}).get("easy_days")
+    if cycle_days and not recovery.get("poor") and "check_in" not in situation:
+        easy_until = _date(today) + timedelta(days=cycle_days + 1)
+        problems += _easy_only_problems(applied, upcoming, after, "in the eased days", easy_until.isoformat())
     return problems
 
 
@@ -435,7 +442,8 @@ def check_check_in(reply, situation: dict) -> list[str]:
 
 def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: str,
                         moving_from: str | None = None) -> list[str]:
-    """An easy-only coming week (`why`: "after an injury", "after a long break", "with poor recovery"): no added
+    """An easy-only coming week (`why`: "after an injury", "after a long break", "with poor recovery", "in the eased
+    days"): no added
     run, no hard session or benchmark put in, no run made longer, and none left in `after` (the week once the
     changes apply) before `moving_from` (the first date that moves away or may stay hard, or None)."""
     problems = []

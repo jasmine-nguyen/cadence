@@ -224,6 +224,14 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   block at the top of the file): poor on any one sign (sleep HRV under 90% of its baseline on 2 of
   the last 3 nights, resting HR 5+ bpm over the earlier days' average, load ratio 1.5+). A missing
   value is never a sign.
+- **Cycle** (`menstrual_cycle.py`): `summarise_cycle` turns her logged period starts into the phase
+  (`period`, `follicular`, `luteal`) and the days to her next period, from her own cycle length (the
+  mean of her latest gaps of 21-45 days; 28 until she has one), every limit in the constants block at
+  the top of the file. Her period expected in 3 days or fewer (up to 5 days late), or its first 2 days,
+  adds `easy_days` and flags the night when the plan holds intervals, fartlek or a benchmark in the
+  next 3 days. The coach gets the summary only (never a date; not on a check-in), eases with
+  `kind: period`, and its reply must keep those days easy or rest. Health data: nothing about the
+  cycle is printed, and a `period` change prints as `ease`.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).

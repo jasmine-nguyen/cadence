@@ -695,3 +695,35 @@ def test_with_poor_recovery_the_next_3_days_must_be_eased_and_no_run_added_or_ma
         assert any("poor recovery" in problem for problem in problems), problems
     else:
         assert problems == []
+
+
+_EASED_FOR_PERIOD = dict(_EASED_FOR_FATIGUE, kind="period")
+_CYCLE_EASED = {"phase": "luteal", "period_expected_in_days": 2, "easy_days": 3}
+CYCLE_CASES = {
+    # (reply, cycle, refused)
+    "intervals_tomorrow_turned_easy_passes": (sample_adjustment(_EASED_FOR_PERIOD), _CYCLE_EASED, False),
+    "intervals_tomorrow_left_in_place": (sample_adjustment(no_change=True), _CYCLE_EASED, True),
+    "easy_run_made_longer": (
+        sample_adjustment(_EASED_FOR_PERIOD, change("modify", "w-2", "2026-11-26", "2026-11-26", kind="period",
+                                                    workout=easy_run_workout(date(2026, 11, 26), 1, 35))),
+        _CYCLE_EASED, True),
+    "outside_the_eased_days_the_intervals_may_stay": (
+        sample_adjustment(no_change=True), {"phase": "luteal", "period_expected_in_days": 8}, False),
+}
+
+
+@pytest.mark.parametrize("reply, cycle, refused", CYCLE_CASES.values(), ids=CYCLE_CASES)
+def test_around_her_period_the_next_3_days_must_be_eased_and_no_run_made_longer_but_a_check_in_isnt_held_to_it(
+    reply, cycle, refused
+):
+    situation = dict(_poor_recovery_night(poor=False), cycle=cycle)
+
+    problems = check_adjustment(reply, situation)
+
+    if refused:
+        assert any("in the eased days" in problem for problem in problems), problems
+    else:
+        assert problems == []
+    # A check-in keeps its own checks: the same cycle never holds its week easy.
+    check_in = dict(_check_in_night("busy", upcoming=[_upcoming("w-3", "2026-11-25", 1, "intervals")]), cycle=cycle)
+    assert not any("eased days" in problem for problem in check_check_in(_check_in_reply(), check_in))
