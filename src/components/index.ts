@@ -10,6 +10,7 @@ export { CodeInput } from './CodeInput';
 export { ProgressRing } from './ProgressRing';
 export { SegmentedProgress } from './SegmentedProgress';
 export { BottomSheet } from './BottomSheet';
+export { SheetHeader, SheetDismiss } from './SheetParts';
 export { BackButton } from './BackButton';
 export { Toggle } from './Toggle';
 export { Slider } from './Slider';

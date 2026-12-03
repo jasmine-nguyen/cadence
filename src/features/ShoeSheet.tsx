@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { View, Pressable, StyleSheet } from 'react-native';
-import { BottomSheet, Button, Text, TextField } from '@/components';
+import { StyleSheet } from 'react-native';
+import { BottomSheet, Button, SheetDismiss, SheetHeader, TextField } from '@/components';
 import { Shoe } from '@/components/icons';
 import { Units } from '@/state/types';
 import { kmFromUnits } from '@/state/units';
@@ -38,15 +38,12 @@ export function ShoeSheet({ visible, current, units, busy, onDismiss, onSave }: 
 
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss}>
-      <View style={styles.iconTile}>
-        <Shoe size={24} color={colors.accentCyan} strokeWidth={1.8} />
-      </View>
-      <Text variant="h2" style={styles.title}>
-        {current ? 'New pair' : 'Your shoes'}
-      </Text>
-      <Text variant="body" color="textSecondary" style={styles.copy}>
-        {`${current ? `Replaces ${current}. ` : ''}${COUNTING_NOTE}`}
-      </Text>
+      <SheetHeader
+        icon={<Shoe size={24} color={colors.accentCyan} strokeWidth={1.8} />}
+        tileColor={alpha.cyanTile}
+        title={current ? 'New pair' : 'Your shoes'}
+        copy={`${current ? `Replaces ${current}. ` : ''}${COUNTING_NOTE}`}
+      />
 
       <TextField
         label="Name"
@@ -68,28 +65,12 @@ export function ShoeSheet({ visible, current, units, busy, onDismiss, onSave }: 
       />
 
       <Button label="Save" onPress={save} loading={busy} disabled={!canSave} style={styles.cta} />
-      <Pressable style={styles.dismiss} onPress={onDismiss} hitSlop={6}>
-        <Text variant="body" weight="600" color="textSecondary">
-          Never mind
-        </Text>
-      </Pressable>
+      <SheetDismiss onPress={onDismiss} />
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  iconTile: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: alpha.cyanTile,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  title: { fontSize: 23, marginBottom: 8 },
-  copy: { marginBottom: 22 },
   field: { marginBottom: 16 },
   cta: { marginTop: 10, marginBottom: 4 },
-  dismiss: { alignItems: 'center', paddingVertical: 12 },
 });

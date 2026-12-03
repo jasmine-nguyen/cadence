@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { View, Pressable, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { randomUUID } from 'expo-crypto';
-import { BottomSheet, Button, Chip, SegmentedControl, Text } from '@/components';
+import { BottomSheet, Button, Chip, SegmentedControl, SheetDismiss, SheetHeader, Text } from '@/components';
 import { Plus } from '@/components/icons';
 import { addRun } from '@/api/server';
 import {
@@ -66,15 +66,12 @@ export function AddRunSheet({ visible, onDismiss, earliestChangeDate, today, uni
 
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss}>
-      <View style={styles.iconTile}>
-        <Plus size={24} color={colors.accentCyan} strokeWidth={2.2} />
-      </View>
-      <Text variant="h2" style={styles.title}>
-        Add a run
-      </Text>
-      <Text variant="body" color="textSecondary" style={styles.copy}>
-        An easy run, on your watch after the 10pm check. It doesn't change your plan.
-      </Text>
+      <SheetHeader
+        icon={<Plus size={24} color={colors.accentCyan} strokeWidth={2.2} />}
+        tileColor={alpha.cyanTile}
+        title="Add a run"
+        copy="An easy run, on your watch after the 10pm check. It doesn't change your plan."
+      />
 
       <Text variant="overline" color="textMuted" style={styles.label}>
         Which day?
@@ -105,31 +102,15 @@ export function AddRunSheet({ visible, onDismiss, earliestChangeDate, today, uni
       </View>
 
       <Button label="Add run" onPress={add} loading={busy} disabled={!chosen} style={styles.cta} />
-      <Pressable style={styles.dismiss} onPress={onDismiss} hitSlop={6}>
-        <Text variant="body" weight="600" color="textSecondary">
-          Never mind
-        </Text>
-      </Pressable>
+      <SheetDismiss onPress={onDismiss} />
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  iconTile: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: alpha.cyanTile,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  title: { fontSize: 23, marginBottom: 8 },
-  copy: { marginBottom: 22 },
   label: { marginBottom: 10 },
   toggle: { marginBottom: 12 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
   note: { marginBottom: 22 },
   cta: { marginTop: 10, marginBottom: 4 },
-  dismiss: { alignItems: 'center', paddingVertical: 12 },
 });

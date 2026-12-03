@@ -2523,3 +2523,19 @@ def test_she_can_add_and_replace_her_shoes_and_insights_counts_done_runs_from_th
     # A login whose profile isn't made yet has nowhere to keep shoes.
     no_row = _shoes(database, new_id(), "POST", {"name": "Pegasus"})
     assert (no_row.status, no_row.body) == (404, {"error": "no profile"})
+
+
+def test_shoes_added_in_miles_keep_their_decimal_km_and_a_not_a_number_or_infinite_distance_is_refused(
+    backend_db, monkeypatch
+):
+    # [A3] [A4] The app sends miles as decimal km (2 dp); raw JSON can also carry NaN or Infinity.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    for starting_km in (float("nan"), float("inf"), float("-inf")):
+        response = _shoes(database, sub, "POST", {"name": "Pegasus", "startingKm": starting_km})
+        assert (response.status, response.body) == (400, {"error": "bad shoe"}), starting_km
+    assert _shoes(database, sub).body == {"shoe": None}
+
+    added = _shoes(database, sub, "POST", {"name": "Pegasus", "startingKm": 16.09})
+    assert added.status == 200
+    assert (added.body["shoe"]["startingKm"], added.body["shoe"]["km"]) == (16.09, 16.1)
