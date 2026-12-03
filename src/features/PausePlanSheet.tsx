@@ -3,7 +3,7 @@ import { View, Pressable, StyleSheet } from 'react-native';
 import { BottomSheet, Text, Chip, SheetDismiss, SheetHeader } from '@/components';
 import { Pause } from '@/components/icons';
 import { PauseDuration } from '@/state/types';
-import { colors, radius as radii, shadows } from '@/theme';
+import { colors, alpha, radius as radii, shadows } from '@/theme';
 
 const DURATIONS: { value: PauseDuration; label: string }[] = [
   { value: '1week', label: '1 week' },
@@ -27,7 +27,7 @@ export function PausePlanSheet({ visible, onDismiss, onConfirm, busy = false }: 
     <BottomSheet visible={visible} onDismiss={onDismiss}>
       <SheetHeader
         icon={<Pause size={26} color={colors.gold} fill={colors.gold} strokeWidth={0} />}
-        tileColor="rgba(224,175,104,0.15)"
+        tileColor={alpha.goldTile}
         title="Pause your plan?"
         copy={[
           "We'll hold your schedule and stop reminders. Resume any time — the remaining weeks shift forward from " +

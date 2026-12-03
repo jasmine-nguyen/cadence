@@ -6,6 +6,7 @@ database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 
 import http.client
 import json
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -2523,6 +2524,18 @@ def test_she_can_add_and_replace_her_shoes_and_insights_counts_done_runs_from_th
     # A login whose profile isn't made yet has nowhere to keep shoes.
     no_row = _shoes(database, new_id(), "POST", {"name": "Pegasus"})
     assert (no_row.status, no_row.body) == (404, {"error": "no profile"})
+
+
+def test_a_shoe_save_that_clashes_with_another_current_pair_is_refused_with_409(backend_db, monkeypatch):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+
+    def clash(*_args):
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: shoes.user_id")
+
+    monkeypatch.setattr(app_api.running_shoes, "replace_shoe", clash)
+    response = _shoes(database, sub, "POST", {"name": "Pegasus"})
+    assert (response.status, response.body) == (409, {"error": "shoes changed"})
 
 
 def test_shoes_added_in_miles_keep_their_decimal_km_and_a_not_a_number_or_infinite_distance_is_refused(

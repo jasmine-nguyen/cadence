@@ -1,6 +1,10 @@
 import { consistencyCard, easyNote, readinessLabel, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
 
 describe('shoe card', () => {
+  it('never nudges or breaks the bar when no limit above 0 is saved', () => {
+    expect(shoeCard(82, 0, 'km')).toEqual({ pct: 0, tone: 'good', label: '82 km / 0 km · plenty of life left' });
+  });
+
   it('stays green below 85% of her limit, turns gold from 85%, says replace at the limit and caps the bar', () => {
     const cases: [number, number, 'km' | 'mi', number, string, string][] = [
       [82, 500, 'km', 0.164, 'good', '82 km / 500 km · plenty of life left'],

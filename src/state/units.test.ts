@@ -11,6 +11,8 @@ describe('units formatter', () => {
       [formatShoeDistance(300, 'mi'), '186 mi', 'shoe slider low end in miles'],
       [formatShoeDistance(500, 'mi'), '311 mi', 'shoe limit in miles'],
       [formatShoeDistance(800, 'mi'), '497 mi', 'shoe slider high end in miles'],
+      [formatShoeDistance(2000, 'km'), '2,000 km', 'shoe starting cap in km, with a thousands comma'],
+      [formatShoeDistance(2000, 'mi'), '1,243 mi', 'shoe starting cap in miles'],
       [formatClock(1452), '24:12', 'clock under an hour'],
       [formatClock(3725), '1:02:05', 'clock from an hour'],
     ];

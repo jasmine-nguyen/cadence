@@ -67,7 +67,7 @@ export type ShoeView = { pct: number; tone: Exclude<Tone, 'muted'>; label: strin
 
 /** The shoe card: bar share (capped at 1), colour and "82 km / 500 km · plenty of life left" in her units. */
 export function shoeCard(km: number, thresholdKm: number, units: Units): ShoeView {
-  const share = km / thresholdKm;
+  const share = thresholdKm > 0 ? km / thresholdKm : 0; // no limit saved: no nudge
   const note =
     share >= 1 ? 'time to replace' : share >= SHOE_NUDGE_SHARE ? 'time to replace soon' : 'plenty of life left';
   return {

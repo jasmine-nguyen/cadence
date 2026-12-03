@@ -21,8 +21,8 @@ export function SheetHeader({
       <Text variant="h2" style={styles.title}>
         {title}
       </Text>
-      {(typeof copy === 'string' ? [copy] : copy).map((paragraph) => (
-        <Text key={paragraph} variant="body" color="textSecondary" style={styles.copy}>
+      {(typeof copy === 'string' ? [copy] : copy).map((paragraph, i) => (
+        <Text key={i} variant="body" color="textSecondary" style={styles.copy}>
           {paragraph}
         </Text>
       ))}

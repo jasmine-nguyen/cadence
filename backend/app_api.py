@@ -12,6 +12,7 @@ Terraform change is needed.
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -21,7 +22,7 @@ from backend import (activity_history, check_in, menstrual_cycle, plan_generatio
                      weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
-from backend.db import Database
+from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
 from backend.iso_dates import parse_iso_date
@@ -516,8 +517,11 @@ def post_shoe(database: Database, request: Request) -> Response:
         return _BAD_SHOE
     if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
         return Response(404, {"error": "no profile"})
-    running_shoes.replace_shoe(database, request.user_id, name, starting_km,
-                               _user_today(database, request.user_id), datetime.now(timezone.utc))
+    try:
+        running_shoes.replace_shoe(database, request.user_id, name, starting_km,
+                                   _user_today(database, request.user_id), datetime.now(timezone.utc))
+    except (sqlite3.IntegrityError, TursoSqlError):  # another save made a current pair first: nothing saved
+        return Response(409, {"error": "shoes changed"})
     return _shoe_reply(database, request.user_id)
 
 

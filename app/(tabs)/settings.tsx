@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Pressable, Alert, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, ScreenScroll, Toggle, Slider, GradientTile } from '@/components';
+import { Text, ScreenScroll, Toggle, Slider, GradientTile, ErrorBanner, SERVER_ERROR } from '@/components';
 import {
   Bell,
   Clock,
@@ -22,6 +22,7 @@ import {
   replaceShoe,
 } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
+import { serverLoadState } from '@/api/serverLoadState';
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
@@ -179,6 +180,8 @@ export default function SettingsScreen() {
             </Text>
           </Row>
         </Group>
+
+        {serverLoadState(currentShoe) === 'error' && <ErrorBanner {...SERVER_ERROR} onRetry={currentShoe.reload} />}
 
         {/* Cycle: only the days her period started are saved. */}
         <Group label="Cycle">

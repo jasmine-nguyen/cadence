@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 import { BottomSheet, Button, SheetDismiss, SheetHeader, TextField } from '@/components';
 import { Shoe } from '@/components/icons';
 import { Units } from '@/state/types';
-import { kmFromUnits } from '@/state/units';
+import { formatShoeDistance, kmFromUnits } from '@/state/units';
 import { colors, alpha } from '@/theme';
 
 // The server's limits (backend/running_shoes.py): it refuses anything past them.
@@ -60,7 +60,13 @@ export function ShoeSheet({ visible, current, units, busy, onDismiss, onSave }: 
         onChangeText={setAlready}
         placeholder="0"
         keyboardType="decimal-pad"
-        error={Number.isNaN(startingKm) || startingKm > STARTING_KM_MAX ? 'Enter a distance' : undefined}
+        error={
+          Number.isNaN(startingKm)
+            ? 'Enter a distance'
+            : startingKm > STARTING_KM_MAX
+              ? `Up to ${formatShoeDistance(STARTING_KM_MAX, units)}`
+              : undefined
+        }
         style={styles.field}
       />
 
