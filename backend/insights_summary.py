@@ -19,7 +19,8 @@ _LOCKED = {"dataReady": False}
 
 
 def _streak(rows: list[dict]) -> int:
-    """Plan runs done in a row, newest first: skipped and still-planned runs are passed over, a missed run ends it."""
+    """Plan runs done in a row, newest first: skipped and still-planned runs are passed over, a missed run ends it.
+    `rows` must be oldest first, as `read_plan_workouts` returns them: the walk goes backwards from the newest."""
     streak = 0
     for row in reversed(rows):
         if row["status"] == "missed":
@@ -82,7 +83,7 @@ def _easy_effort(database: Database, user_id: str, today: date, monday: date) ->
     return {"dataReady": True, "pct": round(100 * easy / total)}
 
 
-def _latest(days: list[dict], key: str):
+def _newest_value(days: list[dict], key: str):
     """The newest non-empty `key` among `days` (oldest first), else None."""
     return next((day[key] for day in reversed(days) if day[key] is not None), None)
 
@@ -98,8 +99,8 @@ def _recovery(database: Database, user_id: str, today: date) -> dict:
     readiness = None
     if any(day["date"] in recent for day in with_data):
         readiness = "take_it_easy" if summarise_recovery(days, today)["poor"] else "good_to_go"
-    hrv = _latest(days, "sleep_hrv")
-    return {"dataReady": True, "restHr": _latest(days, "rhr"), "hrv": None if hrv is None else round(hrv),
+    hrv = _newest_value(days, "sleep_hrv")
+    return {"dataReady": True, "restHr": _newest_value(days, "rhr"), "hrv": None if hrv is None else round(hrv),
             "readiness": readiness}
 
 

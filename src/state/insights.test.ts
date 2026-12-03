@@ -1,4 +1,4 @@
-import { easyNote, readinessLabel, volumeBars, volumeDelta } from '@/state/insights';
+import { consistencyCard, easyNote, readinessLabel, volumeBars, volumeDelta } from '@/state/insights';
 
 describe('insights text', () => {
   it('says how this week compares with last week, with a neutral arrow when either week has no runs', () => {
@@ -12,6 +12,16 @@ describe('insights text', () => {
     for (const [km, deltaPct, label, direction] of cases) {
       expect({ km, deltaPct, ...volumeDelta(km, deltaPct) }).toEqual({ km, deltaPct, label, direction });
     }
+  });
+
+  it('picks the consistency card: locked, no runs this week, first run logged, or the full card', () => {
+    const plan = { dataReady: true as const, done: 0, total: 4, streak: 0, doneInPlan: 0 };
+    expect(consistencyCard({ dataReady: false })).toBe('locked');
+    expect(consistencyCard({ ...plan, total: 0 })).toBe('none');
+    expect(consistencyCard({ ...plan, done: 1, doneInPlan: 1 })).toBe('first');
+    // Her only plan run was last week: nothing done this week, so not "first session logged".
+    expect(consistencyCard({ ...plan, doneInPlan: 1 })).toBe('full');
+    expect(consistencyCard({ ...plan, done: 2, doneInPlan: 5, streak: 3 })).toBe('full');
   });
 
   it('scales the weekly bars to the biggest week, and keeps them flat with no runs', () => {

@@ -30,7 +30,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
-from backend.planned_workouts import planner_workout_insert
+from backend.planned_workouts import planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_planner import format_failure
@@ -148,7 +148,7 @@ class PlanGenerationError(ValueError):
 
 def check_no_current_plan(database: Database, user_id: str, start_date: str) -> None:
     """Refuse before the paid call when saving would clash with a plan already in the database."""
-    if database.execute("SELECT id FROM plans WHERE user_id = ? AND status IN ('active', 'paused')", (user_id,)):
+    if read_current_plan(database, user_id):
         raise PlanGenerationError("a plan already exists (active or paused); nothing was asked or saved")
     # A plan finished or replaced by hand can leave planned runs; the one-run-a-day index would fail the save.
     if database.execute(

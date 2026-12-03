@@ -24,7 +24,7 @@ function Delta({ label, direction }: { label: string; direction: DeltaDirection 
   );
 }
 
-/** Consistency — sessions done vs planned + week bar + streak pill (planned runs done in a row). */
+/** Consistency — sessions done vs planned + week bar + streak pill (planned runs done in a row; hidden at 0). */
 export function ConsistencyCard({ data }: { data: Consistency }) {
   return (
     <View style={styles.card}>
@@ -32,12 +32,14 @@ export function ConsistencyCard({ data }: { data: Consistency }) {
         <Text variant="bodySmall" weight="600" color="textSecondary">
           Consistency
         </Text>
-        <View style={styles.streak}>
-          <Flame size={14} color={colors.gold} fill={colors.gold} strokeWidth={0} />
-          <Text variant="meta" weight="700" color="gold">
-            {data.streak}-run streak
-          </Text>
-        </View>
+        {data.streak > 0 ? (
+          <View style={styles.streak}>
+            <Flame size={14} color={colors.gold} fill={colors.gold} strokeWidth={0} />
+            <Text variant="meta" weight="700" color="gold">
+              {data.streak}-run streak
+            </Text>
+          </View>
+        ) : null}
       </View>
       <View style={styles.bigRow}>
         <Text style={styles.big}>
@@ -48,7 +50,14 @@ export function ConsistencyCard({ data }: { data: Consistency }) {
           sessions this week
         </Text>
       </View>
-      <SegmentedProgress total={data.total} filled={data.done} color={colors.accentGreen} height={7} gap={7} style={styles.bar} />
+      <SegmentedProgress
+        total={data.total}
+        filled={data.done}
+        color={colors.accentGreen}
+        height={7}
+        gap={7}
+        style={styles.bar}
+      />
     </View>
   );
 }
@@ -69,7 +78,14 @@ export function ConsistencyBuildingCard({ data }: { data: Consistency }) {
           first session logged
         </Text>
       </View>
-      <SegmentedProgress total={data.total} filled={data.done} color={colors.accentGreen} height={7} gap={7} style={styles.bar} />
+      <SegmentedProgress
+        total={data.total}
+        filled={data.done}
+        color={colors.accentGreen}
+        height={7}
+        gap={7}
+        style={styles.bar}
+      />
     </View>
   );
 }
@@ -88,6 +104,7 @@ export interface VolumeView {
  * with a heart rate yet this week) says so, unlocked, since it fills again on the next run.
  */
 export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; easyPct: number | null }) {
+  const note = easyPct === null ? null : easyNote(easyPct);
   return (
     <View style={styles.twoUp}>
       {volume === null ? (
@@ -123,23 +140,20 @@ export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; 
         <Text variant="meta" weight="600" color="textSecondary">
           Easy effort
         </Text>
-        {easyPct === null ? (
+        {easyPct === null || note === null ? (
           <Text variant="meta" color="textMuted" style={styles.easyNote}>
-            No runs yet this week
+            No easy runs yet this week
           </Text>
         ) : (
           <>
             <Text style={styles.metricBig}>
               {easyPct}
-              <Text variant="meta" color="textMuted" style={styles.unit}>{' %'}</Text>
+              <Text variant="meta" color="textMuted" style={styles.unit}>
+                {' %'}
+              </Text>
             </Text>
-            <Text
-              variant="meta"
-              weight="500"
-              color={TONE_STYLE[easyNote(easyPct).tone].text}
-              style={styles.easyNote}
-            >
-              {easyNote(easyPct).label}
+            <Text variant="meta" weight="500" color={TONE_STYLE[note.tone].text} style={styles.easyNote}>
+              {note.label}
             </Text>
             <View style={styles.meterTrack}>
               <LinearGradient
@@ -159,18 +173,14 @@ export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; 
   );
 }
 
-const TONE_STYLE: Record<Tone,{ text: ColorToken; fill: string }> = {
+const TONE_STYLE: Record<Tone, { text: ColorToken; fill: string }> = {
   good: { text: 'accentGreen', fill: alpha.greenFill },
   caution: { text: 'gold', fill: alpha.goldTile },
   muted: { text: 'textMuted', fill: colors.cardInset },
 };
 
 /** Recovery — readiness pill + resting HR and HRV from the watch. */
-export function RecoveryCard({
-  data,
-}: {
-  data: Recovery;
-}) {
+export function RecoveryCard({ data }: { data: Recovery }) {
   const pill = readinessLabel(data.readiness);
   const tone = TONE_STYLE[pill.tone];
   return (
@@ -243,7 +253,15 @@ export function ShoeCard({ data }: { data: { name: string; km: number; threshold
           {data.name}
         </Text>
         <View style={styles.shoeTrack}>
-          <View style={[styles.shoeFill, { width: `${pct * 100}%`, backgroundColor: nearing ? colors.gold : colors.accentGreen }]} />
+          <View
+            style={[
+              styles.shoeFill,
+              {
+                width: `${pct * 100}%`,
+                backgroundColor: nearing ? colors.gold : colors.accentGreen,
+              },
+            ]}
+          />
         </View>
         <Text variant="meta" color="textSecondary">
           {data.km} / {data.threshold} km · {nearing ? 'time to replace soon' : 'plenty of life left'}
@@ -289,24 +307,55 @@ export function LockedCard({ title, note, style }: { title: string; note: string
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.card, borderRadius: radii.card, paddingVertical: 16, paddingHorizontal: 18 },
-  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: radii.card,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+  },
+  cardHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
   streak: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  bigRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 10 },
+  bigRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    marginTop: 10,
+  },
   big: { fontSize: 30, fontWeight: '700', color: colors.text },
   bigCaption: { marginBottom: 2 },
   bar: { marginTop: 12 },
 
   twoUp: { flexDirection: 'row', gap: 12 },
   half: { flex: 1 },
-  metricBig: { fontSize: 24, fontWeight: '700', color: colors.text, marginTop: 8 },
+  metricBig: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: colors.text,
+    marginTop: 8,
+  },
   // Unit inside a big number: no fixed lineHeight, so it can't squeeze the number's line.
   unit: { fontSize: 14 },
   delta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 },
-  miniBars: { flexDirection: 'row', gap: 4, alignItems: 'flex-end', height: 26, marginTop: 10 },
+  miniBars: {
+    flexDirection: 'row',
+    gap: 4,
+    alignItems: 'flex-end',
+    height: 26,
+    marginTop: 10,
+  },
   miniBar: { flex: 1, borderRadius: 3 },
   easyNote: { marginTop: 6 },
-  meterTrack: { height: 7, borderRadius: 4, backgroundColor: colors.stroke, marginTop: 14, overflow: 'hidden' },
+  meterTrack: {
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: colors.stroke,
+    marginTop: 14,
+    overflow: 'hidden',
+  },
   meterFill: { height: '100%', borderRadius: 4 },
 
   caption: { marginTop: 8, fontSize: 11 },
@@ -317,7 +366,12 @@ const styles = StyleSheet.create({
   recoveryValue: { fontSize: 18, marginTop: 3 },
   hair: { width: 1, alignSelf: 'stretch', backgroundColor: colors.stroke },
 
-  benchRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: 8 },
+  benchRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+    marginTop: 8,
+  },
 
   shoeCard: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   shoeTile: {
@@ -329,7 +383,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   shoeBody: { flex: 1 },
-  shoeTrack: { height: 6, borderRadius: 3, backgroundColor: colors.stroke, marginVertical: 8, overflow: 'hidden' },
+  shoeTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.stroke,
+    marginVertical: 8,
+    overflow: 'hidden',
+  },
   shoeFill: { height: '100%', borderRadius: 3 },
 
   infoBanner: {
@@ -345,7 +405,12 @@ const styles = StyleSheet.create({
   infoIcon: { marginTop: 1 },
   infoBody: { flex: 1 },
   infoCopy: { marginTop: 3, lineHeight: 19 },
-  lockedCard: { flexDirection: 'row', alignItems: 'center', gap: 13, opacity: 0.6 },
+  lockedCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+    opacity: 0.6,
+  },
   lockTile: {
     width: 42,
     height: 42,

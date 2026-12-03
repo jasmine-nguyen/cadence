@@ -14,7 +14,7 @@ import {
 import { fetchInsights } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
-import { volumeBars, volumeDelta } from '@/state/insights';
+import { consistencyCard, volumeBars, volumeDelta } from '@/state/insights';
 import { distanceValue } from '@/state/units';
 import { useStore } from '@/state/store';
 import { colors, screenPadding } from '@/theme';
@@ -38,6 +38,7 @@ export default function Insights() {
   }
 
   const { consistency, weeklyVolume, easyEffort, recovery } = data;
+  const card = consistencyCard(consistency);
   return (
     <View style={styles.root}>
       <TabHeader title="Insights" right="This week" />
@@ -48,7 +49,9 @@ export default function Insights() {
 
         {!consistency.dataReady ? (
           <LockedCard title="Consistency" note="Starts with your first plan" />
-        ) : consistency.doneInPlan === 1 && consistency.done === 1 ? (
+        ) : card === 'none' ? (
+          <LockedCard title="Consistency" note="No runs planned this week" />
+        ) : card === 'first' ? (
           <ConsistencyBuildingCard data={consistency} />
         ) : (
           <ConsistencyCard data={consistency} />

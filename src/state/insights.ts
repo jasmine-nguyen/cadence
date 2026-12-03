@@ -20,6 +20,18 @@ export function volumeDelta(
     : { label: `−${-deltaPct}% vs last wk`, direction: 'down' };
 }
 
+export type Consistency = InsightsReply['consistency'];
+
+/**
+ * Which Consistency card to show: locked without a plan, "none" when the plan has no runs this week (built
+ * mid-week, starting next Monday, or every run skipped), "first" once her first plan run is done this week.
+ */
+export function consistencyCard(consistency: Consistency): 'locked' | 'none' | 'first' | 'full' {
+  if (!consistency.dataReady) return 'locked';
+  if (consistency.total === 0) return 'none';
+  return consistency.doneInPlan === 1 && consistency.done === 1 ? 'first' : 'full';
+}
+
 export type Tone = 'good' | 'caution' | 'muted';
 
 /** At or above this share of easy running the week counts as kept easy (the 80/20 guideline). */
