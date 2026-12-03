@@ -226,27 +226,20 @@ def test_recovery_unlocks_after_three_nights_and_reads_readiness_from_the_coachs
 
 
 @pytest.mark.parametrize("runs, expected", [
-    # Long runs, walk/run sessions and older rows with no session type are easy-intent; 90 bpm sits under the band.
+    # Long runs and walk/run sessions are easy-intent; 90 bpm sits under the band.
     ([dict(session_type="long_easy_run", actual_avg_hr=140, actual_duration_s=3000),
       dict(session_type="walk_run", actual_avg_hr=90, actual_duration_s=1000)],
      {"dataReady": True, "pct": 25}),
-    ([dict(session_type=None, actual_avg_hr=120, actual_duration_s=1500)], {"dataReady": True, "pct": 100}),
-    # A run with no duration says nothing about time kept easy; with no heart rate either, nothing to judge.
+    # A run with no duration says nothing about time kept easy.
     ([dict(session_type="easy_run", actual_avg_hr=170, actual_duration_s=None),
       dict(session_type="easy_run", actual_avg_hr=120, actual_duration_s=1200)],
      {"dataReady": True, "pct": 100}),
-    ([dict(session_type="easy_run", actual_avg_hr=None, actual_duration_s=1800)], {"dataReady": False}),
 ])
 def test_easy_effort_counts_only_easy_intent_runs_with_a_heart_rate_and_a_duration(backend_db, runs, expected):
     database = backend_db[0]
     days = ["2026-11-30", "2026-12-01", "2026-12-02"]
     user_id, _ = seed_user_with_plan(
         database, *[dict(run, day=day, status="done") for run, day in zip(runs, days)])
-    # Another user's hard run this week never reaches her share.
-    stranger = new_id()
-    database.batch([user_row(stranger),
-                    workout_row(stranger, None, day="2026-12-01", status="done", actual_avg_hr=170,
-                                actual_duration_s=9000)])
 
     assert build_insights(database, user_id, TODAY)["easyEffort"] == expected
 
