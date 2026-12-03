@@ -33,7 +33,7 @@ export function formatPace(secondsPerKm: number, units: Units): string {
   return `${formatClock(units === 'mi' ? secondsPerKm * KM_PER_MILE : secondsPerKm)} /${units}`;
 }
 
-/** Whole numbers for the shoe limit: "500 km" / "311 mi". */
+/** Whole numbers for shoe distances: "500 km" / "311 mi" / "2,000 km". */
 export function formatShoeDistance(km: number, units: Units): string {
-  return `${Math.round(perUnit(km, units))} ${units}`;
+  return `${Math.round(perUnit(km, units)).toLocaleString('en-US')} ${units}`;
 }

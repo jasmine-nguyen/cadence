@@ -12,16 +12,17 @@ Terraform change is needed.
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from backend import (activity_history, check_in, menstrual_cycle, plan_generation_runs, weather_forecast,
-                     workout_feedback, workout_reschedule)
+from backend import (activity_history, check_in, menstrual_cycle, plan_generation_runs, running_shoes,
+                     weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
-from backend.db import Database
+from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
 from backend.iso_dates import parse_iso_date
@@ -481,6 +482,49 @@ def delete_period_start(database: Database, request: Request) -> Response:
     return _PERIOD_START_REFUSALS.get(result, Response(204))
 
 
+_BAD_SHOE = Response(400, {"error": "bad shoe"})  # fixed text: never echo her shoe's name
+
+
+def _shoe_reply(database: Database, user_id: str) -> Response:
+    """{shoe: {id, name, startingKm, startDate, km} | null}: the reply of both shoe addresses."""
+    shoe = running_shoes.read_current_shoe(database, user_id)
+    if not shoe:
+        return Response(200, {"shoe": None})
+    return Response(200, {"shoe": {
+        "id": shoe["id"], "name": shoe["name"], "startingKm": shoe["starting_km"], "startDate": shoe["start_date"],
+        "km": running_shoes.shoe_km(database, user_id, shoe),
+    }})
+
+
+def get_current_shoe(database: Database, request: Request) -> Response:
+    """Her current pair of shoes, or null before she adds one."""
+    return _shoe_reply(database, request.user_id)
+
+
+def post_shoe(database: Database, request: Request) -> Response:
+    """Add a pair (`{"name", "startingKm"?}`), retiring the current one; it counts runs from her today."""
+    body = request.body
+    if not isinstance(body, dict) or not isinstance(body.get("name"), str):
+        return _BAD_SHOE
+    name = body["name"].strip()
+    starting_km = body.get("startingKm", 0)
+    if (
+        not 1 <= len(name) <= running_shoes.SHOE_NAME_MAX_CHARS
+        or not name.isprintable()  # no newlines, tabs or other control characters
+        or type(starting_km) not in (int, float)  # a bool is an int subclass: refused here
+        or not 0 <= starting_km <= running_shoes.SHOE_STARTING_KM_MAX
+    ):
+        return _BAD_SHOE
+    if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
+        return Response(404, {"error": "no profile"})
+    try:
+        running_shoes.replace_shoe(database, request.user_id, name, starting_km,
+                                   _user_today(database, request.user_id), datetime.now(timezone.utc))
+    except (sqlite3.IntegrityError, TursoSqlError):  # another save made a current pair first: nothing saved
+        return Response(409, {"error": "shoes changed"})
+    return _shoe_reply(database, request.user_id)
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -509,6 +553,8 @@ ROUTES: dict[str, Handler] = {
     "POST /period-starts": post_period_start,
     "PUT /period-starts/{id}": put_period_start,
     "DELETE /period-starts/{id}": delete_period_start,
+    "GET /shoes/current": get_current_shoe,
+    "POST /shoes": post_shoe,
 }
 
 

@@ -6,6 +6,7 @@ database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 
 import http.client
 import json
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -2440,3 +2441,114 @@ def test_period_start_days_follow_her_melbourne_today_a_year_back_inclusive_and_
     for month in range(1, 12):
         assert _period_starts(database, sub, "POST", body={"date": f"2026-{month:02d}-10"}).status == 204
     assert list(_logged_starts(database, sub)) == ["2026-12-04"] + [f"2026-{m:02d}-10" for m in range(11, 0, -1)]
+
+
+def _shoes(database, sub, method="GET", body=None, claims=None):
+    path = "/shoes/current" if method == "GET" else "/shoes"
+    return handle_request(database, method, path, claims or _claims(sub), body, JAS_EMAIL)
+
+
+def _insights_shoe(database, sub):
+    response = handle_request(database, "GET", "/insights", _claims(sub), None, JAS_EMAIL)
+    assert response.status == 200
+    return response.body["shoe"]
+
+
+def test_she_can_add_and_replace_her_shoes_and_insights_counts_done_runs_from_the_shoes_first_day(
+    backend_db, monkeypatch
+):
+    # Thu 3 Dec, 10:00 in Melbourne (AEDT, UTC+11).
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    stranger = new_id()
+    database.batch([
+        user_row(stranger),
+        workout_row(sub, None, day="2026-12-02", status="done", title="Added run", actual_distance_km=9.0),
+    ])
+
+    # No shoes yet: Settings shows none and the Insights card stays locked.
+    none_yet = _shoes(database, sub)
+    assert (none_yet.status, none_yet.body) == (200, {"shoe": None})
+    assert _insights_shoe(database, sub) == {"dataReady": False}
+    refused = _shoes(database, sub, claims=_claims(new_id(), email="x@example.test"))
+    assert (refused.status, refused.body) == (403, {"error": "not allowed"})
+
+    # She adds a pair that has already run 60 km: it starts today.
+    added = _shoes(database, sub, "POST", {"name": "  Cloudsurfer ", "startingKm": 60})
+    assert added.status == 200
+    assert isinstance(added.body["shoe"].pop("id"), str)
+    assert added.body["shoe"] == {"name": "Cloudsurfer", "startingKm": 60, "startDate": "2026-12-03", "km": 60.0}
+
+    # Done runs from today count (plan runs and one-offs; one with no distance adds nothing).
+    # Yesterday's run, a missed run and another user's run don't.
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-12-03", status="done", actual_distance_km=5.0),
+        workout_row(sub, None, day="2026-12-03", status="done", title="Added run", actual_distance_km=3.0),
+        workout_row(sub, None, day="2026-12-03", status="done", title="Added run"),
+        workout_row(sub, plan_id, day="2026-12-03", status="missed", actual_distance_km=7.0),
+        workout_row(stranger, None, day="2026-12-03", status="done", actual_distance_km=11.0),
+    ])
+    assert _shoes(database, sub).body["shoe"]["km"] == 68.0
+    assert _insights_shoe(database, sub) == {
+        "dataReady": True, "name": "Cloudsurfer", "km": 68.0, "startDate": "2026-12-03",
+    }
+
+    # Next day she replaces them with a new pair: it starts from 0 and today; the old pair is kept, retired.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 12, 3, 23, 0, tzinfo=timezone.utc)))
+    replaced = _shoes(database, sub, "POST", {"name": "Novablast"})
+    assert replaced.status == 200
+    replaced.body["shoe"].pop("id")
+    assert replaced.body["shoe"] == {"name": "Novablast", "startingKm": 0, "startDate": "2026-12-04", "km": 0.0}
+    assert _insights_shoe(database, sub) == {
+        "dataReady": True, "name": "Novablast", "km": 0.0, "startDate": "2026-12-04",
+    }
+    rows = database.execute("SELECT name, retired_on FROM shoes WHERE user_id = ?", (sub,))
+    assert sorted((r["name"], r["retired_on"] or "") for r in rows) == [
+        ("Cloudsurfer", "2026-12-04"), ("Novablast", ""),
+    ]
+
+    # Bad names or distances are refused with fixed text and save nothing.
+    for body in (
+        None, ["Pegasus"], {}, {"name": ""}, {"name": "   "}, {"name": "x" * 41}, {"name": 5},
+        {"name": "Peg\nasus"}, {"name": "Peg\tasus"},
+        {"name": "Pegasus", "startingKm": -1}, {"name": "Pegasus", "startingKm": 2001},
+        {"name": "Pegasus", "startingKm": True}, {"name": "Pegasus", "startingKm": "10"},
+    ):
+        response = _shoes(database, sub, "POST", body)
+        assert (response.status, response.body) == (400, {"error": "bad shoe"}), body
+    assert _shoes(database, sub).body["shoe"]["name"] == "Novablast"
+    assert _shoes(database, sub, "POST", {"name": "x" * 40, "startingKm": 2000}).status == 200
+
+    # A login whose profile isn't made yet has nowhere to keep shoes.
+    no_row = _shoes(database, new_id(), "POST", {"name": "Pegasus"})
+    assert (no_row.status, no_row.body) == (404, {"error": "no profile"})
+
+
+def test_a_shoe_save_that_clashes_with_another_current_pair_is_refused_with_409(backend_db, monkeypatch):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+
+    def clash(*_args):
+        raise sqlite3.IntegrityError("UNIQUE constraint failed: shoes.user_id")
+
+    monkeypatch.setattr(app_api.running_shoes, "replace_shoe", clash)
+    response = _shoes(database, sub, "POST", {"name": "Pegasus"})
+    assert (response.status, response.body) == (409, {"error": "shoes changed"})
+
+
+def test_shoes_added_in_miles_keep_their_decimal_km_and_a_not_a_number_or_infinite_distance_is_refused(
+    backend_db, monkeypatch
+):
+    # [A3] [A4] The app sends miles as decimal km (2 dp); raw JSON can also carry NaN or Infinity.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    for starting_km in (float("nan"), float("inf"), float("-inf")):
+        response = _shoes(database, sub, "POST", {"name": "Pegasus", "startingKm": starting_km})
+        assert (response.status, response.body) == (400, {"error": "bad shoe"}), starting_km
+    assert _shoes(database, sub).body == {"shoe": None}
+
+    added = _shoes(database, sub, "POST", {"name": "Pegasus", "startingKm": 16.09})
+    assert added.status == 200
+    assert (added.body["shoe"]["startingKm"], added.body["shoe"]["km"]) == (16.09, 16.1)

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { View, Pressable, StyleSheet } from 'react-native';
-import { BottomSheet, Text, Button, SelectRow } from '@/components';
+import { View, StyleSheet } from 'react-native';
+import { BottomSheet, Text, Button, SelectRow, SheetDismiss, SheetHeader } from '@/components';
 import { ArrowRight } from '@/components/icons';
 import { REASONS } from '@/features/workout/workoutView';
 import { SkipReason } from '@/state/types';
@@ -24,17 +24,14 @@ export function SkipSheet({ visible, onDismiss, onConfirm, busy = false, error =
 
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss}>
-      <View style={styles.iconTile}>
-        <ArrowRight size={26} color={colors.red} strokeWidth={1.9} />
-      </View>
-      <Text variant="h2" style={styles.title}>
-        Skip this workout?
-      </Text>
-      <Text variant="body" color="textSecondary" style={styles.copy}>
-        It'll be marked as skipped. Your coach adapts the rest of the week — no need to make it up.
-      </Text>
+      <SheetHeader
+        icon={<ArrowRight size={26} color={colors.red} strokeWidth={1.9} />}
+        tileColor={alpha.redTile}
+        title="Skip this workout?"
+        copy="It'll be marked as skipped. Your coach adapts the rest of the week — no need to make it up."
+      />
       {watchNote ? (
-        <Text variant="bodySmall" color="textSecondary" style={styles.copy}>
+        <Text variant="bodySmall" color="textSecondary" style={styles.watchNote}>
           {watchNote}
         </Text>
       ) : null}
@@ -56,28 +53,14 @@ export function SkipSheet({ visible, onDismiss, onConfirm, busy = false, error =
         </Text>
       ) : null}
       <Button label="Skip workout" variant="destructive" loading={busy} onPress={() => onConfirm(reason)} />
-      <Pressable style={styles.keepIt} onPress={onDismiss} hitSlop={6}>
-        <Text variant="body" weight="600" color="textSecondary">
-          Keep it
-        </Text>
-      </Pressable>
+      <SheetDismiss onPress={onDismiss} label="Keep it" style={styles.keepIt} />
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  iconTile: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: alpha.redTile,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  title: { fontSize: 23, marginBottom: 8 },
-  copy: { marginBottom: 22 },
+  watchNote: { marginBottom: 22 },
   reasons: { gap: 10, marginBottom: 22 },
   error: { marginBottom: 12 },
-  keepIt: { alignItems: 'center', paddingVertical: 12, marginTop: 4 },
+  keepIt: { marginTop: 4 },
 });

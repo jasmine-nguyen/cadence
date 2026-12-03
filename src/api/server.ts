@@ -185,6 +185,8 @@ export interface InsightsReply {
       };
   /** Locked until the benchmark result is saved (CAD-73). */
   benchmark: Locked;
+  /** Her current shoes and their km (starting km + done runs from `startDate`); locked before she adds a pair. */
+  shoe: Locked | { dataReady: true; name: string; km: number; startDate: string };
 }
 
 export function fetchInsights(): Promise<InsightsReply> {
@@ -513,6 +515,32 @@ export function changePeriodStart(id: string, date: string): Promise<void> {
 
 export function deletePeriodStart(id: string): Promise<void> {
   return serverFetch<void>(`${PERIOD_STARTS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** Her current pair of shoes. `km` = `startingKm` + her done runs from `startDate` (ISO). */
+export interface Shoe {
+  id: string;
+  name: string;
+  startingKm: number;
+  startDate: string;
+  km: number;
+}
+
+/** `GET /shoes/current` and `POST /shoes`: null before she adds a pair. */
+export interface ShoeReply {
+  shoe: Shoe | null;
+}
+
+export function fetchCurrentShoe(): Promise<ShoeReply> {
+  return serverFetch<ShoeReply>("/shoes/current");
+}
+
+/** Start a new pair from today (her time zone), retiring the current one. `startingKm` is what it has already run. */
+export function replaceShoe(name: string, startingKm: number): Promise<ShoeReply> {
+  return serverFetch<ShoeReply>("/shoes", {
+    method: "POST",
+    body: JSON.stringify({ name, startingKm }),
+  });
 }
 
 /** Her next live planned run, for the screen after a save. */
