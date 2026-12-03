@@ -49,6 +49,7 @@ def test_consistency_counts_this_weeks_plan_runs_and_the_run_streak_and_volume_s
     assert consistency["dataReady"] is True, backend_name
     assert (consistency["done"], consistency["total"]) == (2, 4)
     assert consistency["streak"] == 5  # 2 Dec, 30 Nov, 29 Nov, 24 Nov, 21 Nov; the 19 Nov miss stops it
+    assert consistency["doneInPlan"] == 6  # every plan run done so far (17 Nov too), one-offs left out
 
     volume = insights["weeklyVolume"]
     assert volume["dataReady"] is True
@@ -89,3 +90,73 @@ def test_weekly_volume_has_no_change_when_either_week_has_no_runs_and_unlocks_on
     volume = build_insights(database, user_id, TODAY)["weeklyVolume"]
 
     assert volume == {"dataReady": True, **expected}
+
+
+@pytest.mark.parametrize("plan_status, rows, expected", [
+    # [A1] A past run still planned (never saved) is passed over like a skip, not a break.
+    ("active", [dict(day="2026-11-24", status="done"), dict(day="2026-11-26"),
+                dict(day="2026-12-01", status="done")], {"done": 1, "total": 1, "streak": 2, "doneInPlan": 2}),
+    # [A2] A replaced row (a plan change) is neither counted in the week nor breaks the streak.
+    ("active", [dict(day="2026-11-30", status="done"), dict(day="2026-12-01", status="replaced"),
+                dict(day="2026-12-02", status="done")], {"done": 2, "total": 2, "streak": 2, "doneInPlan": 2}),
+    # [A3] A missed run as the newest past row: streak 0, still counted in the week's total.
+    ("active", [dict(day="2026-11-30", status="done"), dict(day="2026-12-02", status="missed")],
+     {"done": 1, "total": 2, "streak": 0, "doneInPlan": 1}),
+    # [A4] A paused plan still shows this week's rows.
+    ("paused", [dict(day="2026-11-30", status="done"), dict(day="2026-12-04")],
+     {"done": 1, "total": 2, "streak": 1, "doneInPlan": 1}),
+])
+def test_consistency_passes_over_unsaved_and_replaced_runs_and_shows_a_paused_plan(
+    backend_db, plan_status, rows, expected,
+):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database, *rows, status=plan_status)
+
+    assert build_insights(database, user_id, TODAY)["consistency"] == {"dataReady": True, **expected}
+
+
+def test_consistency_stays_locked_after_the_plan_is_finished(backend_db):
+    # [A5] Only an active or paused plan counts: a finished plan's runs show no consistency.
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database, dict(day="2026-11-30", status="done"), status="finished")
+
+    assert build_insights(database, user_id, TODAY)["consistency"] == {"dataReady": False}
+
+
+@pytest.mark.parametrize("today, runs, weeks", [
+    # [A6] On Sunday the week is still the Monday before: Sunday's and Monday's runs are this week.
+    (date(2026, 12, 6), [("2026-11-29", 1.0), ("2026-11-30", 2.0), ("2026-12-06", 3.0)], [0.0, 1.0, 5.0]),
+    # [A7] On Monday, yesterday (Sunday) is last week and the Sunday before is two weeks ago.
+    (date(2026, 11, 30), [("2026-11-22", 1.0), ("2026-11-29", 2.0), ("2026-11-30", 3.0)], [1.0, 2.0, 3.0]),
+    # [A8] A done run saved without a distance adds nothing instead of failing the screen.
+    (TODAY, [("2026-11-24", 4.0), ("2026-12-01", None), ("2026-12-02", 2.0)], [0.0, 4.0, 2.0]),
+])
+def test_weekly_volume_puts_runs_in_monday_to_sunday_weeks_and_skips_missing_distances(
+    backend_db, today, runs, weeks,
+):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database, *[dict(day=day, status="done", actual_distance_km=km) for day, km in runs])
+
+    volume = build_insights(database, user_id, today)["weeklyVolume"]
+
+    assert volume["dataReady"] is True
+    assert volume["weeks"] == pytest.approx(weeks)
+
+
+def test_weekly_volume_leaves_out_runs_that_were_not_done(backend_db):
+    # [A9] Missed, skipped and still-planned runs neither unlock the card nor add distance.
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database,
+        dict(day="2026-11-24", status="missed", actual_distance_km=5.0),
+        dict(day="2026-11-25", status="skipped", actual_distance_km=5.0),
+        dict(day="2026-12-01", status="done", actual_distance_km=2.0),
+        dict(day="2026-12-02", status="missed", actual_distance_km=5.0),
+    )
+    assert build_insights(database, user_id, TODAY)["weeklyVolume"] == {"dataReady": False}
+
+    database.execute(*workout_row(user_id, None, day="2026-11-26", status="done", title="Added run",
+                                  actual_distance_km=3.0))
+    volume = build_insights(database, user_id, TODAY)["weeklyVolume"]
+    assert (volume["km"], volume["lastWeekKm"], volume["deltaPct"]) == (2.0, 3.0, -33)

@@ -47,7 +47,7 @@ export default function Insights() {
 
         {!consistency.dataReady ? (
           <LockedCard title="Consistency" note="Starts with your first plan" />
-        ) : consistency.streak === 0 && consistency.done === 1 ? (
+        ) : consistency.doneInPlan === 1 ? (
           <ConsistencyBuildingCard data={consistency} />
         ) : (
           <ConsistencyCard data={consistency} />

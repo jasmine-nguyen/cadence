@@ -53,6 +53,17 @@ def read_active_plan(database: Database, user_id: str) -> dict | None:
     return rows[0] if rows else None  # at most one: the one_active_plan index
 
 
+def read_current_plan(database: Database, user_id: str) -> dict | None:
+    """The user's active or paused plan (id, goal_type, status, start_date, weeks_total, paused_on, target_date,
+    days_per_week, strength_days_per_week), or None."""
+    rows = database.execute(
+        "SELECT id, goal_type, status, start_date, weeks_total, paused_on, target_date, days_per_week,"
+        " strength_days_per_week FROM plans WHERE user_id = ? AND status IN ('active', 'paused')",
+        (user_id,),
+    )
+    return rows[0] if rows else None  # at most one: the one_active_plan index
+
+
 def read_planned_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live planned workouts from first_day to last_day (ISO dates), by date."""
     return database.execute(_LIVE_PLANNED_SQL, (user_id, first_day, last_day))

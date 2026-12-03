@@ -14,6 +14,7 @@ from backend.planned_workouts import (
     pick_day_workout,
     planned_minutes,
     read_ad_hoc_workouts,
+    read_current_plan,
     read_plan_workouts,
 )
 
@@ -65,14 +66,9 @@ def _extra(row: dict, today: date) -> dict:
 
 def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     """The Plan reply for `today` (her local date). `{"state": "none"}` without an active or paused plan."""
-    plans = database.execute(
-        "SELECT id, goal_type, status, start_date, weeks_total, paused_on, target_date FROM plans"
-        " WHERE user_id = ? AND status IN ('active', 'paused')",
-        (user_id,),
-    )
-    if not plans:  # at most one: the one_active_plan index
+    plan = read_current_plan(database, user_id)
+    if not plan:
         return {"state": "none"}
-    plan = plans[0]
     start = date.fromisoformat(plan["start_date"])
     weeks_total = plan["weeks_total"]
     paused_on = date.fromisoformat(plan["paused_on"]) if plan["status"] == "paused" and plan["paused_on"] else None

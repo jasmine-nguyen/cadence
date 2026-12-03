@@ -166,8 +166,8 @@ export type Locked = { dataReady: false };
 export interface InsightsReply {
   /** Her local date (ISO); "this week" is the Monday–Sunday around it. */
   today: string;
-  /** This week's plan runs (skipped ones left out) and planned runs done in a row. */
-  consistency: Locked | { dataReady: true; done: number; total: number; streak: number };
+  /** This week's plan runs (skipped ones left out), planned runs done in a row, and plan runs done so far. */
+  consistency: Locked | { dataReady: true; done: number; total: number; streak: number; doneInPlan: number };
   /** Km of every done run. `deltaPct` is null when this week or last week has none. */
   weeklyVolume:
     | Locked

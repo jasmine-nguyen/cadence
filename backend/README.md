@@ -499,9 +499,9 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
 
 **`GET /insights`** (`backend/insights_summary.py`) reads only, for the Mon–Sun week around today in her time
 zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark}`; a metric without enough data is
-`{"dataReady": false}`. `consistency` (needs an active or paused plan): `{done, total, streak}`, this week's plan
-runs with skipped ones left out, and planned runs done in a row (skipped and still-planned passed over, a missed
-run ends it). `weeklyVolume` (needs a done run before this Monday): `{km, lastWeekKm, deltaPct, weeks}` in km
+`{"dataReady": false}`. `consistency` (needs an active or paused plan): `{done, total, streak, doneInPlan}`, this
+week's plan runs with skipped ones left out, planned runs done in a row (skipped and still-planned passed over, a
+missed run ends it), and plan runs done so far (1 = her first). `weeklyVolume` (needs a done run before this Monday): `{km, lastWeekKm, deltaPct, weeks}` in km
 over every done run, one-offs included; `deltaPct` is null when either week has none. `easyEffort` and `recovery`
 are locked for now; `benchmark` stays locked until CAD-73 saves its result.
 

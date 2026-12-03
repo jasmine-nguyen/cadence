@@ -15,6 +15,7 @@ from backend.planned_workouts import (
     plan_week_number,
     planned_minutes,
     read_ad_hoc_workouts,
+    read_current_plan,
     read_plan_workouts,
 )
 from backend.post_run_message import post_run_message
@@ -96,14 +97,9 @@ def _paused(database: Database, user_id: str, plan: dict, today: date) -> dict:
 def build_today(database: Database, user_id: str, today: date, now: datetime, units: str = "km") -> dict:
     """The Today reply for `today` (her local date) at `now`, its text in `units` ('km' or 'mi').
     `{"state": "empty"}` without an active or paused plan."""
-    plans = database.execute(
-        "SELECT id, status, start_date, weeks_total, paused_on, target_date FROM plans"
-        " WHERE user_id = ? AND status IN ('active', 'paused')",
-        (user_id,),
-    )
-    if not plans:  # at most one: the one_active_plan index
+    plan = read_current_plan(database, user_id)
+    if not plan:
         return {"state": "empty"}
-    plan = plans[0]
     paused = plan["status"] == "paused"
 
     # The Monday-to-Sunday week holding today: plans start on a Monday, so it's the plan week while the plan runs.

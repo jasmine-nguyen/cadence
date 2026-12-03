@@ -8,7 +8,7 @@ Health data: values go into the reply only, never into logs or errors.
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.planned_workouts import read_done_runs, read_plan_workouts
+from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts
 
 _LOCKED = {"dataReady": False}
 
@@ -25,11 +25,9 @@ def _streak(rows: list[dict]) -> int:
 
 
 def _consistency(database: Database, user_id: str, today: date, monday: date) -> dict:
-    plans = database.execute(
-        "SELECT id, start_date FROM plans WHERE user_id = ? AND status IN ('active', 'paused')", (user_id,))
-    if not plans:  # at most one: the one_active_plan index
+    plan = read_current_plan(database, user_id)
+    if not plan:
         return _LOCKED
-    plan = plans[0]
     week = read_plan_workouts(database, user_id, plan["id"], monday.isoformat(), (monday + timedelta(days=6)).isoformat())
     counted = [row for row in week if row["status"] != "skipped"]  # a skipped day is a rest day
     to_today = read_plan_workouts(database, user_id, plan["id"], plan["start_date"], today.isoformat())
@@ -38,6 +36,8 @@ def _consistency(database: Database, user_id: str, today: date, monday: date) ->
         "done": sum(row["status"] == "done" for row in counted),
         "total": len(counted),
         "streak": _streak(to_today),
+        # 1 means her first plan run is done: the app shows "first session logged".
+        "doneInPlan": sum(row["status"] == "done" for row in to_today),
     }
 
 
