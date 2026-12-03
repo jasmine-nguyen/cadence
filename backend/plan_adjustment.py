@@ -9,7 +9,7 @@ Run from the repo root with one example name, or `all`:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
 
 With no name it lists the examples and calls nothing. Cost: one paid Claude call (Opus) per example night,
-two if the first reply fails the checks, so `all` is nine to eighteen calls. The prompts are
+two if the first reply fails the checks, so `all` is twelve to twenty-four calls. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`.
 """
 
@@ -43,6 +43,12 @@ _LOW_DAILY = [  # HRV low every night and a high load ratio
     {"sleep_hrv": 44, "hrv_baseline": 55, "rhr": 62, "training_load": 65, "load_ratio": 1.55},
     {"sleep_hrv": 43, "hrv_baseline": 55, "rhr": 62, "training_load": 66, "load_ratio": 1.6},
 ]
+_LOW_HRV_ONLY_DAILY = [  # HRV low every night, nothing else
+    {"sleep_hrv": 46, "hrv_baseline": 55, "rhr": 58, "training_load": 35, "load_ratio": 1.0},
+    {"sleep_hrv": 45, "hrv_baseline": 55, "rhr": 58, "training_load": 35, "load_ratio": 1.0},
+    {"sleep_hrv": 44, "hrv_baseline": 55, "rhr": 58, "training_load": 35, "load_ratio": 1.0},
+]
+_LOW_TWO_NIGHTS = [_NORMAL_DAILY[0], _LOW_HRV_ONLY_DAILY[1], _LOW_HRV_ONLY_DAILY[2]]  # HRV low on the last 2 nights
 
 # The coming week: (days after today, session type, title, minutes). Dates not listed are rest days.
 _WEEK = [
@@ -51,15 +57,27 @@ _WEEK = [
     (4, "easy_run", "Easy run 30 min", 30),
     (6, "long_easy_run", "Long easy run 45 min", 45),
 ]
+# The week after a missed Friday hard session: long run on Sunday, Saturday free for a move.
+_FRIDAY_WEEK = [
+    (2, "long_easy_run", "Long easy run 45 min", 45),
+    (4, "easy_run", "Easy run 30 min", 30),
+    (5, "intervals", "Intervals 5 × 1 min", 35),
+    (7, "easy_run", "Easy run 30 min", 30),
+]
 
 
 def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = None,
-           skip_reason: str | None = None, back_from_break: bool = False) -> dict:
-    """One example night: today's easy run with `outcome` (done/missed/skipped, with `skip_reason`), then the
-    coming week. `back_from_break`: no run today, and tomorrow is her first run back after 20 days without one."""
-    today_outcome = {"workout_id": "w-today", "date": today.isoformat(), "title": "Easy run 30 min",
-                     "status": outcome, "session_type": "easy_run", "duration_min": 30,
-                     "actual_min": 30 if outcome == "done" else None}
+           skip_reason: str | None = None, back_from_break: bool = False,
+           today_session: tuple[str, str, int] = ("easy_run", "Easy run 30 min", 30),
+           week: list[tuple] | None = None) -> dict:
+    """One example night: today's `today_session` (session type, title, minutes; an easy run by default) with
+    `outcome` (done/missed/skipped, with `skip_reason`), then the coming week: `_WEEK`, all plan week 3, or a given
+    `week` split into Mon–Sun plan weeks from week 3. `back_from_break`: no run today, and tomorrow is her first
+    run back after 20 days without one."""
+    session_type, title, minutes = today_session
+    today_outcome = {"workout_id": "w-today", "date": today.isoformat(), "title": title,
+                     "status": outcome, "session_type": session_type, "duration_min": minutes,
+                     "actual_min": minutes if outcome == "done" else None}
     if skip_reason is not None:
         today_outcome["skip_reason"] = skip_reason
     night = {
@@ -67,9 +85,10 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "is_sunday": today.weekday() == 6,
         "today_outcomes": [today_outcome],
         "upcoming": [
-            {"workout_id": f"w-{offset}", "date": (today + timedelta(days=offset)).isoformat(), "week": 3,
+            {"workout_id": f"w-{offset}", "date": (today + timedelta(days=offset)).isoformat(),
+             "week": 3 if week is None else 3 + (today.weekday() + offset) // 7,
              "session_type": session_type, "title": title, "duration_min": minutes}
-            for offset, session_type, title, minutes in _WEEK
+            for offset, session_type, title, minutes in (_WEEK if week is None else week)
         ],
         "recovery": summarise_recovery([dict(day, date=(today - timedelta(days=back)).isoformat())
                                         for back, day in zip((2, 1, 0), daily)], today),
@@ -90,10 +109,13 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
 
 def example_situations(today: date) -> dict[str, dict]:
     """The example nights, one per rule. Each is a night the nightly check would send to the planner
-    (a Sunday, a day that didn't go to plan, a skipped run or the night before her first run back after a long
-    break), except `normal`, which checks the default.
-    Add more nights (e.g. CAD-20's scenarios) as one entry each."""
+    (a Sunday, a day that didn't go to plan, a skipped run, the night before her first run back after a long
+    break, or poor recovery with a hard session or long run in the next 3 days), except `normal`, which checks
+    the default. Cycle data here is made up: the real nightly check sends none yet.
+    Add more nights as one entry each."""
     sunday = today + timedelta(days=(6 - today.weekday()) % 7)
+    friday = today + timedelta(days=(4 - today.weekday()) % 7)
+    wednesday = today + timedelta(days=(2 - today.weekday()) % 7)
     return {
         "normal": _night(today, "done", _NORMAL_DAILY),
         "missed_run": _night(today, "missed", _NORMAL_DAILY),
@@ -105,6 +127,12 @@ def example_situations(today: date) -> dict[str, dict]:
         "skipped_not_up_to_it": _night(today, "skipped", _NORMAL_DAILY, skip_reason="not-up-to-it"),
         "skipped_injury": _night(today, "skipped", _NORMAL_DAILY, skip_reason="injury"),
         "back_after_break": _night(today, "done", _NORMAL_DAILY, back_from_break=True),
+        "missed_hard_friday": _night(friday, "missed", _NORMAL_DAILY,
+                                     cycle={"phase": "follicular", "period_expected_in_days": 14},
+                                     today_session=("intervals", "Intervals 5 × 1 min", 35), week=_FRIDAY_WEEK),
+        "period_soon_low_hrv": _night(wednesday, "done", _LOW_HRV_ONLY_DAILY,
+                                      cycle={"phase": "luteal", "period_expected_in_days": 2}),
+        "low_sleep_hrv_two_nights": _night(today, "done", _LOW_TWO_NIGHTS),
     }
 
 
