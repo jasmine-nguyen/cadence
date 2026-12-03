@@ -1,0 +1,40 @@
+import type { PeriodStart } from '@/api/server';
+import { calendarDay, dayMonth, isoDate, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
+
+/** How far back the fix-date sheet goes: today and the 14 days before it. */
+const DAYS_BACK = 14;
+
+export interface PeriodDayOption {
+  /** ISO date, sent to the server. */
+  date: string;
+  /** "Today", "Yesterday", then "Tue 1 Dec". */
+  label: string;
+}
+
+function dayLabel(iso: string, today: string): string {
+  const yesterday = calendarDay(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (iso === today) return 'Today';
+  if (iso === isoDate(yesterday)) return 'Yesterday';
+  return `${titleCaseWeekday(WEEKDAYS[calendarDay(iso).getDay()])} ${dayMonth(iso)}`;
+}
+
+/** The days she can move a start to, newest first. */
+export function periodDayOptions(today: string): PeriodDayOption[] {
+  const d = calendarDay(today);
+  const days: PeriodDayOption[] = [];
+  for (let i = 0; i <= DAYS_BACK; i++, d.setDate(d.getDate() - 1)) {
+    days.push({ date: isoDate(d), label: dayLabel(isoDate(d), today) });
+  }
+  return days;
+}
+
+/** Her latest start is today: "Period started today" is done. `starts` are newest first. */
+export function loggedToday(starts: PeriodStart[], today: string): boolean {
+  return starts[0]?.date === today;
+}
+
+/** The "Last period start" row's day, or null with none logged. */
+export function lastStartLabel(starts: PeriodStart[], today: string): string | null {
+  return starts[0] ? dayLabel(starts[0].date, today) : null;
+}

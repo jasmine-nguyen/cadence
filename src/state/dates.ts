@@ -15,6 +15,12 @@ export function calendarDay(iso: string): Date {
   return new Date(year, month - 1, day);
 }
 
+/** A local calendar day as an ISO date (YYYY-MM-DD). */
+export function isoDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** "Goal · 20 Dec"; null without a goal date. */
 export function goalDateLabel(iso: string | null): string | null {
   return iso ? `Goal · ${dayMonth(iso)}` : null;

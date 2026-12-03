@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from backend import (activity_history, check_in, plan_generation_runs, weather_forecast, workout_feedback,
-                     workout_reschedule)
+from backend import (activity_history, check_in, menstrual_cycle, plan_generation_runs, weather_forecast,
+                     workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
 from backend.db import Database
@@ -422,6 +422,64 @@ def post_check_in_dismiss(database: Database, request: Request) -> Response:
     return Response(200, {"checkIn": state})
 
 
+PERIOD_START_MAX_DAYS_BACK = 365
+_BAD_PERIOD_START = Response(400, {"error": "bad request body"})  # fixed text: never echo a date
+_PERIOD_START_REFUSALS = {"not_found": Response(404, {"error": "not found"}),
+                          "duplicate": Response(409, {"error": "already logged"})}
+
+
+def _period_start_day(database: Database, request: Request, today_by_default: bool) -> date | None:
+    """The day in `{"date": "YYYY-MM-DD"}`, a year back at most and never after her today, or None when refused.
+    With `today_by_default`, no body or no date means her today."""
+    body = {} if request.body is None and today_by_default else request.body
+    if not isinstance(body, dict):
+        return None
+    today = _user_today(database, request.user_id)
+    if "date" not in body and today_by_default:
+        return today
+    text = body.get("date")
+    day = workout_reschedule.parse_iso_date(text) if isinstance(text, str) else None
+    if day is None or not today - timedelta(days=PERIOD_START_MAX_DAYS_BACK) <= day <= today:
+        return None
+    return day
+
+
+def _period_starts_reply(database: Database, request: Request, status: int, result: str = "ok") -> Response:
+    if result in _PERIOD_START_REFUSALS:
+        return _PERIOD_START_REFUSALS[result]
+    return Response(status, {"starts": menstrual_cycle.read_period_starts(database, request.user_id)})
+
+
+def get_period_starts(database: Database, request: Request) -> Response:
+    """Her latest period starts: {starts: [{id, date}]}, newest first."""
+    return _period_starts_reply(database, request, 200)
+
+
+def post_period_start(database: Database, request: Request) -> Response:
+    """Log a period start (`{"date"?}`, her today by default) and reply 201 {starts}. 409 when already logged."""
+    day = _period_start_day(database, request, today_by_default=True)
+    if day is None:
+        return _BAD_PERIOD_START
+    result = menstrual_cycle.add_period_start(database, request.user_id, day, datetime.now(timezone.utc))
+    return _period_starts_reply(database, request, 201, result)
+
+
+def put_period_start(database: Database, request: Request) -> Response:
+    """Fix a start's date (`{"date"}`), keeping its id; replies {starts}. 404 for another user's or an unknown id,
+    409 when the day is already logged."""
+    day = _period_start_day(database, request, today_by_default=False)
+    if day is None:
+        return _BAD_PERIOD_START
+    result = menstrual_cycle.change_period_start(database, request.user_id, request.path_params["id"], day)
+    return _period_starts_reply(database, request, 200, result)
+
+
+def delete_period_start(database: Database, request: Request) -> Response:
+    """Delete one of her starts (204). 404 for another user's or an unknown id."""
+    result = menstrual_cycle.delete_period_start(database, request.user_id, request.path_params["id"])
+    return _PERIOD_START_REFUSALS.get(result, Response(204))
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -445,6 +503,10 @@ ROUTES: dict[str, Handler] = {
     "GET /check-in": get_check_in,
     "POST /check-in": post_check_in,
     "POST /check-in/dismiss": post_check_in_dismiss,
+    "GET /period-starts": get_period_starts,
+    "POST /period-starts": post_period_start,
+    "PUT /period-starts/{id}": put_period_start,
+    "DELETE /period-starts/{id}": delete_period_start,
 }
 
 

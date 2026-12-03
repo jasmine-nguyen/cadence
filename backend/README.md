@@ -328,6 +328,12 @@ the same database, and `app_api.handle_request` runs the route.
 - **`PUT /me/push-token`** (`{"token": "ExponentPushToken[...]"}`, or `{"token": null}` on
   sign-out) saves the phone the daily reminder goes to, and replies 204. Anything else gets a
   fixed 400. The token is never echoed, returned by `GET /me` or logged.
+- **Period starts** (`menstrual_cycle.py`, table `period_starts`: one row per user per day,
+  nothing else about the cycle): `GET /period-starts` returns her latest 12 `{id, date}`,
+  newest first; `POST` (`{"date"?}`, her today by default) logs one (201); `PUT /period-starts/{id}`
+  (`{"date"}`) fixes a date and keeps the id; `DELETE` replies 204. Dates must be from a year
+  back to her today (else 400); a day already logged is 409; another user's or an unknown id
+  is 404. Errors are fixed text and never echo a date. Health data: never log it.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
   `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.

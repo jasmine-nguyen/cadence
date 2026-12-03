@@ -42,7 +42,8 @@ _SOURCE_SQL = (
 )
 
 
-def _parse_date(text: str) -> date | None:
+def parse_iso_date(text: str) -> date | None:
+    """`YYYY-MM-DD` as a date, or None for anything else."""
     if not _ISO_DATE.fullmatch(text):
         return None
     try:
@@ -88,7 +89,7 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
     day the watch still shows a moved run on, when it was synced there and that day is before the earliest move
     day. Errors never echo the input.
     """
-    target = _parse_date(new_date)
+    target = parse_iso_date(new_date)
     if target is None:
         return 400, {"error": "bad date"}
     rows = database.execute(_SOURCE_SQL, (workout_id, user_id))
