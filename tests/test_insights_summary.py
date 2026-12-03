@@ -223,3 +223,58 @@ def test_recovery_unlocks_after_three_nights_and_reads_readiness_from_the_coachs
     save_daily_signals(database, user_id, nights, datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
 
     assert build_insights(database, user_id, TODAY)["recovery"] == expected
+
+
+@pytest.mark.parametrize("runs, expected", [
+    # Long runs, walk/run sessions and older rows with no session type are easy-intent; 90 bpm sits under the band.
+    ([dict(session_type="long_easy_run", actual_avg_hr=140, actual_duration_s=3000),
+      dict(session_type="walk_run", actual_avg_hr=90, actual_duration_s=1000)],
+     {"dataReady": True, "pct": 25}),
+    ([dict(session_type=None, actual_avg_hr=120, actual_duration_s=1500)], {"dataReady": True, "pct": 100}),
+    # A run with no duration says nothing about time kept easy; with no heart rate either, nothing to judge.
+    ([dict(session_type="easy_run", actual_avg_hr=170, actual_duration_s=None),
+      dict(session_type="easy_run", actual_avg_hr=120, actual_duration_s=1200)],
+     {"dataReady": True, "pct": 100}),
+    ([dict(session_type="easy_run", actual_avg_hr=None, actual_duration_s=1800)], {"dataReady": False}),
+])
+def test_easy_effort_counts_only_easy_intent_runs_with_a_heart_rate_and_a_duration(backend_db, runs, expected):
+    database = backend_db[0]
+    days = ["2026-11-30", "2026-12-01", "2026-12-02"]
+    user_id, _ = seed_user_with_plan(
+        database, *[dict(run, day=day, status="done") for run, day in zip(runs, days)])
+    # Another user's hard run this week never reaches her share.
+    stranger = new_id()
+    database.batch([user_row(stranger),
+                    workout_row(stranger, None, day="2026-12-01", status="done", actual_avg_hr=170,
+                                actual_duration_s=9000)])
+
+    assert build_insights(database, user_id, TODAY)["easyEffort"] == expected
+
+
+@pytest.mark.parametrize("nights, expected", [
+    # A night 7 days back is outside the window: two nights inside it, still locked.
+    ([_night("2026-11-26"), _night("2026-12-02"), _night("2026-12-03")], {"dataReady": False}),
+    # The window's first day (6 days back) counts.
+    ([_night("2026-11-27"), _night("2026-12-02"), _night("2026-12-03")],
+     {"dataReady": True, "restHr": 57, "hrv": 32, "readiness": "good_to_go"}),
+    # A day with only training load isn't a night of recovery data.
+    ([_night("2026-12-01", sleep_hrv=None, rhr=None), _night("2026-12-02"), _night("2026-12-03")],
+     {"dataReady": False}),
+    # Data up to yesterday (none today yet) still gives a readiness.
+    ([_night("2026-11-30"), _night("2026-12-01"), _night("2026-12-02")],
+     {"dataReady": True, "restHr": 57, "hrv": 32, "readiness": "good_to_go"}),
+    # Only HRV saved: resting HR shows as missing, not 0.
+    ([_night("2026-12-01", rhr=None), _night("2026-12-02", rhr=None), _night("2026-12-03", rhr=None)],
+     {"dataReady": True, "restHr": None, "hrv": 32, "readiness": "good_to_go"}),
+])
+def test_recovery_counts_nights_with_resting_hr_or_hrv_inside_the_last_seven_days(backend_db, nights, expected):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database)
+    stranger = new_id()
+    database.batch([user_row(stranger)])
+    # Another user's nights never unlock hers.
+    save_daily_signals(database, stranger, [_night("2026-12-01"), _night("2026-12-02"), _night("2026-12-03")],
+                       datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
+    save_daily_signals(database, user_id, nights, datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
+
+    assert build_insights(database, user_id, TODAY)["recovery"] == expected
