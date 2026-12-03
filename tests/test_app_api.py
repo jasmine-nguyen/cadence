@@ -2390,3 +2390,27 @@ def test_she_can_log_change_and_delete_her_period_starts_and_refusals_save_nothi
     deleted = _period_starts(database, sub, "DELETE", f"{PERIOD_STARTS}/{ids['2026-11-05']}")
     assert deleted.status == 204
     assert list(_logged_starts(database, sub)) == ["2026-12-01", "2026-10-08"]
+
+
+def test_period_start_days_follow_her_melbourne_today_a_year_back_inclusive_and_the_list_keeps_her_newest_12(
+    backend_db, monkeypatch
+):
+    # 00:30 Fri 4 Dec in Melbourne (AEDT), still Thu 3 Dec in UTC.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 3, 13, 30, tzinfo=timezone.utc))
+
+    # [A1] Her today and exactly a year back are allowed; a day either side is refused.
+    for day, status in (("2026-12-04", 204), ("2025-12-04", 204), ("2026-12-05", 400), ("2025-12-03", 400)):
+        assert _period_starts(database, sub, "POST", body={"date": day}).status == status, day
+    ids = _logged_starts(database, sub)
+    assert list(ids) == ["2026-12-04", "2025-12-04"]
+    latest = f"{PERIOD_STARTS}/{ids['2026-12-04']}"
+
+    # [A2] Re-picking the day a start already has (the ticked row in the sheet) saves fine, not a 409.
+    assert _period_starts(database, sub, "PUT", latest, {"date": "2026-12-04"}).status == 204
+    assert _logged_starts(database, sub) == ids
+
+    # [A3] With more than 12 starts logged, the list is her newest 12, newest first.
+    for month in range(1, 12):
+        assert _period_starts(database, sub, "POST", body={"date": f"2026-{month:02d}-10"}).status == 204
+    assert list(_logged_starts(database, sub)) == ["2026-12-04"] + [f"2026-{m:02d}-10" for m in range(11, 0, -1)]

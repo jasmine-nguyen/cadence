@@ -1,5 +1,5 @@
 import type { PeriodStart } from '@/api/server';
-import { calendarDay, dayMonth, isoDate, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
+import { calendarDay, dayMonth, isoDate, weekdayName } from '@/state/dates';
 
 /** How far back the fix-date sheet goes: today and the 14 days before it. */
 const DAYS_BACK = 14;
@@ -16,7 +16,7 @@ function dayLabel(iso: string, today: string): string {
   yesterday.setDate(yesterday.getDate() - 1);
   if (iso === today) return 'Today';
   if (iso === isoDate(yesterday)) return 'Yesterday';
-  return `${titleCaseWeekday(WEEKDAYS[calendarDay(iso).getDay()])} ${dayMonth(iso)}`;
+  return `${weekdayName(iso)} ${dayMonth(iso)}`;
 }
 
 /** The days she can move a start to, newest first. */
@@ -37,4 +37,13 @@ export function loggedToday(starts: PeriodStart[], today: string): boolean {
 /** The "Last period start" row's day, or null with none logged. */
 export function lastStartLabel(starts: PeriodStart[], today: string): string | null {
   return starts[0] ? dayLabel(starts[0].date, today) : null;
+}
+
+/**
+ * The start a pick in the fix-date sheet moves: her latest, when it's one of the sheet's days.
+ * Null means the pick adds a new start, so last cycle's start is never overwritten.
+ */
+export function startToMove(starts: PeriodStart[], today: string): PeriodStart | null {
+  const latest = starts[0];
+  return latest && periodDayOptions(today).some((o) => o.date === latest.date) ? latest : null;
 }

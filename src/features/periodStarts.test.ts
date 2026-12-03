@@ -1,4 +1,4 @@
-import { lastStartLabel, loggedToday, periodDayOptions } from '@/features/periodStarts';
+import { lastStartLabel, loggedToday, periodDayOptions, startToMove } from '@/features/periodStarts';
 
 // Thu 3 Dec 2026 is her today in these tests. Starts come from GET /period-starts, newest first.
 const TODAY = '2026-12-03';
@@ -16,6 +16,19 @@ test('the fix-date sheet offers today and the 14 days before it, newest first, w
   expect(options[14]).toEqual({ date: '2026-11-19', label: 'Thu 19 Nov' });
 });
 
+// [A4] Across a year end and Melbourne's daylight-saving start (Sun 4 Oct 2026) every day appears once, labelled right.
+test.each([
+  ['2027-01-01', ['Today', 'Yesterday', 'Wed 30 Dec'], '2026-12-31', '2026-12-18'],
+  ['2026-10-05', ['Today', 'Yesterday', 'Sat 3 Oct'], '2026-10-04', '2026-09-21'],
+])('from %s the fix-date sheet still lists 15 days in a row', (today, firstLabels, yesterday, oldest) => {
+  const options = periodDayOptions(today);
+
+  expect(options.slice(0, 3).map((o) => o.label)).toEqual(firstLabels);
+  expect(options[1].date).toBe(yesterday);
+  expect(options[14].date).toBe(oldest);
+  expect(new Set(options.map((o) => o.date)).size).toBe(15);
+});
+
 test.each([
   ['no starts logged', [], false, null],
   ['her latest start is today', [{ id: 'a', date: '2026-12-03' }, { id: 'b', date: '2026-11-05' }], true, 'Today'],
@@ -23,4 +36,14 @@ test.each([
 ])('with %s, "Period started today" and the last start row follow her latest start', (_case, starts, today, label) => {
   expect(loggedToday(starts, TODAY)).toBe(today);
   expect(lastStartLabel(starts, TODAY)).toBe(label);
+});
+
+// A pick moves her latest start only when the sheet lists that day; an older one (last cycle's) stays and a new start is added.
+test.each([
+  ['no starts logged', [], null],
+  ['her latest start is in the sheet', [{ id: 'a', date: '2026-11-30' }, { id: 'b', date: '2026-11-02' }], 'a'],
+  ["her latest start is the sheet's oldest day", [{ id: 'a', date: '2026-11-19' }], 'a'],
+  ['her latest start is older than the sheet', [{ id: 'b', date: '2026-11-05' }], null],
+])('with %s, a picked day moves that start or adds a new one', (_case, starts, movedId) => {
+  expect(startToMove(starts, TODAY)?.id ?? null).toBe(movedId);
 });

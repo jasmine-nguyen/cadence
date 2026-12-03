@@ -15,6 +15,11 @@ export function calendarDay(iso: string): Date {
   return new Date(year, month - 1, day);
 }
 
+/** An ISO date's short weekday: "2026-12-03" → "Thu". */
+export function weekdayName(iso: string): string {
+  return titleCaseWeekday(WEEKDAYS[calendarDay(iso).getDay()]);
+}
+
 /** A local calendar day as an ISO date (YYYY-MM-DD). */
 export function isoDate(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');

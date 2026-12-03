@@ -23,7 +23,7 @@ import { useServerData } from '@/api/useServerData';
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
-import { lastStartLabel, loggedToday } from '@/features/periodStarts';
+import { lastStartLabel, loggedToday, startToMove } from '@/features/periodStarts';
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
@@ -207,9 +207,10 @@ export default function SettingsScreen() {
         today={today}
         latest={latestStart?.date ?? null}
         onDismiss={() => setPeriodOpen(false)}
-        onPick={(date) =>
-          saveStart(() => (latestStart ? changePeriodStart(latestStart.id, date) : addPeriodStart(date)))
-        }
+        onPick={(date) => {
+          const moving = startToMove(starts ?? [], today);
+          saveStart(() => (moving ? changePeriodStart(moving.id, date) : addPeriodStart(date)));
+        }}
         onDelete={() => latestStart && saveStart(() => deletePeriodStart(latestStart.id))}
       />
       <ReminderTimeSheet
