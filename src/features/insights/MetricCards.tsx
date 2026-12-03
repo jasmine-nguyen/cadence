@@ -3,8 +3,8 @@ import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text, SegmentedProgress } from '@/components';
 import { Flame, ChevronUp, ChevronDown, Lock, Clock, Shoe } from '@/components/icons';
-import { EASY_SHARE_GOOD, easyNote, readinessLabel } from '@/state/insights';
-import type { DeltaDirection, Readiness, ReadinessTone } from '@/state/insights';
+import { easyNote, readinessLabel } from '@/state/insights';
+import type { DeltaDirection, Recovery, Tone } from '@/state/insights';
 import { colors, radius as radii, alpha } from '@/theme';
 import type { ColorToken } from '@/theme';
 
@@ -136,10 +136,10 @@ export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; 
             <Text
               variant="meta"
               weight="500"
-              color={easyPct >= EASY_SHARE_GOOD ?'accentGreen' : 'gold'}
+              color={TONE_STYLE[easyNote(easyPct).tone].text}
               style={styles.easyNote}
             >
-              {easyNote(easyPct)}
+              {easyNote(easyPct).label}
             </Text>
             <View style={styles.meterTrack}>
               <LinearGradient
@@ -159,7 +159,7 @@ export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; 
   );
 }
 
-const READINESS_STYLE: Record<ReadinessTone, { text: ColorToken; fill: string }> = {
+const TONE_STYLE: Record<Tone,{ text: ColorToken; fill: string }> = {
   good: { text: 'accentGreen', fill: alpha.greenFill },
   caution: { text: 'gold', fill: alpha.goldTile },
   muted: { text: 'textMuted', fill: colors.cardInset },
@@ -169,10 +169,10 @@ const READINESS_STYLE: Record<ReadinessTone, { text: ColorToken; fill: string }>
 export function RecoveryCard({
   data,
 }: {
-  data: { restHr: number | null; hrv: number | null; readiness: Readiness };
+  data: Recovery;
 }) {
   const pill = readinessLabel(data.readiness);
-  const tone = READINESS_STYLE[pill.tone];
+  const tone = TONE_STYLE[pill.tone];
   return (
     <View style={styles.card}>
       <View style={styles.cardHead}>

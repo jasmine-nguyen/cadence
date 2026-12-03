@@ -22,9 +22,9 @@ describe('insights text', () => {
 
 describe('easy effort and recovery text', () => {
   it('praises a mostly easy week from 80% and asks to ease off below it', () => {
-    expect(easyNote(80)).toBe('Kept easy — nice');
-    expect(easyNote(100)).toBe('Kept easy — nice');
-    expect(easyNote(79)).toBe('A bit hard — ease off');
+    expect(easyNote(80)).toEqual({ label: 'Kept easy — nice', tone: 'good' });
+    expect(easyNote(100)).toEqual({ label: 'Kept easy — nice', tone: 'good' });
+    expect(easyNote(79)).toEqual({ label: 'A bit hard — ease off', tone: 'caution' });
   });
 
   it('labels readiness, with a muted pill when there is no recent watch data', () => {

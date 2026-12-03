@@ -1,5 +1,7 @@
 /** Text and bar heights the Insights cards build from the server's numbers. */
 
+import type { InsightsReply } from '@/api/server';
+
 export type DeltaDirection = 'up' | 'down' | 'none';
 
 /**
@@ -18,18 +20,21 @@ export function volumeDelta(
     : { label: `−${-deltaPct}% vs last wk`, direction: 'down' };
 }
 
-/** At or above this share of easy running the week counts as kept easy (the 80/20 guideline). */
-export const EASY_SHARE_GOOD = 80;
+export type Tone = 'good' | 'caution' | 'muted';
 
-export function easyNote(pct: number): string {
-  return pct >= EASY_SHARE_GOOD ? 'Kept easy — nice' : 'A bit hard — ease off';
+/** At or above this share of easy running the week counts as kept easy (the 80/20 guideline). */
+const EASY_SHARE_GOOD = 80;
+
+export function easyNote(pct: number): { label: string; tone: Tone } {
+  return pct >= EASY_SHARE_GOOD
+    ? { label: 'Kept easy — nice', tone: 'good' }
+    : { label: 'A bit hard — ease off', tone: 'caution' };
 }
 
-export type Readiness = 'good_to_go' | 'take_it_easy' | null;
-export type ReadinessTone = 'good' | 'caution' | 'muted';
+export type Recovery = Extract<InsightsReply['recovery'], { dataReady: true }>;
 
 /** The recovery pill; null readiness (no watch data today or yesterday) gets a muted "No recent data". */
-export function readinessLabel(readiness: Readiness): { label: string; tone: ReadinessTone } {
+export function readinessLabel(readiness: Recovery['readiness']): { label: string; tone: Tone } {
   if (readiness === 'good_to_go') return { label: 'Good to go', tone: 'good' };
   if (readiness === 'take_it_easy') return { label: 'Take it easy', tone: 'caution' };
   return { label: 'No recent data', tone: 'muted' };
