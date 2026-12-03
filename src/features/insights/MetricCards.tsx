@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Text, SegmentedProgress } from '@/components';
 import { Flame, ChevronUp, ChevronDown, Lock, Clock, Shoe } from '@/components/icons';
 import { easyNote, readinessLabel } from '@/state/insights';
-import type { DeltaDirection, Recovery, Tone } from '@/state/insights';
+import type { DeltaDirection, Recovery, ShoeView, Tone } from '@/state/insights';
 import { colors, radius as radii, alpha } from '@/theme';
 import type { ColorToken } from '@/theme';
 
@@ -239,10 +239,8 @@ export function BenchmarkCard({ data }: { data: { value: string; delta: string; 
   );
 }
 
-/** Shoe mileage. */
-export function ShoeCard({ data }: { data: { name: string; km: number; threshold: number } }) {
-  const pct = Math.min(1, data.km / data.threshold);
-  const nearing = pct > 0.85;
+/** Shoe mileage: `view` from `shoeCard` (bar, colour and text in her units). */
+export function ShoeCard({ name, view }: { name: string; view: ShoeView }) {
   return (
     <View style={[styles.card, styles.shoeCard]}>
       <View style={styles.shoeTile}>
@@ -250,21 +248,21 @@ export function ShoeCard({ data }: { data: { name: string; km: number; threshold
       </View>
       <View style={styles.shoeBody}>
         <Text variant="cardTitle" weight="600">
-          {data.name}
+          {name}
         </Text>
         <View style={styles.shoeTrack}>
           <View
             style={[
               styles.shoeFill,
               {
-                width: `${pct * 100}%`,
-                backgroundColor: nearing ? colors.gold : colors.accentGreen,
+                width: `${view.pct * 100}%`,
+                backgroundColor: view.tone === 'caution' ? colors.gold : colors.accentGreen,
               },
             ]}
           />
         </View>
         <Text variant="meta" color="textSecondary">
-          {data.km} / {data.threshold} km · {nearing ? 'time to replace soon' : 'plenty of life left'}
+          {view.label}
         </Text>
       </View>
     </View>

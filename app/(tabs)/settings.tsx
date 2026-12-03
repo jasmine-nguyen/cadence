@@ -17,7 +17,9 @@ import {
   addPeriodStart,
   changePeriodStart,
   deletePeriodStart,
+  fetchCurrentShoe,
   fetchPeriodStarts,
+  replaceShoe,
 } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { TabHeader } from '@/features/TabHeader';
@@ -25,6 +27,7 @@ import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
 import { lastStartLabel, loggedToday, startToMove } from '@/features/periodStarts';
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
+import { ShoeSheet } from '@/features/ShoeSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
 import { isoDate } from '@/state/dates';
@@ -63,6 +66,21 @@ export default function SettingsScreen() {
     );
   };
   const canLogToday = starts !== null && !loggedToday(starts, today) && !savingStart;
+  // Her current pair; the Shoes row stays inert until it's loaded.
+  const currentShoe = useServerData(fetchCurrentShoe);
+  const [shoeOpen, setShoeOpen] = useState(false);
+  const { run: changeShoe, busy: savingShoe } = useServerChange(currentShoe.reload);
+  const saveShoe = (name: string, startingKm: number) => {
+    setShoeOpen(false);
+    const failed = "Couldn't save your shoes. Try again.";
+    void changeShoe(
+      async () => {
+        await replaceShoe(name, startingKm);
+      },
+      failed,
+      failed,
+    );
+  };
 
   const signOut = () =>
     Alert.alert('Sign out?', 'You can sign back in any time.', [
@@ -142,6 +160,16 @@ export default function SettingsScreen() {
             />
           </View>
           <Row
+            icon={<Shoe size={20} color={colors.textSecondary} strokeWidth={1.7} />}
+            label="Shoes"
+            onPress={currentShoe.data ? () => setShoeOpen(true) : undefined}
+            divider
+          >
+            <Text variant="body" weight="500" color="textSecondary">
+              {currentShoe.data ? (currentShoe.data.shoe?.name ?? 'Add') : ''}
+            </Text>
+          </Row>
+          <Row
             icon={<Ruler size={20} color={colors.textSecondary} strokeWidth={1.8} />}
             label="Units"
             onPress={() => void saveSettings({ units: settings.units === 'km' ? 'mi' : 'km' })}
@@ -214,6 +242,14 @@ export default function SettingsScreen() {
           saveStart(() => (editingStart ? changePeriodStart(editingStart.id, date) : addPeriodStart(date)))
         }
         onDelete={() => editingStart && saveStart(() => deletePeriodStart(editingStart.id))}
+      />
+      <ShoeSheet
+        visible={shoeOpen}
+        current={currentShoe.data?.shoe?.name ?? null}
+        units={settings.units}
+        busy={savingShoe}
+        onDismiss={() => setShoeOpen(false)}
+        onSave={saveShoe}
       />
       <ReminderTimeSheet
         visible={timeOpen}

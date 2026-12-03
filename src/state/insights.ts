@@ -1,6 +1,8 @@
 /** Text and bar heights the Insights cards build from the server's numbers. */
 
 import type { InsightsReply } from '@/api/server';
+import type { Units } from '@/state/types';
+import { formatShoeDistance } from '@/state/units';
 
 export type DeltaDirection = 'up' | 'down' | 'none';
 
@@ -56,4 +58,21 @@ export function readinessLabel(readiness: Recovery['readiness']): { label: strin
 export function volumeBars(weeks: number[]): number[] {
   const max = Math.max(...weeks);
   return weeks.map((km) => (max > 0 ? km / max : 0));
+}
+
+/** From this share of her Settings limit the shoe card turns gold. */
+export const SHOE_NUDGE_SHARE = 0.85;
+
+export type ShoeView = { pct: number; tone: Exclude<Tone, 'muted'>; label: string };
+
+/** The shoe card: bar share (capped at 1), colour and "82 km / 500 km · plenty of life left" in her units. */
+export function shoeCard(km: number, thresholdKm: number, units: Units): ShoeView {
+  const share = km / thresholdKm;
+  const note =
+    share >= 1 ? 'time to replace' : share >= SHOE_NUDGE_SHARE ? 'time to replace soon' : 'plenty of life left';
+  return {
+    pct: Math.min(1, share),
+    tone: share >= SHOE_NUDGE_SHARE ? 'caution' : 'good',
+    label: `${formatShoeDistance(km, units)} / ${formatShoeDistance(thresholdKm, units)} · ${note}`,
+  };
 }

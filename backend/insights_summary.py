@@ -11,6 +11,7 @@ from backend.db import Database
 from backend.plan_validation import HARD_SESSION_TYPES
 from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts
 from backend.recovery_signals import read_daily_signals, summarise_recovery
+from backend.running_shoes import read_current_shoe, shoe_km
 from backend.workout_steps import RUN_HR_BPM
 
 RECOVERY_MIN_NIGHTS = 3  # saved days with resting HR or HRV before the recovery card unlocks
@@ -104,6 +105,15 @@ def _recovery(database: Database, user_id: str, today: date) -> dict:
             "readiness": readiness}
 
 
+def _shoe(database: Database, user_id: str) -> dict:
+    """Her current pair and its km; locked before she adds one. The app compares it with her Settings limit."""
+    shoe = read_current_shoe(database, user_id)
+    if not shoe:
+        return _LOCKED
+    return {"dataReady": True, "name": shoe["name"], "km": shoe_km(database, user_id, shoe),
+            "startDate": shoe["start_date"]}
+
+
 def build_insights(database: Database, user_id: str, today: date) -> dict:
     """The Insights reply for `today` (her local date)."""
     monday = today - timedelta(days=today.weekday())
@@ -114,4 +124,5 @@ def build_insights(database: Database, user_id: str, today: date) -> dict:
         "easyEffort": _easy_effort(database, user_id, today, monday),
         "recovery": _recovery(database, user_id, today),
         "benchmark": _LOCKED,  # CAD-73 saves the benchmark result
+        "shoe": _shoe(database, user_id),
     }

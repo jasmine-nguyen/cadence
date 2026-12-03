@@ -344,6 +344,13 @@ the same database, and `app_api.handle_request` runs the route.
   (`{"date"}`) fixes a date and keeps the id; `DELETE` removes one. All three reply 204. Dates must be from a year
   back to her today (else 400); a day already logged is 409; another user's or an unknown id
   is 404. Errors are fixed text and never echo a date. Health data: never log it.
+- **Shoes** (`running_shoes.py`, table `shoes`: one current pair per user, retired pairs kept):
+  `GET /shoes/current` returns `{"shoe": {id, name, startingKm, startDate, km} | null}`; `POST /shoes`
+  (`{"name", "startingKm"?}`: name trimmed, 1–40 printable characters; km 0–2000, default 0) retires the
+  current pair (`retired_on` = her today) and starts a new one from her today, replying like `GET`. Anything
+  else gets 400 `{"error": "bad shoe"}`; no profile row gets 404. `km` = starting km + her `done` runs
+  (plan runs and one-offs) from the start day, so a run counts once the nightly check saves it. The name is
+  her own text: never logged or echoed in errors.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
   `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
@@ -419,6 +426,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 | `GET /weather/{date}` | `WeatherReply` (`src/api/server.ts`) | CAD-12 (built) |
+| `GET /shoes/current`, `POST /shoes` (`{"name", "startingKm"?}`) | `ShoeReply` (`src/api/server.ts`) | CAD-45 (built) |
 
 The app's login screens are CAD-11.
 
@@ -514,7 +522,7 @@ user's or an unknown run 404; anything else (done, missed, a past day, a paused 
 reason, or the nightly job saving the run at the same moment) 409 `{"error": "can't skip this run"}`.
 
 **`GET /insights`** (`backend/insights_summary.py`) reads only, for the Mon–Sun week around today in her time
-zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark}`; a metric without enough data is
+zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe}`; a metric without enough data is
 `{"dataReady": false}`. `consistency` (needs an active or paused plan): `{done, total, streak, doneInPlan}`, this
 week's plan runs with skipped ones left out, planned runs done in a row (skipped and still-planned passed over, a
 missed run ends it), and plan runs done so far (1 = her first). `weeklyVolume` (needs a done run before this Monday): `{km, lastWeekKm, deltaPct, weeks}` in km
@@ -524,7 +532,8 @@ top (`RUN_HR_BPM`), over easy-intent runs only (intervals, fartlek, benchmark an
 out). `recovery` (needs 3 days with resting HR or HRV in the last 7 of `daily_signals`): `{restHr, hrv, readiness}`,
 the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-010) and `good_to_go` /
 `take_it_easy` from `summarise_recovery`, the coach's own rule; `readiness` is null with no data today or
-yesterday. `benchmark` stays locked until CAD-73 saves its result.
+yesterday. `benchmark` stays locked until CAD-73 saves its result. `shoe` (needs a current pair, see Shoes):
+`{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%).
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 

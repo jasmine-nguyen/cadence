@@ -1,4 +1,22 @@
-import { consistencyCard, easyNote, readinessLabel, volumeBars, volumeDelta } from '@/state/insights';
+import { consistencyCard, easyNote, readinessLabel, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
+
+describe('shoe card', () => {
+  it('stays green below 85% of her limit, turns gold from 85%, says replace at the limit and caps the bar', () => {
+    const cases: [number, number, 'km' | 'mi', number, string, string][] = [
+      [82, 500, 'km', 0.164, 'good', '82 km / 500 km · plenty of life left'],
+      [424, 500, 'km', 0.848, 'good', '424 km / 500 km · plenty of life left'],
+      [425, 500, 'km', 0.85, 'caution', '425 km / 500 km · time to replace soon'],
+      [500, 500, 'km', 1, 'caution', '500 km / 500 km · time to replace'],
+      [520, 500, 'km', 1, 'caution', '520 km / 500 km · time to replace'],
+      [82, 500, 'mi', 0.164, 'good', '51 mi / 311 mi · plenty of life left'],
+    ];
+    for (const [km, thresholdKm, units, pct, tone, label] of cases) {
+      const view = shoeCard(km, thresholdKm, units);
+      expect({ km, tone: view.tone, label: view.label }).toEqual({ km, tone, label });
+      expect(view.pct).toBeCloseTo(pct, 3);
+    }
+  });
+});
 
 describe('insights text', () => {
   it('says how this week compares with last week, with a neutral arrow when either week has no runs', () => {
