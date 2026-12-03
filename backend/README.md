@@ -502,8 +502,13 @@ zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark}`; a m
 `{"dataReady": false}`. `consistency` (needs an active or paused plan): `{done, total, streak, doneInPlan}`, this
 week's plan runs with skipped ones left out, planned runs done in a row (skipped and still-planned passed over, a
 missed run ends it), and plan runs done so far (1 = her first). `weeklyVolume` (needs a done run before this Monday): `{km, lastWeekKm, deltaPct, weeks}` in km
-over every done run, one-offs included; `deltaPct` is null when either week has none. `easyEffort` and `recovery`
-are locked for now; `benchmark` stays locked until CAD-73 saves its result.
+over every done run, one-offs included; `deltaPct` is null when either week has none. `easyEffort` (needs a run
+this week): `{pct}`, the share of this week's running time with an average heart rate at or under the easy band's
+top (`RUN_HR_BPM`), over easy-intent runs only (intervals, fartlek, benchmark and runs without a heart rate left
+out). `recovery` (needs 3 days with resting HR or HRV in the last 7 of `daily_signals`): `{restHr, hrv, readiness}`,
+the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-010) and `good_to_go` /
+`take_it_easy` from `summarise_recovery`, the coach's own rule; `readiness` is null with no data today or
+yesterday. `benchmark` stays locked until CAD-73 saves its result.
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 

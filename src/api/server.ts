@@ -172,8 +172,17 @@ export interface InsightsReply {
   weeklyVolume:
     | Locked
     | { dataReady: true; km: number; lastWeekKm: number; deltaPct: number | null; weeks: [number, number, number] };
-  easyEffort: Locked;
-  recovery: Locked;
+  /** Share of this week's easy-intent running time with an average heart rate in the easy band. */
+  easyEffort: Locked | { dataReady: true; pct: number };
+  /** Latest resting HR and HRV of the last 7 days; readiness is null without data today or yesterday. */
+  recovery:
+    | Locked
+    | {
+        dataReady: true;
+        restHr: number | null;
+        hrv: number | null;
+        readiness: "good_to_go" | "take_it_easy" | null;
+      };
   /** Locked until the benchmark result is saved (CAD-73). */
   benchmark: Locked;
 }

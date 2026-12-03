@@ -7,6 +7,7 @@ import {
   ConsistencyCard,
   ConsistencyBuildingCard,
   VolumeEasyRow,
+  RecoveryCard,
   BuildingBanner,
   LockedCard,
 } from '@/features/insights/MetricCards';
@@ -36,7 +37,7 @@ export default function Insights() {
     );
   }
 
-  const { consistency, weeklyVolume, recovery } = data;
+  const { consistency, weeklyVolume, easyEffort, recovery } = data;
   return (
     <View style={styles.root}>
       <TabHeader title="Insights" right="This week" />
@@ -53,21 +54,25 @@ export default function Insights() {
           <ConsistencyCard data={consistency} />
         )}
 
-        {weeklyVolume.dataReady ? (
-          <VolumeEasyRow
-            volume={{
-              value: distanceValue(weeklyVolume.km, settings.units),
-              unit: settings.units,
-              delta: volumeDelta(weeklyVolume.km, weeklyVolume.deltaPct),
-              bars: volumeBars(weeklyVolume.weeks),
-            }}
-            easyPct={null}
-          />
-        ) : (
-          <LockedCard title="Weekly volume trend" note="Unlocks after next run" />
-        )}
+        <VolumeEasyRow
+          volume={
+            weeklyVolume.dataReady
+              ? {
+                  value: distanceValue(weeklyVolume.km, settings.units),
+                  unit: settings.units,
+                  delta: volumeDelta(weeklyVolume.km, weeklyVolume.deltaPct),
+                  bars: volumeBars(weeklyVolume.weeks),
+                }
+              : null
+          }
+          easyPct={easyEffort.dataReady ? easyEffort.pct : null}
+        />
 
-        <LockedCard title="Recovery readiness" note="Needs 3 nights of COROS data" />
+        {recovery.dataReady ? (
+          <RecoveryCard data={recovery} />
+        ) : (
+          <LockedCard title="Recovery readiness" note="Needs 3 nights of COROS data" />
+        )}
         <LockedCard title="5-min benchmark" note="Unlocks after your first benchmark run" />
         <LockedCard title="Shoe mileage" note="Coming soon" />
       </ScreenScroll>

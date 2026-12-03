@@ -8,8 +8,13 @@ Health data: values go into the reply only, never into logs or errors.
 from datetime import date, timedelta
 
 from backend.db import Database
+from backend.plan_validation import HARD_SESSION_TYPES
 from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts
+from backend.recovery_signals import read_daily_signals, summarise_recovery
+from backend.workout_steps import RUN_HR_BPM
 
+RECOVERY_MIN_NIGHTS = 3  # saved days with resting HR or HRV before the recovery card unlocks
+_NOT_EASY_INTENT = (*HARD_SESSION_TYPES, "benchmark")  # meant to be hard: left out of the easy share
 _LOCKED = {"dataReady": False}
 
 
@@ -64,6 +69,40 @@ def _weekly_volume(database: Database, user_id: str, today: date, monday: date) 
     }
 
 
+def _easy_effort(database: Database, user_id: str, today: date, monday: date) -> dict:
+    """Share of this week's easy-intent running time whose average heart rate is within the easy band. Hard
+    sessions, benchmarks and runs without a heart rate or duration are left out."""
+    runs = [row for row in read_done_runs(database, user_id, monday.isoformat(), today.isoformat())
+            if row["session_type"] not in _NOT_EASY_INTENT
+            and row["actual_avg_hr"] is not None and row["actual_duration_s"]]
+    if not runs:
+        return _LOCKED
+    total = sum(row["actual_duration_s"] for row in runs)
+    easy = sum(row["actual_duration_s"] for row in runs if row["actual_avg_hr"] <= RUN_HR_BPM["easy"][1])
+    return {"dataReady": True, "pct": round(100 * easy / total)}
+
+
+def _latest(days: list[dict], key: str):
+    """The newest non-empty `key` among `days` (oldest first), else None."""
+    return next((day[key] for day in reversed(days) if day[key] is not None), None)
+
+
+def _recovery(database: Database, user_id: str, today: date) -> dict:
+    """Latest resting HR and HRV (COROS sleep-HRV only) from the last 7 saved days, and readiness from the coach's
+    own rule (`summarise_recovery`). Readiness is None without a value today or yesterday, never a stale answer."""
+    days = read_daily_signals(database, user_id, today - timedelta(days=6), today)
+    with_data = [day for day in days if day["rhr"] is not None or day["sleep_hrv"] is not None]
+    if len(with_data) < RECOVERY_MIN_NIGHTS:
+        return _LOCKED
+    recent = {today.isoformat(), (today - timedelta(days=1)).isoformat()}
+    readiness = None
+    if any(day["date"] in recent for day in with_data):
+        readiness = "take_it_easy" if summarise_recovery(days, today)["poor"] else "good_to_go"
+    hrv = _latest(days, "sleep_hrv")
+    return {"dataReady": True, "restHr": _latest(days, "rhr"), "hrv": None if hrv is None else round(hrv),
+            "readiness": readiness}
+
+
 def build_insights(database: Database, user_id: str, today: date) -> dict:
     """The Insights reply for `today` (her local date)."""
     monday = today - timedelta(days=today.weekday())
@@ -71,7 +110,7 @@ def build_insights(database: Database, user_id: str, today: date) -> dict:
         "today": today.isoformat(),
         "consistency": _consistency(database, user_id, today, monday),
         "weeklyVolume": _weekly_volume(database, user_id, today, monday),
-        "easyEffort": _LOCKED,
-        "recovery": _LOCKED,
+        "easyEffort": _easy_effort(database, user_id, today, monday),
+        "recovery": _recovery(database, user_id, today),
         "benchmark": _LOCKED,  # CAD-73 saves the benchmark result
     }

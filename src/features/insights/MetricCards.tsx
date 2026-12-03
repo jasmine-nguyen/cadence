@@ -3,8 +3,10 @@ import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text, SegmentedProgress } from '@/components';
 import { Flame, ChevronUp, ChevronDown, Lock, Clock, Shoe } from '@/components/icons';
-import type { DeltaDirection } from '@/state/insights';
+import { EASY_SHARE_GOOD, easyNote, readinessLabel } from '@/state/insights';
+import type { DeltaDirection, Readiness, ReadinessTone } from '@/state/insights';
 import { colors, radius as radii, alpha } from '@/theme';
+import type { ColorToken } from '@/theme';
 
 type Consistency = { done: number; total: number; streak: number };
 
@@ -81,80 +83,112 @@ export interface VolumeView {
   bars: number[];
 }
 
-/** Weekly volume + Easy effort (two-up); a null easy share shows that half locked. */
-export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView; easyPct: number | null }) {
+/**
+ * Weekly volume + Easy effort (two-up). Null volume shows that half locked; a null easy share (no easy run
+ * with a heart rate yet this week) says so, unlocked, since it fills again on the next run.
+ */
+export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; easyPct: number | null }) {
   return (
     <View style={styles.twoUp}>
-      <View style={[styles.card, styles.half]}>
-        <Text variant="meta" weight="600" color="textSecondary">
-          Weekly volume
-        </Text>
-        <Text style={styles.metricBig}>
-          {volume.value}
-          <Text variant="meta" color="textMuted" style={styles.unit}>{` ${volume.unit}`}</Text>
-        </Text>
-        <Delta {...volume.delta} />
-        <View style={styles.miniBars}>
-          {volume.bars.map((h, i) => (
-            <View
-              key={i}
-              style={[
-                styles.miniBar,
-                { height: `${h * 100}%`, backgroundColor: i === volume.bars.length - 1 ? colors.accentGreen : colors.stroke },
-              ]}
-            />
-          ))}
-        </View>
-      </View>
-
-      {easyPct === null ? (
-        <LockedCard title="Easy effort" note="Coming soon" style={styles.half} />
+      {volume === null ? (
+        <LockedCard title="Weekly volume" note="Unlocks after next run" style={styles.half} />
       ) : (
         <View style={[styles.card, styles.half]}>
           <Text variant="meta" weight="600" color="textSecondary">
-            Easy effort
+            Weekly volume
           </Text>
           <Text style={styles.metricBig}>
-            {easyPct}
-            <Text variant="meta" color="textMuted" style={styles.unit}>{' %'}</Text>
+            {volume.value}
+            <Text variant="meta" color="textMuted" style={styles.unit}>{` ${volume.unit}`}</Text>
           </Text>
-          <Text variant="meta" weight="500" color="accentGreen" style={styles.easyNote}>
-            Kept easy — nice
-          </Text>
-          <View style={styles.meterTrack}>
-            <LinearGradient
-              colors={[colors.accentGreen, colors.accentCyan]}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              style={[styles.meterFill, { width: `${easyPct}%` }]}
-            />
+          <Delta {...volume.delta} />
+          <View style={styles.miniBars}>
+            {volume.bars.map((h, i) => (
+              <View
+                key={i}
+                style={[
+                  styles.miniBar,
+                  {
+                    height: `${h * 100}%`,
+                    backgroundColor: i === volume.bars.length - 1 ? colors.accentGreen : colors.stroke,
+                  },
+                ]}
+              />
+            ))}
           </View>
         </View>
       )}
+
+      <View style={[styles.card, styles.half]}>
+        <Text variant="meta" weight="600" color="textSecondary">
+          Easy effort
+        </Text>
+        {easyPct === null ? (
+          <Text variant="meta" color="textMuted" style={styles.easyNote}>
+            No runs yet this week
+          </Text>
+        ) : (
+          <>
+            <Text style={styles.metricBig}>
+              {easyPct}
+              <Text variant="meta" color="textMuted" style={styles.unit}>{' %'}</Text>
+            </Text>
+            <Text
+              variant="meta"
+              weight="500"
+              color={easyPct >= EASY_SHARE_GOOD ?'accentGreen' : 'gold'}
+              style={styles.easyNote}
+            >
+              {easyNote(easyPct)}
+            </Text>
+            <View style={styles.meterTrack}>
+              <LinearGradient
+                colors={[colors.accentGreen, colors.accentCyan]}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={[styles.meterFill, { width: `${easyPct}%` }]}
+              />
+            </View>
+          </>
+        )}
+        <Text variant="meta" color="textMuted" style={styles.caption}>
+          by average heart rate
+        </Text>
+      </View>
     </View>
   );
 }
 
-/** Recovery — readiness pill + three COROS stats. */
-export function RecoveryCard({ data }: { data: { restHr: string; hrv: string; sleep: string; readiness: string } }) {
+const READINESS_STYLE: Record<ReadinessTone, { text: ColorToken; fill: string }> = {
+  good: { text: 'accentGreen', fill: alpha.greenFill },
+  caution: { text: 'gold', fill: alpha.goldTile },
+  muted: { text: 'textMuted', fill: colors.cardInset },
+};
+
+/** Recovery — readiness pill + resting HR and HRV from the watch. */
+export function RecoveryCard({
+  data,
+}: {
+  data: { restHr: number | null; hrv: number | null; readiness: Readiness };
+}) {
+  const pill = readinessLabel(data.readiness);
+  const tone = READINESS_STYLE[pill.tone];
   return (
     <View style={styles.card}>
       <View style={styles.cardHead}>
         <Text variant="bodySmall" weight="600" color="textSecondary">
           Recovery
         </Text>
-        <View style={styles.goodPill}>
-          <Text variant="meta" weight="700" color="accentGreen">
-            {data.readiness}
+        <View style={[styles.pill, { backgroundColor: tone.fill }]}>
+          <Text variant="meta" weight="700" color={tone.text}>
+            {pill.label}
           </Text>
         </View>
       </View>
       <View style={styles.recoveryRow}>
-        <RecoveryStat label="Rest HR" value={data.restHr} />
+        <RecoveryStat label="Rest HR" value={data.restHr === null ? '—' : String(data.restHr)} />
         <View style={styles.hair} />
-        <RecoveryStat label="HRV" value={data.hrv} />
-        <View style={styles.hair} />
-        <RecoveryStat label="Sleep" value={data.sleep} />
+        <RecoveryStat label="HRV" value={data.hrv === null ? '—' : String(data.hrv)} />
       </View>
     </View>
   );
@@ -275,7 +309,8 @@ const styles = StyleSheet.create({
   meterTrack: { height: 7, borderRadius: 4, backgroundColor: colors.stroke, marginTop: 14, overflow: 'hidden' },
   meterFill: { height: '100%', borderRadius: 4 },
 
-  goodPill: { backgroundColor: alpha.greenFill, borderRadius: 6, paddingVertical: 3, paddingHorizontal: 9 },
+  caption: { marginTop: 8, fontSize: 11 },
+  pill: { borderRadius: 6, paddingVertical: 3, paddingHorizontal: 9 },
   recoveryRow: { flexDirection: 'row', marginTop: 14, alignItems: 'center' },
   recoveryStat: { flex: 1, alignItems: 'center' },
   recoveryLabel: { fontSize: 11 },

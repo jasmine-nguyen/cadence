@@ -4,11 +4,12 @@ Seam: `build_insights(database, user_id, today)`. Only the database is a real bo
 (`backend_db`: local SQLite and fake Turso).
 """
 
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
 from backend.insights_summary import build_insights
+from backend.recovery_signals import save_daily_signals
 from tests.support.core_rows import new_id, seed_user_with_plan, user_row, workout_row
 
 TODAY = date(2026, 12, 3)  # a Thursday: this week is Mon 30 Nov to Sun 6 Dec
@@ -160,3 +161,65 @@ def test_weekly_volume_leaves_out_runs_that_were_not_done(backend_db):
                                   actual_distance_km=3.0))
     volume = build_insights(database, user_id, TODAY)["weeklyVolume"]
     assert (volume["km"], volume["lastWeekKm"], volume["deltaPct"]) == (2.0, 3.0, -33)
+
+
+def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_heart_rate_in_the_easy_band(backend_db):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database,
+        # This week. Easy: 1800 s at 135 bpm (the band's top) and a one-off's 1200 s at 130 bpm.
+        dict(day="2026-11-30", status="done", session_type="easy_run", actual_avg_hr=135, actual_duration_s=1800),
+        dict(plan_id=None, day="2026-12-01", status="done", title="Added run", actual_avg_hr=130,
+             actual_duration_s=1200),
+        # Not easy: 1000 s at 136 bpm.
+        dict(day="2026-12-02", status="done", session_type="easy_run", actual_avg_hr=136, actual_duration_s=1000),
+        # Left out: hard sessions and the benchmark (meant to be hard), and a run with no heart rate.
+        # (One live plan run a day, so the no-HR run is an added run sharing the benchmark's day.)
+        dict(day="2026-12-01", status="done", session_type="intervals", actual_avg_hr=150, actual_duration_s=2000),
+        dict(day="2026-12-03", status="done", session_type="benchmark", actual_avg_hr=160, actual_duration_s=300),
+        dict(plan_id=None, day="2026-12-03", status="done", title="Added run", actual_avg_hr=None,
+             actual_duration_s=900),
+        # Last week: not counted.
+        dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=170, actual_duration_s=5000),
+    )
+
+    easy = build_insights(database, user_id, TODAY)["easyEffort"]
+
+    assert easy["dataReady"] is True
+    assert easy["pct"] == 75  # 3000 of 4000 s
+
+    # Only a hard session this week and an easy run last week: nothing easy-intent this week to judge yet.
+    hard_only, _ = seed_user_with_plan(
+        database,
+        dict(day="2026-12-01", status="done", session_type="intervals", actual_avg_hr=150, actual_duration_s=2000),
+        dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=130, actual_duration_s=1800),
+    )
+    assert build_insights(database, hard_only, TODAY)["easyEffort"]["dataReady"] is False
+
+
+def _night(day, sleep_hrv=31.6, rhr=57):
+    return {"date": day, "sleep_hrv": sleep_hrv, "hrv_baseline": 30.4, "hrv_range": [24, 27, 33, 37], "rhr": rhr,
+            "training_load": 42, "load_ratio": 1.0}
+
+
+@pytest.mark.parametrize("nights, expected", [
+    # Two nights of watch data: still locked.
+    ([_night("2026-12-02"), _night("2026-12-03")], {"dataReady": False}),
+    # Three nights: unlocked. Resting HR falls back to the latest night that has one; HRV is today's, rounded.
+    ([_night("2026-12-01", rhr=55), _night("2026-12-02", rhr=58), _night("2026-12-03", sleep_hrv=32.4, rhr=None)],
+     {"dataReady": True, "restHr": 58, "hrv": 32, "readiness": "good_to_go"}),
+    # Two low-HRV nights (under 90% of the baseline): the coach's own rule says poor, so take it easy.
+    ([_night("2026-12-01"), _night("2026-12-02", sleep_hrv=25.0), _night("2026-12-03", sleep_hrv=26.0)],
+     {"dataReady": True, "restHr": 57, "hrv": 26, "readiness": "take_it_easy"}),
+    # Three nights, but none today or yesterday: no readiness rather than a stale "good to go".
+    ([_night("2026-11-27"), _night("2026-11-28"), _night("2026-11-29")],
+     {"dataReady": True, "restHr": 57, "hrv": 32, "readiness": None}),
+])
+def test_recovery_unlocks_after_three_nights_and_reads_readiness_from_the_coachs_recovery_rule(
+    backend_db, nights, expected,
+):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database)
+    save_daily_signals(database, user_id, nights, datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
+
+    assert build_insights(database, user_id, TODAY)["recovery"] == expected

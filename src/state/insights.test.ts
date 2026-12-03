@@ -1,4 +1,4 @@
-import { volumeBars, volumeDelta } from '@/state/insights';
+import { easyNote, readinessLabel, volumeBars, volumeDelta } from '@/state/insights';
 
 describe('insights text', () => {
   it('says how this week compares with last week, with a neutral arrow when either week has no runs', () => {
@@ -17,5 +17,19 @@ describe('insights text', () => {
   it('scales the weekly bars to the biggest week, and keeps them flat with no runs', () => {
     expect(volumeBars([5, 10, 7.5])).toEqual([0.5, 1, 0.75]);
     expect(volumeBars([0, 0, 0])).toEqual([0, 0, 0]);
+  });
+});
+
+describe('easy effort and recovery text', () => {
+  it('praises a mostly easy week from 80% and asks to ease off below it', () => {
+    expect(easyNote(80)).toBe('Kept easy — nice');
+    expect(easyNote(100)).toBe('Kept easy — nice');
+    expect(easyNote(79)).toBe('A bit hard — ease off');
+  });
+
+  it('labels readiness, with a muted pill when there is no recent watch data', () => {
+    expect(readinessLabel('good_to_go')).toEqual({ label: 'Good to go', tone: 'good' });
+    expect(readinessLabel('take_it_easy')).toEqual({ label: 'Take it easy', tone: 'caution' });
+    expect(readinessLabel(null)).toEqual({ label: 'No recent data', tone: 'muted' });
   });
 });
