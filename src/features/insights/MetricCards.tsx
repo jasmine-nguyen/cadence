@@ -1,24 +1,29 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text, SegmentedProgress } from '@/components';
-import { Flame, ChevronUp, Lock, Clock, Shoe } from '@/components/icons';
-import { InsightsData } from '@/state/types';
+import { Flame, ChevronUp, ChevronDown, Lock, Clock, Shoe } from '@/components/icons';
+import type { DeltaDirection } from '@/state/insights';
 import { colors, radius as radii, alpha } from '@/theme';
 
-function DeltaUp({ label }: { label: string }) {
+type Consistency = { done: number; total: number; streak: number };
+
+/** A change with its arrow: up green, down muted, none without an arrow. */
+function Delta({ label, direction }: { label: string; direction: DeltaDirection }) {
+  const color = direction === 'up' ? 'accentGreen' : 'textSecondary';
+  const Arrow = direction === 'up' ? ChevronUp : direction === 'down' ? ChevronDown : null;
   return (
     <View style={styles.delta}>
-      <ChevronUp size={13} color={colors.accentGreen} strokeWidth={2.4} />
-      <Text variant="meta" weight="600" color="accentGreen">
+      {Arrow ? <Arrow size={13} color={colors[color]} strokeWidth={2.4} /> : null}
+      <Text variant="meta" weight="600" color={color}>
         {label}
       </Text>
     </View>
   );
 }
 
-/** Consistency — sessions done vs planned + week bar + streak pill. */
-export function ConsistencyCard({ data }: { data: InsightsData['consistency'] }) {
+/** Consistency — sessions done vs planned + week bar + streak pill (planned runs done in a row). */
+export function ConsistencyCard({ data }: { data: Consistency }) {
   return (
     <View style={styles.card}>
       <View style={styles.cardHead}>
@@ -28,7 +33,7 @@ export function ConsistencyCard({ data }: { data: InsightsData['consistency'] })
         <View style={styles.streak}>
           <Flame size={14} color={colors.gold} fill={colors.gold} strokeWidth={0} />
           <Text variant="meta" weight="700" color="gold">
-            {data.streak}-day streak
+            {data.streak}-run streak
           </Text>
         </View>
       </View>
@@ -47,7 +52,7 @@ export function ConsistencyCard({ data }: { data: InsightsData['consistency'] })
 }
 
 /** Consistency (building) — first session logged, no streak. */
-export function ConsistencyBuildingCard({ data }: { data: InsightsData['consistency'] }) {
+export function ConsistencyBuildingCard({ data }: { data: Consistency }) {
   return (
     <View style={styles.card}>
       <Text variant="bodySmall" weight="600" color="textSecondary">
@@ -67,14 +72,17 @@ export function ConsistencyBuildingCard({ data }: { data: InsightsData['consiste
   );
 }
 
-/** Weekly volume + Easy effort (two-up). */
-export function VolumeEasyRow({
-  volume,
-  easyPct,
-}: {
-  volume: InsightsData['weeklyVolume'];
-  easyPct: number;
-}) {
+export interface VolumeView {
+  /** The number in her units ("5.0"); `unit` is "km" or "mi". */
+  value: string;
+  unit: string;
+  delta: { label: string; direction: DeltaDirection };
+  /** Two weeks ago, last week, this week, each 0..1. */
+  bars: number[];
+}
+
+/** Weekly volume + Easy effort (two-up); a null easy share shows that half locked. */
+export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView; easyPct: number | null }) {
   return (
     <View style={styles.twoUp}>
       <View style={[styles.card, styles.half]}>
@@ -82,10 +90,10 @@ export function VolumeEasyRow({
           Weekly volume
         </Text>
         <Text style={styles.metricBig}>
-          {volume.km}
-          <Text variant="meta" color="textMuted" style={styles.unit}>{' km'}</Text>
+          {volume.value}
+          <Text variant="meta" color="textMuted" style={styles.unit}>{` ${volume.unit}`}</Text>
         </Text>
-        <DeltaUp label={`${volume.deltaPct} vs last wk`} />
+        <Delta {...volume.delta} />
         <View style={styles.miniBars}>
           {volume.bars.map((h, i) => (
             <View
@@ -99,32 +107,36 @@ export function VolumeEasyRow({
         </View>
       </View>
 
-      <View style={[styles.card, styles.half]}>
-        <Text variant="meta" weight="600" color="textSecondary">
-          Easy effort
-        </Text>
-        <Text style={styles.metricBig}>
-          {easyPct}
-          <Text variant="meta" color="textMuted" style={styles.unit}>{' %'}</Text>
-        </Text>
-        <Text variant="meta" weight="500" color="accentGreen" style={styles.easyNote}>
-          Kept easy — nice
-        </Text>
-        <View style={styles.meterTrack}>
-          <LinearGradient
-            colors={[colors.accentGreen, colors.accentCyan]}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={[styles.meterFill, { width: `${easyPct}%` }]}
-          />
+      {easyPct === null ? (
+        <LockedCard title="Easy effort" note="Coming soon" style={styles.half} />
+      ) : (
+        <View style={[styles.card, styles.half]}>
+          <Text variant="meta" weight="600" color="textSecondary">
+            Easy effort
+          </Text>
+          <Text style={styles.metricBig}>
+            {easyPct}
+            <Text variant="meta" color="textMuted" style={styles.unit}>{' %'}</Text>
+          </Text>
+          <Text variant="meta" weight="500" color="accentGreen" style={styles.easyNote}>
+            Kept easy — nice
+          </Text>
+          <View style={styles.meterTrack}>
+            <LinearGradient
+              colors={[colors.accentGreen, colors.accentCyan]}
+              start={{ x: 0, y: 0.5 }}
+              end={{ x: 1, y: 0.5 }}
+              style={[styles.meterFill, { width: `${easyPct}%` }]}
+            />
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 }
 
 /** Recovery — readiness pill + three COROS stats. */
-export function RecoveryCard({ data }: { data: InsightsData['recovery'] }) {
+export function RecoveryCard({ data }: { data: { restHr: string; hrv: string; sleep: string; readiness: string } }) {
   return (
     <View style={styles.card}>
       <View style={styles.cardHead}>
@@ -162,7 +174,7 @@ function RecoveryStat({ label, value }: { label: string; value: string }) {
 }
 
 /** 5-min benchmark. */
-export function BenchmarkCard({ data }: { data: InsightsData['benchmark'] }) {
+export function BenchmarkCard({ data }: { data: { value: string; delta: string; direction: DeltaDirection } }) {
   return (
     <View style={styles.card}>
       <View style={styles.cardHead}>
@@ -177,14 +189,14 @@ export function BenchmarkCard({ data }: { data: InsightsData['benchmark'] }) {
         <Text variant="cardTitleLarge" weight="700">
           {data.value}
         </Text>
-        <DeltaUp label={data.delta} />
+        <Delta label={data.delta} direction={data.direction} />
       </View>
     </View>
   );
 }
 
 /** Shoe mileage. */
-export function ShoeCard({ data }: { data: InsightsData['shoe'] }) {
+export function ShoeCard({ data }: { data: { name: string; km: number; threshold: number } }) {
   const pct = Math.min(1, data.km / data.threshold);
   const nearing = pct > 0.85;
   return (
@@ -224,9 +236,9 @@ export function BuildingBanner() {
   );
 }
 
-export function LockedCard({ title, note }: { title: string; note: string }) {
+export function LockedCard({ title, note, style }: { title: string; note: string; style?: StyleProp<ViewStyle> }) {
   return (
-    <View style={[styles.card, styles.lockedCard]}>
+    <View style={[styles.card, styles.lockedCard, style]}>
       <View style={styles.lockTile}>
         <Lock size={22} color={colors.textMuted} strokeWidth={1.8} />
       </View>

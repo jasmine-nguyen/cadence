@@ -3,7 +3,6 @@ import {
   WeekDay,
   Workout,
   PlanWeek,
-  InsightsData,
   SettingsState,
 } from './types';
 import { dayDistanceKm, formatKm } from './journey';
@@ -192,17 +191,6 @@ export const seedGoalResult = {
   distance: '5.03 km',
   time: '44:10',
   pace: '8:47 /km',
-};
-
-/** Insights dashboard data. */
-export const seedInsights: InsightsData = {
-  ready: true,
-  consistency: { done: 3, total: 4, streak: 2 },
-  weeklyVolume: { km: '5.0', deltaPct: '+38%', bars: [0.4, 0.55, 0.7] },
-  easyPct: 92,
-  recovery: { restHr: '52', hrv: '68', sleep: '7h20', readiness: 'Good to go' },
-  benchmark: { value: '780 m', delta: '+40 m' },
-  shoe: { name: 'Cloudsurfer', km: 82, threshold: 500 },
 };
 
 /** Before `/me` arrives (and after sign out): what an empty profile shows. */

@@ -187,6 +187,16 @@ def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_
     return database.execute(_AD_HOC_ROWS_SQL, (user_id, first_day, last_day))
 
 
+def read_done_runs(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """Every done run from first_day to last_day (ISO dates), plan runs and one-offs alike, by date: its
+    `scheduled_date`, actuals (`actual_distance_km`, `actual_duration_s`, `actual_avg_hr`) and `session_type`."""
+    return database.execute(
+        "SELECT scheduled_date, actual_distance_km, actual_duration_s, actual_avg_hr, session_type FROM workouts"
+        " WHERE user_id = ? AND status = 'done' AND scheduled_date BETWEEN ? AND ? ORDER BY scheduled_date",
+        (user_id, first_day, last_day),
+    )
+
+
 DAY_PREFERENCE = ("done", "planned", "missed")
 
 

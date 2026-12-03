@@ -497,6 +497,14 @@ reason again is a safe 200 that writes nothing. A bad reason or a body that isn'
 user's or an unknown run 404; anything else (done, missed, a past day, a paused or finished plan, a different
 reason, or the nightly job saving the run at the same moment) 409 `{"error": "can't skip this run"}`.
 
+**`GET /insights`** (`backend/insights_summary.py`) reads only, for the Mon–Sun week around today in her time
+zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark}`; a metric without enough data is
+`{"dataReady": false}`. `consistency` (needs an active or paused plan): `{done, total, streak}`, this week's plan
+runs with skipped ones left out, and planned runs done in a row (skipped and still-planned passed over, a missed
+run ends it). `weeklyVolume` (needs a done run before this Monday): `{km, lastWeekKm, deltaPct, weeks}` in km
+over every done run, one-offs included; `deltaPct` is null when either week has none. `easyEffort` and `recovery`
+are locked for now; `benchmark` stays locked until CAD-73 saves its result.
+
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
 - No active or paused plan: `{"state": "none"}`.

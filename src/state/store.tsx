@@ -7,7 +7,6 @@ import {
   PlanState,
   TodayState,
   SettingsState,
-  InsightsData,
   GoalType,
   JourneySummary,
   Sex,
@@ -15,7 +14,6 @@ import {
 import {
   seedPlan,
   seedSettings,
-  seedInsights,
   seedFinishedWeeks,
   seedFinalWeek,
   planGoalTitle,
@@ -85,7 +83,6 @@ interface Store {
   /** Fetch `/today` and show its state; a failure shows the error view, a refused login signs out. */
   loadToday: () => Promise<void>;
   settings: SettingsState;
-  insights: InsightsData;
   /** Summary of the finished plan (Plan · Finished), derived from the plan weeks. */
   journey: JourneySummary;
   /** Plan · Finished has been auto-presented once for this plan. */
@@ -119,7 +116,6 @@ interface Store {
    * old value back and says so; a refused login signs out.
    */
   saveSettings: (change: Partial<SettingsState>) => Promise<void>;
-  setInsightsReady: (ready: boolean) => void;
 }
 
 const StoreContext = createContext<Store | null>(null);
@@ -143,7 +139,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const latestSave = useRef<Partial<Record<keyof SettingsState, number>>>({});
   // Bumped by sign out, so a /me reply that arrives afterwards doesn't fill her settings back in.
   const signOuts = useRef(0);
-  const [insights, setInsights] = useState(seedInsights);
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
@@ -153,11 +148,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const journey = useMemo(
     () => buildJourneySummary(finishedWeeks, plan.goalType, planGoalTitle),
     [finishedWeeks, plan.goalType],
-  );
-
-  const setInsightsReady = useCallback(
-    (ready: boolean) => setInsights((i) => ({ ...i, ready })),
-    [],
   );
 
   const toggleInjury = useCallback((injury: Injury) => {
@@ -318,7 +308,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       todayLoadFailed,
       loadToday,
       settings,
-      insights,
       journey,
       celebrationSeen,
       setOnboarding,
@@ -333,7 +322,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       beginNextPlan,
       activateNewPlan,
       saveSettings,
-      setInsightsReady,
     }),
     [
       onboarding,
@@ -344,7 +332,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       todayLoadFailed,
       loadToday,
       settings,
-      insights,
       journey,
       celebrationSeen,
       toggleInjury,
@@ -356,7 +343,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       beginNextPlan,
       activateNewPlan,
       saveSettings,
-      setInsightsReady,
     ],
   );
 
