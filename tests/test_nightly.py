@@ -615,6 +615,52 @@ def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_
     assert len(client.calls) == 1
 
 
+def test_a_night_whose_watch_update_fails_after_the_coach_moved_a_run_reruns_without_asking_again_or_doubling_a_run(
+    backend_db, monkeypatch, capsys
+):
+    # The coach's move is saved, then the watch sync fails (COROS makes two copies). The rerun finishes the week
+    # once: no second coach call, no second adjustment, one entry per run on the watch.
+    database, backend_name, _, _ = backend_db
+    from backend.coros_client import CorosWriteError
+    from backend.nightly import run_nightly
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.copies = 2
+    coros.install(monkeypatch)
+    reply = sample_adjustment(change("move", workout_id="today", from_date=melbourne_day(0), date=melbourne_day(1)))
+    client = FakeClient(text=json.dumps(reply))
+    creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
+
+    with pytest.raises(CorosWriteError):
+        run_nightly(database, creds, user_id, melbourne_today(), client=client)
+
+    assert len(client.calls) == 1, backend_name
+    assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
+    assert [(r["scheduled_date"], r["status"]) for r in database.execute(
+        "SELECT scheduled_date, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))] == [
+        (melbourne_day(0), "missed"), (melbourne_day(1), "planned"), (melbourne_day(3), "planned")]
+    capsys.readouterr()
+
+    coros.copies = 1
+    run_nightly(database, creds, user_id, melbourne_today(), client=client)
+
+    assert len(client.calls) == 1
+    assert "run_nightly: already adjusted tonight, no planner call" in capsys.readouterr().out.splitlines()
+    assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
+    assert len(database.execute("SELECT id FROM workouts WHERE user_id = ?", (user_id,))) == 3
+    week = sorted((e["happenDay"], e["name"]) for e in coros.entries if e["happenDay"] > melbourne_happen_day(0))
+    assert week == [(melbourne_happen_day(1), "Cadence · Easy run · 30 min"),
+                    (melbourne_happen_day(3), "Cadence · Easy run · 30 min")]
+    writes = (len(coros.add_calls), len(coros.remove_calls))
+
+    # A third run finds the watch right and writes nothing.
+    run_nightly(database, creds, user_id, melbourne_today(), client=client)
+
+    assert (len(coros.add_calls), len(coros.remove_calls)) == writes
+    assert len(client.calls) == 1
+
+
 def test_after_a_check_in_changed_the_plan_today_the_night_saves_the_miss_and_updates_the_watch_without_the_coach(
         backend_db, monkeypatch, capsys):
     # A missed-runs check-in counts as the night's change: the coach isn't asked twice in one night.

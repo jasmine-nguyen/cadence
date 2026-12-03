@@ -677,12 +677,15 @@ nightly check fails the night (see Nightly check).
 
 ## Plan adjustment preview
 
-Asks Claude whether tonight's plan needs changing for eight fixed example nights
+Asks Claude whether tonight's plan needs changing for twelve fixed example nights
 (`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`,
-`skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`) and
+`skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`,
+`back_after_break`, `missed_hard_friday`, `period_soon_low_hrv`,
+`low_sleep_hrv_two_nights`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
-check asks the same prompt with real data (see Nightly check).
+check asks the same prompt with real data (see Nightly check). The example
+nights' cycle data is made up: the real nightly check sends none yet.
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
@@ -690,7 +693,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 Give one night's name instead of `all` to run just that one; with no name it
 lists them and calls nothing. **Cost:** one paid Claude Opus call per night,
-two if the first reply fails the checks, so `all` is eight to sixteen.
+two if the first reply fails the checks, so `all` is twelve to twenty-four.
 
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;

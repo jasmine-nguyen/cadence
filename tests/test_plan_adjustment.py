@@ -13,7 +13,8 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import db, plan_adjustment
-from backend.recovery_signals import save_daily_signals
+from backend.plan_validation import check_adjustment
+from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, save_daily_signals
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
@@ -21,7 +22,7 @@ from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_wi
 from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
-from tests.support.plan_replies import change, sample_adjustment, sample_plan, sample_situation
+from tests.support.plan_replies import change, easy_run_workout, sample_adjustment, sample_plan, sample_situation
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -97,21 +98,33 @@ def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():
     assert isinstance(result["duration_ms"], int)
 
 
+def _eases_soon(night: dict) -> bool:
+    """Whether the night holds something poor recovery eases within the nightly check's easy days."""
+    last = date.fromisoformat(night["today"]) + timedelta(days=RECOVERY_EASY_DAYS)
+    return has_session_to_ease([item for item in night["upcoming"] if date.fromisoformat(item["date"]) <= last])
+
+
 @pytest.mark.parametrize("today", [date(2026, 11, 23) + timedelta(days=offset) for offset in range(7)],
                          ids=["mon", "tue", "wed", "thu", "fri", "sat", "sun"])
-def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cycle_data(today):
+def test_example_situations_cover_each_rule_and_only_the_cycle_nights_carry_cycle_data(today):
     nights = plan_adjustment.example_situations(today)
 
     assert set(nights) == {"normal", "missed_run", "period_soon", "low_recovery", "sunday_review",
-                           "skipped_too_busy", "skipped_not_up_to_it", "skipped_injury", "back_after_break"}
-    assert [name for name, night in nights.items() if "cycle" in night] == ["period_soon"]
+                           "skipped_too_busy", "skipped_not_up_to_it", "skipped_injury", "back_after_break",
+                           "missed_hard_friday", "period_soon_low_hrv", "low_sleep_hrv_two_nights"}
+    assert {name for name, night in nights.items() if "cycle" in night} == {
+        "period_soon", "period_soon_low_hrv", "missed_hard_friday"}
     for name, night in nights.items():
-        sunday = date.fromisoformat(night["today"]).weekday() == 6
+        first = date.fromisoformat(night["today"])
+        sunday = first.weekday() == 6
         missed = any(outcome["status"] in ("missed", "skipped") for outcome in night["today_outcomes"])
+        # Poor recovery flags the night only with a hard session or long run to ease in the next 3 days.
+        easable = night["recovery"]["poor"] and _eases_soon(night)
         assert night["is_sunday"] is sunday, name
-        # Every rule's night is one the nightly check sends to the planner: a Sunday, a miss, a skip or a long break.
+        # Every rule's night is one the nightly check sends to the planner: a Sunday, a miss, a skip, a long break
+        # or poor recovery with something to ease.
         if name != "normal":
-            assert sunday or missed or "return_from_break" in night, name
+            assert sunday or missed or easable or "return_from_break" in night, name
         assert all(night["today"] < item["date"] for item in night["upcoming"]), name
         assert all(outcome["workout_id"] for outcome in night["today_outcomes"]), name
         # [A2] The coming week is tomorrow + 6 days, each item carries its week, and it keeps a rest day.
@@ -120,7 +133,8 @@ def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cy
         assert all(first < day <= first + timedelta(days=7) for day in days), name
         assert all("week" in item for item in night["upcoming"]), name
         assert len(set(days)) < 7, name
-        assert night["recovery"]["poor"] is (name == "low_recovery"), name
+        assert night["recovery"]["poor"] is (
+            name in ("low_recovery", "period_soon_low_hrv", "low_sleep_hrv_two_nights")), name
     # [A2] The cycle and recovery nights hold a hard session for the rule to ease.
     for name in ("period_soon", "low_recovery"):
         assert {"intervals", "fartlek"} & {item["session_type"] for item in nights[name]["upcoming"]}, name
@@ -137,9 +151,57 @@ def test_example_situations_cover_each_rule_and_only_the_period_night_carries_cy
     # The low recovery night holds intervals within the days it must keep easy.
     low = nights["low_recovery"]
     assert low["recovery"]["signs"] == ["hrv_low", "load_ratio_high"]
-    assert any(item["session_type"] == "intervals"
-               and date.fromisoformat(item["date"]) <= date.fromisoformat(low["today"]) + timedelta(days=3)
-               for item in low["upcoming"])
+    assert _eases_soon(low)
+
+    def on(night: dict, weekday: int) -> list[tuple[str, int]]:
+        """The night's upcoming (session type, plan week) on the first `weekday` after its today."""
+        first = date.fromisoformat(night["today"])
+        day = first + timedelta(days=(weekday - first.weekday()) % 7 or 7)
+        return [(item["session_type"], item["week"]) for item in night["upcoming"] if item["date"] == day.isoformat()]
+
+    # A hard session missed on a Friday in the follicular phase, with the long run on Sunday and Saturday free
+    # for a move; next Wednesday's intervals sit in the next Mon–Sun plan week.
+    friday = nights["missed_hard_friday"]
+    assert date.fromisoformat(friday["today"]).weekday() == 4
+    assert [(o["status"], o["session_type"]) for o in friday["today_outcomes"]] == [("missed", "intervals")]
+    assert friday["cycle"]["phase"] == "follicular" and not friday["recovery"]["poor"]
+    assert on(friday, 5) == []
+    assert on(friday, 6) == [("long_easy_run", 3)]
+    assert on(friday, 2) == [("intervals", 4)]
+    # Period due in 2 days, late luteal, HRV down 3 nights: a Wednesday with intervals on Friday.
+    period = nights["period_soon_low_hrv"]
+    assert date.fromisoformat(period["today"]).weekday() == 2
+    assert period["cycle"] == {"phase": "luteal", "period_expected_in_days": 2}
+    assert period["recovery"]["signs"] == ["hrv_low"]
+    assert [session for session, _ in on(period, 4)] == ["intervals"]
+    # Low sleep HRV on the last two nights only: poor on HRV alone, intervals within the next 3 days.
+    sleep = nights["low_sleep_hrv_two_nights"]
+    assert "cycle" not in sleep
+    assert sleep["recovery"]["signs"] == ["hrv_low"]
+    assert _eases_soon(sleep)
+
+
+# [A1] Each new example night lets the checks pass the coach's right answer and refuse a wrong one, so the paid
+# preview shows the coach's judgement rather than "Nothing was saved".
+_NIGHTS = plan_adjustment.example_situations(date(2026, 11, 23))  # Fri 27 Nov, Wed 25 Nov, Mon 23 Nov
+_EASY_RUN = easy_run_workout(date(2026, 11, 27), 3, 20)
+
+
+@pytest.mark.parametrize("name, reply, passes", [
+    ("missed_hard_friday", sample_adjustment(change("move", "w-today", "2026-11-27", "2026-11-28")), True),
+    # Monday puts two hard sessions in the next Mon–Sun week and three run days in a row.
+    ("missed_hard_friday", sample_adjustment(change("move", "w-today", "2026-11-27", "2026-11-30")), False),
+    ("period_soon_low_hrv", sample_adjustment(
+        change("modify", "w-2", "2026-11-27", "2026-11-27", workout=_EASY_RUN, kind="period")), True),
+    ("period_soon_low_hrv", sample_adjustment(no_change=True), False),
+    ("low_sleep_hrv_two_nights", sample_adjustment(
+        change("modify", "w-2", "2026-11-25", "2026-11-25", workout=dict(_EASY_RUN, date="2026-11-25"),
+               kind="fatigue")), True),
+    ("low_sleep_hrv_two_nights", sample_adjustment(no_change=True), False),
+], ids=["friday-to-saturday", "friday-to-monday", "period-eased", "period-unchanged", "sleep-eased",
+        "sleep-unchanged"])
+def test_new_example_nights_accept_the_expected_coach_answer_and_refuse_a_wrong_one(name, reply, passes):
+    assert (check_adjustment(reply, _NIGHTS[name]) == []) is passes, check_adjustment(reply, _NIGHTS[name])
 
 
 @pytest.fixture
@@ -167,13 +229,14 @@ def test_main_all_asks_once_per_example_and_exits_by_result(fake_claude, capsys,
     calls, replies = fake_claude
     ok = {"ok": True, "status": "ok", "adjustment": NO_CHANGE, "usage": {}, "duration_ms": 1}
     failed = {"ok": False, "status": "refusal", "error_type": "refusal", "usage": {}, "duration_ms": 1}
-    replies += [ok, ok if second_ok else failed] + [ok] * 7
+    nights = len(plan_adjustment.example_situations(date.today()))
+    replies += [ok, ok if second_ok else failed] + [ok] * (nights - 2)
 
     assert plan_adjustment.main(["all"]) == code
 
-    assert len(calls) == 9
+    assert len(calls) == nights
     assert {creds["CLAUDE_API_KEY"] for creds, _ in calls} == {"sk-from-env"}
-    assert capsys.readouterr().out.count("Nothing was saved") == (9 if second_ok else 8)
+    assert capsys.readouterr().out.count("Nothing was saved") == (nights if second_ok else nights - 1)
 
 
 EASY_30 = {
