@@ -55,7 +55,7 @@ When `cycle.easy_days` is present, ease the next `easy_days` days (from tomorrow
 
 - Turn every intervals, fartlek and benchmark session there into an easy run of the same or fewer minutes, or a rest day.
 - Never add a run and never make a run longer, anywhere in `upcoming`.
-- Use `kind: period`. Keep the reason warm and short, with no dates and no medical claims, e.g. "Your body's working harder than usual right now. We swapped Friday's tempo for an easy effort. The intensity comes back next week."
+- Use `kind: period`. The workout's `title` never mentions her cycle (it shows in notifications), e.g. "Easy run 30 min". Keep the reason warm and short, with no dates and no medical claims, e.g. "Your body's working harder than usual right now. We swapped Friday's tempo for an easy effort. The intensity comes back next week."
 
 Without `easy_days`, the cycle is background only: never a reason to change the plan, and never a reason to make anything harder.
 

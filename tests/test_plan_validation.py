@@ -727,3 +727,15 @@ def test_around_her_period_the_next_3_days_must_be_eased_and_no_run_made_longer_
     # A check-in keeps its own checks: the same cycle never holds its week easy.
     check_in = dict(_check_in_night("busy", upcoming=[_upcoming("w-3", "2026-11-25", 1, "intervals")]), cycle=cycle)
     assert not any("eased days" in problem for problem in check_check_in(_check_in_reply(), check_in))
+
+
+@pytest.mark.parametrize("title", ["Period easy run 30 min", "Luteal easy run", "Easy cycle run"])
+def test_an_eased_run_whose_title_names_her_cycle_is_refused_without_echoing_the_title(title):
+    # [A4] The title goes into the daily reminder push and the watch sync's log lines, so it never names her cycle.
+    reply = sample_adjustment(dict(_EASED_FOR_PERIOD, workout=dict(_EASED_FOR_PERIOD["workout"], title=title)))
+    situation = dict(_poor_recovery_night(poor=False), cycle=_CYCLE_EASED)
+
+    problems = check_adjustment(reply, situation)
+
+    assert problems, "a title naming her cycle was accepted"
+    assert not any(title.lower() in problem.lower() for problem in problems), problems

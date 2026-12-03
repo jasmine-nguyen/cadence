@@ -1574,6 +1574,30 @@ def test_a_failed_daily_read_judges_recovery_from_the_days_saved_on_earlier_nigh
         "fatigue"]
 
 
+def _period_night(database, monkeypatch, days_since_start, ahead):
+    """A quiet weekday night with her last period start `days_since_start` days back (None: none logged), one 30-min
+    plan run `ahead` (days ahead, session type) and a coach that eases it to an easy run with kind `period`.
+    Returns (user_id, today, the run's day, the start day or None, the coach)."""
+    from backend.menstrual_cycle import add_period_start
+    from tests.support.plan_replies import easy_run_workout
+
+    today = _weekday_today()
+    monday = today - timedelta(days=today.weekday())
+    days_ahead, session_type = ahead
+    hard_day = today + timedelta(days=days_ahead)
+    user_id, _ = seed_user_with_plan(database, dict(
+        day=hard_day.isoformat(), workout_id="hard", title="Hard run", session_type=session_type,
+        planned_duration_s=1800, steps_json=json.dumps(easy_run_steps(30))), start_date=monday.isoformat())
+    start = None if days_since_start is None else today - timedelta(days=days_since_start)
+    if start is not None:
+        add_period_start(database, user_id, start, datetime.now(MELBOURNE))
+    FakeCorosCalendar().install(monkeypatch)
+    eased = easy_run_workout(hard_day, (hard_day - monday).days // 7 + 1, 20)  # 30 min in all, as planned
+    coach = FakeClient(text=json.dumps(sample_adjustment(change(
+        "modify", "hard", hard_day.isoformat(), hard_day.isoformat(), workout=eased, kind="period"))))
+    return user_id, today, hard_day, start, coach
+
+
 PERIOD_NIGHTS = {
     # (days since her last logged start, or None for none logged; the plan's run: days ahead and session type;
     #  whether the coach is asked)
@@ -1593,25 +1617,10 @@ def test_late_luteal_or_period_days_1_2_ask_the_coach_to_ease_a_hard_session_in_
     # an otherwise quiet weekday night; the coach eases it to an easy run, saved as kind `period`. Outside that
     # window, with only a long run ahead, or with nothing logged, nobody is asked. Nothing about her cycle
     # (phase, the word period, the start date) is ever printed.
-    from backend.menstrual_cycle import add_period_start
     from backend.nightly import run_nightly
-    from tests.support.plan_replies import easy_run_workout
 
     database = backend_db[0]
-    today = _weekday_today()
-    monday = today - timedelta(days=today.weekday())
-    days_ahead, session_type = ahead
-    hard_day = today + timedelta(days=days_ahead)
-    user_id, _ = seed_user_with_plan(database, dict(
-        day=hard_day.isoformat(), workout_id="hard", title="Hard run", session_type=session_type,
-        planned_duration_s=1800, steps_json=json.dumps(easy_run_steps(30))), start_date=monday.isoformat())
-    start = None if days_since_start is None else today - timedelta(days=days_since_start)
-    if start is not None:
-        add_period_start(database, user_id, start, datetime.now(MELBOURNE))
-    FakeCorosCalendar().install(monkeypatch)
-    eased = easy_run_workout(hard_day, (hard_day - monday).days // 7 + 1, 20)  # 30 min in all, as planned
-    coach = FakeClient(text=json.dumps(sample_adjustment(change(
-        "modify", "hard", hard_day.isoformat(), hard_day.isoformat(), workout=eased, kind="period"))))
+    user_id, today, hard_day, start, coach = _period_night(database, monkeypatch, days_since_start, ahead)
 
     result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=coach)
 
@@ -1628,3 +1637,23 @@ def test_late_luteal_or_period_days_1_2_ask_the_coach_to_ease_a_hard_session_in_
         assert logged not in out, logged
     if start is not None:
         assert start.isoformat() not in out
+
+
+def test_a_practice_run_in_the_easing_window_previews_the_ask_but_asks_no_one_saves_nothing_and_prints_no_cycle_data(
+    backend_db, monkeypatch, capsys
+):
+    # [A3] A practice run on a flagged period night says it would ask the planner, never calls it, writes no
+    # adjustment and prints nothing about her cycle.
+    from backend.nightly import run_nightly
+
+    database = backend_db[0]
+    user_id, today, _, start, coach = _period_night(database, monkeypatch, 25, (1, "intervals"))
+
+    result = run_nightly(database, CREDS, user_id, today, client=coach, practice=True)
+
+    assert (result.needs_planner, coach.calls) == (True, [])
+    assert database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,)) == []
+    out = capsys.readouterr().out.lower()
+    assert "would ask the planner" in out
+    for logged in ("period", "luteal", "follicular", "cycle", start.isoformat()):
+        assert logged not in out, logged

@@ -5,6 +5,7 @@ Problems name only dates, workout ids, session types, minutes and rules, never h
 because they are sent back to the planner for its one retry.
 """
 
+import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 
@@ -13,6 +14,8 @@ from backend.workout_steps import block_seconds
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
+# A workout title goes into the reminder push and the watch sync's log lines, so it never names her cycle.
+_CYCLE_WORDS = re.compile(r"period|luteal|follicular|cycle|menstru|ovulat|\bpms\b", re.IGNORECASE)
 # Every other session type is a run, including the database's own types (`run`, `walk`, `long`) in an adjustment.
 NON_RUN_SESSION_TYPES = ("strength", "rest", "cross_training")
 
@@ -354,6 +357,10 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     if cycle_days and not recovery.get("poor") and "check_in" not in situation:
         easy_until = _date(today) + timedelta(days=cycle_days + 1)
         problems += _easy_only_problems(applied, upcoming, after, "in the eased days", easy_until.isoformat())
+    # Never repeat the title: the problem goes into the retry prompt and error output.
+    problems += [f"change {index + 1}: the title must not mention her cycle"
+                 for index, change in enumerate(changes)
+                 if change["workout"] is not None and _CYCLE_WORDS.search(change["workout"]["title"])]
     return problems
 
 
