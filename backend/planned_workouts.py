@@ -47,9 +47,22 @@ _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
 
 def read_active_plan(database: Database, user_id: str) -> dict | None:
     """The user's active plan (id, start_date, target_date, days_per_week, strength_days_per_week), or None; a paused
-    one isn't."""
+    one isn't. Use it for what only runs while the plan is live (the coach, reminders, skips); `read_current_plan`
+    for what a paused plan still shows or blocks."""
     rows = database.execute("SELECT id, start_date, target_date, days_per_week, strength_days_per_week FROM plans"
                             " WHERE user_id = ? AND status = 'active'", (user_id,))
+    return rows[0] if rows else None  # at most one: the one_active_plan index
+
+
+def read_current_plan(database: Database, user_id: str) -> dict | None:
+    """The user's active or paused plan (id, goal_type, status, start_date, weeks_total, paused_on, target_date,
+    days_per_week, strength_days_per_week), or None. Use it where a paused plan still counts (screens, a new plan's
+    clash check); `read_active_plan` where it doesn't."""
+    rows = database.execute(
+        "SELECT id, goal_type, status, start_date, weeks_total, paused_on, target_date, days_per_week,"
+        " strength_days_per_week FROM plans WHERE user_id = ? AND status IN ('active', 'paused')",
+        (user_id,),
+    )
     return rows[0] if rows else None  # at most one: the one_active_plan index
 
 
@@ -185,6 +198,16 @@ def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_
     """Her runs outside the plan from first_day to last_day, with read_plan_workouts' columns: runs she added (still
     planned or done) and the done one-offs saved for stray runs. Skipped and missed ones are left out."""
     return database.execute(_AD_HOC_ROWS_SQL, (user_id, first_day, last_day))
+
+
+def read_done_runs(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """Every done run from first_day to last_day (ISO dates), plan runs and one-offs alike, by date: its
+    `scheduled_date`, actuals (`actual_distance_km`, `actual_duration_s`, `actual_avg_hr`) and `session_type`."""
+    return database.execute(
+        "SELECT scheduled_date, actual_distance_km, actual_duration_s, actual_avg_hr, session_type FROM workouts"
+        " WHERE user_id = ? AND status = 'done' AND scheduled_date BETWEEN ? AND ? ORDER BY scheduled_date",
+        (user_id, first_day, last_day),
+    )
 
 
 DAY_PREFERENCE = ("done", "planned", "missed")

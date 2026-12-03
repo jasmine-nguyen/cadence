@@ -172,17 +172,6 @@ export interface ActivityHistory {
 /** One run's page from the server: distance, pace and splits in `units`. */
 export type ActivityDetail = Activity & { units: Units };
 
-// --- Insights ----------------------------------------------------------------
-export interface InsightsData {
-  ready: boolean;
-  consistency: { done: number; total: number; streak: number };
-  weeklyVolume: { km: string; deltaPct: string; bars: number[] };
-  easyPct: number;
-  recovery: { restHr: string; hrv: string; sleep: string; readiness: string };
-  benchmark: { value: string; delta: string };
-  shoe: { name: string; km: number; threshold: number };
-}
-
 // --- Settings ----------------------------------------------------------------
 export type Units = 'km' | 'mi';
 

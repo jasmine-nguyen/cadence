@@ -23,6 +23,7 @@ from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
 from backend.db import Database
 from backend.distance_units import read_units
+from backend.insights_summary import build_insights
 from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
@@ -180,6 +181,11 @@ def get_today(database: Database, request: Request) -> Response:
             "SELECT coros_synced_at FROM users WHERE id = ?", (user_id,)
         )[0]["coros_synced_at"]
     return Response(200, today)
+
+
+def get_insights(database: Database, request: Request) -> Response:
+    """The Insights screen, for this week in her time zone. Writes nothing."""
+    return Response(200, build_insights(database, request.user_id, _user_today(database, request.user_id)))
 
 
 def get_workout(database: Database, request: Request) -> Response:
@@ -484,6 +490,7 @@ ROUTES: dict[str, Handler] = {
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
+    "GET /insights": get_insights,
     "POST /workouts": post_workout,
     "GET /workouts/{id}": get_workout,
     "GET /weather/{date}": get_weather,

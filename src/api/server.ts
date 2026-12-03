@@ -160,6 +160,37 @@ export function fetchActivity(id: string): Promise<ActivityDetail> {
   return serverFetch<ActivityDetail>(`/activities/${encodeURIComponent(id)}`);
 }
 
+/** A metric the server can't show yet (not enough data): the app draws it locked. */
+export type Locked = { dataReady: false };
+
+export interface InsightsReply {
+  /** Her local date (ISO); "this week" is the Monday–Sunday around it. */
+  today: string;
+  /** This week's plan runs (skipped ones left out), planned runs done in a row, and plan runs done so far. */
+  consistency: Locked | { dataReady: true; done: number; total: number; streak: number; doneInPlan: number };
+  /** Km of every done run. `deltaPct` is null when this week or last week has none. */
+  weeklyVolume:
+    | Locked
+    | { dataReady: true; km: number; lastWeekKm: number; deltaPct: number | null; weeks: [number, number, number] };
+  /** Share of this week's easy-intent running time with an average heart rate in the easy band. */
+  easyEffort: Locked | { dataReady: true; pct: number };
+  /** Latest resting HR and HRV of the last 7 days; readiness is null without data today or yesterday. */
+  recovery:
+    | Locked
+    | {
+        dataReady: true;
+        restHr: number | null;
+        hrv: number | null;
+        readiness: "good_to_go" | "take_it_easy" | null;
+      };
+  /** Locked until the benchmark result is saved (CAD-73). */
+  benchmark: Locked;
+}
+
+export function fetchInsights(): Promise<InsightsReply> {
+  return serverFetch<InsightsReply>("/insights");
+}
+
 export interface TodayWorkout {
   id: string;
   title: string;

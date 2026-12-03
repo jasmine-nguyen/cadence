@@ -1,0 +1,273 @@
+"""The Insights screen's reply (`backend/insights_summary.py`), read-only from saved runs.
+
+Seam: `build_insights(database, user_id, today)`. Only the database is a real boundary here
+(`backend_db`: local SQLite and fake Turso).
+"""
+
+from datetime import date, datetime, timezone
+
+import pytest
+
+from backend.insights_summary import build_insights
+from backend.recovery_signals import save_daily_signals
+from tests.support.core_rows import new_id, seed_user_with_plan, user_row, workout_row
+
+TODAY = date(2026, 12, 3)  # a Thursday: this week is Mon 30 Nov to Sun 6 Dec
+
+
+def test_consistency_counts_this_weeks_plan_runs_and_the_run_streak_and_volume_sums_every_done_run_per_week(
+    backend_db,
+):
+    database, backend_name, _, _ = backend_db
+    user_id, plan_id = seed_user_with_plan(
+        database,
+        # Two weeks ago (16–22 Nov): 5.0 km. The missed run ends the streak.
+        dict(day="2026-11-17", status="done", actual_distance_km=3.0),
+        dict(day="2026-11-19", status="missed"),
+        dict(day="2026-11-21", status="done", actual_distance_km=2.0),
+        # Last week (23–29 Nov): 10.0 km, a one-off included. Skipped runs don't break the streak.
+        dict(day="2026-11-24", status="done", actual_distance_km=4.0),
+        dict(day="2026-11-26", status="skipped"),
+        dict(plan_id=None, day="2026-11-28", status="done", title="Added run", actual_distance_km=2.0),
+        dict(day="2026-11-29", status="done", actual_distance_km=4.0),  # Sunday: still last week
+        # This week: 7.0 km. Plan runs: 2 done of 4 (the skipped one is a rest day, the one-off is outside).
+        dict(day="2026-11-30", status="done", actual_distance_km=3.0),  # Monday: this week
+        dict(day="2026-12-01", status="skipped"),
+        dict(plan_id=None, day="2026-12-01", status="done", title="Added run", actual_distance_km=1.5),
+        dict(day="2026-12-02", status="done", actual_distance_km=2.5),
+        dict(day="2026-12-03"),  # today, still planned: passed over by the streak
+        dict(day="2026-12-05"),
+    )
+    stranger = new_id()
+    database.batch([
+        user_row(stranger),
+        workout_row(stranger, None, day="2026-12-02", status="done", actual_distance_km=9.0),
+    ])
+
+    insights = build_insights(database, user_id, TODAY)
+
+    consistency = insights["consistency"]
+    assert consistency["dataReady"] is True, backend_name
+    assert (consistency["done"], consistency["total"]) == (2, 4)
+    assert consistency["streak"] == 5  # 2 Dec, 30 Nov, 29 Nov, 24 Nov, 21 Nov; the 19 Nov miss stops it
+    assert consistency["doneInPlan"] == 6  # every plan run done so far (17 Nov too), one-offs left out
+
+    volume = insights["weeklyVolume"]
+    assert volume["dataReady"] is True
+    assert volume["km"] == pytest.approx(7.0)
+    assert volume["lastWeekKm"] == pytest.approx(10.0)
+    assert volume["deltaPct"] == -30
+    assert volume["weeks"] == pytest.approx([5.0, 10.0, 7.0])  # two weeks ago, last week, this week
+
+    assert insights["benchmark"] == {"dataReady": False}  # CAD-73 saves the benchmark result
+    assert insights["today"] == "2026-12-03"
+
+    # A new user with no plan and only this week's runs: both cards stay locked.
+    newcomer = new_id()
+    database.batch([
+        user_row(newcomer),
+        workout_row(newcomer, None, day="2026-12-01", status="done", title="Added run", actual_distance_km=2.0),
+    ])
+    locked = build_insights(database, newcomer, TODAY)
+    assert locked["consistency"] == {"dataReady": False}
+    assert locked["weeklyVolume"]["dataReady"] is False
+    assert locked["benchmark"] == {"dataReady": False}
+
+
+@pytest.mark.parametrize("runs, expected", [
+    # No run this week: no "−100%", the app says "No runs yet this week".
+    ([("2026-11-25", 4.0)], {"km": 0.0, "lastWeekKm": 4.0, "deltaPct": None, "weeks": [0.0, 4.0, 0.0]}),
+    # Only a run a month ago, older than the 3 bars: still unlocked, and the app says "none last wk".
+    ([("2026-11-02", 3.0), ("2026-12-01", 2.0)],
+     {"km": 2.0, "lastWeekKm": 0.0, "deltaPct": None, "weeks": [0.0, 0.0, 2.0]}),
+])
+def test_weekly_volume_has_no_change_when_either_week_has_no_runs_and_unlocks_on_any_earlier_run(
+    backend_db, runs, expected,
+):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database, *[dict(day=day, status="done", actual_distance_km=km) for day, km in runs])
+
+    volume = build_insights(database, user_id, TODAY)["weeklyVolume"]
+
+    assert volume == {"dataReady": True, **expected}
+
+
+@pytest.mark.parametrize("plan_status, rows, expected", [
+    # [A1] A past run still planned (never saved) is passed over like a skip, not a break.
+    ("active", [dict(day="2026-11-24", status="done"), dict(day="2026-11-26"),
+                dict(day="2026-12-01", status="done")], {"done": 1, "total": 1, "streak": 2, "doneInPlan": 2}),
+    # [A2] A replaced row (a plan change) is neither counted in the week nor breaks the streak.
+    ("active", [dict(day="2026-11-30", status="done"), dict(day="2026-12-01", status="replaced"),
+                dict(day="2026-12-02", status="done")], {"done": 2, "total": 2, "streak": 2, "doneInPlan": 2}),
+    # [A3] A missed run as the newest past row: streak 0, still counted in the week's total.
+    ("active", [dict(day="2026-11-30", status="done"), dict(day="2026-12-02", status="missed")],
+     {"done": 1, "total": 2, "streak": 0, "doneInPlan": 1}),
+    # [A4] A paused plan still shows this week's rows.
+    ("paused", [dict(day="2026-11-30", status="done"), dict(day="2026-12-04")],
+     {"done": 1, "total": 2, "streak": 1, "doneInPlan": 1}),
+])
+def test_consistency_passes_over_unsaved_and_replaced_runs_and_shows_a_paused_plan(
+    backend_db, plan_status, rows, expected,
+):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database, *rows, status=plan_status)
+
+    assert build_insights(database, user_id, TODAY)["consistency"] == {"dataReady": True, **expected}
+
+
+def test_consistency_stays_locked_after_the_plan_is_finished(backend_db):
+    # [A5] Only an active or paused plan counts: a finished plan's runs show no consistency.
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database, dict(day="2026-11-30", status="done"), status="finished")
+
+    assert build_insights(database, user_id, TODAY)["consistency"] == {"dataReady": False}
+
+
+@pytest.mark.parametrize("today, runs, weeks", [
+    # [A6] On Sunday the week is still the Monday before: Sunday's and Monday's runs are this week.
+    (date(2026, 12, 6), [("2026-11-29", 1.0), ("2026-11-30", 2.0), ("2026-12-06", 3.0)], [0.0, 1.0, 5.0]),
+    # [A7] On Monday, yesterday (Sunday) is last week and the Sunday before is two weeks ago.
+    (date(2026, 11, 30), [("2026-11-22", 1.0), ("2026-11-29", 2.0), ("2026-11-30", 3.0)], [1.0, 2.0, 3.0]),
+    # [A8] A done run saved without a distance adds nothing instead of failing the screen.
+    (TODAY, [("2026-11-24", 4.0), ("2026-12-01", None), ("2026-12-02", 2.0)], [0.0, 4.0, 2.0]),
+])
+def test_weekly_volume_puts_runs_in_monday_to_sunday_weeks_and_skips_missing_distances(
+    backend_db, today, runs, weeks,
+):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database, *[dict(day=day, status="done", actual_distance_km=km) for day, km in runs])
+
+    volume = build_insights(database, user_id, today)["weeklyVolume"]
+
+    assert volume["dataReady"] is True
+    assert volume["weeks"] == pytest.approx(weeks)
+
+
+def test_weekly_volume_leaves_out_runs_that_were_not_done(backend_db):
+    # [A9] Missed, skipped and still-planned runs neither unlock the card nor add distance.
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database,
+        dict(day="2026-11-24", status="missed", actual_distance_km=5.0),
+        dict(day="2026-11-25", status="skipped", actual_distance_km=5.0),
+        dict(day="2026-12-01", status="done", actual_distance_km=2.0),
+        dict(day="2026-12-02", status="missed", actual_distance_km=5.0),
+    )
+    assert build_insights(database, user_id, TODAY)["weeklyVolume"] == {"dataReady": False}
+
+    database.execute(*workout_row(user_id, None, day="2026-11-26", status="done", title="Added run",
+                                  actual_distance_km=3.0))
+    volume = build_insights(database, user_id, TODAY)["weeklyVolume"]
+    assert (volume["km"], volume["lastWeekKm"], volume["deltaPct"]) == (2.0, 3.0, -33)
+
+
+def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_heart_rate_in_the_easy_band(backend_db):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(
+        database,
+        # This week. Easy: 1800 s at 135 bpm (the band's top) and a one-off's 1200 s at 130 bpm.
+        dict(day="2026-11-30", status="done", session_type="easy_run", actual_avg_hr=135, actual_duration_s=1800),
+        dict(plan_id=None, day="2026-12-01", status="done", title="Added run", actual_avg_hr=130,
+             actual_duration_s=1200),
+        # Not easy: 1000 s at 136 bpm.
+        dict(day="2026-12-02", status="done", session_type="easy_run", actual_avg_hr=136, actual_duration_s=1000),
+        # Left out: hard sessions and the benchmark (meant to be hard), and a run with no heart rate.
+        # (One live plan run a day, so the no-HR run is an added run sharing the benchmark's day.)
+        dict(day="2026-12-01", status="done", session_type="intervals", actual_avg_hr=150, actual_duration_s=2000),
+        dict(day="2026-12-03", status="done", session_type="benchmark", actual_avg_hr=160, actual_duration_s=300),
+        dict(plan_id=None, day="2026-12-03", status="done", title="Added run", actual_avg_hr=None,
+             actual_duration_s=900),
+        # Last week: not counted.
+        dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=170, actual_duration_s=5000),
+    )
+
+    easy = build_insights(database, user_id, TODAY)["easyEffort"]
+
+    assert easy["dataReady"] is True
+    assert easy["pct"] == 75  # 3000 of 4000 s
+
+    # Only a hard session this week and an easy run last week: nothing easy-intent this week to judge yet.
+    hard_only, _ = seed_user_with_plan(
+        database,
+        dict(day="2026-12-01", status="done", session_type="intervals", actual_avg_hr=150, actual_duration_s=2000),
+        dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=130, actual_duration_s=1800),
+    )
+    assert build_insights(database, hard_only, TODAY)["easyEffort"]["dataReady"] is False
+
+
+def _night(day, sleep_hrv=31.6, rhr=57):
+    return {"date": day, "sleep_hrv": sleep_hrv, "hrv_baseline": 30.4, "hrv_range": [24, 27, 33, 37], "rhr": rhr,
+            "training_load": 42, "load_ratio": 1.0}
+
+
+@pytest.mark.parametrize("nights, expected", [
+    # Two nights of watch data: still locked.
+    ([_night("2026-12-02"), _night("2026-12-03")], {"dataReady": False}),
+    # Three nights: unlocked. Resting HR falls back to the latest night that has one; HRV is today's, rounded.
+    ([_night("2026-12-01", rhr=55), _night("2026-12-02", rhr=58), _night("2026-12-03", sleep_hrv=32.4, rhr=None)],
+     {"dataReady": True, "restHr": 58, "hrv": 32, "readiness": "good_to_go"}),
+    # Two low-HRV nights (under 90% of the baseline): the coach's own rule says poor, so take it easy.
+    ([_night("2026-12-01"), _night("2026-12-02", sleep_hrv=25.0), _night("2026-12-03", sleep_hrv=26.0)],
+     {"dataReady": True, "restHr": 57, "hrv": 26, "readiness": "take_it_easy"}),
+    # Three nights, but none today or yesterday: no readiness rather than a stale "good to go".
+    ([_night("2026-11-27"), _night("2026-11-28"), _night("2026-11-29")],
+     {"dataReady": True, "restHr": 57, "hrv": 32, "readiness": None}),
+])
+def test_recovery_unlocks_after_three_nights_and_reads_readiness_from_the_coachs_recovery_rule(
+    backend_db, nights, expected,
+):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database)
+    save_daily_signals(database, user_id, nights, datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
+
+    assert build_insights(database, user_id, TODAY)["recovery"] == expected
+
+
+@pytest.mark.parametrize("runs, expected", [
+    # Long runs and walk/run sessions are easy-intent; 90 bpm sits under the band.
+    ([dict(session_type="long_easy_run", actual_avg_hr=140, actual_duration_s=3000),
+      dict(session_type="walk_run", actual_avg_hr=90, actual_duration_s=1000)],
+     {"dataReady": True, "pct": 25}),
+    # A run with no duration says nothing about time kept easy.
+    ([dict(session_type="easy_run", actual_avg_hr=170, actual_duration_s=None),
+      dict(session_type="easy_run", actual_avg_hr=120, actual_duration_s=1200)],
+     {"dataReady": True, "pct": 100}),
+])
+def test_easy_effort_counts_only_easy_intent_runs_with_a_heart_rate_and_a_duration(backend_db, runs, expected):
+    database = backend_db[0]
+    days = ["2026-11-30", "2026-12-01", "2026-12-02"]
+    user_id, _ = seed_user_with_plan(
+        database, *[dict(run, day=day, status="done") for run, day in zip(runs, days)])
+
+    assert build_insights(database, user_id, TODAY)["easyEffort"] == expected
+
+
+@pytest.mark.parametrize("nights, expected", [
+    # A night 7 days back is outside the window: two nights inside it, still locked.
+    ([_night("2026-11-26"), _night("2026-12-02"), _night("2026-12-03")], {"dataReady": False}),
+    # The window's first day (6 days back) counts.
+    ([_night("2026-11-27"), _night("2026-12-02"), _night("2026-12-03")],
+     {"dataReady": True, "restHr": 57, "hrv": 32, "readiness": "good_to_go"}),
+    # A day with only training load isn't a night of recovery data.
+    ([_night("2026-12-01", sleep_hrv=None, rhr=None), _night("2026-12-02"), _night("2026-12-03")],
+     {"dataReady": False}),
+    # Data up to yesterday (none today yet) still gives a readiness.
+    ([_night("2026-11-30"), _night("2026-12-01"), _night("2026-12-02")],
+     {"dataReady": True, "restHr": 57, "hrv": 32, "readiness": "good_to_go"}),
+    # Only HRV saved: resting HR shows as missing, not 0.
+    ([_night("2026-12-01", rhr=None), _night("2026-12-02", rhr=None), _night("2026-12-03", rhr=None)],
+     {"dataReady": True, "restHr": None, "hrv": 32, "readiness": "good_to_go"}),
+])
+def test_recovery_counts_nights_with_resting_hr_or_hrv_inside_the_last_seven_days(backend_db, nights, expected):
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database)
+    stranger = new_id()
+    database.batch([user_row(stranger)])
+    # Another user's nights never unlock hers.
+    save_daily_signals(database, stranger, [_night("2026-12-01"), _night("2026-12-02"), _night("2026-12-03")],
+                       datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
+    save_daily_signals(database, user_id, nights, datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
+
+    assert build_insights(database, user_id, TODAY)["recovery"] == expected

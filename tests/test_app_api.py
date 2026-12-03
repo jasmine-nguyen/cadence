@@ -2320,6 +2320,32 @@ def test_weather_is_the_melbourne_forecast_at_her_reminder_time_else_6pm_and_any
         assert (failed.status, failed.body) == (503, {"error": "weather unavailable"}), case
 
 
+def test_insights_are_served_only_to_the_allowed_login_for_this_week_in_her_time_zone(backend_db, monkeypatch):
+    # 14:30 UTC on Sunday 29 Nov is 01:30 on Monday 30 Nov in Melbourne: Sunday's run is last week.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 29, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-29", status="done", actual_distance_km=4.0),
+        workout_row(sub, plan_id, day="2026-11-30", status="done", actual_distance_km=3.0),
+        workout_row(sub, plan_id, day="2026-12-02"),
+    ])
+
+    stranger = handle_request(database, "GET", "/insights", _claims(new_id(), email="x@example.test"), None, JAS_EMAIL)
+    assert (stranger.status, stranger.body) == (403, {"error": "not allowed"})
+
+    response = handle_request(database, "GET", "/insights", _claims(sub), None, JAS_EMAIL)
+
+    assert response.status == 200
+    assert response.body["today"] == "2026-11-30"
+    assert {k: response.body["consistency"][k] for k in ("dataReady", "done", "total")} == {
+        "dataReady": True, "done": 1, "total": 2,
+    }
+    volume = response.body["weeklyVolume"]
+    assert (volume["dataReady"], volume["km"], volume["lastWeekKm"]) == (True, 3.0, 4.0)
+
+
 PERIOD_STARTS = "/period" + "-starts"
 
 

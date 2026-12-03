@@ -13,9 +13,14 @@ export function formatClock(seconds: number): string {
   return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, '0')}` : mmss;
 }
 
+/** The number alone, "2.0" (km) / "1.3" (mi), for screens that style the unit apart. */
+export function distanceValue(km: number, units: Units): string {
+  return perUnit(km, units).toFixed(1);
+}
+
 /** "2.0 km" / "1.3 mi". */
 export function formatDistance(km: number, units: Units): string {
-  return `${perUnit(km, units).toFixed(1)} ${units}`;
+  return `${distanceValue(km, units)} ${units}`;
 }
 
 /** A distance she picked in her units, as km for the server (2 dp, e.g. 2 mi → 3.22). */

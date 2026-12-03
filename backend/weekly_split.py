@@ -7,6 +7,7 @@ are rest days. The app's matching rules are in `src/state/weeklySplit.ts`: chang
 from dataclasses import dataclass
 
 from backend.db import Database
+from backend.planned_workouts import read_current_plan
 
 MAX_TRAINING_DAYS = 6  # at least one rest day
 # More than 4 run days can't avoid three runs in a row week after week, which the reply checks refuse.
@@ -51,11 +52,7 @@ def check_weekly_split(run_days, strength_days) -> WeeklySplit:
 
 def read_weekly_split(database: Database, user_id: str) -> WeeklySplit | None:
     """The current (active or paused) plan's split, None without one. Raises WeeklySplitError if it's bad."""
-    rows = database.execute(
-        "SELECT days_per_week, strength_days_per_week FROM plans"
-        " WHERE user_id = ? AND status IN ('active', 'paused')",  # at most one: the one_active_plan index
-        (user_id,),
-    )
-    if not rows:
+    plan = read_current_plan(database, user_id)
+    if not plan:
         return None
-    return check_weekly_split(rows[0]["days_per_week"], rows[0]["strength_days_per_week"])
+    return check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"])
