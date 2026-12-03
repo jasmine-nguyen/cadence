@@ -729,13 +729,36 @@ def test_around_her_period_the_next_3_days_must_be_eased_and_no_run_made_longer_
     assert not any("eased days" in problem for problem in check_check_in(_check_in_reply(), check_in))
 
 
-@pytest.mark.parametrize("title", ["Period easy run 30 min", "Luteal easy run", "Easy cycle run"])
-def test_an_eased_run_whose_title_names_her_cycle_is_refused_without_echoing_the_title(title):
+CYCLE_TITLES = {
+    # [A4] (new title, the night's cycle summary or None for none): every adjustment, in the eased days or not.
+    "period": ("Period easy run 30 min", _CYCLE_EASED),
+    "luteal": ("Luteal easy run", _CYCLE_EASED),
+    "cycle": ("Easy cycle run", _CYCLE_EASED),
+    "menstrual": ("Menstrual phase easy", _CYCLE_EASED),
+    "pms_whole_word": ("PMS-friendly jog", _CYCLE_EASED),
+    "ovulation_outside_the_eased_days": ("Ovulation easy run", {"phase": "follicular", "period_expected_in_days": 14}),
+    "follicular_with_no_cycle_summary": ("Follicular easy run", None),
+}
+
+
+@pytest.mark.parametrize("title, cycle", CYCLE_TITLES.values(), ids=CYCLE_TITLES)
+def test_an_eased_run_whose_title_names_her_cycle_is_refused_without_echoing_the_title(title, cycle):
     # [A4] The title goes into the daily reminder push and the watch sync's log lines, so it never names her cycle.
     reply = sample_adjustment(dict(_EASED_FOR_PERIOD, workout=dict(_EASED_FOR_PERIOD["workout"], title=title)))
-    situation = dict(_poor_recovery_night(poor=False), cycle=_CYCLE_EASED)
+    situation = dict(_poor_recovery_night(poor=False), **({"cycle": cycle} if cycle else {}))
 
     problems = check_adjustment(reply, situation)
 
     assert problems, "a title naming her cycle was accepted"
     assert not any(title.lower() in problem.lower() for problem in problems), problems
+
+
+def test_a_check_in_reply_whose_title_names_her_cycle_is_refused():
+    # [A5] A check-in's changes go to the push and the watch too: the same title rule holds there.
+    eased = easy_run_workout(date(2026, 11, 26), 1, 25)
+    reply = _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="missed",
+                                   workout=dict(eased, title="Luteal recovery jog")))
+
+    problems = check_check_in(reply, _check_in_night("busy"))
+
+    assert any("title must not mention her cycle" in problem for problem in problems), problems
