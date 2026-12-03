@@ -20,6 +20,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from backend.coros_client import MELBOURNE
 from backend.db import Database
+from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
@@ -120,7 +121,7 @@ def example_situations(today: date) -> dict[str, dict]:
         "normal": _night(today, "done", _NORMAL_DAILY),
         "missed_run": _night(today, "missed", _NORMAL_DAILY),
         "period_soon": _night(sunday, "done", _NORMAL_DAILY,
-                              cycle={"phase": "luteal", "period_expected_in_days": 2}),
+                              cycle={"phase": "luteal", "period_expected_in_days": 2, "easy_days": 3}),
         "low_recovery": _night(today, "missed", _LOW_DAILY),
         "sunday_review": _night(sunday, "done", _NORMAL_DAILY),
         "skipped_too_busy": _night(today, "skipped", _NORMAL_DAILY, skip_reason="too-busy"),
@@ -147,8 +148,10 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
                     check_in: dict | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
-    and only what the planner needs: no heart rate or activity ids for unplanned runs, no cycle (no source yet).
-    Recovery is the plain-code summary of the saved last 7 days (`recovery`), never the raw days.
+    and only what the planner needs: no heart rate or activity ids for unplanned runs. Recovery is the plain-code
+    summary of the saved last 7 days (`recovery`), never the raw days; her cycle likewise (`cycle`, from her logged
+    period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
+    check-in, absent with no summary). Period life events stay out: their dates are cycle data.
     Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
@@ -223,7 +226,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                    if row["plan_id"] in (plan["id"], None)]
     life_events = database.execute(
         "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
-        " AND (end_date IS NULL OR end_date >= ?) ORDER BY start_date", (user_id, today.isoformat(), today.isoformat()))
+        " AND (end_date IS NULL OR end_date >= ?) AND kind != 'period' ORDER BY start_date",
+        (user_id, today.isoformat(), today.isoformat()))
     situation = {
         "today": today.isoformat(),
         "is_sunday": today.weekday() == 6,
@@ -246,6 +250,9 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         ],
         "skipped_runs": skipped_runs,
     }
+    cycle = summarise_cycle(read_period_starts(database, user_id), today) if check_in is None else None
+    if cycle is not None:
+        situation["cycle"] = cycle
     if check_in is not None:
         situation["check_in"] = dict(check_in, **_restart_facts(database, user_id, plan, today, split.run_days))
     if back is not None:

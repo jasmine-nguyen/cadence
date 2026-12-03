@@ -6,8 +6,10 @@ links it made between them, saves each workout's result (done with its actuals, 
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
 without splits), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
-code (`summarise_recovery`, never printed), and decides whether the planner is needed (a Sunday, a missed run, a run
-she skipped today in the app, poor recovery with a hard session, benchmark or long run in the next 3 days), or a night
+code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
+never printed), and decides whether the planner is needed (a Sunday, a missed run, a run she skipped today in the app,
+poor recovery with a hard session, benchmark or long run in the next 3 days, late luteal or her period's first days
+with a hard session or benchmark in the next 3 days), or a night
 before her first run back from a resume after 14+ days without a run
 (`read_return_from_break`). On a flagged night with an active plan it
 asks the planner and saves its checked changes (once a night). Every night then syncs the COROS
@@ -33,6 +35,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, require_coros_credentials, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
+from backend.menstrual_cycle import cycle_needs_coach, read_period_starts, summarise_cycle
 from backend.plan_adjustment import adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts, read_skipped_workouts
@@ -115,9 +118,11 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     if daily_signals is None:  # tonight's read failed: judge the days saved on earlier nights
         daily_signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
     recovery = summarise_recovery(daily_signals, today)  # never printed: health data
+    cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
     flagged = needs_planner(comparison, today, skipped_today=bool(skipped),
-                            poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery))
+                            poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery),
+                            period_ease=cycle_needs_coach(database, user_id, today, cycle))
     result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
     resumed = None
     if pause.paused:
@@ -168,7 +173,8 @@ def _preview_planner(database: Database, user_id: str) -> None:
 
 def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
                     client, result: NightlyResult) -> str | None:
-    """Ask the planner and print what it changed (no reasons). Returns the failure status, or None."""
+    """Ask the planner and print what it changed (no reasons; a cycle change prints as `ease`, so nothing about her
+    cycle reaches the logs). Returns the failure status, or None."""
     outcome = adjust_tonight(database, creds, user_id, today, comparison, client)
     if not outcome.ok:
         return outcome.status
@@ -179,7 +185,8 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
     if not outcome.changes:
         print("run_nightly: no change")
     for change in outcome.changes:
-        print(f"adjusted: {change['action']} {change['kind']} {change.get('from_date') or '-'} → {change['date']}")
+        kind = "ease" if change["kind"] == "period" else change["kind"]  # health data: the cycle never reaches logs
+        print(f"adjusted: {change['action']} {kind} {change.get('from_date') or '-'} → {change['date']}")
     return None
 
 

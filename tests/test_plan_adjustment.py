@@ -614,9 +614,14 @@ def test_adjust_tonight_asks_nothing_without_an_active_plan(backend_db, plan_sta
     assert (outcome.ok, outcome.status, client.calls) == (True, "skipped", [])
 
 
-def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life_events(backend_db):
+def test_tonights_data_holds_only_this_plans_runs_this_plan_week_todays_life_events_and_her_cycle_without_dates(
+    backend_db
+):
     # [A8] Tuesday 24 Nov, plan week 2 (from Mon 23). Today's run was cut short. Ad-hoc runs, missed runs, last
     # week's runs and runs beyond tomorrow + 6 days stay out; a row with no session type falls back to its type.
+    # Her cycle goes in as phase and days only; a period life event (its dates are cycle data) stays out.
+    from backend.menstrual_cycle import add_period_start
+
     database, user_id, plan_id, ids = _seeded(
         backend_db,
         ("last_week", "2026-11-22", "done"), ("monday", "2026-11-23", "done", "intervals"),
@@ -629,6 +634,7 @@ def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life
         " VALUES (?, ?, ?, ?, ?, '2026-11-19T10:00:00+00:00')", (new_id(), user_id, kind, start, end))
         for kind, start, end in (("sick", "2026-11-23", None), ("injury", "2026-11-20", "2026-11-23"),
                                  ("period", "2026-11-24", "2026-11-26"), ("sick", "2026-11-25", None))])
+    add_period_start(database, user_id, date(2026, 10, 30), datetime(2026, 10, 30, tzinfo=timezone.utc))  # 25 days ago
     comparison = DayComparison(outcomes=[
         WorkoutOutcome(ids["today"], "Easy run", "partial", "act-1", 30.0, 18, None),
         WorkoutOutcome(ids["adhoc_today"], "Easy run", "completed", "act-2", 30.0, 30, None)], extras=[])
@@ -642,8 +648,12 @@ def test_tonights_data_holds_only_this_plans_runs_this_plan_week_and_todays_life
     assert data["week_so_far"] == [{"date": "2026-11-23", "week": 2, "session_type": "intervals"}]
     assert [(u["workout_id"], u["week"], u["session_type"]) for u in data["upcoming"]] == [
         (ids["thu"], 2, "run"), (ids["last_day"], 3, "easy_run")]
-    assert sorted((e["kind"], e["start_date"]) for e in data["life_events"]) == [
-        ("period", "2026-11-24"), ("sick", "2026-11-23")]
+    assert sorted((e["kind"], e["start_date"]) for e in data["life_events"]) == [("sick", "2026-11-23")]
+    assert data["cycle"] == {"phase": "luteal", "period_expected_in_days": 3, "easy_days": 3}
+    # A missed-runs check-in never gets her cycle.
+    check_in = plan_adjustment.build_situation(database, user_id, date(2026, 11, 24), comparison, check_in={
+        "reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
+    assert "cycle" not in check_in
 
 
 def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_is_refused(backend_db):

@@ -103,7 +103,8 @@ def compare_day(
 
 
 def needs_planner(comparison: DayComparison, today: date, skipped_today: bool = False,
-                  poor_recovery: bool = False) -> bool:
-    """True on Sundays (the weekly review), whenever the day didn't go to plan, when she skipped today's run, and
-    with poor recovery and something to ease in the coming days (`poor_recovery_needs_coach`)."""
-    return today.weekday() == 6 or not comparison.all_matched or skipped_today or poor_recovery
+                  poor_recovery: bool = False, period_ease: bool = False) -> bool:
+    """True on Sundays (the weekly review), whenever the day didn't go to plan, when she skipped today's run,
+    with poor recovery and something to ease in the coming days (`poor_recovery_needs_coach`), and around her period
+    with a hard session or benchmark in the coming days (`cycle_needs_coach`)."""
+    return today.weekday() == 6 or not comparison.all_matched or skipped_today or poor_recovery or period_ease

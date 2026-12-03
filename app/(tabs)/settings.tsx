@@ -2,11 +2,32 @@ import React, { useState } from 'react';
 import { View, Pressable, Alert, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, ScreenScroll, Toggle, Slider, GradientTile } from '@/components';
-import { Bell, Clock, Shoe, Ruler, Pause, RefreshCw, ChevronRight } from '@/components/icons';
+import {
+  Bell,
+  Clock,
+  Shoe,
+  Ruler,
+  Pause,
+  RefreshCw,
+  ChevronRight,
+  CalendarPlus,
+  CalendarRange,
+} from '@/components/icons';
+import {
+  addPeriodStart,
+  changePeriodStart,
+  deletePeriodStart,
+  fetchPeriodStarts,
+} from '@/api/server';
+import { useServerData } from '@/api/useServerData';
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
+import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
+import { lastStartLabel, loggedToday, startToMove } from '@/features/periodStarts';
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
 import { usePlanPause } from '@/features/usePlanPause';
+import { useServerChange } from '@/features/useServerChange';
+import { isoDate } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { formatShoeDistance } from '@/state/units';
 import { watchSyncStatus } from '@/state/watchSync';
@@ -23,6 +44,25 @@ export default function SettingsScreen() {
   const [shoeDraft, setShoeDraft] = useState<number | null>(null);
   const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
   const sync = watchSyncStatus(settings.corosSyncedAt, new Date());
+  // Her period starts, newest first; null until loaded (the Cycle rows stay inert until then).
+  const periodStarts = useServerData(fetchPeriodStarts);
+  const starts = periodStarts.data?.starts ?? null;
+  // shortcut: the phone's today, not the server's (her time zone): no reply Settings loads carries it. Differs only
+  // when the phone is set to another time zone; upgrade by adding `today` to GET /period-starts.
+  const today = isoDate(new Date());
+  // A pick fixes her latest start only when it's in the sheet's two weeks; otherwise it logs a new one.
+  const editingStart = starts ? startToMove(starts, today) : null;
+  const [periodOpen, setPeriodOpen] = useState(false);
+  const { run: changeStarts, busy: savingStart } = useServerChange(periodStarts.reload);
+  const saveStart = (call: () => Promise<void>) => {
+    setPeriodOpen(false);
+    void changeStarts(
+      call,
+      "You've already logged that day.",
+      "Couldn't save your period start. Try again.",
+    );
+  };
+  const canLogToday = starts !== null && !loggedToday(starts, today) && !savingStart;
 
   const signOut = () =>
     Alert.alert('Sign out?', 'You can sign back in any time.', [
@@ -112,6 +152,28 @@ export default function SettingsScreen() {
           </Row>
         </Group>
 
+        {/* Cycle: only the days her period started are saved. */}
+        <Group label="Cycle">
+          <Row
+            icon={<CalendarPlus size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+            label="Period started today"
+            onPress={canLogToday ? () => saveStart(() => addPeriodStart()) : undefined}
+            dimmed={!canLogToday}
+            divider
+          >
+            {starts && loggedToday(starts, today) && <Text variant="body" weight="500" color="textSecondary">Logged</Text>}
+          </Row>
+          <Row
+            icon={<CalendarRange size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+            label="Last period start"
+            onPress={starts ? () => setPeriodOpen(true) : undefined}
+          >
+            <Text variant="body" weight="500" color="textSecondary">
+              {starts ? (lastStartLabel(starts, today) ?? 'Not logged') : ''}
+            </Text>
+          </Row>
+        </Group>
+
         {/* Plan */}
         <Group label="Plan">
           <Row
@@ -142,6 +204,16 @@ export default function SettingsScreen() {
           setPauseOpen(false);
           void pause(d);
         }}
+      />
+      <PeriodStartsSheet
+        visible={periodOpen}
+        today={today}
+        editing={editingStart?.date ?? null}
+        onDismiss={() => setPeriodOpen(false)}
+        onPick={(date) =>
+          saveStart(() => (editingStart ? changePeriodStart(editingStart.id, date) : addPeriodStart(date)))
+        }
+        onDelete={() => editingStart && saveStart(() => deletePeriodStart(editingStart.id))}
       />
       <ReminderTimeSheet
         visible={timeOpen}

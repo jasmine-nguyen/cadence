@@ -21,7 +21,7 @@ import { MultiWeek } from '@/features/plan/MultiWeek';
 import { draggable, dropMove, PlanView, toPlanView } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
-import { calendarDay, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
+import { weekdayName } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, screenPadding, alpha } from '@/theme';
@@ -281,7 +281,7 @@ const RULE_MESSAGES: Record<string, string> = {
 function watchNote(reply: RescheduleReply): string {
   const note = `Your watch updates ${reply.watchUpdate === 'tonight' ? 'tonight' : 'tomorrow night'} at 10pm.`;
   if (!reply.stillOnWatch) return note;
-  const weekday = titleCaseWeekday(WEEKDAYS[calendarDay(reply.stillOnWatch).getDay()]);
+  const weekday = weekdayName(reply.stillOnWatch);
   return `${note} Your watch still shows this run on ${weekday}: ignore it.`;
 }
 
