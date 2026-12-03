@@ -463,16 +463,16 @@ export function fetchPeriodStarts(): Promise<PeriodStartsReply> {
 }
 
 /** Log a start: today (her time zone) without a date. 409 when that day is already logged. */
-export function addPeriodStart(date?: string): Promise<PeriodStartsReply> {
-  return serverFetch<PeriodStartsReply>("/period-starts", {
+export function addPeriodStart(date?: string): Promise<void> {
+  return serverFetch<void>("/period-starts", {
     method: "POST",
     body: JSON.stringify(date ? { date } : {}),
   });
 }
 
 /** Fix a start's date, keeping its id. 409 when that day is already logged. */
-export function changePeriodStart(id: string, date: string): Promise<PeriodStartsReply> {
-  return serverFetch<PeriodStartsReply>(`/period-starts/${encodeURIComponent(id)}`, {
+export function changePeriodStart(id: string, date: string): Promise<void> {
+  return serverFetch<void>(`/period-starts/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: JSON.stringify({ date }),
   });

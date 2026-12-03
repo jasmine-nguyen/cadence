@@ -2351,7 +2351,7 @@ def test_she_can_log_change_and_delete_her_period_starts_and_refusals_save_nothi
 
     # "Period started today" sends no date: the server uses her today. Older starts are logged with a date.
     for body in (None, {"date": "2026-11-05"}, {"date": "2026-10-08"}):
-        assert _period_starts(database, sub, "POST", body=body).status in (200, 201), body
+        assert _period_starts(database, sub, "POST", body=body).status == 204, body
     assert list(_logged_starts(database, sub)) == ["2026-12-03", "2026-11-05", "2026-10-08"]
     ids = _logged_starts(database, sub)
 
@@ -2383,7 +2383,7 @@ def test_she_can_log_change_and_delete_her_period_starts_and_refusals_save_nothi
 
     # Fixing a wrong date keeps the start's id; deleting one removes only that start.
     moved = _period_starts(database, sub, "PUT", f"{PERIOD_STARTS}/{ids['2026-12-03']}", {"date": "2026-12-01"})
-    assert moved.status == 200
+    assert moved.status == 204
     assert _logged_starts(database, sub) == {
         "2026-12-01": ids["2026-12-03"], "2026-11-05": ids["2026-11-05"], "2026-10-08": ids["2026-10-08"]}
 

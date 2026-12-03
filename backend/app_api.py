@@ -444,34 +444,28 @@ def _period_start_day(database: Database, request: Request, today_by_default: bo
     return day
 
 
-def _period_starts_reply(database: Database, request: Request, status: int, result: str = "ok") -> Response:
-    if result in _PERIOD_START_REFUSALS:
-        return _PERIOD_START_REFUSALS[result]
-    return Response(status, {"starts": menstrual_cycle.read_period_starts(database, request.user_id)})
-
-
 def get_period_starts(database: Database, request: Request) -> Response:
     """Her latest period starts: {starts: [{id, date}]}, newest first."""
-    return _period_starts_reply(database, request, 200)
+    return Response(200, {"starts": menstrual_cycle.read_period_starts(database, request.user_id)})
 
 
 def post_period_start(database: Database, request: Request) -> Response:
-    """Log a period start (`{"date"?}`, her today by default) and reply 201 {starts}. 409 when already logged."""
+    """Log a period start (`{"date"?}`, her today by default) and reply 204. 409 when already logged."""
     day = _period_start_day(database, request, today_by_default=True)
     if day is None:
         return _BAD_PERIOD_START
     result = menstrual_cycle.add_period_start(database, request.user_id, day, datetime.now(timezone.utc))
-    return _period_starts_reply(database, request, 201, result)
+    return _PERIOD_START_REFUSALS.get(result, Response(204))
 
 
 def put_period_start(database: Database, request: Request) -> Response:
-    """Fix a start's date (`{"date"}`), keeping its id; replies {starts}. 404 for another user's or an unknown id,
+    """Fix a start's date (`{"date"}`), keeping its id, and reply 204. 404 for another user's or an unknown id,
     409 when the day is already logged."""
     day = _period_start_day(database, request, today_by_default=False)
     if day is None:
         return _BAD_PERIOD_START
     result = menstrual_cycle.change_period_start(database, request.user_id, request.path_params["id"], day)
-    return _period_starts_reply(database, request, 200, result)
+    return _PERIOD_START_REFUSALS.get(result, Response(204))
 
 
 def delete_period_start(database: Database, request: Request) -> Response:

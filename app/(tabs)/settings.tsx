@@ -51,12 +51,10 @@ export default function SettingsScreen() {
   const today = isoDate(new Date());
   const [periodOpen, setPeriodOpen] = useState(false);
   const { run: changeStarts, busy: savingStart } = useServerChange(periodStarts.reload);
-  const saveStart = (call: () => Promise<unknown>) => {
+  const saveStart = (call: () => Promise<void>) => {
     setPeriodOpen(false);
     void changeStarts(
-      async () => {
-        await call();
-      },
+      call,
       "You've already logged that day.",
       "Couldn't save your period start. Try again.",
     );
