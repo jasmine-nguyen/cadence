@@ -13,12 +13,12 @@ Imports only the database, workout, split and rule helpers, so the app server's 
 Claude.
 """
 
-import re
 import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database, TursoError, TursoSqlError
+from backend.iso_dates import parse_iso_date
 from backend.plan_pause import earliest_change_day
 from backend.plan_validation import check_reschedule
 from backend.planned_workouts import (
@@ -32,7 +32,6 @@ from backend.planned_workouts import (
 )
 from backend.weekly_split import read_weekly_split
 
-_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # ASCII digits only: fromisoformat takes other forms too
 _CANT_MOVE = {"error": "can't move this run"}
 _RUN_CHANGED = {"error": "run changed"}
 _SOURCE_SQL = (
@@ -40,16 +39,6 @@ _SOURCE_SQL = (
     " FROM workouts w JOIN plans p ON p.id = w.plan_id"
     " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'done', 'missed', 'skipped')"
 )
-
-
-def parse_iso_date(text: str) -> date | None:
-    """`YYYY-MM-DD` as a date, or None for anything else."""
-    if not _ISO_DATE.fullmatch(text):
-        return None
-    try:
-        return date.fromisoformat(text)
-    except ValueError:
-        return None
 
 
 def _breaks_rules(database: Database, user_id: str, start: date, origin: date, moves: dict[str, date]) -> str | None:

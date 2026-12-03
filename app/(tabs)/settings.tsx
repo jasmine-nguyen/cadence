@@ -47,8 +47,11 @@ export default function SettingsScreen() {
   // Her period starts, newest first; null until loaded (the Cycle rows stay inert until then).
   const periodStarts = useServerData(fetchPeriodStarts);
   const starts = periodStarts.data?.starts ?? null;
-  const latestStart = starts?.[0] ?? null;
+  // shortcut: the phone's today, not the server's (her time zone): no reply Settings loads carries it. Differs only
+  // when the phone is set to another time zone; upgrade by adding `today` to GET /period-starts.
   const today = isoDate(new Date());
+  // A pick fixes her latest start only when it's in the sheet's two weeks; otherwise it logs a new one.
+  const editingStart = starts ? startToMove(starts, today) : null;
   const [periodOpen, setPeriodOpen] = useState(false);
   const { run: changeStarts, busy: savingStart } = useServerChange(periodStarts.reload);
   const saveStart = (call: () => Promise<void>) => {
@@ -205,13 +208,12 @@ export default function SettingsScreen() {
       <PeriodStartsSheet
         visible={periodOpen}
         today={today}
-        latest={latestStart?.date ?? null}
+        editing={editingStart?.date ?? null}
         onDismiss={() => setPeriodOpen(false)}
-        onPick={(date) => {
-          const moving = startToMove(starts ?? [], today);
-          saveStart(() => (moving ? changePeriodStart(moving.id, date) : addPeriodStart(date)));
-        }}
-        onDelete={() => latestStart && saveStart(() => deletePeriodStart(latestStart.id))}
+        onPick={(date) =>
+          saveStart(() => (editingStart ? changePeriodStart(editingStart.id, date) : addPeriodStart(date)))
+        }
+        onDelete={() => editingStart && saveStart(() => deletePeriodStart(editingStart.id))}
       />
       <ReminderTimeSheet
         visible={timeOpen}

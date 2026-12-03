@@ -177,6 +177,8 @@ both back ends.
 - `0004_add_plan_reasons.sql`: `workouts.why_today` and `workouts.session_type` (the
   planner's kind of run, finer than `type`), `plans.rationale`. Written by
   `plan_generation.py`; a resume copies them to the moved runs.
+- `period_starts` (`0015_create_period_starts.sql`): the days her period started, logged in
+  the app; one row per user per day, nothing else about the cycle. Health data: never logged.
 
 ### Weekly split (`weekly_split.py`)
 

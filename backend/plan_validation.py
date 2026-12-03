@@ -14,8 +14,9 @@ from backend.workout_steps import block_seconds
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
-# A workout title goes into the reminder push and the watch sync's log lines, so it never names her cycle.
-_CYCLE_WORDS = re.compile(r"period|luteal|follicular|cycle|menstru|ovulat|\bpms\b", re.IGNORECASE)
+# A workout title goes into the reminder push and the watch sync's log lines, so it never names her cycle. Whole
+# words for cycle and period ("Easy cycling" is fine: a false match fails the night), word starts for the rest.
+_CYCLE_WORDS = re.compile(r"\b(?:cycles?|periods?|pms)\b|\b(?:menstru|ovulat|luteal|follicular)", re.IGNORECASE)
 # Every other session type is a run, including the database's own types (`run`, `walk`, `long`) in an adjustment.
 NON_RUN_SESSION_TYPES = ("strength", "rest", "cross_training")
 
@@ -235,8 +236,9 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, hard sessions,
     the weekly split per plan week, three runs in a row, leg strength, minutes; easy-only after a long break; with
-    poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`; not on a check-in), nothing added
-    or harder and no hard session or benchmark left in the next `easy_days`). Today's
+    poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window checked unless poor
+    recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
+    in the next `easy_days`; no new title naming her cycle). Today's
     done workouts, this plan week so far and the rest of a plan week past the coming 7 days count too."""
     problems = check_shape(reply, ADJUSTMENT_JSON_SCHEMA)
     if problems:
@@ -351,10 +353,11 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     if recovery.get("poor") and "check_in" not in situation:
         easy_until = _date(today) + timedelta(days=recovery["easy_days"] + 1)
         problems += _easy_only_problems(applied, upcoming, after, "with poor recovery", easy_until.isoformat())
-    # Around her period (`cycle.easy_days`), the same easy-only days. Poor recovery already holds that window, so
-    # it isn't checked twice. Neutral wording: problems never carry cycle data.
+    # Around her period (`cycle.easy_days`), the same easy-only days, unless poor recovery already holds at least as
+    # many. Neutral wording: problems never carry cycle data.
     cycle_days = (situation.get("cycle") or {}).get("easy_days")
-    if cycle_days and not recovery.get("poor") and "check_in" not in situation:
+    held_by_recovery = recovery.get("poor") and recovery["easy_days"] >= (cycle_days or 0)
+    if cycle_days and not held_by_recovery and "check_in" not in situation:
         easy_until = _date(today) + timedelta(days=cycle_days + 1)
         problems += _easy_only_problems(applied, upcoming, after, "in the eased days", easy_until.isoformat())
     # Never repeat the title: the problem goes into the retry prompt and error output.

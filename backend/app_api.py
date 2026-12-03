@@ -23,6 +23,7 @@ from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
 from backend.db import Database
 from backend.distance_units import read_units
+from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.today_summary import build_today
@@ -438,7 +439,7 @@ def _period_start_day(database: Database, request: Request, today_by_default: bo
     if "date" not in body and today_by_default:
         return today
     text = body.get("date")
-    day = workout_reschedule.parse_iso_date(text) if isinstance(text, str) else None
+    day = parse_iso_date(text) if isinstance(text, str) else None
     if day is None or not today - timedelta(days=PERIOD_START_MAX_DAYS_BACK) <= day <= today:
         return None
     return day

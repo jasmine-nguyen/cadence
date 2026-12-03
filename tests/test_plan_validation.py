@@ -729,6 +729,18 @@ def test_around_her_period_the_next_3_days_must_be_eased_and_no_run_made_longer_
     assert not any("eased days" in problem for problem in check_check_in(_check_in_reply(), check_in))
 
 
+
+@pytest.mark.parametrize("recovery_easy_days, cycle_checked", [(3, False), (1, True)], ids=["as_many", "fewer"])
+def test_poor_recovery_stands_in_for_the_period_check_only_when_it_holds_as_many_easy_days(
+    recovery_easy_days, cycle_checked
+):
+    situation = dict(_poor_recovery_night(), cycle=_CYCLE_EASED)
+    situation["recovery"]["easy_days"] = recovery_easy_days
+
+    problems = check_adjustment(sample_adjustment(no_change=True), situation)
+
+    assert any("in the eased days" in problem for problem in problems) == cycle_checked, problems
+
 CYCLE_TITLES = {
     # [A4] (new title, the night's cycle summary or None for none): every adjustment, in the eased days or not.
     "period": ("Period easy run 30 min", _CYCLE_EASED),
@@ -752,6 +764,14 @@ def test_an_eased_run_whose_title_names_her_cycle_is_refused_without_echoing_the
     assert problems, "a title naming her cycle was accepted"
     assert not any(title.lower() in problem.lower() for problem in problems), problems
 
+
+
+@pytest.mark.parametrize("title", ["Easy cycling 30 min", "Periodised easy run", "Recycle easy jog"])
+def test_a_title_that_only_contains_cycle_or_period_inside_another_word_passes(title):
+    # A false match would fail the night, so cycle and period count only as whole words.
+    reply = sample_adjustment(dict(_EASED_FOR_PERIOD, workout=dict(_EASED_FOR_PERIOD["workout"], title=title)))
+
+    assert check_adjustment(reply, dict(_poor_recovery_night(poor=False), cycle=_CYCLE_EASED)) == []
 
 def test_a_check_in_reply_whose_title_names_her_cycle_is_refused():
     # [A5] A check-in's changes go to the push and the watch too: the same title rule holds there.

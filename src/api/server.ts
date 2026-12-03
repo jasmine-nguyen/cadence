@@ -458,13 +458,15 @@ export interface PeriodStartsReply {
   starts: PeriodStart[];
 }
 
+const PERIOD_STARTS_PATH = "/period-starts";
+
 export function fetchPeriodStarts(): Promise<PeriodStartsReply> {
-  return serverFetch<PeriodStartsReply>("/period-starts");
+  return serverFetch<PeriodStartsReply>(PERIOD_STARTS_PATH);
 }
 
 /** Log a start: today (her time zone) without a date. 409 when that day is already logged. */
 export function addPeriodStart(date?: string): Promise<void> {
-  return serverFetch<void>("/period-starts", {
+  return serverFetch<void>(PERIOD_STARTS_PATH, {
     method: "POST",
     body: JSON.stringify(date ? { date } : {}),
   });
@@ -472,14 +474,14 @@ export function addPeriodStart(date?: string): Promise<void> {
 
 /** Fix a start's date, keeping its id. 409 when that day is already logged. */
 export function changePeriodStart(id: string, date: string): Promise<void> {
-  return serverFetch<void>(`/period-starts/${encodeURIComponent(id)}`, {
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: JSON.stringify({ date }),
   });
 }
 
 export function deletePeriodStart(id: string): Promise<void> {
-  return serverFetch<void>(`/period-starts/${encodeURIComponent(id)}`, { method: "DELETE" });
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** Her next live planned run, for the screen after a save. */
