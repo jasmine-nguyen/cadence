@@ -120,19 +120,23 @@ def summarise_recovery(days: list[dict], today: date) -> dict:
             "rhr_above_average_bpm": rhr_rise, "load_ratio": load_ratio, "easy_days": RECOVERY_EASY_DAYS}
 
 
-def has_session_to_ease(workouts: list[dict]) -> bool:
-    """Whether any workout is a hard session, a benchmark or a long run."""
-    return any((workout.get("session_type") or workout.get("type")) in EASABLE_SESSION_TYPES for workout in workouts)
+def has_session_to_ease(workouts: list[dict], session_types: tuple[str, ...] = EASABLE_SESSION_TYPES) -> bool:
+    """Whether any workout is one of `session_types` (by default a hard session, a benchmark or a long run)."""
+    return any((workout.get("session_type") or workout.get("type")) in session_types for workout in workouts)
 
 
 def poor_recovery_needs_coach(database: Database, user_id: str, today: date, summary: dict) -> bool:
-    """Poor recovery with something to ease in the active plan's next `RECOVERY_EASY_DAYS` days. Her own added runs
-    don't count: the planner never sees them."""
-    if not summary["poor"]:
-        return False
+    """Poor recovery with something to ease in the active plan's next `RECOVERY_EASY_DAYS` days."""
+    return summary["poor"] and plan_has_session_to_ease(database, user_id, today, RECOVERY_EASY_DAYS)
+
+
+def plan_has_session_to_ease(database: Database, user_id: str, today: date, days: int,
+                             session_types: tuple[str, ...] = EASABLE_SESSION_TYPES) -> bool:
+    """Whether the active plan holds one of `session_types` in the next `days` days (from tomorrow). Her own added
+    runs don't count: the planner never sees them."""
     plan = read_active_plan(database, user_id)
     if plan is None:
         return False
     rows = read_planned_workouts(database, user_id, (today + timedelta(days=1)).isoformat(),
-                                 (today + timedelta(days=RECOVERY_EASY_DAYS)).isoformat())
-    return has_session_to_ease([row for row in rows if row["plan_id"] == plan["id"]])
+                                 (today + timedelta(days=days)).isoformat())
+    return has_session_to_ease([row for row in rows if row["plan_id"] == plan["id"]], session_types)

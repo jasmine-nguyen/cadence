@@ -2344,3 +2344,99 @@ def test_insights_are_served_only_to_the_allowed_login_for_this_week_in_her_time
     }
     volume = response.body["weeklyVolume"]
     assert (volume["dataReady"], volume["km"], volume["lastWeekKm"]) == (True, 3.0, 4.0)
+
+
+PERIOD_STARTS = "/period" + "-starts"
+
+
+def _period_starts(database, sub, method="GET", path=PERIOD_STARTS, body=None, claims=None):
+    return handle_request(database, method, path, claims or _claims(sub), body, JAS_EMAIL)
+
+
+def _logged_starts(database, sub):
+    """Her logged period starts as {date: id}, in the reply's order (newest first)."""
+    response = _period_starts(database, sub)
+    assert response.status == 200
+    assert all(set(start) == {"id", "date"} for start in response.body["starts"])
+    return {start["date"]: start["id"] for start in response.body["starts"]}
+
+
+def test_she_can_log_change_and_delete_her_period_starts_and_refusals_save_nothing_and_never_echo_a_date(
+    backend_db, monkeypatch
+):
+    # Thu 3 Dec, 10:00 in Melbourne (AEDT, UTC+11).
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 2, 23, 0, tzinfo=timezone.utc))
+    theirs = new_id()
+    database.batch([
+        user_row("someone-else"),
+        ("INSERT INTO period_starts (id, user_id, start_date, created_at) VALUES (?, 'someone-else', ?, ?)",
+         (theirs, "2026-11-20", "2026-11-20T08:00:00+00:00")),
+    ])
+    assert _logged_starts(database, sub) == {}
+
+    # "Period started today" sends no date: the server uses her today. Older starts are logged with a date.
+    for body in (None, {"date": "2026-11-05"}, {"date": "2026-10-08"}):
+        assert _period_starts(database, sub, "POST", body=body).status == 204, body
+    assert list(_logged_starts(database, sub)) == ["2026-12-03", "2026-11-05", "2026-10-08"]
+    ids = _logged_starts(database, sub)
+
+    refused = [
+        # (case, method, path, body, expected status)
+        ("today again", "POST", PERIOD_STARTS, {}, 409),
+        ("a day already logged", "POST", PERIOD_STARTS, {"date": "2026-11-05"}, 409),
+        ("tomorrow", "POST", PERIOD_STARTS, {"date": "2026-12-04"}, 400),
+        ("over a year back", "POST", PERIOD_STARTS, {"date": "2025-10-29"}, 400),
+        ("not a date", "POST", PERIOD_STARTS, {"date": "2026-13-01"}, 400),
+        ("date as a number", "POST", PERIOD_STARTS, {"date": 20261201}, 400),
+        ("not an object", "POST", PERIOD_STARTS, ["2026-12-01"], 400),
+        ("move onto a day already logged", "PUT", f"{PERIOD_STARTS}/{ids['2026-12-03']}", {"date": "2026-11-05"}, 409),
+        ("move to tomorrow", "PUT", f"{PERIOD_STARTS}/{ids['2026-12-03']}", {"date": "2026-12-04"}, 400),
+        ("move with no date", "PUT", f"{PERIOD_STARTS}/{ids['2026-12-03']}", {}, 400),
+        ("move another user's start", "PUT", f"{PERIOD_STARTS}/{theirs}", {"date": "2026-11-21"}, 404),
+        ("delete another user's start", "DELETE", f"{PERIOD_STARTS}/{theirs}", None, 404),
+        ("delete an unknown id", "DELETE", f"{PERIOD_STARTS}/{new_id()}", None, 404),
+    ]
+    for case, method, path, body, status in refused:
+        response = _period_starts(database, sub, method, path, body)
+        assert response.status == status, case
+        assert set(response.body) == {"error"}, case
+        assert "2026" not in repr(response.body) and "2025" not in repr(response.body), case
+    assert _logged_starts(database, sub) == ids
+    [their_row] = database.execute("SELECT user_id, start_date FROM period_starts WHERE id = ?", (theirs,))
+    assert (their_row["user_id"], their_row["start_date"]) == ("someone-else", "2026-11-20")
+    assert _period_starts(database, sub, claims=_claims(new_id(), email="stranger@example.test")).status == 403
+
+    # Fixing a wrong date keeps the start's id; deleting one removes only that start.
+    moved = _period_starts(database, sub, "PUT", f"{PERIOD_STARTS}/{ids['2026-12-03']}", {"date": "2026-12-01"})
+    assert moved.status == 204
+    assert _logged_starts(database, sub) == {
+        "2026-12-01": ids["2026-12-03"], "2026-11-05": ids["2026-11-05"], "2026-10-08": ids["2026-10-08"]}
+
+    deleted = _period_starts(database, sub, "DELETE", f"{PERIOD_STARTS}/{ids['2026-11-05']}")
+    assert deleted.status == 204
+    assert list(_logged_starts(database, sub)) == ["2026-12-01", "2026-10-08"]
+
+
+def test_period_start_days_follow_her_melbourne_today_a_year_back_inclusive_and_the_list_keeps_her_newest_12(
+    backend_db, monkeypatch
+):
+    # 00:30 Fri 4 Dec in Melbourne (AEDT), still Thu 3 Dec in UTC.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 3, 13, 30, tzinfo=timezone.utc))
+
+    # [A1] Her today and exactly a year back are allowed; a day either side is refused.
+    for day, status in (("2026-12-04", 204), ("2025-12-04", 204), ("2026-12-05", 400), ("2025-12-03", 400)):
+        assert _period_starts(database, sub, "POST", body={"date": day}).status == status, day
+    ids = _logged_starts(database, sub)
+    assert list(ids) == ["2026-12-04", "2025-12-04"]
+    latest = f"{PERIOD_STARTS}/{ids['2026-12-04']}"
+
+    # [A2] Re-picking the day a start already has (the ticked row in the sheet) saves fine, not a 409.
+    assert _period_starts(database, sub, "PUT", latest, {"date": "2026-12-04"}).status == 204
+    assert _logged_starts(database, sub) == ids
+
+    # [A3] With more than 12 starts logged, the list is her newest 12, newest first.
+    for month in range(1, 12):
+        assert _period_starts(database, sub, "POST", body={"date": f"2026-{month:02d}-10"}).status == 204
+    assert list(_logged_starts(database, sub)) == ["2026-12-04"] + [f"2026-{m:02d}-10" for m in range(11, 0, -1)]

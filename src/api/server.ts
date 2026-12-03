@@ -477,6 +477,44 @@ export function addRun(body: AddRunBody): Promise<AddedRun> {
   });
 }
 
+/** A day her period started, as logged. Health data: never log it. */
+export interface PeriodStart {
+  id: string;
+  /** ISO date. */
+  date: string;
+}
+
+/** Her latest logged starts, newest first. */
+export interface PeriodStartsReply {
+  starts: PeriodStart[];
+}
+
+const PERIOD_STARTS_PATH = "/period-starts";
+
+export function fetchPeriodStarts(): Promise<PeriodStartsReply> {
+  return serverFetch<PeriodStartsReply>(PERIOD_STARTS_PATH);
+}
+
+/** Log a start: today (her time zone) without a date. 409 when that day is already logged. */
+export function addPeriodStart(date?: string): Promise<void> {
+  return serverFetch<void>(PERIOD_STARTS_PATH, {
+    method: "POST",
+    body: JSON.stringify(date ? { date } : {}),
+  });
+}
+
+/** Fix a start's date, keeping its id. 409 when that day is already logged. */
+export function changePeriodStart(id: string, date: string): Promise<void> {
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ date }),
+  });
+}
+
+export function deletePeriodStart(id: string): Promise<void> {
+  return serverFetch<void>(`${PERIOD_STARTS_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
 /** Her next live planned run, for the screen after a save. */
 export interface FeedbackNextUp {
   /** ISO date. */

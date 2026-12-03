@@ -177,6 +177,8 @@ both back ends.
 - `0004_add_plan_reasons.sql`: `workouts.why_today` and `workouts.session_type` (the
   planner's kind of run, finer than `type`), `plans.rationale`. Written by
   `plan_generation.py`; a resume copies them to the moved runs.
+- `period_starts` (`0015_create_period_starts.sql`): the days her period started, logged in
+  the app; one row per user per day, nothing else about the cycle. Health data: never logged.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -224,6 +226,14 @@ are already saved, so rerun `python -m backend.calendar_sync`.
   block at the top of the file): poor on any one sign (sleep HRV under 90% of its baseline on 2 of
   the last 3 nights, resting HR 5+ bpm over the earlier days' average, load ratio 1.5+). A missing
   value is never a sign.
+- **Cycle** (`menstrual_cycle.py`): `summarise_cycle` turns her logged period starts into the phase
+  (`period`, `follicular`, `luteal`) and the days to her next period, from her own cycle length (the
+  mean of her latest gaps of 21-45 days; 28 until she has one), every limit in the constants block at
+  the top of the file. Her period expected in 3 days or fewer (up to 5 days late), or its first 2 days,
+  adds `easy_days` and flags the night when the plan holds intervals, fartlek or a benchmark in the
+  next 3 days. The coach gets the summary only (never a date; not on a check-in), eases with
+  `kind: period`, and its reply must keep those days easy or rest. Health data: nothing about the
+  cycle is printed, and a `period` change prints as `ease`.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
@@ -328,6 +338,12 @@ the same database, and `app_api.handle_request` runs the route.
 - **`PUT /me/push-token`** (`{"token": "ExponentPushToken[...]"}`, or `{"token": null}` on
   sign-out) saves the phone the daily reminder goes to, and replies 204. Anything else gets a
   fixed 400. The token is never echoed, returned by `GET /me` or logged.
+- **Period starts** (`menstrual_cycle.py`, table `period_starts`: one row per user per day,
+  nothing else about the cycle): `GET /period-starts` returns her latest 12 `{id, date}`,
+  newest first; `POST` (`{"date"?}`, her today by default) logs one; `PUT /period-starts/{id}`
+  (`{"date"}`) fixes a date and keeps the id; `DELETE` removes one. All three reply 204. Dates must be from a year
+  back to her today (else 400); a day already logged is 409; another user's or an unknown id
+  is 404. Errors are fixed text and never echo a date. Health data: never log it.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
   `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
@@ -676,12 +692,15 @@ nightly check fails the night (see Nightly check).
 
 ## Plan adjustment preview
 
-Asks Claude whether tonight's plan needs changing for eight fixed example nights
+Asks Claude whether tonight's plan needs changing for twelve fixed example nights
 (`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`,
-`skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`) and
+`skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`,
+`back_after_break`, `missed_hard_friday`, `period_soon_low_hrv`,
+`low_sleep_hrv_two_nights`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
-check asks the same prompt with real data (see Nightly check).
+check asks the same prompt with real data (see Nightly check). The example
+nights' cycle data is made up: the real nightly check sends none yet.
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
@@ -689,7 +708,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 Give one night's name instead of `all` to run just that one; with no name it
 lists them and calls nothing. **Cost:** one paid Claude Opus call per night,
-two if the first reply fails the checks, so `all` is eight to sixteen.
+two if the first reply fails the checks, so `all` is twelve to twenty-four.
 
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;

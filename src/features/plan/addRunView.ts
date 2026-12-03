@@ -1,5 +1,5 @@
 import type { AddRunBody } from '@/api/server';
-import { calendarDay, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
+import { calendarDay, isoDate, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
 import { Units } from '@/state/types';
 import { kmFromUnits } from '@/state/units';
 
@@ -20,11 +20,6 @@ export interface AddableDay {
   date: string;
   /** "Thu 3". */
   label: string;
-}
-
-function isoDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** The days she can add a run to: from `addFrom` (the server's, after the 10pm rule) to `today` + 7. */

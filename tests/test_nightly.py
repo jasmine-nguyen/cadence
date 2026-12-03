@@ -615,6 +615,52 @@ def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_
     assert len(client.calls) == 1
 
 
+def test_a_night_whose_watch_update_fails_after_the_coach_moved_a_run_reruns_without_asking_again_or_doubling_a_run(
+    backend_db, monkeypatch, capsys
+):
+    # The coach's move is saved, then the watch sync fails (COROS makes two copies). The rerun finishes the week
+    # once: no second coach call, no second adjustment, one entry per run on the watch.
+    database, backend_name, _, _ = backend_db
+    from backend.coros_client import CorosWriteError
+    from backend.nightly import run_nightly
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.copies = 2
+    coros.install(monkeypatch)
+    reply = sample_adjustment(change("move", workout_id="today", from_date=melbourne_day(0), date=melbourne_day(1)))
+    client = FakeClient(text=json.dumps(reply))
+    creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
+
+    with pytest.raises(CorosWriteError):
+        run_nightly(database, creds, user_id, melbourne_today(), client=client)
+
+    assert len(client.calls) == 1, backend_name
+    assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
+    assert [(r["scheduled_date"], r["status"]) for r in database.execute(
+        "SELECT scheduled_date, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))] == [
+        (melbourne_day(0), "missed"), (melbourne_day(1), "planned"), (melbourne_day(3), "planned")]
+    capsys.readouterr()
+
+    coros.copies = 1
+    run_nightly(database, creds, user_id, melbourne_today(), client=client)
+
+    assert len(client.calls) == 1
+    assert "run_nightly: already adjusted tonight, no planner call" in capsys.readouterr().out.splitlines()
+    assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
+    assert len(database.execute("SELECT id FROM workouts WHERE user_id = ?", (user_id,))) == 3
+    week = sorted((e["happenDay"], e["name"]) for e in coros.entries if e["happenDay"] > melbourne_happen_day(0))
+    assert week == [(melbourne_happen_day(1), "Cadence · Easy run · 30 min"),
+                    (melbourne_happen_day(3), "Cadence · Easy run · 30 min")]
+    writes = (len(coros.add_calls), len(coros.remove_calls))
+
+    # A third run finds the watch right and writes nothing.
+    run_nightly(database, creds, user_id, melbourne_today(), client=client)
+
+    assert (len(coros.add_calls), len(coros.remove_calls)) == writes
+    assert len(client.calls) == 1
+
+
 def test_after_a_check_in_changed_the_plan_today_the_night_saves_the_miss_and_updates_the_watch_without_the_coach(
         backend_db, monkeypatch, capsys):
     # A missed-runs check-in counts as the night's change: the coach isn't asked twice in one night.
@@ -1572,3 +1618,88 @@ def test_a_failed_daily_read_judges_recovery_from_the_days_saved_on_earlier_nigh
     assert (result.needs_planner, len(coach.calls)) == (True, 1)
     assert [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,))] == [
         "fatigue"]
+
+
+def _period_night(database, monkeypatch, days_since_start, ahead):
+    """A quiet weekday night with her last period start `days_since_start` days back (None: none logged), one 30-min
+    plan run `ahead` (days ahead, session type) and a coach that eases it to an easy run with kind `period`.
+    Returns (user_id, today, the run's day, the start day or None, the coach)."""
+    from backend.menstrual_cycle import add_period_start
+    from tests.support.plan_replies import easy_run_workout
+
+    today = _weekday_today()
+    monday = today - timedelta(days=today.weekday())
+    days_ahead, session_type = ahead
+    hard_day = today + timedelta(days=days_ahead)
+    user_id, _ = seed_user_with_plan(database, dict(
+        day=hard_day.isoformat(), workout_id="hard", title="Hard run", session_type=session_type,
+        planned_duration_s=1800, steps_json=json.dumps(easy_run_steps(30))), start_date=monday.isoformat())
+    start = None if days_since_start is None else today - timedelta(days=days_since_start)
+    if start is not None:
+        add_period_start(database, user_id, start, datetime.now(MELBOURNE))
+    FakeCorosCalendar().install(monkeypatch)
+    eased = easy_run_workout(hard_day, (hard_day - monday).days // 7 + 1, 20)  # 30 min in all, as planned
+    coach = FakeClient(text=json.dumps(sample_adjustment(change(
+        "modify", "hard", hard_day.isoformat(), hard_day.isoformat(), workout=eased, kind="period"))))
+    return user_id, today, hard_day, start, coach
+
+
+PERIOD_NIGHTS = {
+    # (days since her last logged start, or None for none logged; the plan's run: days ahead and session type;
+    #  whether the coach is asked)
+    "period_expected_in_3_days_with_intervals_tomorrow": (25, (1, "intervals"), True),
+    "period_day_1_with_a_benchmark_in_3_days": (0, (3, "benchmark"), True),
+    "period_expected_in_8_days_with_intervals_tomorrow": (20, (1, "intervals"), False),
+    "period_expected_in_3_days_with_only_a_long_run_ahead": (25, (1, "long_easy_run"), False),
+    "no_period_logged_with_intervals_tomorrow": (None, (1, "intervals"), False),
+}
+
+
+@pytest.mark.parametrize("days_since_start, ahead, asked", PERIOD_NIGHTS.values(), ids=PERIOD_NIGHTS)
+def test_late_luteal_or_period_days_1_2_ask_the_coach_to_ease_a_hard_session_in_the_next_3_days_and_print_no_cycle_data(
+    backend_db, monkeypatch, capsys, days_since_start, ahead, asked
+):
+    # Around her period (expected in 3 days or fewer, or its first 2 days) a hard session in the next 3 days flags
+    # an otherwise quiet weekday night; the coach eases it to an easy run, saved as kind `period`. Outside that
+    # window, with only a long run ahead, or with nothing logged, nobody is asked. Nothing about her cycle
+    # (phase, the word period, the start date) is ever printed.
+    from backend.nightly import run_nightly
+
+    database = backend_db[0]
+    user_id, today, hard_day, start, coach = _period_night(database, monkeypatch, days_since_start, ahead)
+
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=coach)
+
+    assert result.needs_planner is asked
+    assert len(coach.calls) == (1 if asked else 0)
+    kinds = [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,))]
+    assert kinds == (["period"] if asked else [])
+    if asked:
+        [live] = database.execute("SELECT session_type FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
+                                  (hard_day.isoformat(),))
+        assert live["session_type"] == "easy_run"
+    out = capsys.readouterr().out.lower()
+    for logged in ("period", "luteal", "follicular", "cycle"):
+        assert logged not in out, logged
+    if start is not None:
+        assert start.isoformat() not in out
+
+
+def test_a_practice_run_in_the_easing_window_previews_the_ask_but_asks_no_one_saves_nothing_and_prints_no_cycle_data(
+    backend_db, monkeypatch, capsys
+):
+    # [A3] A practice run on a flagged period night says it would ask the planner, never calls it, writes no
+    # adjustment and prints nothing about her cycle.
+    from backend.nightly import run_nightly
+
+    database = backend_db[0]
+    user_id, today, _, start, coach = _period_night(database, monkeypatch, 25, (1, "intervals"))
+
+    result = run_nightly(database, CREDS, user_id, today, client=coach, practice=True)
+
+    assert (result.needs_planner, coach.calls) == (True, [])
+    assert database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,)) == []
+    out = capsys.readouterr().out.lower()
+    assert "would ask the planner" in out
+    for logged in ("period", "luteal", "follicular", "cycle", start.isoformat()):
+        assert logged not in out, logged
