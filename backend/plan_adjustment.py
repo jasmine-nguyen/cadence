@@ -305,6 +305,7 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
 
 
 SAVE_CONFLICT_REASON = "the plan changed while the coach answered"
+PAUSED_MEANWHILE_REASON = "the plan was paused while the coach answered"
 
 
 def _must_still_be_planned(change: dict, today: str) -> bool:
@@ -431,8 +432,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
             mark_break_coach_asked(database, user_id, now)
         return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
     plan = read_active_plan(database, user_id)
-    if plan is None:  # paused while the coach answered
-        return AdjustmentOutcome(True, "skipped", skipped_reason="no active plan")
+    if plan is None:
+        return AdjustmentOutcome(True, "skipped", skipped_reason=PAUSED_MEANWHILE_REASON)
     try:
         changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat())
     except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: her edit meanwhile, else a real failure

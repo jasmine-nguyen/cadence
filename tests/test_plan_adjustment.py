@@ -631,7 +631,7 @@ def test_adjust_tonight_skips_when_the_plan_is_paused_while_the_coach_answers(ba
 
     outcome = _adjust(database, user_id, _missed(ids["today"]), client)
 
-    assert (outcome.ok, outcome.status, outcome.skipped_reason) == (True, "skipped", "no active plan"), outcome
+    assert (outcome.ok, outcome.status, outcome.skipped_reason) == (True, "skipped", plan_adjustment.PAUSED_MEANWHILE_REASON), outcome
     assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
 

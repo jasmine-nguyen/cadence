@@ -1101,11 +1101,19 @@ def test_cli_failed_planner_syncs_the_unchanged_week_then_exits_1_with_a_fixed_m
         (e["happenDay"], e["name"]) for e in coros.entries]
 
 
-def test_cli_coach_save_refused_after_she_skipped_its_run_meanwhile_saves_nothing_and_still_syncs_the_week(
-    backend_db, monkeypatch, capsys
+@pytest.mark.parametrize("her_edit, line, later_status", [
+    (lambda database, user_id: database.execute(
+        "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = 'later'"),
+     "run_nightly: the plan changed while the coach answered; nothing saved", "skipped"),
+    (lambda database, user_id: database.execute(
+        "UPDATE plans SET status = 'paused', paused_on = date('now') WHERE user_id = ?", (user_id,)),
+     "run_nightly: the plan was paused while the coach answered; nothing saved", "planned"),
+], ids=["skipped_its_run", "paused_the_plan"])
+def test_cli_coach_save_refused_after_she_edits_meanwhile_saves_nothing_and_still_syncs_the_week(
+    backend_db, monkeypatch, capsys, her_edit, line, later_status
 ):
-    # She skips the later run in the app while the coach moves it: her skip wins, the night is normal (exit 0),
-    # nothing is saved and the watch still syncs, without the skipped run.
+    # She skips the later run, or pauses, in the app while the coach moves it: her edit wins, the night is normal
+    # (exit 0), nothing is saved and the watch still syncs, without the run.
     import anthropic
 
     database = backend_db[0]
@@ -1114,8 +1122,7 @@ def test_cli_coach_save_refused_after_she_skipped_its_run_meanwhile_saves_nothin
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
     reply = sample_adjustment(change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(4)))
-    client = RunsDuringCall(lambda: database.execute(
-        "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = 'later'"), json.dumps(reply))
+    client = RunsDuringCall(lambda: her_edit(database, user_id), json.dumps(reply))
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)  # the Claude API boundary
     nightly = _install_cli(monkeypatch, database)
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
@@ -1124,12 +1131,12 @@ def test_cli_coach_save_refused_after_she_skipped_its_run_meanwhile_saves_nothin
 
     out, err = capsys.readouterr()
     assert len(client.calls) == 1
-    assert "run_nightly: the plan changed while the coach answered; nothing saved" in out.splitlines(), out + err
+    assert line in out.splitlines(), out + err
     assert MOVED_REASON not in out + err
     assert database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,)) == []
     assert [(r["id"], r["status"]) for r in database.execute(
         "SELECT id, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))] == [
-        ("today", "missed"), ("later", "skipped")]
+        ("today", "missed"), ("later", later_status)]
     # The sync ran (stamped) and put no run back on the watch.
     [user] = database.execute("SELECT coros_synced_at FROM users WHERE id = ?", (user_id,))
     assert user["coros_synced_at"] is not None

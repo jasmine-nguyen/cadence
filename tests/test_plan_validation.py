@@ -317,6 +317,11 @@ SKIP_CASES = {
     # Only today's skip can move: a later one isn't in the coming week's planned runs.
     "move_of_a_future_skipped_run": (
         _skip_night([]), sample_adjustment(change("move", "w-9", "2026-11-27", "2026-11-28", kind="skip")), False),
+    # A daytime check-in has no today outcomes: today's still-planned run is never changed, so the save only skips
+    # its still-planned guard for today's missed or skipped run.
+    "move_of_todays_still_planned_run_on_a_daytime_check_in": (
+        _tonight([], [_upcoming("w-2", "2026-11-29", 1, "easy_run")]),
+        sample_adjustment(change("move", "w-0", "2026-11-24", "2026-11-25", kind="missed")), False),
 }
 
 
