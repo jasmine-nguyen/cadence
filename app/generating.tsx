@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { View, Animated, Easing, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
-import { ErrorBanner, Screen, SERVER_ERROR, ServerLoadState, Text } from '@/components';
+import { Button, ErrorBanner, Screen, SERVER_ERROR, ServerLoadState, Text } from '@/components';
 import { Zap, CheckDisc } from '@/components/icons';
-import { checklistDone, usePlanGeneration } from '@/features/onboarding/planGeneration';
+import { checklistDone, planChecklist, usePlanGeneration } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
 import { colors } from '@/theme';
 
@@ -81,17 +81,15 @@ function PulseItem({ label }: { label: string }) {
 export default function Generating() {
   const router = useRouter();
   const { onboarding, activateNewPlan, loadToday } = useStore();
-  const { state, step, unreachable, retry } = usePlanGeneration();
+  const { state, step, unreachable, watchSynced, retry } = usePlanGeneration();
   const goal = onboarding.goal.type ?? '5k';
   const runDays = onboarding.goal.runDaysPerWeek ?? 4;
-  const steps = [
-    'Analysing your running background',
-    'Setting easy paces for you',
-    `Scheduling around your ${runDays} days`,
-    'Syncing to your COROS watch',
-  ];
+  const steps = planChecklist(runDays, watchSynced);
+  // The plan saved but COROS failed: hold here so she can read the 10pm note.
+  const notSynced = state === 'done' && watchSynced === false;
   // Number of completed steps; the next one is "active".
   const done = state === 'starting' ? 0 : checklistDone(step, state === 'done' ? 'done' : 'running');
+  const activated = useRef(false);
 
   // First run: (tabs) isn't in the stack yet, so this replaces Generating. Next plan: pops back
   // to the existing (tabs), clearing the Plan · Finished modal and onboarding pushed on top of it.
@@ -102,10 +100,13 @@ export default function Generating() {
 
   useEffect(() => {
     if (state !== 'done') return;
-    // Keeps the seeded tab parts in step until they read the real plan (CAD-48).
-    activateNewPlan(goal, runDays, 0);
-    void openToday();
-  }, [state, activateNewPlan, openToday, goal, runDays]);
+    if (!activated.current) {
+      // Keeps the seeded tab parts in step until they read the real plan (CAD-48).
+      activateNewPlan(goal, runDays, 0);
+      activated.current = true;
+    }
+    if (!notSynced) void openToday();
+  }, [state, notSynced, activateNewPlan, openToday, goal, runDays]);
 
   if (state === 'planExists') {
     return (
@@ -138,18 +139,28 @@ export default function Generating() {
               onRetry={() => void retry()}
             />
           </View>
-        ) : (
+        ) : notSynced ? null : (
           <GeneratingRing />
         )}
         <Text variant="h1" center style={styles.title}>
-          Building your plan
+          {notSynced ? 'Your plan is ready' : 'Building your plan'}
         </Text>
         <Text variant="body" color="textSecondary" center style={styles.subtitle}>
-          Shaping 4 weeks of walk-run around your goal and background.
+          Shaping your plan around your goal and background.
         </Text>
 
         <View style={styles.checklist}>
           {steps.map((label, i) => {
+            if (notSynced && i === steps.length - 1) {
+              return (
+                <View key={label} style={styles.checkItem}>
+                  <View style={styles.ringMuted} />
+                  <Text variant="body" weight="500" color="textSecondary">
+                    {label}
+                  </Text>
+                </View>
+              );
+            }
             if (i < done) {
               return (
                 <View key={label} style={styles.checkItem}>
@@ -173,6 +184,9 @@ export default function Generating() {
             );
           })}
         </View>
+        {notSynced && (
+          <Button label="Go to Today" onPress={() => void openToday()} full style={styles.goToday} />
+        )}
       </View>
     </Screen>
   );
@@ -193,6 +207,7 @@ const styles = StyleSheet.create({
   subtitle: { marginBottom: 40 },
   checklist: { alignSelf: 'stretch', gap: 16 },
   checkItem: { flexDirection: 'row', alignItems: 'center', gap: 13 },
+  goToday: { marginTop: 40 },
   pending: { opacity: 0.4 },
   ringOutline: {
     width: 22,
