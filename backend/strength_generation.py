@@ -1,6 +1,7 @@
 """The strength coach: one GM2 strength session (legs, or upper body and core) from her saved shortlist,
 checked in plain code (`plan_validation.check_strength_workout`, one retry) and given in speediance-cli's plan
-format. The coach sees her recovery and cycle summaries only (never values or dates); none of it is printed.
+format. The coach sees her recovery and cycle summaries only (never values or dates); none of it is printed, and
+neither is the coach's rationale (it could quote them): the command prints the workout only.
 
 Run from the repo root to print a sample for review (nothing is saved or sent to the machine):
 
@@ -68,15 +69,15 @@ def to_speediance_plan(workout: dict) -> dict:
     return {"name": CADENCE_WORKOUT_PREFIX + workout["title"], "exercises": workout["exercises"]}
 
 
-def format_strength_workout(plan: dict, rationale: str) -> str:
-    """The plan as lines: its name, each exercise's sets (`3 × 10 @ 8 kg, rest 90 s`), then why."""
+def format_strength_workout(plan: dict) -> str:
+    """The plan as lines: its name, then each exercise's sets (`3 × 10 @ 8 kg, rest 90 s`)."""
     lines = [plan["name"]]
     for exercise in plan["exercises"]:
         groups = [f"{len(list(same))} × {reps} @ {weight:g} kg, rest {rest} s"
                   for (reps, weight, rest), same in groupby(exercise["sets"],
                                                             lambda s: (s["reps"], s["weight"], s["rest"]))]
         lines.append(f"  {exercise['id']} {exercise['title']}: {'; '.join(groups)}")
-    return "\n".join([*lines, f"Why: {rationale}"])
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -101,7 +102,7 @@ def main(argv: list[str] | None = None) -> None:
             print(format_failure("No strength workout", result))
             sys.exit(1)
         plan = to_speediance_plan(result["workout"])
-        print(format_strength_workout(plan, result["workout"]["rationale"]))
+        print(format_strength_workout(plan))
         if args.speediance_dry_run:
             stage.name = "Speediance dry run"
             push_plan(secrets, plan, dry_run=True)  # its reply holds her user id: never printed

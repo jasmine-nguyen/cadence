@@ -238,11 +238,14 @@ export interface StrengthExercise {
   sets: { reps: number; weight: number; mode: number; rest: number }[];
 }
 
-/** One of her strength days. `exercises` is empty until the coach has written the workout. */
+/**
+ * One of her strength days. `exercises` is empty until the coach has written the workout. `past`: a day gone by
+ * that's still planned (nothing marks strength done or missed yet), shown muted.
+ */
 export interface StrengthDay {
   id: string;
   title: string;
-  status: "done" | "today" | "upcoming" | "skipped" | "onhold";
+  status: "done" | "today" | "upcoming" | "skipped" | "onhold" | "past";
   exercises: StrengthExercise[];
 }
 

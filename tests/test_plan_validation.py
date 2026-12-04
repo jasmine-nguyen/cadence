@@ -12,6 +12,7 @@ import pytest
 
 from backend.plan_validation import (
     check_adjustment, check_check_in, check_new_plan, check_reschedule, check_strength_workout, check_suggested_week,
+    strength_focus,
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.workout_detail import SKIP_REASONS
@@ -908,3 +909,14 @@ def test_every_attachment_the_shortlist_can_hold_has_a_weight_ceiling(accessory)
                                       _one_exercise_request("legs", "Legs", accessory))
 
     assert any("exercise 301 set 1" in problem for problem in problems), problems
+
+
+# A strength title's focus goes by whole words, so a leg day whose title only contains the letters (Score, Hardcore,
+# Supper) is still a leg day and is kept away from runs.
+@pytest.mark.parametrize("title, focus", [
+    ("Upper body and core", "upper_core"), ("Core strength", "upper_core"), ("Upper-body push", "upper_core"),
+    ("CORE", "upper_core"), ("Legs and glutes", "legs"), ("Hardcore legs", "legs"), ("Score day: squats", "legs"),
+    ("Supper squats", "legs"),
+])
+def test_strength_focus_reads_upper_or_core_only_as_whole_words(title, focus):
+    assert strength_focus(title) == focus

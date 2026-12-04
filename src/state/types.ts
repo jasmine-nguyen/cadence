@@ -107,7 +107,7 @@ export interface PlanDay {
   /** A run she added that day, not done yet: tapping the day opens it in Workout Detail. */
   addedRunId?: string;
   /** Her strength day on a day with no run (the day stays a rest day for runs: no run can be moved onto it). */
-  strength?: { title: string; meta: string; status: SessionStatus };
+  strength?: { title: string; meta: string; status: SessionStatus | 'past' };
 }
 
 export interface PlanWeek {

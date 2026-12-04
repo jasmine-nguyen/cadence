@@ -20,7 +20,7 @@ from backend.workout_planner import STRENGTH_WORKOUT_JSON_SCHEMA
 from backend.workout_planners import claude
 from tests.support.core_rows import new_user
 from tests.support.fake_claude_client import FakeClient, tagged_block
-from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply
+from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, strength_request
 
 SECRET_USER_ID = "4242-secret-user-id"
 CREDS = {"CLAUDE_API_KEY": "sk-test", "SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
@@ -70,6 +70,7 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     bad = sample_strength_reply(sets_per_exercise=2)
     bad["exercises"][1]["id"] = 999
     good = sample_strength_reply(sets_per_exercise=2)
+    good["rationale"] = "Lighter today: load ratio 1.87 and resting HR 58."  # never printed
     client = _fake_coach(monkeypatch, database, [bad, good])
     seen = _fake_speediance_cli(monkeypatch, tmp_path)
 
@@ -98,10 +99,11 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     assert "Cadence · Legs and glutes" in out
     assert "Barbell Back Squat" in out and "8" in out
     assert "accepted by speediance-cli dry run" in out
-    # Never printed: the tool's output, the rest of her shortlist, her recovery values or cycle.
+    # Never printed: the tool's output, the rest of her shortlist, the coach's rationale (it may quote her
+    # recovery values), her recovery values or cycle.
     assert SECRET_USER_ID not in out
     assert "Dual-Handle Chest Press" not in out
-    assert "1.87" not in out and "58" not in out
+    assert "1.87" not in out and "58" not in out and "Lighter today" not in out
     assert "period" not in out.lower() and "luteal" not in out.lower()
 
 
@@ -178,3 +180,16 @@ def test_command_prints_only_a_fixed_error_when_speediance_refuses_the_dry_run(
     assert "speediance-cli push failed (exit 65)" in captured.err
     assert "accepted by speediance-cli dry run" not in captured.out
     assert SECRET_USER_ID not in captured.out + captured.err
+
+
+def test_generate_strength_workout_is_not_ok_after_two_replies_that_fail_the_checks():
+    # Off her shortlist twice: one retry, then ok False with what was wrong and no workout.
+    bad = sample_strength_reply()
+    bad["exercises"][1]["id"] = 999
+    client = FakeClient(texts=[json.dumps(bad), json.dumps(bad)])
+
+    result = strength_generation.generate_strength_workout(CREDS, strength_request(), client)
+
+    assert len(client.calls) == 2
+    assert result["ok"] is False and "workout" not in result
+    assert any("999" in problem for problem in result["problems"])

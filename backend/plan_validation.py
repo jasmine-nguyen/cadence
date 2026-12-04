@@ -29,8 +29,9 @@ STRENGTH_REPS = (1, 30)
 STRENGTH_REST_S = (30, 240)
 EASED_SETS_PER_EXERCISE = 2  # on an eased day (asked for, poor recovery or her cycle's easy window)...
 EASED_SETS_TOTAL = 12  # ...and in the whole session
-# The catalogue's muscles an upper-body/core day may use. Any other (legs, Full Body, one Speediance adds later)
-# counts as legs: cautious.
+# The catalogue's muscles an upper-body/core day may use: the upper-body and core names in her saved shortlist
+# (checked on the live database, 4 Dec 2026). Every other one (Quads, Hamstrings, Glutes, Calves, Adductors,
+# Full Body, or one Speediance adds later) counts as legs: cautious.
 UPPER_CORE_MUSCLES = frozenset({"Abs", "Back Extensors", "Biceps", "Forearms", "Front Delts", "Lats", "Pecs",
                                 "Rear Delts", "Side Delts", "Traps", "Triceps"})
 
@@ -87,9 +88,12 @@ def _run_dates(workouts: list[dict]) -> set[date]:
     return {_date(w["date"]) for w in workouts if w["session_type"] not in NON_RUN_SESSION_TYPES} - {None}
 
 
+_UPPER_CORE_WORDS = re.compile(r"\b(?:upper|core)\b", re.IGNORECASE)  # whole words: "Score" isn't core
+
+
 def strength_focus(title: str) -> str:
-    """A strength title's focus: "upper_core" when it says "upper" or "core", else "legs"."""
-    return "upper_core" if any(word in title.lower() for word in ("upper", "core")) else "legs"
+    """A strength title's focus: "upper_core" when it has the word "upper" or "core", else "legs"."""
+    return "upper_core" if _UPPER_CORE_WORDS.search(title) else "legs"
 
 
 def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:

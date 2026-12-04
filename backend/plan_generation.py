@@ -235,9 +235,11 @@ def generate_plan(creds: dict, goal: dict, client=None) -> dict:
 def run_generation(database: Database, secrets: dict, run_id: str, today: date, client=None) -> None:
     """The app's background build: the command's steps, each recorded on the run row so the app can follow it.
 
-    analysing (refuse a clash) → paces (Claude) → scheduling (save) → syncing (COROS). A COROS failure still ends
+    analysing (refuse a clash) → paces (Claude) → scheduling (save, then the strength workouts) → syncing (COROS),
+    the command's order. The step is set again before the strength coach, so the app's checklist (and the stale
+    check) see the build still moving; a failed strength call never fails the build. A COROS failure still ends
     done with the watch not synced: the plan is saved and the nightly check adds the week. Anything earlier ends
-    failed. The strength workouts are asked for after done, so a timeout there only leaves them without exercises. A run no longer running (or stale) asks nothing. Output is fixed text plus the run id, never the goal.
+    failed. A run no longer running (or stale) asks nothing. Output is fixed text plus the run id, never the goal.
     """
     def now() -> datetime:
         return datetime.now(timezone.utc)
@@ -262,6 +264,8 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         plan_generation_runs.finish_run(database, run_id, "failed", now())
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
         return
+    plan_generation_runs.set_step(database, run_id, "scheduling", now())  # refreshed: the strength calls take time
+    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
     plan_generation_runs.set_step(database, run_id, "syncing", now())
     try:
         sync_calendar(database, secrets, user_id, today)
@@ -272,8 +276,6 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
               file=sys.stderr)
     plan_generation_runs.finish_run(database, run_id, "done", now(), plan_id=plan_id, watch_synced=watch_synced)
     print(f"{label}: done, {saved} runs and {strength_saved} strength days saved")
-    # After done: a Lambda timeout during these calls only leaves the strength days without exercises.
-    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
 
 
 def format_workout_lines(workout: dict) -> list[str]:

@@ -758,7 +758,8 @@ without waiting, sending only the run id. That Lambda runs the command's steps
 (`run_generation`), saving each on the row for `GET /plan/generate`: `analysing`
 (refuse a clash), `paces` (Claude), `scheduling` (save), `syncing` (COROS). A
 COROS failure still ends `done` with `watchSynced: false`; the nightly check
-adds the week. After `done` it asks the strength coach for the plan's workouts. The app sends no target date (the goal's default length) and no
+adds the week. Before the sync (still on `scheduling`, set again) it asks the strength coach for the plan's
+workouts, as the command does; a failed strength call never fails the build. The app sends no target date (the goal's default length) and no
 health conditions.
 
 - **One at a time, never retried:** a unique index allows one running build per
@@ -767,8 +768,10 @@ health conditions.
 - **Stale rule:** a build still running after 16 minutes (the Lambda stops at 15)
   shows `failed`, and the worker asks nothing for one. A Claude retry can use
   up the 900s limit (2 × 540s client timeout); `save_plan`'s single batch means
-  nothing is half-saved. The strength calls come after the COROS sync and `done`,
-  so a timeout there only leaves strength days without exercises.
+  nothing is half-saved. The strength calls come after the save and before the
+  COROS sync: a Lambda timeout there leaves the plan saved (strength days without
+  exercises, the watch caught up by the nightly check) but the build shows
+  `failed` once stale.
 - **Near 22:00:** a build finishing then can sync COROS at the same time as the
   nightly check.
 - **Cost:** one paid Opus call per build, two if the first reply fails the checks,

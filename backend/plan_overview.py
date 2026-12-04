@@ -35,6 +35,13 @@ def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     return "today" if day == today else "upcoming"
 
 
+def _strength_status(row: dict, day: date, today: date, paused_on: date | None) -> str:
+    """A strength day's status: a run's, except a past day still planned is `past` (shown muted). Nothing marks
+    strength days done or missed yet, so it isn't `upcoming` and isn't called missed either."""
+    status = _status(row, day, today, paused_on)
+    return "past" if status == "upcoming" and day < today else status
+
+
 def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> dict:
     if row is None:
         return {"id": None, "date": day.isoformat(), "kind": "rest", "title": None, "minutes": None, "distanceKm": None,
@@ -101,7 +108,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             days.append({
                 **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
                 "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
-                "strength": strength and strength_reply(strength, _status(strength, day, today, paused_on)),
+                "strength": strength and strength_reply(strength, _strength_status(strength, day, today, paused_on)),
             })
         weeks.append({
             "number": number,

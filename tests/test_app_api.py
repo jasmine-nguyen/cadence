@@ -1926,6 +1926,7 @@ def test_only_her_planned_strength_day_from_today_on_an_active_plan_can_be_skipp
         ("a done strength day", "done", {"reason": "too-busy"}, 409),
         ("a replaced strength day", "replaced", {"reason": "too-busy"}, 404),
         ("another user's strength day", "theirs", {"reason": "too-busy"}, 404),
+        ("no such strength day", "no-such-id", {"reason": "too-busy"}, 404),
     ]
     before = _strength_statuses(database)
     for case, strength_id, body, status in refused:
@@ -1948,10 +1949,14 @@ def test_a_paused_plans_strength_days_are_on_hold_on_plan_and_off_today_and_a_do
         strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="today", status="done"),
         strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="fri", focus="upper_core",
                              title="Upper body and core"),
+        strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="gone"),
     ])
 
     assert (_today(database, sub)["strength"]["id"], _today(database, sub)["strength"]["status"]) == ("today", "done")
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "done"
+    # A day gone by that's still planned is `past` (muted), never `upcoming`: nothing marks strength done yet.
+    assert _reply_day(_plan(database, sub), "2026-11-23")["strength"]["status"] == "past"
+    assert _reply_day(_plan(database, sub), "2026-11-27")["strength"]["status"] == "upcoming"
 
     database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-26' WHERE id = ?", (plan_id,))
     assert _reply_day(_plan(database, sub), "2026-11-27")["strength"]["status"] == "onhold"

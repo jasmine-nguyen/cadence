@@ -712,7 +712,7 @@ def _plan_with_upper_core_days() -> dict:
 # A plan with strength days saves each one, with its focus, in the strength-workouts table, and asks the coach once
 # per focus the plan uses (here only upper body/core: one extra call for two days). Both days of that focus get the
 # GM2 workout, named `Cadence · <title>`. A failed strength call doesn't fail the build: the plan and its runs are
-# saved and synced, and the strength days stay without exercises for a later run to fill.
+# saved and synced, and the strength days stay without exercises (nothing fills them in yet).
 @pytest.mark.parametrize("strength_reply, workout_ids", [
     (json.dumps(sample_upper_core_reply()), [206, 204, 205]),
     ("{not json", None),
@@ -870,3 +870,39 @@ def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_plann
     assert client.calls == [], backend_name
     assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
         {"status": "failed"}]
+
+
+# A plan using both foci gets one coach call each, and every strength day gets its own focus's workout before the
+# COROS sync (the command's order): the build stays on `scheduling` (set again, so it doesn't look stuck) while the
+# strength coach writes, then moves to `syncing`.
+def test_run_generation_writes_both_foci_workouts_before_the_coros_sync(backend_db, monkeypatch):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan = plan_with_strength("2026-11-24", "Legs and glutes")
+    plan["workouts"] += [w for w in plan_with_strength("2026-11-26", "Upper body and core")["workouts"]
+                         if w["session_type"] == "strength"]
+    plan["workouts"].sort(key=lambda workout: workout["date"])
+    # The plan reply itself is tested above; here it's taken as checked so both foci reach the strength coach.
+    monkeypatch.setattr(plan_generation, "generate_plan", lambda *args, **kwargs: {"ok": True, "plan": plan})
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
+    steps, written_at_sync = [], []
+    set_step = plan_generation_runs.set_step
+    monkeypatch.setattr(plan_generation_runs, "set_step",
+                        lambda db_, run, step, now: (steps.append(step), set_step(db_, run, step, now)))
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: written_at_sync.append(
+        sorted(row["focus"] for row in database.execute(
+            "SELECT focus FROM strength_workouts WHERE user_id = ? AND plan_json IS NOT NULL", (user_id,)))))
+    client = FakeClient(texts=[json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())])
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert run["status"] == "done", backend_name
+    assert len(client.calls) == 2
+    assert steps == ["paces", "scheduling", "scheduling", "syncing"]
+    assert written_at_sync == [["legs", "upper_core"]]
+    names = {day: json.loads(row["plan_json"])["name"] for day, row in _strength_rows(database, user_id).items()}
+    assert names == {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}

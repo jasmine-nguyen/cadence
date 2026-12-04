@@ -101,12 +101,14 @@ export function StrengthWorkoutCard({ strength, onSkip }: { strength: StrengthCa
             Your coach hasn't written the exercises yet.
           </Text>
         )}
-        <Pressable onPress={onSkip} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
-          <ArrowRight size={18} color={colors.red} strokeWidth={1.8} />
-          <Text variant="bodySmall" color="red" style={styles.viewLabel}>
-            Skip strength
-          </Text>
-        </Pressable>
+        {strength.canSkip ? (
+          <Pressable onPress={onSkip} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
+            <ArrowRight size={18} color={colors.red} strokeWidth={1.8} />
+            <Text variant="bodySmall" color="red" style={styles.viewLabel}>
+              Skip strength
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );

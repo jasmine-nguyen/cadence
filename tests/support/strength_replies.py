@@ -11,8 +11,8 @@ from backend.strength_generation import STARTING_WEIGHTS_KG
 # the upper-body and core muscles use the catalogue's names (`plan_validation.UPPER_CORE_MUSCLES`).
 SHORTLIST = [
     {"exercise_id": 201, "name": "Jumping Jack", "muscle": "Full Body", "tab": "Warmup", "accessory": "bodyweight"},
-    {"exercise_id": 202, "name": "Barbell Back Squat", "muscle": "Legs", "tab": "Training", "accessory": "barbell"},
-    {"exercise_id": 203, "name": "Single-Arm Romanian Deadlift", "muscle": "Legs", "tab": "Training",
+    {"exercise_id": 202, "name": "Barbell Back Squat", "muscle": "Quads", "tab": "Training", "accessory": "barbell"},
+    {"exercise_id": 203, "name": "Single-Arm Romanian Deadlift", "muscle": "Hamstrings", "tab": "Training",
      "accessory": "single_handle"},
     {"exercise_id": 204, "name": "Dual-Handle Lat Pulldown", "muscle": "Lats", "tab": "Training",
      "accessory": "dual_handles"},

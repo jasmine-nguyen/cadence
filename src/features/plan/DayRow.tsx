@@ -148,10 +148,10 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
   );
 }
 
-/** A strength day's card: dumbbell, title and its exercises line; muted once skipped or on hold. */
+/** A strength day's card: dumbbell, title and its exercises line; muted once skipped, on hold or past. */
 function StrengthCard({ strength }: { strength: NonNullable<PlanDay['strength']> }) {
   const today = strength.status === 'today';
-  const muted = strength.status === 'skipped' || strength.status === 'onhold';
+  const muted = strength.status === 'skipped' || strength.status === 'onhold' || strength.status === 'past';
   return (
     <View style={[styles.card, today && styles.cardToday, muted && styles.dim]}>
       <View style={[styles.tile, { backgroundColor: today ? alpha.cyanTile : colors.cardInset }]}>
