@@ -30,7 +30,7 @@ def handler(event, context):
 
     from backend import nightly  # here, so the API's cold start skips COROS and Claude
 
-    practice =isinstance(event, dict) and event.get("practice_run") is True and event.get("source") != "schedule"
+    practice = manual and event.get("practice_run") is True
     label = "nightly practice run" if practice else "nightly run"
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
     try:

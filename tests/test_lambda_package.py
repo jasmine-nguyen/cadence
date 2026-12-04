@@ -65,8 +65,7 @@ class _FakeGo:
     def __call__(self, cmd, env):
         cmd = [str(part) for part in cmd]
         self.builds.append((cmd, dict(env)))
-        # `go install` with GOOS/GOARCH set writes to $GOPATH/bin/<goos>_<goarch>/
-        built = Path(env["GOPATH"]) / "bin" / "linux_arm64" / "speediance-cli"
+        built = lambda_package.go_built_binary(env["GOPATH"])
         built.parent.mkdir(parents=True, exist_ok=True)
         built.write_bytes(self.BINARY)
         os.chmod(built, 0o644)  # the build must set the executable bit itself
@@ -76,7 +75,7 @@ class _FakeGo:
 def fake_go(monkeypatch):
     """No test ever runs the real Go toolchain or downloads the Speediance tool."""
     go = _FakeGo()
-    monkeypatch.setattr(lambda_package, "_run_go", go, raising=False)
+    monkeypatch.setattr(lambda_package, "_run_go", go)
     return go
 
 
