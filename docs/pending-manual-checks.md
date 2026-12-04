@@ -264,3 +264,10 @@ https://github.com/jasmine-nguyen/cadence/pull/101
 https://github.com/jasmine-nguyen/cadence/pull/104
 
 1. [ ] **Next coach night.** On the next night the coach changes the plan, read the run log → the night isn't failed by a new "over the 10% rule" refusal for a run with walk recoveries. If it is, check that run really would have pushed the coming week over 10%.
+
+## Coach calls capped at 5 minutes (CAD-91)
+
+https://github.com/jasmine-nguyen/cadence/pull/103
+
+1. [ ] **Nightly timing.** On the first flagged night after release, open CloudWatch logs for the nightly Lambda → the adjustment call's `duration_ms` is well under 300000 and the night's REPORT duration is under 900 s. If calls get near 300 s, raise `COACH_CALL_TIMEOUT_S`.
+2. [ ] **Check-in.** Run "Adjust my plan" in the app → it finishes (changed, or a clear failure) within 15 minutes, and the watch shows the synced week next morning.
