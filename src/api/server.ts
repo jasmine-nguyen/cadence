@@ -21,30 +21,49 @@ import type {
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
 export const NOT_ALLOWED_MESSAGE = "This account can't use Cadence.";
+export const PROFILE_CONFLICT_MESSAGE =
+  "This email is already linked to another Cadence login.";
+
+type ServerErrorKind = "notAllowed" | "profileConflict" | "other";
+
+const SERVER_ERROR_MESSAGES: Record<ServerErrorKind, string> = {
+  notAllowed: NOT_ALLOWED_MESSAGE,
+  profileConflict: PROFILE_CONFLICT_MESSAGE,
+  other: SOMETHING_WENT_WRONG,
+};
+
+function serverErrorKind(status: number, code?: string): ServerErrorKind {
+  if (status === 403) return "notAllowed";
+  if (status === 409 && code === "profile conflict") return "profileConflict";
+  return "other";
+}
 
 /**
- * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`).
+ * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`);
+ * 409 'profile conflict' means her email belongs to another login (`profileConflict`).
  * `code` is the reply's `error` text when it had one, e.g. 'plan exists';
  * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row'.
  */
 export class ServerError extends Error {
-  readonly kind: "notAllowed" | "other";
+  readonly kind: ServerErrorKind;
 
   constructor(
     readonly status: number,
     readonly code?: string,
     readonly rule?: string,
   ) {
-    super(status === 403 ? NOT_ALLOWED_MESSAGE : SOMETHING_WENT_WRONG);
+    const kind = serverErrorKind(status, code);
+    super(SERVER_ERROR_MESSAGES[kind]);
     this.name = "ServerError";
-    this.kind = status === 403 ? "notAllowed" : "other";
+    this.kind = kind;
   }
 }
 
-/** A server call failed because the login isn't Jas's or has expired: sign out, don't retry. */
+/** A server call failed because the login isn't Jas's, clashes with another login or has expired: sign out, don't retry. */
 export function loginRefused(e: unknown): boolean {
   return (
-    (e instanceof ServerError && e.kind === "notAllowed") ||
+    (e instanceof ServerError &&
+      (e.kind === "notAllowed" || e.kind === "profileConflict")) ||
     (e instanceof AuthError && e.kind === "signedOut")
   );
 }
