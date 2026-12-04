@@ -1774,18 +1774,25 @@ def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_dec
     assert NightlyResult(comparison, planner, None).summary() == expected
 
 
+@pytest.mark.parametrize("added_run_skipped_too", [False, True],
+                         ids=["only the plan run", "an added run skipped the same day too"])
 def test_a_night_whose_only_run_she_skipped_asks_the_coach_once_and_never_logs_the_reason(
-    backend_db, monkeypatch, capsys
+    backend_db, monkeypatch, capsys, added_run_skipped_too
 ):
     # A skip isn't a silent miss: nothing is missed and the row stays skipped, but the coach hears about it
-    # that night, with its reason. The reason goes to the coach only, never to stdout.
+    # that night, with its reason. The reason goes to the coach only, never to stdout. [A1] An added run she
+    # removed the same day doesn't hide the plan run's skip.
     database, backend_name, _, _ = backend_db
     reason = "injury"
     today = _weekday_today()
+    added = [dict(plan_id=None, day=today.isoformat(), workout_id="added", status="skipped",
+                  skip_reason="too-busy", planned_duration_s=1800, title="Added run",
+                  coros_name="Cadence · Added run · 30 min")] if added_run_skipped_too else []
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=today.isoformat(), workout_id="skipped", status="skipped", skip_reason=reason,
              steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+        *added,
     )
     FakeCorosCalendar().install(monkeypatch)
     client = _no_change_coach()
