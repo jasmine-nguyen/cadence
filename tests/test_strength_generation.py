@@ -39,6 +39,15 @@ def _fake_speediance_cli(monkeypatch, tmp_path, exit_code=0):
     return seen
 
 
+def _fake_coach(monkeypatch, database, replies):
+    """A fake secret, `database` as the connection and a fake Claude giving `replies`. Returns the fake client."""
+    client = FakeClient(texts=[json.dumps(reply) for reply in replies])
+    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+    monkeypatch.setattr(strength_generation, "get_secrets", lambda: dict(CREDS))
+    monkeypatch.setattr(strength_generation, "connect", lambda secrets: database)
+    return client
+
+
 def _exit_code(argv):
     try:
         return strength_generation.main(argv) or 0
@@ -61,10 +70,7 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     bad = sample_strength_reply(sets_per_exercise=2)
     bad["exercises"][1]["id"] = 999
     good = sample_strength_reply(sets_per_exercise=2)
-    client = FakeClient(texts=[json.dumps(bad), json.dumps(good)])
-    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
-    monkeypatch.setattr(strength_generation, "get_secrets", lambda: dict(CREDS))
-    monkeypatch.setattr(strength_generation, "connect", lambda secrets: database)
+    client = _fake_coach(monkeypatch, database, [bad, good])
     seen = _fake_speediance_cli(monkeypatch, tmp_path)
 
     assert _exit_code(["--focus", "legs", "--speediance-dry-run"]) == 0
@@ -102,26 +108,12 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
 def test_command_refuses_before_asking_the_coach_when_no_shortlist_is_saved(backend_db, monkeypatch, capsys):
     database = backend_db[0]
     new_user(database)
-    client = FakeClient(text=json.dumps(sample_strength_reply()))
-    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
-    monkeypatch.setattr(strength_generation, "get_secrets", lambda: dict(CREDS))
-    monkeypatch.setattr(strength_generation, "connect", lambda secrets: database)
+    client = _fake_coach(monkeypatch, database, [sample_strength_reply()])
 
     assert _exit_code(["--focus", "upper_core"]) == 1
 
     assert client.calls == []
     assert "python -m backend.exercise_catalog" in capsys.readouterr().err
-
-
-def _command_with_shortlist(backend_db, monkeypatch, replies):
-    """Her saved shortlist, a fake secret and a fake Claude giving `replies`. Returns the fake client."""
-    database = backend_db[0]
-    refresh_exercise_catalog(database, new_user(database), LIBRARY, OWNED, datetime.now(timezone.utc))
-    client = FakeClient(texts=[json.dumps(reply) for reply in replies])
-    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
-    monkeypatch.setattr(strength_generation, "get_secrets", lambda: dict(CREDS))
-    monkeypatch.setattr(strength_generation, "connect", lambda secrets: database)
-    return client
 
 
 # [A1] Each trigger eases the session on its own; an ordinary day with calm recovery doesn't.
@@ -158,7 +150,9 @@ def test_command_prints_no_workout_and_exits_1_when_the_coach_fails_twice(backen
     # [A3]
     bad = sample_strength_reply()
     bad["exercises"][1]["id"] = 999
-    client = _command_with_shortlist(backend_db, monkeypatch, [bad, bad])
+    database = backend_db[0]
+    refresh_exercise_catalog(database, new_user(database), LIBRARY, OWNED, datetime.now(timezone.utc))
+    client = _fake_coach(monkeypatch, database, [bad, bad])
     seen = _fake_speediance_cli(monkeypatch, tmp_path)
 
     assert _exit_code(["--focus", "legs", "--speediance-dry-run"]) == 1
@@ -173,7 +167,9 @@ def test_command_prints_no_workout_and_exits_1_when_the_coach_fails_twice(backen
 def test_command_prints_only_a_fixed_error_when_speediance_refuses_the_dry_run(
         backend_db, monkeypatch, capsys, tmp_path):
     # [A4]
-    _command_with_shortlist(backend_db, monkeypatch, [sample_strength_reply()])
+    database = backend_db[0]
+    refresh_exercise_catalog(database, new_user(database), LIBRARY, OWNED, datetime.now(timezone.utc))
+    _fake_coach(monkeypatch, database, [sample_strength_reply()])
     _fake_speediance_cli(monkeypatch, tmp_path, exit_code=65)
 
     assert _exit_code(["--focus", "legs", "--speediance-dry-run"]) == 1
