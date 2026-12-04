@@ -82,6 +82,14 @@ async function signedInWith(saved: Partial<Me>) {
   await act(async () => store.checkAccount());
 }
 
+/** Signed out, with Cognito set to accept the next log-in; the test sets /me's reply. */
+async function readyToLogIn() {
+  await renderStore();
+  replyWith(200, {
+    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
+  });
+}
+
 let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
@@ -125,14 +133,7 @@ test.each([
   [
     "a fresh sign-in",
     async () => {
-      await renderStore();
-      replyWith(200, {
-        AuthenticationResult: {
-          IdToken: "id",
-          RefreshToken: "r",
-          ExpiresIn: 3600,
-        },
-      });
+      await readyToLogIn();
       mockFetchMe.mockResolvedValueOnce(meReply(savedAnswers));
       await act(async () => store.logIn("jas@example.test", "secret-pass"));
     },
@@ -211,10 +212,7 @@ test("[A5] signing out while /me is still on its way keeps the settings cleared"
 });
 
 test("[A6] logging in loads her saved settings", async () => {
-  await renderStore();
-  replyWith(200, {
-    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
-  });
+  await readyToLogIn();
   mockFetchMe.mockResolvedValueOnce(
     meReply({
       units: "mi",
@@ -229,6 +227,46 @@ test("[A6] logging in loads her saved settings", async () => {
     dailyReminder: true,
     shoeThresholdKm: 700,
   });
+});
+
+// /me's 409 'profile conflict': her email already belongs to another login. Not a retryable error.
+const profileConflict = () => new ServerError(409, "profile conflict");
+
+test("a 409 profile conflict on logging in signs her out and says why", async () => {
+  await readyToLogIn();
+  mockFetchMe.mockRejectedValueOnce(profileConflict());
+  let thrown: unknown;
+  await act(async () => {
+    await store.logIn("jas@example.test", "secret-pass").catch((e) => {
+      thrown = e;
+    });
+  });
+  expect(thrown).toMatchObject({
+    message: "This email is already linked to another Cadence login.",
+  });
+  expect(clearSession).toHaveBeenCalledTimes(1);
+  expect(store.auth.status).toBe("signedOut");
+  expect(store.settings).toEqual(seedSettings);
+});
+
+test("a 409 profile conflict on the app-start account check signs her out", async () => {
+  await renderStore();
+  mockFetchMe.mockRejectedValueOnce(profileConflict());
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
+  await act(async () => store.checkAccount().catch(() => {}));
+  expect(clearSession).toHaveBeenCalledTimes(1);
+  expect(store.auth.status).toBe("signedOut");
+});
+
+test("an unrelated 409 on logging in keeps the login", async () => {
+  await readyToLogIn();
+  mockFetchMe.mockRejectedValueOnce(new ServerError(409, "plan exists"));
+  await act(async () => {
+    await store.logIn("jas@example.test", "secret-pass").catch(() => {});
+  });
+  expect(clearSession).not.toHaveBeenCalled();
 });
 
 test("[A1] a change shows straight away, saves as the server change, and keeps the saved value", async () => {
@@ -322,6 +360,7 @@ test.each([
 
 test.each([
   ["the login is refused", () => new ServerError(403)],
+  ["her email is on another login", () => new ServerError(409, "profile conflict")],
   ["the login has expired", () => new AuthError("signedOut", "Signed out")],
 ])(
   "[A4] a save when %s signs her out instead of showing an error",
@@ -443,13 +482,10 @@ test("sign out stops reminders to this phone before the login is cleared, even w
 });
 
 test("[A8] a fresh sign-in with the reminder on refreshes an allowed phone token without prompting", async () => {
-  await renderStore();
+  await readyToLogIn();
   notifications.getPermissionsAsync.mockResolvedValueOnce(
     permission("granted"),
   );
-  replyWith(200, {
-    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
-  });
   mockFetchMe.mockResolvedValueOnce(
     meReply({ dailyReminder: true, reminderTime: "18:00" }),
   );

@@ -21,7 +21,7 @@ import {
 import { buildJourneySummary } from './journey';
 import { signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
-import { fetchMe, fetchToday, loginRefused, Me, ServerError, TodayReply, updateMe } from '@/api/server';
+import { fetchMe, fetchToday, loginRefused, Me, TodayReply, updateMe } from '@/api/server';
 import { forgetPushToken, registerForReminders } from '@/notifications/pushRegistration';
 import { settingsFromMe, settingsPatch } from './settings';
 
@@ -98,7 +98,7 @@ interface Store {
   checkAccount: () => Promise<void>;
   /**
    * Log in, keep the login and check the account with `/me`. Throws the error
-   * to show; a refused account (`notAllowed`) is signed out again first.
+   * to show; a refused login (`loginRefused`) is signed out again first.
    */
   logIn: (email: string, password: string) => Promise<void>;
 
@@ -260,8 +260,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setOnboarding((o) => onboardingFromMe(me, o));
         if (me.dailyReminder) void registerQuietly(false);
       } catch (e) {
-        // Only Jas's account is let in: don't keep anyone else's login.
-        if (e instanceof ServerError && e.kind === 'notAllowed') await signOut();
+        // A refused account (not Jas's, or her email on another login): don't keep the login.
+        if (loginRefused(e)) await signOut();
         throw e;
       }
     },
