@@ -504,6 +504,8 @@ the same database, and `app_api.handle_request` runs the route.
   km's pace, as wide as its pace over the slowest one; a last split under 1 km is labelled
   by its distance (".04") and drawn cyan. Runs without saved splits show no splits card.
 - **Errors:** a database or secret failure gives 503 `{"error": "server unavailable"}`.
+  It logs the error's type only (e.g. `api: server unavailable (TursoError)`) and forgets the saved
+  secret, so the next request reads it again (a rotated Turso token is picked up without a cold start).
   The event (which holds the token) is never logged.
 - The secret is read once per warm Lambda, so a changed allowed email takes effect
   after the next cold start (or a config update to `cadence-api`).

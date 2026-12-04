@@ -117,7 +117,10 @@ def api_handler(event, context):
             start_plan_generation=_start_plan_generation,
             start_check_in=_start_check_in,
         )
-    except (TursoError, SecretsError, sqlite3.Error):
+    except (TursoError, SecretsError, sqlite3.Error) as error:
+        # the type only: the error's text may hold SQL or response details
+        print(f"api: server unavailable ({type(error).__name__})", file=sys.stderr)
+        secrets.clear_cache()  # the token may have changed: the next request re-reads the secret
         return _response(503, {"error": "server unavailable"})
     return _response(response.status, response.body)
 
