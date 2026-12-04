@@ -367,3 +367,10 @@ https://github.com/jasmine-nguyen/cadence/pull/126
 1. [ ] **Watch upload failed.** Build a plan while COROS fails → the screen stays, last line "Your runs reach your watch at the 10pm sync." with a grey circle, and a Go to Today button that opens Today.
 2. [ ] **Normal build.** COROS works → Today opens on its own; no 10pm note.
 3. [ ] **Wording.** While building: "Shaping your plan around your goal and background." and "Setting your heart-rate zones".
+
+## The coach never overwrites her own edits (CAD-89)
+
+https://github.com/jasmine-nguyen/cadence/pull/106
+
+1. [ ] **Practice night.** On a flagged night after release, `python -m backend.nightly --practice` prints `would ask the planner…` and writes nothing.
+2. [ ] **Pause during the coach.** Pause the plan in the app around 22:00:30 on a coach night → the log says the plan was paused while the coach answered and nothing was saved; the sync and GM2 push lines still follow and the night ends ok.
