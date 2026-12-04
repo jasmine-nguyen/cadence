@@ -1,15 +1,16 @@
 """Sending tomorrow's strength workout to the Gym Monster 2 (`backend/strength_pushes.py`).
 
-Seam: `push_strength_workouts(database, creds, user_id, today, dry_run, run)`. Only the system boundaries are
+Seams: `push_strength_workouts(database, creds, user_id, today, dry_run, run)` and
+`mark_done_from_machine(database, creds, user_id, today, dry_run, run)`. Only the system boundaries are
 faked: speediance-cli (a stand-in for subprocess.run) and Turso (`backend_db` runs it on both back ends).
 """
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
-from backend.strength_pushes import StrengthPushError, push_name, push_strength_workouts
+from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
@@ -159,3 +160,38 @@ def test_a_practice_send_the_tool_refuses_is_only_a_line_and_records_nothing(bac
 
     assert lines == ["strength: practice send failed: speediance-cli push failed (exit 65)"]
     assert _pushes(database, user_id) == []
+
+
+def _machine_sessions(*titles):
+    """speediance-cli's `workouts --json` reply; its `date` is the Lambda's UTC day, so it's never trusted."""
+    return json.dumps([{"training_id": 7000 + i, "title": title, "date": "2026-12-03", "duration_secs": 1800,
+                        "calories": 150, "volume": 2000, "type": 1, "kind": "plan"} for i, title in enumerate(titles)])
+
+
+@pytest.mark.parametrize("day, status, title, dry_run, returncode, expected", [
+    ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs", False, 0, "done"),
+    ("2026-12-05", "planned", "Cadence · 2026-12-05 · Legs", False, 0, "done"),
+    ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs · v2", False, 0, "planned"),
+    ("2026-12-04", "planned", "cadence · 2026-12-04 · legs", False, 0, "planned"),
+    ("2026-12-03", "planned", "Cadence · 2026-12-03 · Legs", False, 0, "planned"),
+    ("2026-12-04", "skipped", "Cadence · 2026-12-04 · Legs", False, 0, "skipped"),
+    ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs", True, 0, "planned"),
+    ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs", False, 1, "planned"),
+], ids=["yesterday, exact name", "today, exact name", "another version's name", "different case",
+        "three days back", "skipped day", "practice run", "machine read fails"])
+def test_a_sent_strength_day_is_marked_done_only_when_the_machine_has_a_session_with_its_exact_name(
+    backend_db, monkeypatch, tmp_path, day, status, title, dry_run, returncode, expected
+):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database, day=day)
+    push_strength_workouts(database, CREDS, user_id, date.fromisoformat(day) - timedelta(days=1),
+                           run=FakeSpeedianceCli(stdout="null"))  # sent the night before her strength day
+    database.execute("UPDATE strength_workouts SET status = ? WHERE id = 'day'", (status,))
+
+    machine = FakeSpeedianceCli(returncode=returncode, stdout=_machine_sessions("Morning walk", title))
+    lines = mark_done_from_machine(database, CREDS, user_id, TODAY, dry_run=dry_run, run=machine)
+
+    [row] = database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")
+    assert row["status"] == expected
+    assert not any(title in line or "Morning walk" in line for line in lines)  # session titles are never printed

@@ -3,6 +3,7 @@
 Speediance doesn't de-duplicate a repeated push, can't date one and has no delete command, so each workout is named
 with its date and focus (`Cadence · 2026-12-06 · Legs`) and recorded before it's sent. A workout whose content
 changed after it was sent goes again as `… · v2`, and the old one is named for removal by hand in the Speediance app.
+The next nights read the GM2's recent sessions back and mark a strength day done when one carries its exact name.
 
 Imports only the database, the COROS name prefix and speediance-cli's wrapper: never the plan generator or the
 exercise catalogue's refresh (they read the settings file at import). Status lines are fixed text plus the
@@ -17,7 +18,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend.coros_client import CADENCE_WORKOUT_PREFIX
 from backend.db import Database
-from backend.speediance_client import Runner, SpeedianceCliError, push_plan
+from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper/Core"}
 
@@ -99,3 +100,31 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         raise StrengthPushError(f"strength push failed (exit {exit_code})") from None
     database.execute("UPDATE strength_pushes SET status = 'sent' WHERE id = ?", (push_id,))
     return [*lines, f"sent {name}"]
+
+
+def mark_done_from_machine(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
+                           run: Runner = subprocess.run) -> list[str]:
+    """Mark today's or yesterday's sent strength day done when the GM2 has a session with its exact name; the lines.
+
+    Skips the Speediance login when nothing was sent for those days. The tool's `date` is ignored (it's the
+    machine's UTC day on Lambda): only the name counts. Never raises and never prints a session title.
+    """
+    days = ((today - timedelta(days=1)).isoformat(), today.isoformat())
+    sent = database.execute(
+        "SELECT DISTINCT s.id, p.name FROM strength_pushes p JOIN strength_workouts s ON s.id = p.strength_workout_id"
+        " JOIN plans pl ON pl.id = s.plan_id WHERE p.user_id = ? AND p.status = 'sent'"
+        " AND p.scheduled_date IN (?, ?) AND s.status = 'planned' AND pl.status = 'active'",
+        (user_id, *days))
+    if not sent:
+        return []
+    try:
+        titles = {session.get("title") for session in get_workouts(creds, 2, run=run) or []}
+    except Exception as error:  # a failed read never fails the night; its text may hold her details
+        return [f"strength: machine read failed ({type(error).__name__})"]
+    matched = {row["id"] for row in sent if row["name"] in titles}
+    if dry_run:
+        return [f"would mark {len(matched)} strength day(s) done from the machine"]
+    for strength_id in matched:
+        database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status = 'planned'",
+                         (strength_id,))
+    return [f"strength: {len(matched)} marked done from the machine"]

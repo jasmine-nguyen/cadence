@@ -125,6 +125,12 @@ night stopped mid-send). To recover, check the Speediance app first: if the work
 Only if it isn't, delete that day's `strength_pushes` row (by `scheduled_date`) so the next nightly run
 sends it again. A practice run passes it through the tool's dry run and prints `would send …`.
 
+Before the push, when a workout was sent for today or yesterday and that strength day is still planned, the
+night reads the GM2's last 2 days of sessions (`mark_done_from_machine`) and marks the day `done` only when a
+session's title equals the sent name exactly (the tool's session date is ignored: it's UTC on Lambda). It
+prints a count only (`strength: 1 marked done from the machine`, never titles); a failed read prints its type
+and never fails the night. Nights with nothing sent skip the Speediance login.
+
 A local `python -m backend.nightly` now runs the tool too, so `.env` needs `SPEEDIANCE_EMAIL` and
 `SPEEDIANCE_PASSWORD` on any night with a strength day tomorrow; without them the night fails after the
 sync.

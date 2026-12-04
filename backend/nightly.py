@@ -21,7 +21,8 @@ date resumes the plan asks only after a long break. A failed planner call still
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
 one) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
 `strength_pushes`); a failed send fails the night after the sync (`StrengthPushError`), ranked below a sync or
-planner failure. Today only: a run finished
+planner failure. Before that, a sent strength day (today or yesterday) is marked done when the GM2 has a session
+with its exact name (`mark_done_from_machine`; a failed read never fails the night). Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
 A practice run (`--practice`) reads and decides the same way, then prints what a real run would save,
@@ -49,7 +50,7 @@ from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, poor_recovery_needs_coach, read_daily_signals, save_daily_signals, summarise_recovery,
 )
 from backend.secrets import get_secrets
-from backend.strength_pushes import StrengthPushError, push_strength_workouts
+from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 from backend.workout_results import save_day_results
@@ -112,6 +113,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
     if not practice:
         save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
+    for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
+        print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
     missed = sum(o.status == "missed" for o in comparison.outcomes)
     runs = len(comparison.unplanned_runs)
     saved = "would save" if practice else "saved"

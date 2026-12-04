@@ -240,7 +240,7 @@ export interface StrengthExercise {
 
 /**
  * One of her strength days. `exercises` is empty until the coach has written the workout. `past`: a day gone by
- * that's still planned (only she marks strength done, and it's never called missed), shown muted.
+ * that's still planned (done comes from her Mark done or the machine's session with the exact sent name; never called missed), shown muted.
  */
 export interface StrengthDay {
   id: string;

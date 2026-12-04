@@ -240,3 +240,4 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and the Spe
 2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes` shows it `sent`.
 3. [ ] **A rerun** of the nightly event prints `strength: already sent …` and adds no second workout.
 4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it leaves the card with neither row, and Plan shows that day done; an earlier strength day not marked stays greyed out.
+5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
