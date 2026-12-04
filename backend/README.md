@@ -133,6 +133,25 @@ It prints counts per accessory and tab, then what it left out: other tabs, bad i
 `Training` items with no equipment word. Review those: add a word to `NAME_WORD_ACCESSORY` or a misleading id to
 `EXCLUDED_IDS`, then refresh. A read that keeps nothing is refused and the old list stays.
 
+### Strength coach (`strength_generation.py`)
+
+The coach writes one GM2 session from her saved shortlist: `legs`, or `upper_core` (no leg or
+full-body exercises). It sees the shortlist text, each attachment's starting weight
+(`STARTING_WEIGHTS_KG`, cautious defaults she adjusts on the machine; also the ceiling for now) and
+her recovery and cycle summaries. `plan_validation.check_strength_workout` checks the reply (ids,
+weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
+an exercise and 12 in all on an eased day) and sends a failing one back once. The workout is named
+`Cadence · <title>`. Nothing is saved or pushed yet; print a sample to review (one paid Claude call,
+two on a retry):
+
+```sh
+.venv/bin/python -m backend.strength_generation --focus legs
+.venv/bin/python -m backend.strength_generation --focus upper_core --speediance-dry-run
+```
+
+`--ease-off` forces an eased session. `--speediance-dry-run` passes it through
+`speediance-cli push --dry-run` (creates nothing) and prints only whether the tool accepted it.
+
 ## Import gotcha
 
 Always import modules as `backend.x` and run from the repo root. Never put

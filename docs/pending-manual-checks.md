@@ -204,3 +204,11 @@ On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
 - A night the job never starts (e.g. the schedule is switched off) sends no email. Only a failed run does.
 - A run finished after the 22:00 check stays `missed`. Only today is checked, so it changes to done only if the check is run again for that day.
+
+## Strength coach sample (CAD-30)
+
+Each command is one paid Claude call (two on a retry). Needs her shortlist saved (`python -m backend.exercise_catalog`).
+
+1. [ ] **A leg day.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_generation --focus legs`. Review the exercises, sets, weights and rest: would you do this session?
+2. [ ] **An upper-body/core day.** The same with `--focus upper_core`: no leg or full-body exercises.
+3. [ ] **The Speediance format.** One run with `--speediance-dry-run` ends with `accepted by speediance-cli dry run`, so bodyweight exercises at weight 0 are accepted, and nothing new shows in the Speediance app. If it's refused (exit 65), leave bodyweight items out of the coach's shortlist until fixed.

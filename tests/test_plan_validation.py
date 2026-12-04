@@ -11,12 +11,15 @@ from datetime import date
 import pytest
 
 from backend.plan_validation import (
-    check_adjustment, check_check_in, check_new_plan, check_reschedule, check_suggested_week,
+    check_adjustment, check_check_in, check_new_plan, check_reschedule, check_strength_workout, check_suggested_week,
 )
 from backend.workout_detail import SKIP_REASONS
 from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplit, WeeklySplitError, check_weekly_split
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES
+from tests.support.strength_replies import (
+    LUTEAL_CYCLE, POOR_RECOVERY, sample_strength_reply, strength_request,
+)
 from tests.support.plan_replies import (
     RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, plan_without_week_field,
     easy_run_workout, sample_adjustment, sample_plan, sample_situation,
@@ -782,3 +785,62 @@ def test_a_check_in_reply_whose_title_names_her_cycle_is_refused():
     problems = check_check_in(reply, _check_in_night("busy"))
 
     assert any("title must not mention her cycle" in problem for problem in problems), problems
+
+
+def _strength_reply(change_reply):
+    reply = sample_strength_reply()
+    change_reply(reply)
+    return reply
+
+
+def _set_value(index, key, value):
+    return lambda reply: reply["exercises"][index]["sets"][0].update({key: value})
+
+
+# Each case breaks one rule of a GM2 strength workout; the sample reply passes on a calm leg day.
+STRENGTH_CASES = {
+    "valid_leg_day": (lambda reply: None, strength_request(), True),
+    "id_not_on_her_shortlist": (lambda reply: reply["exercises"][1].update(id=999), strength_request(), False),
+    "heavier_than_the_attachments_starting_weight": (_set_value(1, "weight", 12), strength_request(), False),
+    "weighted_attachment_at_zero": (_set_value(1, "weight", 0), strength_request(), False),
+    "bodyweight_with_a_weight": (_set_value(3, "weight", 2), strength_request(), False),
+    "weight_not_a_number": (_set_value(1, "weight", True), strength_request(), False),
+    "zero_reps": (_set_value(1, "reps", 0), strength_request(), False),
+    "too_many_reps": (_set_value(1, "reps", 31), strength_request(), False),
+    "rest_too_short": (_set_value(1, "rest", 20), strength_request(), False),
+    "rest_too_long": (_set_value(1, "rest", 300), strength_request(), False),
+    "untested_mode": (_set_value(1, "mode", 2), strength_request(), False),
+    "too_many_sets": (lambda reply: reply["exercises"][1]["sets"].extend(reply["exercises"][1]["sets"]),
+                      strength_request(), False),
+    "too_few_exercises": (lambda reply: reply.update(exercises=reply["exercises"][:2]), strength_request(), False),
+    "too_many_exercises": (lambda reply: reply.update(exercises=reply["exercises"] * 3), strength_request(), False),
+    "leg_exercise_on_an_upper_core_day": (lambda reply: reply.update(title="Upper body and core"),
+                                          strength_request(focus="upper_core"), False),
+    "unknown_muscle_on_an_upper_core_day": (
+        lambda reply: reply.update(title="Upper body and core", exercises=[
+            dict(reply["exercises"][0]), dict(reply["exercises"][3]),
+            {"id": 205, "title": "Dual-Handle Chest Press", "sets": reply["exercises"][1]["sets"]},
+            {"id": 207, "title": "Bodyweight Mystery Move", "sets": reply["exercises"][3]["sets"]}]),
+        strength_request(focus="upper_core"), False),
+    "title_says_upper_core_on_a_leg_day": (lambda reply: reply.update(title="Upper body and core"),
+                                           strength_request(), False),
+    "title_names_her_cycle": (lambda reply: reply.update(title="Luteal legs"), strength_request(), False),
+    "rationale_names_her_cycle": (lambda reply: reply.update(rationale="Lighter because your period is due."),
+                                  strength_request(), False),
+    # Ease-off (asked for, poor recovery or her cycle's easy window): at most 2 sets an exercise, 12 in all.
+    "three_sets_on_an_ease_off_day": (lambda reply: None, strength_request(
+        ease_off=True, recovery=POOR_RECOVERY, cycle=LUTEAL_CYCLE), False),
+    "two_sets_on_an_ease_off_day": (lambda reply: reply.update(sample_strength_reply(sets_per_exercise=2)),
+                                    strength_request(ease_off=True, recovery=POOR_RECOVERY, cycle=LUTEAL_CYCLE), True),
+}
+
+
+@pytest.mark.parametrize("change_reply, request_, passes", STRENGTH_CASES.values(), ids=STRENGTH_CASES)
+def test_a_strength_workout_passes_only_within_her_shortlist_weights_limits_focus_and_ease_off(
+        change_reply, request_, passes):
+    problems = check_strength_workout(_strength_reply(change_reply), request_)
+
+    assert (problems == []) is passes, problems
+    # Problems go back to the coach for its retry: never her recovery values or cycle.
+    text = " ".join(problems).lower()
+    assert not any(value in text for value in ("1.87", "6.3", "luteal", "hrv", "period_expected")), problems

@@ -1,0 +1,32 @@
+## This task: write one Gym Monster 2 strength session
+
+You write Jas one strength session for her Speediance Gym Monster 2, from the `<strength_request>` block. Strength supports her running: it should leave her fresh for her runs, never tired for them.
+
+`focus` is the session's kind:
+
+- `legs`: legs and glutes, plus some core.
+- `upper_core`: upper body and core only. No leg exercises at all: no quads, hamstrings, glutes, calves, adductors and no full-body moves. An upper-body/core day sits next to a run day, so her legs must stay fresh.
+
+## Exercises
+
+- Choose exercises only from `catalog`, her shortlist (she owns the attachments for these). Each line is `<id> <name>` under a `## <muscle>` heading. Use the id exactly, and the name as the exercise's `title`.
+- Start with 1–2 warm-up moves (bodyweight, light) that suit the focus.
+- 3–10 exercises in all, warm-ups included; about 30–45 minutes.
+
+## Sets, weights and rest
+
+- 1–5 sets per exercise, 1–30 reps per set.
+- `weight` is in kg. A bodyweight exercise takes 0. Any other weight is above 0 and never above `starting_weights_kg` for its attachment (the name says which: Barbell, Dual-Handle, Single-Arm or Single-Handle, Tricep Rope).
+- Start light: she's new to this machine and the weights are a cautious ceiling, not a target. When unsure, go lighter. Later sessions may move up gradually, never in big jumps.
+- `rest`: seconds after the set, 30–240.
+- `mode`: always 1 (Standard).
+
+## Easing off
+
+When `ease_off` is true, or `recovery.poor` is true, or `cycle` has `easy_days`, ease the session: at most 2 sets per exercise and 12 sets in all, and no heavier weights. Say it's a lighter session in `rationale`, without naming her cycle or period or quoting any health values.
+
+## Output
+
+- `title`: a few words that say the focus. An `upper_core` title says "upper" or "core" (e.g. "Upper body and core"); a `legs` title says neither (e.g. "Legs and glutes"). Never name her cycle or period.
+- `exercises`: in the order she does them, each with `id`, `title` and `sets` (`reps`, `weight`, `mode`, `rest`).
+- `rationale`: one or two plain sentences on why this session looks as it does.
