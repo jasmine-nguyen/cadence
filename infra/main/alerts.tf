@@ -1,4 +1,4 @@
-# Failure alerting: one email per failed nightly run or daily reminder, plus a monthly cost budget.
+# Failure alerting: an email per failed nightly run, at most about one a day for the daily reminder, plus a monthly cost budget.
 
 # No kms_master_key_id: the AWS-managed SNS key blocks CloudWatch alarms from publishing.
 resource "aws_sns_topic" "nightly_alerts" {
@@ -12,23 +12,25 @@ resource "aws_sns_topic_subscription" "nightly_alerts_email" {
   endpoint  = var.alert_email
 }
 
-# Retries are off, so a failed night is one Errors datapoint (timeouts count too). The short
-# period puts the alarm back to OK minutes later, so each failed night sends a fresh email.
+# Retries are off, so a failed night is one Errors datapoint (timeouts count too). The nightly
+# alarm's short period puts it back to OK minutes later, so each failed night sends a fresh email.
 # No ok_actions: an "OK" email would read as "fixed".
 # By choice there's no "didn't run at all" alarm: a night the schedule never fires is silent.
-# The reminder only fails on the tick it's due (once a day), so it emails at most once a day too.
+# Every 15-minute reminder tick reads the secret and Turso before checking if it's due, so a
+# broken database fails every tick. Its one-day period keeps the alarm in ALARM through an
+# outage (one email); it returns to OK only after a full day without errors.
 resource "aws_cloudwatch_metric_alarm" "errors" {
   for_each = {
-    (local.name)          = "The 22:00 nightly run failed"
-    (local.reminder_name) = "The daily reminder failed to send"
+    (local.name)          = { description = "The 22:00 nightly run failed", period = 300, logs_since = "1h" }
+    (local.reminder_name) = { description = "The daily reminder failed to send", period = 86400, logs_since = "24h" }
   }
   alarm_name          = "${each.key}-errors"
-  alarm_description   = "${each.value}. Check: aws logs tail /aws/lambda/${each.key} --since 1h"
+  alarm_description   = "${each.value.description}. Check: aws logs tail /aws/lambda/${each.key} --since ${each.value.logs_since}"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = each.key }
   statistic           = "Sum"
-  period              = 300
+  period              = each.value.period
   evaluation_periods  = 1
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
