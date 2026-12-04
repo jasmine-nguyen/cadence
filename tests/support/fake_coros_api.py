@@ -144,6 +144,7 @@ class FakeCorosCalendar:
              "equipment": [1], "animationId": 7},
             {"id": "426110", "name": "T1062", "overview": "sid_strength_push_ups", "muscle": [2], "part": [1]},
             {"id": 426111},
+            {"name": "T9999"},  # no id: left out
         ]
         self.calls = []  # ("add" | "remove", name), in the order COROS saw them
         self.env_at_login = {}

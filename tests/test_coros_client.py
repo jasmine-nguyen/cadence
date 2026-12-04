@@ -159,7 +159,7 @@ def test_strength_exercises_are_listed_with_their_id_name_and_overview_on_the_se
     listed = session.list_strength_exercises()
     session.schedule_strength_workout(_day(), "Legs", strength_exercises())
 
-    # COROS's strength sport type is 4; ids come back as text, missing fields as "".
+    # COROS's strength sport type is 4; ids come back as text, missing fields as "", id-less items are left out.
     assert coros.exercise_calls == [4]
     assert listed == [
         {"id": "426109", "name": "T1061", "overview": "sid_strength_squats"},

@@ -423,8 +423,9 @@ class CorosSession:
             return await coros_api.fetch_exercises(auth, COROS_STRENGTH_SPORT_TYPE)
 
         return [
-            {"id": str(item.get("id")), "name": item.get("name") or "", "overview": item.get("overview") or ""}
+            {"id": str(item["id"]), "name": item.get("name") or "", "overview": item.get("overview") or ""}
             for item in asyncio.run(run())
+            if item.get("id") is not None  # an id-less item can't be scheduled
         ]
 
     def remove_scheduled_workout(self, day: date, name: str) -> int:
