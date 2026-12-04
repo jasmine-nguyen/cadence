@@ -89,7 +89,7 @@ export type SkipReason = 'not-up-to-it' | 'too-busy' | 'injury';
 
 // --- Plan / Calendar ---------------------------------------------------------
 export type SessionType = 'run' | 'walk' | 'long' | 'rest';
-export type SessionStatus = 'done' | 'today' | 'upcoming' | 'skipped' | 'onhold';
+export type SessionStatus = 'done' | 'today' | 'upcoming' | 'missed' | 'skipped' | 'onhold';
 
 export interface PlanDay {
   weekday: string;

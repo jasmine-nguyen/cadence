@@ -64,8 +64,8 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip, markingDone 
 
   const isToday = day.status === 'today';
   const isDone = day.status === 'done';
-  // Missed or on hold: muted, never draggable.
-  const isMuted = day.status === 'skipped' || day.status === 'onhold';
+  // Missed, skipped or on hold: muted, never draggable.
+  const isMuted = day.status === 'missed' || day.status === 'skipped' || day.status === 'onhold';
 
   if (day.type === 'rest' && day.strength) {
     return (

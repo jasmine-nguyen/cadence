@@ -1,7 +1,7 @@
 import type { PlanReply, PlanReplyDay, PlanReplyExtra, StrengthDay } from '@/api/server';
 import { calendarDay, dayMonth, goalDateLabel, WEEKDAYS } from '@/state/dates';
 import { goalTitle } from '@/state/journey';
-import { PlanDay, PlanWeek, Units } from '@/state/types';
+import { PlanDay, PlanWeek, SessionStatus, Units } from '@/state/types';
 import { formatDistance } from '@/state/units';
 
 /** What the Plan tab shows, from the server's reply. */
@@ -32,8 +32,10 @@ function meta(day: PlanReplyDay, units: Units): string {
   switch (day.status) {
     case 'done':
       return `${day.distanceKm ? formatDistance(day.distanceKm, units) : minutes || 'run'} · done`;
-    case 'skipped':
+    case 'missed':
       return 'missed';
+    case 'skipped':
+      return 'skipped';
     case 'onhold':
       return 'on hold';
     default:
@@ -131,8 +133,13 @@ export function toPlanView(reply: PlanReply, units: Units): PlanView {
   };
 }
 
+/** A run that's over: done, missed or skipped. */
+export function isClosed(status: SessionStatus): boolean {
+  return status === 'done' || status === 'missed' || status === 'skipped';
+}
+
 /**
- * Whether a day's run can be picked up and moved: a plan run still to do, not done, missed or on hold.
+ * Whether a day's run can be picked up and moved: a plan run still to do, not done, missed, skipped or on hold.
  * A run she added isn't: a tap opens it instead.
  */
 export function draggable(day?: PlanDay): boolean {
@@ -140,8 +147,7 @@ export function draggable(day?: PlanDay): boolean {
     !!day &&
     !day.addedRunId &&
     day.type !== 'rest' &&
-    day.status !== 'done' &&
-    day.status !== 'skipped' &&
+    !isClosed(day.status) &&
     day.status !== 'onhold'
   );
 }
@@ -149,7 +155,7 @@ export function draggable(day?: PlanDay): boolean {
 /**
  * What to send when the run in row `from` is dropped on row `to`: the run's id and the new ISO date (the server
  * swaps it with a run already there), or null for a drop the server would refuse. Every resulting date must be on
- * or after `earliestChangeDate`, and a done or missed day, or one with a run she added or a strength day, can't
+ * or after `earliestChangeDate`, and a done, missed or skipped day, or one with a run she added or a strength day, can't
  * take a run.
  */
 export function dropMove(
@@ -161,7 +167,7 @@ export function dropMove(
   const source = days[from];
   const target = days[to];
   if (from === to || !draggable(source) || !source.id || !source.isoDate || !target?.isoDate) return null;
-  if (target.isoDate < earliestChangeDate || target.status === 'done' || target.status === 'skipped') return null;
+  if (target.isoDate < earliestChangeDate || isClosed(target.status)) return null;
   if (target.addedRunId || target.strength) return null;
   // A swap puts the target's run on the source's day, which must be late enough for the watch too.
   if (target.type !== 'rest' && source.isoDate < earliestChangeDate) return null;

@@ -1289,7 +1289,7 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
     assert [d for d, _, _ in week_1] == [f"2026-11-{n}" for n in range(16, 23)]
     assert [(d, k, s) for d, k, s in week_1 if k != rest] == [
         ("2026-11-16", "run", "done"),
-        ("2026-11-17", "walk", "skipped"),
+        ("2026-11-17", "walk", "missed"),
         ("2026-11-18", "run", "today"),
         ("2026-11-21", "long", "upcoming"),
     ]
@@ -1309,10 +1309,31 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
     paused = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
     assert (paused["status"], paused["pausedOn"]) == ("paused", "2026-11-18")
     assert [[(d, s) for d, k, s in week if k != rest] for week in days(paused)] == [
-        [("2026-11-16", "done"), ("2026-11-17", "skipped"), ("2026-11-18", "onhold"), ("2026-11-21", "onhold")],
+        [("2026-11-16", "done"), ("2026-11-17", "missed"), ("2026-11-18", "onhold"), ("2026-11-21", "onhold")],
         [("2026-11-23", "onhold"), ("2026-11-26", "onhold"), ("2026-11-29", "onhold")],
     ]
     assert paused["totals"]["sessionsTotal"] == 7
+
+
+def test_the_plan_reply_keeps_a_skipped_run_skipped_and_a_missed_run_missed(backend_db, monkeypatch):
+    # 10:00 on Wed 18 Nov in Melbourne: Mon 16 was missed, Tue 17 she skipped as too busy.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, plan_id = new_id(), new_id()
+    database.batch(
+        [
+            user_row(sub),
+            plan_row(plan_id, sub, weeks_total=1),
+            workout_row(sub, plan_id, day="2026-11-16", status="missed", title="Easy run", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-17", status="skipped", skip_reason="too-busy", title="Easy run",
+                        planned_duration_s=1800),
+        ]
+    )
+
+    reply = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    statuses = {d["date"]: d["status"] for d in reply["weeks"][0]["days"] if d["kind"] != "rest"}
+    assert statuses == {"2026-11-16": "missed", "2026-11-17": "skipped"}
 
 
 def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_in_extra_unnamed_weeks(

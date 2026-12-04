@@ -414,7 +414,7 @@ export interface PlanReplyDay {
   minutes: number | null;
   /** What COROS recorded; only for a done run. */
   distanceKm: number | null;
-  status: "done" | "today" | "upcoming" | "skipped" | "onhold";
+  status: "done" | "today" | "upcoming" | "missed" | "skipped" | "onhold";
   /** Runs outside the plan that day: ones she added (planned or done) and stray runs saved done. */
   extras: PlanReplyExtra[];
   /** Her strength day; null (or missing) on a day without one. */
