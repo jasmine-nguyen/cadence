@@ -1,7 +1,11 @@
 import {
   dismissCheckIn,
   fetchCheckIn,
+  fetchMe,
   fetchPlanGeneration,
+  loginRefused,
+  NOT_ALLOWED_MESSAGE,
+  PROFILE_CONFLICT_MESSAGE,
   markStrengthDone,
   pausePlan,
   rescheduleWorkout,
@@ -13,6 +17,7 @@ import {
   startPlanGeneration,
   updateMe,
 } from '@/api/server';
+import { SOMETHING_WENT_WRONG } from '@/auth/cognito';
 import { replyWith, replyWithoutJson, restoreFetch } from '@/test-support/cognito';
 
 jest.mock('@/config', () => ({
@@ -122,6 +127,22 @@ test.each([
   expect(error).toBeInstanceOf(ServerError);
   expect(error).toMatchObject({ status });
   expect((error as ServerError).code).toBe(code);
+});
+
+// [Q1] /me's refusals as the server sends them: only a 403 or the exact 409 'profile conflict' end the login.
+test.each([
+  ['a 409 profile conflict', 409, { error: 'profile conflict' }, PROFILE_CONFLICT_MESSAGE, true],
+  ['a 403', 403, { message: 'Forbidden' }, NOT_ALLOWED_MESSAGE, true],
+  ['a 409 with another error', 409, { error: 'plan exists' }, SOMETHING_WENT_WRONG, false],
+  ['a 500 saying profile conflict', 500, { error: 'profile conflict' }, SOMETHING_WENT_WRONG, false],
+])('fetchMe answered with %s rejects with its own message and says whether the login is refused', async (_kind, status, body, message, refused) => {
+  replyWith(status, body);
+
+  const error = await fetchMe().catch((e: unknown) => e);
+
+  expect(error).toBeInstanceOf(ServerError);
+  expect(error).toMatchObject({ status, message });
+  expect(loginRefused(error)).toBe(refused);
 });
 
 // [A7] A refused check-in names why in `code`, so the screen can say "check in again tomorrow".
