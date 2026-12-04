@@ -78,4 +78,12 @@ describe("Today screen's Nice work card on a finished day", () => {
     act(() => summary[0].props.onPress());
     expect(mockPush).toHaveBeenCalledWith('/activity/run-42');
   });
+
+  it('shows no Summary on the seeded preview, which has no run to open', () => {
+    // [A2] The dev switcher previews "completed" while the server's day is still planned: seed data, no real run.
+    const tree = renderTodayScreen(completedReply(4, 4));
+    mockStore.today = { ...completedReply(4, 4), state: 'planned' };
+    act(() => tree.update(<Today />));
+    expect(tree.root.findAll((n) => n.type === Button && n.props.label === 'Summary')).toHaveLength(0);
+  });
 });

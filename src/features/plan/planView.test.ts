@@ -168,6 +168,18 @@ describe('toPlanView', () => {
     expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
   });
 
+  it('writes a done run outside the plan like a done plan run when it has no distance', () => {
+    // [A1] Both read "<minutes> · done", else "run · done".
+    const base = reply();
+    const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
+    const extra = { id: 'stray', title: 'Outdoor run', distanceKm: null, status: 'done' as const };
+    week3.days[1] = { ...rest('2026-12-01'), extras: [{ ...extra, minutes: 25 }] };
+    week3.days[3] = { ...rest('2026-12-03'), extras: [{ ...extra, id: 'stray-2', minutes: null }] };
+    const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'mi');
+
+    expect([view.weeks[2].days[1].meta, view.weeks[2].days[3].meta]).toEqual(['25 min · done', 'run · done']);
+  });
+
   it("shows a strength day's title and exercise names on its day, and says when it has none or was skipped", () => {
     const base = reply();
     const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
