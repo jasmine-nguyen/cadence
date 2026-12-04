@@ -1,5 +1,5 @@
 import type { CheckInState, TodayReply, TodayResult } from '@/api/server';
-import { todayViewFromReply } from '@/features/today/todayView';
+import { todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 
 describe('todayViewFromReply', () => {
   // [A3] Today's run card carries the run's id, so tapping it opens that run in Workout Detail.
@@ -155,5 +155,13 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(withoutLine, 'km').briefing).toBe(
       'Run saved from your watch. Rest up and recover well before the next one.',
     );
+  });
+});
+
+describe('todayViewFromSeed', () => {
+  it("fills the dev preview's week ring from its own sample week, not a fixed mock value", () => {
+    // The sample week has 1 of 4 runs done; the completed preview counts today's run too.
+    expect(todayViewFromSeed('planned').progress).toBe(0.25);
+    expect(todayViewFromSeed('completed').progress).toBe(0.5);
   });
 });

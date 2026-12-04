@@ -9,8 +9,8 @@ export interface TodayView {
   strip: WeekDay[];
   weekLabel: string;
   weekNumber: number;
-  /** Week ring fill, 0–1; undefined keeps the header's designed mock value. */
-  progress?: number;
+  /** Week ring fill, 0–1: runs done ÷ runs planned this week (0 with none). */
+  progress: number;
   overview: { workoutsDone: number; workoutsTotal: number; minutesDone: number; minutesPlanned: number };
   /** Today's run; null on a rest day. */
   workout: TodayCard | null;
@@ -130,7 +130,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     }),
     weekLabel: `Week ${number}/${total}`,
     weekNumber: number,
-    progress: overview.workoutsTotal ? overview.workoutsDone / overview.workoutsTotal : 0,
+    progress: weekFill(overview),
     overview,
     workout: reply.workout ? cardFromReply(reply.workout, units) : null,
     strength: reply.strength ? strengthFromReply(reply.strength) : null,
@@ -142,20 +142,27 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
   };
 }
 
+/** Runs done ÷ runs planned this week; 0 with none planned. */
+function weekFill(o: { workoutsDone: number; workoutsTotal: number }): number {
+  return o.workoutsTotal ? o.workoutsDone / o.workoutsTotal : 0;
+}
+
 /** The seeded view the dev switcher previews when the real data doesn't support the chosen state. */
 export function todayViewFromSeed(state: TodayState): TodayView {
   const completed = state === 'completed';
+  const overview = {
+    // The completed preview counts today's seeded run as done.
+    workoutsDone: seedPlan.progress.workoutsDone + (completed ? 1 : 0),
+    workoutsTotal: seedPlan.progress.workoutsTotal,
+    minutesDone: completed ? 48 : 24,
+    minutesPlanned: 96,
+  };
   return {
     strip: seedPlan.week,
     weekLabel: `Week ${seedPlan.currentWeek}/${seedPlan.totalWeeks}`,
     weekNumber: seedPlan.currentWeek,
-    overview: {
-      // The completed preview counts today's seeded run as done.
-      workoutsDone: seedPlan.progress.workoutsDone + (completed ? 1 : 0),
-      workoutsTotal: seedPlan.progress.workoutsTotal,
-      minutesDone: completed ? 48 : 24,
-      minutesPlanned: 96,
-    },
+    progress: weekFill(overview),
+    overview,
     workout: {
       title: seedWorkout.title,
       dateLabel: seedWorkout.dateLabel,

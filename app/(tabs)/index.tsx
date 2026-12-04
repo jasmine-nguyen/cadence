@@ -201,7 +201,13 @@ export default function Today() {
     case 'paused':
       content = (
         <>
-          <TodayHeader variant="paused" week={view.strip} weekLabel="Paused" onBell={() => router.push('/checkin')} />
+          <TodayHeader
+            variant="paused"
+            week={view.strip}
+            weekLabel="Paused"
+            progress={view.progress}
+            onBell={() => router.push('/checkin')}
+          />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {staleSync}
             {view.paused ? (
@@ -229,7 +235,7 @@ export default function Today() {
     case 'completed':
       content = (
         <>
-          <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} />
+          <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} progress={view.progress} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {staleSync}
             <View style={styles.sectionOnly}>
