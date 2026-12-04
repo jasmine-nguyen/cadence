@@ -322,6 +322,25 @@ def test_cli_returns_1_and_says_to_install_go_when_go_is_missing(tmp_path, monke
     assert not (tmp_path / "cadence-lambda.zip").exists()
 
 
+def test_a_build_on_a_linux_arm64_host_still_ships_the_speediance_cli(tmp_path, backend_copy, monkeypatch):
+    # [A3] backend/README.md's fallback builds inside Lambda's arm64 image. There the target is the
+    # host, so `go install` writes $GOPATH/bin/speediance-cli, with no linux_arm64/ folder.
+    import platform
+
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+
+    def native_go(cmd, env):
+        built = Path(env["GOPATH"]) / "bin" / "speediance-cli"
+        built.parent.mkdir(parents=True, exist_ok=True)
+        built.write_bytes(_FakeGo.BINARY)
+
+    monkeypatch.setattr(lambda_package, "_run_go", native_go)
+
+    with zipfile.ZipFile(_build(tmp_path, backend_copy)) as zf:
+        assert zf.read("bin/speediance-cli") == _FakeGo.BINARY
+
+
 @pytest.mark.parametrize(
     "zipped, unzipped, too_large",
     [

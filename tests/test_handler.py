@@ -222,6 +222,24 @@ def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_tex
     assert "gm2-password" not in out + err
 
 
+def test_a_speediance_login_check_whose_secret_cant_be_read_fails_with_fixed_text(monkeypatch, capsys):
+    # [A2] the secret read fails before the tool runs: fixed text, no login, no night
+    from backend import speediance_client
+    from backend.handler import handler
+
+    fake_secrets_manager.install(monkeypatch, error=RuntimeError("AccessDenied for gm2-password"))
+    monkeypatch.setattr(speediance_client, "check_login", lambda creds: pytest.fail("no secret, no login"))
+    monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the nightly check must not run"))
+
+    with pytest.raises(RuntimeError, match="^speediance login check failed$") as raised:
+        handler({"speediance_login_check": True}, None)
+
+    assert raised.value.__cause__ is None
+    out, err = capsys.readouterr()
+    assert err.strip().splitlines()[-1].startswith("speediance login check: failed (")
+    assert "gm2-password" not in out + err
+
+
 API_EMAIL = "jas@example.test"
 ID_TOKEN = "eyJ-secret-id-token-value"
 

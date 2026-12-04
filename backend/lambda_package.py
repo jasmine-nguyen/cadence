@@ -18,6 +18,7 @@ cross-built for linux/arm64 from a pinned commit. Building the zip needs Go
 
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -155,8 +156,10 @@ def go_build_command(go_dir: Path) -> tuple[list[str], dict[str, str]]:
 
 
 def go_built_binary(go_dir: Path) -> Path:
-    """Where a cross-compiled `go install` writes the tool: $GOPATH/bin/<goos>_<goarch>/."""
-    return Path(go_dir) / "bin" / "linux_arm64" / "speediance-cli"
+    """Where `go install` writes the tool: $GOPATH/bin/linux_arm64/ when cross-compiling, $GOPATH/bin/ on a
+    linux/arm64 host (Lambda's build image), where it's a native build."""
+    native = platform.system() == "Linux" and platform.machine() in ("aarch64", "arm64")
+    return Path(go_dir) / "bin" / ("" if native else "linux_arm64") / "speediance-cli"
 
 
 def _run_pip(cmd: list[str]) -> None:
