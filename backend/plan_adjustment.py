@@ -1,7 +1,7 @@
 """Claude's nightly plan adjustment: ask whether tonight's plan needs changing, and save the checked changes.
 
 `adjust_tonight` builds tonight's data from the database (`build_situation`), asks the planner, and
-saves each change in one transaction (`apply_adjustment`): old runs become 'replaced', new runs carry the
+saves each change in one all-or-nothing transaction (`apply_adjustment`): old runs become 'replaced', new runs carry the
 change's adjustment and its reason as WHY TODAY. The calendar sync then puts the changes on COROS.
 
 `main` previews the decision for fixed example nights instead: no database, no COROS, nothing saved.
@@ -13,18 +13,19 @@ two if the first reply fails the checks, so `all` is twelve to twenty-four calls
 `backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`.
 """
 
+import sqlite3
 import sys
 import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
 from backend.coros_client import MELBOURNE
-from backend.db import Database
+from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
-    adjustment_insert, copied_workout_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
+    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
     read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
@@ -303,21 +304,36 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
     }
 
 
+SAVE_CONFLICT_REASON = "the plan changed while the coach answered"
+
+
+def _must_still_be_planned(change: dict, today: str) -> bool:
+    """Whether saving `change` needs its run still planned: not an add, and not today's missed or skipped run (the
+    only change dated today check_adjustment lets through, its replace a no-op by design)."""
+    return change["action"] != "add" and change.get("from_date") != today
+
+
 def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
-                          source: str = "nightly") -> list[tuple[str, tuple]]:
+                          today: str, source: str = "nightly") -> list[tuple[str, tuple]]:
     """A checked adjustment's statements for one `database.batch`: one `adjustments` row per change (from `source`:
     'nightly' or 'check_in'), the old runs replaced (today's missed or skipped run keeps its status), then the new
-    runs. None when it changes nothing."""
+    runs. None when it changes nothing.
+
+    All or nothing: each replaced run (other than today's missed or skipped one, `today` ISO) must still be planned,
+    else its `guarded_adjustment_insert` fails the whole batch (she skipped or moved it in the app meanwhile)."""
     if adjustment["no_change"]:
         return []
     created_at = now.astimezone(timezone.utc).isoformat(timespec="seconds")
-    records, replaced, inserts = [], [], []
+    guarded, inserts = [], []
     for change in adjustment["changes"]:
         adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
-        records.append(adjustment_insert(adjustment_id, user_id, plan_id, source, change["kind"], change["reason"],
-                                         True, created_at))
-        if action != "add":
-            replaced.append(replace_workout_update(workout_id))  # a no-op on today's missed or skipped row
+        args = (adjustment_id, user_id, plan_id, source, change["kind"], change["reason"], True, created_at)
+        if _must_still_be_planned(change, today):  # the guard reads `changes()` of the replace just before it
+            guarded += [replace_workout_update(workout_id), guarded_adjustment_insert(*args, expected_changes=1)]
+        else:
+            guarded.append(adjustment_insert(*args))
+            if action != "add":
+                guarded.append(replace_workout_update(workout_id))  # a no-op on today's missed or skipped row
         if action == "move":
             row = read_workout_for_copy(database, user_id, workout_id)
             if row is None:  # check_adjustment only lets through this user's workouts
@@ -326,14 +342,14 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
                                                  change["reason"], created_at))
         elif action in ("add", "modify"):
             inserts.append(planner_workout_insert(change["workout"], user_id, plan_id, adjustment_id, created_at))
-    return records + replaced + inserts  # old rows first: the one-live-workout-per-day index
+    return guarded + inserts  # old rows first: the one-live-workout-per-day index
 
 
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
-                     now: datetime) -> list[dict]:
-    """Save a checked adjustment in one transaction (`adjustment_statements`). Returns each change's
+                     now: datetime, today: str) -> list[dict]:
+    """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing). Returns each change's
     {action, kind, from_date, date}."""
-    statements = adjustment_statements(database, user_id, plan_id, adjustment, now)
+    statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today)
     if statements:
         database.batch(statements)
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
@@ -373,7 +389,9 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
                    client=None, now: datetime | None = None) -> AdjustmentOutcome:
     """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
 
-    Skips (ok) when tonight was already adjusted or there's no active plan. Not ok when tonight's data can't be
+    Skips (ok) when tonight was already adjusted or there's no active plan, and also when, while the coach answered,
+    the plan was paused or a run it changes is no longer planned (she skipped or moved it): nothing is saved then
+    and the nightly check still syncs the watch. Not ok when tonight's data can't be
     read from the database (no COROS call here: recovery comes from the saved daily signals) or the planner fails:
     nothing is saved then.
     """
@@ -390,13 +408,28 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     result = adjust_plan(creds, situation, client)
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
-    if "return_from_break" in situation:  # once per resume: a valid "no change" isn't asked again
-        mark_break_coach_asked(database, user_id, now)
+    asked_on_break = "return_from_break" in situation  # once per resume: a valid "no change" isn't asked again
     # A check-in can save while the coach answers (minutes): one change a night, so the first one saved wins.
     if adjusted_tonight(database, user_id, now):
+        if asked_on_break:
+            mark_break_coach_asked(database, user_id, now)
         return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
-    plan_id = read_active_plan(database, user_id)["id"]
-    return AdjustmentOutcome(True, "ok", apply_adjustment(database, user_id, plan_id, result["adjustment"], now))
+    plan = read_active_plan(database, user_id)
+    if plan is None:  # paused while the coach answered
+        return AdjustmentOutcome(True, "skipped", skipped_reason="no active plan")
+    try:
+        changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat())
+    except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a conflict only if a run it changes moved on
+        changed = [c["workout_id"] for c in result["adjustment"]["changes"]
+                   if _must_still_be_planned(c, today.isoformat())]
+        marks = ", ".join("?" * len(changed))
+        if changed and database.execute(
+                f"SELECT id FROM workouts WHERE id IN ({marks}) AND status != 'planned' LIMIT 1", tuple(changed)):
+            return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
+        raise
+    if asked_on_break:
+        mark_break_coach_asked(database, user_id, now)
+    return AdjustmentOutcome(True, "ok", changes)
 
 
 def format_adjustment(result: dict) -> str:

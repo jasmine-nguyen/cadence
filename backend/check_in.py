@@ -230,7 +230,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         # Every change answers the misses, whatever kind the coach named.
         statements = adjustment_statements(
             database, user_id, plan["id"], dict(reply, changes=[dict(change, kind="missed") for change in reply["changes"]]),
-            now(), source="check_in")
+            now(), today.isoformat(), source="check_in")
         shift = reply["goal_shift_days"]
         new_target = None
         if shift:

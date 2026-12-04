@@ -15,7 +15,7 @@ import pytest
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, seed_user_with_plan, user_row, workout_row
-from tests.support.fake_claude_client import FakeClient, tagged_block
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import (
@@ -1099,6 +1099,41 @@ def test_cli_failed_planner_syncs_the_unchanged_week_then_exits_1_with_a_fixed_m
         ("today", "missed"), ("later", "planned")]
     assert (melbourne_happen_day(3), "Cadence · Easy run · 30 min") in [
         (e["happenDay"], e["name"]) for e in coros.entries]
+
+
+def test_cli_coach_save_refused_after_she_skipped_its_run_meanwhile_saves_nothing_and_still_syncs_the_week(
+    backend_db, monkeypatch, capsys
+):
+    # She skips the later run in the app while the coach moves it: her skip wins, the night is normal (exit 0),
+    # nothing is saved and the watch still syncs, without the skipped run.
+    import anthropic
+
+    database = backend_db[0]
+    from tests.support.fake_coros_api import melbourne_day
+
+    user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.install(monkeypatch)
+    reply = sample_adjustment(change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(4)))
+    client = RunsDuringCall(lambda: database.execute(
+        "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = 'later'"), json.dumps(reply))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)  # the Claude API boundary
+    nightly = _install_cli(monkeypatch, database)
+    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
+
+    nightly.main([])
+
+    out, err = capsys.readouterr()
+    assert len(client.calls) == 1
+    assert "run_nightly: the plan changed while the coach answered; nothing saved" in out.splitlines(), out + err
+    assert MOVED_REASON not in out + err
+    assert database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,)) == []
+    assert [(r["id"], r["status"]) for r in database.execute(
+        "SELECT id, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))] == [
+        ("today", "missed"), ("later", "skipped")]
+    # The sync ran (stamped) and put no run back on the watch.
+    [user] = database.execute("SELECT coros_synced_at FROM users WHERE id = ?", (user_id,))
+    assert user["coros_synced_at"] is not None
+    assert [e for e in coros.entries if e["happenDay"] > melbourne_happen_day(0)] == []
 
 
 @pytest.mark.parametrize("sync_fails", [False, True], ids=["sync_ok", "sync_also_fails"])

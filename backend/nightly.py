@@ -43,7 +43,7 @@ from backend.cli_errors import CliStage, cli_failures, require_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import cycle_needs_coach, read_period_starts, summarise_cycle
-from backend.plan_adjustment import adjust_tonight, planner_skip_reason
+from backend.plan_adjustment import SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
 from backend.planned_workouts import read_day_workouts, read_skipped_workouts
 from backend.recovery_signals import (
@@ -220,6 +220,9 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
     outcome = adjust_tonight(database, creds, user_id, today, comparison, client)
     if not outcome.ok:
         return outcome.status
+    if outcome.skipped_reason == SAVE_CONFLICT_REASON:
+        print("run_nightly: the plan changed while the coach answered; nothing saved")
+        return None
     if outcome.skipped_reason:
         print(f"run_nightly: {outcome.skipped_reason}, no planner call")
         return None

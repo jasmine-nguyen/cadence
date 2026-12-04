@@ -20,7 +20,7 @@ from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
 from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import user_row, workout_row
-from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall, tagged_block
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_replies import change, easy_run_workout, sample_adjustment, sample_plan, sample_situation
@@ -578,6 +578,92 @@ def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answ
     assert (outcome.ok, outcome.status, len(client.calls)) == (True, "skipped", 1)
     assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
+def test_adjust_tonight_saves_nothing_when_she_skipped_a_run_the_coach_moves_while_it_answered(backend_db):
+    # She skips Thursday in the app while the coach is moving it to Friday: her skip wins, no run comes back.
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                        ("thu", "2026-11-26", "planned"))
+    move = json.dumps(sample_adjustment(change("move", ids["thu"], "2026-11-26", "2026-11-27")))
+    client = RunsDuringCall(lambda: database.execute(
+        "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = ?", (ids["thu"],)), move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert (outcome.ok, outcome.status, len(client.calls)) == (True, "skipped", 1), outcome
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "skipped")]
+
+
+def test_adjust_tonight_saves_nothing_when_she_moved_a_run_the_coach_changes_while_it_answered(backend_db):
+    # She moves Thursday to Saturday in the app while the coach moves today's miss to Wednesday and Thursday to
+    # Friday: no doubled run, and the reply's other change isn't saved either (all or nothing).
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+
+    def her_move():
+        database.batch([
+            ("UPDATE workouts SET status = 'replaced' WHERE id = ?", (ids["thu"],)),
+            workout_row(user_id, plan_id, day="2026-11-28", status="planned", workout_id=new_id(),
+                        steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run",
+                        coros_name="Cadence · Easy run · 30 min"),
+        ])
+
+    reply = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25"),
+                                         change("move", ids["thu"], "2026-11-26", "2026-11-27")))
+    client = RunsDuringCall(her_move, reply)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert (outcome.ok, outcome.status) == (True, "skipped"), outcome
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _workouts(database, user_id) == [
+        ("2026-11-24", "missed"), ("2026-11-26", "replaced"), ("2026-11-28", "planned")]
+
+
+def test_adjust_tonight_skips_when_the_plan_is_paused_while_the_coach_answers(backend_db):
+    # She pauses at 22:00:30 while the coach answers: no crash, nothing saved, the night goes on.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    client = RunsDuringCall(lambda: database.execute(
+        "UPDATE plans SET status = 'paused', paused_on = '2026-11-24' WHERE id = ?", (plan_id,)), move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert (outcome.ok, outcome.status, outcome.skipped_reason) == (True, "skipped", "no active plan"), outcome
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
+def test_adjust_tonight_still_asks_after_a_long_break_next_night_when_she_skipped_the_run_it_eases_meanwhile(
+        backend_db):
+    # The coach's answer wasn't saved, so the long-break question isn't used up: it's asked again next night.
+    from backend.plan_pause import resume_plan
+
+    database = backend_db[0]
+    steps = json.dumps(easy_run_steps(30))
+    user_id, plan_id = seed_user_with_plan(
+        database,
+        dict(day="2026-10-30", workout_id=new_id(), status="done", planned_duration_s=1800, steps_json=steps),
+        dict(day="2026-11-05", workout_id=new_id(), session_type="easy_run", planned_duration_s=1800, steps_json=steps),
+        dict(day="2026-11-07", workout_id=new_id(), session_type="easy_run", planned_duration_s=1800, steps_json=steps),
+        start_date="2026-10-05", weeks_total=16)
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-04' WHERE id = ?", (plan_id,))
+    resume_plan(database, user_id, TUESDAY, TUESDAY + timedelta(days=1))
+    [second] = database.execute("SELECT id, scheduled_date FROM workouts WHERE status = 'planned'"
+                                " ORDER BY scheduled_date LIMIT 1 OFFSET 1")
+    ease = json.dumps(sample_adjustment(change("remove", second["id"], second["scheduled_date"],
+                                               second["scheduled_date"])))
+    client = RunsDuringCall(lambda: database.execute(
+        "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = ?", (second["id"],)), ease)
+
+    outcome = _adjust(database, user_id, DayComparison([], []), client)
+
+    assert "return_from_break" in client.calls[0]["messages"][0]["content"]
+    assert (outcome.ok, outcome.status) == (True, "skipped"), outcome
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert database.execute("SELECT coach_asked_at FROM adjustments WHERE kind = 'pause'") == [{"coach_asked_at": None}]
 
 
 def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(backend_db):

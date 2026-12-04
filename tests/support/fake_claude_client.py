@@ -68,16 +68,23 @@ class FakeClient:
         )
 
 
-class SavesAdjustmentDuringCall(FakeClient):
-    """The coach takes minutes to answer; another job saves an adjustment (`source`, at `created_at`) meanwhile."""
+class RunsDuringCall(FakeClient):
+    """The coach takes minutes to answer; `during()` (her edit in the app, another job) runs meanwhile."""
 
-    def __init__(self, database, user_id, plan_id, source, created_at, text):
+    def __init__(self, during, text):
         super().__init__(text=text)
-        self._row = (user_id, plan_id, source, created_at.isoformat(timespec="seconds"))
-        self._database = database
+        self._during = during
 
     def _create(self, **kwargs):
-        self._database.execute(
-            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " VALUES (?, ?, ?, ?, 'missed', 'Moved a run.', 1, ?)", (str(uuid.uuid4()), *self._row))
+        self._during()
         return super()._create(**kwargs)
+
+
+class SavesAdjustmentDuringCall(RunsDuringCall):
+    """Another job saves an adjustment (`source`, at `created_at`) while the coach answers."""
+
+    def __init__(self, database, user_id, plan_id, source, created_at, text):
+        row = (user_id, plan_id, source, created_at.isoformat(timespec="seconds"))
+        super().__init__(lambda: database.execute(
+            "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " VALUES (?, ?, ?, ?, 'missed', 'Moved a run.', 1, ?)", (str(uuid.uuid4()), *row)), text)
