@@ -123,12 +123,17 @@ def _save_distance(database: Database, user_id: str, workout_id: str, distance_m
     return "saved"
 
 
-def _read_laps(coros: CorosSession, activity_id, sport_type) -> tuple[list[dict] | None, str | None]:
-    """(the lap groups, None), or (None, the failure status) when the read fails: its type only, no COROS text."""
+def _read_benchmark(coros: CorosSession, activity: dict, steps_json,
+                    describe: bool = False) -> tuple[list[str], int | None, str | None]:
+    """Read a run's laps: (the layout lines when `describe`, the 5-minute distance when `steps_json` is given,
+    None) or ([], None, the failure status). A failed read or a reply shaped unexpectedly gives the failure, by
+    its type only: COROS text may hold lap data."""
     try:
-        return coros.read_activity_laps(str(activity_id), sport_type), None
-    except Exception as error:  # never fails the night; COROS text may hold lap data
-        return None, f"not available ({type(error).__name__})"
+        laps = coros.read_activity_laps(str(activity["activity_id"]), activity["sport_type"])
+        lines = describe_lap_shape(laps, steps_json) if describe else []
+        return lines, None if steps_json is None else benchmark_distance_m(laps, steps_json), None
+    except Exception as error:  # never fails the night
+        return [], None, f"not available ({type(error).__name__})"
 
 
 def save_benchmark_results(database: Database, coros: CorosSession, user_id: str, planned: list[dict],
@@ -140,12 +145,8 @@ def save_benchmark_results(database: Database, coros: CorosSession, user_id: str
         row = benchmarks.get(outcome.workout_id)
         if row is None or outcome.activity is None:
             continue
-        laps, failure = _read_laps(coros, outcome.activity["activity_id"], outcome.activity["sport_type"])
-        if failure:
-            statuses.append(failure)
-            continue
-        distance = benchmark_distance_m(laps, row["steps_json"])
-        statuses.append(_save_distance(database, user_id, row["id"], distance, dry_run))
+        _, distance, failure = _read_benchmark(coros, outcome.activity, row["steps_json"])
+        statuses.append(failure or _save_distance(database, user_id, row["id"], distance, dry_run))
     return statuses
 
 
@@ -163,18 +164,18 @@ def describe_and_save_day(database: Database, coros: CorosSession, user_id: str,
         if activity is None:
             print("not on COROS for that date: nothing saved")
             continue
-        laps, failure = _read_laps(coros, activity["activity_id"], activity["sport_type"])
+        benchmark = run["session_type"] == BENCHMARK_SESSION_TYPE
+        lines, distance, failure = _read_benchmark(coros, activity, run["steps_json"] if benchmark else None,
+                                                   describe=True)
         if failure:
             print(f"laps: {failure}")
             continue
-        benchmark = run["session_type"] == BENCHMARK_SESSION_TYPE
-        for line in describe_lap_shape(laps, run["steps_json"] if benchmark else None):
+        for line in lines:
             print(line)
         if not benchmark:
             print("not a benchmark: nothing saved")
             continue
-        status = _save_distance(database, user_id, run["id"], benchmark_distance_m(laps, run["steps_json"]), dry_run)
-        print(f"benchmark: {status}")
+        print(f"benchmark: {_save_distance(database, user_id, run['id'], distance, dry_run)}")
 
 
 def main(argv: list[str] | None = None) -> None:

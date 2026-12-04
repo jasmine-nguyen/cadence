@@ -24,6 +24,7 @@ from tests.support.fake_coros_api import (
     BENCHMARK_LAP_DETAIL,
     BENCHMARK_STEPS_JSON,
     MELBOURNE,
+    RUN_LAP_DETAIL,
     RUN_LAP_SPLITS,
     FakeCorosCalendar,
     daily_record,
@@ -419,6 +420,49 @@ def test_a_done_benchmark_gets_its_5_minute_distance_saved_once_and_a_failed_lap
     assert "benchmark: not available (RuntimeError)" in out.splitlines()
     assert saved() == {benchmark: BENCHMARK_EFFORT_M, easy: None}
     assert_no_distance_in(out)
+
+
+@pytest.mark.parametrize(
+    "lap_detail, expected_lines",
+    [
+        (None, []),  # [A4] no activity: the benchmark is missed, no lap read, no benchmark line
+        ("ordinary", ["benchmark: no 5-minute lap"]),  # [A4] an ordinary run's laps: nothing saved
+        ({"lapList": [None]}, None),  # [A5] a lap reply COROS shaped unexpectedly: the night still goes on
+    ],
+    ids=["missed benchmark", "mismatching layout", "malformed lap reply"],
+)
+def test_a_benchmark_night_without_a_5_minute_lap_saves_no_distance_and_still_syncs_the_coming_week(
+    backend_db, monkeypatch, capsys, lap_detail, expected_lines
+):
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    user_id, _ = seed_user_with_plan(
+        database,
+        dict(day=today.isoformat(), workout_id="benchmark", title="5-min benchmark", session_type="benchmark",
+             steps_json=BENCHMARK_STEPS_JSON, planned_duration_s=1260, coros_name="Cadence · 5-min benchmark · 21 min"),
+        dict(day=(today + timedelta(days=1)).isoformat(), workout_id="tomorrow", title="Easy run",
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+    )
+    coros = FakeCorosCalendar()
+    coros.add_existing(base, "Cadence · 5-min benchmark · 21 min", 1260,
+                       activity_id=None if lap_detail is None else "bench")
+    if lap_detail is not None:
+        coros.add_activity(base, activity_id="bench", minutes=21, distance_km=2.4, hour=7)
+        coros.activity_details["bench"] = RUN_LAP_DETAIL if lap_detail == "ordinary" else lap_detail
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+
+    out = capsys.readouterr().out.splitlines()
+    benchmark_lines = [line for line in out if line.startswith("benchmark: ")]
+    if expected_lines is not None:
+        assert benchmark_lines == expected_lines, backend_name
+    assert "benchmark: saved" not in out
+    assert database.execute("SELECT status, benchmark_distance_m AS m FROM workouts WHERE id = 'benchmark'") == [
+        {"status": "missed" if lap_detail is None else "done", "m": None}]
+    assert "Cadence · Easy run · 30 min" in [e["name"] for e in coros.entries]
 
 
 def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rerun_writes_nothing(

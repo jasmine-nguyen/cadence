@@ -67,10 +67,22 @@ _REPEAT_LAPS = [
         (_laps(_set_effort(time=29000)), BENCHMARK_STEPS_JSON, None),  # effort lap of 290 s
         (_laps(_set_effort(distance=0)), BENCHMARK_STEPS_JSON, None),  # no distance
         (copy.deepcopy(RUN_LAP_DETAIL["lapList"]), BENCHMARK_STEPS_JSON, None),  # only 1 km and whole-run laps
+        # [A1] the ±2 s edges: exactly 302 s counts, a hundredth past either edge doesn't
+        (_laps(_set_effort(time=30200)), BENCHMARK_STEPS_JSON, BENCHMARK_EFFORT_M),
+        (_laps(_set_effort(time=30201)), BENCHMARK_STEPS_JSON, None),
+        (_laps(_set_effort(time=29799)), BENCHMARK_STEPS_JSON, None),
+        # [A2] a second per-step-like group (auto-laps set in miles): not exactly one candidate group
+        (_laps() + [{"lapDistance": 160934, "type": 2, "lapItemList": [
+            {"lapIndex": 1, "distance": 160934, "time": 90000}]}], BENCHMARK_STEPS_JSON, None),
+        # [A3] a benchmark row with no or unreadable steps, and a reply with no laps at all
+        (_laps(), None, None),
+        (_laps(), "not json", None),
+        ([], BENCHMARK_STEPS_JSON, None),
     ],
     ids=["matching layout", "within tolerance", "repeat before the effort", "no steady step",
          "two steady steps", "fewer laps than steps", "extra lap", "effort too short", "zero distance",
-         "ordinary run layout"],
+         "ordinary run layout", "exactly 302 s", "just over 302 s", "just under 298 s", "two step groups",
+         "no steps", "unreadable steps", "no lap groups"],
 )
 def test_the_5_minute_distance_is_read_from_the_effort_lap_only_when_the_layout_matches_the_plan_exactly(
     lap_groups, steps_json, expected
@@ -154,4 +166,8 @@ def test_the_command_prints_a_days_lap_layout_without_distances_and_saves_only_a
 
     coros.activity_details["bench"] = RUN_LAP_DETAIL  # no per-step laps any more: nothing found, nothing cleared
     assert _by_run(run())["5-min benchmark"][-1] == "benchmark: no 5-minute lap"
+    assert saved() == {"easy": None, "bench": BENCHMARK_EFFORT_M}
+
+    coros.activity_details["bench"] = {"lapList": [None]}  # a reply shaped unexpectedly: named by type, value kept
+    assert _by_run(run())["5-min benchmark"] == ["laps: not available (AttributeError)"]
     assert saved() == {"easy": None, "bench": BENCHMARK_EFFORT_M}
