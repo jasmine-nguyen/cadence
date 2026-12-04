@@ -55,8 +55,9 @@ GitHub releases this stack (`.github/workflows/deploy.yml`):
 
 1. A PR that touches `infra/` or `backend/` (not just `*.md` files, though the
    coach prompts in `backend/prompts/` count) gets a comment, "AWS changes this PR would release". Nothing changes in AWS.
-2. Merging it to `main` releases it: GitHub builds the zip fresh on Linux and
-   runs `terraform apply`. No click needed, and that night's 22:00 run uses it.
+2. Merging it to `main` releases it: GitHub runs the backend tests, builds the
+   zip fresh on Linux and runs `terraform apply`. No click needed, and that
+   night's 22:00 run uses it. Red tests release nothing (the PR's preview stops too).
    App-only and docs-only merges release nothing.
 
 Read the comment before merging. Check that:
