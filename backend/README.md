@@ -38,7 +38,7 @@ database; otherwise it exits 1 with a fixed message. See "Nightly check" below.
 
 ## Lambda package
 
-From the repo root (needs network and pip):
+From the repo root (needs network, pip and Go: `brew install go`):
 
 ```sh
 backend/.venv/bin/python -m backend.lambda_package
@@ -55,6 +55,14 @@ caches, `__pycache__` or `config.yaml` (it holds health data; the Lambda doesn't
   and installed without its deps; the ones it needs are pinned in
   `lambda-requirements.txt`. If Lambda reports an ImportError, add the module there.
 - boto3 isn't bundled: the Lambda runtime ships it.
+- `bin/speediance-cli` (0755) is the Speediance tool, cross-built for linux/arm64
+  by `go install` at the pinned `SPEEDIANCE_CLI_VERSION`
+  (`v1.1.1-0.20260910174515-f8157ef94171`, commit f8157ef94171). Keep it the same
+  as the Mac's (see "Speediance tool"). Without Go the build stops with
+  `Go isn't installed (brew install go)`. CI's `setup-go` `1.24` takes the newest
+  1.24 patch, so a Go patch release changes the binary and the zip's hash, which
+  redeploys the Lambdas with no code change. Harmless; pin `go-version` to an
+  exact 1.24.x if that becomes noisy, and bump it with the pinned version.
 - The build fails if the zip is over 50 MB (direct upload) or over 250 MB
   unzipped. Then upload via S3 or move deps into a Lambda layer.
 - Rebuilding unchanged code gives the same zip, so Terraform doesn't redeploy.
@@ -74,6 +82,22 @@ caches, `__pycache__` or `config.yaml` (it holds health data; the Lambda doesn't
   ```
 - If pip can't find an arm64 wheel, build inside Lambda's image instead:
   `docker run --rm -v "$PWD":/src -w /src public.ecr.aws/sam/build-python3.12:latest-arm64 python -m backend.lambda_package`.
+
+## Speediance tool
+
+Strength workouts reach the Gym Monster 2 through `speediance-cli` (Go), run by
+`backend/speediance_client.py`. Install the pinned version on the Mac:
+
+```sh
+go install github.com/stozo04/speediance-cli/cmd/speediance-cli@v1.1.1-0.20260910174515-f8157ef94171
+```
+
+Not `@latest`: the module path has no major-version suffix, so that gives the old v1.1.0.
+Locally the tool reads `.env` from the working directory; on Lambda `speediance_client`
+passes it only the Speediance keys, `PATH`/`HOME`/`TMPDIR` and `SPEEDIANCE_TOKEN_CACHE`
+(`/tmp/speediance/token.json`, set by Terraform). Device type `1` is the GM2's catalogue.
+Never log its output: it holds her user id. Check the login on AWS with the manual
+`{"speediance_login_check": true}` event (see `infra/main/README.md`).
 
 ## Import gotcha
 
@@ -95,9 +119,9 @@ returns a `dict[str, str]`:
 The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
 `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `CLAUDE_API_KEY`,
 `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_API_ALLOWED_EMAIL` (the only
-login the app's server serves), and (pending ADR-007)
-`SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION`,
-`SPEEDIANCE_DEVICE_TYPE`. Terraform creates it empty; set the value yourself:
+login the app's server serves), `SPEEDIANCE_EMAIL` and `SPEEDIANCE_PASSWORD`, plus
+optional `SPEEDIANCE_REGION` (default `Global`) and `SPEEDIANCE_DEVICE_TYPE`
+(default `1`, the GM2's catalogue). Terraform creates it empty; set the value yourself:
 
 ```sh
 aws secretsmanager put-secret-value --secret-id cadence/prod --secret-string file://creds.json
@@ -630,7 +654,7 @@ Without `--dry-run` it saves the checked plan and its runs in one transaction
 (`plans.rationale`; each run's `why_today`, `session_type` and heart-rate watch
 steps from `workout_steps.py`), then the calendar sync puts tomorrow plus 6 days
 on COROS; the nightly check adds the rest night by night. Strength sessions are
-left out until ADR-007. It refuses before the paid call when a plan already
+left out until strength workouts are built. It refuses before the paid call when a plan already
 exists (active or paused) or an old plan still has planned runs from the start
 date on. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
 

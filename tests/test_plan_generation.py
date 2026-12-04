@@ -167,7 +167,7 @@ HEALTH = {"age": 47, "health_conditions": ["asthma"]}
     (TODAY, {"age": 10}, ("2026-11-30", 10)),
     (TODAY, {"age": 100}, ("2026-11-30", 10)),
     (TODAY, {"runs_per_week_now": 0}, ("2026-11-30", 10)),
-    (TODAY, {"strength_days": 2}, "ADR-007"),
+    (TODAY, {"strength_days": 2}, "strength workouts"),
     (TODAY, {"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
     (TODAY, {"target_date": "2027-05-31"}, "target_date"),  # one day into week 27: over the 26-week limit
     (TODAY, {"target_date": "next spring"}, "target_date"),
@@ -383,7 +383,7 @@ def _exit_code(argv):
 
 
 # A checked plan is saved in one go: one active plan with its split and rationale, and one planned row per run with
-# heart-rate watch steps the calendar sync can read. Strength sessions wait for ADR-007, so they're left out.
+# heart-rate watch steps the calendar sync can read. Strength workouts aren't built yet, so they're left out.
 def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_leaving_strength_out(backend_db):
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)

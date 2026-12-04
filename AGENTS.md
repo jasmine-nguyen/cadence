@@ -6,10 +6,6 @@ Linear team: `cadence`
 Card prefix: `CAD`
 Default card label: `Feature`
 
-## Card picking
-
-Skip cards matching: `pending ADR-007`
-
 ## Filing cards
 
 Cards are Linear issues in the `cadence` team. Every card title follows
@@ -20,7 +16,7 @@ don't file a duplicate. Give each card the label that matches its icon:
 
 ## What we're building
 
-A running coach that adjusts the plan when life happens (illness, menstrual cycle, missed runs, poor recovery), which Runna can't. A nightly job reads Jas's COROS data, decides in plain code whether the plan needs changing, asks Claude only when it does, and writes the plan back to COROS (and, pending ADR-007, pushes strength workouts to her Speediance Gym Monster 2). An Expo (React Native) client app shows the plan; Phase 3 connects it to real data.
+A running coach that adjusts the plan when life happens (illness, menstrual cycle, missed runs, poor recovery), which Runna can't. A nightly job reads Jas's COROS data, decides in plain code whether the plan needs changing, asks Claude only when it does, and writes the plan back to COROS (and pushes strength workouts to her Speediance Gym Monster 2). An Expo (React Native) client app shows the plan; Phase 3 connects it to real data.
 
 The Expo app already exists: all 30 frames are built (PRs #2 and #3), running on seeded data in `src/state/data.ts`. Phase 3 is connecting it to real data, not building screens. Design reference: `design_handoff_full_app/`.
 
@@ -39,8 +35,8 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
 - **AI: Claude API behind a swappable planner interface** so another provider can be added later.
 - **When Claude is called (ADR-009):** only for a new plan (new goal or block) and for adjustments. The nightly check is plain code; most nights change nothing. Jas's edits (sick, period, skip, pause) come from the app; skip and pause need no AI. The coach hearing about a skip (with its reason) on the skipped day's night is an adjustment, which this allows. Claude Code Routines only for optional jobs, never the nightly check.
-- **Strength content: pending ADR-007** (Fitbod vs Cadence-generated workouts pushed to the GM2). Cards marked "pending ADR-007" must not start until it's decided.
-- **Weekly split is per plan,** chosen in the app (run days + strength days, at least one rest day). Jas: 4 run, 0 strength until ADR-007. Which weekday gets what is up to the planner.
+- **Strength content: ADR-007 (decided 2026-12-04):** Cadence generates strength workouts and pushes them to the GM2 through `speediance-cli`; Fitbod is out.
+- **Weekly split is per plan,** chosen in the app (run days + strength days, at least one rest day). Jas: 4 run, 0 strength until strength workouts are built. Which weekday gets what is up to the planner.
 
 ## Repo layout
 
@@ -66,7 +62,7 @@ cadence/
 │   ├── running_shoes.py      # her current shoes (GET /shoes/current, POST /shoes) and their km
 │   ├── daily_reminder.py     # the run-day push (reminder_handler, every 15 min) through Expo
 │   ├── coros_client.py
-│   ├── speediance_client.py  # pending ADR-007
+│   ├── speediance_client.py  # runs speediance-cli (bundled at bin/ in the zip) with the secret's Speediance keys
 │   ├── workout_planner.py + workout_planners/claude.py
 │   ├── plan_generation.py    # new plan from config.yaml: saved, then COROS week (--dry-run prints it)
 │   ├── workout_steps.py      # planner blocks → coros-mcp heart-rate steps
@@ -194,6 +190,7 @@ Follow these for every Python file and environment variable you name:
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).
 - Speediance details: see the Speediance GM2 Integration — Technical Findings page.
+- `speediance-cli` is pinned at commit f8157ef94171 (`v1.1.1-0.20260910174515-f8157ef94171`; no major-version suffix, so `@latest` gives the old v1.1.0): the Mac's version and the one CAD-32 tested (login, 914 exercises with device type 1, pushes, modes 1-5). `backend/lambda_package.py` cross-builds it into the zip as `bin/speediance-cli` (needs Go). An unknown exercise id is refused locally with exit 65. A repeated push creates a second workout (make pushes safe to retry yourself). No date scheduling. Never log its output (it holds her user id). `SPEEDIANCE_TOKEN_CACHE` is required on Lambda (else it falls back to the read-only package folder). Check the login with the manual nightly event `{"speediance_login_check": true}`; the schedule never runs it.
 - HRV: use one source only — COROS nightly sleep-HRV. Never mix HRV sources.
 - The nightly check saves the last 7 days' COROS recovery signals in `daily_signals` (`backend/recovery_signals.py`, one row per day, a rerun overwrites; HRV range saved raw). A failed read never fails the night. Health data: never print or log the values. Every recovery limit is in the constants block at the top of that file; any one sign means poor, and a missing value never counts. Poor recovery flags the night only when the active plan holds intervals, fartlek, a benchmark or a long run in the next 3 days. The planner gets only the summary (`recovery`, from saved rows, every night it's asked); with `recovery.poor` the checks keep those 3 days easy or rest and refuse added or longer runs (not on a check-in: its own checks apply).
 - Period starts come from the app (Settings → Cycle; ADR-010), saved in `period_starts` (`backend/menstrual_cycle.py`, `/period-starts`): dates only, one per day. Health data: never log them or put them in errors or notifications. The cycle maths is plain code there (`summarise_cycle`, limits in the constants block: 28-day default until a 21-45-day gap): the coach gets only `cycle` (phase, days to her next period, `easy_days` in the window), never dates, never on a check-in; period life events are left out. Expected in ≤3 days (up to 5 late) or period days 1-2, with intervals, fartlek or a benchmark in the next 3 days, flags the night; the reply is held to the same easy-only check as poor recovery (`kind: period`). A `period` change prints as `ease`.

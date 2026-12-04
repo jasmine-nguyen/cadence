@@ -118,6 +118,17 @@ aws logs tail /aws/lambda/cadence-nightly --since 10m
 A practice run (prints what it would change, writes nothing; see `backend/README.md`) adds
 `--cli-binary-format raw-in-base64-out --payload '{"practice_run": true}'` to the invoke line.
 
+To check the Speediance login on Lambda (runs only `speediance-cli login`, no night):
+
+```sh
+aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+  --payload '{"speediance_login_check": true}' /tmp/out.json && cat /tmp/out.json
+```
+
+The log says `speediance login check: ok`, or `speediance login check: failed (exit N)`
+(2 = Speediance refused the login, 78 = settings missing) and the invoke shows a function
+error, so the alarm may email. The schedule's event never runs it.
+
 A good run returns `{"status": "ok"}` and its log ends with one summary line,
 counts only, e.g. `nightly run: ok · 1 completed, 0 partial, 1 missed, 0 extra;
 planner not needed`. A failed run shows as a function error, and the log has

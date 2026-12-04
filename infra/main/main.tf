@@ -74,6 +74,9 @@ resource "aws_lambda_function" "nightly" {
     variables = {
       CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.cadence.arn
       PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
+      # Only /tmp is writable: without this, speediance-cli falls back to the read-only
+      # package folder. Expect a fresh Speediance login after cold starts.
+      SPEEDIANCE_TOKEN_CACHE = "/tmp/speediance/token.json"
     }
   }
 

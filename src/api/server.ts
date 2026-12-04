@@ -576,7 +576,7 @@ export function postFeedback(
 
 /**
  * `POST /plan/generate`'s body: her onboarding answers. No target date (the goal's default length);
- * the app always sends 0 strength days until ADR-007.
+ * the app always sends 0 strength days until strength workouts are built.
  */
 export interface PlanGenerationStart {
   profile: { age?: number; weightKg?: number; heightCm?: number; sex?: Sex };

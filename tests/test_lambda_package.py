@@ -54,6 +54,31 @@ class _FakePip:
             _write(target / "coros_mcp" / "__init__.py", "")
 
 
+class _FakeGo:
+    """Stands in for the Go toolchain: records each build, writes where a cross-built `go install` would."""
+
+    BINARY = b"\x7fELF fake speediance-cli"
+
+    def __init__(self):
+        self.builds = []  # (cmd, env)
+
+    def __call__(self, cmd, env):
+        cmd = [str(part) for part in cmd]
+        self.builds.append((cmd, dict(env)))
+        built = lambda_package.go_built_binary(env["GOPATH"])
+        built.parent.mkdir(parents=True, exist_ok=True)
+        built.write_bytes(self.BINARY)
+        os.chmod(built, 0o644)  # the build must set the executable bit itself
+
+
+@pytest.fixture(autouse=True)
+def fake_go(monkeypatch):
+    """No test ever runs the real Go toolchain or downloads the Speediance tool."""
+    go = _FakeGo()
+    monkeypatch.setattr(lambda_package, "_run_go", go)
+    return go
+
+
 @pytest.fixture
 def backend_copy(tmp_path):
     """The real backend source plus local-only files that must never ship."""
@@ -103,7 +128,9 @@ def test_build_zips_backend_source_and_linux_arm64_deps_reproducibly_without_loc
         parts = name.split("/")
         assert not any(p.startswith(".") for p in parts), f"local-only file shipped: {name}"
         assert "__pycache__" not in parts and not name.endswith(".pyc"), name
-        assert not name.startswith(("backend/build/", "backend/package/", "bin/")), name
+        assert not name.startswith(("backend/build/", "backend/package/")), name
+        # pip's console scripts carry the Mac's Python: only the Speediance tool ships in bin/
+        assert not name.startswith("bin/") or name == "bin/speediance-cli", name
     assert "backend/lambda_package.py" not in names
     assert "backend/config.yaml" not in names  # Jas's goal settings hold health data
 
@@ -170,6 +197,27 @@ def _build(tmp_path, backend_dir, name="cadence-lambda.zip", pip=None):
     return lambda_package.build_package(
         output=tmp_path / "out" / name, backend_dir=backend_dir, run_pip=pip or _FakePip()
     )
+
+
+def test_zip_holds_the_speediance_cli_as_an_executable_linux_arm64_build_of_the_pinned_version(
+    tmp_path, backend_copy, fake_go
+):
+    with zipfile.ZipFile(_build(tmp_path, backend_copy)) as zf:
+        info = zf.getinfo("bin/speediance-cli")
+        assert zf.read(info) == _FakeGo.BINARY
+    assert (info.external_attr >> 16) & 0o777 == 0o755
+
+    assert len(fake_go.builds) == 1
+    cmd, env = fake_go.builds[0]
+    assert cmd[:2] == ["go", "install"]
+    assert "-modcacherw" in cmd
+    # commit f8157ef94171: no /v2 in the module path, so @latest would give the old v1.1.0
+    assert cmd[-1] == (
+        "github.com/stozo04/speediance-cli/cmd/speediance-cli"
+        "@v1.1.1-0.20260910174515-f8157ef94171"
+    )
+    assert (env["GOOS"], env["GOARCH"], env["CGO_ENABLED"]) == ("linux", "arm64", "0")
+    assert "GOBIN" not in env  # a cross-compiled go install refuses a set GOBIN
 
 
 def test_lambda_deps_come_from_the_backend_pins_minus_coros_mcp_plus_lambda_extras(tmp_path, backend_copy):
@@ -260,6 +308,37 @@ def test_cli_returns_1_and_explains_when_the_package_is_too_large(tmp_path, monk
     captured = capsys.readouterr()
     assert "Lambda package failed" in captured.err and "S3" in captured.err
     assert "Built" not in captured.out
+
+
+def test_cli_returns_1_and_says_to_install_go_when_go_is_missing(tmp_path, monkeypatch, capsys):
+    def no_go(cmd, env):
+        raise FileNotFoundError(2, "No such file or directory", "go")
+
+    monkeypatch.setattr(lambda_package, "_run_pip", _FakePip())
+    monkeypatch.setattr(lambda_package, "_run_go", no_go)
+
+    assert lambda_package.main(["--output", str(tmp_path / "cadence-lambda.zip")]) == 1
+    assert "Lambda package failed: Go isn't installed (brew install go)" in capsys.readouterr().err
+    assert not (tmp_path / "cadence-lambda.zip").exists()
+
+
+def test_a_build_on_a_linux_arm64_host_still_ships_the_speediance_cli(tmp_path, backend_copy, monkeypatch):
+    # [A3] backend/README.md's fallback builds inside Lambda's arm64 image. There the target is the
+    # host, so `go install` writes $GOPATH/bin/speediance-cli, with no linux_arm64/ folder.
+    import platform
+
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    monkeypatch.setattr(platform, "machine", lambda: "aarch64")
+
+    def native_go(cmd, env):
+        built = Path(env["GOPATH"]) / "bin" / "speediance-cli"
+        built.parent.mkdir(parents=True, exist_ok=True)
+        built.write_bytes(_FakeGo.BINARY)
+
+    monkeypatch.setattr(lambda_package, "_run_go", native_go)
+
+    with zipfile.ZipFile(_build(tmp_path, backend_copy)) as zf:
+        assert zf.read("bin/speediance-cli") == _FakeGo.BINARY
 
 
 @pytest.mark.parametrize(
