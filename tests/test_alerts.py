@@ -1,8 +1,9 @@
-"""Checks the Lambda error alarms in infra/main/alerts.tf.
+"""Checks the Lambda error alarms and the cost budget in infra/main/alerts.tf.
 
 There's no Terraform harness in the tests, so this reads the HCL text: the
 `errors` alarm's for_each map and its `period` line, resolving
-`each.value.<field>` against each key's map entry.
+`each.value.<field>` against each key's map entry, and the budget's
+`cost_filter` blocks.
 """
 
 import re
@@ -12,9 +13,8 @@ ALERTS_TF = Path(__file__).resolve().parent.parent / "infra" / "main" / "alerts.
 ONE_DAY_SECONDS = 86400
 
 
-def _errors_alarm_block() -> str:
-    text = ALERTS_TF.read_text()
-    start = text.index('resource "aws_cloudwatch_metric_alarm" "errors"')
+def _braced_block(text: str, start: int) -> str:
+    """The text from `start` through the `}` closing the first `{` after it."""
     depth = 0
     for index in range(text.index("{", start), len(text)):
         if text[index] == "{":
@@ -23,7 +23,29 @@ def _errors_alarm_block() -> str:
             depth -= 1
             if depth == 0:
                 return text[start : index + 1]
-    raise AssertionError("errors alarm block isn't closed")
+    raise AssertionError("block isn't closed")
+
+
+def _resource_block(resource_type: str, name: str) -> str:
+    text = ALERTS_TF.read_text()
+    return _braced_block(text, text.index(f'resource "{resource_type}" "{name}"'))
+
+
+def _errors_alarm_block() -> str:
+    return _resource_block("aws_cloudwatch_metric_alarm", "errors")
+
+
+def _budget_cost_filters() -> list[tuple[str, list[str]]]:
+    """Each `cost_filter` block of the monthly budget as (name, values)."""
+    block = _resource_block("aws_budgets_budget", "monthly_cost")
+    filters = []
+    for match in re.finditer(r"^\s*cost_filter\s*\{", block, re.MULTILINE):
+        body = _braced_block(block, match.start())
+        name = re.search(r'\bname\s*=\s*"([^"]*)"', body)
+        values = re.search(r"\bvalues\s*=\s*\[([^\]]*)\]", body)
+        assert name and values, f"incomplete cost_filter: {body}"
+        filters.append((name.group(1), re.findall(r'"([^"]*)"', values.group(1))))
+    return filters
 
 
 def _for_each_entries(block: str) -> dict[str, str]:
@@ -59,3 +81,7 @@ def test_reminder_alarm_uses_a_one_day_period_so_an_outage_emails_once():
 
 def test_nightly_alarm_keeps_its_five_minute_period():
     assert _alarm_period("local.name") == 300
+
+
+def test_monthly_budget_counts_only_costs_tagged_project_cadence_not_the_shared_account():
+    assert _budget_cost_filters() == [("TagKeyValue", ["user:project$cadence"])]

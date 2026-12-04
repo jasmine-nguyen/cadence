@@ -159,6 +159,7 @@ Follow these for every Python file and environment variable you name:
 - Turso is reached over HTTPS with the standard library (no libsql: no arm64 wheel); errors never include the URL or token.
 - Core tables exist (`backend/migrations/0001_create_core_tables.sql`). Plan changes never edit a workout: the old row becomes `replaced`, new rows carry the `adjustment_id`. `plans.days_per_week` means run days; `plans.strength_days_per_week` (migration 0002) holds strength days.
 - Migrations apply to Turso on release, before Terraform apply (`deploy.yml`, reading `cadence/prod`); a failed one stops the release. Keep them additive: the old code runs on the new database for a while.
+- The cost budget (`cadence-monthly-cost`) counts only `project = cadence`-tagged costs (the account is shared with Abundo); the `project` cost allocation tag is Active in Billing (check: `aws ce list-cost-allocation-tags --tag-keys project`).
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.
 - Run writes (add, remove) go through coros-mcp.

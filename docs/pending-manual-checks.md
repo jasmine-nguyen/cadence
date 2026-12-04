@@ -129,6 +129,13 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
 
+## Budget counts Cadence only (CAD-105)
+
+The `project` cost allocation tag is already Active, so there's no Billing step.
+
+1. [ ] **The plan only adds the filter.** The PR's plan comment shows `aws_budgets_budget.monthly_cost` updated in place, adding the `TagKeyValue` cost filter, and nothing else changed.
+2. [ ] **The budget shows the filter.** After release, Billing → Budgets → `cadence-monthly-cost` shows the filter `Tag: project = cadence`. Next month its actual is near Cadence's expected ~US$0.50, not the account total.
+
 ## Review a generated 5K plan (CAD-15)
 
 One paid Claude call (likely under US$1). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`, after copying `backend/config.example.yaml` to `backend/config.yaml` and filling in your goal, age and health conditions. `--dry-run` saves nothing.
