@@ -15,7 +15,6 @@ import {
   seedPlan,
   seedSettings,
   seedFinishedWeeks,
-  seedFinalWeek,
   planGoalTitle,
 } from './data';
 import { buildJourneySummary } from './journey';
@@ -103,8 +102,6 @@ interface Store {
   logIn: (email: string, password: string) => Promise<void>;
 
   setTodayState: (s: TodayState) => void;
-  /** The plan's final session is done → Today · Finished. */
-  finishPlan: () => void;
   markCelebrationSeen: () => void;
   /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
   beginNextPlan: (goal: GoalType) => void;
@@ -268,16 +265,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [signOut, putSettings],
   );
 
-  const finishPlan = useCallback(() => {
-    setPlan((p) => ({
-      ...p,
-      status: 'finished',
-      currentWeek: p.totalWeeks,
-      week: seedFinalWeek,
-    }));
-    setTodayState('finished');
-  }, []);
-
   const markCelebrationSeen = useCallback(() => setCelebrationSeen(true), []);
 
   const beginNextPlan = useCallback((goal: GoalType) => {
@@ -317,7 +304,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       checkAccount,
       logIn,
       setTodayState,
-      finishPlan,
       markCelebrationSeen,
       beginNextPlan,
       activateNewPlan,
@@ -338,7 +324,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       signOut,
       checkAccount,
       logIn,
-      finishPlan,
       markCelebrationSeen,
       beginNextPlan,
       activateNewPlan,

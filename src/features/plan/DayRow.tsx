@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Pressable, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { Text } from '@/components';
 import { Check, Dumbbell, Moon, Plus, RunFigure, GripDots } from '@/components/icons';
 import { titleCaseWeekday } from '@/state/dates';
@@ -10,7 +10,6 @@ type Ghost = 'source' | 'target' | null;
 
 interface DayRowProps {
   day: PlanDay;
-  onLongPress?: () => void;
   dimmed?: boolean;
   ghost?: Ghost;
   /** Show the drag grip handle (draggable upcoming/today sessions). */
@@ -34,7 +33,7 @@ function DayColumn({ day }: { day: PlanDay }) {
 }
 
 /** A single day + its session card. Handles done/rest/today/upcoming/long + drag ghosts. */
-export function DayRow({ day, onLongPress, dimmed, ghost, showGrip, markingDone }: DayRowProps) {
+export function DayRow({ day, dimmed, ghost, showGrip, markingDone }: DayRowProps) {
   // Drag ghost states take over the card slot.
   if (ghost === 'source') {
     return (
@@ -98,7 +97,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip, markingDone 
   const iconColor = day.type === 'long' ? colors.gold : isToday ? colors.accentCyan : colors.textSecondary;
 
   const runCard = (
-    <Pressable onLongPress={onLongPress} delayLongPress={220} style={[styles.card, isToday && styles.cardToday]}>
+    <View style={[styles.card, isToday && styles.cardToday]}>
       <View style={[styles.tile, { backgroundColor: tileColor }]}>
         {isDone ? (
           <Check size={18} color={colors.onAccent} strokeWidth={2.6} />
@@ -126,7 +125,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip, markingDone 
         ) : null}
       </View>
       {showGrip && !isDone && !isMuted ? <GripDots size={16} color={colors.textMuted} /> : null}
-    </Pressable>
+    </View>
   );
 
   // A run sharing its day with a strength day (one she added, or a run a resume moved) shows both.

@@ -4,7 +4,6 @@ import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffec
 export interface ServerData<T> {
   data: T | null;
   error: Error | null;
-  loading: boolean;
   reload: () => void;
 }
 
@@ -18,22 +17,18 @@ export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
   loadRef.current = load;
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
-  const [loading, setLoading] = useState(true);
   const active = useRef(true);
 
   const reload = useCallback(() => {
-    setLoading(true);
     setError(null);
     loadRef.current().then(
       (result) => {
         if (!active.current) return;
         setData(result);
-        setLoading(false);
       },
       (e: unknown) => {
         if (!active.current) return;
         setError(e instanceof Error ? e : new Error(String(e)));
-        setLoading(false);
       },
     );
   }, []);
@@ -48,5 +43,5 @@ export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
     }, [reload]),
   );
 
-  return { data, error, loading, reload };
+  return { data, error, reload };
 }

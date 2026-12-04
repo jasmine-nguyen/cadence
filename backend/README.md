@@ -916,44 +916,27 @@ COROS's official MCP server (`mcp.coros.com`) answers in prose, not data, so
 Cadence doesn't use it and its sign-in code was removed. All COROS reads and
 writes go through coros-mcp. See ADR-010 (decision records live in Jas's Obsidian vault, `projects/cadence/adr/`).
 
-## Add and remove runs and strength workouts (`coros_client.py`)
+## Add and remove runs (`coros_client.py`)
 
-Writes go through coros-mcp's web login (never the mobile one), with credentials
-from `get_secrets()`:
+Writes go through coros-mcp's web login (never the mobile one). `CorosSession(creds)`
+(credentials from `get_secrets()`) signs in once for all its calls; the calendar
+sync uses one per run (the nightly check passes it its own, so both share one sign-in):
 
-- `schedule_run(creds, day, name, steps)` adds a heart-rate run named
+- `schedule_run(day, name, steps)` adds a heart-rate run named
   `Cadence · <name>` on `day` and returns `{date, name, planned_min}`. If that
   name is already on that day, it returns it without writing, so a rerun never
   adds a second copy. Two copies after one add raise `CorosWriteError`.
-- `schedule_strength_workout(creds, day, name, exercises, sets=1)` does the same
-  for a strength workout, with the same add-once check. `exercises` are in
-  coros-mcp's strength format (`origin_id`, `name`, `overview`, `target_type`,
-  `target_value`, `rest_seconds`, `sets`); an empty list raises `ValueError`
-  before any COROS call.
-- `list_strength_exercises(creds)` returns COROS's strength catalogue as
-  `{id, name, overview}`. The `id` goes into an exercise's `origin_id`; `name`
-  and `overview` are COROS's text keys (e.g. `T1061`, `sid_strength_squats`),
-  not display text.
-- `remove_scheduled_workout(creds, day, name)` removes every `Cadence · <name>`
-  on `day` (run or strength) and returns how many. Workouts without the
-  `Cadence · ` prefix (Runna's, Jas's own) are never matched.
-
-Each of these signs in to COROS. `CorosSession(creds)` has the same calls
-sharing one sign-in; the calendar sync uses one per run (the nightly
-check passes it its own, so both share one sign-in).
+- `remove_scheduled_workout(day, name)` removes every `Cadence · <name>` on
+  `day` and returns how many; `list_cadence_workouts(first_day, last_day)` lists
+  Cadence's entries. Both match by name whatever the entry's type, so strength
+  workouts put on COROS before strength moved to the GM2 are still found and
+  removed. Workouts without the `Cadence · ` prefix (Runna's, Jas's own) are
+  never matched.
 
 On Lambda, coros-mcp keeps its tokens under `/tmp`.
 
 **Manual check (Mac, once):** schedule a test run 14+ days ahead twice, check
-COROS shows one entry, remove it, and check the calendar is clean. Then the same
-for strength, 21 days ahead (outside the nightly sync's 7 days), with
-`CorosSession(get_secrets())`: `list_strength_exercises()[:3]`, then
-`schedule_strength_workout(day, "Test strength", [one bodyweight exercise from
-the catalogue, target_type 3, target_value 10])` twice. Check COROS shows one
-entry, `remove_scheduled_workout(day, "Test strength")` returns 1, and the COROS
-phone app is still logged in. If the first add raises `CorosWriteError(…duplicate
-entries)`, clean up with `remove_scheduled_workout(day, "Test strength")` (it
-removes every copy), note the count it returns, and record it in AGENTS.md.
+COROS shows one entry, remove it, and check the calendar is clean.
 
 ## Sync the plan to COROS (`calendar_sync.py`)
 

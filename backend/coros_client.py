@@ -6,7 +6,9 @@ login: the mobile login may log Jas's COROS phone app out.
 - `CorosReader.read(today)`: the last 28 days of activities, the daily records
   (nightly sleep-HRV, its baseline and normal range, resting HR, training load) and the calendar
   plan for the coming 7 days. Never reads sleep.
-- `list_activities(creds, day)`: the activities completed on a Melbourne date,
+- `CorosSession(creds)`: the calls below, sharing one sign-in (the calendar sync and
+  the nightly check use one per run).
+- `CorosSession.list_activities(day)`: the activities completed on a Melbourne date,
   with their COROS id, sport type and Melbourne start time (the nightly check's input).
 - `CorosSession.list_activity_splits(activity_id, sport_type)`: a finished run's per-km splits,
   from the watch's automatic 1 km laps (COROS sends cm and hundredths of a second).
@@ -15,16 +17,12 @@ login: the mobile login may log Jas's COROS phone app out.
 - `CorosSession.list_linked_activity_ids(day)`: that day's Cadence entries that
   COROS tied to a finished activity (entry name → activity id), so the nightly
   check pairs runs with workouts the way COROS did.
-- `list_cadence_workouts`: Cadence's own calendar entries in a date range.
-- `schedule_run` / `schedule_strength_workout` / `remove_scheduled_workout`: add a
-  heart-rate run or a strength workout on a day, or remove either. All only match
-  workouts named with CADENCE_WORKOUT_PREFIX, so Runna's or Jas's own entries are
+- `CorosSession.list_cadence_workouts`: Cadence's own calendar entries in a date range.
+- `CorosSession.schedule_run` / `remove_scheduled_workout`: add a heart-rate run on a
+  day, or remove an entry. Listing and removal only match workouts named with
+  CADENCE_WORKOUT_PREFIX, by name whatever their type (strength workouts added
+  before strength moved to the GM2 included), so Runna's or Jas's own entries are
   never touched, and a rerun never adds a copy.
-- `list_strength_exercises`: COROS's strength exercise catalogue. Each `id` is what
-  goes into an exercise's `origin_id`; `name` and `overview` are COROS's text keys
-  (e.g. `T1061`, `sid_strength_squats`), not display text.
-- `CorosSession(creds)`: these calls sharing one sign-in (the calendar sync and
-  the nightly check use one per run); the module-level functions sign in each time.
 
 Activity names fill coros-mcp's gaps (sport type 101 is "Indoor run") and fall back
 to "Workout" for any sport the library can't name.
@@ -41,7 +39,6 @@ from backend.run_splits import cut_into_splits
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 CADENCE_WORKOUT_PREFIX = "Cadence · "
 COROS_RUN_SPORT_TYPE = 100  # coros-mcp rejects wire id 1 for runs
-COROS_STRENGTH_SPORT_TYPE = 4
 COROS_HEART_RATE_TARGET = 2  # heart rate, not pace: threshold pace isn't calibrated yet
 LAMBDA_HOME = "/tmp"  # the only writable folder on Lambda
 HISTORY_DAYS = 28
@@ -151,12 +148,6 @@ class ScheduledEntry(TypedDict):
     date: str | None  # ISO date
     name: str | None
     planned_min: int | None
-
-
-class StrengthExercise(TypedDict):
-    id: str  # goes into a strength exercise's `origin_id`
-    name: str  # COROS's text key, e.g. "T1061", not display text
-    overview: str  # COROS's text key, e.g. "sid_strength_squats"
 
 
 class CompletedActivity(TypedDict):
@@ -395,45 +386,6 @@ class CorosSession:
 
         return asyncio.run(run())
 
-    def schedule_strength_workout(self, day: date, name: str, exercises: list[dict], sets: int = 1) -> ScheduledEntry:
-        """Add a strength workout on `day` under Cadence's name for it, unless it's already there.
-
-        `exercises` are in coros-mcp's strength format (`origin_id` from `list_strength_exercises`).
-        Same name on the same day counts as the same workout, even if the exercises differ:
-        to change one, remove it first.
-        """
-        if not exercises:
-            raise ValueError("schedule_strength_workout: no exercises")
-        coros_api = self._coros_api
-        full_name, ymd = cadence_name(name), _ymd(day)
-
-        async def run():
-            auth = await self._signed_in()
-            return await _add_once(
-                coros_api,
-                auth,
-                ymd,
-                full_name,
-                lambda: coros_api.schedule_strength_workout(auth, full_name, exercises, ymd, sets),
-                "schedule_strength_workout",
-            )
-
-        return asyncio.run(run())
-
-    def list_strength_exercises(self) -> list[StrengthExercise]:
-        """COROS's strength exercise catalogue: each id (an exercise's `origin_id`) with its name and overview keys."""
-        coros_api = self._coros_api
-
-        async def run():
-            auth = await self._signed_in()
-            return await coros_api.fetch_exercises(auth, COROS_STRENGTH_SPORT_TYPE)
-
-        return [
-            {"id": str(item["id"]), "name": item.get("name") or "", "overview": item.get("overview") or ""}
-            for item in asyncio.run(run())
-            if item.get("id") is not None  # an id-less item can't be scheduled
-        ]
-
     def remove_scheduled_workout(self, day: date, name: str) -> int:
         """Remove every workout on `day` under Cadence's name for `name`. Returns how many."""
         coros_api = self._coros_api
@@ -448,38 +400,6 @@ class CorosSession:
             return len(entities)
 
         return asyncio.run(run())
-
-
-def list_activities(creds: dict, day: date) -> list[CompletedActivity]:
-    """One-call `CorosSession.list_activities`: signs in each time."""
-    return CorosSession(creds).list_activities(day)
-
-
-def list_cadence_workouts(creds: dict, first_day: date, last_day: date) -> list[ScheduledEntry]:
-    """One-call `CorosSession.list_cadence_workouts`: signs in each time."""
-    return CorosSession(creds).list_cadence_workouts(first_day, last_day)
-
-
-def schedule_run(creds: dict, day: date, name: str, steps: list[dict]) -> ScheduledEntry:
-    """One-call `CorosSession.schedule_run`: signs in each time."""
-    return CorosSession(creds).schedule_run(day, name, steps)
-
-
-def schedule_strength_workout(
-    creds: dict, day: date, name: str, exercises: list[dict], sets: int = 1
-) -> ScheduledEntry:
-    """One-call `CorosSession.schedule_strength_workout`: signs in each time."""
-    return CorosSession(creds).schedule_strength_workout(day, name, exercises, sets)
-
-
-def list_strength_exercises(creds: dict) -> list[StrengthExercise]:
-    """One-call `CorosSession.list_strength_exercises`: signs in each time."""
-    return CorosSession(creds).list_strength_exercises()
-
-
-def remove_scheduled_workout(creds: dict, day: date, name: str) -> int:
-    """One-call `CorosSession.remove_scheduled_workout`: signs in each time."""
-    return CorosSession(creds).remove_scheduled_workout(day, name)
 
 
 class CorosReader:

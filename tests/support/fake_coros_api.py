@@ -71,16 +71,6 @@ def easy_run_steps(minutes=30):
     return [{"name": "Easy run", "duration_minutes": minutes, "intensity_low": 100, "intensity_high": 135}]
 
 
-def strength_exercises():
-    """Two bodyweight exercises in coros-mcp's strength format: 10 squats, then a 30 s plank."""
-    return [
-        {"origin_id": "426109", "name": "T1061", "overview": "sid_strength_squats", "target_type": 3,
-         "target_value": 10, "rest_seconds": 60, "sets": 2},
-        {"origin_id": "426112", "name": "T1070", "overview": "sid_strength_plank", "target_type": 2,
-         "target_value": 30, "rest_seconds": 30, "sets": 1},
-    ]
-
-
 def walk_run_steps(repeats=6):
     """A beginner walk-run: 5 min walk, `repeats` × (1 min run, 2 min walk), 5 min walk."""
     walk = {"intensity_low": 90, "intensity_high": 120}
@@ -174,16 +164,6 @@ class FakeCorosCalendar:
         self.raw_calls = []
         self.add_calls = []
         self.remove_calls = []
-        self.strength_calls = []  # dicts: name, exercises, happen_day, sets
-        self.exercise_calls = []  # sport types asked of fetch_exercises
-        # fetch_exercises's raw reply: COROS's catalogue items, name/overview as its T-code/sid_ keys
-        self.exercise_catalogue = [
-            {"id": 426109, "name": "T1061", "overview": "sid_strength_squats", "muscle": [1], "part": [3],
-             "equipment": [1], "animationId": 7},
-            {"id": "426110", "name": "T1062", "overview": "sid_strength_push_ups", "muscle": [2], "part": [1]},
-            {"id": 426111},
-            {"name": "T9999"},  # no id: left out
-        ]
         self.calls = []  # ("add" | "remove", name), in the order COROS saw them
         self.env_at_login = {}
         self.activities = []  # SimpleNamespace, shaped like coros-mcp's ActivitySummary
@@ -196,15 +176,16 @@ class FakeCorosCalendar:
         self.activity_detail_error = None  # an exception fetch_activity_detail raises
         self.detail_calls = []  # (activity_id, sport_type)
 
-    def add_existing(self, offset, name, duration_secs, activity_id=None):
+    def add_existing(self, offset, name, duration_secs, activity_id=None, sport_type=None):
         """Put an entry on the calendar `offset` days from Melbourne's today. Returns its idInPlan.
 
         `activity_id`: the finished activity COROS tied to the entry (a run started from it on the watch).
+        `sport_type`: the program's COROS sportType (e.g. 4 for strength), left out when None.
         """
         self.next_id += 1
         self.entries.append(
             {"happenDay": melbourne_happen_day(offset), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs,
-             "activity_id": activity_id}
+             "activity_id": activity_id, "sport_type": sport_type}
         )
         return str(self.next_id)
 
@@ -265,7 +246,9 @@ class FakeCorosCalendar:
                     for e in chosen
                 ],
                 "programs": [
-                    {"idInPlan": e["idInPlan"], "name": e["name"], "duration": e["duration"]} for e in chosen
+                    {"idInPlan": e["idInPlan"], "name": e["name"], "duration": e["duration"],
+                     **({"sportType": e["sport_type"]} if e.get("sport_type") is not None else {})}
+                    for e in chosen
                 ],
             }
 
@@ -333,18 +316,6 @@ class FakeCorosCalendar:
             fake.daily_calls.append((start_day, end_day))
             return fake.daily_records
 
-        async def schedule_strength_workout(auth, name, exercises, happen_day, sets=1, sort_no=1):
-            fake.strength_calls.append({"name": name, "exercises": exercises, "happen_day": happen_day, "sets": sets})
-            per_round = sum(
-                ((e.get("target_value") or 0) if e.get("target_type") == 2 else 0) + (e.get("rest_seconds") or 0)
-                for e in exercises for _ in range(e.get("sets", 1))
-            )
-            return _add_copies(name, happen_day, per_round * sets)
-
-        async def fetch_exercises(auth, sport_type):
-            fake.exercise_calls.append(sport_type)
-            return copy.deepcopy(fake.exercise_catalogue)
-
         async def remove_scheduled_workout(auth, plan_id, id_in_plan, plan_program_id):
             fake.remove_calls.append({"plan_id": plan_id, "id_in_plan": str(id_in_plan)})
             fake.calls.extend(("remove", e["name"]) for e in fake.entries if e["idInPlan"] == str(id_in_plan))
@@ -361,8 +332,6 @@ class FakeCorosCalendar:
         api.fetch_activities = fetch_activities
         api.fetch_activity_detail = fetch_activity_detail
         api.fetch_daily_records = fetch_daily_records
-        api.schedule_strength_workout = schedule_strength_workout
-        api.fetch_exercises = fetch_exercises
         api.remove_scheduled_workout = remove_scheduled_workout
         api.CorosAPIError = type("CorosAPIError", (Exception,), {})
         pkg.coros_api = api
