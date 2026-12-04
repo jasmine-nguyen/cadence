@@ -241,3 +241,10 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and the Spe
 3. [ ] **A rerun** of the nightly event prints `strength: already sent …` and adds no second workout.
 4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it dims both rows while it saves, then leaves the card with neither row, and Plan shows that day done. On Plan, a past strength day from the last 7 days shows Mark done; tapping that day asks first, then shows it done. An older strength day not marked stays greyed out, with no Mark done.
 5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
+
+## Email already linked to another login (CAD-92)
+
+https://github.com/jasmine-nguyen/cadence/pull/99
+
+1. [ ] **Clear message, signed out.** Only testable with a users row holding your email under a different login. Log in (or finish sign-up on Verify) → "This email is already linked to another Cadence login." and you stay signed out. Kill and reopen the app → the login screen, not an empty account.
+2. [ ] **Verify again.** After that message, tap Verify again → you're sent to Log in; the screen doesn't sit dead.
