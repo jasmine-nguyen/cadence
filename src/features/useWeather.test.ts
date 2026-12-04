@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { act } from 'react-test-renderer';
 import { fetchWeather, ServerError, WeatherReply } from '@/api/server';
 import { useWeather } from '@/features/useWeather';
@@ -30,7 +31,10 @@ const forecast = (date: string, time = '18:00'): WeatherReply => ({
   condition: 'cloudy',
 });
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  AppState.currentState = 'active';
+});
 
 test('no date asks for no forecast', async () => {
   const { result } = await renderHook(() => useWeather(null));
@@ -98,4 +102,31 @@ test('a reply for a date she has moved on from is dropped', async () => {
   await rerender();
   await act(async () => resolveOld(forecast('2026-11-25')));
   expect(result.current).toEqual(forecast('2026-11-26'));
+});
+
+// She leaves the app on Today overnight and comes back (e.g. from the reminder): the screen never
+// lost focus, so only the app's return from the background can trigger the new day's fetch.
+test('coming back to the app from the background fetches the forecast again', async () => {
+  const listeners: ((state: string) => void)[] = [];
+  const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation(((
+    type: string,
+    handler: (state: string) => void,
+  ) => {
+    if (type === 'change') listeners.push(handler);
+    return { remove: jest.fn() };
+  }) as unknown as typeof AppState.addEventListener);
+  try {
+    mockFetch.mockResolvedValueOnce(forecast('2026-11-25'));
+    mockFetch.mockResolvedValueOnce(forecast('2026-11-25', '07:00'));
+    const { result } = await renderHook(() => useWeather('2026-11-25'));
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => listeners.forEach((listener) => listener('background')));
+    await act(async () => listeners.forEach((listener) => listener('active')));
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(result.current?.time).toBe('07:00');
+  } finally {
+    spy.mockRestore();
+  }
 });
