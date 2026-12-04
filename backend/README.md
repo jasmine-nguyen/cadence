@@ -110,6 +110,29 @@ password in the secret raises `SpeedianceAuthError` only from then on, not strai
 never retried (a repeat creates a second workout); a timeout or non-zero exit after the tool
 started may still have created the workout, so check the Speediance app before pushing again.
 
+### Exercise catalogue (`exercise_catalog.py`)
+
+The coach picks strength exercises from her shortlist in the `exercise_catalog` table: the
+catalogue cut to the accessories in `owned_accessories` (`config.yaml`; bodyweight is always
+allowed) and the `Training`, `Bodyweight` and `Warmup` tabs. The catalogue has no equipment
+field, so the accessory comes from the first equipment word anywhere in the name
+(`NAME_WORD_ACCESSORY`: `Standing Barbell Curl` is barbell; `Bench` isn't named, so owning one
+changes nothing yet). With no equipment word, a `Warmup` or `Bodyweight` item counts as bodyweight
+and a `Training` one is left out. Zero-width spaces are stripped from names. Names repeat with different ids: always select by `exercise_id`.
+`format_catalog_for_prompt` gives the list as prompt text.
+
+Refresh it on the Mac (config.yaml isn't in the Lambda zip) when the catalogue or her
+accessories change, not nightly:
+
+```sh
+.venv/bin/python -m backend.exercise_catalog --dry-run   # counts only, saves nothing
+.venv/bin/python -m backend.exercise_catalog             # replaces her saved list
+```
+
+It prints counts per accessory and tab, then what it left out: other tabs, bad ids and
+`Training` items with no equipment word. Review those: add a word to `NAME_WORD_ACCESSORY` or a misleading id to
+`EXCLUDED_IDS`, then refresh. A read that keeps nothing is refused and the old list stays.
+
 ## Import gotcha
 
 Always import modules as `backend.x` and run from the repo root. Never put
@@ -214,6 +237,8 @@ both back ends.
   `plan_generation.py`; a resume copies them to the moved runs.
 - `period_starts` (`0015_create_period_starts.sql`): the days her period started, logged in
   the app; one row per user per day, nothing else about the cycle. Health data: never logged.
+- `exercise_catalog` (`0017_create_exercise_catalog.sql`): her GM2 exercise shortlist, one
+  row per user per Speediance `exercise_id`. See "Exercise catalogue".
 
 ### Weekly split (`weekly_split.py`)
 

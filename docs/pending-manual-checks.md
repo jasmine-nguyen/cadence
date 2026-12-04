@@ -191,6 +191,14 @@ On the Mac, from the main checkout (its `.env` has the Speediance keys), with th
 3. [ ] **Wrong password.** With a wrong `SPEEDIANCE_PASSWORD`, a call still works while the cached token is valid: the tool logs in only once the token expires. To see `SpeedianceAuthError` (exit 2) straight away, set `SPEEDIANCE_TOKEN_CACHE` in the shell to a path that doesn't exist yet (e.g. `/tmp/speediance-test/token.json`) first.
 4. [ ] **Real push (only if you want one).** The same without `dry_run=True` adds one workout to the machine. Run it once only: a repeat adds a second.
 
+## GM2 exercise shortlist (CAD-29)
+
+On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and `owned_accessories: [barbell, dual_handles, single_handle, tricep_rope, bench]` in `backend/config.yaml`. No cost.
+
+1. [ ] **Dry run.** `.venv/bin/python -m backend.exercise_catalog --dry-run` prints counts per accessory and tab, then what it left out. Nothing is saved.
+2. [ ] **Review what was left out.** Each `no equipment word` line (and any other tab) is something you might be able to do: add its equipment word to `NAME_WORD_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
+3. [ ] **Save it.** Run it without `--dry-run`: it prints `database: turso` and `saved <n> exercises`.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.

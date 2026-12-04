@@ -63,6 +63,7 @@ cadence/
 │   ├── daily_reminder.py     # the run-day push (reminder_handler, every 15 min) through Expo
 │   ├── coros_client.py
 │   ├── speediance_client.py  # runs speediance-cli (bundled at bin/ in the zip) with the secret's Speediance keys
+│   ├── exercise_catalog.py   # her GM2 exercise shortlist (owned accessories), refreshed from the Mac
 │   ├── workout_planner.py + workout_planners/claude.py
 │   ├── plan_generation.py    # new plan from config.yaml: saved, then COROS week (--dry-run prints it)
 │   ├── workout_steps.py      # planner blocks → coros-mcp heart-rate steps
@@ -190,6 +191,7 @@ Follow these for every Python file and environment variable you name:
 - Runna also writes to COROS; plan is to disconnect Runna after the initial sync so Cadence owns the calendar.
 - COROS doesn't pass subjective effort data reliably — subjective input comes from the app (Phase 3).
 - Speediance details: see the Speediance GM2 Integration — Technical Findings page.
+- Her GM2 exercise shortlist is the `exercise_catalog` table (`backend/exercise_catalog.py`), refreshed only from the Mac with `python -m backend.exercise_catalog` (it reads `owned_accessories` from config.yaml, which isn't in the zip). The accessory is the first equipment word anywhere in the name (`Standing Barbell …` = barbell); with none, a `Warmup` or `Bodyweight` item counts as bodyweight and a `Training` one is left out and printed for review. Names repeat with different ids: always select by `exercise_id`.
 - `speediance-cli` is pinned at commit f8157ef94171 (`v1.1.1-0.20260910174515-f8157ef94171`; no major-version suffix, so `@latest` gives the old v1.1.0): the Mac's version and the one CAD-32 tested (login, 914 exercises with device type 1, pushes, modes 1-5). `backend/lambda_package.py` cross-builds it into the zip as `bin/speediance-cli` (needs Go). An unknown exercise id is refused locally with exit 65. A repeated push creates a second workout (make pushes safe to retry yourself). No date scheduling. Never log its output (it holds her user id). `SPEEDIANCE_TOKEN_CACHE` is required on Lambda (else it falls back to the read-only package folder). Check the login with the manual nightly event `{"speediance_login_check": true}`; the schedule never runs it.
 - HRV: use one source only — COROS nightly sleep-HRV. Never mix HRV sources.
 - The nightly check saves the last 7 days' COROS recovery signals in `daily_signals` (`backend/recovery_signals.py`, one row per day, a rerun overwrites; HRV range saved raw). A failed read never fails the night. Health data: never print or log the values. Every recovery limit is in the constants block at the top of that file; any one sign means poor, and a missing value never counts. Poor recovery flags the night only when the active plan holds intervals, fartlek, a benchmark or a long run in the next 3 days. The planner gets only the summary (`recovery`, from saved rows, every night it's asked); with `recovery.poor` the checks keep those 3 days easy or rest and refuse added or longer runs (not on a check-in: its own checks apply).
