@@ -16,7 +16,6 @@ import pytest
 
 from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.app_api import Response, handle_request
-from backend.strength_generation import to_speediance_plan
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
 from tests.support.core_rows import planned_dates, seed_user_with_plan, strength_workout_row, user_row, workout_row
@@ -24,7 +23,7 @@ from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY
-from tests.support.strength_replies import sample_strength_reply
+from tests.support.strength_replies import sample_strength_workout
 
 JAS_EMAIL = "jas@example.test"
 
@@ -1833,7 +1832,7 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
     plan_id = new_id()
-    leg_workout = to_speediance_plan(sample_strength_reply())
+    leg_workout = sample_strength_workout()
     database.batch([
         plan_row(plan_id, sub, strength_days_per_week=2),
         workout_row(sub, plan_id, day="2026-11-23", workout_id="mon", planned_duration_s=1800),
