@@ -196,7 +196,7 @@ def test_timed_out_coach_call_is_not_retried():
 
 
 def test_real_sdk_sends_a_timed_out_coach_call_once_with_the_five_minute_limit(monkeypatch):
-    # [A1] The real SDK, built by make_client: a hung coach call is tried once (no SDK retries), with a 300 s
+    # The real SDK, built by make_client: a hung coach call is tried once (no SDK retries), with a 300 s
     # read limit sent as a client option, never as a body field Claude would refuse.
     sent = []
 
