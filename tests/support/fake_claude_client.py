@@ -1,6 +1,8 @@
 """A pretend anthropic client for planner tests: no network, records every request."""
 
 import re
+import sys
+import types
 import uuid
 from types import SimpleNamespace
 
@@ -18,6 +20,32 @@ def env_claude_key(tmp_path, monkeypatch):
     secrets.clear_cache()
 
 _THINKING_THEN_TEXT = object()
+
+
+def install_fake_anthropic(monkeypatch) -> list[dict]:
+    """Put a pretend `anthropic` module in sys.modules. Returns the list that collects each
+    `Anthropic(**kwargs)`; the client it builds fails every call with RuntimeError."""
+    made = []
+
+    def _fail(**kwargs):
+        raise RuntimeError("fake anthropic client")
+
+    fake = types.ModuleType("anthropic")
+    fake.Anthropic = lambda **kwargs: made.append(kwargs) or SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(create=_fail)))
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    return made
+
+
+def route_real_anthropic(monkeypatch, transport):
+    """Make the real SDK's `anthropic.Anthropic` send every request to `transport(request)` instead of the
+    network. Skips the test without anthropic or httpx2; returns httpx2 for building replies and errors."""
+    anthropic = pytest.importorskip("anthropic")
+    httpx2 = pytest.importorskip("httpx2")
+    real = anthropic.Anthropic
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: real(
+        http_client=httpx2.Client(transport=httpx2.MockTransport(transport)), **kwargs))
+    return httpx2
 
 
 def tagged_block(text: str, tag: str) -> str:

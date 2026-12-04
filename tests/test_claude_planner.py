@@ -4,8 +4,9 @@ Claude in one delimited data block that untrusted text can't break out of, under
 import json
 
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
+from backend.workout_planners import claude
 from backend.workout_planners.claude import ClaudePlanner
-from tests.support.fake_claude_client import tagged_block
+from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, route_real_anthropic, tagged_block
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES, sample_split
 
@@ -150,3 +151,65 @@ def test_check_in_request_adds_the_check_in_rules_and_shape_to_the_nightly_ones_
     assert request["output_config"]["format"] == {"type": "json_schema", "schema": CHECK_IN_JSON_SCHEMA}
     user = request["messages"][0]["content"]
     assert json.loads(tagged_block(user, "check_in_data")) == situation
+
+
+CHECK_IN = dict(NIGHT, check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": [],
+                                 "allowed_goal_shift_days": [0]})
+
+
+def test_make_client_turns_off_sdk_retries_and_keeps_the_client_timeout(monkeypatch):
+    # The SDK would otherwise retry a timed-out call twice more, on top of our own one retry.
+    made = install_fake_anthropic(monkeypatch)
+
+    claude.make_client("k")
+
+    assert len(made) == 1
+    assert made[0]["api_key"] == "k"
+    assert made[0].get("max_retries") == 0
+    assert made[0].get("timeout") == 540
+
+
+def test_nightly_and_check_in_calls_wait_at_most_five_minutes_each():
+    planner = ClaudePlanner(client=None)
+
+    assert planner.build_adjustment_request(NIGHT).get("timeout") == 300
+    assert planner.build_check_in_request(CHECK_IN).get("timeout") == 300
+    assert "timeout" not in planner.build_plan_request(PLAN_GOAL)
+
+
+def test_reply_retry_keeps_the_coach_call_timeout():
+    client = FakeClient(texts=["not json"])
+
+    result = ClaudePlanner(client).adjust_plan(NIGHT)
+
+    assert result["status"] == "malformed"
+    assert [call.get("timeout") for call in client.calls] == [300, 300]
+
+
+def test_timed_out_coach_call_is_not_retried():
+    client = FakeClient(error=TimeoutError())
+
+    result = ClaudePlanner(client).check_in(CHECK_IN)
+
+    assert result["status"] == "api_error"
+    assert len(client.calls) == 1
+
+
+def test_real_sdk_sends_a_timed_out_coach_call_once_with_the_five_minute_limit(monkeypatch):
+    # The real SDK, built by make_client: a hung coach call is tried once (no SDK retries), with a 300 s
+    # read limit sent as a client option, never as a body field Claude would refuse.
+    sent = []
+
+    def transport(request):
+        sent.append((request.extensions.get("timeout"), json.loads(request.content)))
+        raise httpx2.ReadTimeout("hung", request=request)
+
+    httpx2 = route_real_anthropic(monkeypatch, transport)
+
+    result = ClaudePlanner(claude.make_client("k")).adjust_plan(NIGHT)
+
+    assert result["status"] == "api_error"
+    assert len(sent) == 1
+    limits, body = sent[0]
+    assert limits["read"] == 300
+    assert "timeout" not in body

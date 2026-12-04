@@ -810,8 +810,9 @@ health conditions.
   user, the API refuses (409) when a plan exists, and Lambda's async retries are
   off. A start Lambda can't deliver within 60 seconds is dropped.
 - **Stale rule:** a build still running after 16 minutes (the Lambda stops at 15)
-  shows `failed`, and the worker asks nothing for one. A Claude retry can use
-  up the 900s limit (2 × 540s client timeout); `save_plan`'s single batch means
+  shows `failed`, and the worker asks nothing for one. The SDK's own retries
+  are off (`max_retries=0`), so a build makes at most two 540s calls, which can
+  still use up the 900s limit; `save_plan`'s single batch means
   nothing is half-saved. A saved plan never shows `failed`: the strength calls
   come after the COROS sync and `done`, so a timeout there only leaves strength
   days without exercises.
@@ -841,7 +842,11 @@ limit, three runs in a row or leg strength next to a run. Run days per week
 aren't held for adjustments yet (CAD-76). A failing reply is
 sent back to Claude once with its problems; if it fails again the result is
 `ok: False` with `problems` and no plan: the preview prints them, and the
-nightly check fails the night (see Nightly check).
+nightly check fails the night (see Nightly check). The nightly adjustment and
+check-in calls wait at most 300s each and the SDK never retries, so two calls
+plus the COROS sync and GM2 push fit in the 900s Lambda. A timeout, 429, 5xx or
+connection error is an `api_error` (no retry): the night still syncs the
+unchanged week and fails, so the alarm emails.
 
 ## Plan adjustment preview
 
