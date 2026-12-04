@@ -292,3 +292,11 @@ https://github.com/jasmine-nguyen/cadence/pull/110
 https://github.com/jasmine-nguyen/cadence/pull/111
 
 1. [ ] **Added run skipped.** Add a run in the app, then skip it on its day (before 22:00). If nothing else flags that night, the cadence-nightly log shows `everything matches, no planner call` (with `1 skipped`) and no Claude call.
+
+## Plan tells missed from skipped (CAD-101)
+
+https://github.com/jasmine-nguyen/cadence/pull/114
+
+1. [ ] **Skipped.** Skip a run (Too busy). After its day passes, Plan shows it "skipped", muted, and a long-press doesn't pick it up.
+2. [ ] **Missed.** A run the nightly check saved as missed shows "missed", muted; dragging another run onto that day is refused.
+3. [ ] **Paused.** Pause in a week with a missed and a skipped run: neither is in the on-hold list; later runs show "on hold".
