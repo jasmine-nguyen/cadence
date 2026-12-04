@@ -122,12 +122,39 @@ and the night prints `strength: <old name> needs removing in the Speediance app`
 command), or `may need removing` when that old send didn't finish as `sent`. A failed send fails the night
 after the sync (`run_nightly: strength push failed (exit N)`, so the alarm emails). When the tool certainly
 created nothing (refused login 2, usage 64, bad plan 65, config 78, or the tool not found, 127) its record
-is deleted and the next night tries again. Any other failure (exit 1, a timeout, an unreadable reply) may
+is deleted, so a rerun that evening sends it (see below); no later night does: each night sends only
+tomorrow's. Any other failure (exit 1, a timeout, an unreadable reply) may
 have created the workout, so it stays `failed` and is never sent again automatically: a later night prints
 `strength: not sent again: earlier push failed` (or `sending`, if a night stopped mid-send). To recover,
 check the Speediance app first: if the workout is there, leave it.
-Only if it isn't, delete that day's `strength_pushes` row (by `scheduled_date`) so the next nightly run
-sends it again. A practice run passes it through the tool's dry run and prints `would send …`.
+Only if it isn't, delete that day's `strength_pushes` row (by `scheduled_date`), then rerun the nightly
+check before midnight Melbourne, as below. A practice run passes it through the tool's dry run and prints
+`would send …`.
+
+#### Failed strength send: rerun that evening
+
+1. From the alarm email, run its command: `aws logs tail /aws/lambda/cadence-nightly --since 1h`. Look
+   for `run_nightly: strength push failed (exit N)`.
+2. What the exit code means:
+   - `2`: login refused. Fix `SPEEDIANCE_EMAIL`/`SPEEDIANCE_PASSWORD` in the `cadence/prod` secret first
+     (`aws secretsmanager put-secret-value`, under Secrets below), then check the login:
+     `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true}' /tmp/out.json && cat /tmp/out.json`.
+   - `78`: config error. Check that `cadence/prod` has non-empty `SPEEDIANCE_EMAIL` and
+     `SPEEDIANCE_PASSWORD` (set them as for `2`), run the login check above, then rerun.
+   - `64`/`65`/`127`: a usage error, a refused workout or a missing tool. A rerun fails the same way: it
+     needs a code fix and a release. Do the day's workout from Today.
+   - Any other code: follow the `failed` advice above (check the Speediance app first).
+3. **Before midnight Melbourne**, rerun the real night:
+   `aws lambda invoke --region ap-southeast-2 --cli-read-timeout 900 --function-name cadence-nightly /tmp/out.json && cat /tmp/out.json`.
+   Expect `{"status": "ok"}`. The night can take up to 15 minutes; without the longer read timeout the CLI
+   gives up after 60 s and invokes the Lambda again. No CLI to hand (phone)? Use the AWS console: Lambda
+   (Sydney) → `cadence-nightly` → Test → event JSON `{}` → Test.
+4. Confirm with `aws logs tail /aws/lambda/cadence-nightly --since 10m`: the log shows
+   `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
+
+A rerun is safe: rerunning the same day writes the same values, the sync prints `nothing to change`, a
+sent day prints `strength: already sent …`, and the planner is asked at most once a night. Midnight
+matters because after it the check takes the next Melbourne day and sends the day after instead.
 
 Before the push, when a workout was sent for today or yesterday and that strength day is still planned, the
 night reads the GM2's last 2 days of sessions (`mark_done_from_machine`) and marks the day `done` only when a
