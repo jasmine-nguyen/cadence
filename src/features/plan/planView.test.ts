@@ -174,18 +174,29 @@ describe('toPlanView', () => {
     expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
   });
 
-  it('keeps a strength day on Plan when she has added her own run on that day', () => {
+  it('keeps a strength day on Plan when she has added her own run on that day, or a plan run shares it', () => {
     // [A7] Adding a run (POST /workouts) doesn't check strength days, so a strength day can share its date.
+    // [A8] A resume or check-in shift moves runs but not strength days, so a plan run can land on one too.
     const base = reply();
     const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
+    const legs = { id: 's-1', title: 'Legs and glutes', status: 'upcoming', exercises: [] };
     week3.days[3] = {
       ...rest('2026-12-03'),
       extras: [{ id: 'added', title: 'Added run', minutes: 20, distanceKm: null, status: 'upcoming' }],
-      strength: { id: 's-1', title: 'Legs and glutes', status: 'upcoming', exercises: [] },
+      strength: legs,
     } as ReplyDay;
+    week3.days[0] = { ...run('2026-11-30', 'run', 'Easy run', 30, 'upcoming'), id: 'mon', strength: legs } as ReplyDay;
     const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'km');
 
-    expect(view.weeks[2].days[3].strength).toMatchObject({ title: 'Legs and glutes', status: 'upcoming' });
+    expect(view.weeks[2].days[3]).toMatchObject({
+      type: 'run', title: 'Added run', strength: { title: 'Legs and glutes', status: 'upcoming' },
+    });
+    expect(view.weeks[2].days[0]).toMatchObject({
+      type: 'run', title: 'Easy run', meta: '30 min', strength: { title: 'Legs and glutes', status: 'upcoming' },
+    });
+    // The plan run still moves off the strength day.
+    const days = view.weeks[2].days;
+    expect(dropMove(days, 0, 1, '2026-11-30')).toEqual({ workoutId: 'mon', date: '2026-12-01' });
   });
 
   it('shows a server pause with the day it started', () => {
