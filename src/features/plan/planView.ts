@@ -27,11 +27,16 @@ export interface PlanView {
   earliestChangeDate: string;
 }
 
+/** A done run's line, plan or added: "2.0 km · done", else its minutes, else "run". */
+function doneLine(distanceKm: number | null | undefined, minutes: string, units: Units): string {
+  return `${distanceKm ? formatDistance(distanceKm, units) : minutes || 'run'} · done`;
+}
+
 function meta(day: PlanReplyDay, units: Units): string {
   const minutes = day.minutes ? `${day.minutes} min` : '';
   switch (day.status) {
     case 'done':
-      return `${day.distanceKm ? formatDistance(day.distanceKm, units) : minutes || 'run'} · done`;
+      return doneLine(day.distanceKm, minutes, units);
     case 'missed':
       return 'missed';
     case 'skipped':
@@ -47,7 +52,7 @@ function meta(day: PlanReplyDay, units: Units): string {
 function extraMeta(extra: PlanReplyExtra, units: Units): string {
   const minutes = extra.minutes ? `${extra.minutes} min` : '';
   if (extra.status === 'done') {
-    return `${extra.distanceKm ? formatDistance(extra.distanceKm, units) : minutes || 'run'} · done`;
+    return doneLine(extra.distanceKm, minutes, units);
   }
   return ['added', extra.distanceKm ? formatDistance(extra.distanceKm, units) : minutes].filter(Boolean).join(' · ');
 }

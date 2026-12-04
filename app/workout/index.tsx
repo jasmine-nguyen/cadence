@@ -4,7 +4,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
-import { Share, FileText } from '@/components/icons';
+import { FileText } from '@/components/icons';
 import { fetchWorkout, ServerError, skipWorkout } from '@/api/server';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
@@ -103,7 +103,6 @@ function WorkoutScreen({
               {view.weekLabel}
             </Text>
           </View>
-          <Share size={22} color={colors.text} strokeWidth={1.8} />
         </View>
 
         {onReloadFailed ? (

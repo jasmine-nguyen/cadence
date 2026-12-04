@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
 import { markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
+import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import {
@@ -57,17 +58,8 @@ function SectionHeader({ temp, condition = 'cloudy' }: { temp?: string; conditio
   );
 }
 
-/** Simplified header for empty/error states (title + profile). */
-function SimpleHeader({ topInset }: { topInset: number }) {
-  return (
-    <View style={[styles.simpleHeader, { paddingTop: topInset + 14 }]}>
-      <Text variant="h1" style={styles.simpleTitle}>
-        Today
-      </Text>
-      <User size={24} color={colors.text} strokeWidth={1.7} />
-    </View>
-  );
-}
+/** Title bar for the empty and error states: "Today" + profile, like the other tabs. */
+const simpleHeader = <TabHeader title="Today" right={<User size={24} color={colors.text} strokeWidth={1.7} />} />;
 
 /** The red COROS warning when the last watch sync (UTC ISO, null = never) is out of date; nothing when fresh. */
 function StaleSyncBanner({ syncedAt, onRetry }: { syncedAt: string | null; onRetry: () => void }) {
@@ -252,6 +244,10 @@ export default function Today() {
                   ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
                   : router.push('/feedback')
               }
+              // Only a real done run has an Activity page (same id); the seeded preview shows no Summary.
+              onSummary={
+                real && today?.state === 'completed' ? () => router.push(`/activity/${today.workout.id}`) : undefined
+              }
             />
             <WeekOverviewCard
               week={view.weekNumber}
@@ -290,7 +286,7 @@ export default function Today() {
     case 'empty':
       content = (
         <>
-          <SimpleHeader topInset={insets.top} />
+          {simpleHeader}
           <View style={styles.emptyWrap}>
             <View style={styles.emptyTile}>
               <CalendarPlus size={46} color={colors.accentCyan} strokeWidth={1.6} />
@@ -315,7 +311,7 @@ export default function Today() {
     case 'error':
       content = (
         <>
-          <SimpleHeader topInset={insets.top} />
+          {simpleHeader}
           <ScreenScroll contentContainerStyle={[styles.body, styles.bannerTop, bodyPad]}>
             <ErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
             <View style={styles.sectionOnly}>
@@ -356,18 +352,6 @@ const styles = StyleSheet.create({
   },
   sectionOnly: { marginTop: 22, marginBottom: 13 },
   weather: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  simpleHeader: {
-    backgroundColor: colors.bgElevated,
-    paddingHorizontal: screenPadding.content,
-    paddingTop: 14,
-    paddingBottom: 18,
-    borderBottomLeftRadius: 24,
-    borderBottomRightRadius: 24,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  simpleTitle: { fontSize: 20 },
   watchHint: { marginTop: 14 },
   emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
   emptyTile: {
