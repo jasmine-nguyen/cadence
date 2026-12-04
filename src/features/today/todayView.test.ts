@@ -49,7 +49,7 @@ describe('todayViewFromReply', () => {
       checkIn: null,
       targetDate: null,
       strength: {
-        id: 'legs-1', date: '2026-11-25', title: 'Legs and glutes', focus: 'legs', status: 'today',
+        id: 'legs-1', title: 'Legs and glutes', status: 'today',
         exercises: [
           { id: 201, title: 'Jumping Jack', sets: [set(20, 0)] },
           { id: 202, title: 'Barbell Back Squat', sets: [set(10, 10), set(10, 10), set(8, 10)] },
@@ -58,7 +58,6 @@ describe('todayViewFromReply', () => {
     };
 
     expect(todayViewFromReply(reply, 'km').strength).toEqual({
-      id: 'legs-1',
       title: 'Legs and glutes',
       exercises: [
         { title: 'Jumping Jack', detail: '1 × 20' },

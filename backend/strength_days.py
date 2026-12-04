@@ -11,7 +11,7 @@ from backend.db import Database
 from backend.planned_workouts import plan_week
 
 _STRENGTH_SQL = (
-    "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
+    "SELECT id, scheduled_date, title, plan_json, status FROM strength_workouts"
     " WHERE user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({statuses})"
     " ORDER BY scheduled_date, created_at, id"
 )
@@ -35,18 +35,17 @@ def strength_rule_items(database: Database, user_id: str, plan_id: str, start: d
 
 
 def strength_reply(row: dict, status: str) -> dict:
-    """One strength day for the app: its title, focus, `status` (the Plan's day status) and the coach's exercises
+    """One strength day for the app: its title, `status` (the Plan's day status) and the coach's exercises
     (speediance-cli's `{id, title, sets}`; empty until the coach has written them)."""
     plan = json.loads(row["plan_json"]) if row["plan_json"] else {}
-    return {"id": row["id"], "date": row["scheduled_date"], "title": row["title"], "focus": row["focus"],
-            "status": status, "exercises": plan.get("exercises", [])}
+    return {"id": row["id"], "title": row["title"], "status": status, "exercises": plan.get("exercises", [])}
 
 
 def skip_strength_day(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
     """Skip her strength day like a run (the reason is checked by the caller; strength days keep none): (status
     code, the refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
     rows = database.execute(
-        "SELECT s.id, s.scheduled_date, s.focus, s.title, s.plan_json, s.status, p.status AS plan_status"
+        "SELECT s.id, s.scheduled_date, s.title, s.plan_json, s.status, p.status AS plan_status"
         " FROM strength_workouts s JOIN plans p ON p.id = s.plan_id"
         " WHERE s.id = ? AND s.user_id = ? AND s.status != 'replaced'", (strength_id, user_id))
     if not rows:

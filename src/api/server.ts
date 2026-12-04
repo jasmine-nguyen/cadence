@@ -241,10 +241,7 @@ export interface StrengthExercise {
 /** One of her strength days. `exercises` is empty until the coach has written the workout. */
 export interface StrengthDay {
   id: string;
-  /** ISO date. */
-  date: string;
   title: string;
-  focus: "legs" | "upper_core";
   status: "done" | "today" | "upcoming" | "skipped" | "onhold";
   exercises: StrengthExercise[];
 }

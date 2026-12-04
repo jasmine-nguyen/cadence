@@ -631,7 +631,7 @@ yesterday. `benchmark` stays locked until CAD-73 saves its result. `shoe` (needs
 - `days`: 7 × `{id, date, kind, title, minutes, distanceKm, status}` (`id`: the workout's, null on a rest day). `kind` is the run's type or
   `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
-  Each day also has `strength`: null, or her strength day `{id, date, title, focus, status, exercises}` (same
+  Each day also has `strength`: null, or her strength day `{id, title, status, exercises}` (same
   statuses; `exercises` is the coach's speediance-cli list, empty until written). `GET /today` has today's
   (to do or done; null once skipped and while paused). The totals stay runs only.
   `extras`: runs outside the plan that day (added ones still planned or done, stray runs saved done) as

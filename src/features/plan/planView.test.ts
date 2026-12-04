@@ -153,7 +153,7 @@ describe('toPlanView', () => {
     const base = reply();
     const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
     const strength = (date: string, status: StrengthDay['status'], exercises: StrengthDay['exercises']) =>
-      ({ ...rest(date), status, strength: { id: `s-${date}`, date, title: 'Legs and glutes', focus: 'legs', status, exercises } }) as ReplyDay;
+      ({ ...rest(date), status, strength: { id: `s-${date}`, title: 'Legs and glutes', status, exercises } }) as ReplyDay;
     const set = { reps: 10, weight: 5, mode: 1, rest: 60 };
     week3.days[1] = strength('2026-12-01', 'upcoming', [
       { id: 201, title: 'Jumping Jack', sets: [set] }, { id: 202, title: 'Barbell Back Squat', sets: [set] }]);

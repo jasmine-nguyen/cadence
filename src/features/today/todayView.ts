@@ -51,7 +51,6 @@ export interface TodayCard {
 }
 
 export interface StrengthCard {
-  id: string;
   title: string;
   /** Each exercise's name and sets ("3 × 10 @ 5 kg"); empty until the coach has written the workout. */
   exercises: { title: string; detail: string }[];
@@ -70,7 +69,6 @@ function exerciseDetail(exercise: StrengthExercise): string {
 
 function strengthFromReply(strength: StrengthDay): StrengthCard {
   return {
-    id: strength.id,
     title: strength.title,
     exercises: strength.exercises.map((exercise) => ({ title: exercise.title, detail: exerciseDetail(exercise) })),
   };
