@@ -172,6 +172,15 @@ def adjustment_insert(adjustment_id: str, user_id: str, plan_id: str, source: st
             (adjustment_id, user_id, plan_id, source, kind, reason, int(used_ai), created_at))
 
 
+def guarded_adjustment_insert(adjustment_id: str, user_id: str, plan_id: str, source: str, kind: str, reason: str,
+                              used_ai: bool, created_at: str, expected_changes: int) -> tuple[str, tuple]:
+    """An `adjustments` row that fails the whole `database.batch` unless the statement just before it changed
+    exactly `expected_changes` rows: otherwise `changes()` makes `kind` NULL and its NOT NULL constraint fails."""
+    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " VALUES (?, ?, ?, ?, CASE WHEN changes() = ? THEN ? END, ?, ?, ?)",
+            (adjustment_id, user_id, plan_id, source, expected_changes, kind, reason, int(used_ai), created_at))
+
+
 def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     """The plan week `day` falls in, counted from `start_date` (ISO) and clamped to 1..weeks_total."""
     return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)
@@ -275,9 +284,8 @@ def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str
     marks = ", ".join("?" * len(workout_ids))
     return [
         (f"UPDATE workouts SET status = 'replaced' WHERE id IN ({marks}) AND status = 'planned'", tuple(workout_ids)),
-        ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-         " VALUES (?, ?, ?, 'app_edit', CASE WHEN changes() = ? THEN ? END, ?, 0, ?)",
-         (adjustment_id, user_id, plan_id, len(workout_ids), kind, reason, created_at)),
+        guarded_adjustment_insert(adjustment_id, user_id, plan_id, "app_edit", kind, reason, False, created_at,
+                                  len(workout_ids)),
     ]
 
 
