@@ -5,16 +5,14 @@ faked: speediance-cli (a stand-in for subprocess.run) and Turso (`backend_db` ru
 """
 
 import json
+from datetime import date
 
 import pytest
-from datetime import date, datetime, timezone
 
-from backend.exercise_catalog import refresh_exercise_catalog
-from backend.strength_generation import to_speediance_plan
 from backend.strength_pushes import StrengthPushError, push_name, push_strength_workouts
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
-from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply
+from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
 TODAY = date(2026, 12, 5)
 CREDS = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
@@ -38,12 +36,10 @@ def test_tomorrows_workout_is_sent_once_with_its_date_and_focus_and_a_changed_wo
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30")
-    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime(2026, 12, 1, tzinfo=timezone.utc))
-    workout = to_speediance_plan(sample_strength_reply())
-    database.batch([
-        strength_workout_row(user_id, plan_id, day="2026-12-06", plan_json=json.dumps(workout), strength_id="tomorrow"),
-        strength_workout_row(user_id, plan_id, day="2026-12-08", plan_json=json.dumps(workout)),  # not tomorrow
-    ])
+    workout = sample_strength_workout()
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06", strength_id="tomorrow")
+    database.execute(*strength_workout_row(user_id, plan_id, day="2026-12-08",  # not tomorrow
+                                           plan_json=json.dumps(workout)))
 
     # A practice run builds it through the tool's dry run and records nothing.
     practice = FakeSpeedianceCli(stdout="{}", read_cwd=True)
@@ -66,7 +62,7 @@ def test_tomorrows_workout_is_sent_once_with_its_date_and_focus_and_a_changed_wo
     assert any("already sent" in line for line in lines)
 
     # The coach's workout for that day changed: the new one goes as v2 and the old one is named for removal.
-    changed = to_speediance_plan(sample_strength_reply(sets_per_exercise=2))
+    changed = sample_strength_workout(sets_per_exercise=2)
     database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'tomorrow'", (json.dumps(changed),))
     lines = push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
     assert len(cli.calls) == 2
@@ -76,7 +72,7 @@ def test_tomorrows_workout_is_sent_once_with_its_date_and_focus_and_a_changed_wo
 
 
 def _off_shortlist_workout():
-    workout = to_speediance_plan(sample_strength_reply())
+    workout = sample_strength_workout()
     workout["exercises"][0]["id"] = 999999  # not one of her exercises
     return json.dumps(workout)
 
@@ -84,7 +80,7 @@ def _off_shortlist_workout():
 @pytest.mark.parametrize("plan_json, earlier_push, line", [
     (None, None, "strength: no exercises yet for tomorrow, nothing sent"),
     (_off_shortlist_workout(), None, "strength: not sent: an exercise isn't on the shortlist"),
-    (json.dumps(to_speediance_plan(sample_strength_reply())), "failed", "strength: not sent again: earlier push failed"),
+    (json.dumps(sample_strength_workout()), "failed", "strength: not sent again: earlier push failed"),
 ], ids=["no exercises yet", "an exercise off her shortlist", "an earlier send of it failed"])
 def test_tomorrows_workout_is_not_sent_without_exercises_off_her_shortlist_or_after_a_failed_send(
     backend_db, monkeypatch, tmp_path, plan_json, earlier_push, line
@@ -92,8 +88,7 @@ def test_tomorrows_workout_is_not_sent_without_exercises_off_her_shortlist_or_af
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30")
-    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime(2026, 12, 1, tzinfo=timezone.utc))
-    database.execute(*strength_workout_row(user_id, plan_id, day="2026-12-06", plan_json=plan_json))
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06", plan_json=plan_json)
     if earlier_push:  # Speediance refused it last night: it may exist anyway, so it's never sent blindly again
         with pytest.raises(StrengthPushError, match=r"^strength push failed \(exit 1\)$"):
             push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(returncode=1))
@@ -103,15 +98,9 @@ def test_tomorrows_workout_is_not_sent_without_exercises_off_her_shortlist_or_af
     assert cli.calls == []
 
 
-def _a_shortlisted_workout():
-    return to_speediance_plan(sample_strength_reply())
-
-
 def _her_plan_with_a_strength_day(database, day="2026-12-06", status="planned", plan_status="active", focus="legs"):
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", status=plan_status)
-    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime(2026, 12, 1, tzinfo=timezone.utc))
-    database.execute(*strength_workout_row(user_id, plan_id, day=day, focus=focus, status=status,
-                                           plan_json=json.dumps(_a_shortlisted_workout()), strength_id="day"))
+    save_shortlist_and_strength_day(database, user_id, plan_id, day, focus=focus, status=status, strength_id="day")
     return user_id
 
 
@@ -153,7 +142,7 @@ def test_the_same_workout_saved_with_other_spacing_or_key_order_is_not_sent_agai
     cli = FakeSpeedianceCli(stdout="null")
     push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
 
-    reordered = {key: value for key, value in reversed(_a_shortlisted_workout().items())}
+    reordered = {key: value for key, value in reversed(sample_strength_workout().items())}
     database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'day'",
                      (json.dumps(reordered, indent=2, sort_keys=False),))
     assert push_strength_workouts(database, CREDS, user_id, TODAY, run=cli) == [f"strength: already sent {NAME}"]

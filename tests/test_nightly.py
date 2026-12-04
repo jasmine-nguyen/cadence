@@ -689,15 +689,10 @@ def _a_run_in_two_days(database):
 
 def _a_legs_day_tomorrow(database, user_id, plan_id):
     """Her shortlist saved, and tomorrow a planned legs day whose GM2 workout uses only it. Returns its name."""
-    from backend.exercise_catalog import refresh_exercise_catalog
-    from backend.strength_generation import to_speediance_plan
-    from tests.support.core_rows import strength_workout_row
     from tests.support.fake_coros_api import melbourne_day
-    from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply
+    from tests.support.strength_replies import save_shortlist_and_strength_day
 
-    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(MELBOURNE))
-    database.execute(*strength_workout_row(user_id, plan_id, day=melbourne_day(1),
-                                           plan_json=json.dumps(to_speediance_plan(sample_strength_reply()))))
+    save_shortlist_and_strength_day(database, user_id, plan_id, melbourne_day(1))
     return f"Cadence · {melbourne_day(1)} · Legs"
 
 

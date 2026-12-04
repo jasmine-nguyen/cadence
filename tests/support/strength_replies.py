@@ -2,10 +2,17 @@
 the Speediance catalogue lists it), a strength request and a valid strength coach reply.
 
 `strength_request()` is shaped like `backend.strength_generation.build_strength_request`'s result;
-`sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off.
+`sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off. `sample_strength_workout()`
+is that reply in speediance-cli's plan format, and `save_shortlist_and_strength_day` saves her shortlist and a
+strength day holding it.
 """
 
-from backend.strength_generation import STARTING_WEIGHTS_KG
+import json
+from datetime import datetime, timezone
+
+from backend.exercise_catalog import refresh_exercise_catalog
+from backend.strength_generation import STARTING_WEIGHTS_KG, to_speediance_plan
+from tests.support.core_rows import strength_workout_row
 
 # Her saved shortlist, in `read_exercise_catalog`'s shape. The accessory follows the equipment word in the name;
 # the upper-body and core muscles use the catalogue's names (`plan_validation.UPPER_CORE_MUSCLES`).
@@ -77,3 +84,20 @@ def sample_upper_core_reply() -> dict:
         ],
         "rationale": "Keeps her legs fresh for tomorrow's run.",
     }
+
+
+def sample_strength_workout(sets_per_exercise=3) -> dict:
+    """`sample_strength_reply` in speediance-cli's plan format, as a strength day's `plan_json` holds it."""
+    return to_speediance_plan(sample_strength_reply(sets_per_exercise))
+
+
+_SAMPLE = object()
+
+
+def save_shortlist_and_strength_day(database, user_id, plan_id, day, plan_json=_SAMPLE, **row_kwargs) -> None:
+    """Save her shortlist, then a strength day on `day` holding `plan_json` (by default `sample_strength_workout()`,
+    whose ids are all on the shortlist; None = no exercises yet). `row_kwargs` go to `strength_workout_row`."""
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime(2026, 12, 1, tzinfo=timezone.utc))
+    if plan_json is _SAMPLE:
+        plan_json = json.dumps(sample_strength_workout())
+    database.execute(*strength_workout_row(user_id, plan_id, day=day, plan_json=plan_json, **row_kwargs))
