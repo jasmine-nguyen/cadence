@@ -18,7 +18,8 @@ from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
-from tests.support.core_rows import planned_dates, seed_user_with_plan, strength_workout_row, user_row, workout_row
+from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
+from tests.support.core_rows import user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
@@ -2450,10 +2451,7 @@ def test_two_missed_runs_in_a_row_bring_up_the_check_in_which_she_can_dismiss_or
     for body in ({"reason": "bored-secret"}, {}, None):
         assert call("POST", CHECK_IN, body).status == 400, body
 
-    database.execute(
-        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-        " VALUES (?, ?, ?, 'nightly', 'missed', 'Moved a run.', 1, '2026-11-28T14:00:00+00:00')",  # 01:00 Melbourne
-        (new_id(), sub, plan_id))
+    save_adjustment(database, sub, plan_id, "nightly", datetime(2026, 11, 28, 14, 0, tzinfo=timezone.utc))  # 01:00 Melb
     refused = call("POST", CHECK_IN, {"reason": "injury"})
     assert (refused.status, refused.body["code"]) == (409, "adjusted_tonight")
     assert started == []

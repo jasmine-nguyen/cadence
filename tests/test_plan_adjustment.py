@@ -606,6 +606,24 @@ def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answ
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
 
 
+@pytest.mark.parametrize("saved_after_s, status, nightly_rows", [(0, "skipped", 0), (-1, "ok", 1)],
+                         ids=["same_second_as_the_read", "a_second_before_the_read"])
+def test_adjust_tonight_counts_a_check_in_as_a_conflict_only_from_the_second_it_read_the_week(
+        backend_db, saved_after_s, status, nightly_rows):
+    # [A1] A check-in stamped in the second the nightly read the week is treated as saved mid-answer (cautious);
+    # one stamped a second earlier was already in the week the coach saw, so the nightly change is saved.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    client = SavesAdjustmentDuringCall(database, user_id, plan_id, "check_in",
+                                      TUESDAY_NIGHT + timedelta(seconds=saved_after_s), move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert (outcome.status, len(client.calls)) == (status, 1)
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == nightly_rows
+
+
 def test_adjust_tonight_saves_nothing_when_she_skipped_a_run_the_coach_moves_while_it_answered(backend_db):
     # She skips Thursday in the app while the coach is moving it to Friday: her skip wins, no run comes back.
     database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),

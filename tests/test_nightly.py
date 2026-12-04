@@ -971,6 +971,13 @@ def test_after_a_morning_check_in_the_night_still_asks_the_coach_about_todays_mi
     client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
     from backend.nightly import run_nightly
 
+    # [A3] A practice run first previews the same ask a real run makes.
+    run_nightly(database, CREDS, user_id, melbourne_today(), client=client, practice=True)
+    practice_out = capsys.readouterr().out.splitlines()
+    assert any(line.startswith("would ask the planner") for line in practice_out)
+    assert "run_nightly: already adjusted tonight, no planner call" not in practice_out
+    assert client.calls == []
+
     run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, melbourne_today(), client=client)
 
     assert len(client.calls) == 1
