@@ -340,3 +340,10 @@ https://github.com/jasmine-nguyen/cadence/pull/121
 3. [ ] **Skip.** Skip a run from its Workout page → saves; Today shows a rest day.
 4. [ ] **Title bars.** Today with no plan, and with the server unreachable → "Today" title bar with the profile icon, like the other tabs.
 5. [ ] **No Share.** A run's Workout page and an Activity page have no Share icon; Back and the week label sit normally.
+
+## Releases wait for the backend tests (CAD-106)
+
+https://github.com/jasmine-nguyen/cadence/pull/123
+
+- [x] **Order on main.** The first release after merge started with "Backend tests / pytest" before the build (checked 5 Dec).
+1. [ ] **Red test blocks.** Next time a backend test fails on a PR, the "Release nightly job" run shows Backend tests failed and Build / Preview skipped.
