@@ -330,3 +330,13 @@ https://github.com/jasmine-nguyen/cadence/pull/117
 
 1. [ ] **Logged.** In a real outage (or with Turso access briefly broken), open any app screen → cadence-api logs show one `api: server unavailable (TursoError)` line (or SecretsError / OperationalError), with no SQL, URL or token.
 2. [ ] **Token change.** After a new Turso token is saved in `cadence/prod`, open the app → at most the first request fails; the next loads normally with no redeploy.
+
+## Copied code and dead buttons removed (CAD-108)
+
+https://github.com/jasmine-nguyen/cadence/pull/121
+
+1. [ ] **Summary.** On a done day, tap Summary on the Nice work card → that run's Activity page opens (same date and distance).
+2. [ ] **How did it feel.** Save a rating and note → no error; reopening shows it.
+3. [ ] **Skip.** Skip a run from its Workout page → saves; Today shows a rest day.
+4. [ ] **Title bars.** Today with no plan, and with the server unreachable → "Today" title bar with the profile icon, like the other tabs.
+5. [ ] **No Share.** A run's Workout page and an Activity page have no Share icon; Back and the week label sit normally.
