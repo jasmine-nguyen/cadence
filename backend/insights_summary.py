@@ -120,7 +120,7 @@ def _benchmark(database: Database, user_id: str, today: date) -> dict:
     rows = database.execute(
         "SELECT benchmark_distance_m FROM workouts WHERE user_id = ? AND status = 'done'"
         " AND benchmark_distance_m IS NOT NULL AND scheduled_date <= ?"
-        " ORDER BY scheduled_date DESC, actual_started_at DESC LIMIT 2",
+        " ORDER BY scheduled_date DESC, actual_started_at DESC, id LIMIT 2",
         (user_id, today.isoformat()))
     if not rows:
         return _LOCKED

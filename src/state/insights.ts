@@ -2,7 +2,7 @@
 
 import type { InsightsReply } from '@/api/server';
 import type { Units } from '@/state/types';
-import { formatShoeDistance, formatShortDistance, METRES_PER_YARD } from '@/state/units';
+import { formatShoeDistance, formatShortDistance, formatShortUnits, shortDistanceInUnits } from '@/state/units';
 
 export type DeltaDirection = 'up' | 'down' | 'none';
 
@@ -81,7 +81,8 @@ export type Benchmark = Extract<InsightsReply['benchmark'], { dataReady: true }>
 
 /**
  * The benchmark card: "780 m" / "853 yd", and the change since her previous result ("+40 m" / "−22 yd").
- * Up or down is decided on the difference rounded in her units, so a change that rounds to 0 reads "same".
+ * The change is rounded once in her units, and both its text and up or down come from that number,
+ * so a change that rounds to 0 reads "same".
  */
 export function benchmarkCard(
   benchmark: Benchmark,
@@ -89,9 +90,8 @@ export function benchmarkCard(
 ): { value: string; delta: string; direction: DeltaDirection } {
   const value = formatShortDistance(benchmark.metres, units);
   if (benchmark.previousMetres === null) return { value, delta: 'first result', direction: 'none' };
-  const diffMetres = benchmark.metres - benchmark.previousMetres;
-  const diff = Math.round(units === 'mi' ? diffMetres / METRES_PER_YARD : diffMetres);
+  const diff = shortDistanceInUnits(benchmark.metres - benchmark.previousMetres, units);
   if (diff === 0) return { value, delta: 'same as last time', direction: 'none' };
-  const text = formatShortDistance(Math.abs(diffMetres), units);
+  const text = formatShortUnits(Math.abs(diff), units);
   return diff > 0 ? { value, delta: `+${text}`, direction: 'up' } : { value, delta: `−${text}`, direction: 'down' };
 }

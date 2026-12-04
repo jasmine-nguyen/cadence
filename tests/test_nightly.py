@@ -418,6 +418,7 @@ def test_a_done_benchmark_gets_its_5_minute_distance_saved_once_and_a_failed_lap
     run_nightly(database, CREDS, user_id, today, client=_no_change_coach())  # doesn't raise: the night goes on
     out = capsys.readouterr().out
     assert "benchmark: not available (RuntimeError)" in out.splitlines()
+    assert "nothing to change" in out.splitlines()  # the watch sync still ran after the failed read
     assert saved() == {benchmark: BENCHMARK_EFFORT_M, easy: None}
     assert_no_distance_in(out)
 
@@ -427,7 +428,8 @@ def test_a_done_benchmark_gets_its_5_minute_distance_saved_once_and_a_failed_lap
     [
         (None, []),  # [A4] no activity: the benchmark is missed, no lap read, no benchmark line
         ("ordinary", ["benchmark: no 5-minute lap"]),  # [A4] an ordinary run's laps: nothing saved
-        ({"lapList": [None]}, None),  # [A5] a lap reply COROS shaped unexpectedly: the night still goes on
+        # [A5] a lap reply COROS shaped unexpectedly: the night still goes on, the failure named by its type only
+        ({"lapList": [None]}, ["benchmark: not available (AttributeError)"]),
     ],
     ids=["missed benchmark", "mismatching layout", "malformed lap reply"],
 )
@@ -457,8 +459,7 @@ def test_a_benchmark_night_without_a_5_minute_lap_saves_no_distance_and_still_sy
 
     out = capsys.readouterr().out.splitlines()
     benchmark_lines = [line for line in out if line.startswith("benchmark: ")]
-    if expected_lines is not None:
-        assert benchmark_lines == expected_lines, backend_name
+    assert benchmark_lines == expected_lines, backend_name
     assert "benchmark: saved" not in out
     assert database.execute("SELECT status, benchmark_distance_m AS m FROM workouts WHERE id = 'benchmark'") == [
         {"status": "missed" if lap_detail is None else "done", "m": None}]

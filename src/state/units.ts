@@ -4,7 +4,7 @@ import { Units } from './types';
 
 export const KM_PER_MILE = 1.609344;
 
-export const METRES_PER_YARD = 0.9144;
+const METRES_PER_YARD = 0.9144;
 
 const perUnit = (km: number, units: Units) => (units === 'mi' ? km / KM_PER_MILE : km);
 
@@ -40,9 +40,17 @@ export function formatShoeDistance(km: number, units: Units): string {
   return `${Math.round(perUnit(km, units)).toLocaleString('en-US')} ${units}`;
 }
 
+/** Metres as a whole number of metres, or of yards with Miles: the one rounding for short distances. */
+export function shortDistanceInUnits(metres: number, units: Units): number {
+  return Math.round(units === 'mi' ? metres / METRES_PER_YARD : metres);
+}
+
+/** A whole number of metres or yards (from `shortDistanceInUnits`) as "780 m" / "1,312 yd". */
+export function formatShortUnits(value: number, units: Units): string {
+  return `${value.toLocaleString('en-US')} ${units === 'mi' ? 'yd' : 'm'}`;
+}
+
 /** Short distances in whole metres or yards: "780 m" / "853 yd" / "1,200 m". */
 export function formatShortDistance(metres: number, units: Units): string {
-  return units === 'mi'
-    ? `${Math.round(metres / METRES_PER_YARD).toLocaleString('en-US')} yd`
-    : `${Math.round(metres).toLocaleString('en-US')} m`;
+  return formatShortUnits(shortDistanceInUnits(metres, units), units);
 }
