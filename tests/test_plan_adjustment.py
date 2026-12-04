@@ -565,6 +565,40 @@ def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db):
     assert len(client.calls) == 1
 
 
+def _save_check_in_change(database, user_id, plan_id, saved_at):
+    database.execute("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+                     " VALUES (?, ?, ?, 'check_in', 'missed', 'x', 1, ?)",
+                     (new_id(), user_id, plan_id, saved_at.isoformat(timespec="seconds")))
+
+
+MORNING = datetime(2026, 11, 23, 20, 0, tzinfo=timezone.utc)  # 07:00 Tuesday in Melbourne
+
+
+def test_adjust_tonight_still_asks_the_coach_after_a_morning_check_in(backend_db):
+    # A check-in this morning never saw recovery or her cycle: it doesn't hold the night.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    _save_check_in_change(database, user_id, plan_id, MORNING)
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    client = FakeClient(text=move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert (outcome.ok, outcome.status, len(client.calls)) == (True, "ok", 1)
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == 1
+
+
+def test_planner_skip_reason_counts_only_nightly_changes(backend_db):
+    database, user_id, plan_id, _ = _seeded(backend_db)
+    _save_check_in_change(database, user_id, plan_id, MORNING)
+    assert plan_adjustment.planner_skip_reason(database, user_id, TUESDAY_NIGHT) is None
+
+    database.execute("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+                     " VALUES (?, ?, ?, 'nightly', 'missed', 'x', 1, ?)",
+                     (new_id(), user_id, plan_id, MORNING.isoformat(timespec="seconds")))
+    assert plan_adjustment.planner_skip_reason(database, user_id, TUESDAY_NIGHT) == "already adjusted tonight"
+
+
 def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answered(backend_db):
     # One change a night: the first one saved wins.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),

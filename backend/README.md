@@ -639,8 +639,8 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   adjustment, later `plan_weeks` renumbered (names stay with their weeks), "Restart week" rows inserted, and
   `plans.target_date` and `weeks_total` moved. Whole weeks only, so every weekday keeps its runs and rest days;
   a run that would land on a day she already skipped is dropped (check-ins only: resume moves every run). After an injury, runs from
-  `restart_from` aren't held to the injury rules: they move behind the easy restart weeks. It counts as the night's change: the nightly check still
-  saves results and syncs, but doesn't ask the coach.
+  `restart_from` aren't held to the injury rules: they move behind the easy restart weeks. It doesn't hold the night: the nightly check still
+  asks the coach when the night is flagged (recovery, cycle, a miss or skip) and sees the changed plan.
 - Her reason is health data: it's sent to Claude only, never in a reply or a log.
 - **Cost:** one paid Opus call per check-in, two if the first reply fails the checks.
 

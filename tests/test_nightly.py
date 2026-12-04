@@ -8,7 +8,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 
 import pytest
 
@@ -953,25 +953,31 @@ def test_a_night_whose_watch_update_fails_after_the_coach_moved_a_run_reruns_wit
     assert len(client.calls) == 1
 
 
-def test_after_a_check_in_changed_the_plan_today_the_night_saves_the_miss_and_updates_the_watch_without_the_coach(
+def _save_morning_check_in(database, user_id, plan_id, today):
+    """A check-in change saved just after Melbourne midnight of `today`, stamped in UTC like the code's rows."""
+    saved_at = datetime.combine(today, time(0, 0, 1), tzinfo=MELBOURNE).astimezone(timezone.utc)
+    database.execute(
+        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+        " VALUES (?, ?, ?, 'check_in', 'missed', 'A lighter restart.', 1, ?)",
+        (new_id(), user_id, plan_id, saved_at.isoformat(timespec="seconds")))
+
+
+def test_after_a_morning_check_in_the_night_still_asks_the_coach_about_todays_miss(
         backend_db, monkeypatch, capsys):
-    # A missed-runs check-in counts as the night's change: the coach isn't asked twice in one night.
+    # A check-in's change doesn't hold the night: today's miss still reaches the coach.
     database = backend_db[0]
     from tests.support.fake_coros_api import melbourne_today
 
     user_id, plan_id, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
-    database.execute(
-        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-        " VALUES (?, ?, ?, 'check_in', 'missed', 'A lighter restart.', 1, ?)",
-        (new_id(), user_id, plan_id, datetime.now(MELBOURNE).isoformat(timespec="seconds")))
+    _save_morning_check_in(database, user_id, plan_id, melbourne_today())
     client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
     from backend.nightly import run_nightly
 
     run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, melbourne_today(), client=client)
 
-    assert client.calls == []
-    assert "run_nightly: already adjusted tonight, no planner call" in capsys.readouterr().out.splitlines()
+    assert len(client.calls) == 1
+    assert "run_nightly: already adjusted tonight, no planner call" not in capsys.readouterr().out.splitlines()
     assert database.execute("SELECT status FROM workouts WHERE id = 'today'")[0]["status"] == "missed"
     assert (melbourne_happen_day(3), "Cadence · Easy run · 30 min") in [
         (entry["happenDay"], entry["name"]) for entry in coros.entries]
@@ -1906,6 +1912,22 @@ RECOVERY_NIGHTS = {
 }
 
 
+def _poor_recovery_night(database, monkeypatch, nights, ahead):
+    """A weekday night with `nights` of COROS recovery numbers (oldest first) and the plan's `ahead` workout
+    (days ahead, session type, in the plan). Returns (today, the workout's day, user_id, plan_id)."""
+    today = _weekday_today()
+    days_ahead, session_type, in_plan = ahead
+    hard_day = (today + timedelta(days=days_ahead)).isoformat()
+    user_id, plan_id = seed_user_with_plan(database, dict(
+        day=hard_day, workout_id="hard", title="Hard run", session_type=session_type, planned_duration_s=1800,
+        steps_json=json.dumps(easy_run_steps(30)), **({} if in_plan else {"plan_id": None})))
+    coros = FakeCorosCalendar()
+    coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
+                           for index, values in enumerate(nights)]
+    coros.install(monkeypatch)
+    return today, hard_day, user_id, plan_id
+
+
 @pytest.mark.parametrize("nights, ahead, asked", RECOVERY_NIGHTS.values(), ids=RECOVERY_NIGHTS)
 def test_poor_recovery_asks_the_coach_only_with_a_hard_session_or_long_run_in_the_next_3_days(
     backend_db, monkeypatch, capsys, nights, ahead, asked
@@ -1914,16 +1936,7 @@ def test_poor_recovery_asks_the_coach_only_with_a_hard_session_or_long_run_in_th
     # ease in the next 3 days; the coach's eased week is saved as kind `fatigue`. Missing signals never flag,
     # and no health number is printed.
     database = backend_db[0]
-    today = _weekday_today()
-    days_ahead, session_type, in_plan = ahead
-    hard_day = (today + timedelta(days=days_ahead)).isoformat()
-    user_id, _ = seed_user_with_plan(database, dict(
-        day=hard_day, workout_id="hard", title="Hard run", session_type=session_type, planned_duration_s=1800,
-        steps_json=json.dumps(easy_run_steps(30)), **({} if in_plan else {"plan_id": None})))
-    coros = FakeCorosCalendar()
-    coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
-                           for index, values in enumerate(nights)]
-    coros.install(monkeypatch)
+    today, hard_day, user_id, _ = _poor_recovery_night(database, monkeypatch, nights, ahead)
     from backend.nightly import run_nightly
 
     coach = FakeClient(text=json.dumps(sample_adjustment(
@@ -1936,6 +1949,25 @@ def test_poor_recovery_asks_the_coach_only_with_a_hard_session_or_long_run_in_th
     assert len(coach.calls) == (1 if asked else 0)
     kinds = [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE user_id = ?", (user_id,))]
     assert kinds == (["fatigue"] if asked else [])
+
+
+def test_a_morning_check_in_doesnt_stop_that_nights_poor_recovery_easing(backend_db, monkeypatch, capsys):
+    # Check-ins never see recovery: a check-in this morning mustn't stop the night easing intervals in 2 days.
+    database = backend_db[0]
+    nights, ahead, _ = RECOVERY_NIGHTS["hrv_low_3_nights_with_intervals_in_2_days"]
+    today, hard_day, user_id, plan_id = _poor_recovery_night(database, monkeypatch, nights, ahead)
+    _save_morning_check_in(database, user_id, plan_id, today)
+    from backend.nightly import run_nightly
+
+    coach = FakeClient(text=json.dumps(sample_adjustment(
+        change("remove", workout_id="hard", from_date=hard_day, date=hard_day, kind="fatigue"))))
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=coach)
+
+    assert "run_nightly: already adjusted tonight, no planner call" not in capsys.readouterr().out.splitlines()
+    assert result.needs_planner is True
+    assert len(coach.calls) == 1
+    assert [row["kind"] for row in database.execute(
+        "SELECT kind FROM adjustments WHERE user_id = ? AND source = 'nightly'", (user_id,))] == ["fatigue"]
 
 
 def test_a_failed_daily_read_judges_recovery_from_the_days_saved_on_earlier_nights(backend_db, monkeypatch, capsys):

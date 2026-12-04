@@ -5,8 +5,8 @@ Misses are counted from the nightly check's saved results, newest first before t
 misses after the last check-in (dismissed or not, a failed or stopped one aside) count. "I'm fine" saves a dismissal. "Adjust my plan" records a running
 check-in (`start_check_in`); the plan-build Lambda then asks the coach with her reason (`run_check_in`), saves the
 checked change as a `check_in` adjustment (with any restart weeks, moving the rest of the plan and its goal date
-later by whole weeks) and updates the watch. That counts as the night's change: the nightly
-check doesn't ask the coach again that night.
+later by whole weeks) and updates the watch. That doesn't stop that night's coach: the nightly check still
+asks it when the night is flagged and sees the changed plan. A check-in can't start or save once the plan changed that day.
 
 Her reason is health data: only the worker reads it, it goes to the coach only, never into a reply or a log.
 Light imports at the top (the app server's cold start); the worker's COROS and Claude code loads inside it.

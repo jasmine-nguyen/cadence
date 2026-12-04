@@ -372,21 +372,37 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
+def _adjustment_saved_since(database: Database, user_id: str, since: datetime, sources: tuple[str, ...]) -> bool:
+    """Whether an adjustment from one of `sources` was saved at or after `since` (compared as UTC ISO text, like
+    `created_at`)."""
+    stamp = since.astimezone(timezone.utc).isoformat(timespec="seconds")
+    return bool(database.execute(
+        f"SELECT id FROM adjustments WHERE user_id = ? AND source IN ({', '.join('?' * len(sources))})"
+        " AND created_at >= ? LIMIT 1", (user_id, *sources, stamp)))
+
+
+def _melbourne_midnight(now: datetime) -> datetime:
+    return datetime.combine(now.astimezone(MELBOURNE).date(), time.min, tzinfo=MELBOURNE)
+
+
 def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
     """Whether the nightly check or a missed-runs check-in already saved an adjustment since midnight (Melbourne)
-    of `now`'s day: either counts as that night's change."""
-    midnight = datetime.combine(now.astimezone(MELBOURNE).date(), time.min, tzinfo=MELBOURNE)
-    since = midnight.astimezone(timezone.utc).isoformat(timespec="seconds")
-    return bool(database.execute(
-        "SELECT id FROM adjustments WHERE user_id = ? AND source IN ('nightly', 'check_in') AND created_at >= ? LIMIT 1",
-        (user_id, since)))
+    of `now`'s day. The check-in's guard: it can't start or save once the plan changed that day."""
+    return _adjustment_saved_since(database, user_id, _melbourne_midnight(now), ("nightly", "check_in"))
+
+
+def nightly_adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
+    """Whether the nightly check already saved an adjustment since midnight (Melbourne) of `now`'s day."""
+    return _adjustment_saved_since(database, user_id, _melbourne_midnight(now), ("nightly",))
 
 
 def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
-    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. A check-in
-    still running doesn't hold the night: it may fail, and the first change saved wins (`adjust_tonight`). Read-only."""
+    """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. Only the
+    nightly check's own change holds the night: a check-in earlier today doesn't (the coach sees the changed plan).
+    A check-in still running doesn't either: it may fail, and the first change saved wins (`adjust_tonight`).
+    Read-only."""
     now = now or datetime.now(timezone.utc)
-    if adjusted_tonight(database, user_id, now):
+    if nightly_adjusted_tonight(database, user_id, now):
         return "already adjusted tonight"
     if read_active_plan(database, user_id) is None:
         return "no active plan"
@@ -426,8 +442,11 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
     asked_on_break = "return_from_break" in situation  # once per resume: a valid "no change" isn't asked again
-    # A check-in can save while the coach answers (minutes): one change a night, so the first one saved wins.
-    if adjusted_tonight(database, user_id, now):
+    # A check-in can save while the coach answers (minutes): the first one saved wins. `now` was taken before
+    # build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
+    # second counts as a mid-answer conflict: the cautious choice. A check-in from earlier today doesn't.
+    if nightly_adjusted_tonight(database, user_id, now) or _adjustment_saved_since(
+            database, user_id, now, ("nightly", "check_in")):
         if asked_on_break:
             mark_break_coach_asked(database, user_id, now)
         return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
