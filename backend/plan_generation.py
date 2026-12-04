@@ -327,7 +327,6 @@ def main(argv: list[str] | None = None) -> int:
         stage.name = "database"
         plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], datetime.now(timezone.utc))
         print(f"saved: {goal['weeks_total']} weeks, {saved} runs, {strength_saved} strength days")
-        stage.name = "strength coach"
         write_strength_workouts(database, secrets, user_id, plan_id, today, "strength")
         print("saved; if the COROS sync fails, the nightly check (or python -m backend.calendar_sync) adds the week")
         stage.name = "COROS sync"
