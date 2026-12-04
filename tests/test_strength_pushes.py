@@ -11,7 +11,7 @@ from datetime import date, datetime, timezone
 
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.strength_generation import to_speediance_plan
-from backend.strength_pushes import StrengthPushError, push_strength_workouts
+from backend.strength_pushes import StrengthPushError, push_name, push_strength_workouts
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply
@@ -101,3 +101,72 @@ def test_tomorrows_workout_is_not_sent_without_exercises_off_her_shortlist_or_af
     cli = FakeSpeedianceCli(stdout="null")
     assert push_strength_workouts(database, CREDS, user_id, TODAY, run=cli) == [line]
     assert cli.calls == []
+
+
+def _a_shortlisted_workout():
+    return to_speediance_plan(sample_strength_reply())
+
+
+def _her_plan_with_a_strength_day(database, day="2026-12-06", status="planned", plan_status="active", focus="legs"):
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", status=plan_status)
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime(2026, 12, 1, tzinfo=timezone.utc))
+    database.execute(*strength_workout_row(user_id, plan_id, day=day, focus=focus, status=status,
+                                           plan_json=json.dumps(_a_shortlisted_workout()), strength_id="day"))
+    return user_id
+
+
+@pytest.mark.parametrize("day, status, plan_status", [
+    ("2026-12-05", "planned", "active"),
+    ("2026-12-07", "planned", "active"),
+    ("2026-12-06", "skipped", "active"),
+    ("2026-12-06", "replaced", "active"),
+    ("2026-12-06", "done", "active"),
+    ("2026-12-06", "planned", "paused"),
+    ("2026-12-06", "planned", "replaced"),
+], ids=["today", "the day after tomorrow", "skipped", "replaced", "done", "plan paused", "old plan"])
+def test_only_tomorrows_planned_day_on_her_active_plan_is_ever_sent(
+    backend_db, monkeypatch, tmp_path, day, status, plan_status
+):
+    # [A1] [A2] [A3]
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database, day=day, status=status, plan_status=plan_status)
+
+    cli = FakeSpeedianceCli(stdout="null")
+    assert push_strength_workouts(database, CREDS, user_id, TODAY, run=cli) == []
+    assert push_strength_workouts(database, CREDS, user_id, TODAY, dry_run=True, run=cli) == []
+    assert cli.calls == []
+    assert _pushes(database, user_id) == []
+
+
+def test_an_upper_core_day_is_named_for_its_focus():
+    # [A5]
+    assert [push_name(date(2026, 12, 6), "upper_core", version) for version in (1, 3)] == [
+        "Cadence · 2026-12-06 · Upper/Core", "Cadence · 2026-12-06 · Upper/Core · v3"]
+
+
+def test_the_same_workout_saved_with_other_spacing_or_key_order_is_not_sent_again(backend_db, monkeypatch, tmp_path):
+    # [A6]
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+    cli = FakeSpeedianceCli(stdout="null")
+    push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+
+    reordered = {key: value for key, value in reversed(_a_shortlisted_workout().items())}
+    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'day'",
+                     (json.dumps(reordered, indent=2, sort_keys=False),))
+    assert push_strength_workouts(database, CREDS, user_id, TODAY, run=cli) == [f"strength: already sent {NAME}"]
+    assert len(cli.calls) == 1
+
+
+def test_a_practice_send_the_tool_refuses_is_only_a_line_and_records_nothing(backend_db, monkeypatch, tmp_path):
+    # [A8]
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+
+    lines = push_strength_workouts(database, CREDS, user_id, TODAY, dry_run=True, run=FakeSpeedianceCli(returncode=65))
+
+    assert lines == ["strength: practice send failed: speediance-cli push failed (exit 65)"]
+    assert _pushes(database, user_id) == []
