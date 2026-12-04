@@ -31,7 +31,7 @@ def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     if paused_on is not None and day >= paused_on:
         return "onhold"
     if row["status"] in ("missed", "skipped"):
-        return "skipped"
+        return row["status"]
     return "today" if day == today else "upcoming"
 
 

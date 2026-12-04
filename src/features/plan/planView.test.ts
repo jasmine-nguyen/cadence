@@ -87,7 +87,7 @@ describe('toPlanView', () => {
     const week2 = {
       ...base.weeks[1],
       days: [
-        run('2026-11-23', 'run', 'Easy run', 30, 'skipped'), rest('2026-11-24'),
+        run('2026-11-23', 'run', 'Easy run', 30, 'missed'), rest('2026-11-24'),
         run('2026-11-25', 'run', 'Easy run', 30, 'onhold'), rest('2026-11-26'), rest('2026-11-27'),
         run('2026-11-28', 'long', 'Long run', 40, 'done'), rest('2026-11-29'),
       ],
@@ -95,7 +95,7 @@ describe('toPlanView', () => {
     const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25', weeks: [base.weeks[0], week2] }), 'km');
 
     expect(view.weeks[1].days.filter((d) => d.type !== 'rest').map((d) => [d.status, d.meta])).toEqual([
-      ['skipped', 'missed'],
+      ['missed', 'missed'],
       ['onhold', 'on hold'],
       ['done', '40 min · done'],
     ]);
@@ -104,7 +104,26 @@ describe('toPlanView', () => {
     expect(toPlanView(reply(), 'km').pausedOnLabel).toBeNull();
   });
 
-  it("writes a done day's distance in miles, and a done day without one by its minutes", () => {
+  it('labels a run she skipped "skipped" and one she didn\'t do "missed"', () => {
+    const base = reply();
+    const week2 = {
+      ...base.weeks[1],
+      days: [
+        run('2026-11-23', 'run', 'Easy run', 30, 'missed'), rest('2026-11-24'),
+        run('2026-11-25', 'run', 'Easy run', 30, 'skipped'), rest('2026-11-26'), rest('2026-11-27'),
+        run('2026-11-28', 'long', 'Long run', 40, 'upcoming'), rest('2026-11-29'),
+      ],
+    };
+    const view = toPlanView(reply({ weeks: [base.weeks[0], week2] }), 'km');
+
+    expect(view.weeks[1].days.filter((d) => d.type !== 'rest').map((d) => [d.status, d.meta])).toEqual([
+      ['missed', 'missed'],
+      ['skipped', 'skipped'],
+      ['upcoming', '40 min'],
+    ]);
+  });
+
+  it("writes a done day's distance in miles,and a done day without one by its minutes", () => {
     const base = reply();
     const week2 = { ...base.weeks[1], days: [...base.weeks[1].days] };
     week2.days[5] = run('2026-11-28', 'long', 'Long run', 40, 'done');
@@ -241,7 +260,7 @@ describe('dropMove', () => {
           withId(rest('2026-12-03'), null),
           withId(rest('2026-12-04'), null),
           withId(run('2026-12-05', 'long', 'Long run', 45, 'upcoming'), 'sat'),
-          withId(run('2026-12-06', 'run', 'Easy run', 30, 'skipped'), 'sun'),
+          withId(run('2026-12-06', 'run', 'Easy run', 30, 'missed'), 'sun'),
         ],
       },
     ],
@@ -285,6 +304,16 @@ describe('dropMove', () => {
     expect(dropMove(days, 5, 4, '2026-12-02')).toBeNull();
     expect(dropMove(days, 2, 3, '2026-12-02')).toBeNull(); // onto a rest day holding her added run
     expect(dropMove(days, 2, 4, '2026-12-02')).toEqual({ workoutId: 'wed', date: '2026-12-04' });
+  });
+
+  it("never picks up or drops onto a run she missed or skipped", () => {
+    for (const status of ['missed', 'skipped'] as const) {
+      const days = toPlanView(week3Reply, 'km').weeks[2].days.map((d) =>
+        d.isoDate === '2026-12-06' ? { ...d, status } : d,
+      );
+
+      expect([status, draggable(days[6]), dropMove(days, 2, 6, '2026-12-02')]).toEqual([status, false, null]);
+    }
   });
 
   it('never drops a run on a strength day', () => {

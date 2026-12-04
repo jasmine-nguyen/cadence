@@ -213,7 +213,7 @@ function PausedPlan({
 }) {
   const insets = useSafeAreaInsets();
   const onHold = view.weeks[view.currentWeekIndex].days.filter(
-    (d) => d.type !== 'rest' && d.status !== 'done' && d.status !== 'skipped',
+    (d) => d.type !== 'rest' && d.status !== 'done' && d.status !== 'missed' && d.status !== 'skipped',
   );
   return (
     <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
