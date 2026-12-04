@@ -246,7 +246,8 @@ def _saved_minutes(workout: dict) -> int:
 
 def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None = None) -> tuple[dict, set]:
     """The coming week by workout id once `changes` apply (removes dropped, moves on their new date, adds and
-    modifies as their new workout, at their saved length), and the ids of today's missed or skipped workouts (`movable_today`) moved in."""
+    modifies as their new workout, at their saved length), and the ids of today's missed or skipped workouts
+    (`movable_today`) moved in."""
     after = {workout_id: dict(item) for workout_id, item in upcoming.items()}
     moved_from_today = set()
     for index, change in enumerate(changes):
