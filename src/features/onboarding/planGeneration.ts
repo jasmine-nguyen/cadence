@@ -60,7 +60,7 @@ export const WATCH_NOT_SYNCED_NOTE = 'Your runs reach your watch at the 10pm syn
 export function planChecklist(runDays: number, watchSynced: boolean | undefined): string[] {
   return [
     'Analysing your running background',
-    'Setting easy paces for you',
+    'Setting your heart-rate zones',
     `Scheduling around your ${runDays} days`,
     watchSynced === false ? WATCH_NOT_SYNCED_NOTE : 'Syncing to your COROS watch',
   ];

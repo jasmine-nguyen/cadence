@@ -93,9 +93,16 @@ export default function Generating() {
 
   // First run: (tabs) isn't in the stack yet, so this replaces Generating. Next plan: pops back
   // to the existing (tabs), clearing the Plan · Finished modal and onboarding pushed on top of it.
+  const opening = useRef(false);
   const openToday = useCallback(async () => {
-    await loadToday();
-    router.dismissTo('/(tabs)');
+    if (opening.current) return; // a double tap on Go to Today
+    opening.current = true;
+    try {
+      await loadToday();
+      router.dismissTo('/(tabs)');
+    } finally {
+      opening.current = false;
+    }
   }, [loadToday, router]);
 
   useEffect(() => {
