@@ -123,7 +123,7 @@ describe('toPlanView', () => {
     ]);
   });
 
-  it("writes a done day's distance in miles,and a done day without one by its minutes", () => {
+  it("writes a done day's distance in miles, and a done day without one by its minutes", () => {
     const base = reply();
     const week2 = { ...base.weeks[1], days: [...base.weeks[1].days] };
     week2.days[5] = run('2026-11-28', 'long', 'Long run', 40, 'done');
