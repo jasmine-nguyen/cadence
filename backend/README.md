@@ -615,7 +615,9 @@ top (`RUN_HR_BPM`), over easy-intent runs only (intervals, fartlek, benchmark an
 out). `recovery` (needs 3 days with resting HR or HRV in the last 7 of `daily_signals`): `{restHr, hrv, readiness}`,
 the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-010) and `good_to_go` /
 `take_it_easy` from `summarise_recovery`, the coach's own rule; `readiness` is null with no data today or
-yesterday. `benchmark` stays locked until CAD-73 saves its result. `shoe` (needs a current pair, see Shoes):
+yesterday. `benchmark` (needs a saved
+result): `{metres, previousMetres}`, her latest 5-min distance and the one before it (null with one); the app
+writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
 `{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%).
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
@@ -923,6 +925,21 @@ run with a COROS activity id it reads COROS (web login, reads only) and fills an
 `actual_started_at`, and `actual_splits_json` where COROS has lap data. Saved values are never
 overwritten, so it's safe to rerun: a second run writes nothing. A run COROS doesn't list on its
 saved date stays empty and is counted. It prints counts only; `--dry-run` prints them and saves nothing.
+
+## The 5-min benchmark's result (`benchmark_results.py`)
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD [--user-id ID] [--dry-run]
+```
+
+The nightly check saves a done benchmark's 5-minute distance in `workouts.benchmark_distance_m`
+(whole metres) when its laps match the planned steps exactly; otherwise nothing is saved, and a
+value saved before is kept. This command does the same for one date: for every `done` run with a
+COROS activity id it prints the lap layout (each lap group's type, lap count, field names, and
+which laps last 5 minutes; never distances, heart rates or paces), then saves a benchmark's result
+(`--dry-run`: prints only). Other runs end with `not a benchmark: nothing saved`. COROS is only
+read, through the web login. Use it to check a real benchmark's lap layout, and to save a day again
+after the rule is fixed.
 
 ## Pause and resume (`plan_pause.py`)
 

@@ -1,4 +1,12 @@
-import { formatClock, formatDistance, formatPace, formatShoeDistance } from '@/state/units';
+import {
+  formatClock,
+  formatDistance,
+  formatPace,
+  formatShoeDistance,
+  formatShortDistance,
+  formatShortUnits,
+  shortDistanceInUnits,
+} from '@/state/units';
 
 describe('units formatter', () => {
   it('writes distances and paces in km as today, and converted in miles', () => {
@@ -19,5 +27,25 @@ describe('units formatter', () => {
     for (const [actual, expected, label] of cases) {
       expect({ label, value: actual }).toEqual({ label, value: expected });
     }
+  });
+});
+
+describe('short distances (the benchmark card)', () => {
+  it('rounds once to whole metres, or yards with Miles, and writes the unit with a thousands comma', () => {
+    const cases: [string, string, string][] = [
+      [formatShortDistance(780, 'km'), '780 m', 'whole metres'],
+      [formatShortDistance(780.4, 'km'), '780 m', 'rounds down under half a metre'],
+      [formatShortDistance(780.6, 'km'), '781 m', 'rounds up from half a metre'],
+      [formatShortDistance(999.5, 'km'), '1,000 m', 'rounds up into the thousands, with a comma'],
+      [formatShortDistance(0, 'km'), '0 m', 'zero'],
+      [formatShortDistance(780, 'mi'), '853 yd', '780 m in yards'],
+      [formatShortDistance(0.9144, 'mi'), '1 yd', 'exactly one yard'],
+      [formatShortDistance(1200, 'mi'), '1,312 yd', 'yards with a thousands comma'],
+      [formatShortUnits(44, 'mi'), '44 yd', 'an already-rounded yard count'],
+      [formatShortUnits(1200, 'km'), '1,200 m', 'an already-rounded metre count'],
+    ];
+    for (const [actual, expected, why] of cases) expect({ why, actual }).toEqual({ why, actual: expected });
+    expect(shortDistanceInUnits(40, 'mi')).toBe(44);
+    expect(shortDistanceInUnits(-20, 'km')).toBe(-20);
   });
 });

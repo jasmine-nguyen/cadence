@@ -191,6 +191,17 @@ On the Mac, from the main checkout (its `.env` has the Speediance keys), with th
 3. [ ] **Wrong password.** With a wrong `SPEEDIANCE_PASSWORD`, a call still works while the cached token is valid: the tool logs in only once the token expires. To see `SpeedianceAuthError` (exit 2) straight away, set `SPEEDIANCE_TOKEN_CACHE` in the shell to a path that doesn't exist yet (e.g. `/tmp/speediance-test/token.json`) first.
 4. [ ] **Real push (only if you want one).** The same without `dry_run=True` adds one workout to the machine. Run it once only: a repeat adds a second.
 
+## The 5-min benchmark's result (CAD-73)
+
+From the main checkout, with the web login (never the mobile login). The command only reads COROS. Card CAD-73's first acceptance check (one real benchmark's lap data confirmed) stays open until check 2 passes.
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD --dry-run
+```
+
+1. [ ] **A recent ordinary run (before merging).** Use the date of a recent run. The output lists each lap group as `type=… lapDistance=… laps=… keys=…` with a `5 min: yes/no` line, ends with `not a benchmark: nothing saved`, and holds no distances, heart rates or paces. Paste it into the PR.
+2. [ ] **Her first real benchmark.** Use that run's date. Expect one group with `lapDistance=0` (or `other`) and as many laps as `planned steps`, with `5 min: yes` at the `5-min steady step` (warm-up and cool-down walks are 5 minutes too). If so, the line ends with `benchmark: would save`; check the nightly check saved it (`benchmark: saved` that night). If not (`benchmark: no 5-minute lap`), fix the rule and the test sample in `tests/support/fake_coros_api.py`, then rerun without `--dry-run`. Then Insights shows the benchmark card (metres; yards with Units = Miles).
+
 ## GM2 exercise shortlist (CAD-29)
 
 On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and `owned_accessories: [barbell, dual_handles, single_handle, tricep_rope, bench]` in `backend/config.yaml`. No cost.

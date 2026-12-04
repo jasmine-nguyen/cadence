@@ -10,6 +10,8 @@ login: the mobile login may log Jas's COROS phone app out.
   with their COROS id, sport type and Melbourne start time (the nightly check's input).
 - `CorosSession.list_activity_splits(activity_id, sport_type)`: a finished run's per-km splits,
   from the watch's automatic 1 km laps (COROS sends cm and hundredths of a second).
+- `CorosSession.read_activity_laps(activity_id, sport_type)`: a finished activity's raw lap groups
+  (the splits and the 5-min benchmark result are read from them).
 - `CorosSession.list_linked_activity_ids(day)`: that day's Cadence entries that
   COROS tied to a finished activity (entry name → activity id), so the nightly
   check pairs runs with workouts the way COROS did.
@@ -123,7 +125,7 @@ def _daily(record) -> dict:
     }
 
 
-def _km_splits(detail) -> list[dict]:
+def _km_splits(lap_groups: list[dict]) -> list[dict]:
     """Per-km splits as [{"km", "seconds"}], the last one possibly shorter.
 
     COROS gives lap distance in cm and lap time in hundredths of a second, pauses left out. The
@@ -131,7 +133,7 @@ def _km_splits(detail) -> list[dict]:
     per-step laps, or laps set in miles) the first other lap group, never the whole-run lap
     (`type` -1), is cut into km; a lap a km ends inside shares its time out by distance.
     """
-    groups = [g for g in (detail or {}).get("lapList") or [] if g.get("type") != COROS_WHOLE_RUN_LAP_TYPE]
+    groups = [g for g in lap_groups if g.get("type") != COROS_WHOLE_RUN_LAP_TYPE]
     if not groups:
         return []
     km_groups = [g for g in groups if g.get("lapDistance") == COROS_KM_LAP_CM]
@@ -333,15 +335,19 @@ class CorosSession:
 
         return [_daily(record) for record in asyncio.run(run())]
 
-    def list_activity_splits(self, activity_id: str, sport_type: int | None) -> list[dict]:
-        """A finished activity's per-km splits ([{"km", "seconds"}]), or [] without 1 km laps."""
+    def read_activity_laps(self, activity_id: str, sport_type: int | None) -> list[dict]:
+        """A finished activity's raw lap groups (COROS's `lapList`), or [] without lap data. Health data: never log."""
         coros_api = self._coros_api
 
         async def run():
             auth = await self._signed_in()
             return await coros_api.fetch_activity_detail(auth, str(activity_id), sport_type or 0)
 
-        return _km_splits(asyncio.run(run()))
+        return (asyncio.run(run()) or {}).get("lapList") or []
+
+    def list_activity_splits(self, activity_id: str, sport_type: int | None) -> list[dict]:
+        """A finished activity's per-km splits ([{"km", "seconds"}]), or [] without 1 km laps."""
+        return _km_splits(self.read_activity_laps(activity_id, sport_type))
 
     def list_linked_activity_ids(self, day: date) -> dict[str, str]:
         """Today's Cadence entries that COROS tied to a finished activity: entry name → activity id."""

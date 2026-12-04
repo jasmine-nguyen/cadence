@@ -4,7 +4,8 @@ Reads the current plan's weekly split (stopping on a week with no rest day), the
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
-without splits), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
+without splits), saves a done benchmark's 5-minute distance (`save_benchmark_results`: strict lap match, nothing
+saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
 never printed), and decides whether the planner is needed (a Sunday, a missed run, a run she skipped today in the app,
@@ -31,6 +32,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from backend.benchmark_results import save_benchmark_results
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, require_coros_credentials, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
@@ -110,6 +112,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     saved = "would save" if practice else "saved"
     skips = f", {len(skipped)} skipped" if skipped else ""
     print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
+    for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):
+        print(f"benchmark: {status}")  # never the distance: health data
     daily_signals = _read_daily_signals(coros, today)
     if daily_signals is not None and practice:
         print(f"would save daily signals for {len(dated_days(daily_signals))} days")

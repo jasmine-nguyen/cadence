@@ -20,6 +20,7 @@ time is always returned. `reported_total` and `raw_schedule` override what the s
 """
 
 import copy
+import json
 import os
 import sys
 import types
@@ -27,6 +28,7 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from backend.secrets import SecretsError
+from backend.workout_steps import coros_steps
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 
@@ -110,6 +112,42 @@ RUN_LAP_DETAIL = {"lapList": [
     ]},
 ]}
 RUN_LAP_SPLITS = [{"km": 1.0, "seconds": 846}, {"km": 1.0, "seconds": 762}, {"km": 0.2, "seconds": 184}]
+
+# A 5-min benchmark as the planner builds it: 5 min warm-up walk, 3 min easy, the 5-minute steady step on
+# its own, 3 min easy, 5 min cool-down walk (coros-mcp steps, through Cadence's own block conversion).
+BENCHMARK_STEPS = coros_steps([
+    {"repeat": 1, "steps": [
+        {"kind": "walk", "effort": "easy", "duration_s": 300},
+        {"kind": "run", "effort": "easy", "duration_s": 180},
+        {"kind": "run", "effort": "steady", "duration_s": 300},
+        {"kind": "run", "effort": "easy", "duration_s": 180},
+        {"kind": "walk", "effort": "easy", "duration_s": 300},
+    ]},
+])
+BENCHMARK_STEPS_JSON = json.dumps(BENCHMARK_STEPS)
+# The 5-minute effort's lap distance in cm (812.6 m, saved as 813 m). Digits chosen so a test can check
+# they never reach the output.
+BENCHMARK_EFFORT_CM = 81260
+BENCHMARK_EFFORT_M = 813
+# The lap layout the benchmark is expected to have (unconfirmed until her first real one): one lap per
+# planned step (time in hundredths of a second, distance in cm), next to the 1 km auto-laps and the whole run.
+BENCHMARK_LAP_DETAIL = {"lapList": [
+    {"lapDistance": 100000, "type": 2, "lapItemList": [
+        {"lapIndex": 1, "distance": 100000, "time": 70000},
+        {"lapIndex": 2, "distance": 100000, "time": 40000},
+        {"lapIndex": 3, "distance": 41020, "time": 16000},
+    ]},
+    {"lapDistance": 0, "type": 1, "lapItemList": [
+        {"lapIndex": 1, "distance": 41000, "time": 30000},
+        {"lapIndex": 2, "distance": 42020, "time": 18000},
+        {"lapIndex": 3, "distance": BENCHMARK_EFFORT_CM, "time": 30050},
+        {"lapIndex": 4, "distance": 42000, "time": 18000},
+        {"lapIndex": 5, "distance": 34740, "time": 29950},
+    ]},
+    {"lapDistance": 241020, "type": -1, "lapItemList": [
+        {"lapIndex": 1, "distance": 241020, "time": 126000},
+    ]},
+]}
 
 SPORT_NAMES = {100: "Running", 102: "Trail Running", 103: "Track Running", 104: "Hiking", 900: "Walking",
                402: "Strength"}
