@@ -99,6 +99,15 @@ passes it only the Speediance keys, `PATH`/`HOME`/`TMPDIR` and `SPEEDIANCE_TOKEN
 Never log its output: it holds her user id. Check the login on AWS with the manual
 `{"speediance_login_check": true}` event (see `infra/main/README.md`).
 
+`get_library(creds)` (the exercise catalogue), `push_plan(creds, plan, dry_run=False)` and
+`get_workouts(creds, days)` run the tool with `--json` in a fresh temp folder (`/tmp` on
+Lambda), removed afterwards, so `library`'s forced `library.json` and the plan file never land
+in the repo. Plan weights are in kg (the tool converts to lb). Exit 2 raises
+`SpeedianceAuthError`, any other failure `SpeedianceCliError`: fixed text and `exit_code` only,
+never the tool's output, so on a failure run the tool by hand on the Mac to see why. A push is
+never retried (a repeat creates a second workout); a timeout or non-zero exit after the tool
+started may still have created the workout, so check the Speediance app before pushing again.
+
 ## Import gotcha
 
 Always import modules as `backend.x` and run from the repo root. Never put

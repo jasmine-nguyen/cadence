@@ -5,13 +5,21 @@ Mac it's the one on PATH. Locally the tool reads `.env` from the working directo
 its settings as env vars instead, built from the secret: only the Speediance keys, the token cache
 and basic paths, so AWS keys and the other services' secrets never reach a third-party tool.
 
-Never log the credentials or the tool's output (it holds her user id).
+Every command but login runs with `--json` in a fresh temp folder (`/tmp` on Lambda), removed
+afterwards: `library` always writes its catalogue file and `push` reads a plan file, and neither may
+land in the repo or the read-only package folder. Only stdout is parsed; stderr is never read.
+
+Never log the credentials or the tool's output (it holds her user id). Errors carry fixed text and
+the exit code only, never the output.
 """
 
+import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
+from typing import Any, TypedDict
 
 SPEEDIANCE_CLI_PATH = Path(__file__).resolve().parent.parent / "bin" / "speediance-cli"
 DEFAULT_REGION = "Global"
@@ -20,7 +28,22 @@ _PASSED_FROM_ENV = ("PATH", "HOME", "TMPDIR", "SPEEDIANCE_TOKEN_CACHE")
 
 
 class SpeedianceCliError(Exception):
-    """The tool couldn't be run. The message is fixed text: never the tool's output."""
+    """The tool couldn't be run or failed. The message is fixed text: never the tool's output."""
+
+    def __init__(self, message: str, exit_code: int | None = None):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+class SpeedianceAuthError(SpeedianceCliError):
+    """The tool exited 2: Speediance refused the login."""
+
+
+class LibraryExercise(TypedDict):
+    id: int
+    name: str
+    muscle: str
+    tab: str
 
 
 def cli_path() -> Path:
@@ -48,11 +71,63 @@ def check_login(creds: dict[str, str], run=subprocess.run, timeout: int = 60) ->
 
     Exit codes: 0 ok, 1 failure, 2 auth, 64 usage, 65 unknown exercise id or bad plan, 78 config.
     """
+    return _run(creds, ["login"], run, timeout).returncode
+
+
+def get_library(creds: dict[str, str], run=subprocess.run, timeout: int = 120) -> list[LibraryExercise]:
+    """The exercise catalogue: `[{id, name, muscle, tab}]`."""
+    return _run_json(creds, lambda tmp: ["library", "--json", "--out", str(tmp / "library.json")], run, timeout)
+
+
+def push_plan(
+    creds: dict[str, str], plan: dict, dry_run: bool = False, run=subprocess.run, timeout: int = 120
+) -> Any:
+    """Send a workout to the Gym Monster 2; with `dry_run`, only build it and return the payload.
+
+    Plan: `{"name", "exercises": [{"id", "title", "sets": [{"reps", "weight", "mode", "rest"}]}]}`.
+    Weights are in kg (Speediance stores lb; the tool converts). Returns the parsed reply, which may
+    be None. Never retried: a repeated push creates a second workout. A timeout or non-zero exit after
+    the tool started may still have created the workout. Check the Speediance app before pushing again.
+    """
+    def args(tmp: Path) -> list[str]:
+        return ["push", str(tmp / "plan.json"), "--json", *(["--dry-run"] if dry_run else [])]
+
+    return _run_json(creds, args, run, timeout, files={"plan.json": json.dumps(plan)})
+
+
+def get_workouts(creds: dict[str, str], days: int, run=subprocess.run, timeout: int = 120) -> list[dict]:
+    """Strength sessions from the last `days` days. Rows may hold workout titles: never log them."""
+    if days < 1:
+        raise ValueError("days must be at least 1")
+    return _run_json(creds, lambda tmp: ["workouts", "--days", str(days), "--json"], run, timeout)
+
+
+def _run(creds, args: list[str], run, timeout: int, cwd: str | None = None) -> subprocess.CompletedProcess:
     try:
-        result = run(
-            [cli_path(), "login"], env=cli_environment(creds),
-            capture_output=True, text=True, timeout=timeout,
+        return run(
+            [cli_path(), *args], env=cli_environment(creds),
+            capture_output=True, text=True, timeout=timeout, cwd=cwd,
         )
     except subprocess.TimeoutExpired:
-        raise SpeedianceCliError("speediance-cli login timed out") from None  # it carries the output
-    return result.returncode
+        raise SpeedianceCliError(f"speediance-cli {args[0]} timed out") from None  # it carries the output
+
+
+def _run_json(creds, build_args, run, timeout: int, files: dict[str, str] | None = None) -> Any:
+    """Run in a fresh temp folder (`files` written there first); return stdout parsed as JSON."""
+    with tempfile.TemporaryDirectory(prefix="speediance-") as tmp:
+        folder = Path(tmp)
+        for name, text in (files or {}).items():
+            (folder / name).write_text(text)
+        args = build_args(folder)
+        result = _run(creds, args, run, timeout, cwd=tmp)
+    command = args[0]  # only the subcommand reaches errors: the other args hold the temp path
+    if result.returncode == 2:
+        raise SpeedianceAuthError(f"speediance-cli {command} login rejected", exit_code=2)
+    if result.returncode != 0:
+        raise SpeedianceCliError(
+            f"speediance-cli {command} failed (exit {result.returncode})", exit_code=result.returncode
+        )
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise SpeedianceCliError(f"speediance-cli {command} gave unreadable output") from None
