@@ -216,4 +216,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 ## Strength days in new plans (CAD-30)
 
 1. [ ] **Setup step 3.** Strength days / week offers 0–2 with 4 run days and 0–5 with 1; raising run days lowers a strength choice that would leave no rest day.
-2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, focus, title, plan_json IS NOT NULL FROM strength_workouts` lists each strength day with its focus, and every day has its workout. They don't show on Plan or Today yet.
+2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, focus, title, plan_json IS NOT NULL FROM strength_workouts` lists each strength day with its focus, and every day has its workout.
+3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
+4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped.
+5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping it the day before or after a leg day says "That would put leg strength next to a run".

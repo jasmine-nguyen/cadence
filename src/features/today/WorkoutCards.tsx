@@ -2,9 +2,9 @@ import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text, Button } from '@/components';
-import { Lightbulb, AlignLeft, ChevronRight, Check, Clock, Trophy } from '@/components/icons';
+import { Lightbulb, AlignLeft, ArrowRight, ChevronRight, Check, Clock, Dumbbell, Trophy } from '@/components/icons';
 import { Workout } from '@/state/types';
-import type { TodayCard } from './todayView';
+import type { StrengthCard, TodayCard } from './todayView';
 import { colors, radius as radii, alpha } from '@/theme';
 
 /** Green→transparent accent rail down the left edge of the workout card. */
@@ -64,6 +64,48 @@ export function PlannedWorkoutCard({
             View full workout
           </Text>
           <ChevronRight size={16} color={colors.textMuted} strokeWidth={2.2} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** Today's strength day: its title, then each exercise with its sets; a skip row opens the skip sheet. */
+export function StrengthWorkoutCard({ strength, onSkip }: { strength: StrengthCard; onSkip: () => void }) {
+  return (
+    <View style={[styles.cardRow, styles.strengthCard]}>
+      <AccentRail />
+      <View style={styles.cardBody}>
+        <View style={styles.strengthHead}>
+          <Dumbbell size={18} color={colors.accentCyan} strokeWidth={1.9} />
+          <Text variant="overline" color="accentCyan" style={styles.whyLabel}>
+            Strength · Gym Monster
+          </Text>
+        </View>
+        <Text variant="cardTitleLarge">{strength.title}</Text>
+        {strength.exercises.length ? (
+          <View style={styles.whyPanel}>
+            {strength.exercises.map((exercise, index) => (
+              <View key={index} style={styles.exerciseRow}>
+                <Text variant="bodySmall" weight="600" style={styles.viewLabel}>
+                  {exercise.title}
+                </Text>
+                <Text variant="bodySmall" color="textSecondary">
+                  {exercise.detail}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text variant="body" color="textSecondary" style={styles.meta}>
+            Your coach hasn't written the exercises yet.
+          </Text>
+        )}
+        <Pressable onPress={onSkip} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
+          <ArrowRight size={18} color={colors.red} strokeWidth={1.8} />
+          <Text variant="bodySmall" color="red" style={styles.viewLabel}>
+            Skip strength
+          </Text>
         </Pressable>
       </View>
     </View>
@@ -253,6 +295,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   viewLabel: { flex: 1 },
+  strengthCard: { marginTop: 14 },
+  strengthHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
+  exerciseRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
   stats: { flexDirection: 'row', gap: 20, marginTop: 16 },
   statLabel: { fontSize: 12 },
   statValue: { fontSize: 18, marginTop: 2 },

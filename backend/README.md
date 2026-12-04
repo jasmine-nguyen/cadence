@@ -600,6 +600,9 @@ allows as `skipped` with that `skip_reason` and replies with the refreshed `GET 
 reason again is a safe 200 that writes nothing. A bad reason or a body that isn't a JSON object is 400; another
 user's or an unknown run 404; anything else (done, missed, a past day, a paused or finished plan, a different
 reason, or the nightly job saving the run at the same moment) 409 `{"error": "can't skip this run"}`.
+A strength day's id skips that day the same way (planned, today or later, active plan; the reason is checked but
+not kept) and replies with the refreshed strength day (as on `GET /plan`); otherwise 409
+`{"error": "can't skip this strength day"}`.
 
 **`GET /insights`** (`backend/insights_summary.py`) reads only, for the Mon–Sun week around today in her time
 zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe}`; a metric without enough data is
@@ -628,6 +631,9 @@ yesterday. `benchmark` stays locked until CAD-73 saves its result. `shoe` (needs
 - `days`: 7 × `{id, date, kind, title, minutes, distanceKm, status}` (`id`: the workout's, null on a rest day). `kind` is the run's type or
   `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
+  Each day also has `strength`: null, or her strength day `{id, date, title, focus, status, exercises}` (same
+  statuses; `exercises` is the coach's speediance-cli list, empty until written). `GET /today` has today's
+  (to do or done; null once skipped and while paused). The totals stay runs only.
   `extras`: runs outside the plan that day (added ones still planned or done, stray runs saved done) as
   `{id, title, minutes, distanceKm, status: done | today | upcoming}`; skipped and missed ones are left out.
 - `totals` cover the whole plan, never `extras`: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and

@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { Text } from '@/components';
-import { Check, Moon, Plus, RunFigure, GripDots } from '@/components/icons';
+import { Check, Dumbbell, Moon, Plus, RunFigure, GripDots } from '@/components/icons';
 import { titleCaseWeekday } from '@/state/dates';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, alpha } from '@/theme';
@@ -64,6 +64,29 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
   const isDone = day.status === 'done';
   // Missed or on hold: muted, never draggable.
   const isMuted = day.status === 'skipped' || day.status === 'onhold';
+
+  if (day.type === 'rest' && day.strength) {
+    const strengthToday = day.strength.status === 'today';
+    const strengthMuted = day.strength.status === 'skipped' || day.strength.status === 'onhold';
+    return (
+      <View style={[styles.row, (dimmed || strengthMuted) && styles.dim]}>
+        <DayColumn day={day} />
+        <View style={[styles.card, strengthToday && styles.cardToday]}>
+          <View style={[styles.tile, { backgroundColor: strengthToday ? alpha.cyanTile : colors.cardInset }]}>
+            <Dumbbell size={17} color={strengthToday ? colors.accentCyan : colors.textSecondary} strokeWidth={1.9} />
+          </View>
+          <View style={styles.cardText}>
+            <Text variant="cardTitle" weight={strengthToday ? '700' : '600'} style={styles.title}>
+              {day.strength.title}
+            </Text>
+            <Text variant="meta" color="textSecondary">
+              {day.strength.meta}
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   if (day.type === 'rest') {
     return (

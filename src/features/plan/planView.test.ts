@@ -1,4 +1,4 @@
-import type { PlanReply } from '@/api/server';
+import type { PlanReply, StrengthDay } from '@/api/server';
 import { draggable, dropMove, toPlanView } from '@/features/plan/planView';
 
 type ReplyDay = PlanReply['weeks'][number]['days'][number];
@@ -149,6 +149,31 @@ describe('toPlanView', () => {
     expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
   });
 
+  it("shows a strength day's title and exercise names on its day, and says when it has none or was skipped", () => {
+    const base = reply();
+    const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
+    const strength = (date: string, status: StrengthDay['status'], exercises: StrengthDay['exercises']) =>
+      ({ ...rest(date), status, strength: { id: `s-${date}`, date, title: 'Legs and glutes', focus: 'legs', status, exercises } }) as ReplyDay;
+    const set = { reps: 10, weight: 5, mode: 1, rest: 60 };
+    week3.days[1] = strength('2026-12-01', 'upcoming', [
+      { id: 201, title: 'Jumping Jack', sets: [set] }, { id: 202, title: 'Barbell Back Squat', sets: [set] }]);
+    week3.days[3] = strength('2026-12-03', 'upcoming', []);
+    week3.days[4] = strength('2026-12-04', 'skipped', []);
+    const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'km');
+
+    expect(view.weeks[2].days.map((d) => d.strength)).toEqual([
+      undefined,
+      { title: 'Legs and glutes', meta: 'Jumping Jack, Barbell Back Squat', status: 'upcoming' },
+      undefined,
+      { title: 'Legs and glutes', meta: 'Strength · exercises not written yet', status: 'upcoming' },
+      { title: 'Legs and glutes', meta: 'skipped', status: 'skipped' },
+      undefined,
+      undefined,
+    ]);
+    // Runs' pips and totals stay runs only.
+    expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
+  });
+
   it('shows a server pause with the day it started', () => {
     const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25' }), 'km');
 
@@ -218,6 +243,15 @@ describe('dropMove', () => {
     expect(draggable(days[5])).toBe(false); // a plan run with her added run that day: a tap opens the added run
     expect(dropMove(days, 5, 4, '2026-12-02')).toBeNull();
     expect(dropMove(days, 2, 3, '2026-12-02')).toBeNull(); // onto a rest day holding her added run
+    expect(dropMove(days, 2, 4, '2026-12-02')).toEqual({ workoutId: 'wed', date: '2026-12-04' });
+  });
+
+  it('never drops a run on a strength day', () => {
+    const days = toPlanView(week3Reply, 'km').weeks[2].days.map((d) =>
+      d.isoDate === '2026-12-03' ? { ...d, strength: { title: 'Upper body and core', meta: '', status: 'upcoming' as const } } : d,
+    );
+
+    expect(dropMove(days, 2, 3, '2026-12-02')).toBeNull();
     expect(dropMove(days, 2, 4, '2026-12-02')).toEqual({ workoutId: 'wed', date: '2026-12-04' });
   });
 });

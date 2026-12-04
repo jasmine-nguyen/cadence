@@ -35,6 +35,7 @@ from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
 from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
+from backend.strength_days import strength_rule_items
 from backend.workout_planners.claude import ask_claude
 
 # Example nights' last 3 days (oldest first), summarised the same way as a real night's (`summarise_recovery`).
@@ -152,7 +153,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     summary of the saved last 7 days (`recovery`), never the raw days; her cycle likewise (`cycle`, from her logged
     period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
     check-in, absent with no summary). Period life events stay out: their dates are cycle data.
-    Carries the plan's weekly split and the rest of the plan week past the coming 7 days, which changes are held to,
+    Carries the plan's weekly split, the rest of the plan week past the coming 7 days and her saved strength days
+    (`strength_days`, this plan week so far to the end of that week), which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
     `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
@@ -224,6 +226,9 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     week_so_far = [held_item(row)
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] in (plan["id"], None)]
+    # Her saved strength days over the same span, which the planner can't change: a run never goes next to a leg day.
+    strength_days = strength_rule_items(database, user_id, plan["id"], start, week_start.isoformat(),
+                                        week_end.isoformat())
     life_events = database.execute(
         "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
         " AND (end_date IS NULL OR end_date >= ?) AND kind != 'period' ORDER BY start_date",
@@ -242,6 +247,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                            for run in comparison.unplanned_runs],
         "weekly_split": {"run_days": split.run_days, "strength_days": split.strength_days},
         "later_in_plan_week": later_in_plan_week,
+        "strength_days": strength_days,
         "recent_feedback": [
             {"date": row["scheduled_date"], "session_type": row["session_type"] or row["type"], "felt": row["felt"],
              "note": row["note"]}

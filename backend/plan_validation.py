@@ -255,7 +255,7 @@ def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None 
 
 def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
-    today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, hard sessions,
+    today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, saved strength days included; hard sessions,
     the weekly split per plan week, three runs in a row, leg strength, minutes; easy-only after a long break; with
     poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window checked unless poor
     recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
@@ -329,6 +329,8 @@ def check_adjustment(reply, situation: dict) -> list[str]:
              for run in situation.get("unplanned_runs", []) for week in sorted(week_of(_date(run["date"]))) or [None]]
     # The rest of a plan week past the coming 7 days, so a run moved into next week counts against all of it.
     held += list(situation.get("later_in_plan_week", []))
+    # Her saved strength days: they count for the split, and a run never lands next to a leg day.
+    held += list(situation.get("strength_days", []))
     split = situation["weekly_split"]
 
     def week_view(items: dict) -> list[dict]:
@@ -354,7 +356,7 @@ def check_adjustment(reply, situation: dict) -> list[str]:
 
     def week_problems(items: dict) -> list[str]:
         workouts, view = list(items.values()), week_view(items)
-        return (_one_per_date_problems(workouts) + _hard_session_problems(view) + split_problems(view)
+        return (_one_per_date_problems(workouts + situation.get("strength_days", [])) + _hard_session_problems(view) + split_problems(view)
                 + _three_runs_in_a_row_problems(workouts + held) + _strength_next_to_run_problems(workouts + held))
 
     before_problems = week_problems(upcoming)

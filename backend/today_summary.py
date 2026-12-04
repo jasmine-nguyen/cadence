@@ -1,8 +1,8 @@
-"""The Today screen's reply: today's run with its WHY TODAY, this week's strip and totals, today's result
-once it's done (with the coach's post-run line), where she left off while paused, whether a missed-runs check-in
-is due, or 'empty'.
+"""The Today screen's reply: today's run with its WHY TODAY, today's strength day with its exercises, this week's
+strip and totals, today's result once it's done (with the coach's post-run line), where she left off while paused,
+whether a missed-runs check-in is due, or 'empty'.
 
-Read-only, and imports only the database, planned-workout, feedback and post-run-line helpers so the
+Read-only, and imports only the database, planned-workout, strength-day, feedback and post-run-line helpers so the
 app server's cold start stays free of COROS and Claude.
 """
 
@@ -19,6 +19,7 @@ from backend.planned_workouts import (
     read_plan_workouts,
 )
 from backend.post_run_message import post_run_message
+from backend.strength_days import read_strength_days, strength_reply
 from backend.workout_feedback import next_planned_workout
 
 
@@ -131,7 +132,12 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         ],
         "workout": workout,
         "targetDate": plan["target_date"],  # the goal date, None for a plan without one
+        "strength": None,  # today's strength day still to do, or done; never while paused or once skipped
     }
+    if not paused:
+        strength = read_strength_days(database, user_id, plan["id"], today.isoformat(), today.isoformat())
+        if strength:  # at most one: the one_live_strength_workout_per_day index
+            reply["strength"] = strength_reply(strength[0], "done" if strength[0]["status"] == "done" else "today")
     if completed:
         today_rows = by_day[today] + ad_hoc_by_day[today]
         row = next(row for row in today_rows if row["id"] == workout["id"])

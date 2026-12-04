@@ -231,6 +231,24 @@ export interface TodayPaused {
   streak: number;
 }
 
+/** One GM2 exercise of a strength day, in speediance-cli's plan format: weight in kg (0 = bodyweight), rest in seconds. */
+export interface StrengthExercise {
+  id: number;
+  title: string;
+  sets: { reps: number; weight: number; mode: number; rest: number }[];
+}
+
+/** One of her strength days. `exercises` is empty until the coach has written the workout. */
+export interface StrengthDay {
+  id: string;
+  /** ISO date. */
+  date: string;
+  title: string;
+  focus: "legs" | "upper_core";
+  status: "done" | "today" | "upcoming" | "skipped" | "onhold";
+  exercises: StrengthExercise[];
+}
+
 interface TodayWeekReply {
   /** UTC ISO time of the last successful watch sync; null = never. */
   corosSyncedAt?: string | null;
@@ -250,6 +268,8 @@ interface TodayWeekReply {
   }[];
   /** The plan's goal date, ISO; null for a plan without one. */
   targetDate: string | null;
+  /** Today's strength day (to do or done); null on other days, once skipped and while paused. */
+  strength?: StrengthDay | null;
 }
 
 /** Whether the missed-runs check-in is due (the bell's badge); null without an active plan. */
@@ -338,19 +358,23 @@ export function fetchWeather(date: string): Promise<WeatherReply> {
   return serverFetch<WeatherReply>(`/weather/${encodeURIComponent(date)}`);
 }
 
-/** `POST /workouts/{id}/skip`: marks the run skipped with her reason; replies with the refreshed run. */
-export function skipWorkout(
-  id: string,
-  reason: SkipReason,
-): Promise<WorkoutDetailReply> {
-  return serverFetch<WorkoutDetailReply>(
-    `/workouts/${encodeURIComponent(id)}/skip`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason }),
-    },
-  );
+/** `POST /workouts/{id}/skip`: marks the run (or strength day) skipped with her reason; replies with it refreshed. */
+function postSkip<T>(id: string, reason: SkipReason): Promise<T> {
+  return serverFetch<T>(`/workouts/${encodeURIComponent(id)}/skip`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** Skips her run; replies with the refreshed run. */
+export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDetailReply> {
+  return postSkip<WorkoutDetailReply>(id, reason);
+}
+
+/** Skips her strength day (the same address as a run's skip); replies with the refreshed day. */
+export function skipStrengthDay(id: string, reason: SkipReason): Promise<StrengthDay> {
+  return postSkip<StrengthDay>(id, reason);
 }
 
 /** One day of the plan; a rest day has no title, minutes or distance. */
@@ -367,6 +391,8 @@ export interface PlanReplyDay {
   status: "done" | "today" | "upcoming" | "skipped" | "onhold";
   /** Runs outside the plan that day: ones she added (planned or done) and stray runs saved done. */
   extras: PlanReplyExtra[];
+  /** Her strength day; null (or missing) on a day without one. */
+  strength?: StrengthDay | null;
 }
 
 /** A run outside the plan on a Plan day. */

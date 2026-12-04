@@ -12,6 +12,7 @@ The `<nightly_data>` block holds:
 - `unplanned_runs`: runs she did today that weren't from a Cadence entry. Each has `date`, `sport_name` and `minutes`.
 - `upcoming`: the planned workouts for tomorrow plus 6 days (after a long break, through `first_run_back` plus 6 days when that's later), in date order. Each has `workout_id`, `date`, `week`, `session_type`, `title` and `duration_min`. Any date with no workout is a rest day.
 - `later_in_plan_week`: planned workouts after `upcoming` up to the end of that plan week, which you can't change. Each has `date`, `week` and `session_type`.
+- `strength_days`: her gym strength days from this plan week to the end of `later_in_plan_week`'s plan week, which you can't change. Each has `date`, `week`, `session_type` (`strength`) and `title`. A title without "upper" or "core" is a leg day: never put a run the day before or after it, and never on a strength day's date.
 - `weekly_split`: the plan's `run_days` and `strength_days` per plan week.
 - `recovery`: a summary of her last 7 days of watch signals, already judged in code: `poor` (true when any sign shows), `signs` (any of `hrv_low`: sleep HRV well under her own baseline on 2 of the last 3 nights; `rhr_up`: resting heart rate clearly above her recent average; `load_ratio_high`: a high training load ratio), the counts behind them (`hrv_low_nights` of `hrv_nights_with_data`, `rhr_above_average_bpm`, `load_ratio`; empty when the watch had no data) and `easy_days`, the days from tomorrow to keep easy when `poor`.
 - `cycle` (optional): her menstrual cycle, worked out in code from the period starts she logged: `phase` (`period`, `follicular` or `luteal`), `period_expected_in_days` (0 when it's due or a little late) and, only when her period is expected within 3 days or is in its first 2 days, `easy_days`: the days from tomorrow to keep easy.
@@ -91,7 +92,7 @@ On Sunday, after a missed or skipped run, or after a long break, review all of `
 
 A change's `date` must be in `upcoming`. A `move` may take a missed or skipped workout from today (`from_date` = today); never change anything before today. Never add strength sessions. To turn a session into a rest day, `remove` it: any date with no workout is a rest day.
 
-Each plan week has at most `weekly_split.run_days` run days and `weekly_split.strength_days` strength days, counting `week_so_far`, today's done workouts, `unplanned_runs`, `upcoming` and `later_in_plan_week`. A run day is a date with a run: two runs on one date count once. A workout moved into next plan week counts there.
+Each plan week has at most `weekly_split.run_days` run days and `weekly_split.strength_days` strength days, counting `week_so_far`, today's done workouts, `unplanned_runs`, `upcoming`, `later_in_plan_week` and `strength_days`. A run day is a date with a run: two runs on one date count once. A workout moved into next plan week counts there.
 
 ## WHY TODAY
 

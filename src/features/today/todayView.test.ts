@@ -39,6 +39,35 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(planned(null), 'km').checkInDue).toBe(false);
   });
 
+  it("shows today's strength day with each exercise's sets, grouping equal sets and leaving bodyweight unweighted", () => {
+    const set = (reps: number, weight: number) => ({ reps, weight, mode: 1, rest: 60 });
+    const reply: TodayReply = {
+      state: 'planned',
+      week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 1, minutesDone: 0, minutesPlanned: 30 },
+      strip: [{ date: '2026-11-25', isToday: true, dot: null }],
+      workout: null,
+      checkIn: null,
+      targetDate: null,
+      strength: {
+        id: 'legs-1', date: '2026-11-25', title: 'Legs and glutes', focus: 'legs', status: 'today',
+        exercises: [
+          { id: 201, title: 'Jumping Jack', sets: [set(20, 0)] },
+          { id: 202, title: 'Barbell Back Squat', sets: [set(10, 10), set(10, 10), set(8, 10)] },
+        ],
+      },
+    };
+
+    expect(todayViewFromReply(reply, 'km').strength).toEqual({
+      id: 'legs-1',
+      title: 'Legs and glutes',
+      exercises: [
+        { title: 'Jumping Jack', detail: '1 × 20' },
+        { title: 'Barbell Back Squat', detail: '2 × 10 @ 10 kg, 1 × 8 @ 10 kg' },
+      ],
+    });
+    expect(todayViewFromReply({ ...reply, strength: null }, 'km').strength).toBeNull();
+  });
+
   it('shows the goal date while planned and paused, and nothing for a plan without one', () => {
     const week = { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 2, minutesDone: 0, minutesPlanned: 60 };
     const strip = [{ date: '2026-11-25', isToday: true, dot: null as null }];

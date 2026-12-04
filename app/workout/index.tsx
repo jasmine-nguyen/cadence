@@ -1,16 +1,17 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { Share, FileText } from '@/components/icons';
-import { fetchWorkout, loginRefused, ServerError, skipWorkout } from '@/api/server';
+import { fetchWorkout, ServerError, skipWorkout } from '@/api/server';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
 import { SkipSheet } from '@/features/workout/SkipSheet';
+import { useSkip } from '@/features/workout/useSkip';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { WorkoutView, workoutViewFromReply, workoutViewFromSeed } from '@/features/workout/workoutView';
 import { useWeather } from '@/features/useWeather';
@@ -73,40 +74,14 @@ function WorkoutScreen({
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { signOut } = useStore();
-  const [skipOpen, setSkipOpen] = useState(false);
-  const [skipping, setSkipping] = useState(false);
-  const [skipError, setSkipError] = useState<string | null>(null);
   const WeatherIcon = conditionIcon(view.weather?.condition ?? 'cloudy');
-
   // Saved as skipped → back to Today, which reloads on focus and shows the rest-day card.
-  // The sample run (no id) saves nothing. A failed save keeps the sheet open with the reason.
-  const onConfirmSkip = async (reason: SkipReason) => {
-    if (id) {
-      setSkipping(true);
-      setSkipError(null);
-      try {
-        await skipWorkout(id, reason);
-      } catch (e) {
-        setSkipping(false);
-        if (loginRefused(e)) {
-          await signOut();
-          return;
-        }
-        const refused = e instanceof ServerError && e.status === 409;
-        setSkipError(refused ? "This run can't be skipped any more" : e instanceof Error ? e.message : String(e));
-        return;
-      }
-      setSkipping(false);
-    }
-    setSkipOpen(false);
-    router.back();
-  };
-
-  const closeSkip = () => {
-    setSkipOpen(false);
-    setSkipError(null);
-  };
+  // The sample run (no id) saves nothing.
+  const skip = useSkip(
+    id ? (reason: SkipReason) => skipWorkout(id, reason) : undefined,
+    () => router.back(),
+    "This run can't be skipped any more",
+  );
 
   return (
     <View style={styles.root}>
@@ -177,7 +152,7 @@ function WorkoutScreen({
 
         {view.canSkip ? (
           <View style={styles.actionWrap}>
-            <ActionRow onSkip={() => setSkipOpen(true)} />
+            <ActionRow onSkip={skip.show} />
           </View>
         ) : null}
 
@@ -198,11 +173,11 @@ function WorkoutScreen({
       </ScreenScroll>
 
       <SkipSheet
-        visible={skipOpen}
-        onDismiss={closeSkip}
-        onConfirm={onConfirmSkip}
-        busy={skipping}
-        error={skipError}
+        visible={skip.open}
+        onDismiss={skip.close}
+        onConfirm={skip.confirm}
+        busy={skip.busy}
+        error={skip.error}
         watchNote={view.skipWatchNote}
       />
     </View>

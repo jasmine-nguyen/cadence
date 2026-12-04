@@ -8,6 +8,7 @@ from datetime import date
 
 from backend.db import Database
 from backend.planned_workouts import NO_ONE_OFFS_SQL, parse_steps, plan_week_number, planned_minutes
+from backend.strength_days import skip_strength_day
 from backend.workout_steps import step_blocks
 
 _WORKOUT_SQL = (
@@ -66,12 +67,13 @@ _CANT_SKIP = {"error": "can't skip this run"}
 def skip_workout(
     database: Database, user_id: str, workout_id: str, reason: object, today: date
 ) -> tuple[int, dict | None]:
-    """Skip her run with a reason: (status code, reply). A retry with the same reason is a safe 200."""
+    """Skip her run, or her strength day, with a reason: (status code, reply: the refreshed run, or strength day).
+    A retry with the same reason is a safe 200."""
     if reason not in SKIP_REASONS:
         return 400, {"error": "unknown reason"}
     rows = database.execute(_WORKOUT_SQL, (workout_id, user_id))
     if not rows:
-        return 404, {"error": "not found"}
+        return skip_strength_day(database, user_id, workout_id, today) or (404, {"error": "not found"})
     row = rows[0]
     if not (row["status"] == "skipped" and row["skip_reason"] == reason):
         if not _can_skip(row, today):

@@ -143,6 +143,29 @@ def test_adjustment_changes_are_checked_against_the_coming_week_across_a_plan_we
     assert (problems == []) is passes, problems
 
 
+def _strength_day(day, title):
+    return {"date": day, "week": 2, "session_type": "strength", "title": title}
+
+
+SAVED_STRENGTH_CASES = {
+    # Monday's run moved to Wed 2 Dec sits the day before Thursday's saved leg day.
+    "move_next_to_a_saved_leg_day": ("Legs and glutes", "2026-12-02", False),
+    "move_onto_a_saved_strength_day": ("Upper body and core", "2026-12-03", False),
+    "move_next_to_a_saved_upper_core_day": ("Upper body and core", "2026-12-02", True),
+    "move_two_days_clear_of_a_saved_leg_day": ("Legs and glutes", "2026-12-05", True),
+}
+
+
+@pytest.mark.parametrize("title, new_date, passes", SAVED_STRENGTH_CASES.values(), ids=SAVED_STRENGTH_CASES)
+def test_an_adjustment_keeps_runs_off_and_away_from_her_saved_strength_days(title, new_date, passes):
+    situation = dict(WEEK_EDGE, weekly_split={"run_days": 4, "strength_days": 1},
+                     strength_days=[_strength_day("2026-12-03", title)])
+
+    problems = check_adjustment(sample_adjustment(change("move", "w-e", "2026-11-30", new_date)), situation)
+
+    assert (problems == []) is passes, problems
+
+
 def _reordered(plan, field, i, j):
     plan[field][i], plan[field][j] = plan[field][j], plan[field][i]
     return plan

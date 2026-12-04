@@ -1,0 +1,61 @@
+"""Her saved strength days (`strength_workouts`) on the Plan and Today replies, skipping one from the app, and the
+items the week's rules count them as, so a run never lands next to a leg day.
+
+Imports only the database and the plan readers, so the app server's cold start stays free of COROS and Claude.
+"""
+
+import json
+from datetime import date
+
+from backend.db import Database
+from backend.planned_workouts import plan_week
+
+_STRENGTH_SQL = (
+    "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
+    " WHERE user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({statuses})"
+    " ORDER BY scheduled_date, created_at, id"
+)
+_LIVE = ("planned", "done")
+
+
+def read_strength_days(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str,
+                       statuses: tuple[str, ...] = _LIVE) -> list[dict]:
+    """The plan's strength days from first_day to last_day (ISO dates) in `statuses`, by date."""
+    sql = _STRENGTH_SQL.format(statuses=", ".join("?" * len(statuses)))
+    return database.execute(sql, (user_id, plan_id, first_day, last_day, *statuses))
+
+
+def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
+                        last_day: str) -> list[dict]:
+    """The plan's planned and done strength days from first_day to last_day as the week rules' items
+    (`{date, week, session_type, title}`): a leg day's title says so (`plan_validation.strength_focus`)."""
+    return [{"date": row["scheduled_date"], "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
+             "session_type": "strength", "title": row["title"]}
+            for row in read_strength_days(database, user_id, plan_id, first_day, last_day)]
+
+
+def strength_reply(row: dict, status: str) -> dict:
+    """One strength day for the app: its title, focus, `status` (the Plan's day status) and the coach's exercises
+    (speediance-cli's `{id, title, sets}`; empty until the coach has written them)."""
+    plan = json.loads(row["plan_json"]) if row["plan_json"] else {}
+    return {"id": row["id"], "date": row["scheduled_date"], "title": row["title"], "focus": row["focus"],
+            "status": status, "exercises": plan.get("exercises", [])}
+
+
+def skip_strength_day(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
+    """Skip her strength day like a run (the reason is checked by the caller; strength days keep none): (status
+    code, the refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
+    rows = database.execute(
+        "SELECT s.id, s.scheduled_date, s.focus, s.title, s.plan_json, s.status, p.status AS plan_status"
+        " FROM strength_workouts s JOIN plans p ON p.id = s.plan_id"
+        " WHERE s.id = ? AND s.user_id = ? AND s.status != 'replaced'", (strength_id, user_id))
+    if not rows:
+        return None
+    row = rows[0]
+    if row["status"] != "skipped":
+        if not (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
+                and row["plan_status"] == "active"):
+            return 409, {"error": "can't skip this strength day"}
+        database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status = 'planned'",
+                         (strength_id,))
+    return 200, strength_reply(dict(row, status="skipped"), "skipped")
