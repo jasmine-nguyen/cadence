@@ -23,6 +23,8 @@ You write Jas one strength session for her Speediance Gym Monster 2, from the `<
 
 ## Easing off
 
+`recovery` and `cycle` are null when this session is the plan's standing workout for every day of its focus: write the normal session, not an eased one.
+
 When `ease_off` is true, or `recovery.poor` is true, or `cycle` has `easy_days`, ease the session: at most 2 sets per exercise and 12 sets in all, and no heavier weights. Say it's a lighter session in `rationale`, without naming her cycle or period or quoting any health values.
 
 ## Output

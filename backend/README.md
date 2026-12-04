@@ -718,8 +718,9 @@ format, goes in `plan_json` on every day of that focus. A failed strength call
 leaves those days with `plan_json` NULL and doesn't fail the plan; it needs her
 exercise shortlist (`python -m backend.exercise_catalog`). They aren't shown in the
 app or sent to the GM2 yet. It refuses before the paid call when a plan already
-exists (active or paused) or an old plan still has planned runs from the start
-date on. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
+exists (active or paused) or an old plan still has planned runs or strength days
+from the start date on. The plan's strength workouts ignore that day's recovery and
+cycle, so a build on a bad day doesn't ease every strength day. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
@@ -749,7 +750,7 @@ without waiting, sending only the run id. That Lambda runs the command's steps
 (`run_generation`), saving each on the row for `GET /plan/generate`: `analysing`
 (refuse a clash), `paces` (Claude), `scheduling` (save), `syncing` (COROS). A
 COROS failure still ends `done` with `watchSynced: false`; the nightly check
-adds the week. The app sends no target date (the goal's default length) and no
+adds the week. After `done` it asks the strength coach for the plan's workouts. The app sends no target date (the goal's default length) and no
 health conditions.
 
 - **One at a time, never retried:** a unique index allows one running build per
@@ -758,8 +759,8 @@ health conditions.
 - **Stale rule:** a build still running after 16 minutes (the Lambda stops at 15)
   shows `failed`, and the worker asks nothing for one. A Claude retry can use
   up the 900s limit (2 × 540s client timeout); `save_plan`'s single batch means
-  nothing is half-saved. The strength calls come after the save, so a timeout
-  there leaves the plan saved (shown `failed`, with strength days lacking exercises).
+  nothing is half-saved. The strength calls come after the COROS sync and `done`,
+  so a timeout there only leaves strength days without exercises.
 - **Near 22:00:** a build finishing then can sync COROS at the same time as the
   nightly check.
 - **Cost:** one paid Opus call per build, two if the first reply fails the checks,

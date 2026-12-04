@@ -34,15 +34,19 @@ class EmptyShortlistError(ValueError):
     """No saved shortlist: the coach would have nothing to choose from."""
 
 
-def build_strength_request(database: Database, user_id: str, focus: str, today: date, ease_off: bool = False) -> dict:
+def build_strength_request(database: Database, user_id: str, focus: str, today: date, ease_off: bool = False,
+                           for_whole_plan: bool = False) -> dict:
     """What the strength coach and the checks need. `exercises_by_id` is for the checks only.
-    The session is eased when asked, on poor recovery or in her cycle's easy window."""
+    The session is eased when asked, on poor recovery or in her cycle's easy window. A plan's standing workout
+    (`for_whole_plan`) ignores today's recovery and cycle: one bad day mustn't ease every strength day of the plan."""
     rows = read_exercise_catalog(database, user_id)
     if not rows:
         raise EmptyShortlistError("no exercise shortlist saved; run python -m backend.exercise_catalog first")
-    signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
-    recovery = summarise_recovery(signals, today)
-    cycle = summarise_cycle(read_period_starts(database, user_id), today)
+    recovery = cycle = None
+    if not for_whole_plan:
+        signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+        recovery = summarise_recovery(signals, today)
+        cycle = summarise_cycle(read_period_starts(database, user_id), today)
     return {
         "focus": focus,
         "catalog": format_catalog_for_prompt(rows),
@@ -50,7 +54,7 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
         "starting_weights_kg": dict(STARTING_WEIGHTS_KG),
         "recovery": recovery,
         "cycle": cycle,
-        "ease_off": bool(ease_off or recovery["poor"] or (cycle and "easy_days" in cycle)),
+        "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),
     }
 
 

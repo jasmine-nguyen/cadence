@@ -159,6 +159,13 @@ def check_no_current_plan(database: Database, user_id: str, start_date: str) -> 
         " AND p.status NOT IN ('active', 'paused') AND w.scheduled_date >= ? LIMIT 1", (user_id, start_date),
     ):
         raise PlanGenerationError("an old plan still has planned runs; nothing was asked or saved")
+    # Likewise its planned strength days: the one-strength-day-a-day index would fail the save.
+    if database.execute(
+        "SELECT s.id FROM strength_workouts s JOIN plans p ON p.id = s.plan_id WHERE s.user_id = ?"
+        " AND s.status = 'planned' AND p.status NOT IN ('active', 'paused') AND s.scheduled_date >= ? LIMIT 1",
+        (user_id, start_date),
+    ):
+        raise PlanGenerationError("an old plan still has planned strength days; nothing was asked or saved")
 
 
 def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
@@ -204,7 +211,7 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     for focus in (row["focus"] for row in rows):
         try:
             result = generate_strength_workout(
-                secrets, build_strength_request(database, user_id, focus, today), client)
+                secrets, build_strength_request(database, user_id, focus, today, for_whole_plan=True), client)
             if result["ok"]:
                 database.execute(
                     "UPDATE strength_workouts SET plan_json = ? WHERE plan_id = ? AND focus = ? AND status = 'planned'",
@@ -230,7 +237,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
 
     analysing (refuse a clash) → paces (Claude) → scheduling (save) → syncing (COROS). A COROS failure still ends
     done with the watch not synced: the plan is saved and the nightly check adds the week. Anything earlier ends
-    failed. A run no longer running (or stale) asks nothing. Output is fixed text plus the run id, never the goal.
+    failed. The strength workouts are asked for after done, so a timeout there only leaves them without exercises. A run no longer running (or stale) asks nothing. Output is fixed text plus the run id, never the goal.
     """
     def now() -> datetime:
         return datetime.now(timezone.utc)
@@ -255,7 +262,6 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         plan_generation_runs.finish_run(database, run_id, "failed", now())
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
         return
-    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
     plan_generation_runs.set_step(database, run_id, "syncing", now())
     try:
         sync_calendar(database, secrets, user_id, today)
@@ -266,6 +272,8 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
               file=sys.stderr)
     plan_generation_runs.finish_run(database, run_id, "done", now(), plan_id=plan_id, watch_synced=watch_synced)
     print(f"{label}: done, {saved} runs and {strength_saved} strength days saved")
+    # After done: a Lambda timeout during these calls only leaves the strength days without exercises.
+    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
 
 
 def format_workout_lines(workout: dict) -> list[str]:
