@@ -271,3 +271,11 @@ https://github.com/jasmine-nguyen/cadence/pull/103
 
 1. [ ] **Nightly timing.** On the first flagged night after release, open CloudWatch logs for the nightly Lambda → the adjustment call's `duration_ms` is well under 300000 and the night's REPORT duration is under 900 s. If calls get near 300 s, raise `COACH_CALL_TIMEOUT_S`.
 2. [ ] **Check-in.** Run "Adjust my plan" in the app → it finishes (changed, or a clear failure) within 15 minutes, and the watch shows the synced week next morning.
+
+## Today's week ring shows the real fill (CAD-104)
+
+https://github.com/jasmine-nguyen/cadence/pull/108
+
+1. [ ] **Full week.** On a finished day with every run this week done (e.g. 4 of 4) → the header ring is full and green.
+2. [ ] **Part week.** On a finished day with 1 of 4 done → the ring is a quarter full, not half.
+3. [ ] **Planned day.** The cyan ring shows runs done ÷ planned. Paused and finished-plan headers look as before.
