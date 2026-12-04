@@ -51,6 +51,21 @@ export function checklistDone(step: PlanGenerationStep, status: PlanGenerationRe
   return status === 'done' ? STEPS.length : STEPS.indexOf(step);
 }
 
+export const WATCH_NOT_SYNCED_NOTE = 'Your runs reach your watch at the 10pm sync.';
+
+/**
+ * The Generating screen's checklist labels. Only an explicit `watchSynced === false` (the build finished
+ * but COROS failed) swaps the last line for the 10pm note; undefined is a build still running or an older server.
+ */
+export function planChecklist(runDays: number, watchSynced: boolean | undefined): string[] {
+  return [
+    'Analysing your running background',
+    'Setting your heart-rate zones',
+    `Scheduling around your ${runDays} days`,
+    watchSynced === false ? WATCH_NOT_SYNCED_NOTE : 'Syncing to your COROS watch',
+  ];
+}
+
 export type PlanGenerationState = 'starting' | 'running' | 'done' | 'failed' | 'planExists';
 
 /**
@@ -63,6 +78,8 @@ export function usePlanGeneration() {
   const [step, setStep] = useState<PlanGenerationStep>('analysing');
   // Failed because the server couldn't be reached (offline, a 5xx), not because the build failed.
   const [unreachable, setUnreachable] = useState(false);
+  // The done reply's watchSynced: false when the plan saved but COROS failed.
+  const [watchSynced, setWatchSynced] = useState<boolean | undefined>(undefined);
   const mounted = useRef(true);
 
   const refused = useCallback(
@@ -80,6 +97,7 @@ export function usePlanGeneration() {
   const start = useCallback(async () => {
     setState('starting');
     setUnreachable(false);
+    setWatchSynced(undefined);
     try {
       const reply = await startPlanGeneration(planGenerationRequest(onboarding));
       if (!mounted.current) return;
@@ -110,6 +128,7 @@ export function usePlanGeneration() {
         const reply = await fetchPlanGeneration();
         if (stopped) return;
         if (reply.step) setStep(reply.step);
+        if (reply.status === 'done') setWatchSynced(reply.watchSynced);
         // 'none' can't follow a started build; treat it like a failure so she can try again.
         if (reply.status !== 'running') setState(reply.status === 'done' ? 'done' : 'failed');
       } catch (e) {
@@ -122,5 +141,5 @@ export function usePlanGeneration() {
     };
   }, [state, refused]);
 
-  return { state, step, unreachable, retry: start };
+  return { state, step, unreachable, watchSynced, retry: start };
 }

@@ -3,9 +3,11 @@ import { fetchPlanGeneration, ServerError, startPlanGeneration } from '@/api/ser
 import { renderHook } from '@/test-support/hooks';
 import {
   checklistDone,
+  planChecklist,
   planGenerationRequest,
   profileNumber,
   usePlanGeneration,
+  WATCH_NOT_SYNCED_NOTE,
 } from '@/features/onboarding/planGeneration';
 import type { OnboardingState } from '@/state/types';
 
@@ -127,10 +129,36 @@ test('usePlanGeneration starts the build with her answers and follows it to done
 
   await poll();
   expect(result.current.state).toBe('done');
+  expect(result.current.watchSynced).toBe(true);
 
   await poll();
   expect(mockFetch).toHaveBeenCalledTimes(2);
   expect(mockStart).toHaveBeenCalledTimes(1);
+});
+
+// A build can finish without reaching COROS: the screen must know, so it never claims the runs are on her watch.
+test("usePlanGeneration reports the watch didn't sync when the build is done without COROS", async () => {
+  mockStart.mockResolvedValueOnce({ status: 'running', step: 'analysing' });
+  mockFetch.mockResolvedValueOnce({ status: 'done', step: 'syncing', watchSynced: false });
+
+  await renderGeneration();
+  expect(result.current.watchSynced).toBeUndefined();
+
+  await poll();
+  expect(result.current.state).toBe('done');
+  expect(result.current.watchSynced).toBe(false);
+});
+
+// The checklist's last line only says it's syncing to COROS when the build didn't report a failed sync.
+test.each([
+  [false, WATCH_NOT_SYNCED_NOTE],
+  [true, 'Syncing to your COROS watch'],
+  [undefined, 'Syncing to your COROS watch'],
+] as const)('planChecklist with watchSynced %p ends with %p', (watchSynced, last) => {
+  const steps = planChecklist(4, watchSynced);
+  expect(steps).toHaveLength(4);
+  expect(steps[2]).toContain('4 days');
+  expect(steps[3]).toBe(last);
 });
 
 // A refused or failed build never advances: a plan already there, a failed build (Try again re-posts),
