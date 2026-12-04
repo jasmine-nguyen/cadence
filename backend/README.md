@@ -138,7 +138,7 @@ check before midnight Melbourne, as below. A practice run passes it through the 
 2. What the exit code means:
    - `2`: login refused. Fix `SPEEDIANCE_EMAIL`/`SPEEDIANCE_PASSWORD` in the `cadence/prod` secret first
      (`aws secretsmanager put-secret-value`, under Secrets below), then check the login:
-     `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true}' /tmp/out.json && cat /tmp/out.json`.
+     `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
    - `78`: config error. Check that `cadence/prod` has non-empty `SPEEDIANCE_EMAIL` and
      `SPEEDIANCE_PASSWORD` (set them as for `2`), run the login check above, then rerun.
    - `64`/`65`/`127`: a usage error, a refused workout or a missing tool. A rerun fails the same way: it
