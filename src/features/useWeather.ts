@@ -4,8 +4,8 @@ import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffec
 
 /**
  * The forecast for a run on `date` (null: none wanted), fetched again each time the screen comes
- * into focus or the app returns to the front, so a changed reminder time or a new day shows. Any failure gives null, so the weather
- * just hides and never puts the screen into an error state. A reply for another date never shows.
+ * into focus or the app returns to the front, so a changed reminder time or a new day shows. Any
+ * failure gives null, so the weather just hides and never puts the screen into an error state. A reply for another date never shows.
  */
 export function useWeather(date: string | null): WeatherReply | null {
   const [weather, setWeather] = useState<WeatherReply | null>(null);

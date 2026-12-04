@@ -9,9 +9,9 @@ export interface ServerData<T> {
 }
 
 /**
- * Loads a server reply each time the screen comes into focus or the app returns to the front.`load` is kept in a ref, so an
- * inline `() => fetchActivity(id)` doesn't refetch on every render. Screens share this instead of
- * each writing their own load/error code.
+ * Loads a server reply each time the screen comes into focus or the app returns to the front.
+ * `load` is kept in a ref, so an inline `() => fetchActivity(id)` doesn't refetch on every render.
+ * Screens share this instead of each writing their own load/error code.
  */
 export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
   const loadRef = useRef(load);
