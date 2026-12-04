@@ -7,15 +7,18 @@ the Speediance catalogue lists it), a strength request and a valid strength coac
 
 from backend.strength_generation import STARTING_WEIGHTS_KG
 
-# Her saved shortlist, in `read_exercise_catalog`'s shape. The accessory follows the equipment word in the name.
+# Her saved shortlist, in `read_exercise_catalog`'s shape. The accessory follows the equipment word in the name;
+# the upper-body and core muscles use the catalogue's names (`plan_validation.UPPER_CORE_MUSCLES`).
 SHORTLIST = [
     {"exercise_id": 201, "name": "Jumping Jack", "muscle": "Full Body", "tab": "Warmup", "accessory": "bodyweight"},
     {"exercise_id": 202, "name": "Barbell Back Squat", "muscle": "Legs", "tab": "Training", "accessory": "barbell"},
     {"exercise_id": 203, "name": "Single-Arm Romanian Deadlift", "muscle": "Legs", "tab": "Training",
      "accessory": "single_handle"},
-    {"exercise_id": 205, "name": "Dual-Handle Chest Press", "muscle": "Chest", "tab": "Training",
+    {"exercise_id": 204, "name": "Dual-Handle Lat Pulldown", "muscle": "Lats", "tab": "Training",
      "accessory": "dual_handles"},
-    {"exercise_id": 206, "name": "Plank", "muscle": "Core", "tab": "Bodyweight", "accessory": "bodyweight"},
+    {"exercise_id": 205, "name": "Dual-Handle Chest Press", "muscle": "Pecs", "tab": "Training",
+     "accessory": "dual_handles"},
+    {"exercise_id": 206, "name": "Plank", "muscle": "Abs", "tab": "Bodyweight", "accessory": "bodyweight"},
     {"exercise_id": 207, "name": "Bodyweight Mystery Move", "muscle": "Mystery", "tab": "Training",
      "accessory": "bodyweight"},
 ]
@@ -60,4 +63,17 @@ def sample_strength_reply(sets_per_exercise=3) -> dict:
             {"id": 206, "title": "Plank", "sets": _sets(sets_per_exercise, 10, 0, 60)},
         ],
         "rationale": "Starts light so the movements settle in before any load goes up.",
+    }
+
+
+def sample_upper_core_reply() -> dict:
+    """A valid upper-body/core reply: only Abs, Lats and Pecs exercises from the shortlist above."""
+    return {
+        "title": "Upper body and core",
+        "exercises": [
+            {"id": 206, "title": "Plank", "sets": _sets(2, 10, 0, 60)},
+            {"id": 204, "title": "Dual-Handle Lat Pulldown", "sets": _sets(3, 10, 4, 90)},
+            {"id": 205, "title": "Dual-Handle Chest Press", "sets": _sets(3, 10, 4, 90)},
+        ],
+        "rationale": "Keeps her legs fresh for tomorrow's run.",
     }
