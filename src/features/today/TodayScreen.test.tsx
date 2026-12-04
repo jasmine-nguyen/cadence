@@ -1,14 +1,15 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import type { TodayReply } from '@/api/server';
-import { ProgressRing } from '@/components';
+import { Button, ProgressRing } from '@/components';
 import { seedSettings } from '@/state/data';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
 import Today from '../../../app/(tabs)/index';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
 jest.mock('@/features/useFocusOrForegroundEffect', () => ({ useFocusOrForegroundEffect: () => {} }));
 jest.mock('@/features/useWeather', () => ({ useWeather: () => null }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ resume: jest.fn(), busy: false }) }));
@@ -64,5 +65,17 @@ describe("Today screen's header on a finished day", () => {
   ])('fills the week ring with %i of %i runs done to %p', (done, total, fill) => {
     const tree = renderTodayScreen(completedReply(done, total));
     expect(tree.root.findByType(ProgressRing).props.progress).toBe(fill);
+  });
+});
+
+describe("Today screen's Nice work card on a finished day", () => {
+  it("opens the done run's Activity page from Summary", () => {
+    mockPush.mockClear();
+    const tree = renderTodayScreen(completedReply(4, 4));
+    const summary = tree.root.findAll((n) => n.type === Button && n.props.label === 'Summary');
+    expect(summary).toHaveLength(1);
+    expect(summary[0].props.onPress).toEqual(expect.any(Function));
+    act(() => summary[0].props.onPress());
+    expect(mockPush).toHaveBeenCalledWith('/activity/run-42');
   });
 });

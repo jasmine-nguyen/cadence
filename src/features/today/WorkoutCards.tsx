@@ -217,8 +217,16 @@ export function ErrorWorkoutCard({ workout }: { workout: TodayCard | null }) {
   );
 }
 
-/** Today · Completed — "NICE WORK" briefing with feedback prompt. */
-export function NiceWorkCard({ briefing, onFeedback }: { briefing: string; onFeedback?: () => void }) {
+/** Today · Completed — "NICE WORK" briefing with feedback prompt; Summary shows only with `onSummary` (a real run). */
+export function NiceWorkCard({
+  briefing,
+  onFeedback,
+  onSummary,
+}: {
+  briefing: string;
+  onFeedback?: () => void;
+  onSummary?: () => void;
+}) {
   return (
     <View style={styles.niceCard}>
       <View style={styles.whyHeader}>
@@ -237,7 +245,9 @@ export function NiceWorkCard({ briefing, onFeedback }: { briefing: string; onFee
           style={styles.feelBtn}
           full={false}
         />
-        <Button label="Summary" variant="secondary" full={false} style={styles.summaryBtn} />
+        {onSummary ? (
+          <Button label="Summary" variant="secondary" full={false} onPress={onSummary} style={styles.summaryBtn} />
+        ) : null}
       </View>
     </View>
   );

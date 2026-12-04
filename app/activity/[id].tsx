@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
-import { Share, Check } from '@/components/icons';
+import { Check } from '@/components/icons';
 import { fetchActivity } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
@@ -54,7 +54,6 @@ export default function ActivityDetail() {
       <ScreenScroll contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 40 + insets.bottom }}>
         <View style={styles.topBar}>
           <BackButton color={colors.text} />
-          <Share size={22} color={colors.text} strokeWidth={1.8} />
         </View>
 
         {reloadFailed(result) ? (

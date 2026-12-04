@@ -383,7 +383,6 @@ export function fetchWeather(date: string): Promise<WeatherReply> {
 function postSkip<T>(id: string, reason: SkipReason): Promise<T> {
   return serverFetch<T>(`/workouts/${encodeURIComponent(id)}/skip`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
   });
 }
@@ -620,7 +619,6 @@ export function postFeedback(
     `/workouts/${encodeURIComponent(workoutId)}/feedback`,
     {
       method: "POST",
-      headers: { "content-type": "application/json" },
       body: JSON.stringify({ felt, note }),
     },
   );
