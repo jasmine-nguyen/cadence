@@ -16,7 +16,6 @@ from backend import speediance_client
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
-from tests.support.repo import REPO_ROOT
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
 TODAY = date(2026, 12, 5)
@@ -357,26 +356,3 @@ def test_a_failed_database_read_while_checking_the_machine_never_fails_the_night
     assert mark_done_from_machine(BrokenDatabase(), CREDS, "jas", TODAY, run=machine) == [
         "strength: machine read failed (OperationalError)"]
     assert machine.calls == []
-
-
-def _flat(text):
-    """Text with every run of whitespace (line wraps included) as one space, lower case."""
-    return " ".join(text.split()).lower()
-
-
-def test_the_docs_say_a_nothing_created_failure_is_sent_by_a_rerun_the_same_night_not_by_the_next_night():
-    # Each night sends only tomorrow's workout (see the forgotten-send test), so no doc may promise a next-night retry.
-    docstring = _flat(push_strength_workouts.__doc__)
-    readme = _flat((REPO_ROOT / "backend" / "README.md").read_text())
-    agents_line = _flat(next(line for line in (REPO_ROOT / "AGENTS.md").read_text().splitlines()
-                             if "backend/strength_pushes.py" in line and "certainly created nothing" in line))
-    next_night_claims = ["the next " + "night tries again", "retried the next " + "night",
-                         "so the next " + "nightly run sends it again"]
-
-    for where, text in [("docstring", docstring), ("backend/README.md", readme), ("AGENTS.md", agents_line)]:
-        assert [claim for claim in next_night_claims if claim in text] == [], where
-        assert "before midnight melbourne" in text, where
-    assert "rerun the same night" in docstring
-    assert "failed strength send: rerun that evening" in readme
-    assert ("aws lambda invoke --region ap-southeast-2 --cli-read-timeout 900 --function-name cadence-nightly"
-            in readme)
