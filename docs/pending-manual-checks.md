@@ -286,3 +286,9 @@ https://github.com/jasmine-nguyen/cadence/pull/110
 
 1. [ ] **Next failed send.** When the alarm reports `strength push failed (exit 2)` or `78`, follow backend/README.md "Failed strength send: rerun that evening" before midnight Melbourne → the rerun returns `{"status": "ok"}`, the log shows `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
 2. [ ] **Console rerun.** Lambda (Sydney) → cadence-nightly → Test → event `{}` → a real night; a second rerun prints `strength: already sent …`.
+
+## Skipping an added run doesn't call the coach (CAD-94)
+
+https://github.com/jasmine-nguyen/cadence/pull/111
+
+1. [ ] **Added run skipped.** Add a run in the app, then skip it on its day (before 22:00). If nothing else flags that night, the cadence-nightly log shows `everything matches, no planner call` (with `1 skipped`) and no Claude call.
