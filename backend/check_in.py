@@ -226,6 +226,10 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             finish_check_in(database, check_in_id, "failed", now())
             print(f"{label}: the plan changed while the coach answered; nothing was saved", file=sys.stderr)
             return
+        if read_active_plan(database, user_id) is None:  # she paused while the coach answered
+            finish_check_in(database, check_in_id, "failed", now())
+            print(f"{label}: the plan was paused while the coach answered; nothing was saved", file=sys.stderr)
+            return
         before = _coming_week_runs(database, user_id, plan["id"], today)
         # Every change answers the misses, whatever kind the coach named.
         statements = adjustment_statements(

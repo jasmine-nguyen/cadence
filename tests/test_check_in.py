@@ -194,6 +194,23 @@ def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_
     assert _status(database, check_in_id) == "failed"
 
 
+def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(backend_db, monkeypatch, capsys):
+    # A pause leaves her runs planned, so only re-reading the plan after the answer stops the save.
+    database, user_id, plan_id, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    client = RunsDuringCall(lambda: database.execute(
+        "UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,)),
+        _remove_reply(ids["thu"], "2026-11-26"))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
+    assert _status(database, check_in_id) == "failed"
+    assert "the plan was paused while the coach answered; nothing was saved" in capsys.readouterr().err
+
+
 def test_the_before_and_after_shows_a_change_the_coach_made_past_this_plan_week(backend_db, monkeypatch):
     # [A2] On Wednesday the coach may change Thursday to next Wednesday; dropping next Monday's run is a real
     # change, so the screen must not show the same week before and after.
