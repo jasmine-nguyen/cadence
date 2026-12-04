@@ -16,11 +16,10 @@ from datetime import date, datetime, timedelta
 from itertools import groupby
 
 from backend.cli_errors import cli_failures, resolve_user_id
-from backend.coros_client import MELBOURNE
+from backend.coros_client import CADENCE_WORKOUT_PREFIX, MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.exercise_catalog import format_catalog_for_prompt, read_exercise_catalog
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
-from backend.plan_validation import strength_eases_off
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
@@ -29,7 +28,6 @@ from backend.workout_planners.claude import ask_claude
 
 # shortcut: each attachment's cautious default is also its ceiling until a later card reads what she lifted.
 STARTING_WEIGHTS_KG = {"barbell": 10, "dual_handles": 5, "single_handle": 3, "tricep_rope": 5, "bodyweight": 0}
-WORKOUT_NAME_PREFIX = "Cadence · "  # how Cadence finds its own workouts, as on COROS
 
 
 class EmptyShortlistError(ValueError):
@@ -37,7 +35,7 @@ class EmptyShortlistError(ValueError):
 
 
 def build_strength_request(database: Database, user_id: str, focus: str, today: date, ease_off: bool = False) -> dict:
-    """What the strength coach and the checks need. `exercise_ids` and `exercises_by_id` are for the checks only.
+    """What the strength coach and the checks need. `exercises_by_id` is for the checks only.
     The session is eased when asked, on poor recovery or in her cycle's easy window."""
     rows = read_exercise_catalog(database, user_id)
     if not rows:
@@ -48,12 +46,11 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
     return {
         "focus": focus,
         "catalog": format_catalog_for_prompt(rows),
-        "exercise_ids": [row["exercise_id"] for row in rows],
         "exercises_by_id": {row["exercise_id"]: row for row in rows},
         "starting_weights_kg": dict(STARTING_WEIGHTS_KG),
         "recovery": recovery,
         "cycle": cycle,
-        "ease_off": strength_eases_off(ease_off, recovery, cycle),
+        "ease_off": bool(ease_off or recovery["poor"] or (cycle and "easy_days" in cycle)),
     }
 
 
@@ -64,7 +61,7 @@ def generate_strength_workout(creds: dict, request: dict, client=None) -> dict:
 
 def to_speediance_plan(workout: dict) -> dict:
     """The checked workout in speediance-cli's plan format (`speediance_client.push_plan`)."""
-    return {"name": WORKOUT_NAME_PREFIX + workout["title"], "exercises": workout["exercises"]}
+    return {"name": CADENCE_WORKOUT_PREFIX + workout["title"], "exercises": workout["exercises"]}
 
 
 def format_strength_workout(plan: dict, rationale: str) -> str:

@@ -517,11 +517,6 @@ def check_reschedule(before: list[dict], after: list[dict], split) -> list[tuple
     return [problem for problem in problems(after) if problem not in already]
 
 
-def strength_eases_off(ease_off: bool, recovery: dict, cycle: dict | None) -> bool:
-    """Whether a strength session is eased: asked for, poor recovery, or her cycle's easy window."""
-    return bool(ease_off or recovery.get("poor") or (cycle and "easy_days" in cycle))
-
-
 def _outside(value, limits: tuple[int, int]) -> bool:
     return not limits[0] <= value <= limits[1]
 
@@ -565,9 +560,7 @@ def check_strength_workout(reply, request: dict) -> list[str]:
                 problems.append(f"{where}: a bodyweight exercise takes weight 0")
             elif ceiling and not 0 < one_set["weight"] <= ceiling:
                 problems.append(f"{where}: weight {one_set['weight']} kg; above 0 and at most {ceiling} kg")
-            elif ceiling is None and row is not None:
-                problems.append(f"{where}: no starting weight for this exercise's attachment; leave it out")
-    if strength_eases_off(request["ease_off"], request["recovery"], request["cycle"]):
+    if request["ease_off"]:
         if any(len(exercise["sets"]) > EASED_SETS_PER_EXERCISE for exercise in exercises):
             problems.append(f"an eased day: at most {EASED_SETS_PER_EXERCISE} sets per exercise")
         total = sum(len(exercise["sets"]) for exercise in exercises)

@@ -78,7 +78,7 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     assert sent["starting_weights_kg"]["barbell"] == 10 and sent["starting_weights_kg"]["bodyweight"] == 0
     assert sent["recovery"]["poor"] is True
     assert sent["ease_off"] is True, "poor recovery (and period days 1-2) ease the session off"
-    assert "exercise_ids" not in sent and "exercises_by_id" not in sent, "code-only keys stay out of the prompt"
+    assert "exercises_by_id" not in sent, "code-only keys stay out of the prompt"
 
     # The tool's dry run got the workout in its plan format, named so Cadence can find its own.
     assert "--dry-run" in (seen / "args.txt").read_text().split()

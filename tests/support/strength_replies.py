@@ -5,7 +5,7 @@ the Speediance catalogue lists it), a strength request and a valid strength coac
 `sample_strength_reply()` passes `check_strength_workout` for a leg day without ease-off.
 """
 
-import copy
+from backend.strength_generation import STARTING_WEIGHTS_KG
 
 # Her saved shortlist, in `read_exercise_catalog`'s shape. The accessory follows the equipment word in the name.
 SHORTLIST = [
@@ -24,8 +24,6 @@ LIBRARY = [{"id": row["exercise_id"], "name": row["name"], "muscle": row["muscle
            for row in SHORTLIST]
 OWNED = frozenset({"barbell", "single_handle", "dual_handles", "bodyweight"})
 
-# The plan's cautious defaults: each attachment's ceiling for now.
-STARTING_WEIGHTS_KG = {"barbell": 10, "dual_handles": 5, "single_handle": 3, "tricep_rope": 5, "bodyweight": 0}
 
 CALM_RECOVERY = {"poor": False, "signs": [], "hrv_low_nights": 0, "hrv_nights_with_data": 3,
                  "rhr_above_average_bpm": 0.4, "load_ratio": 0.9, "easy_days": 3}
@@ -39,7 +37,6 @@ def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle
     return {
         "focus": focus,
         "catalog": "\n".join(f"{row['exercise_id']} {row['name']}" for row in SHORTLIST),
-        "exercise_ids": [row["exercise_id"] for row in SHORTLIST],
         "exercises_by_id": {row["exercise_id"]: dict(row) for row in SHORTLIST},
         "starting_weights_kg": dict(STARTING_WEIGHTS_KG),
         "recovery": recovery,
@@ -54,7 +51,7 @@ def _sets(count, reps, weight, rest):
 
 def sample_strength_reply(sets_per_exercise=3) -> dict:
     """A valid leg-day reply: a warm-up, then 3 exercises of `sets_per_exercise` sets (the warm-up has 1)."""
-    return copy.deepcopy({
+    return {
         "title": "Legs and glutes",
         "exercises": [
             {"id": 201, "title": "Jumping Jack", "sets": _sets(1, 20, 0, 30)},
@@ -63,4 +60,4 @@ def sample_strength_reply(sets_per_exercise=3) -> dict:
             {"id": 206, "title": "Plank", "sets": _sets(sets_per_exercise, 10, 0, 60)},
         ],
         "rationale": "Starts light so the movements settle in before any load goes up.",
-    })
+    }
