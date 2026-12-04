@@ -31,6 +31,8 @@ NAME_WORD_ACCESSORY = {
     "Barbell": "barbell",
     "Dual-Handle": "dual_handles",
     "Single-Arm": "single_handle",  # shortcut: assumed to be the single handle; drop misleading ones by id
+    "Single-handle": "single_handle",  # the catalogue spells it three ways
+    "Single Handle": "single_handle",
     "Tricep Rope": "tricep_rope",
     "Bodyweight": "bodyweight",
 }

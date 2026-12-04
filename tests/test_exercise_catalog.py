@@ -171,13 +171,16 @@ def test_filter_catalog_finds_the_first_equipment_word_anywhere_and_drops_exclud
         {"id": 122, "name": "Kneeling Tricep Rope Crunch", "muscle": "Core", "tab": "Training"},
         {"id": 123, "name": "Dead Bug", "muscle": "Core", "tab": "Warmup"},  # no word, Warmup tab
         {"id": 124, "name": "Plank Hold", "muscle": "Core", "tab": "Training"},  # no word, Training tab
+        {"id": 125, "name": "Kneeling Single-handle Row", "muscle": "Back", "tab": "Training"},  # other spellings
+        {"id": 126, "name": "Single Handle Woodchop", "muscle": "Core", "tab": "Training"},
         {"id": 101, "name": "Barbell Back Squat", "muscle": "Legs", "tab": "Training"},  # excluded
     ]
 
     kept, report = filter_catalog(library, OWNED)
 
     assert [(row["id"], row["accessory"]) for row in kept] == [
-        (120, "barbell"), (121, "single_handle"), (123, "bodyweight")]
+        (120, "barbell"), (121, "single_handle"), (123, "bodyweight"), (125, "single_handle"),
+        (126, "single_handle")]
     assert report.not_owned == 1  # tricep rope isn't in OWNED
     assert report.unknown_prefix == {"Plank Hold": 1}
 
