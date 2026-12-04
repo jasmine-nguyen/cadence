@@ -240,7 +240,7 @@ export interface StrengthExercise {
 
 /**
  * One of her strength days. `exercises` is empty until the coach has written the workout. `past`: a day gone by
- * that's still planned (nothing marks strength done or missed yet), shown muted.
+ * that's still planned (only she marks strength done, and it's never called missed), shown muted.
  */
 export interface StrengthDay {
   id: string;
@@ -375,6 +375,11 @@ export function skipWorkout(id: string, reason: SkipReason): Promise<WorkoutDeta
 /** Skips her strength day (the same address as a run's skip); replies with the refreshed day. */
 export function skipStrengthDay(id: string, reason: SkipReason): Promise<StrengthDay> {
   return postSkip<StrengthDay>(id, reason);
+}
+
+/** `POST /workouts/{id}/done`: marks her strength day (today or the past week) done; replies with the refreshed day. */
+export function markStrengthDone(id: string): Promise<StrengthDay> {
+  return serverFetch<StrengthDay>(`/workouts/${encodeURIComponent(id)}/done`, { method: "POST" });
 }
 
 /** One day of the plan; a rest day has no title, minutes or distance. */

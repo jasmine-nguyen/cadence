@@ -8,7 +8,7 @@ from datetime import date
 
 from backend.db import Database
 from backend.planned_workouts import NO_ONE_OFFS_SQL, parse_steps, plan_week_number, planned_minutes
-from backend.strength_days import skip_strength_day
+from backend.strength_days import mark_strength_done, skip_strength_day
 from backend.workout_steps import step_blocks
 
 _WORKOUT_SQL = (
@@ -87,3 +87,9 @@ def skip_workout(
     if workout is None or workout["status"] != "skipped" or workout["skipReason"] != reason:
         return 409, _CANT_SKIP
     return 200, workout
+
+
+def mark_workout_done(database: Database, user_id: str, workout_id: str, today: date) -> tuple[int, dict]:
+    """Mark her strength day done from the app: (status code, the refreshed strength day). A run is 404: the nightly
+    check saves runs from COROS."""
+    return mark_strength_done(database, user_id, workout_id, today) or (404, {"error": "not found"})

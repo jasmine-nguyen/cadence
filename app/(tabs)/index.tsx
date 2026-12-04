@@ -4,7 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
-import { skipStrengthDay, type WeatherCondition } from '@/api/server';
+import { markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
   PlannedWorkoutCard,
@@ -28,6 +28,7 @@ import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { useSkip } from '@/features/workout/useSkip';
 import { usePlanPause } from '@/features/usePlanPause';
+import { useServerChange } from '@/features/useServerChange';
 import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
 import { SkipReason } from '@/state/types';
@@ -101,6 +102,18 @@ export default function Today() {
     () => void loadToday(),
     "This strength day can't be skipped any more",
   );
+  // Saved as done → Today reloads and the strength card shows it done.
+  const { run: runStrengthChange, busy: markingDone } = useServerChange();
+  const markStrengthDay = () => {
+    if (!strengthId || markingDone) return;
+    void runStrengthChange(
+      async () => {
+        await markStrengthDone(strengthId);
+      },
+      "This strength day can't be marked done any more.",
+      "Couldn't mark it done. Try again.",
+    );
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -169,7 +182,9 @@ export default function Today() {
             ) : view.strength ? null : (
               <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
             )}
-            {view.strength ? <StrengthWorkoutCard strength={view.strength} onSkip={strengthSkip.show} /> : null}
+            {view.strength ? (
+              <StrengthWorkoutCard strength={view.strength} onSkip={strengthSkip.show} onMarkDone={markStrengthDay} />
+            ) : null}
             <WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />
           </ScreenScroll>
         </>

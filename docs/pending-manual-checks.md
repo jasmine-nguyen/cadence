@@ -239,3 +239,4 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and the Spe
 1. [ ] **Practice.** The `{"practice_run": true}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
 2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes` shows it `sent`.
 3. [ ] **A rerun** of the nightly event prints `strength: already sent …` and adds no second workout.
+4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it leaves the card with neither row, and Plan shows that day done; an earlier strength day not marked stays greyed out.

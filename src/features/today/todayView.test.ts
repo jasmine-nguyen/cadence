@@ -60,15 +60,16 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(reply, 'km').strength).toEqual({
       title: 'Legs and glutes',
       canSkip: true,
+      canMarkDone: true,
       exercises: [
         { title: 'Jumping Jack', detail: '1 × 20' },
         { title: 'Barbell Back Squat', detail: '2 × 10 @ 10 kg, 1 × 8 @ 10 kg' },
       ],
     });
     expect(todayViewFromReply({ ...reply, strength: null }, 'km').strength).toBeNull();
-    // A done strength day shows, but Skip strength doesn't.
+    // A done strength day shows, but neither Skip strength nor Mark done does.
     const done = { ...reply, strength: { ...reply.strength!, status: 'done' as const } };
-    expect(todayViewFromReply(done, 'km').strength?.canSkip).toBe(false);
+    expect(todayViewFromReply(done, 'km').strength).toMatchObject({ canSkip: false, canMarkDone: false });
   });
 
   it('shows the goal date while planned and paused, and nothing for a plan without one', () => {

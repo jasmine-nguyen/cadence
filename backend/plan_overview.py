@@ -36,8 +36,8 @@ def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
 
 
 def _strength_status(row: dict, day: date, today: date, paused_on: date | None) -> str:
-    """A strength day's status: a run's, except a past day still planned is `past` (shown muted). Nothing marks
-    strength days done or missed yet, so it isn't `upcoming` and isn't called missed either."""
+    """A strength day's status: a run's, except a past day still planned is `past` (shown muted). Only she marks
+    a strength day done (from the app), so an unmarked past day isn't `upcoming` and isn't called missed either."""
     status = _status(row, day, today, paused_on)
     return "past" if status == "upcoming" and day < today else status
 

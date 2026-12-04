@@ -517,6 +517,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
 | `GET /today` | `TodayReply` (`src/api/server.ts`), non-empty replies add `corosSyncedAt` | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
+| `POST /workouts/{id}/done` (strength days only) | `StrengthDay` (`src/api/server.ts`) | CAD-31 (built) |
 | `GET /plan`, `POST /plan/pause`, `POST /plan/resume` | `PlanState`, `PlanWeek`, `PauseDuration` | CAD-7, CAD-34 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
@@ -627,6 +628,11 @@ reason, or the nightly job saving the run at the same moment) 409 `{"error": "ca
 A strength day's id skips that day the same way (planned, today or later, active plan; the reason is checked but
 not kept) and replies with the refreshed strength day (as on `GET /plan`); otherwise 409
 `{"error": "can't skip this strength day"}`.
+
+**`POST /workouts/{id}/done`** (no body) marks her strength day `done`: planned, today or up to 7 days back, active
+plan. It replies with the refreshed strength day (as on `GET /plan`); a day already done is a safe 200. A future,
+older, skipped day or a paused or finished plan is 409 `{"error": "can't mark this strength day done"}`; a run
+(the nightly check saves runs), another user's or an unknown id is 404. The app offers it on Today's strength card.
 
 **`GET /insights`** (`backend/insights_summary.py`) reads only, for the Mon–Sun week around today in her time
 zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe}`; a metric without enough data is

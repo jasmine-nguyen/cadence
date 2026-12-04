@@ -70,8 +70,17 @@ export function PlannedWorkoutCard({
   );
 }
 
-/** Today's strength day: its title, then each exercise with its sets; a skip row opens the skip sheet. */
-export function StrengthWorkoutCard({ strength, onSkip }: { strength: StrengthCard; onSkip: () => void }) {
+/** Today's strength day: its title, then each exercise with its sets; a Mark done row, and a skip row that opens the
+ * skip sheet. */
+export function StrengthWorkoutCard({
+  strength,
+  onSkip,
+  onMarkDone,
+}: {
+  strength: StrengthCard;
+  onSkip: () => void;
+  onMarkDone: () => void;
+}) {
   return (
     <View style={[styles.cardRow, styles.strengthCard]}>
       <AccentRail />
@@ -101,6 +110,14 @@ export function StrengthWorkoutCard({ strength, onSkip }: { strength: StrengthCa
             Your coach hasn't written the exercises yet.
           </Text>
         )}
+        {strength.canMarkDone ? (
+          <Pressable onPress={onMarkDone} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
+            <Check size={18} color={colors.accentGreen} strokeWidth={2.2} />
+            <Text variant="bodySmall" color="accentGreen" style={styles.viewLabel}>
+              Mark done
+            </Text>
+          </Pressable>
+        ) : null}
         {strength.canSkip ? (
           <Pressable onPress={onSkip} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
             <ArrowRight size={18} color={colors.red} strokeWidth={1.8} />
