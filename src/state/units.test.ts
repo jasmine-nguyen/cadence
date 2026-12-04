@@ -1,4 +1,4 @@
-import { formatClock, formatDistance, formatPace, formatShoeDistance } from '@/state/units';
+import { formatClock, formatDistance, formatPace, formatShoeDistance, formatShortDistance } from '@/state/units';
 
 describe('units formatter', () => {
   it('writes distances and paces in km as today, and converted in miles', () => {
@@ -13,6 +13,9 @@ describe('units formatter', () => {
       [formatShoeDistance(800, 'mi'), '497 mi', 'shoe slider high end in miles'],
       [formatShoeDistance(2000, 'km'), '2,000 km', 'shoe starting cap in km, with a thousands comma'],
       [formatShoeDistance(2000, 'mi'), '1,243 mi', 'shoe starting cap in miles'],
+      // [A1] the benchmark's short distances: whole metres or yards, rounded, with a thousands comma
+      [formatShortDistance(780.6, 'km'), '781 m', 'short distance rounded to whole metres'],
+      [formatShortDistance(1200, 'mi'), '1,312 yd', 'short distance in yards, with a thousands comma'],
       [formatClock(1452), '24:12', 'clock under an hour'],
       [formatClock(3725), '1:02:05', 'clock from an hour'],
     ];
