@@ -526,6 +526,7 @@ def test_reader_calendar_window_join_and_estimated_time(monkeypatch):
 @pytest.mark.parametrize("detail, expected", [
     (None, RUN_LAP_SPLITS),  # the real reply: cm and hundredths of a second, short last km
     ({"lapList": []}, []),
+    ({}, []),  # [A6] a reply without lapList reads as no laps
     ({"lapList": [RUN_LAP_DETAIL["lapList"][1]]}, []),  # only the whole-run lap: no 1 km laps
     # [A1] the whole-run group first: the 1 km group is still the one read
     ({"lapList": list(reversed(RUN_LAP_DETAIL["lapList"]))}, RUN_LAP_SPLITS),

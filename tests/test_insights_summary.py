@@ -271,3 +271,38 @@ def test_recovery_counts_nights_with_resting_hr_or_hrv_inside_the_last_seven_day
     save_daily_signals(database, user_id, nights, datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc))
 
     assert build_insights(database, user_id, TODAY)["recovery"] == expected
+
+
+def test_benchmark_shows_her_latest_saved_result_and_the_one_before_it_and_stays_locked_without_one(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(
+        database,
+        # Oldest result: only the newest two count.
+        dict(day="2026-11-05", status="done", session_type="benchmark", benchmark_distance_m=700),
+        dict(day="2026-11-19", status="done", session_type="benchmark", benchmark_distance_m=740),
+        # A benchmark with no saved result (layout didn't match) is passed over.
+        dict(day="2026-11-26", status="done", session_type="benchmark"),
+        dict(day="2026-12-03", status="done", session_type="benchmark", benchmark_distance_m=780),
+    )
+    stranger = new_id()
+    database.batch([
+        user_row(stranger),
+        workout_row(stranger, None, day="2026-12-02", status="done", session_type="benchmark",
+                    benchmark_distance_m=999),
+        # A row dated after `today` never counts.
+        workout_row(user_id, plan_id, day="2026-12-17", status="done", session_type="benchmark",
+                    benchmark_distance_m=900),
+    ])
+
+    assert build_insights(database, user_id, TODAY)["benchmark"] == {
+        "dataReady": True, "metres": 780, "previousMetres": 740}
+
+    # Her first result only: no previous one to compare with.
+    first, _ = seed_user_with_plan(
+        database, dict(day="2026-12-01", status="done", session_type="benchmark", benchmark_distance_m=650))
+    assert build_insights(database, first, TODAY)["benchmark"] == {
+        "dataReady": True, "metres": 650, "previousMetres": None}
+
+    # A done benchmark with nothing saved keeps the card locked.
+    none_yet, _ = seed_user_with_plan(database, dict(day="2026-12-01", status="done", session_type="benchmark"))
+    assert build_insights(database, none_yet, TODAY)["benchmark"] == {"dataReady": False}
