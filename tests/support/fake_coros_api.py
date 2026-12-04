@@ -176,15 +176,16 @@ class FakeCorosCalendar:
         self.activity_detail_error = None  # an exception fetch_activity_detail raises
         self.detail_calls = []  # (activity_id, sport_type)
 
-    def add_existing(self, offset, name, duration_secs, activity_id=None):
+    def add_existing(self, offset, name, duration_secs, activity_id=None, sport_type=None):
         """Put an entry on the calendar `offset` days from Melbourne's today. Returns its idInPlan.
 
         `activity_id`: the finished activity COROS tied to the entry (a run started from it on the watch).
+        `sport_type`: the program's COROS sportType (e.g. 4 for strength), left out when None.
         """
         self.next_id += 1
         self.entries.append(
             {"happenDay": melbourne_happen_day(offset), "idInPlan": str(self.next_id), "name": name, "duration": duration_secs,
-             "activity_id": activity_id}
+             "activity_id": activity_id, "sport_type": sport_type}
         )
         return str(self.next_id)
 
@@ -245,7 +246,9 @@ class FakeCorosCalendar:
                     for e in chosen
                 ],
                 "programs": [
-                    {"idInPlan": e["idInPlan"], "name": e["name"], "duration": e["duration"]} for e in chosen
+                    {"idInPlan": e["idInPlan"], "name": e["name"], "duration": e["duration"],
+                     **({"sportType": e["sport_type"]} if e.get("sport_type") is not None else {})}
+                    for e in chosen
                 ],
             }
 

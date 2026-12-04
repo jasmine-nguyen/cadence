@@ -24,6 +24,7 @@ from tests.support.fake_coros_api import (
 )
 
 STEPS = easy_run_steps()
+COROS_STRENGTH = 4  # the sportType COROS gave the strength workouts Cadence added before the GM2
 DAYS_AHEAD = 21
 SERVER_TEXT = f"internal error for {CREDS['COROS_EMAIL']}"
 
@@ -115,8 +116,8 @@ def test_run_is_added_once_however_often_it_is_scheduled_and_removal_leaves_othe
 def test_a_cadence_strength_entry_already_on_the_calendar_is_listed_and_removed_by_name(monkeypatch):
     # Strength now goes to the GM2, but entries added to COROS before that must still be found and removed.
     coros = FakeCorosCalendar()
-    coros.add_existing(DAYS_AHEAD, "Cadence · Upper body", 180)
-    coros.add_existing(DAYS_AHEAD, "Upper body", 1800)  # same name, but not one of Cadence's
+    coros.add_existing(DAYS_AHEAD, "Cadence · Upper body", 180, sport_type=COROS_STRENGTH)
+    coros.add_existing(DAYS_AHEAD, "Upper body", 1800, sport_type=COROS_STRENGTH)  # same name, but not one of Cadence's
     coros.add_existing(DAYS_AHEAD, "Runna Long Run", 5400)
     coros.install(monkeypatch)
     day = _day()

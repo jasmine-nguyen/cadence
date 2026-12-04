@@ -224,6 +224,22 @@ def _cadence(minutes, title="Easy run"):
     return f"Cadence · {title} · {minutes} min"
 
 
+def test_a_cadence_strength_entry_left_on_the_calendar_from_before_the_gm2_is_removed_and_hers_stays(
+    backend_db, monkeypatch
+):
+    # Strength now goes to the GM2, so an old `Cadence · ` strength entry in the window is no longer wanted.
+    database, user_id, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(2), steps_json=_steps(30))])
+    coros.add_existing(3, "Cadence · Legs", 2400, sport_type=4)  # 4: COROS's strength sport type
+    coros.add_existing(3, "Legs", 2400, sport_type=4)  # her own strength entry
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert changes.remove == [(melbourne_day(3), "Cadence · Legs")]
+    assert changes.add == [(melbourne_day(2), "Cadence · Easy run · 30 min")]
+    assert sorted(coros.names()) == ["Cadence · Easy run · 30 min", "Legs"]
+
+
 def test_only_tomorrow_to_tomorrow_plus_6_is_synced_and_todays_entry_is_left_alone(backend_db, monkeypatch):
     # [A1]
     database, user_id, _, coros = _setup(
