@@ -374,3 +374,11 @@ https://github.com/jasmine-nguyen/cadence/pull/106
 
 1. [ ] **Practice night.** On a flagged night after release, `python -m backend.nightly --practice` prints `would ask the planner…` and writes nothing.
 2. [ ] **Pause during the coach.** Pause the plan in the app around 22:00:30 on a coach night → the log says the plan was paused while the coach answered and nothing was saved; the sync and GM2 push lines still follow and the night ends ok.
+
+## Dead code removed (CAD-107)
+
+https://github.com/jasmine-nguyen/cadence/pull/130
+
+1. [ ] **Plan drag.** Hold an upcoming run, drag to another day, let go → the move saves as before.
+2. [ ] **Plan taps.** Tap a past strength day you can mark done → the question appears; tap a run you added → its page opens.
+3. [ ] **Screens.** Today, Plan, Activities, Insights, Settings offline then online → loading, error and banners as before.
