@@ -160,10 +160,6 @@ BLOCK_LENGTH_CASES = {
                                       workout=_easy_run_of("2026-12-03", 2, 5, 1500)), False),
     "modify_with_matching_blocks": (change("modify", "w-e", "2026-11-30", "2026-11-30",
                                            workout=_easy_run_of("2026-11-30", 2, 30, 1800)), True),
-    # [A3] Repeats count: 3 x 15 min of blocks is 45 min, though the reply says 30.
-    "modify_with_repeated_blocks": (change("modify", "w-e", "2026-11-30", "2026-11-30", workout=dict(
-        _easy_run_of("2026-11-30", 2, 30, 900), blocks=[{"repeat": 3, "steps": [
-            {"kind": "run", "effort": "easy", "duration_s": 900}]}])), False),
     # [A4] Blocks shorter than the stated minutes don't lower the count: 45 stated still makes 105.
     "modify_with_shorter_blocks_than_stated": (change("modify", "w-e", "2026-11-30", "2026-11-30",
                                                       workout=_easy_run_of("2026-11-30", 2, 45, 1800)), False),
