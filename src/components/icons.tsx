@@ -28,7 +28,6 @@ export {
   Lock,
   Pause,
   Play,
-  Share,
   Check,
   Circle,
   CircleCheck,
