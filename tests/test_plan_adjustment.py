@@ -666,6 +666,62 @@ def test_adjust_tonight_still_asks_after_a_long_break_next_night_when_she_skippe
     assert database.execute("SELECT coach_asked_at FROM adjustments WHERE kind = 'pause'") == [{"coach_asked_at": None}]
 
 
+@pytest.mark.parametrize("action, skipped, saved", [
+    ("modify", "thu", False),
+    ("remove", "thu", False),
+    ("modify", "sat", True),
+    ("remove", "sat", True),
+], ids=["modify_her_skip", "remove_her_skip", "modify_beside_her_skip", "remove_beside_her_skip"])
+def test_adjust_tonight_refuses_only_a_change_to_the_run_she_skipped_while_the_coach_answered(
+        backend_db, action, skipped, saved):
+    # [A1] Every replacing action is held to the run still being planned; [A2] her skip of a run the coach
+    # doesn't touch never throws the coach's change away.
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                        ("thu", "2026-11-26", "planned"), ("sat", "2026-11-28", "planned"))
+    workout = _new_run("2026-11-26") if action == "modify" else None
+    reply = json.dumps(sample_adjustment(change(action, ids["thu"], "2026-11-26", "2026-11-26", workout=workout)))
+    client = RunsDuringCall(lambda: database.execute(
+        "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = ?", (ids[skipped],)), reply)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    nightly = database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")
+    thursday = database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"]
+    if saved:
+        assert (outcome.status, len(nightly), thursday) == ("ok", 1, "replaced"), outcome
+    else:
+        assert (outcome.ok, outcome.status, outcome.skipped_reason) == (
+            True, "skipped", plan_adjustment.SAVE_CONFLICT_REASON), outcome
+        assert (nightly, thursday) == ([], "skipped")
+        assert database.execute("SELECT id FROM workouts WHERE adjustment_id IS NOT NULL") == []
+
+
+def test_adjust_tonight_saves_nothing_when_she_moved_a_run_onto_the_day_the_coach_moves_one_to(backend_db):
+    # [A3] She moves Wednesday's run to Friday in the app while the coach moves Thursday's to Friday. The coach's
+    # Friday row would make two runs that day, so the batch rolls back: her move wins and the night goes on
+    # (skipped, as ok) so the watch sync and GM2 push still run, rather than raising out of the night.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("wed", "2026-11-25", "planned"), ("thu", "2026-11-26", "planned"))
+
+    def her_move():
+        database.batch([
+            ("UPDATE workouts SET status = 'replaced' WHERE id = ?", (ids["wed"],)),
+            workout_row(user_id, plan_id, day="2026-11-27", status="planned", workout_id=new_id(),
+                        steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run",
+                        coros_name="Cadence · Easy run · 30 min"),
+        ])
+
+    reply = json.dumps(sample_adjustment(change("move", ids["thu"], "2026-11-26", "2026-11-27")))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), RunsDuringCall(her_move, reply))
+
+    assert (outcome.ok, outcome.status, outcome.skipped_reason) == (
+        True, "skipped", plan_adjustment.SAVE_CONFLICT_REASON), outcome
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _workouts(database, user_id) == [
+        ("2026-11-24", "missed"), ("2026-11-25", "replaced"), ("2026-11-26", "planned"), ("2026-11-27", "planned")]
+
+
 def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(backend_db):
     # The check-in may still fail: tonight's miss mustn't depend on it, so the nightly check asks and saves.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),

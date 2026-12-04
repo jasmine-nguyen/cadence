@@ -369,7 +369,7 @@ sync, then the planner, then the strength push. An unexpected push error after a
   fartlek, benchmark or long run in the next 3 days (no reason printed). Unplanned walks and strength
   are listed but don't trigger it.
   Otherwise it prints `run_nightly: everything matches, no planner call`.
-  The coach's save is all or nothing: a run she skipped or moved in the app while it answered wins,
+  The coach's save is all or nothing: a run she skipped or moved in the app while it answered (or moved onto a day it uses) wins,
   nothing is saved (`run_nightly: the plan changed while the coach answered; nothing saved`, or
   `no active plan` if she paused) and the watch still syncs.
   When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude

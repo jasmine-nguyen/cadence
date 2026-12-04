@@ -313,6 +313,22 @@ def _must_still_be_planned(change: dict, today: str) -> bool:
     return change["action"] != "add" and change.get("from_date") != today
 
 
+def _plan_changed_meanwhile(database: Database, user_id: str, changes: list[dict], today: str) -> bool:
+    """Whether her edits since the coach read the week explain a rolled-back save: a run it changes isn't planned
+    any more, or a day it puts a run on now holds a live plan run it didn't know about (one-live-workout-per-day)."""
+    guarded = [c["workout_id"] for c in changes if _must_still_be_planned(c, today)]
+    if guarded and database.execute(
+            f"SELECT id FROM workouts WHERE id IN ({', '.join('?' * len(guarded))}) AND status != 'planned' LIMIT 1",
+            tuple(guarded)):
+        return True
+    known = [c["workout_id"] for c in changes if c["workout_id"]]
+    days = sorted({c["date"] for c in changes if c["action"] != "remove"})
+    known_sql = f" AND id NOT IN ({', '.join('?' * len(known))})" if known else ""
+    return bool(days and database.execute(
+        "SELECT id FROM workouts WHERE user_id = ? AND plan_id IS NOT NULL AND status IN ('planned', 'done')"
+        f" AND scheduled_date IN ({', '.join('?' * len(days))}){known_sql} LIMIT 1", (user_id, *days, *known)))
+
+
 def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
                           today: str, source: str = "nightly") -> list[tuple[str, tuple]]:
     """A checked adjustment's statements for one `database.batch`: one `adjustments` row per change (from `source`:
@@ -419,12 +435,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
         return AdjustmentOutcome(True, "skipped", skipped_reason="no active plan")
     try:
         changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat())
-    except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a conflict only if a run it changes moved on
-        changed = [c["workout_id"] for c in result["adjustment"]["changes"]
-                   if _must_still_be_planned(c, today.isoformat())]
-        marks = ", ".join("?" * len(changed))
-        if changed and database.execute(
-                f"SELECT id FROM workouts WHERE id IN ({marks}) AND status != 'planned' LIMIT 1", tuple(changed)):
+    except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: her edit meanwhile, else a real failure
+        if _plan_changed_meanwhile(database, user_id, result["adjustment"]["changes"], today.isoformat()):
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise
     if asked_on_break:
