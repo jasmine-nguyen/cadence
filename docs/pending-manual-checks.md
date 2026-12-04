@@ -354,3 +354,8 @@ https://github.com/jasmine-nguyen/cadence/pull/123
 
 - [x] **Order on main.** The first release after merge started with "Backend tests / pytest" before the build (checked 5 Dec).
 1. [ ] **Red test blocks.** Next time a backend test fails on a PR, the "Release nightly job" run shows Backend tests failed and Build / Preview skipped.
+
+## Settings shows a failed Cycle load (CAD-103)
+
+1. [ ] **Offline.** Airplane mode, open Settings → the "Couldn't reach Cadence" banner shows above Cycle.
+2. [ ] **Try again.** Network back on, tap Try again → "Last period start" and the Shoes row fill in, and the banner goes.
