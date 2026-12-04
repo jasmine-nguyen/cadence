@@ -2059,7 +2059,7 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
     bad = [
         # (case, body)
         ("unknown goal", changed("goal", type="marathon-secret")),
-        ("strength days", changed("goal", strengthDays=1)),
+        ("strength days leave no rest day", changed("goal", strengthDays=3)),
         ("no rest day", changed("goal", runDays=7)),
         ("unknown background", changed("background", ability="elite-secret")),
         ("runs per week too many", changed("background", runsPerWeekNow=9)),

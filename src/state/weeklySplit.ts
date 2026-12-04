@@ -1,9 +1,11 @@
 /**
- * Run-day choices for onboarding. The backend checks the same rules in
+ * Run- and strength-day choices for onboarding. The backend checks the same rules in
  * `backend/weekly_split.py`; change both together.
  */
 /** More than 4 run days can't avoid three runs in a row week after week, which the backend refuses. */
 export const MAX_RUN_DAYS = 4;
+/** Run + strength days: at least one rest day. */
+export const MAX_TRAINING_DAYS = 6;
 
 export type DayChoice = { value: string; label: string };
 
@@ -16,4 +18,9 @@ function choices(from: number, to: number): DayChoice[] {
 /** Run days: 1–4. */
 export function runDayChoices(): DayChoice[] {
   return choices(1, MAX_RUN_DAYS);
+}
+
+/** Strength days: 0 up to what leaves a rest day after `runDays`. */
+export function strengthDayChoices(runDays: number): DayChoice[] {
+  return choices(0, MAX_TRAINING_DAYS - runDays);
 }

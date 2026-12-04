@@ -3,7 +3,9 @@
 Run from the repo root (`--dry-run` prints the plan and writes nothing: no database, no COROS):
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
 
-Without `--dry-run` the checked plan and its runs are saved in one go, then the calendar sync puts tomorrow plus
+Without `--dry-run` the checked plan, its runs and its strength days are saved in one go. The strength coach then
+writes one GM2 workout per focus the plan uses (legs, upper body/core), stored on each strength day of that focus;
+a failed strength call leaves those days without exercises and doesn't fail the plan. Then the calendar sync puts tomorrow plus
 6 days on COROS (the nightly check adds the rest night by night). It refuses before asking Claude when a plan
 already exists (active or paused) or an old plan still has planned runs.
 
@@ -12,11 +14,13 @@ The app starts the same steps from its onboarding answers (`goal_from_onboarding
 
 The settings file holds age and health conditions: they go to Claude only, and are never printed or logged.
 
-Cost: each run is one paid Claude call (Opus, likely under $1), two if the first reply fails the checks. The prompts are
+Cost: each run is one paid Claude call (Opus, likely under $1), two if the first reply fails the checks, plus one
+strength call per focus the plan uses (two each on a retry). The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/plan_generation.md`.
 """
 
 import argparse
+import json
 import math
 import sys
 import uuid
@@ -30,6 +34,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
+from backend.plan_validation import strength_focus
 from backend.planned_workouts import planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
@@ -94,8 +99,6 @@ def goal_from_inputs(inputs: dict, today: date) -> dict:
         split = check_weekly_split(inputs.get("run_days"), inputs.get("strength_days", 0))
     except WeeklySplitError as error:
         raise PlanInputsError(str(error)) from None
-    if split.strength_days > 0:
-        raise PlanInputsError("strength_days must be 0: strength workouts aren't built yet")
     if inputs.get("running_background") not in BACKGROUNDS:
         raise PlanInputsError(f"running_background must be one of {', '.join(BACKGROUNDS)}")
     if not _is_whole(inputs.get("runs_per_week_now"), 0, 7):
@@ -159,9 +162,10 @@ def check_no_current_plan(database: Database, user_id: str, start_date: str) -> 
 
 
 def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
-    """Save a checked plan, its weeks and its runs in one transaction. Returns (plan id, runs saved, strength sessions left out).
+    """Save a checked plan, its weeks, its runs and its strength days in one transaction.
+    Returns (plan id, runs saved, strength days saved).
 
-    Strength workouts aren't built yet: workouts.type has no strength, so they're counted and skipped.
+    Strength days go in `strength_workouts` (workouts.type has no strength) with their focus and no exercises yet.
     """
     plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
     statements = [(
@@ -176,8 +180,41 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
         "INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)",
         (plan_id, week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]),
     ) for week in plan["weeks"]]
+    strength = [workout for workout in plan["workouts"] if workout["session_type"] == "strength"]
+    statements += [(
+        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
+        " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?)",
+        (str(uuid.uuid4()), user_id, plan_id, workout["date"], strength_focus(workout["title"]), workout["title"],
+         workout["why_today"], created_at),
+    ) for workout in strength]
     database.batch(statements)  # one transaction on both back ends: a failure saves nothing
-    return plan_id, len(runs), len(plan["workouts"]) - len(runs)
+    return plan_id, len(runs), len(strength)
+
+
+def write_strength_workouts(database: Database, secrets: dict, user_id: str, plan_id: str, today: date,
+                            label: str, client=None) -> None:
+    """Ask the strength coach once per focus the plan's strength days use and store the GM2 workout on each day of
+    that focus. Never raises: a failed focus leaves its days without exercises. Prints fixed text only."""
+    # Imported here: strength_generation → exercise_catalog reads this module's settings file at import.
+    from backend.strength_generation import build_strength_request, generate_strength_workout, to_speediance_plan
+
+    rows = database.execute(
+        "SELECT DISTINCT focus FROM strength_workouts WHERE plan_id = ? AND status = 'planned' ORDER BY focus",
+        (plan_id,))
+    for focus in (row["focus"] for row in rows):
+        try:
+            result = generate_strength_workout(
+                secrets, build_strength_request(database, user_id, focus, today), client)
+            if not result["ok"]:
+                print(f"{label}: {focus} strength workout failed (planner {result['status']});"
+                      " its days are saved without exercises", file=sys.stderr)
+                continue
+            database.execute(
+                "UPDATE strength_workouts SET plan_json = ? WHERE plan_id = ? AND focus = ? AND status = 'planned'",
+                (json.dumps(to_speediance_plan(result["workout"])), plan_id, focus))
+        except Exception as error:  # the type only: a message could quote her data
+            print(f"{label}: {focus} strength workout failed ({type(error).__name__});"
+                  " its days are saved without exercises", file=sys.stderr)
 
 
 def generate_plan(creds: dict, goal: dict, client=None) -> dict:
@@ -213,11 +250,12 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
             print(f"{label}: failed (planner {result['status']}); nothing was saved", file=sys.stderr)
             return
         plan_generation_runs.set_step(database, run_id, "scheduling", now())
-        plan_id, saved, _ = save_plan(database, user_id, goal, result["plan"], now())
+        plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], now())
     except Exception as error:  # the type only: a message could quote her goal
         plan_generation_runs.finish_run(database, run_id, "failed", now())
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
         return
+    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
     plan_generation_runs.set_step(database, run_id, "syncing", now())
     try:
         sync_calendar(database, secrets, user_id, today)
@@ -227,7 +265,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check adds the week",
               file=sys.stderr)
     plan_generation_runs.finish_run(database, run_id, "done", now(), plan_id=plan_id, watch_synced=watch_synced)
-    print(f"{label}: done, {saved} runs saved")
+    print(f"{label}: done, {saved} runs and {strength_saved} strength days saved")
 
 
 def format_workout_lines(workout: dict) -> list[str]:
@@ -287,8 +325,10 @@ def main(argv: list[str] | None = None) -> int:
             print("Dry run: nothing was saved.")
             return 0
         stage.name = "database"
-        _, saved, skipped_strength = save_plan(database, user_id, goal, result["plan"], datetime.now(timezone.utc))
-        print(f"saved: {goal['weeks_total']} weeks, {saved} runs ({skipped_strength} strength sessions left out)")
+        plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], datetime.now(timezone.utc))
+        print(f"saved: {goal['weeks_total']} weeks, {saved} runs, {strength_saved} strength days")
+        stage.name = "strength coach"
+        write_strength_workouts(database, secrets, user_id, plan_id, today, "strength")
         print("saved; if the COROS sync fails, the nightly check (or python -m backend.calendar_sync) adds the week")
         stage.name = "COROS sync"
         sync_calendar(database, secrets, user_id, today)

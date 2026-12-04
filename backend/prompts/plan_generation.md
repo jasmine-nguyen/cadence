@@ -49,7 +49,7 @@ Code checks the run and strength counts, two-in-a-row and leg-strength rules bel
 - Never more than two run days in a row.
 - No leg-focused strength the day before or after a run day. A strength day next to a run day must be upper-body/core only (say so in its title).
 - If no arrangement of rest days and upper-body/core strength fits, keep the runs, drop the strength days, and say so in `rationale`.
-- Strength entries are placeholders only: a title, minutes and a why. No exercises.
+- Strength entries are placeholders only: a title, minutes and a why. No exercises (the strength coach writes them separately).
 
 ## Background
 

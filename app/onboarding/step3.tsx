@@ -6,7 +6,7 @@ import { Zap, Activity, Clock } from '@/components/icons';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
-import { runDayChoices } from '@/state/weeklySplit';
+import { MAX_TRAINING_DAYS, runDayChoices, strengthDayChoices } from '@/state/weeklySplit';
 import { colors, radius as radii, spacing, alpha } from '@/theme';
 
 type GoalDef = {
@@ -47,8 +47,19 @@ export default function OnboardingStep3() {
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, type } }));
 
   const runDays = goal.runDaysPerWeek ?? 4;
+  const strengthDays = goal.strengthDaysPerWeek ?? 0;
+  // More run days can squeeze out strength days: keep at least one rest day.
   const setRunDays = (run: number) =>
-    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, runDaysPerWeek: run } }));
+    setOnboarding((prev) => ({
+      ...prev,
+      goal: {
+        ...prev.goal,
+        runDaysPerWeek: run,
+        strengthDaysPerWeek: Math.min(prev.goal.strengthDaysPerWeek ?? 0, MAX_TRAINING_DAYS - run),
+      },
+    }));
+  const setStrengthDays = (strength: number) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthDaysPerWeek: strength } }));
 
   return (
     <OnboardingChrome
@@ -104,12 +115,13 @@ export default function OnboardingStep3() {
             onChange={(v) => setRunDays(Number(v))}
           />
         </View>
-        {/* Fixed at 0 until strength workouts are built: a plan with strength would be refused. */}
         <View>
-          <ValueField label="Strength days / week" value="0" />
-          <Text variant="meta" color="textSecondary" style={styles.note}>
-            Strength days are coming soon
-          </Text>
+          <FieldLabel label="Strength days / week" />
+          <SegmentedControl
+            options={strengthDayChoices(runDays)}
+            value={String(strengthDays)}
+            onChange={(v) => setStrengthDays(Number(v))}
+          />
         </View>
       </View>
     </OnboardingChrome>
@@ -146,6 +158,5 @@ const styles = StyleSheet.create({
   goalText: { flex: 1 },
   goalTitle: { marginBottom: 2 },
   fields: { gap: 14, marginTop: spacing.xl },
-  note: { marginTop: 6 },
   pressed: { opacity: 0.85 },
 });

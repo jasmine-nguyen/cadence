@@ -31,7 +31,7 @@ const mockStart = startPlanGeneration as jest.MockedFunction<typeof startPlanGen
 const mockFetch = fetchPlanGeneration as jest.MockedFunction<typeof fetchPlanGeneration>;
 
 // Her answers become the server's request: blank numbers left out, "3+" sent as 3, "None" as no injuries,
-// strength always 0 (strength workouts aren't built yet) and never a target date (the goal's default length).
+// the strength days she chose and never a target date (the goal's default length).
 test.each([
   [
     'blank weight and height, 3+ runs, no injuries',
@@ -39,7 +39,7 @@ test.each([
     {
       profile: { age: 34, sex: 'female' },
       background: { ability: 'new', runsPerWeekNow: 3, injuries: [] },
-      goal: { type: '5k', runDays: 4, strengthDays: 0 },
+      goal: { type: '5k', runDays: 4, strengthDays: 2 },
     },
   ],
   [

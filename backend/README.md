@@ -141,8 +141,9 @@ full-body exercises). It sees the shortlist text, each attachment's starting wei
 her recovery and cycle summaries. `plan_validation.check_strength_workout` checks the reply (ids,
 weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
 an exercise and 12 in all on an eased day) and sends a failing one back once. The workout is named
-`Cadence · <title>`. Nothing is saved or pushed yet; print a sample to review (one paid Claude call,
-two on a retry):
+`Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
+on those days (`strength_workouts.plan_json`, see plan generation); nothing is pushed to the machine
+yet. Print a sample to review (one paid Claude call, two on a retry):
 
 ```sh
 .venv/bin/python -m backend.strength_generation --focus legs
@@ -708,8 +709,15 @@ with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
 Without `--dry-run` it saves the checked plan and its runs in one transaction
 (`plans.rationale`; each run's `why_today`, `session_type` and heart-rate watch
 steps from `workout_steps.py`), then the calendar sync puts tomorrow plus 6 days
-on COROS; the nightly check adds the rest night by night. Strength sessions are
-left out until strength workouts are built. It refuses before the paid call when a plan already
+on COROS; the nightly check adds the rest night by night. Strength days are saved
+in the same transaction in `strength_workouts` (migration 0019), each with its
+focus (`plan_validation.strength_focus`: `upper_core` when the title says upper or
+core, else `legs`). Then the strength coach is asked once per focus the plan uses
+(one paid call each, two on a retry) and its GM2 workout, in speediance-cli's plan
+format, goes in `plan_json` on every day of that focus. A failed strength call
+leaves those days with `plan_json` NULL and doesn't fail the plan; it needs her
+exercise shortlist (`python -m backend.exercise_catalog`). They aren't shown in the
+app or sent to the GM2 yet. It refuses before the paid call when a plan already
 exists (active or paused) or an old plan still has planned runs from the start
 date on. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
 
@@ -750,10 +758,12 @@ health conditions.
 - **Stale rule:** a build still running after 16 minutes (the Lambda stops at 15)
   shows `failed`, and the worker asks nothing for one. A Claude retry can use
   up the 900s limit (2 × 540s client timeout); `save_plan`'s single batch means
-  nothing is half-saved.
+  nothing is half-saved. The strength calls come after the save, so a timeout
+  there leaves the plan saved (shown `failed`, with strength days lacking exercises).
 - **Near 22:00:** a build finishing then can sync COROS at the same time as the
   nightly check.
-- **Cost:** one paid Opus call per build, two if the first reply fails the checks.
+- **Cost:** one paid Opus call per build, two if the first reply fails the checks,
+  plus one strength call per focus the plan's strength days use (two on a retry).
 - The goal (age, injuries) is kept in the run row for the worker only: never in
   a reply, a log or the async payload.
 
