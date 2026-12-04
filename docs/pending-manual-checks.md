@@ -300,3 +300,9 @@ https://github.com/jasmine-nguyen/cadence/pull/114
 1. [ ] **Skipped.** Skip a run (Too busy). After its day passes, Plan shows it "skipped", muted, and a long-press doesn't pick it up.
 2. [ ] **Missed.** A run the nightly check saved as missed shows "missed", muted; dragging another run onto that day is refused.
 3. [ ] **Paused.** Pause in a week with a missed and a skipped run: neither is in the on-hold list; later runs show "on hold".
+
+## Reminder alarm emails at most once a day (CAD-97)
+
+https://github.com/jasmine-nguyen/cadence/pull/115
+
+1. [ ] **After release.** CloudWatch → Alarms → cadence-reminder-errors shows a 1-day period; cadence-nightly-errors still 5 minutes.
