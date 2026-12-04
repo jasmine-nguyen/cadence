@@ -359,3 +359,11 @@ https://github.com/jasmine-nguyen/cadence/pull/123
 
 1. [ ] **Offline.** Airplane mode, open Settings → the "Couldn't reach Cadence" banner shows above Cycle.
 2. [ ] **Try again.** Network back on, tap Try again → "Last period start" and the Shoes row fill in, and the banner goes.
+
+## Plan-building screen tells the truth (CAD-102)
+
+https://github.com/jasmine-nguyen/cadence/pull/126
+
+1. [ ] **Watch upload failed.** Build a plan while COROS fails → the screen stays, last line "Your runs reach your watch at the 10pm sync." with a grey circle, and a Go to Today button that opens Today.
+2. [ ] **Normal build.** COROS works → Today opens on its own; no 10pm note.
+3. [ ] **Wording.** While building: "Shaping your plan around your goal and background." and "Setting your heart-rate zones".
