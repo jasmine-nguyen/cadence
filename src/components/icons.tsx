@@ -64,6 +64,7 @@ export {
   Plus,
   ListFilter,
   Ruler,
+  Dumbbell,
 } from 'lucide-react-native';
 
 type GlyphProps = {

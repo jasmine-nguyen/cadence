@@ -1,4 +1,4 @@
-import type { TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
+import type { StrengthDay, StrengthExercise, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout } from '@/state/data';
 import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
@@ -14,6 +14,8 @@ export interface TodayView {
   overview: { workoutsDone: number; workoutsTotal: number; minutesDone: number; minutesPlanned: number };
   /** Today's run; null on a rest day. */
   workout: TodayCard | null;
+  /** Today's strength day still to do (or done); null without one. */
+  strength: StrengthCard | null;
   /** Today's done run as shown on the completed card; null unless it's done. */
   result: { distance: string; time: string; pace: string } | null;
   /** The "Nice work" line after a done run. */
@@ -46,6 +48,33 @@ export interface TodayCard {
   metaLabel: string;
   /** The WHY TODAY briefing; null hides the panel. */
   why: string | null;
+}
+
+export interface StrengthCard {
+  title: string;
+  /** Only a strength day still to do can be skipped (not a done one). */
+  canSkip: boolean;
+  /** Each exercise's name and sets ("3 × 10 @ 5 kg"); empty until the coach has written the workout. */
+  exercises: { title: string; detail: string }[];
+}
+
+/** "3 × 10 @ 5 kg", runs of equal sets grouped ("2 × 10 @ 5 kg, 1 × 8 @ 6 kg"); bodyweight sets have no weight. */
+function exerciseDetail(exercise: StrengthExercise): string {
+  const groups: { count: number; reps: number; weight: number }[] = [];
+  for (const set of exercise.sets) {
+    const last = groups[groups.length - 1];
+    if (last && last.reps === set.reps && last.weight === set.weight) last.count += 1;
+    else groups.push({ count: 1, reps: set.reps, weight: set.weight });
+  }
+  return groups.map((g) => `${g.count} × ${g.reps}${g.weight ? ` @ ${g.weight} kg` : ''}`).join(', ');
+}
+
+function strengthFromReply(strength: StrengthDay): StrengthCard {
+  return {
+    title: strength.title,
+    canSkip: strength.status === 'today',
+    exercises: strength.exercises.map((exercise) => ({ title: exercise.title, detail: exerciseDetail(exercise) })),
+  };
 }
 
 /** "Wednesday 25 Nov". */
@@ -104,6 +133,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     progress: overview.workoutsTotal ? overview.workoutsDone / overview.workoutsTotal : 0,
     overview,
     workout: reply.workout ? cardFromReply(reply.workout, units) : null,
+    strength: reply.strength ? strengthFromReply(reply.strength) : null,
     result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
     briefing: (reply.state === 'completed' && reply.result.coachMessage) || DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
@@ -132,6 +162,7 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       metaLabel: seedWorkout.durationLabel,
       why: seedWorkout.why,
     },
+    strength: null,
     result: { distance: seedResult.distance, time: seedResult.time, pace: seedResult.pace },
     briefing: seedResult.briefing,
     paused: {

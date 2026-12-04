@@ -1,6 +1,7 @@
 """Moving one of her planned runs to another day of its Mon–Sun plan week from the app (POST /workouts/{id}/reschedule).
 
-A drop on a rest day moves the run; a drop on another planned run's day swaps the two. Every resulting date is on or
+A drop on a rest day moves the run; a drop on another planned run's day swaps the two. Saved strength days stay put
+and count for the week's rules: a run can't land on one, or next to a leg day. Every resulting date is on or
 after the earliest move day (`plan_pause.earliest_change_day`): tomorrow, or the day after from 22:00 Melbourne, since
 the watch only catches up at the nightly calendar sync. The week's rules are checked in plain code (no AI): a move
 that breaks one is refused and nothing is saved.
@@ -30,6 +31,7 @@ from backend.planned_workouts import (
     read_workout_for_copy,
     replace_all_or_fail,
 )
+from backend.strength_days import strength_rule_items
 from backend.weekly_split import read_weekly_split
 
 _CANT_MOVE = {"error": "can't move this run"}
@@ -41,12 +43,14 @@ _SOURCE_SQL = (
 )
 
 
-def _breaks_rules(database: Database, user_id: str, start: date, origin: date, moves: dict[str, date]) -> str | None:
-    """The code of the first week rule the moves newly break, or None. The week's planned and done runs count,
-    plus two days either side (three runs in a row across the edges)."""
+def _breaks_rules(database: Database, user_id: str, plan_id: str, start: date, origin: date,
+                  moves: dict[str, date]) -> str | None:
+    """The code of the first week rule the moves newly break, or None. The week's planned and done runs and the
+    plan's strength days count, plus two days either side (three runs in a row and leg days across the edges)."""
     monday = plan_week_start(start, origin)
-    held = read_held_workouts(database, user_id, (monday - timedelta(days=2)).isoformat(),
-                              (monday + timedelta(days=8)).isoformat())
+    first, last = (monday - timedelta(days=2)).isoformat(), (monday + timedelta(days=8)).isoformat()
+    held = read_held_workouts(database, user_id, first, last)
+    strength = strength_rule_items(database, user_id, plan_id, start, first, last)
 
     def items(moved: dict[str, date]) -> list[dict]:
         result = []
@@ -54,7 +58,7 @@ def _breaks_rules(database: Database, user_id: str, start: date, origin: date, m
             day = moved.get(row["id"], date.fromisoformat(row["scheduled_date"]))
             result.append({"date": day.isoformat(), "week": plan_week(start, day),
                            "session_type": row["session_type"], "title": row["title"] or ""})
-        return result
+        return result + strength
 
     broken = check_reschedule(items({}), items(moves), read_weekly_split(database, user_id))
     return broken[0][0] if broken else None
@@ -103,7 +107,7 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
             return 409, _CANT_MOVE
         moves[on_target[0]["id"]] = origin
 
-    rule = _breaks_rules(database, user_id, start, origin, moves)
+    rule = _breaks_rules(database, user_id, plan_id, start, origin, moves)
     if rule is not None:
         return 409, {"error": "breaks the week's rules", "rule": rule}
 

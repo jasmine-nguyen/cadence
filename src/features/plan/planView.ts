@@ -1,4 +1,4 @@
-import type { PlanReply, PlanReplyDay, PlanReplyExtra } from '@/api/server';
+import type { PlanReply, PlanReplyDay, PlanReplyExtra, StrengthDay } from '@/api/server';
 import { calendarDay, dayMonth, goalDateLabel, WEEKDAYS } from '@/state/dates';
 import { goalTitle } from '@/state/journey';
 import { PlanDay, PlanWeek, Units } from '@/state/types';
@@ -50,13 +50,25 @@ function extraMeta(extra: PlanReplyExtra, units: Units): string {
   return ['added', extra.distanceKm ? formatDistance(extra.distanceKm, units) : minutes].filter(Boolean).join(' · ');
 }
 
+/** A strength day's line: its exercises' names, else why there are none. */
+function strengthMeta(strength: StrengthDay): string {
+  if (strength.status === 'skipped') return 'skipped';
+  if (strength.status === 'onhold') return 'on hold';
+  if (!strength.exercises.length) return 'Strength · exercises not written yet';
+  return strength.exercises.map((exercise) => exercise.title).join(', ');
+}
+
 /**
  * A plan day, plus the runs outside the plan that day: a rest day with one shows it as its run card, a plan day
- * notes it. Only a run she added that isn't done yet opens (done runs are on Activities).
+ * notes it. A strength day is kept on any day (a run she added, or a run a resume moved, can share its date). Only a
+ * run she added that isn't done yet opens (done runs are on Activities).
  */
 function planDay(day: PlanReplyDay, units: Units): PlanDay {
   const d = calendarDay(day.date);
-  const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), id: day.id ?? null, isoDate: day.date };
+  const strength = day.strength
+    ? { title: day.strength.title, meta: strengthMeta(day.strength), status: day.strength.status }
+    : undefined;
+  const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), id: day.id ?? null, isoDate: day.date, strength };
   const [first] = day.extras;
   const addedRunId = day.extras.find((e) => e.status !== 'done')?.id;
   if (day.kind === 'rest') {
@@ -132,7 +144,8 @@ export function draggable(day?: PlanDay): boolean {
 /**
  * What to send when the run in row `from` is dropped on row `to`: the run's id and the new ISO date (the server
  * swaps it with a run already there), or null for a drop the server would refuse. Every resulting date must be on
- * or after `earliestChangeDate`, and a done or missed day, or one with a run she added, can't take a run.
+ * or after `earliestChangeDate`, and a done or missed day, or one with a run she added or a strength day, can't
+ * take a run.
  */
 export function dropMove(
   days: PlanDay[],
@@ -144,7 +157,7 @@ export function dropMove(
   const target = days[to];
   if (from === to || !draggable(source) || !source.id || !source.isoDate || !target?.isoDate) return null;
   if (target.isoDate < earliestChangeDate || target.status === 'done' || target.status === 'skipped') return null;
-  if (target.addedRunId) return null;
+  if (target.addedRunId || target.strength) return null;
   // A swap puts the target's run on the source's day, which must be late enough for the watch too.
   if (target.type !== 'rest' && source.isoDate < earliestChangeDate) return null;
   return { workoutId: source.id, date: target.isoDate };

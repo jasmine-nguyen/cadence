@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { Text } from '@/components';
-import { Check, Moon, Plus, RunFigure, GripDots } from '@/components/icons';
+import { Check, Dumbbell, Moon, Plus, RunFigure, GripDots } from '@/components/icons';
 import { titleCaseWeekday } from '@/state/dates';
 import { PlanDay } from '@/state/types';
 import { colors, radius as radii, alpha } from '@/theme';
@@ -65,6 +65,15 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
   // Missed or on hold: muted, never draggable.
   const isMuted = day.status === 'skipped' || day.status === 'onhold';
 
+  if (day.type === 'rest' && day.strength) {
+    return (
+      <View style={[styles.row, dimmed && styles.dim]}>
+        <DayColumn day={day} />
+        <StrengthCard strength={day.strength} />
+      </View>
+    );
+  }
+
   if (day.type === 'rest') {
     return (
       <View style={[styles.row, dimmed && styles.dim]}>
@@ -86,42 +95,76 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
       : colors.cardInset;
   const iconColor = day.type === 'long' ? colors.gold : isToday ? colors.accentCyan : colors.textSecondary;
 
+  const runCard = (
+    <Pressable onLongPress={onLongPress} delayLongPress={220} style={[styles.card, isToday && styles.cardToday]}>
+      <View style={[styles.tile, { backgroundColor: tileColor }]}>
+        {isDone ? (
+          <Check size={18} color={colors.onAccent} strokeWidth={2.6} />
+        ) : (
+          <RunFigure size={17} color={iconColor} strokeWidth={1.9} />
+        )}
+      </View>
+      <View style={styles.cardText}>
+        <View style={styles.titleRow}>
+          <Text variant="cardTitle" weight={isToday ? '700' : '600'} style={styles.title}>
+            {day.title}
+          </Text>
+          {isToday && (
+            <View style={styles.todayChip}>
+              <Text variant="overline" weight="700" color="accentCyan" style={styles.todayChipText}>
+                Today
+              </Text>
+            </View>
+          )}
+        </View>
+        {day.meta ? (
+          <Text variant="meta" color="textSecondary">
+            {day.meta}
+          </Text>
+        ) : null}
+      </View>
+      {showGrip && !isDone && !isMuted ? <GripDots size={16} color={colors.textMuted} /> : null}
+    </Pressable>
+  );
+
+  // A run sharing its day with a strength day (one she added, or a run a resume moved) shows both.
+  if (day.strength) {
+    return (
+      <View style={[styles.row, dimmed && styles.dim]}>
+        <DayColumn day={day} />
+        <View style={styles.stack}>
+          <View style={isMuted && styles.dim}>{runCard}</View>
+          <StrengthCard strength={day.strength} />
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.row, (dimmed || isMuted) && styles.dim]}>
       <DayColumn day={day} />
-      <Pressable
-        onLongPress={onLongPress}
-        delayLongPress={220}
-        style={[styles.card, isToday && styles.cardToday]}
-      >
-        <View style={[styles.tile, { backgroundColor: tileColor }]}>
-          {isDone ? (
-            <Check size={18} color={colors.onAccent} strokeWidth={2.6} />
-          ) : (
-            <RunFigure size={17} color={iconColor} strokeWidth={1.9} />
-          )}
-        </View>
-        <View style={styles.cardText}>
-          <View style={styles.titleRow}>
-            <Text variant="cardTitle" weight={isToday ? '700' : '600'} style={styles.title}>
-              {day.title}
-            </Text>
-            {isToday && (
-              <View style={styles.todayChip}>
-                <Text variant="overline" weight="700" color="accentCyan" style={styles.todayChipText}>
-                  Today
-                </Text>
-              </View>
-            )}
-          </View>
-          {day.meta ? (
-            <Text variant="meta" color="textSecondary">
-              {day.meta}
-            </Text>
-          ) : null}
-        </View>
-        {showGrip && !isDone && !isMuted ? <GripDots size={16} color={colors.textMuted} /> : null}
-      </Pressable>
+      {runCard}
+    </View>
+  );
+}
+
+/** A strength day's card: dumbbell, title and its exercises line; muted once skipped, on hold or past. */
+function StrengthCard({ strength }: { strength: NonNullable<PlanDay['strength']> }) {
+  const today = strength.status === 'today';
+  const muted = strength.status === 'skipped' || strength.status === 'onhold' || strength.status === 'past';
+  return (
+    <View style={[styles.card, today && styles.cardToday, muted && styles.dim]}>
+      <View style={[styles.tile, { backgroundColor: today ? alpha.cyanTile : colors.cardInset }]}>
+        <Dumbbell size={17} color={today ? colors.accentCyan : colors.textSecondary} strokeWidth={1.9} />
+      </View>
+      <View style={styles.cardText}>
+        <Text variant="cardTitle" weight={today ? '700' : '600'} style={styles.title}>
+          {strength.title}
+        </Text>
+        <Text variant="meta" color="textSecondary">
+          {strength.meta}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -129,6 +172,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   dim: { opacity: 0.4 },
+  stack: { flex: 1, gap: 6 },
   dayCol: { width: 34, alignItems: 'center' },
   weekday: { fontSize: 10, marginBottom: 1 },
   card: {

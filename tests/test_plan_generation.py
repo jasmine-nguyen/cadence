@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import calendar_sync, db, plan_generation
+from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
@@ -18,6 +19,7 @@ from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
 from tests.support.plan_replies import plan_with_strength, plan_with_workout, sample_plan
+from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, sample_upper_core_reply
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -167,7 +169,7 @@ HEALTH = {"age": 47, "health_conditions": ["asthma"]}
     (TODAY, {"age": 10}, ("2026-11-30", 10)),
     (TODAY, {"age": 100}, ("2026-11-30", 10)),
     (TODAY, {"runs_per_week_now": 0}, ("2026-11-30", 10)),
-    (TODAY, {"strength_days": 2}, "strength workouts"),
+    (TODAY, {"strength_days": 2}, ("2026-11-30", 10)),  # strength days within the one-rest-day rule
     (TODAY, {"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
     (TODAY, {"target_date": "2027-05-31"}, "target_date"),  # one day into week 27: over the 26-week limit
     (TODAY, {"target_date": "next spring"}, "target_date"),
@@ -188,7 +190,7 @@ HEALTH = {"age": 47, "health_conditions": ["asthma"]}
     (TODAY, {"goal": "5K"}, "goal"),
     (TODAY, {"goal": None}, "goal"),
 ], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "sunday", "monday", "target_is_start",
-        "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_waits", "target_before_start",
+        "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_days", "target_before_start",
         "target_27th_week", "target_not_a_date", "target_a_number", "bad_background", "bad_runs_now", "runs_now_yes",
         "runs_now_fraction", "runs_now_blank", "bad_age", "age_9", "age_fraction", "conditions_not_a_list",
         "condition_not_text", "injuries_not_a_list", "no_rest_day", "run_days_blank", "goal_capitalised",
@@ -383,16 +385,16 @@ def _exit_code(argv):
 
 
 # A checked plan is saved in one go: one active plan with its split and rationale, and one planned row per run with
-# heart-rate watch steps the calendar sync can read. Strength workouts aren't built yet, so they're left out.
-def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_leaving_strength_out(backend_db):
+# heart-rate watch steps the calendar sync can read. Strength days are saved apart, never as runs.
+def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_and_strength_days_apart(backend_db):
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
     plan = plan_with_strength("2026-11-24", "Upper body/core")
 
-    plan_id, saved, skipped_strength = plan_generation.save_plan(
+    plan_id, saved, strength_saved = plan_generation.save_plan(
         database, user_id, sample_goal(), plan, datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
 
-    assert (saved, skipped_strength) == (40, 1), backend_name
+    assert (saved, strength_saved) == (40, 1), backend_name
     [row] = database.execute(
         "SELECT id, goal_type, target_date, days_per_week, strength_days_per_week, status, start_date, weeks_total,"
         " rationale FROM plans WHERE user_id = ?", (user_id,))
@@ -696,3 +698,236 @@ def test_run_generation_refuses_a_plan_that_appeared_after_the_build_started(bac
     assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
         {"status": "failed"}]
     assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == [{"id": plan_id}]
+
+
+def _plan_with_upper_core_days() -> dict:
+    """The sample plan with one upper-body/core strength day in each of weeks 1 and 2 (Tuesday, Thursday)."""
+    plan = plan_with_strength("2026-11-24", "Upper body and core")
+    second = plan_with_strength("2026-12-03", "Core strength")
+    plan["workouts"] += [w for w in second["workouts"] if w["session_type"] == "strength"]
+    plan["workouts"].sort(key=lambda workout: workout["date"])
+    return plan
+
+
+# A plan with strength days saves each one, with its focus, in the strength-workouts table, and asks the coach once
+# per focus the plan uses (here only upper body/core: one extra call for two days). Both days of that focus get the
+# GM2 workout, named `Cadence · <title>`. A failed strength call doesn't fail the build: the plan and its runs are
+# saved and synced, and the strength days stay without exercises (nothing fills them in yet).
+@pytest.mark.parametrize("strength_reply, workout_ids", [
+    (json.dumps(sample_upper_core_reply()), [206, 204, 205]),
+    ("{not json", None),
+], ids=["coach_writes_the_workout", "strength_call_fails"])
+def test_run_generation_saves_each_strength_day_with_its_focus_and_one_coach_workout_per_focus(
+        backend_db, monkeypatch, capsys, strength_reply, workout_ids):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
+    goal = sample_goal(strength_days=1, injuries=["left knee"], age=34, health_conditions=["asthma"])
+    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+    client = FakeClient(texts=[json.dumps(_plan_with_upper_core_days()), strength_reply])
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    [run] = database.execute("SELECT status, plan_id FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert run["status"] == "done", backend_name
+    assert len(client.calls) == (2 if workout_ids else 3)  # the plan, then upper body/core (retried once on failure)
+    [plan] = database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (run["plan_id"],))
+    assert plan == {"strength_days_per_week": 1}
+    assert len(_saved_workouts(database, user_id)) == 40  # the runs, as before
+    rows = database.execute(
+        "SELECT plan_id, scheduled_date, focus, title, status, plan_json FROM strength_workouts WHERE user_id = ?"
+        " ORDER BY scheduled_date", (user_id,))
+    assert [(r["plan_id"], r["scheduled_date"], r["focus"], r["title"], r["status"]) for r in rows] == [
+        (run["plan_id"], "2026-11-24", "upper_core", "Upper body and core", "planned"),
+        (run["plan_id"], "2026-12-03", "upper_core", "Core strength", "planned")]
+    for row in rows:
+        if workout_ids is None:
+            assert row["plan_json"] is None
+            continue
+        gm2_workout = json.loads(row["plan_json"])
+        assert gm2_workout["name"] == "Cadence · Upper body and core"
+        assert [exercise["id"] for exercise in gm2_workout["exercises"]] == workout_ids
+    output = capsys.readouterr()
+    for private in ("knee", "asthma"):
+        assert private not in output.out + output.err
+
+
+def _seed_shortlist(database, user_id):
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
+
+
+def _strength_rows(database, user_id):
+    return {row["scheduled_date"]: row for row in database.execute(
+        "SELECT scheduled_date, focus, plan_json FROM strength_workouts WHERE user_id = ?", (user_id,))}
+
+
+def _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id) -> str:
+    """Saves the sample plan plus a leg day (Tue 24 Nov) and an upper-body/core day (Thu 26 Nov). Returns its id."""
+    plan = plan_with_strength("2026-11-24", "Legs and glutes")
+    plan["workouts"] += [w for w in plan_with_strength("2026-11-26", "Upper body and core")["workouts"]
+                         if w["session_type"] == "strength"]
+    plan_id, _, strength_saved = plan_generation.save_plan(
+        database, user_id, sample_goal(strength_days=2), plan, datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+    assert strength_saved == 2
+    return plan_id
+
+
+# [A1] One coach call per focus, and each focus's workout lands only on its own days. A focus whose reply fails the
+# checks twice leaves its days without exercises while the other focus is still written.
+@pytest.mark.parametrize("texts, expected_names, calls", [
+    ([json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())],
+     {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}, 2),
+    (["{not json", "{not json", json.dumps(sample_upper_core_reply())],
+     {"2026-11-24": None, "2026-11-26": "Cadence · Upper body and core"}, 3),
+], ids=["both_foci_written", "legs_fails_upper_core_still_written"])
+def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_days(
+        backend_db, capsys, texts, expected_names, calls):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+    client = FakeClient(texts=texts)
+
+    plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build", client)
+
+    assert len(client.calls) == calls, backend_name
+    rows = _strength_rows(database, user_id)
+    assert {day: row["focus"] for day, row in rows.items()} == {"2026-11-24": "legs", "2026-11-26": "upper_core"}
+    assert {day: row["plan_json"] and json.loads(row["plan_json"])["name"] for day, row in rows.items()} == \
+        expected_names
+    err = capsys.readouterr().err
+    assert ("legs strength workout failed" in err) == (expected_names["2026-11-24"] is None)
+
+
+# [A2] Without her shortlist saved, a plan with strength days still builds and syncs; the strength coach isn't paid
+# for (refused before the call) and the strength days are saved without exercises.
+def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_the_strength_coach(
+        backend_db, monkeypatch, capsys):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc))
+    client = FakeClient(text=json.dumps(plan_with_strength("2026-11-24", "Upper body and core")))
+    synced = []
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: synced.append(args[2]))
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert len(client.calls) == 1, backend_name  # the plan only
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
+        {"status": "done"}]
+    assert synced == [user_id]
+    rows = _strength_rows(database, user_id)
+    assert {day: (row["focus"], row["plan_json"]) for day, row in rows.items()} == {
+        "2026-11-24": ("upper_core", None)}
+    output = capsys.readouterr()
+    assert "upper_core strength workout failed" in output.err
+    assert "1 strength days saved" in output.out
+
+
+# [A3] Sign-off Q3: the coach writes one workout per focus for the whole plan, then plain code eases them on bad
+# days. A build on a period day (or with poor recovery) must still store the normal workout, not bake that day's
+# ease-off caps into every strength day of the plan.
+def test_write_strength_workouts_stores_the_normal_workout_even_when_built_on_an_eased_day(backend_db):
+    from backend.menstrual_cycle import add_period_start
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    add_period_start(database, user_id, date(2026, 11, 18), datetime.now(timezone.utc))  # today: period day 1
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+    database.execute("DELETE FROM strength_workouts WHERE focus = 'legs'")
+    client = FakeClient(texts=[json.dumps(sample_upper_core_reply())])  # 3 sets on two exercises: not eased
+
+    plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build", client)
+
+    assert len(client.calls) == 1, backend_name
+    [row] = _strength_rows(database, user_id).values()
+    assert row["plan_json"] is not None
+
+
+# [A4] A plan finished by hand can leave planned strength days, like planned runs: the build must refuse before the
+# paid call (as it does for runs), not pay for a plan and then fail to save it on the one-strength-day-a-day index.
+def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_planned_strength_day(backend_db):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    old_plan = new_id()
+    database.batch([plan_row(old_plan, user_id, status="finished"), (
+        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, status, created_at)"
+        " VALUES (?, ?, ?, '2026-11-24', 'upper_core', 'Upper body and core', 'planned', '2026-11-01T00:00:00')",
+        (new_id(), user_id, old_plan))])
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc))
+    client = FakeClient(text=json.dumps(plan_with_strength("2026-11-24", "Upper body and core")))
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert client.calls == [], backend_name
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
+        {"status": "failed"}]
+
+
+# A plan using both foci gets one coach call each, and every strength day gets its own focus's workout. The order is
+# the command's: save, COROS sync, done, then the strength coach, so a strength timeout never turns a saved plan
+# into a failed build.
+def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backend_db, monkeypatch):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan = plan_with_strength("2026-11-24", "Legs and glutes")
+    plan["workouts"] += [w for w in plan_with_strength("2026-11-26", "Upper body and core")["workouts"]
+                         if w["session_type"] == "strength"]
+    plan["workouts"].sort(key=lambda workout: workout["date"])
+    # The plan reply itself is tested above; here it's taken as checked so both foci reach the strength coach.
+    monkeypatch.setattr(plan_generation, "generate_plan", lambda *args, **kwargs: {"ok": True, "plan": plan})
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
+    steps, written_at_sync, status_at_strength = [], [], []
+    set_step = plan_generation_runs.set_step
+    monkeypatch.setattr(plan_generation_runs, "set_step",
+                        lambda db_, run, step, now: (steps.append(step), set_step(db_, run, step, now)))
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: written_at_sync.append(
+        sorted(row["focus"] for row in database.execute(
+            "SELECT focus FROM strength_workouts WHERE user_id = ? AND plan_json IS NOT NULL", (user_id,)))))
+    client = FakeClient(texts=[json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())])
+    write = plan_generation.write_strength_workouts
+    monkeypatch.setattr(plan_generation, "write_strength_workouts", lambda *args, **kwargs: (
+        status_at_strength.append(database.execute(
+            "SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"]),
+        write(*args, **kwargs)))
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert run["status"] == "done", backend_name
+    assert len(client.calls) == 2
+    assert steps == ["paces", "scheduling", "syncing"]
+    assert written_at_sync == [[]]  # nothing written yet at the sync
+    assert status_at_strength == ["done"]
+    names = {day: json.loads(row["plan_json"])["name"] for day, row in _strength_rows(database, user_id).items()}
+    assert names == {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}
+
+
+# The command keeps the app build's order: save, COROS sync, then the strength coach. A failed sync still writes the
+# strength workouts (then the command reports the sync failure).
+@pytest.mark.parametrize("sync_error, code", [(None, 0), (RuntimeError("secret-token"), 1)],
+                         ids=["synced", "sync_fails"])
+def test_main_writes_the_strength_workouts_after_the_coros_sync(
+        backend_db, env_claude_key, tmp_path, monkeypatch, sync_error, code):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    config, _, synced = _wire_main(database, tmp_path, monkeypatch, {"ok": True, "plan": plan_with_strength(
+        "2026-11-26", "Upper body and core")}, sync_error=sync_error)
+    order = []
+    monkeypatch.setattr(plan_generation, "write_strength_workouts",
+                        lambda *args, **kwargs: order.append(("strength", len(synced))))
+
+    assert _exit_code(["--config", str(config)]) == code, backend_name
+
+    assert order == [("strength", 1)]  # after the one sync

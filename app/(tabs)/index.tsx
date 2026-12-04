@@ -4,7 +4,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
-import type { WeatherCondition } from '@/api/server';
+import { skipStrengthDay, type WeatherCondition } from '@/api/server';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import {
   PlannedWorkoutCard,
@@ -12,6 +12,7 @@ import {
   ErrorWorkoutCard,
   NiceWorkCard,
   PlanCompleteCard,
+  StrengthWorkoutCard,
 } from '@/features/today/WorkoutCards';
 import {
   WeekOverviewCard,
@@ -24,9 +25,12 @@ import {
 import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
+import { SkipSheet } from '@/features/workout/SkipSheet';
+import { useSkip } from '@/features/workout/useSkip';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
+import { SkipReason } from '@/state/types';
 import { watchSyncStatus } from '@/state/watchSync';
 import { conditionIcon, weatherChip } from '@/state/weather';
 import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
@@ -90,6 +94,13 @@ export default function Today() {
     settings,
   } = useStore();
   const { resume, busy: resuming } = usePlanPause();
+  // Saved as skipped → Today reloads and the strength card goes.
+  const strengthId = today && today.state !== 'empty' ? today.strength?.id : undefined;
+  const strengthSkip = useSkip(
+    strengthId ? (reason: SkipReason) => skipStrengthDay(strengthId, reason) : undefined,
+    () => void loadToday(),
+    "This strength day can't be skipped any more",
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -155,9 +166,10 @@ export default function Today() {
                 <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />
                 <WatchGuidance style={styles.watchHint} />
               </>
-            ) : (
+            ) : view.strength ? null : (
               <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
             )}
+            {view.strength ? <StrengthWorkoutCard strength={view.strength} onSkip={strengthSkip.show} /> : null}
             <WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />
           </ScreenScroll>
         </>
@@ -291,6 +303,13 @@ export default function Today() {
   return (
     <View style={styles.root}>
       {content}
+      <SkipSheet
+        visible={strengthSkip.open}
+        onDismiss={strengthSkip.close}
+        onConfirm={strengthSkip.confirm}
+        busy={strengthSkip.busy}
+        error={strengthSkip.error}
+      />
       {__DEV__ && <TodayStateSwitcher />}
     </View>
   );

@@ -107,6 +107,17 @@ def workout_row(
     )
 
 
+def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs and glutes", plan_json=None,
+                         status="planned", strength_id=None):
+    """A strength_workouts row (`plan_json`: the GM2 workout in speediance-cli's plan format, or None)."""
+    return (
+        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, plan_json,"
+        " status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (strength_id or new_id(), user_id, plan_id, day, focus, title, "Keeps her legs strong for running.",
+         plan_json, status, CREATED_AT),
+    )
+
+
 def feedback_row(user_id, workout_id, felt, note=None):
     return (
         "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",

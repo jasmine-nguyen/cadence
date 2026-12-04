@@ -1,6 +1,6 @@
 """The Plan screen's reply (GET /plan): the whole plan as Mon–Sun weeks with each day's run and status,
 each week's name, and done/total counts over the whole plan. Each day's `extras` are her runs outside the plan
-(ones she added, done one-offs); the totals stay plan-only.
+(ones she added, done one-offs) and `strength` her strength day (or None); the totals stay plan runs only.
 
 Read-only, and imports only the database and planned-workout helpers so the app server's cold
 start stays free of COROS and Claude.
@@ -17,26 +17,36 @@ from backend.planned_workouts import (
     read_current_plan,
     read_plan_workouts,
 )
+from backend.strength_days import read_strength_days, strength_reply
 
 # Older plans saved no week names: the phase stands in when one was saved.
 _PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
 _DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
 
 
+def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
+    """A run's or strength day's status on the Plan screen."""
+    if row["status"] == "done":
+        return "done"
+    if paused_on is not None and day >= paused_on:
+        return "onhold"
+    if row["status"] in ("missed", "skipped"):
+        return "skipped"
+    return "today" if day == today else "upcoming"
+
+
+def _strength_status(row: dict, day: date, today: date, paused_on: date | None) -> str:
+    """A strength day's status: a run's, except a past day still planned is `past` (shown muted). Nothing marks
+    strength days done or missed yet, so it isn't `upcoming` and isn't called missed either."""
+    status = _status(row, day, today, paused_on)
+    return "past" if status == "upcoming" and day < today else status
+
+
 def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> dict:
     if row is None:
         return {"id": None, "date": day.isoformat(), "kind": "rest", "title": None, "minutes": None, "distanceKm": None,
                 "status": "upcoming"}
-    if row["status"] == "done":
-        status = "done"
-    elif paused_on is not None and day >= paused_on:
-        status = "onhold"
-    elif row["status"] in ("missed", "skipped"):
-        status = "skipped"
-    elif day == today:
-        status = "today"
-    else:
-        status = "upcoming"
+    status = _status(row, day, today, paused_on)
     minutes = planned_minutes(row)
     return {
         "id": row["id"],
@@ -82,6 +92,8 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     # Weeks past the plan's end (after a resume) have no name.
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
     extras = read_ad_hoc_workouts(database, user_id, start.isoformat(), last_day.isoformat())
+    strength_rows = read_strength_days(database, user_id, plan["id"], start.isoformat(), last_day.isoformat(),
+                                       ("planned", "done", "skipped"))
 
     weeks = []
     for number in range(1, weeks_count + 1):
@@ -91,9 +103,12 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         for offset in range(7):
             day = first_day + timedelta(days=offset)
             day_rows = [row for row in rows if row["scheduled_date"] == day.isoformat()]
+            strength = pick_day_workout([row for row in strength_rows if row["scheduled_date"] == day.isoformat()],
+                                        _DAY_PREFERENCE)
             days.append({
                 **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
                 "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
+                "strength": strength and strength_reply(strength, _strength_status(strength, day, today, paused_on)),
             })
         weeks.append({
             "number": number,

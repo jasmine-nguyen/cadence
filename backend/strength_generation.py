@@ -1,0 +1,113 @@
+"""The strength coach: one GM2 strength session (legs, or upper body and core) from her saved shortlist,
+checked in plain code (`plan_validation.check_strength_workout`, one retry) and given in speediance-cli's plan
+format. The coach sees her recovery and cycle summaries only (never values or dates); none of it is printed, and
+neither is the coach's rationale (it could quote them): the command prints the workout only.
+
+Run from the repo root to print a sample for review (nothing is saved or sent to the machine):
+
+    python -m backend.strength_generation --focus legs|upper_core [--ease-off] [--user-id ID] [--speediance-dry-run]
+
+Cost: one paid Claude call, two when the first reply fails the checks. `--speediance-dry-run` passes the
+workout through `speediance-cli push --dry-run`, which checks the format without creating a workout.
+"""
+
+import argparse
+import sys
+from datetime import date, datetime, timedelta
+from itertools import groupby
+
+from backend.cli_errors import cli_failures, resolve_user_id
+from backend.coros_client import CADENCE_WORKOUT_PREFIX, MELBOURNE
+from backend.db import Database, backend_name, connect
+from backend.exercise_catalog import format_catalog_for_prompt, read_exercise_catalog
+from backend.menstrual_cycle import read_period_starts, summarise_cycle
+from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
+from backend.secrets import get_secrets
+from backend.speediance_client import SpeedianceCliError, push_plan
+from backend.workout_planner import STRENGTH_FOCUSES, format_failure
+from backend.workout_planners.claude import ask_claude
+
+# shortcut: each attachment's cautious default is also its ceiling until a later card reads what she lifted.
+STARTING_WEIGHTS_KG = {"barbell": 10, "dual_handles": 5, "single_handle": 3, "tricep_rope": 5, "bodyweight": 0}
+
+
+class EmptyShortlistError(ValueError):
+    """No saved shortlist: the coach would have nothing to choose from."""
+
+
+def build_strength_request(database: Database, user_id: str, focus: str, today: date, ease_off: bool = False,
+                           for_whole_plan: bool = False) -> dict:
+    """What the strength coach and the checks need. `exercises_by_id` is for the checks only.
+    The session is eased when asked, on poor recovery or in her cycle's easy window. A plan's standing workout
+    (`for_whole_plan`) ignores today's recovery and cycle: one bad day mustn't ease every strength day of the plan."""
+    rows = read_exercise_catalog(database, user_id)
+    if not rows:
+        raise EmptyShortlistError("no exercise shortlist saved; run python -m backend.exercise_catalog first")
+    recovery = cycle = None
+    if not for_whole_plan:
+        signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+        recovery = summarise_recovery(signals, today)
+        cycle = summarise_cycle(read_period_starts(database, user_id), today)
+    return {
+        "focus": focus,
+        "catalog": format_catalog_for_prompt(rows),
+        "exercises_by_id": {row["exercise_id"]: row for row in rows},
+        "starting_weights_kg": dict(STARTING_WEIGHTS_KG),
+        "recovery": recovery,
+        "cycle": cycle,
+        "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),
+    }
+
+
+def generate_strength_workout(creds: dict, request: dict, client=None) -> dict:
+    """Ask the coach. Returns {ok, status, workout?, error_type?, problems?, usage, duration_ms}; never raises."""
+    return ask_claude(creds, lambda planner: planner.generate_strength_workout(request), client)
+
+
+def to_speediance_plan(workout: dict) -> dict:
+    """The checked workout in speediance-cli's plan format (`speediance_client.push_plan`)."""
+    return {"name": CADENCE_WORKOUT_PREFIX + workout["title"], "exercises": workout["exercises"]}
+
+
+def format_strength_workout(plan: dict) -> str:
+    """The plan as lines: its name, then each exercise's sets (`3 × 10 @ 8 kg, rest 90 s`)."""
+    lines = [plan["name"]]
+    for exercise in plan["exercises"]:
+        groups = [f"{len(list(same))} × {reps} @ {weight:g} kg, rest {rest} s"
+                  for (reps, weight, rest), same in groupby(exercise["sets"],
+                                                            lambda s: (s["reps"], s["weight"], s["rest"]))]
+        lines.append(f"  {exercise['id']} {exercise['title']}: {'; '.join(groups)}")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Print a sample GM2 strength workout from the coach (paid call).")
+    parser.add_argument("--focus", choices=STRENGTH_FOCUSES, required=True)
+    parser.add_argument("--ease-off", action="store_true", help="ease the session off whatever her data says")
+    parser.add_argument("--user-id", help="whose shortlist (default: the only user)")
+    parser.add_argument("--speediance-dry-run", action="store_true",
+                        help="also pass it through speediance-cli's dry run (creates nothing)")
+    args = parser.parse_args(argv)
+    safe_errors = (EmptyShortlistError, SpeedianceCliError)
+    with cli_failures(safe_errors=safe_errors, prefix="strength_generation: ") as stage:
+        secrets = get_secrets()
+        database = connect(secrets)
+        print(f"database: {backend_name(database)}")
+        user_id = resolve_user_id(database, args.user_id)
+        request = build_strength_request(database, user_id, args.focus, datetime.now(MELBOURNE).date(),
+                                         args.ease_off)
+        stage.name = "Claude"
+        result = generate_strength_workout(secrets, request)
+        if not result["ok"]:
+            print(format_failure("No strength workout", result))
+            sys.exit(1)
+        plan = to_speediance_plan(result["workout"])
+        print(format_strength_workout(plan))
+        if args.speediance_dry_run:
+            stage.name = "Speediance dry run"
+            push_plan(secrets, plan, dry_run=True)  # its reply holds her user id: never printed
+            print("accepted by speediance-cli dry run")
+
+
+if __name__ == "__main__":
+    main()

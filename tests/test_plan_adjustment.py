@@ -18,7 +18,8 @@ from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, sa
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
-from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, strength_workout_row
+from tests.support.core_rows import user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -742,17 +743,26 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
 ], ids=["window_ends_mid_week", "window_ends_on_the_last_day"])
 def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_past_the_coming_7_days(
         backend_db, today, later):
-    # Ad-hoc runs and next plan week's runs stay out.
+    # Ad-hoc runs and next plan week's runs stay out. Strength days run one day past the plan week (a leg day on
+    # Mon 7 Dec rules out a run on Sun 6, the last day a run can move to when the window ends there); a skipped one
+    # and one two days past stay out.
     database, user_id, plan_id, _ = _seeded(
         backend_db, ("wed", "2026-12-02", "planned"), ("adhoc", "2026-12-03", "planned", "easy_run", False),
         ("next_week", "2026-12-07", "planned"))
     database.execute("UPDATE plans SET days_per_week = 3, strength_days_per_week = 1 WHERE id = ?", (plan_id,))
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-12-04"),
+                    strength_workout_row(user_id, plan_id, day="2026-12-05", status="skipped"),
+                    strength_workout_row(user_id, plan_id, day="2026-12-07"),
+                    strength_workout_row(user_id, plan_id, day="2026-12-08")])
     client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
 
     assert _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client, today=today).ok
     data = _nightly_data(client.calls[0])
 
     assert (data["weekly_split"], data["later_in_plan_week"]) == ({"run_days": 3, "strength_days": 1}, later)
+    assert data["strength_days"] == [
+        {"date": "2026-12-04", "week": 3, "session_type": "strength", "title": "Legs and glutes"},
+        {"date": "2026-12-07", "week": 4, "session_type": "strength", "title": "Legs and glutes"}]
 
 
 def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_with_nothing_saved(
