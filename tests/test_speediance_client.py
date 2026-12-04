@@ -28,24 +28,25 @@ SECRET = {
 
 
 class _FakeCli:
-    """Stands in for subprocess.run on speediance-cli: records the call, prints the user id like login does."""
+    """Stands in for subprocess.run on speediance-cli: records the call, prints the user id like login does.
 
-    def __init__(self, returncode=0, stdout="Logged in as user 4242-secret-user-id\n"):
+    With `read_cwd`, it also keeps `{name: text}` of the working folder's files at each call.
+    """
+
+    def __init__(self, returncode=0, stdout="Logged in as user 4242-secret-user-id\n", read_cwd=False):
         self.returncode = returncode
         self.stdout = stdout
+        self.read_cwd = read_cwd
         self.calls = []
-        self.files_in_cwd = []  # {name: text} of the working dir at each call
+        self.files_in_cwd = []
 
     def __call__(self, args, **kwargs):
         self.calls.append((list(args), kwargs))
-        cwd = kwargs.get("cwd")
-        self.files_in_cwd.append(
-            {p.name: p.read_text() for p in Path(cwd).iterdir() if p.is_file()} if cwd else {}
-        )
+        if self.read_cwd:
+            self.files_in_cwd.append({p.name: p.read_text() for p in Path(kwargs["cwd"]).iterdir() if p.is_file()})
         return subprocess.CompletedProcess(
             args, self.returncode, stdout=self.stdout, stderr="warn: user 4242-secret-user-id"
         )
-
 
 
 def _fake_tool(monkeypatch, tmp_path):
@@ -107,13 +108,10 @@ def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_
 
 
 def test_a_login_timeout_raises_a_fixed_error_without_the_captured_output(monkeypatch, tmp_path):
-    tool = _fake_tool(monkeypatch, tmp_path)
-
-    def hangs(args, **kwargs):
-        raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="secret-user-id")
+    _fake_tool(monkeypatch, tmp_path)
 
     with pytest.raises(speediance_client.SpeedianceCliError) as err:
-        speediance_client.check_login(SECRET, run=hangs)
+        speediance_client.check_login(SECRET, run=_hangs)
 
     assert str(err.value) == "speediance-cli login timed out"
     assert err.value.__cause__ is None and err.value.__suppress_context__
@@ -165,6 +163,14 @@ SPEEDIANCE_ENV_KEYS = {
 }
 
 
+@pytest.fixture
+def tool(monkeypatch, tmp_path):
+    """The bundled-tool stand-in, with the Lambda-like environment set."""
+    for name, value in BASE_ENV.items():
+        monkeypatch.setenv(name, value)
+    return _fake_tool(monkeypatch, tmp_path)
+
+
 def _assert_ran_in_a_removed_temp_dir(kwargs):
     cwd = Path(kwargs["cwd"]).resolve()
     assert cwd.parent == Path(tempfile.gettempdir()).resolve()
@@ -173,25 +179,34 @@ def _assert_ran_in_a_removed_temp_dir(kwargs):
     return cwd
 
 
-def test_library_push_and_workouts_run_with_json_in_a_temp_dir_and_fail_with_fixed_errors(
-    monkeypatch, tmp_path, capsys
-):
-    tool = _fake_tool(monkeypatch, tmp_path)
-    for name, value in BASE_ENV.items():
-        monkeypatch.setenv(name, value)
+def _hangs(args, **kwargs):
+    raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="4242-secret-user-id")
 
-    # library: the forced catalogue write goes to the temp dir, the printed catalogue comes back
+
+_CALLS = {
+    "library": lambda run: speediance_client.get_library(SECRET, run=run),
+    "push": lambda run: speediance_client.push_plan(SECRET, PLAN, run=run),
+    "workouts": lambda run: speediance_client.get_workouts(SECRET, 7, run=run),
+}
+
+
+def test_get_library_writes_its_catalogue_file_in_a_temp_dir_and_returns_the_printed_catalogue(tool):
     cli = _FakeCli(stdout=json.dumps(CATALOGUE))
+
     assert speediance_client.get_library(SECRET, run=cli) == CATALOGUE
+
     args, kwargs = cli.calls[0]
     cwd = _assert_ran_in_a_removed_temp_dir(kwargs)
     assert [str(a) for a in args[:4]] == [str(tool), "library", "--json", "--out"]
     assert Path(args[4]).resolve() == cwd / "library.json" and len(args) == 5
 
-    # push, dry run: the plan is written to plan.json in the temp dir and --dry-run is added
+
+def test_push_plan_dry_run_writes_the_plan_to_a_temp_file_and_adds_the_flag(tool):
     payload = {"name": "Cadence · Strength A", "actionLibraryList": []}
-    cli = _FakeCli(stdout=json.dumps(payload))
+    cli = _FakeCli(stdout=json.dumps(payload), read_cwd=True)
+
     assert speediance_client.push_plan(SECRET, PLAN, dry_run=True, run=cli) == payload
+
     args, kwargs = cli.calls[0]
     cwd = _assert_ran_in_a_removed_temp_dir(kwargs)
     assert [str(a) for a in args[:2]] == [str(tool), "push"]
@@ -199,61 +214,74 @@ def test_library_push_and_workouts_run_with_json_in_a_temp_dir_and_fail_with_fix
     assert sorted(args[3:]) == ["--dry-run", "--json"]
     assert json.loads(cli.files_in_cwd[0]["plan.json"]) == PLAN
 
-    # push, real: no --dry-run; the server's reply may be null
-    cli = _FakeCli(stdout="null")
-    assert speediance_client.push_plan(SECRET, PLAN, run=cli) is None
-    args, _ = cli.calls[0]
-    assert args[3:] == ["--json"]
 
-    # workouts: --days N, rows returned; days < 1 refused before running
+def test_a_real_push_has_no_dry_run_flag_and_may_return_null(tool):
+    cli = _FakeCli(stdout="null")
+
+    assert speediance_client.push_plan(SECRET, PLAN, run=cli) is None
+
+    assert cli.calls[0][0][3:] == ["--json"]
+
+
+def test_get_workouts_passes_the_days_and_returns_the_rows(tool):
     cli = _FakeCli(stdout=json.dumps(WORKOUT_ROWS))
+
     assert speediance_client.get_workouts(SECRET, 7, run=cli) == WORKOUT_ROWS
+
     args, kwargs = cli.calls[0]
     _assert_ran_in_a_removed_temp_dir(kwargs)
     assert [str(a) for a in args] == [str(tool), "workouts", "--days", "7", "--json"]
+
+
+def test_get_workouts_refuses_fewer_than_one_day_without_running_the_tool(tool):
     cli = _FakeCli(stdout="[]")
+
     with pytest.raises(ValueError):
         speediance_client.get_workouts(SECRET, 0, run=cli)
+
     assert cli.calls == []
 
-    # errors: exit 2 is a login failure, any other non-zero a general one; fixed text + the code only
-    for exit_code, error_type in [
-        (2, speediance_client.SpeedianceAuthError),
-        (1, speediance_client.SpeedianceCliError),
-        (64, speediance_client.SpeedianceCliError),
-        (65, speediance_client.SpeedianceCliError),
-        (78, speediance_client.SpeedianceCliError),
-    ]:
-        for call in (
-            lambda run: speediance_client.get_library(SECRET, run=run),
-            lambda run: speediance_client.push_plan(SECRET, PLAN, run=run),
-            lambda run: speediance_client.get_workouts(SECRET, 7, run=run),
-        ):
-            cli = _FakeCli(returncode=exit_code, stdout='{"user": "4242-secret-user-id"}')
-            with pytest.raises(error_type) as err:
-                call(cli)
-            assert err.value.exit_code == exit_code
-            assert (exit_code == 2) == isinstance(err.value, speediance_client.SpeedianceAuthError)
-            message = str(err.value)
-            assert "secret-user-id" not in message and "gm2-password" not in message
-            assert Path(cli.calls[0][1]["cwd"]).name not in message  # no temp path
 
-    # unreadable stdout and a timeout: fixed errors, nothing chained
+@pytest.mark.parametrize("command", _CALLS)
+@pytest.mark.parametrize("exit_code", [2, 1, 64, 65, 78])
+def test_a_non_zero_exit_raises_a_fixed_error_with_the_code_and_no_output(tool, capsys, command, exit_code):
+    cli = _FakeCli(returncode=exit_code, stdout='{"user": "4242-secret-user-id"}')
+
+    with pytest.raises(speediance_client.SpeedianceCliError) as err:
+        _CALLS[command](cli)
+
+    assert err.value.exit_code == exit_code
+    assert (exit_code == 2) == isinstance(err.value, speediance_client.SpeedianceAuthError)
+    message = str(err.value)
+    assert message.startswith(f"speediance-cli {command}")
+    assert "secret-user-id" not in message and "gm2-password" not in message
+    assert Path(cli.calls[0][1]["cwd"]).name not in message  # no temp path
+    captured = capsys.readouterr()
+    assert "secret-user-id" not in captured.out + captured.err
+
+
+def test_exit_2_says_the_login_was_refused_and_which_keys_to_check(tool):
+    with pytest.raises(speediance_client.SpeedianceAuthError) as err:
+        speediance_client.get_library(SECRET, run=_FakeCli(returncode=2))
+
+    assert "refused the login" in str(err.value)
+    assert "SPEEDIANCE_EMAIL" in str(err.value) and "SPEEDIANCE_PASSWORD" in str(err.value)
+
+
+def test_unreadable_output_raises_a_fixed_error_with_nothing_chained(tool):
     with pytest.raises(speediance_client.SpeedianceCliError) as err:
         speediance_client.get_library(SECRET, run=_FakeCli(stdout="user 4242-secret-user-id"))
+
     assert "secret-user-id" not in str(err.value)
     assert err.value.__cause__ is None and err.value.__suppress_context__
 
-    def hangs(args, **kwargs):
-        raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="4242-secret-user-id")
 
+def test_a_workouts_timeout_raises_a_fixed_error_with_nothing_chained(tool):
     with pytest.raises(speediance_client.SpeedianceCliError) as err:
-        speediance_client.get_workouts(SECRET, 7, run=hangs)
+        speediance_client.get_workouts(SECRET, 7, run=_hangs)
+
     assert str(err.value) == "speediance-cli workouts timed out"
     assert err.value.__cause__ is None and err.value.__suppress_context__
-
-    captured = capsys.readouterr()
-    assert "secret-user-id" not in captured.out + captured.err
 
 
 def test_real_tool_writes_its_files_in_a_temp_folder_and_its_output_never_reaches_the_logs(

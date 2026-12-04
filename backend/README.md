@@ -104,7 +104,9 @@ Never log its output: it holds her user id. Check the login on AWS with the manu
 Lambda), removed afterwards, so `library`'s forced `library.json` and the plan file never land
 in the repo. Plan weights are in kg (the tool converts to lb). Exit 2 raises
 `SpeedianceAuthError`, any other failure `SpeedianceCliError`: fixed text and `exit_code` only,
-never the tool's output, so on a failure run the tool by hand on the Mac to see why. A push is
+never the tool's output, so on a failure run the tool by hand on the Mac to see why. The tool logs
+in only when its cached token (`SPEEDIANCE_TOKEN_CACHE`) is missing or expired, so a wrong
+password in the secret raises `SpeedianceAuthError` only from then on, not straight away. A push is
 never retried (a repeat creates a second workout); a timeout or non-zero exit after the tool
 started may still have created the workout, so check the Speediance app before pushing again.
 

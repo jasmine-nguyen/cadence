@@ -188,7 +188,8 @@ On the Mac, from the main checkout (its `.env` has the Speediance keys), with th
 
 1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import secrets, speediance_client as s; c=secrets.get_secrets(); print(len(s.get_library(c))); print(len(s.get_workouts(c, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
 2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import secrets, speediance_client as s; p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(secrets.get_secrets(), p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
-3. [ ] **Real push (only if you want one).** The same without `dry_run=True` adds one workout to the machine. Run it once only: a repeat adds a second.
+3. [ ] **Wrong password.** With a wrong `SPEEDIANCE_PASSWORD`, a call still works while the cached token is valid: the tool logs in only once the token expires. To see `SpeedianceAuthError` (exit 2) straight away, set `SPEEDIANCE_TOKEN_CACHE` in the shell to a path that doesn't exist yet (e.g. `/tmp/speediance-test/token.json`) first.
+4. [ ] **Real push (only if you want one).** The same without `dry_run=True` adds one workout to the machine. Run it once only: a repeat adds a second.
 
 ## Known gaps (not bugs, so don't fail a check on these)
 
