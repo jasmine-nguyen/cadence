@@ -258,3 +258,9 @@ https://github.com/jasmine-nguyen/cadence/pull/101
 3. [ ] **Control Center.** On Today, pull down Control Center and close it → no reload, no spinner flash.
 4. [ ] **Other tabs.** On Plan, Insights, Activities and Settings: background and come back → each reloads, keeping old data on screen until the new reply arrives.
 5. [ ] **No network.** Come back from the background offline → Today keeps the last reply, no blank screen.
+
+## 10% check counts the real run length (CAD-90)
+
+https://github.com/jasmine-nguyen/cadence/pull/104
+
+1. [ ] **Next coach night.** On the next night the coach changes the plan, read the run log → the night isn't failed by a new "over the 10% rule" refusal for a run with walk recoveries. If it is, check that run really would have pushed the coming week over 10%.
