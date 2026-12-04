@@ -1,30 +1,25 @@
 import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Screen, ScreenScroll, Text, Button, TextField } from '@/components';
 import { BrandMark } from '@/components/icons';
 import {
   AuthError,
   forgotPassword,
   resendCode,
-  signUp,
   errorMessage,
   WRONG_CREDENTIALS,
 } from '@/auth/cognito';
 import { isConfigured } from '@/config';
 import { useStore } from '@/state/store';
-import { spacing } from '@/theme';
 
 type Purpose = 'signup' | 'reset';
 
-/** Login, or sign-up after "Create account": email + password against the Cognito login. */
+/** Login: email + password against the Cognito login (accounts are made by an admin). */
 export default function Login() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { setAuth, logIn } = useStore();
 
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -55,14 +50,10 @@ export default function Login() {
   const onContinue = () => {
     const trimmed = email.trim();
     if (!trimmed || !password) {
-      setError(mode === 'login' ? WRONG_CREDENTIALS : 'Enter your email and a password.');
+      setError(WRONG_CREDENTIALS);
       return;
     }
     return attempt(async () => {
-      if (mode === 'signup') {
-        await signUp(trimmed, password);
-        return openCodeScreen(trimmed, 'signup', password);
-      }
       try {
         await logIn(trimmed, password);
         router.replace('/(tabs)');
@@ -85,11 +76,6 @@ export default function Login() {
       await forgotPassword(trimmed);
       openCodeScreen(trimmed, 'reset');
     });
-  };
-
-  const switchMode = () => {
-    setMode((m) => (m === 'login' ? 'signup' : 'login'));
-    setError(null);
   };
 
   return (
@@ -129,32 +115,14 @@ export default function Login() {
             placeholder="••••••••"
             error={error ?? undefined}
           />
-          {mode === 'login' && (
-            <Pressable style={styles.forgot} hitSlop={8} onPress={onForgot} disabled={loading}>
-              <Text variant="meta" weight="500" color="accentCyan">
-                Forgot password?
-              </Text>
-            </Pressable>
-          )}
-          <Button
-            label={mode === 'login' ? 'Continue' : 'Create account'}
-            onPress={onContinue}
-            loading={loading}
-            style={styles.cta}
-          />
+          <Pressable style={styles.forgot} hitSlop={8} onPress={onForgot} disabled={loading}>
+            <Text variant="meta" weight="500" color="accentCyan">
+              Forgot password?
+            </Text>
+          </Pressable>
+          <Button label="Continue" onPress={onContinue} loading={loading} style={styles.cta} />
         </View>
       </ScreenScroll>
-
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
-        <Text variant="bodySmall" color="textSecondary">
-          {mode === 'login' ? 'New here? ' : 'Have an account? '}
-        </Text>
-        <Pressable hitSlop={8} onPress={switchMode}>
-          <Text variant="bodySmall" weight="600" color="accentCyan">
-            {mode === 'login' ? 'Create account' : 'Log in'}
-          </Text>
-        </Pressable>
-      </View>
     </Screen>
   );
 }
@@ -163,7 +131,7 @@ const styles = StyleSheet.create({
   scroll: {
     paddingHorizontal: 32,
     paddingTop: 60,
-    paddingBottom: 90,
+    paddingBottom: 32,
   },
   brand: { alignItems: 'center' },
   wordmark: { marginTop: 22 },
@@ -171,14 +139,4 @@ const styles = StyleSheet.create({
   form: { marginTop: 44, gap: 14 },
   forgot: { alignSelf: 'flex-end' },
   cta: { marginTop: 4 },
-  footer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingTop: spacing.md,
-  },
 });

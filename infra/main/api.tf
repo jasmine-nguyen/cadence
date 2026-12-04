@@ -6,7 +6,7 @@ locals {
   api_name = "cadence-api"
 }
 
-# --- Login: email + password, confirmed with an emailed code ----------------------
+# --- Login: email + password; accounts made by an admin only -----------------------
 
 resource "aws_cognito_user_pool" "app" {
   name                     = "cadence"
@@ -14,6 +14,12 @@ resource "aws_cognito_user_pool" "app" {
   auto_verified_attributes = ["email"]
   mfa_configuration        = "OFF"
   deletion_protection      = "ACTIVE"
+
+  # Only an admin creates logins (aws cognito-idp admin-create-user): strangers can't
+  # sign up and use up the pool's daily emails or call the API.
+  admin_create_user_config {
+    allow_admin_create_user_only = true
+  }
 
   password_policy {
     minimum_length = 10
