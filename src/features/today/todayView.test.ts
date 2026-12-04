@@ -39,6 +39,19 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(planned(null), 'km').checkInDue).toBe(false);
   });
 
+  // [A2] A week with no runs planned leaves the ring empty, never NaN.
+  it('leaves the week ring empty when no runs are planned this week', () => {
+    const reply: TodayReply = {
+      state: 'planned',
+      week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 0, minutesDone: 0, minutesPlanned: 0 },
+      strip: [{ date: '2026-11-25', isToday: true, dot: null }],
+      workout: null,
+      checkIn: null,
+      targetDate: null,
+    };
+    expect(todayViewFromReply(reply, 'km').progress).toBe(0);
+  });
+
   it("shows today's strength day with each exercise's sets, grouping equal sets and leaving bodyweight unweighted", () => {
     const set = (reps: number, weight: number) => ({ reps, weight, mode: 1, rest: 60 });
     const reply: TodayReply = {

@@ -6,11 +6,8 @@ import { seedSettings } from '@/state/data';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
 import Today from '../../../app/(tabs)/index';
 
-// lucide ships ESM Jest doesn't transform; the icons don't matter here.
-jest.mock('@/components/icons', () => new Proxy({}, { get: () => () => null }));
-jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
+jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
+jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock('@/features/useFocusOrForegroundEffect', () => ({ useFocusOrForegroundEffect: () => {} }));
 jest.mock('@/features/useWeather', () => ({ useWeather: () => null }));
