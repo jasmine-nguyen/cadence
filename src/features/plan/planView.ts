@@ -60,19 +60,18 @@ function strengthMeta(strength: StrengthDay): string {
 
 /**
  * A plan day, plus the runs outside the plan that day: a rest day with one shows it as its run card, a plan day
- * notes it; a rest day with a strength day shows that instead. Only a run she added that isn't done yet opens (done
- * runs are on Activities).
+ * notes it. A strength day is kept on any day (a run she added, or a run a resume moved, can share its date). Only a
+ * run she added that isn't done yet opens (done runs are on Activities).
  */
 function planDay(day: PlanReplyDay, units: Units): PlanDay {
   const d = calendarDay(day.date);
-  const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), id: day.id ?? null, isoDate: day.date };
+  const strength = day.strength
+    ? { title: day.strength.title, meta: strengthMeta(day.strength), status: day.strength.status }
+    : undefined;
+  const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), id: day.id ?? null, isoDate: day.date, strength };
   const [first] = day.extras;
   const addedRunId = day.extras.find((e) => e.status !== 'done')?.id;
   if (day.kind === 'rest') {
-    if (!first && day.strength) {
-      const strength = { title: day.strength.title, meta: strengthMeta(day.strength), status: day.strength.status };
-      return { ...base, type: 'rest', title: '', meta: '', status: day.status, strength };
-    }
     if (!first) return { ...base, type: 'rest', title: '', meta: '', status: day.status };
     return { ...base, type: 'run', title: first.title, meta: extraMeta(first, units), status: first.status, addedRunId };
   }

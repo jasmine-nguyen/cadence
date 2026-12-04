@@ -174,6 +174,20 @@ describe('toPlanView', () => {
     expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
   });
 
+  it('keeps a strength day on Plan when she has added her own run on that day', () => {
+    // [A7] Adding a run (POST /workouts) doesn't check strength days, so a strength day can share its date.
+    const base = reply();
+    const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
+    week3.days[3] = {
+      ...rest('2026-12-03'),
+      extras: [{ id: 'added', title: 'Added run', minutes: 20, distanceKm: null, status: 'upcoming' }],
+      strength: { id: 's-1', title: 'Legs and glutes', status: 'upcoming', exercises: [] },
+    } as ReplyDay;
+    const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'km');
+
+    expect(view.weeks[2].days[3].strength).toMatchObject({ title: 'Legs and glutes', status: 'upcoming' });
+  });
+
   it('shows a server pause with the day it started', () => {
     const view = toPlanView(reply({ status: 'paused', pausedOn: '2026-11-25' }), 'km');
 

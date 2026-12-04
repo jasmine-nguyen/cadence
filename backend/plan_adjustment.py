@@ -154,7 +154,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
     check-in, absent with no summary). Period life events stay out: their dates are cycle data.
     Carries the plan's weekly split, the rest of the plan week past the coming 7 days and her saved strength days
-    (`strength_days`, this plan week so far to the end of that week), which changes are held to,
+    (`strength_days`, this plan week so far to the day after that week ends), which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
     `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
@@ -226,9 +226,10 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     week_so_far = [held_item(row)
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] in (plan["id"], None)]
-    # Her saved strength days over the same span, which the planner can't change: a run never goes next to a leg day.
+    # Her saved strength days over the same span plus the day after, which the planner can't change: a run never goes
+    # next to a leg day, even one the day after the last day a run can move to.
     strength_days = strength_rule_items(database, user_id, plan["id"], start, week_start.isoformat(),
-                                        week_end.isoformat())
+                                        (week_end + timedelta(days=1)).isoformat())
     life_events = database.execute(
         "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
         " AND (end_date IS NULL OR end_date >= ?) AND kind != 'period' ORDER BY start_date",

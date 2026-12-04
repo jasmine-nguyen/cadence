@@ -1891,6 +1891,98 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
     assert _reschedule(database, sub, "wed", {"date": "2026-12-06"}).status == 200
 
 
+def _strength_statuses(database):
+    return {r["id"]: r["status"] for r in database.execute("SELECT id, status FROM strength_workouts")}
+
+
+def test_only_her_planned_strength_day_from_today_on_an_active_plan_can_be_skipped_and_refusals_save_nothing(
+    backend_db, monkeypatch
+):
+    # [A3] 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    database.batch([
+        user_row("someone-else"),
+        plan_row(stranger_plan, "someone-else"),
+        plan_row(plan_id, sub, strength_days_per_week=2),
+        strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="fri"),
+        strength_workout_row(sub, plan_id, day="2026-11-29", strength_id="sun", focus="upper_core",
+                             title="Upper body and core"),
+        strength_workout_row(sub, plan_id, day="2026-11-24", strength_id="past"),
+        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="done", status="done"),
+        strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="replaced", status="replaced"),
+        strength_workout_row("someone-else", stranger_plan, day="2026-11-27", strength_id="theirs"),
+    ])
+    jas = _claims(sub)
+
+    response = _skip(database, "fri", {"reason": "too-busy"}, jas)
+    assert (response.status, response.body["id"], response.body["status"]) == (200, "fri", "skipped")
+    assert _skip(database, "fri", {"reason": "too-busy"}, jas).status == 200  # a retry is safe
+
+    refused = [
+        ("a reason outside the list", "sun", {"reason": "rainy"}, 400),
+        ("a past day", "past", {"reason": "too-busy"}, 409),
+        ("a done strength day", "done", {"reason": "too-busy"}, 409),
+        ("a replaced strength day", "replaced", {"reason": "too-busy"}, 404),
+        ("another user's strength day", "theirs", {"reason": "too-busy"}, 404),
+    ]
+    before = _strength_statuses(database)
+    for case, strength_id, body, status in refused:
+        assert _skip(database, strength_id, body, jas).status == status, case
+    # A paused plan's strength day can't be skipped either.
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
+    assert _skip(database, "sun", {"reason": "too-busy"}, jas).status == 409
+    assert _strength_statuses(database) == before
+
+
+def test_a_paused_plans_strength_days_are_on_hold_on_plan_and_off_today_and_a_done_one_shows_done(
+    backend_db, monkeypatch
+):
+    # [A2] Wed 25 Nov in Melbourne: a done leg day today, an upper-body/core day on Fri 27.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, strength_days_per_week=2),
+        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="today", status="done"),
+        strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="fri", focus="upper_core",
+                             title="Upper body and core"),
+    ])
+
+    assert (_today(database, sub)["strength"]["id"], _today(database, sub)["strength"]["status"]) == ("today", "done")
+    assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "done"
+
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-26' WHERE id = ?", (plan_id,))
+    assert _reply_day(_plan(database, sub), "2026-11-27")["strength"]["status"] == "onhold"
+    assert _today(database, sub).get("strength") is None
+
+
+def test_a_run_moved_onto_any_saved_strength_day_is_refused_but_a_skipped_leg_day_or_an_upper_core_day_next_door_is_fine(
+    backend_db, monkeypatch
+):
+    # [A4] Tue 1 Dec at 21:00 Melbourne: the earliest move day is Wed 2. Week Mon 30 Nov - Sun 6 Dec: one run
+    # (Wed 2), an upper-body/core day on Fri 4 and a skipped leg day on Sun 6.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, strength_days_per_week=2),
+        workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", session_type="easy_run",
+                    planned_duration_s=1800),
+        strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="upper-fri", focus="upper_core",
+                             title="Upper body and core"),
+        strength_workout_row(sub, plan_id, day="2026-12-06", strength_id="legs-sun", status="skipped"),
+    ])
+    before = _live_runs(database, plan_id)
+
+    response = _reschedule(database, sub, "wed", {"date": "2026-12-04"})
+    assert (response.status, response.body.get("rule")) == (409, "one_per_date")
+    assert _live_runs(database, plan_id) == before
+
+    assert _reschedule(database, sub, "wed", {"date": "2026-12-05"}).status == 200  # next to upper/core, by a skipped leg day
+
+
 def _add_run(database, sub, body):
     return handle_request(database, "POST", "/workouts", _claims(sub), body, JAS_EMAIL)
 
