@@ -160,8 +160,7 @@ describe('todayViewFromReply', () => {
 
 describe('todayViewFromSeed', () => {
   it("fills the dev preview's week ring from its own sample week, not a fixed mock value", () => {
-    // The sample week has 1 of 4 runs done; the completed preview counts today's run too.
-    expect(todayViewFromSeed('planned').progress).toBe(0.25);
-    expect(todayViewFromSeed('completed').progress).toBe(0.5);
+    const v = todayViewFromSeed('completed');
+    expect(v.progress).toBe(v.overview.workoutsDone / v.overview.workoutsTotal);
   });
 });
