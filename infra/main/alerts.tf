@@ -48,7 +48,7 @@ moved {
 # `project` cost allocation tag being Active in Billing (switched on once; check with
 # `aws ce list-cost-allocation-tags --tag-keys project`); if it's ever inactive this matches
 # nothing and never emails. Emails directly, not through SNS, so the topic needs no policy for
-# budgets.amazonaws.com. Expected spend is about US$0.40/month.
+# budgets.amazonaws.com. Expected spend is about US$0.50/month.
 resource "aws_budgets_budget" "monthly_cost" {
   name         = "cadence-monthly-cost"
   budget_type  = "COST"
