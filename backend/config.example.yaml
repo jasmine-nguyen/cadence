@@ -9,3 +9,6 @@ runs_per_week_now: 2  # 0-7
 injuries: []  # e.g. [left knee]
 age:  # blank or a whole number
 health_conditions: []  # e.g. [asthma]; the plan progresses more gently when these call for it
+# GM2 accessories you own: barbell | dual_handles | single_handle | tricep_rope | bench; bodyweight is always
+# allowed. After a change, refresh the exercise list: python -m backend.exercise_catalog
+owned_accessories: [barbell, dual_handles, single_handle, tricep_rope, bench]

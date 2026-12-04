@@ -202,6 +202,14 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 1. [ ] **A recent ordinary run (before merging).** Use the date of a recent run. The output lists each lap group as `type=… lapDistance=… laps=… keys=…` with a `5 min: yes/no` line, ends with `not a benchmark: nothing saved`, and holds no distances, heart rates or paces. Paste it into the PR.
 2. [ ] **Her first real benchmark.** Use that run's date. Expect one group with `lapDistance=0` (or `other`) and as many laps as `planned steps`, with `5 min: yes` at the `5-min steady step` (warm-up and cool-down walks are 5 minutes too). If so, the line ends with `benchmark: would save`; check the nightly check saved it (`benchmark: saved` that night). If not (`benchmark: no 5-minute lap`), fix the rule and the test sample in `tests/support/fake_coros_api.py`, then rerun without `--dry-run`. Then Insights shows the benchmark card (metres; yards with Units = Miles).
 
+## GM2 exercise shortlist (CAD-29)
+
+On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and `owned_accessories: [barbell, dual_handles, single_handle, tricep_rope, bench]` in `backend/config.yaml`. No cost.
+
+1. [ ] **Dry run.** `.venv/bin/python -m backend.exercise_catalog --dry-run` prints counts per accessory and tab, then what it left out. Nothing is saved.
+2. [ ] **Review what was left out.** Each `no equipment word` line (and any other tab) is something you might be able to do: add its equipment word to `NAME_WORD_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
+3. [ ] **Save it.** Run it without `--dry-run`: it prints `database: turso` and `saved <n> exercises`.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
