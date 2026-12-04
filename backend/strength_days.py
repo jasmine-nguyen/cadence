@@ -5,7 +5,7 @@ Imports only the database and the plan readers, so the app server's cold start s
 """
 
 import json
-from datetime import date
+from datetime import date, timedelta
 
 from backend.db import Database
 from backend.planned_workouts import plan_week
@@ -41,16 +41,24 @@ def strength_reply(row: dict, status: str) -> dict:
     return {"id": row["id"], "title": row["title"], "status": status, "exercises": plan.get("exercises", [])}
 
 
-def skip_strength_day(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
-    """Skip her strength day like a run (the reason is checked by the caller; strength days keep none): (status
-    code, the refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
+MARK_DONE_DAYS = 7  # she can mark a strength day done from today back this many days
+
+
+def _her_strength_day(database: Database, user_id: str, strength_id: str) -> dict | None:
+    """Her live (not replaced) strength day with its plan's status, or None."""
     rows = database.execute(
         "SELECT s.id, s.scheduled_date, s.title, s.plan_json, s.status, p.status AS plan_status"
         " FROM strength_workouts s JOIN plans p ON p.id = s.plan_id"
         " WHERE s.id = ? AND s.user_id = ? AND s.status != 'replaced'", (strength_id, user_id))
-    if not rows:
+    return rows[0] if rows else None
+
+
+def skip_strength_day(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
+    """Skip her strength day like a run (the reason is checked by the caller; strength days keep none): (status
+    code, the refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
+    row = _her_strength_day(database, user_id, strength_id)
+    if row is None:
         return None
-    row = rows[0]
     if row["status"] != "skipped":
         if not (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
                 and row["plan_status"] == "active"):
@@ -58,3 +66,19 @@ def skip_strength_day(database: Database, user_id: str, strength_id: str, today:
         database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status = 'planned'",
                          (strength_id,))
     return 200, strength_reply(dict(row, status="skipped"), "skipped")
+
+
+def mark_strength_done(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
+    """Mark her planned strength day done (today or up to `MARK_DONE_DAYS` back, active plan): (status code, the
+    refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
+    row = _her_strength_day(database, user_id, strength_id)
+    if row is None:
+        return None
+    if row["status"] != "done":
+        first_day = (today - timedelta(days=MARK_DONE_DAYS)).isoformat()
+        if not (row["status"] == "planned" and first_day <= row["scheduled_date"] <= today.isoformat()
+                and row["plan_status"] == "active"):
+            return 409, {"error": "can't mark this strength day done"}
+        database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status = 'planned'",
+                         (strength_id,))
+    return 200, strength_reply(dict(row, status="done"), "done")

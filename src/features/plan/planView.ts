@@ -66,7 +66,12 @@ function strengthMeta(strength: StrengthDay): string {
 function planDay(day: PlanReplyDay, units: Units): PlanDay {
   const d = calendarDay(day.date);
   const strength = day.strength
-    ? { title: day.strength.title, meta: strengthMeta(day.strength), status: day.strength.status }
+    ? {
+        title: day.strength.title,
+        meta: strengthMeta(day.strength),
+        status: day.strength.status,
+        markDoneId: day.strength.canMarkDone ? day.strength.id : undefined,
+      }
     : undefined;
   const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), id: day.id ?? null, isoDate: day.date, strength };
   const [first] = day.extras;

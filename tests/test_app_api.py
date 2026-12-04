@@ -16,7 +16,6 @@ import pytest
 
 from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.app_api import Response, handle_request
-from backend.strength_generation import to_speediance_plan
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
 from tests.support.core_rows import planned_dates, seed_user_with_plan, strength_workout_row, user_row, workout_row
@@ -24,7 +23,7 @@ from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
 from tests.support.plan_goals import ONBOARDING_BODY
-from tests.support.strength_replies import sample_strength_reply
+from tests.support.strength_replies import sample_strength_workout
 
 JAS_EMAIL = "jas@example.test"
 
@@ -1833,7 +1832,7 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
     plan_id = new_id()
-    leg_workout = to_speediance_plan(sample_strength_reply())
+    leg_workout = sample_strength_workout()
     database.batch([
         plan_row(plan_id, sub, strength_days_per_week=2),
         workout_row(sub, plan_id, day="2026-11-23", workout_id="mon", planned_duration_s=1800),
@@ -1866,6 +1865,86 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     assert row["status"] == "skipped"
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "skipped"
     assert _today(database, sub).get("strength") is None
+
+
+def _mark_done(database, sub, workout_id):
+    return handle_request(database, "POST", f"/workouts/{workout_id}/done", _claims(sub), None, JAS_EMAIL)
+
+
+def _strength_status(database, strength_id):
+    [row] = database.execute("SELECT status FROM strength_workouts WHERE id = ?", (strength_id,))
+    return row["status"]
+
+
+def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_days_are_refused(
+    backend_db, monkeypatch
+):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne. Her planned strength day today, or one from the
+    # past 7 days, can be marked done (a retry is safe); Today and Plan then show it done. A future, skipped or
+    # older day is refused (409); a run, an unknown id or someone else's day is 404. Refusals write nothing.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    database.batch([
+        user_row("someone-else"),
+        plan_row(stranger_plan, "someone-else"),
+        plan_row(plan_id, sub, strength_days_per_week=3),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="run-today", planned_duration_s=1800),
+        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="legs-today",
+                             plan_json=json.dumps(sample_strength_workout())),
+        strength_workout_row(sub, plan_id, day="2026-11-20", strength_id="upper-last-week", focus="upper_core",
+                             title="Upper body and core"),
+        strength_workout_row(sub, plan_id, day="2026-11-17", strength_id="too-old"),
+        strength_workout_row(sub, plan_id, day="2026-11-18", strength_id="exactly-a-week-ago"),
+        strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="replaced", status="replaced"),
+        strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="future", focus="upper_core",
+                             title="Upper body and core"),
+        strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="skipped", status="skipped"),
+        strength_workout_row("someone-else", stranger_plan, day="2026-11-25", strength_id="theirs"),
+    ])
+
+    response = _mark_done(database, sub, "legs-today")
+    assert response.status == 200
+    assert (response.body["id"], response.body["status"]) == ("legs-today", "done")
+    assert _strength_status(database, "legs-today") == "done"
+    assert _today(database, sub)["strength"]["status"] == "done"
+    assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "done"
+
+    # The same tap again (a retry) is fine.
+    assert (_mark_done(database, sub, "legs-today").status, _strength_status(database, "legs-today")) == (200, "done")
+
+    # A day from the past week shows done on Plan; an unmarked older one stays greyed out as past.
+    assert _mark_done(database, sub, "upper-last-week").status == 200
+    plan = _plan(database, sub)
+    assert _reply_day(plan, "2026-11-20")["strength"]["status"] == "done"
+    assert _reply_day(plan, "2026-11-17")["strength"]["status"] == "past"
+    # Plan offers Mark done only on an unmarked past day inside the week.
+    assert {day: _reply_day(plan, day)["strength"]["canMarkDone"] for day in (
+        "2026-11-17", "2026-11-18", "2026-11-20", "2026-11-25", "2026-11-27")} == {
+        "2026-11-17": False, "2026-11-18": True, "2026-11-20": False, "2026-11-25": False, "2026-11-27": False}
+
+    for case, workout_id, status in [
+        ("exactly 7 days back", "exactly-a-week-ago", 200),
+        ("older than 7 days", "too-old", 409),
+        ("a replaced day", "replaced", 404),
+        ("a future day", "future", 409),
+        ("a skipped day", "skipped", 409),
+        ("a run", "run-today", 404),
+        ("another user's day", "theirs", 404),
+        ("an unknown id", "no-such-day", 404),
+    ]:
+        assert _mark_done(database, sub, workout_id).status == status, case
+    assert [_strength_status(database, s) for s in ("too-old", "future", "skipped", "theirs", "replaced")] == [
+        "planned", "planned", "skipped", "planned", "replaced"]
+    [run] = database.execute("SELECT status FROM workouts WHERE id = 'run-today'")
+    assert run["status"] == "planned"
+
+    # A paused plan's strength days can't be marked done either.
+    database.batch([strength_workout_row(sub, plan_id, day="2026-11-24", strength_id="yesterday")])
+    database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
+    assert _mark_done(database, sub, "yesterday").status == 409
+    assert _strength_status(database, "yesterday") == "planned"
+    assert _reply_day(_plan(database, sub), "2026-11-24")["strength"]["canMarkDone"] is False
 
 
 def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothing(backend_db, monkeypatch):

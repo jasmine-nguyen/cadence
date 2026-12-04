@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from backend import speediance_client
+from tests.support.fake_speediance_cli import FakeSpeedianceCli as _FakeCli
+from tests.support.fake_speediance_cli import install_fake_tool as _fake_tool
 
 BASE_ENV = {
     "PATH": "/var/lang/bin:/usr/bin",
@@ -25,37 +27,6 @@ SECRET = {
     "COROS_PASSWORD": "coros-password",
     "TURSO_AUTH_TOKEN": "turso-token",
 }
-
-
-class _FakeCli:
-    """Stands in for subprocess.run on speediance-cli: records the call, prints the user id like login does.
-
-    With `read_cwd`, it also keeps `{name: text}` of the working folder's files at each call.
-    """
-
-    def __init__(self, returncode=0, stdout="Logged in as user 4242-secret-user-id\n", read_cwd=False):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.read_cwd = read_cwd
-        self.calls = []
-        self.files_in_cwd = []
-
-    def __call__(self, args, **kwargs):
-        self.calls.append((list(args), kwargs))
-        if self.read_cwd:
-            self.files_in_cwd.append({p.name: p.read_text() for p in Path(kwargs["cwd"]).iterdir() if p.is_file()})
-        return subprocess.CompletedProcess(
-            args, self.returncode, stdout=self.stdout, stderr="warn: user 4242-secret-user-id"
-        )
-
-
-def _fake_tool(monkeypatch, tmp_path):
-    """A runnable stand-in at the bundled tool's path."""
-    tool = tmp_path / "speediance-cli"
-    tool.write_text("#!/bin/sh\n")
-    tool.chmod(0o755)
-    monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tool)
-    return tool
 
 
 def _tool_on_path(monkeypatch, tmp_path, script):

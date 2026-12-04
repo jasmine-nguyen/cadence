@@ -174,6 +174,22 @@ describe('toPlanView', () => {
     expect(view.weeks[2].pips).toEqual(['upcoming', 'rest', 'upcoming', 'rest', 'rest', 'goal', 'rest']);
   });
 
+  it('offers Mark done only on a past strength day the server says she can still mark', () => {
+    const base = reply();
+    const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
+    const past = (date: string, canMarkDone: boolean) =>
+      ({
+        ...rest(date),
+        status: 'done',
+        strength: { id: `s-${date}`, title: 'Legs and glutes', status: 'past', exercises: [], canMarkDone },
+      }) as ReplyDay;
+    week3.days[1] = past('2026-12-01', true);
+    week3.days[3] = past('2026-12-03', false);
+    const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'km');
+
+    expect([1, 3].map((i) => view.weeks[2].days[i].strength?.markDoneId)).toEqual(['s-2026-12-01', undefined]);
+  });
+
   it('keeps a strength day on Plan when she has added her own run on that day, or a plan run shares it', () => {
     // [A7] Adding a run (POST /workouts) doesn't check strength days, so a strength day can share its date.
     // [A8] A resume or check-in shift moves runs but not strength days, so a plan run can land on one too.

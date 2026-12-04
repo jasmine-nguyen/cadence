@@ -29,7 +29,7 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.today_summary import build_today
-from backend.workout_detail import build_workout, skip_workout
+from backend.workout_detail import build_workout, mark_workout_done, skip_workout
 
 def _no_plan_generation_starter(run_id: str) -> None:
     raise RuntimeError("no plan generation starter")
@@ -224,6 +224,13 @@ def post_workout_skip(database: Database, request: Request) -> Response:
     status, body = skip_workout(
         database, user_id, request.path_params["id"], request.body.get("reason"), _user_today(database, user_id)
     )
+    return Response(status, body)
+
+
+def post_workout_done(database: Database, request: Request) -> Response:
+    """Mark her strength day done (today or the past week) and return it refreshed."""
+    user_id = request.user_id
+    status, body = mark_workout_done(database, user_id, request.path_params["id"], _user_today(database, user_id))
     return Response(status, body)
 
 
@@ -539,6 +546,7 @@ ROUTES: dict[str, Handler] = {
     "GET /workouts/{id}": get_workout,
     "GET /weather/{date}": get_weather,
     "POST /workouts/{id}/skip": post_workout_skip,
+    "POST /workouts/{id}/done": post_workout_done,
     "GET /plan": get_plan,
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,

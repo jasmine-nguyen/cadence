@@ -17,7 +17,7 @@ from backend.planned_workouts import (
     read_current_plan,
     read_plan_workouts,
 )
-from backend.strength_days import read_strength_days, strength_reply
+from backend.strength_days import MARK_DONE_DAYS, read_strength_days, strength_reply
 
 # Older plans saved no week names: the phase stands in when one was saved.
 _PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
@@ -35,9 +35,17 @@ def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     return "today" if day == today else "upcoming"
 
 
+def _strength_day(row: dict, day: date, today: date, paused_on: date | None, active: bool) -> dict:
+    """A strength day's reply; `canMarkDone` on a past day she can still mark done (`mark_strength_done`'s window)."""
+    status = _strength_status(row, day, today, paused_on)
+    return {**strength_reply(row, status),
+            "canMarkDone": active and status == "past" and day >= today - timedelta(days=MARK_DONE_DAYS)}
+
+
 def _strength_status(row: dict, day: date, today: date, paused_on: date | None) -> str:
-    """A strength day's status: a run's, except a past day still planned is `past` (shown muted). Nothing marks
-    strength days done or missed yet, so it isn't `upcoming` and isn't called missed either."""
+    """A strength day's status: a run's, except a past day still planned is `past` (shown muted). Done comes from
+    the app or the GM2's session with the exact sent name, so an unmarked past day isn't `upcoming` and isn't
+    called missed either."""
     status = _status(row, day, today, paused_on)
     return "past" if status == "upcoming" and day < today else status
 
@@ -108,7 +116,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             days.append({
                 **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
                 "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
-                "strength": strength and strength_reply(strength, _strength_status(strength, day, today, paused_on)),
+                "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"] == "active"),
             })
         weeks.append({
             "number": number,

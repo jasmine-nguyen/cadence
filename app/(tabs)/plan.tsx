@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
 import { Pause } from '@/components/icons';
-import { fetchPlan, loginRefused, rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
+import { fetchPlan, loginRefused, markStrengthDone, rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
@@ -21,6 +21,7 @@ import { MultiWeek } from '@/features/plan/MultiWeek';
 import { draggable, dropMove, PlanView, toPlanView } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
+import { useServerChange } from '@/features/useServerChange';
 import { weekdayName } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
@@ -331,6 +332,28 @@ function ReschedulableWeek({
   earliestRef.current = earliestChangeDate;
   const onOpenAddedRef = useRef(onOpenAdded);
   onOpenAddedRef.current = onOpenAdded;
+  // Saved as done → Today and the plan reload, and the day shows done.
+  const { run: runMarkDone, busy: markingDone } = useServerChange(onChanged);
+  const askMarkDone = (day: PlanDay) => {
+    const id = day.strength?.markDoneId;
+    if (!id || markingDone) return; // the row is disabled while a Mark done saves
+    Alert.alert(`Mark ${day.strength?.title} done?`, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Mark done',
+        onPress: () =>
+          void runMarkDone(
+            async () => {
+              await markStrengthDone(id);
+            },
+            "This strength day can't be marked done any more.",
+            "Couldn't mark it done. Try again.",
+          ),
+      },
+    ]);
+  };
+  const askMarkDoneRef = useRef(askMarkDone);
+  askMarkDoneRef.current = askMarkDone;
   const busyRef = useRef(false); // a move is saving: ignore new drags
 
   const saveMove = async (from: number, to: number, move: { workoutId: string; date: string }) => {
@@ -441,8 +464,9 @@ function ReschedulableWeek({
       onPanResponderRelease: (e) => {
         const pageY = e.nativeEvent.pageY;
         if (grabbedRef.current === null && Math.abs(pageY - grabStartY.current) <= 10) {
-          const addedRunId = daysRef.current[indexAtPageY(pageY)]?.addedRunId;
-          if (addedRunId) onOpenAddedRef.current(addedRunId);
+          const tapped = daysRef.current[indexAtPageY(pageY)];
+          if (tapped?.addedRunId) onOpenAddedRef.current(tapped.addedRunId);
+          else if (tapped) askMarkDoneRef.current(tapped);
         }
         const from = grabbedRef.current;
         const to = targetRef.current;
@@ -480,6 +504,7 @@ function ReschedulableWeek({
                 dimmed={dragging && ghost === null}
                 ghost={ghost}
                 showGrip={draggable(day)}
+                markingDone={markingDone}
               />
             </View>
           );

@@ -52,8 +52,8 @@ export interface TodayCard {
 
 export interface StrengthCard {
   title: string;
-  /** Only a strength day still to do can be skipped (not a done one). */
-  canSkip: boolean;
+  /** A strength day still to do (not a done one): Skip and Mark done show. */
+  toDo: boolean;
   /** Each exercise's name and sets ("3 × 10 @ 5 kg"); empty until the coach has written the workout. */
   exercises: { title: string; detail: string }[];
 }
@@ -72,7 +72,7 @@ function exerciseDetail(exercise: StrengthExercise): string {
 function strengthFromReply(strength: StrengthDay): StrengthCard {
   return {
     title: strength.title,
-    canSkip: strength.status === 'today',
+    toDo: strength.status === 'today',
     exercises: strength.exercises.map((exercise) => ({ title: exercise.title, detail: exerciseDetail(exercise) })),
   };
 }

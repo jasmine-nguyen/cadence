@@ -57,7 +57,7 @@ def cli_path() -> Path:
         return SPEEDIANCE_CLI_PATH
     found = shutil.which("speediance-cli")
     if not found:
-        raise SpeedianceCliError("speediance-cli not found")
+        raise SpeedianceCliError("speediance-cli not found", exit_code=127)  # the shell's "not found"
     return Path(found)
 
 
