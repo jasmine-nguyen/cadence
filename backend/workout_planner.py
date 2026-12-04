@@ -4,10 +4,7 @@ Stdlib only, so the plan shape and its checks don't depend on any provider's SDK
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Optional, Protocol
-
-if TYPE_CHECKING:
-    from backend.weekly_split import WeeklySplit
+from typing import Optional
 
 SESSION_TYPES = ("rest", "easy_run", "walk_run", "long_easy_run", "strides", "cross_training", "strength")
 
@@ -159,10 +156,6 @@ class PlanResult:
     error_type: Optional[str] = None
     usage: dict = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)  # the coaching rules an `invalid` week broke
-
-
-class Planner(Protocol):
-    def suggest_week(self, data: dict, plan_dates: list[str], split: "WeeklySplit") -> PlanResult: ...
 
 
 def parse_week(obj, plan_dates: list[str]) -> WeekPlan:

@@ -1,7 +1,6 @@
 """The COROS client (`backend/coros_client.py`): one place for COROS reads and writes.
 
-The seam is the public functions (`schedule_run`, `schedule_strength_workout`, `remove_scheduled_workout`,
-`list_strength_exercises`), their `CorosSession` methods and `CorosReader.read`.
+The seam is the `CorosSession` methods and `CorosReader.read`.
 Only the system boundary is faked: coros-mcp, as an in-memory calendar put in
 `sys.modules` by the shared fake in `tests/support/`.
 """
@@ -22,7 +21,6 @@ from tests.support.fake_coros_api import (
     easy_run_steps,
     melbourne_day,
     melbourne_today,
-    strength_exercises,
 )
 
 STEPS = easy_run_steps()
@@ -40,9 +38,9 @@ def test_on_lambda_coros_mcp_keeps_its_tokens_in_the_writable_folder(monkeypatch
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
 
-    from backend.coros_client import schedule_run
+    from backend.coros_client import CorosSession
 
-    schedule_run(CREDS, _day(), "Easy run", STEPS)
+    CorosSession(CREDS).schedule_run(_day(), "Easy run", STEPS)
 
     assert coros.env_at_login["HOME"] == "/tmp"
 
@@ -51,10 +49,10 @@ def test_a_run_that_lands_twice_on_the_calendar_is_reported_not_hidden(monkeypat
     coros = FakeCorosCalendar(copies=2)
     coros.install(monkeypatch)
 
-    from backend.coros_client import CorosWriteError, schedule_run
+    from backend.coros_client import CorosSession, CorosWriteError
 
     with pytest.raises(CorosWriteError, match="duplicate entries"):
-        schedule_run(CREDS, _day(), "Easy run", STEPS)
+        CorosSession(CREDS).schedule_run(_day(), "Easy run", STEPS)
 
 
 def test_a_removal_coros_does_not_confirm_raises_without_server_text(monkeypatch):
@@ -67,10 +65,10 @@ def test_a_removal_coros_does_not_confirm_raises_without_server_text(monkeypatch
 
     monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "remove_scheduled_workout", refuse)
 
-    from backend.coros_client import CorosWriteError, remove_scheduled_workout
+    from backend.coros_client import CorosSession, CorosWriteError
 
     with pytest.raises(CorosWriteError) as raised:
-        remove_scheduled_workout(CREDS, _day(), "Easy run")
+        CorosSession(CREDS).remove_scheduled_workout(_day(), "Easy run")
 
     assert SERVER_TEXT not in str(raised.value)
     assert CREDS["COROS_PASSWORD"] not in str(raised.value)
@@ -85,10 +83,10 @@ def test_run_is_added_once_however_often_it_is_scheduled_and_removal_leaves_othe
     coros.install(monkeypatch)
     day = _day()
 
-    from backend.coros_client import remove_scheduled_workout, schedule_run
+    from backend.coros_client import CorosSession
 
-    first = schedule_run(CREDS, day, "Easy run", STEPS)
-    again = schedule_run(CREDS, day, "Easy run", STEPS)
+    first = CorosSession(CREDS).schedule_run(day, "Easy run", STEPS)
+    again = CorosSession(CREDS).schedule_run(day, "Easy run", STEPS)
 
     # One write, as a heart-rate run under Cadence's own name; the rerun finds it.
     assert len(coros.add_calls) == 1
@@ -105,104 +103,34 @@ def test_run_is_added_once_however_often_it_is_scheduled_and_removal_leaves_othe
     assert coros.login_calls and all(call["skip_mobile"] is True for call in coros.login_calls)
     assert coros.login_calls[0]["email"] == CREDS["COROS_EMAIL"]
     assert coros.env_at_login["PYTHON_KEYRING_BACKEND"] == "keyring.backends.null.Keyring"
-    assert coros.strength_calls == []
 
-    removed = remove_scheduled_workout(CREDS, day, "Easy run")
+    removed = CorosSession(CREDS).remove_scheduled_workout(day, "Easy run")
 
     assert removed == 1
     assert sorted(coros.names()) == ["Easy run", "Runna Long Run"]
-    assert remove_scheduled_workout(CREDS, day, "Easy run") == 0
+    assert CorosSession(CREDS).remove_scheduled_workout(day, "Easy run") == 0
     assert sorted(coros.names()) == ["Easy run", "Runna Long Run"]
 
 
-def test_strength_workout_is_added_once_however_often_it_is_scheduled_and_removal_leaves_other_workouts(
-    monkeypatch,
-):
-    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+def test_a_cadence_strength_entry_already_on_the_calendar_is_listed_and_removed_by_name(monkeypatch):
+    # Strength now goes to the GM2, but entries added to COROS before that must still be found and removed.
     coros = FakeCorosCalendar()
+    coros.add_existing(DAYS_AHEAD, "Cadence · Upper body", 180)
     coros.add_existing(DAYS_AHEAD, "Upper body", 1800)  # same name, but not one of Cadence's
     coros.add_existing(DAYS_AHEAD, "Runna Long Run", 5400)
     coros.install(monkeypatch)
     day = _day()
-    exercises = strength_exercises()
 
-    from backend.coros_client import remove_scheduled_workout, schedule_strength_workout
-
-    first = schedule_strength_workout(CREDS, day, "Upper body", exercises)
-    again = schedule_strength_workout(CREDS, day, "Upper body", exercises)
-
-    # One strength write under Cadence's own name; the rerun finds it and writes nothing.
-    assert coros.strength_calls == [
-        {"name": "Cadence · Upper body", "exercises": exercises, "happen_day": day.strftime("%Y%m%d"), "sets": 1}
-    ]
-    assert coros.add_calls == []
-    assert sorted(coros.names()) == ["Cadence · Upper body", "Runna Long Run", "Upper body"]
-    # squats: 2 × 60 s rest; plank: 30 s + 30 s rest → 3 min
-    expected = {"date": day.isoformat(), "name": "Cadence · Upper body", "planned_min": 3}
-    assert first == expected and again == expected
-
-    # Web login only: the mobile one logs Jas's phone app out.
-    assert coros.login_calls and all(call["skip_mobile"] is True for call in coros.login_calls)
-
-    assert remove_scheduled_workout(CREDS, day, "Upper body") == 1
-    assert sorted(coros.names()) == ["Runna Long Run", "Upper body"]
-    assert remove_scheduled_workout(CREDS, day, "Upper body") == 0
-
-
-def test_strength_exercises_are_listed_with_their_id_name_and_overview_on_the_sessions_one_sign_in(monkeypatch):
-    coros = FakeCorosCalendar()
-    coros.install(monkeypatch)
-
-    from backend.coros_client import CorosSession, list_strength_exercises
+    from backend.coros_client import CorosSession
 
     session = CorosSession(CREDS)
-    listed = session.list_strength_exercises()
-    session.schedule_strength_workout(_day(), "Legs", strength_exercises())
 
-    # COROS's strength sport type is 4; ids come back as text, missing fields as "", id-less items are left out.
-    assert coros.exercise_calls == [4]
-    assert listed == [
-        {"id": "426109", "name": "T1061", "overview": "sid_strength_squats"},
-        {"id": "426110", "name": "T1062", "overview": "sid_strength_push_ups"},
-        {"id": "426111", "name": "", "overview": ""},
+    assert session.list_cadence_workouts(day, day) == [
+        {"date": day.isoformat(), "name": "Cadence · Upper body", "planned_min": 3}
     ]
-    assert [call["skip_mobile"] for call in coros.login_calls] == [True]
-
-    assert list_strength_exercises(CREDS) == listed
-
-
-@pytest.mark.parametrize("copies, message", [(2, "duplicate entries"), (0, "not found after adding")])
-def test_a_strength_workout_that_does_not_land_exactly_once_is_reported(monkeypatch, copies, message):
-    coros = FakeCorosCalendar(copies=copies)
-    coros.install(monkeypatch)
-
-    from backend.coros_client import CorosWriteError, schedule_strength_workout
-
-    with pytest.raises(CorosWriteError, match=f"schedule_strength_workout: {message}"):
-        schedule_strength_workout(CREDS, _day(), "Upper body", strength_exercises())
-
-
-def test_a_strength_workouts_rounds_reach_coros(monkeypatch):
-    coros = FakeCorosCalendar()
-    coros.install(monkeypatch)
-
-    from backend.coros_client import schedule_strength_workout
-
-    schedule_strength_workout(CREDS, _day(), "Upper body", strength_exercises(), sets=3)
-
-    assert [call["sets"] for call in coros.strength_calls] == [3]
-
-
-def test_a_strength_workout_with_no_exercises_is_refused_before_any_coros_call(monkeypatch):
-    coros = FakeCorosCalendar()
-    coros.install(monkeypatch)
-
-    from backend.coros_client import schedule_strength_workout
-
-    with pytest.raises(ValueError, match="no exercises"):
-        schedule_strength_workout(CREDS, _day(), "Upper body", [])
-
-    assert coros.strength_calls == [] and coros.raw_calls == []
+    assert session.remove_scheduled_workout(day, "Upper body") == 1
+    assert sorted(coros.names()) == ["Runna Long Run", "Upper body"]
+    assert session.remove_scheduled_workout(day, "Upper body") == 0
 
 
 def test_removal_matches_only_cadences_exact_name_on_that_day(monkeypatch):
@@ -215,9 +143,9 @@ def test_removal_matches_only_cadences_exact_name_on_that_day(monkeypatch):
     coros.add_existing(DAYS_AHEAD + 1, "Cadence · Easy run", 1800)
     coros.install(monkeypatch)
 
-    from backend.coros_client import remove_scheduled_workout
+    from backend.coros_client import CorosSession
 
-    assert remove_scheduled_workout(CREDS, _day(), "Easy run") == 2
+    assert CorosSession(CREDS).remove_scheduled_workout(_day(), "Easy run") == 2
     assert sorted(coros.names()) == ["Cadence · Easy run", "Cadence · Easy run long", "Easy run"]
     assert [entry["happenDay"] for entry in coros.entries if entry["name"] == "Cadence · Easy run"] == [
         int((_day() + timedelta(days=1)).strftime("%Y%m%d"))
@@ -230,13 +158,13 @@ def test_a_name_already_carrying_cadences_prefix_is_not_prefixed_twice(monkeypat
     coros.add_existing(DAYS_AHEAD, "Cadence · Easy run", 1800)
     coros.install(monkeypatch)
 
-    from backend.coros_client import remove_scheduled_workout, schedule_run
+    from backend.coros_client import CorosSession
 
-    entry = schedule_run(CREDS, _day(), "Cadence · Easy run", STEPS)
+    entry = CorosSession(CREDS).schedule_run(_day(), "Cadence · Easy run", STEPS)
 
     assert coros.add_calls == []
     assert entry == {"date": _day().isoformat(), "name": "Cadence · Easy run", "planned_min": 30}
-    assert remove_scheduled_workout(CREDS, _day(), "Cadence · Easy run") == 1
+    assert CorosSession(CREDS).remove_scheduled_workout(_day(), "Cadence · Easy run") == 1
     assert coros.names() == []
 
 
@@ -245,10 +173,10 @@ def test_a_run_coros_does_not_show_after_adding_is_reported(monkeypatch):
     coros = FakeCorosCalendar(copies=0)
     coros.install(monkeypatch)
 
-    from backend.coros_client import CorosWriteError, schedule_run
+    from backend.coros_client import CorosSession, CorosWriteError
 
     with pytest.raises(CorosWriteError, match="not found after adding"):
-        schedule_run(CREDS, _day(), "Easy run", STEPS)
+        CorosSession(CREDS).schedule_run(_day(), "Easy run", STEPS)
 
 
 def test_off_lambda_home_is_left_alone_and_region_defaults_to_us(monkeypatch, tmp_path):
@@ -258,9 +186,9 @@ def test_off_lambda_home_is_left_alone_and_region_defaults_to_us(monkeypatch, tm
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
 
-    from backend.coros_client import schedule_run
+    from backend.coros_client import CorosSession
 
-    schedule_run({**CREDS, "COROS_REGION": ""}, _day(), "Easy run", STEPS)
+    CorosSession({**CREDS, "COROS_REGION": ""}).schedule_run(_day(), "Easy run", STEPS)
 
     assert coros.env_at_login["HOME"] == str(tmp_path)
     assert coros.login_calls[0]["region"] == "us"
@@ -276,9 +204,9 @@ def test_listing_returns_only_cadence_entries_in_the_window(monkeypatch):
     coros.add_existing(DAYS_AHEAD + 7, "Cadence · After the window · 30 min", 1800)
     coros.install(monkeypatch)
 
-    from backend.coros_client import list_cadence_workouts
+    from backend.coros_client import CorosSession
 
-    entries = list_cadence_workouts(CREDS, _day(), _day() + timedelta(days=6))
+    entries = CorosSession(CREDS).list_cadence_workouts(_day(), _day() + timedelta(days=6))
 
     assert entries == [
         {"date": _day().isoformat(), "name": "Cadence · Easy run · 30 min", "planned_min": 30},
@@ -338,9 +266,9 @@ def test_listing_activities_pages_past_one_page_and_keeps_only_melbournes_day(mo
     coros.add_activity(1, hour=1)
     coros.install(monkeypatch)
 
-    from backend.coros_client import list_activities
+    from backend.coros_client import CorosSession
 
-    activities = list_activities(CREDS, datetime.now(MELBOURNE).date())
+    activities = CorosSession(CREDS).list_activities(datetime.now(MELBOURNE).date())
 
     assert sorted(a["activity_id"] for a in activities) == sorted(today)
     assert {a["sport_type"] for a in activities} == {100}
@@ -357,9 +285,9 @@ def test_listed_activities_name_indoor_runs_and_fall_back_to_workout_for_unnamed
         coros.add_activity(0, sport_type=sport_type, hour=hour, activity_id=f"act-{sport_type}")
     coros.install(monkeypatch)
 
-    from backend.coros_client import list_activities
+    from backend.coros_client import CorosSession
 
-    activities = list_activities(CREDS, datetime.now(MELBOURNE).date())
+    activities = CorosSession(CREDS).list_activities(datetime.now(MELBOURNE).date())
 
     assert {a["activity_id"]: a["sport_name"] for a in activities} == {
         f"act-{sport_type}": name for sport_type, name in UNNAMED_SPORTS
@@ -380,9 +308,9 @@ def test_listed_activities_carry_whole_seconds_or_none_when_coros_sends_no_numbe
     coros.activities[0].duration_seconds = duration_seconds
     coros.install(monkeypatch)
 
-    from backend.coros_client import list_activities
+    from backend.coros_client import CorosSession
 
-    [activity] = list_activities(CREDS, datetime.now(MELBOURNE).date())
+    [activity] = CorosSession(CREDS).list_activities(datetime.now(MELBOURNE).date())
 
     assert activity["duration_s"] == duration_s
 
