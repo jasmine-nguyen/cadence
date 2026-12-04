@@ -273,7 +273,7 @@ def test_the_send_is_recorded_before_speediance_is_called_so_a_crash_mid_send_ne
 
 @pytest.mark.parametrize("returncode", [2, 64, 65, 78, None],
                          ids=["login refused", "usage error", "plan refused", "config error", "tool not found"])
-def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_the_next_night_tries_again(
+def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_a_rerun_the_same_night_sends_it(
     backend_db, monkeypatch, tmp_path, returncode
 ):
     database = backend_db[0]
@@ -288,6 +288,13 @@ def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_the_next_night_t
     assert _pushes(database, user_id) == []
 
     install_fake_tool(monkeypatch, tmp_path)
+    # The next night only looks at the day after: the missed day is never sent again from then on.
+    next_night = FakeSpeedianceCli(stdout="null")
+    assert push_strength_workouts(database, CREDS, user_id, TODAY + timedelta(days=1), run=next_night) == []
+    assert next_night.calls == []
+    assert _pushes(database, user_id) == []
+
+    # A rerun the same night (same Melbourne day) sends it.
     assert push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(stdout="null")) == [
         f"sent {NAME}"]
     assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "sent")]

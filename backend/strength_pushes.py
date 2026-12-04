@@ -47,8 +47,9 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
 
     `dry_run`: pass it through the tool's dry run and write nothing; a failure there is only a line.
     Raises StrengthPushError on a failed send. When the tool certainly created nothing (`NOTHING_CREATED_EXITS`)
-    the record is deleted, so the next night tries again; otherwise it's kept as `failed` and never re-sent
-    automatically (it may have been created anyway).
+    the record is deleted, so a rerun the same night (before midnight Melbourne) sends it; the next night only
+    looks at the day after, so the failed night's alarm is the cue to rerun. Otherwise it's kept as `failed`
+    and never re-sent automatically (it may have been created anyway).
     """
     tomorrow = today + timedelta(days=1)
     rows = database.execute(
