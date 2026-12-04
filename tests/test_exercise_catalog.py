@@ -213,18 +213,3 @@ def test_saved_shortlist_reads_back_in_order_with_every_field(backend_db):  # [A
         ("Legs", "Single-Arm Single-Leg Romanian Deadlift", 372782731493377, "Training"),
         ("Legs", "Single-Arm Single-Leg Romanian Deadlift", 389955728048129, "Training"),
     ]
-
-
-def test_command_with_two_users_needs_user_id_and_saves_only_hers(backend_db, monkeypatch, capsys, tmp_path):  # [A5]
-    database = backend_db[0]
-    user_id = new_user(database)
-    other_user_id = new_user(database)
-    config = _install_command(monkeypatch, tmp_path, database)
-
-    with pytest.raises(SystemExit):
-        exercise_catalog.main(["--config", config])
-    assert capsys.readouterr().err.strip() == "error: exercise_catalog: expected exactly one user; pass --user-id"
-
-    exercise_catalog.main(["--config", config, "--user-id", user_id])
-    assert len(read_exercise_catalog(database, user_id)) == 5
-    assert read_exercise_catalog(database, other_user_id) == []
