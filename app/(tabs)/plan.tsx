@@ -18,7 +18,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
-import { draggable, dropMove, PlanView, toPlanView } from '@/features/plan/planView';
+import { draggable, dropMove, isClosed, PlanView, toPlanView } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
@@ -213,7 +213,7 @@ function PausedPlan({
 }) {
   const insets = useSafeAreaInsets();
   const onHold = view.weeks[view.currentWeekIndex].days.filter(
-    (d) => d.type !== 'rest' && d.status !== 'done' && d.status !== 'missed' && d.status !== 'skipped',
+    (d) => d.type !== 'rest' && !isClosed(d.status),
   );
   return (
     <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
