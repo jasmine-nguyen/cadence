@@ -424,7 +424,7 @@ class CorosSession:
 
         return [
             {"id": str(item.get("id")), "name": item.get("name") or "", "overview": item.get("overview") or ""}
-            for item in asyncio.run(run()) or []
+            for item in asyncio.run(run())
         ]
 
     def remove_scheduled_workout(self, day: date, name: str) -> int:

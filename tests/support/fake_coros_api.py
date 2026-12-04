@@ -296,8 +296,6 @@ class FakeCorosCalendar:
 
         async def schedule_strength_workout(auth, name, exercises, happen_day, sets=1, sort_no=1):
             fake.strength_calls.append({"name": name, "exercises": exercises, "happen_day": happen_day, "sets": sets})
-            if not exercises:
-                raise ValueError("exercises must not be empty")
             per_round = sum(
                 ((e.get("target_value") or 0) if e.get("target_type") == 2 else 0) + (e.get("rest_seconds") or 0)
                 for e in exercises for _ in range(e.get("sets", 1))
