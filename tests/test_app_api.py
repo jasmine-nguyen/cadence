@@ -1895,6 +1895,8 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
         strength_workout_row(sub, plan_id, day="2026-11-20", strength_id="upper-last-week", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-11-17", strength_id="too-old"),
+        strength_workout_row(sub, plan_id, day="2026-11-18", strength_id="exactly-a-week-ago"),  # [A2]
+        strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="replaced", status="replaced"),  # [A3]
         strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="future", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="skipped", status="skipped"),
@@ -1918,7 +1920,9 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
     assert _reply_day(plan, "2026-11-17")["strength"]["status"] == "past"
 
     for case, workout_id, status in [
+        ("exactly 7 days back", "exactly-a-week-ago", 200),
         ("older than 7 days", "too-old", 409),
+        ("a replaced day", "replaced", 404),
         ("a future day", "future", 409),
         ("a skipped day", "skipped", 409),
         ("a run", "run-today", 404),
@@ -1926,8 +1930,8 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
         ("an unknown id", "no-such-day", 404),
     ]:
         assert _mark_done(database, sub, workout_id).status == status, case
-    assert [_strength_status(database, s) for s in ("too-old", "future", "skipped", "theirs")] == [
-        "planned", "planned", "skipped", "planned"]
+    assert [_strength_status(database, s) for s in ("too-old", "future", "skipped", "theirs", "replaced")] == [
+        "planned", "planned", "skipped", "planned", "replaced"]
     [run] = database.execute("SELECT status FROM workouts WHERE id = 'run-today'")
     assert run["status"] == "planned"
 

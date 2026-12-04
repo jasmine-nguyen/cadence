@@ -2,6 +2,7 @@ import {
   dismissCheckIn,
   fetchCheckIn,
   fetchPlanGeneration,
+  markStrengthDone,
   pausePlan,
   rescheduleWorkout,
   resumePlan,
@@ -93,6 +94,8 @@ test.each([
   ['startCheckIn', () => startCheckIn('injury'), '/check-in', 'POST', { reason: 'injury' }],
   ['dismissCheckIn', () => dismissCheckIn(), '/check-in/dismiss', 'POST', undefined],
   ['fetchCheckIn', () => fetchCheckIn(), '/check-in', undefined, undefined],
+  // [A5] Mark done on Today's strength card.
+  ['markStrengthDone', () => markStrengthDone('legs-1'), '/workouts/legs-1/done', 'POST', undefined],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
   const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
   const fake = replyWith(200, reply);
