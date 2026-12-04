@@ -177,7 +177,7 @@ def _machine_sessions(*titles):
     ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs", True, 0, "planned"),
     ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs", False, 1, "planned"),
 ], ids=["yesterday, exact name", "today, exact name", "another version's name", "different case",
-        "three days back", "skipped day", "practice run", "machine read fails"])
+        "two days back", "skipped day", "practice run", "machine read fails"])
 def test_a_sent_strength_day_is_marked_done_only_when_the_machine_has_a_session_with_its_exact_name(
     backend_db, monkeypatch, tmp_path, day, status, title, dry_run, returncode, expected
 ):
@@ -217,7 +217,7 @@ def test_the_machine_is_never_read_without_a_successful_send_for_a_planned_day_t
             pass
     database.execute("UPDATE plans SET status = ? WHERE user_id = ?", (plan_status, user_id))
 
-    machine = FakeSpeedianceCli(stdout=_machine_sessions(f"Cadence · {sent_for} · Legs"))
+    machine = FakeSpeedianceCli(stdout=_machine_sessions(f"Cadence · {sent_for or '2026-12-04'} · Legs"))
     assert mark_done_from_machine(database, CREDS, user_id, TODAY, run=machine) == []
     assert machine.calls == []
 
