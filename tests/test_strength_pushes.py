@@ -195,3 +195,64 @@ def test_a_sent_strength_day_is_marked_done_only_when_the_machine_has_a_session_
     [row] = database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")
     assert row["status"] == expected
     assert not any(title in line or "Morning walk" in line for line in lines)  # session titles are never printed
+
+
+@pytest.mark.parametrize("sent_for, send_fails, plan_status", [
+    (None, False, "active"),
+    ("2026-12-03", False, "active"),
+    ("2026-12-04", True, "active"),
+    ("2026-12-04", False, "paused"),
+], ids=["nothing sent", "sent for two days back", "the send failed", "plan paused"])
+def test_the_machine_is_never_read_when_no_workout_was_sent_for_today_or_yesterday(
+    backend_db, monkeypatch, tmp_path, sent_for, send_fails, plan_status
+):
+    # [A1] most nights skip the Speediance login
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database, day=sent_for or "2026-12-04")
+    if sent_for:
+        send = FakeSpeedianceCli(returncode=1 if send_fails else 0, stdout="null")
+        try:
+            push_strength_workouts(database, CREDS, user_id, date.fromisoformat(sent_for) - timedelta(days=1), run=send)
+        except StrengthPushError:
+            pass
+    database.execute("UPDATE plans SET status = ? WHERE user_id = ?", (plan_status, user_id))
+
+    machine = FakeSpeedianceCli(stdout=_machine_sessions(f"Cadence · {sent_for} · Legs"))
+    assert mark_done_from_machine(database, CREDS, user_id, TODAY, run=machine) == []
+    assert machine.calls == []
+
+
+def test_a_day_sent_twice_is_marked_done_once_by_either_name_and_the_count_says_so(backend_db, monkeypatch, tmp_path):
+    # [A2] v1 and v2 both on the machine with a session each: still one day done
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database, day="2026-12-05")
+    the_night_before = date(2026, 12, 4)
+    push_strength_workouts(database, CREDS, user_id, the_night_before, run=FakeSpeedianceCli(stdout="null"))
+    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'day'",
+                     (json.dumps(sample_strength_workout(sets_per_exercise=2)),))
+    push_strength_workouts(database, CREDS, user_id, the_night_before, run=FakeSpeedianceCli(stdout="null"))
+    machine = FakeSpeedianceCli(stdout=_machine_sessions("Cadence · 2026-12-05 · Legs", "Cadence · 2026-12-05 · Legs · v2"))
+
+    assert mark_done_from_machine(database, CREDS, user_id, TODAY, run=machine) == [
+        "strength: 1 marked done from the machine"]
+    assert database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")[0]["status"] == "done"
+    # Once done, the next read has nothing to look for and skips the login.
+    assert mark_done_from_machine(database, CREDS, user_id, TODAY, run=machine) == []
+    assert len(machine.calls) == 1
+
+
+@pytest.mark.parametrize("stdout", ["{not json", '{"title": "x"}', "[1, 2]"],
+                         ids=["not json", "an object, not a list", "rows that aren't objects"])
+def test_an_unreadable_machine_reply_marks_nothing_and_never_raises(backend_db, monkeypatch, tmp_path, stdout):
+    # [A3]
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database, day="2026-12-05")
+    push_strength_workouts(database, CREDS, user_id, date(2026, 12, 4), run=FakeSpeedianceCli(stdout="null"))
+
+    lines = mark_done_from_machine(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(stdout=stdout))
+
+    assert len(lines) == 1 and lines[0].startswith("strength: machine read failed (")
+    assert database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")[0]["status"] == "planned"

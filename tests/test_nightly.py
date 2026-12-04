@@ -749,6 +749,39 @@ def test_cli_a_failed_planner_outranks_a_failed_strength_push_and_the_push_is_st
     assert _strength_pushes(database, user_id) == [(name, "failed")]
 
 
+@pytest.mark.parametrize("machine_script, expected", [
+    ("echo '[{\"title\": \"%s\", \"date\": \"2026-01-01\"}]'\n", "done"),
+    ("exit 1\n", "planned"),
+], ids=["her session is on the machine", "the machine read fails"])
+def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_and_a_failed_read_never_fails_it(
+    backend_db, monkeypatch, capsys, tmp_path, machine_script, expected
+):
+    # [A4]
+    from backend.strength_pushes import push_strength_workouts
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+    from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
+    from tests.support.strength_replies import save_shortlist_and_strength_day
+
+    database = backend_db[0]
+    user_id, plan_id = _a_run_in_two_days(database)
+    save_shortlist_and_strength_day(database, user_id, plan_id, melbourne_day(-1), strength_id="yesterday")
+    name = f"Cadence · {melbourne_day(-1)} · Legs"
+    install_fake_tool(monkeypatch, tmp_path)
+    push_strength_workouts(database, CREDS, user_id, melbourne_today() - timedelta(days=2),
+                           run=FakeSpeedianceCli(stdout="null"))  # sent the night before
+    FakeCorosCalendar().install(monkeypatch)
+    install_fake_tool(monkeypatch, tmp_path, script=machine_script.replace("%s", name))
+    nightly = _install_cli(monkeypatch, database)
+
+    nightly.main([])  # never exits non-zero for the machine read
+
+    out = capsys.readouterr().out
+    [row] = database.execute("SELECT status FROM strength_workouts WHERE id = 'yesterday'")
+    assert row["status"] == expected
+    assert ("strength: 1 marked done from the machine" in out.splitlines()) == (expected == "done")
+    assert name not in out
+
+
 MOVED_REASON = change("move")["reason"]
 
 
