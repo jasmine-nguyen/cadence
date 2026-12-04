@@ -6,7 +6,7 @@ import json
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
 from backend.workout_planners.claude import ClaudePlanner
-from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, tagged_block
+from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, route_real_anthropic, tagged_block
 from tests.support.plan_goals import sample_goal
 from tests.support.week_plans import PLAN_DATES, sample_split
 
@@ -193,3 +193,23 @@ def test_timed_out_coach_call_is_not_retried():
 
     assert result["status"] == "api_error"
     assert len(client.calls) == 1
+
+
+def test_real_sdk_sends_a_timed_out_coach_call_once_with_the_five_minute_limit(monkeypatch):
+    # [A1] The real SDK, built by make_client: a hung coach call is tried once (no SDK retries), with a 300 s
+    # read limit sent as a client option, never as a body field Claude would refuse.
+    sent = []
+
+    def transport(request):
+        sent.append((request.extensions.get("timeout"), json.loads(request.content)))
+        raise httpx2.ReadTimeout("hung", request=request)
+
+    httpx2 = route_real_anthropic(monkeypatch, transport)
+
+    result = ClaudePlanner(claude.make_client("k")).adjust_plan(NIGHT)
+
+    assert result["status"] == "api_error"
+    assert len(sent) == 1
+    limits, body = sent[0]
+    assert limits["read"] == 300
+    assert "timeout" not in body

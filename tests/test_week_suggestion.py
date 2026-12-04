@@ -19,7 +19,7 @@ import pytest
 from backend import db, secrets, week_suggestion
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import seed_user_with_plan
-from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, text_block
+from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, route_real_anthropic, text_block
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.fake_coros_api import FakeCorosCalendar, unreadable_secret
 from backend.weekly_split import WeeklySplit
@@ -261,8 +261,6 @@ def test_odd_json_replies_are_malformed_with_usage(reply):
 
 def test_real_sdk_sends_the_request_with_claude_api_key_not_anthropic_api_key(monkeypatch):
     # The request the real anthropic SDK sends, via make_client.
-    anthropic = pytest.importorskip("anthropic")
-    httpx2 = pytest.importorskip("httpx2")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-WRONG-env-key")
     seen = {}
 
@@ -280,12 +278,7 @@ def test_real_sdk_sends_the_request_with_claude_api_key_not_anthropic_api_key(mo
             },
         )
 
-    real = anthropic.Anthropic
-
-    def with_mock_transport(**kwargs):
-        return real(http_client=httpx2.Client(transport=httpx2.MockTransport(transport)), **kwargs)
-
-    monkeypatch.setattr(anthropic, "Anthropic", with_mock_transport)
+    httpx2 = route_real_anthropic(monkeypatch, transport)
 
     result = week_suggestion.suggest_week(CREDS, reader=FakeReader(), today=TODAY, split=sample_split())
 

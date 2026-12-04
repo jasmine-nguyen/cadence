@@ -37,6 +37,17 @@ def install_fake_anthropic(monkeypatch) -> list[dict]:
     return made
 
 
+def route_real_anthropic(monkeypatch, transport):
+    """Make the real SDK's `anthropic.Anthropic` send every request to `transport(request)` instead of the
+    network. Skips the test without anthropic or httpx2; returns httpx2 for building replies and errors."""
+    anthropic = pytest.importorskip("anthropic")
+    httpx2 = pytest.importorskip("httpx2")
+    real = anthropic.Anthropic
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: real(
+        http_client=httpx2.Client(transport=httpx2.MockTransport(transport)), **kwargs))
+    return httpx2
+
+
 def tagged_block(text: str, tag: str) -> str:
     """The text inside the <tag>...</tag> block of a request message."""
     return re.search(rf"<{tag}>(.*?)</{tag}>", text, re.S).group(1)
