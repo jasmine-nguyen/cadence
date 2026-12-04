@@ -248,3 +248,13 @@ https://github.com/jasmine-nguyen/cadence/pull/99
 
 1. [ ] **Clear message, signed out.** Only testable with a users row holding your email under a different login. Log in (or finish sign-up on Verify) → "This email is already linked to another Cadence login." and you stay signed out. Kill and reopen the app → the login screen, not an empty account.
 2. [ ] **Verify again.** After that message, tap Verify again → you're sent to Log in; the screen doesn't sit dead.
+
+## Screens refresh when the app comes back (CAD-93)
+
+https://github.com/jasmine-nguyen/cadence/pull/101
+
+1. [ ] **Back from Home.** Open Today, press Home, wait, reopen Cadence → Today reloads (a changed server value shows up).
+2. [ ] **Next day.** Leave Today open past midnight, tap the daily reminder → today's run, strip and weather show; Skip is for today's run.
+3. [ ] **Control Center.** On Today, pull down Control Center and close it → no reload, no spinner flash.
+4. [ ] **Other tabs.** On Plan, Insights, Activities and Settings: background and come back → each reloads, keeping old data on screen until the new reply arrives.
+5. [ ] **No network.** Come back from the background offline → Today keeps the last reply, no blank screen.
