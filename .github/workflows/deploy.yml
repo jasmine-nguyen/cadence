@@ -5,6 +5,7 @@ name: Release nightly job
 # with no click, so a merge reaches tonight's 22:00 run: read the preview first.
 # Each release applies pending database migrations to Turso before Terraform
 # apply: if a migration fails, the release stops and the old code keeps running.
+# The backend tests run first: a failing test stops the release (the old code keeps running).
 #
 # AWS login is GitHub OIDC (no stored keys), using the roles from infra/bootstrap/.
 # The apply role's trust policy, not the `if:` below, is what limits releases to
@@ -23,6 +24,7 @@ on:
       - "infra/**"
       - "backend/**"
       - ".github/workflows/deploy.yml"
+      - ".github/workflows/python-tests.yml" # the release runs it first
       - "!**/*.md"
       - "backend/prompts/**" # the coach prompts ship in the zip: not docs
   push:
@@ -31,6 +33,7 @@ on:
       - "infra/**"
       - "backend/**"
       - ".github/workflows/deploy.yml"
+      - ".github/workflows/python-tests.yml" # the release runs it first
       - "!**/*.md"
       - "backend/prompts/**" # the coach prompts ship in the zip: not docs
 
@@ -47,8 +50,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  tests:
+    name: Backend tests
+    # Same fork skip as build. Red tests stop the build, so nothing is previewed or released.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read # no id-token: the tests never get an AWS login
+    uses: ./.github/workflows/python-tests.yml
+
   build:
     name: Build the Lambda zip
+    needs: tests
     # Skip fork PRs: they get no AWS login, so the preview could only fail.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest

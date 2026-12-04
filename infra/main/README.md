@@ -31,7 +31,7 @@ The main Terraform stack:
   the secret only. No retries: the next tick is 15 minutes away.
 
 - Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5
-  monthly AWS budget (see Alerts).
+  monthly Cadence-only budget (see Alerts).
 
 ## Lambda code
 
@@ -55,8 +55,9 @@ GitHub releases this stack (`.github/workflows/deploy.yml`):
 
 1. A PR that touches `infra/` or `backend/` (not just `*.md` files, though the
    coach prompts in `backend/prompts/` count) gets a comment, "AWS changes this PR would release". Nothing changes in AWS.
-2. Merging it to `main` releases it: GitHub builds the zip fresh on Linux and
-   runs `terraform apply`. No click needed, and that night's 22:00 run uses it.
+2. Merging it to `main` releases it: GitHub runs the backend tests, builds the
+   zip fresh on Linux and runs `terraform apply`. No click needed, and that
+   night's 22:00 run uses it. Red tests release nothing (the PR's preview stops too).
    App-only and docs-only merges release nothing.
 
 Read the comment before merging. Check that:
@@ -144,8 +145,17 @@ Logs are kept 30 days.
   outage that keeps failing sends one email, and the next one comes only after a full
   day with no failures. Its email may arrive later than the nightly alarm's.
 - No email when the job doesn't start at all: a deliberate choice.
-- Budget: an email when the month's actual AWS cost goes over US$5 (whole
-  account). Cost data lags 8–24h.
+- Budget: an email when the month's actual Cadence cost goes over US$5. It counts
+  only costs tagged `project = cadence` (the account is shared with Abundo), so a
+  few untagged charges (tax, account-wide fees) aren't counted. Cost data lags 8–24h.
+  The `project` cost allocation tag was activated once in Billing
+  (`aws ce update-cost-allocation-tags-status`); if it's ever inactive the budget
+  matches nothing and never emails. To check it's still Active:
+
+  ```sh
+  aws ce list-cost-allocation-tags --tag-keys project
+  ```
+
 - To test the alarm email:
 
   ```sh

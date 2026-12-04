@@ -44,14 +44,22 @@ moved {
   to   = aws_cloudwatch_metric_alarm.errors["cadence-nightly"]
 }
 
-# Covers the whole account (today that's Cadence). Emails directly, not through SNS, so the
-# topic needs no policy for budgets.amazonaws.com. Expected spend is about US$0.40/month.
+# Counts only costs tagged project = cadence (the account is shared with Abundo). Relies on the
+# `project` cost allocation tag being Active in Billing (switched on once; check with
+# `aws ce list-cost-allocation-tags --tag-keys project`); if it's ever inactive this matches
+# nothing and never emails. Emails directly, not through SNS, so the topic needs no policy for
+# budgets.amazonaws.com. Expected spend is about US$0.50/month.
 resource "aws_budgets_budget" "monthly_cost" {
   name         = "cadence-monthly-cost"
   budget_type  = "COST"
   limit_amount = "5"
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
+
+  cost_filter {
+    name   = "TagKeyValue"
+    values = ["user:project$cadence"]
+  }
 
   notification {
     comparison_operator        = "GREATER_THAN"
