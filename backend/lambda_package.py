@@ -144,6 +144,7 @@ def go_build_command(go_dir: Path) -> tuple[list[str], dict[str, str]]:
     """The `go install` call and its env: the pinned Speediance tool for linux/arm64, all Go files under `go_dir`."""
     go_dir = Path(go_dir)
     env = {k: v for k, v in os.environ.items() if k != "GOBIN"}  # a cross-compiled go install refuses GOBIN
+    env["GOENV"] = "off"  # ignore `go env -w` settings (e.g. a saved GOBIN) on the Mac
     env.update(
         GOOS="linux", GOARCH="arm64", CGO_ENABLED="0",
         GOPATH=str(go_dir), GOCACHE=str(go_dir / "cache"), GOMODCACHE=str(go_dir / "mod"),

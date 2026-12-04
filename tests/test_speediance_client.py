@@ -38,13 +38,19 @@ class _FakeCli:
         )
 
 
-def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_the_output(
-    monkeypatch, tmp_path, capsys
-):
+
+def _fake_tool(monkeypatch, tmp_path):
+    """A runnable stand-in at the bundled tool's path."""
     tool = tmp_path / "speediance-cli"
     tool.write_text("#!/bin/sh\n")
     tool.chmod(0o755)
     monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tool)
+    return tool
+
+def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_the_output(
+    monkeypatch, tmp_path, capsys
+):
+    tool = _fake_tool(monkeypatch, tmp_path)
     for name, value in BASE_ENV.items():
         monkeypatch.setenv(name, value)
 
@@ -79,9 +85,7 @@ def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_
 
 
 def test_a_login_timeout_raises_a_fixed_error_without_the_captured_output(monkeypatch, tmp_path):
-    tool = tmp_path / "speediance-cli"
-    tool.write_text("#!/bin/sh\n")
-    monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tool)
+    tool = _fake_tool(monkeypatch, tmp_path)
 
     def hangs(args, **kwargs):
         raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="secret-user-id")
