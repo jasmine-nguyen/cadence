@@ -114,6 +114,20 @@ def _shoe(database: Database, user_id: str) -> dict:
             "startDate": shoe["start_date"]}
 
 
+def _benchmark(database: Database, user_id: str, today: date) -> dict:
+    """Her latest saved 5-minute benchmark distance (whole metres) and the one before it (None with one result);
+    locked before the first. Done benchmarks without a saved distance (the lap layout didn't match) are passed over."""
+    rows = database.execute(
+        "SELECT benchmark_distance_m FROM workouts WHERE user_id = ? AND status = 'done'"
+        " AND benchmark_distance_m IS NOT NULL AND scheduled_date <= ?"
+        " ORDER BY scheduled_date DESC, actual_started_at DESC LIMIT 2",
+        (user_id, today.isoformat()))
+    if not rows:
+        return _LOCKED
+    return {"dataReady": True, "metres": rows[0]["benchmark_distance_m"],
+            "previousMetres": rows[1]["benchmark_distance_m"] if len(rows) > 1 else None}
+
+
 def build_insights(database: Database, user_id: str, today: date) -> dict:
     """The Insights reply for `today` (her local date)."""
     monday = today - timedelta(days=today.weekday())
@@ -123,6 +137,6 @@ def build_insights(database: Database, user_id: str, today: date) -> dict:
         "weeklyVolume": _weekly_volume(database, user_id, today, monday),
         "easyEffort": _easy_effort(database, user_id, today, monday),
         "recovery": _recovery(database, user_id, today),
-        "benchmark": _LOCKED,  # CAD-73 saves the benchmark result
+        "benchmark": _benchmark(database, user_id, today),
         "shoe": _shoe(database, user_id),
     }

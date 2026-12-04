@@ -567,7 +567,9 @@ top (`RUN_HR_BPM`), over easy-intent runs only (intervals, fartlek, benchmark an
 out). `recovery` (needs 3 days with resting HR or HRV in the last 7 of `daily_signals`): `{restHr, hrv, readiness}`,
 the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-010) and `good_to_go` /
 `take_it_easy` from `summarise_recovery`, the coach's own rule; `readiness` is null with no data today or
-yesterday. `benchmark` stays locked until CAD-73 saves its result. `shoe` (needs a current pair, see Shoes):
+yesterday. `benchmark` (needs a saved
+result): `{metres, previousMetres}`, her latest 5-min distance and the one before it (null with one); the app
+writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
 `{name, km, startDate}`; the app compares `km` with her Settings limit (gold from 85%).
 
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.

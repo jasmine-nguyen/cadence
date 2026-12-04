@@ -200,7 +200,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 ```
 
 1. [ ] **A recent ordinary run (before merging).** Use the date of a recent run. The output lists each lap group as `type=… lapDistance=… laps=… keys=…` with a `5 min: yes/no` line, ends with `not a benchmark: nothing saved`, and holds no distances, heart rates or paces. Paste it into the PR.
-2. [ ] **Her first real benchmark.** Use that run's date. Expect one group with `lapDistance=0` (or `other`) and as many laps as `planned steps`, with `5 min: yes` at the `5-min steady step` (warm-up and cool-down walks are 5 minutes too). If so, the line ends with `benchmark: would save`; check the nightly check saved it (`benchmark: saved` that night). If not (`benchmark: no 5-minute lap`), fix the rule and the test sample in `tests/support/fake_coros_api.py`, then rerun without `--dry-run`.
+2. [ ] **Her first real benchmark.** Use that run's date. Expect one group with `lapDistance=0` (or `other`) and as many laps as `planned steps`, with `5 min: yes` at the `5-min steady step` (warm-up and cool-down walks are 5 minutes too). If so, the line ends with `benchmark: would save`; check the nightly check saved it (`benchmark: saved` that night). If not (`benchmark: no 5-minute lap`), fix the rule and the test sample in `tests/support/fake_coros_api.py`, then rerun without `--dry-run`. Then Insights shows the benchmark card (metres; yards with Units = Miles).
 
 ## Known gaps (not bugs, so don't fail a check on these)
 

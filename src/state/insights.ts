@@ -2,7 +2,7 @@
 
 import type { InsightsReply } from '@/api/server';
 import type { Units } from '@/state/types';
-import { formatShoeDistance } from '@/state/units';
+import { formatShoeDistance, formatShortDistance, METRES_PER_YARD } from '@/state/units';
 
 export type DeltaDirection = 'up' | 'down' | 'none';
 
@@ -75,4 +75,23 @@ export function shoeCard(km: number, thresholdKm: number, units: Units): ShoeVie
     tone: share >= SHOE_NUDGE_SHARE ? 'caution' : 'good',
     label: `${formatShoeDistance(km, units)} / ${formatShoeDistance(thresholdKm, units)} · ${note}`,
   };
+}
+
+export type Benchmark = Extract<InsightsReply['benchmark'], { dataReady: true }>;
+
+/**
+ * The benchmark card: "780 m" / "853 yd", and the change since her previous result ("+40 m" / "−22 yd").
+ * Up or down is decided on the difference rounded in her units, so a change that rounds to 0 reads "same".
+ */
+export function benchmarkCard(
+  benchmark: Benchmark,
+  units: Units,
+): { value: string; delta: string; direction: DeltaDirection } {
+  const value = formatShortDistance(benchmark.metres, units);
+  if (benchmark.previousMetres === null) return { value, delta: 'first result', direction: 'none' };
+  const diffMetres = benchmark.metres - benchmark.previousMetres;
+  const diff = Math.round(units === 'mi' ? diffMetres / METRES_PER_YARD : diffMetres);
+  if (diff === 0) return { value, delta: 'same as last time', direction: 'none' };
+  const text = formatShortDistance(Math.abs(diffMetres), units);
+  return diff > 0 ? { value, delta: `+${text}`, direction: 'up' } : { value, delta: `−${text}`, direction: 'down' };
 }

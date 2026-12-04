@@ -11,11 +11,12 @@ import {
   BuildingBanner,
   LockedCard,
   ShoeCard,
+  BenchmarkCard,
 } from '@/features/insights/MetricCards';
 import { fetchInsights } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
-import { consistencyCard, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
+import { benchmarkCard, consistencyCard, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
 import { distanceValue } from '@/state/units';
 import { useStore } from '@/state/store';
 import { colors, screenPadding } from '@/theme';
@@ -38,7 +39,7 @@ export default function Insights() {
     );
   }
 
-  const { consistency, weeklyVolume, easyEffort, recovery, shoe } = data;
+  const { consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe } = data;
   const card = consistencyCard(consistency);
   return (
     <View style={styles.root}>
@@ -77,7 +78,11 @@ export default function Insights() {
         ) : (
           <LockedCard title="Recovery readiness" note="Needs 3 nights of COROS data" />
         )}
-        <LockedCard title="5-min benchmark" note="Unlocks after your first benchmark run" />
+        {benchmark.dataReady ? (
+          <BenchmarkCard data={benchmarkCard(benchmark, settings.units)} />
+        ) : (
+          <LockedCard title="5-min benchmark" note="Unlocks after your first benchmark run" />
+        )}
         {shoe.dataReady ? (
           <ShoeCard name={shoe.name} view={shoeCard(shoe.km, settings.shoeThresholdKm, settings.units)} />
         ) : (

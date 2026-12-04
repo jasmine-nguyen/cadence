@@ -4,6 +4,8 @@ import { Units } from './types';
 
 export const KM_PER_MILE = 1.609344;
 
+export const METRES_PER_YARD = 0.9144;
+
 const perUnit = (km: number, units: Units) => (units === 'mi' ? km / KM_PER_MILE : km);
 
 /** Seconds as "24:12", or "1:04:12" from an hour. */
@@ -36,4 +38,11 @@ export function formatPace(secondsPerKm: number, units: Units): string {
 /** Whole numbers for shoe distances: "500 km" / "311 mi" / "2,000 km". */
 export function formatShoeDistance(km: number, units: Units): string {
   return `${Math.round(perUnit(km, units)).toLocaleString('en-US')} ${units}`;
+}
+
+/** Short distances in whole metres or yards: "780 m" / "853 yd" / "1,200 m". */
+export function formatShortDistance(metres: number, units: Units): string {
+  return units === 'mi'
+    ? `${Math.round(metres / METRES_PER_YARD).toLocaleString('en-US')} yd`
+    : `${Math.round(metres).toLocaleString('en-US')} m`;
 }

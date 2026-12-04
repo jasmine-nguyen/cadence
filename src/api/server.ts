@@ -183,8 +183,8 @@ export interface InsightsReply {
         hrv: number | null;
         readiness: "good_to_go" | "take_it_easy" | null;
       };
-  /** Locked until the benchmark result is saved (CAD-73). */
-  benchmark: Locked;
+  /** Her latest saved 5-min benchmark distance (whole metres) and the one before it (null with one result). */
+  benchmark: Locked | { dataReady: true; metres: number; previousMetres: number | null };
   /** Her current shoes and their km (starting km + done runs from `startDate`); locked before she adds a pair. */
   shoe: Locked | { dataReady: true; name: string; km: number; startDate: string };
 }

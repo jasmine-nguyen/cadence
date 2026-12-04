@@ -1,4 +1,4 @@
-import { consistencyCard, easyNote, readinessLabel, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
+import { benchmarkCard, consistencyCard, easyNote, readinessLabel, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
 
 describe('shoe card', () => {
   it('never nudges or breaks the bar when no limit above 0 is saved', () => {
@@ -63,5 +63,25 @@ describe('easy effort and recovery text', () => {
     expect(readinessLabel('good_to_go')).toEqual({ label: 'Good to go', tone: 'good' });
     expect(readinessLabel('take_it_easy')).toEqual({ label: 'Take it easy', tone: 'caution' });
     expect(readinessLabel(null)).toEqual({ label: 'No recent data', tone: 'muted' });
+  });
+});
+
+describe('benchmark card', () => {
+  it('shows her latest result in metres or yards, and the change from her second result on', () => {
+    const cases: [number, number | null, 'km' | 'mi', string, string, string][] = [
+      [780, null, 'km', '780 m', 'first result', 'none'],
+      [780, 740, 'km', '780 m', '+40 m', 'up'],
+      [760, 780, 'km', '760 m', '−20 m', 'down'],
+      [780, 780, 'km', '780 m', 'same as last time', 'none'],
+      [1200, 1100, 'km', '1,200 m', '+100 m', 'up'],
+      [780, null, 'mi', '853 yd', 'first result', 'none'],
+      [780, 740, 'mi', '853 yd', '+44 yd', 'up'],
+      [760, 780, 'mi', '831 yd', '−22 yd', 'down'],
+      [781, 780, 'mi', '854 yd', '+1 yd', 'up'],
+    ];
+    for (const [metres, previousMetres, units, value, delta, direction] of cases) {
+      const card = benchmarkCard({ dataReady: true, metres, previousMetres }, units);
+      expect({ metres, previousMetres, units, ...card }).toEqual({ metres, previousMetres, units, value, delta, direction });
+    }
   });
 });
