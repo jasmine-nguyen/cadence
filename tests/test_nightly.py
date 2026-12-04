@@ -1808,20 +1808,27 @@ def test_a_night_whose_only_run_she_skipped_asks_the_coach_once_and_never_logs_t
 
 
 
-@pytest.mark.parametrize("finished_plan, day_offset", [(False, 1), (True, 0)],
-                         ids=["a skip made ahead, for tomorrow", "today's skip of a finished plan"])
-def test_only_a_skip_of_todays_run_in_the_active_plan_flags_the_night(backend_db, monkeypatch, capsys,
-                                                                      finished_plan, day_offset):
+@pytest.mark.parametrize("case", ["ahead", "finished plan", "added run"],
+                         ids=["a skip made ahead, for tomorrow", "today's skip of a finished plan",
+                              "today's skip of a run she added"])
+def test_only_a_skip_of_todays_run_in_the_active_plan_flags_the_night(backend_db, monkeypatch, capsys, case):
     # [A2] A skip reaches the coach on its own night only, and only the active plan's: otherwise a night with
-    # nothing planned still matches and nobody is asked.
+    # nothing planned still matches and nobody is asked. Skipping is how she removes a run she added (no plan),
+    # and the coach never sees those, so that skip doesn't flag the night either.
     database, backend_name, _, _ = backend_db
     today = _weekday_today()
     user_id, plan_id = seed_user_with_plan(database)
-    if finished_plan:
+    if case == "finished plan":
         plan_id = new_id()
         database.batch([plan_row(plan_id, user_id, status="finished")])
-    database.batch([workout_row(user_id, plan_id, day=(today + timedelta(days=day_offset)).isoformat(),
-                                status="skipped", skip_reason="injury", planned_duration_s=1800)])
+    if case == "added run":
+        database.batch([workout_row(user_id, None, day=today.isoformat(), status="skipped", skip_reason="too-busy",
+                                    planned_duration_s=1800, title="Added run",
+                                    coros_name="Cadence · Added run · 30 min")])
+    else:
+        day_offset = 1 if case == "ahead" else 0
+        database.batch([workout_row(user_id, plan_id, day=(today + timedelta(days=day_offset)).isoformat(),
+                                    status="skipped", skip_reason="injury", planned_duration_s=1800)])
     FakeCorosCalendar().install(monkeypatch)
     client = _no_change_coach()
     from backend.nightly import run_nightly

@@ -8,7 +8,7 @@ without splits), saves a done benchmark's 5-minute distance (`save_benchmark_res
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
-never printed), and decides whether the planner is needed (a Sunday, a missed run, a run she skipped today in the app,
+never printed), and decides whether the planner is needed (a Sunday, a missed run, a plan run she skipped today in the app,
 poor recovery with a hard session, benchmark or long run in the next 3 days, late luteal or her period's first days
 with a hard session or benchmark in the next 3 days), or a night
 before her first run back from a resume after 14+ days without a run
@@ -132,7 +132,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     recovery = summarise_recovery(daily_signals, today)  # never printed: health data
     cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
-    flagged = needs_planner(comparison, today, skipped_today=bool(skipped),
+    # Added runs (plan_id NULL) are removed by skipping and the coach never sees them: only plan runs flag.
+    flagged = needs_planner(comparison, today, skipped_today=any(row["plan_id"] is not None for row in skipped),
                             poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery),
                             period_ease=cycle_needs_coach(database, user_id, today, cycle))
     result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
