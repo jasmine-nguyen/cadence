@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
 import { markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
 import { TodayHeader } from '@/features/today/TodayHeader';
+import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import {
   PlannedWorkoutCard,
   CompletedWorkoutCard,
@@ -116,7 +117,7 @@ export default function Today() {
     );
   };
 
-  useFocusEffect(
+  useFocusOrForegroundEffect(
     useCallback(() => {
       void loadToday();
     }, [loadToday]),
