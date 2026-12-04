@@ -110,21 +110,21 @@ export function StrengthWorkoutCard({
             Your coach hasn't written the exercises yet.
           </Text>
         )}
-        {strength.canMarkDone ? (
-          <Pressable onPress={onMarkDone} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
-            <Check size={18} color={colors.accentGreen} strokeWidth={2.2} />
-            <Text variant="bodySmall" color="accentGreen" style={styles.viewLabel}>
-              Mark done
-            </Text>
-          </Pressable>
-        ) : null}
-        {strength.canSkip ? (
-          <Pressable onPress={onSkip} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
-            <ArrowRight size={18} color={colors.red} strokeWidth={1.8} />
-            <Text variant="bodySmall" color="red" style={styles.viewLabel}>
-              Skip strength
-            </Text>
-          </Pressable>
+        {strength.toDo ? (
+          <>
+            <Pressable onPress={onMarkDone} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
+              <Check size={18} color={colors.accentGreen} strokeWidth={2.2} />
+              <Text variant="bodySmall" color="accentGreen" style={styles.viewLabel}>
+                Mark done
+              </Text>
+            </Pressable>
+            <Pressable onPress={onSkip} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
+              <ArrowRight size={18} color={colors.red} strokeWidth={1.8} />
+              <Text variant="bodySmall" color="red" style={styles.viewLabel}>
+                Skip strength
+              </Text>
+            </Pressable>
+          </>
         ) : null}
       </View>
     </View>
