@@ -3,6 +3,7 @@
 and small readers for what tests check after a pause or resume."""
 
 import uuid
+from datetime import timezone
 
 from backend import db
 
@@ -145,3 +146,12 @@ def adjustment_row(adjustment_id, user_id, plan_id):
         " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Moved to rest after a short night.', 0, ?)",
         (adjustment_id, user_id, plan_id, CREATED_AT),
     )
+
+
+def save_adjustment(database, user_id, plan_id, source, created_at):
+    """Save one `missed` adjustment from `source` ('nightly' or 'check_in'), stamped `created_at` (a datetime) in
+    UTC ISO text like the code's rows."""
+    database.execute(
+        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+        " VALUES (?, ?, ?, ?, 'missed', 'x', 1, ?)",
+        (new_id(), user_id, plan_id, source, created_at.astimezone(timezone.utc).isoformat(timespec="seconds")))

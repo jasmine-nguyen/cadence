@@ -8,13 +8,14 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timedelta
 
 import pytest
 
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
-from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
+from tests.support.core_rows import user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
@@ -955,11 +956,7 @@ def test_a_night_whose_watch_update_fails_after_the_coach_moved_a_run_reruns_wit
 
 def _save_morning_check_in(database, user_id, plan_id, today):
     """A check-in change saved just after Melbourne midnight of `today`, stamped in UTC like the code's rows."""
-    saved_at = datetime.combine(today, time(0, 0, 1), tzinfo=MELBOURNE).astimezone(timezone.utc)
-    database.execute(
-        "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-        " VALUES (?, ?, ?, 'check_in', 'missed', 'A lighter restart.', 1, ?)",
-        (new_id(), user_id, plan_id, saved_at.isoformat(timespec="seconds")))
+    save_adjustment(database, user_id, plan_id, "check_in", datetime.combine(today, time(0, 0, 1), tzinfo=MELBOURNE))
 
 
 def test_after_a_morning_check_in_the_night_still_asks_the_coach_about_todays_miss(
