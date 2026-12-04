@@ -182,6 +182,17 @@ def test_a_strength_workout_that_does_not_land_exactly_once_is_reported(monkeypa
         schedule_strength_workout(CREDS, _day(), "Upper body", strength_exercises())
 
 
+def test_a_strength_workouts_rounds_reach_coros(monkeypatch):
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+
+    from backend.coros_client import schedule_strength_workout
+
+    schedule_strength_workout(CREDS, _day(), "Upper body", strength_exercises(), sets=3)
+
+    assert [call["sets"] for call in coros.strength_calls] == [3]
+
+
 def test_a_strength_workout_with_no_exercises_is_refused_before_any_coros_call(monkeypatch):
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
