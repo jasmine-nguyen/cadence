@@ -159,7 +159,7 @@ Follow these for every Python file and environment variable you name:
 - Run writes (add, remove) go through coros-mcp.
 - Planner replies (new plan, adjustment) pass `backend/plan_validation.py` (one retry, then `ok: False`). New plans and the suggested week are held to the plan's weekly split there; adjustments too, per plan week they touch (counting the rest of a plan week past the coming 7 days). The nightly check asks the planner on flagged nights (once a night), saves the changes before the COROS sync, and treats not-ok as a failed night: it syncs the unchanged week, then exits non-zero so the CAD-41 alarm emails.
 - Cycle data is sensitive: pass only what the planner needs, never log it.
-- `schedule_strength_workout` created two calendar entries from one call in testing — investigate before relying on it.
+- `schedule_strength_workout` once created two calendar entries from one call (old testing, likely the MCP tool's retry). Re-checked 4 Dec 2026 on Jas's account (web login): adding twice left one `Cadence · ` entry and removal returned 1. `CorosSession` still counts after adding and raises `CorosWriteError` on a double.
 - `remove_scheduled_workout` returns `None` on success.
 - Run writes go through coros-mcp (`backend/coros_client.py`). Cadence names its workouts `Cadence · <name>` and only ever matches or removes those.
 - A calendar entity started from the watch carries `labelId` = the activity id; the nightly check pairs by that, never by length. Indoor runs are `sportType` 101; coros-mcp doesn't name them, so Cadence names them `Indoor run` (`backend/coros_client.py`).
