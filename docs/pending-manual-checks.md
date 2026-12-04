@@ -279,3 +279,10 @@ https://github.com/jasmine-nguyen/cadence/pull/108
 1. [ ] **Full week.** On a finished day with every run this week done (e.g. 4 of 4) → the header ring is full and green.
 2. [ ] **Part week.** On a finished day with 1 of 4 done → the ring is a quarter full, not half.
 3. [ ] **Planned day.** The cyan ring shows runs done ÷ planned. Paused and finished-plan headers look as before.
+
+## Failed strength send: rerun that evening (CAD-96)
+
+https://github.com/jasmine-nguyen/cadence/pull/110
+
+1. [ ] **Next failed send.** When the alarm reports `strength push failed (exit 2)` or `78`, follow backend/README.md "Failed strength send: rerun that evening" before midnight Melbourne → the rerun returns `{"status": "ok"}`, the log shows `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
+2. [ ] **Console rerun.** Lambda (Sydney) → cadence-nightly → Test → event `{}` → a real night; a second rerun prints `strength: already sent …`.
