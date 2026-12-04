@@ -39,7 +39,7 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(planned(null), 'km').checkInDue).toBe(false);
   });
 
-  // [A2] A week with no runs planned leaves the ring empty, never NaN.
+  // A week with no runs planned leaves the ring empty, never NaN.
   it('leaves the week ring empty when no runs are planned this week', () => {
     const reply: TodayReply = {
       state: 'planned',
