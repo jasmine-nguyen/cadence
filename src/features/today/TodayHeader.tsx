@@ -17,8 +17,8 @@ interface TodayHeaderProps {
   onBell?: () => void;
   /** A dot on the bell: the missed-runs check-in is due. */
   badge?: boolean;
-  /** Week ring fill, 0–1. Defaults to the designed mock values. */
-  progress?: number;
+  /** Week ring fill, 0–1. */
+  progress: number;
 }
 
 const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
@@ -62,7 +62,7 @@ export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress 
             <ProgressRing
               size={28}
               strokeWidth={4}
-              progress={progress ?? (completed ? 0.5 : 0.3)}
+              progress={progress}
               color={completed ? colors.accentGreen : colors.accentCyan}
               trackColor={colors.stroke}
             />

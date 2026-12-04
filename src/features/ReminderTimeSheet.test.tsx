@@ -3,11 +3,8 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
 import { settingsPatch } from '@/state/settings';
 
-// lucide ships ESM Jest doesn't transform; the icons don't matter here.
-jest.mock('@/components/icons', () => new Proxy({}, { get: () => () => null }));
-jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
+jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
+jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 
 function renderSheet(selected: string) {
   const onPick = jest.fn();

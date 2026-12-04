@@ -1,5 +1,5 @@
 import type { CheckInState, TodayReply, TodayResult } from '@/api/server';
-import { todayViewFromReply } from '@/features/today/todayView';
+import { todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 
 describe('todayViewFromReply', () => {
   // [A3] Today's run card carries the run's id, so tapping it opens that run in Workout Detail.
@@ -37,6 +37,19 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(planned({ due: true, missedInARow: 2 }), 'km').checkInDue).toBe(true);
     expect(todayViewFromReply(planned({ due: false, missedInARow: 1 }), 'km').checkInDue).toBe(false);
     expect(todayViewFromReply(planned(null), 'km').checkInDue).toBe(false);
+  });
+
+  // A week with no runs planned leaves the ring empty, never NaN.
+  it('leaves the week ring empty when no runs are planned this week', () => {
+    const reply: TodayReply = {
+      state: 'planned',
+      week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 0, minutesDone: 0, minutesPlanned: 0 },
+      strip: [{ date: '2026-11-25', isToday: true, dot: null }],
+      workout: null,
+      checkIn: null,
+      targetDate: null,
+    };
+    expect(todayViewFromReply(reply, 'km').progress).toBe(0);
   });
 
   it("shows today's strength day with each exercise's sets, grouping equal sets and leaving bodyweight unweighted", () => {
@@ -155,5 +168,12 @@ describe('todayViewFromReply', () => {
     expect(todayViewFromReply(withoutLine, 'km').briefing).toBe(
       'Run saved from your watch. Rest up and recover well before the next one.',
     );
+  });
+});
+
+describe('todayViewFromSeed', () => {
+  it("fills the dev preview's week ring from its own sample week, not a fixed mock value", () => {
+    const v = todayViewFromSeed('completed');
+    expect(v.progress).toBe(v.overview.workoutsDone / v.overview.workoutsTotal);
   });
 });
