@@ -138,8 +138,11 @@ Logs are kept 30 days.
 
 ## Alerts
 
-- One email per failed run, timeouts included (alarm `cadence-nightly-errors`), and per failed daily reminder (`cadence-reminder-errors`).
+- One email per failed nightly run, timeouts included (alarm `cadence-nightly-errors`).
   No "OK" email follows.
+- The daily reminder (`cadence-reminder-errors`) emails at most about once a day: an
+  outage that keeps failing sends one email, and the next one comes only after a full
+  day with no failures. Its email may arrive later than the nightly alarm's.
 - No email when the job doesn't start at all: a deliberate choice.
 - Budget: an email when the month's actual AWS cost goes over US$5 (whole
   account). Cost data lags 8–24h.
