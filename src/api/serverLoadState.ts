@@ -18,3 +18,8 @@ export function serverLoadState<T>(
 export function reloadFailed<T>(result: Pick<ServerData<T>, 'data' | 'error'>): boolean {
   return result.data !== null && result.error !== null;
 }
+
+/** True when any of a screen's loads failed with nothing on screen: one banner covers them all. */
+export function anyFirstLoadFailed(results: Pick<ServerData<unknown>, 'data' | 'error'>[]): boolean {
+  return results.some((r) => serverLoadState(r) === 'error');
+}

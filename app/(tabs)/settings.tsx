@@ -22,7 +22,7 @@ import {
   replaceShoe,
 } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
-import { serverLoadState } from '@/api/serverLoadState';
+import { anyFirstLoadFailed } from '@/api/serverLoadState';
 import { TabHeader } from '@/features/TabHeader';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
@@ -181,7 +181,15 @@ export default function SettingsScreen() {
           </Row>
         </Group>
 
-        {serverLoadState(currentShoe) === 'error' && <ErrorBanner {...SERVER_ERROR} onRetry={currentShoe.reload} />}
+        {anyFirstLoadFailed([currentShoe, periodStarts]) && (
+          <ErrorBanner
+            {...SERVER_ERROR}
+            onRetry={() => {
+              currentShoe.reload();
+              periodStarts.reload();
+            }}
+          />
+        )}
 
         {/* Cycle: only the days her period started are saved. */}
         <Group label="Cycle">

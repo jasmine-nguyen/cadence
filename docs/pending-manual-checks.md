@@ -340,3 +340,8 @@ https://github.com/jasmine-nguyen/cadence/pull/121
 3. [ ] **Skip.** Skip a run from its Workout page → saves; Today shows a rest day.
 4. [ ] **Title bars.** Today with no plan, and with the server unreachable → "Today" title bar with the profile icon, like the other tabs.
 5. [ ] **No Share.** A run's Workout page and an Activity page have no Share icon; Back and the week label sit normally.
+
+## Settings shows a failed Cycle load (CAD-103)
+
+1. [ ] **Offline.** Airplane mode, open Settings → the "Couldn't reach Cadence" banner shows above Cycle.
+2. [ ] **Try again.** Network back on, tap Try again → "Last period start" and the Shoes row fill in, and the banner goes.

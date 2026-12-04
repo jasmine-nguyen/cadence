@@ -1,4 +1,4 @@
-import { reloadFailed, serverLoadState, type LoadState } from '@/api/serverLoadState';
+import { anyFirstLoadFailed, reloadFailed, serverLoadState, type LoadState } from '@/api/serverLoadState';
 
 type Reply = { state: 'empty' } | { months: string[] };
 
@@ -26,5 +26,21 @@ describe('reloadFailed', () => {
     ['data on hand and the latest reload failed: warn over the stale data', { months: ['2026-11'] }, failed, true],
   ])('%s', (_name, data, error, expected) => {
     expect(reloadFailed({ data, error })).toBe(expected);
+  });
+});
+
+describe('anyFirstLoadFailed', () => {
+  const loading = { data: null, error: null };
+  const firstLoadFailed = { data: null, error: failed };
+  const staleShown = { data: { months: ['2026-11'] }, error: failed };
+  it.each<[string, { data: unknown; error: Error | null }[], boolean]>([
+    ['both loads still loading: no banner', [loading, loading], false],
+    ['only the second load (period starts) failed: banner', [loading, firstLoadFailed], true],
+    ['only the first load (shoes) failed: banner', [firstLoadFailed, loading], true],
+    ['both loads failed: banner', [firstLoadFailed, firstLoadFailed], true],
+    ['a failed reload still showing old data: no banner', [loading, staleShown], false],
+    ['no loads: no banner', [], false],
+  ])('%s', (_name, results, expected) => {
+    expect(anyFirstLoadFailed(results)).toBe(expected);
   });
 });
