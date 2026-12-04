@@ -323,3 +323,10 @@ https://github.com/jasmine-nguyen/cadence/pull/114
 https://github.com/jasmine-nguyen/cadence/pull/115
 
 1. [ ] **After release.** CloudWatch → Alarms → cadence-reminder-errors shows a 1-day period; cadence-nightly-errors still 5 minutes.
+
+## Server outages are logged and survive a key change (CAD-99)
+
+https://github.com/jasmine-nguyen/cadence/pull/117
+
+1. [ ] **Logged.** In a real outage (or with Turso access briefly broken), open any app screen → cadence-api logs show one `api: server unavailable (TursoError)` line (or SecretsError / OperationalError), with no SQL, URL or token.
+2. [ ] **Token change.** After a new Turso token is saved in `cadence/prod`, open the app → at most the first request fails; the next loads normally with no redeploy.
