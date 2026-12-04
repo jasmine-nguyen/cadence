@@ -56,6 +56,19 @@ def _fake_tool(monkeypatch, tmp_path):
     monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tool)
     return tool
 
+
+def _tool_on_path(monkeypatch, tmp_path, script):
+    """A real shell-script tool on PATH (the Mac's case: no bundled tool), running `script`."""
+    tools = tmp_path / "go-bin"
+    tools.mkdir()
+    tool = tools / "speediance-cli"
+    tool.write_text("#!/bin/sh\n" + script)
+    tool.chmod(0o755)
+    monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tmp_path / "absent")
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}/usr/bin:/bin")
+    return tool
+
+
 def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_the_output(
     monkeypatch, tmp_path, capsys
 ):
@@ -118,20 +131,14 @@ def test_without_a_bundled_cli_the_one_on_path_runs_and_its_output_never_reaches
     monkeypatch, tmp_path, capfd
 ):
     # [A1] a real process: the Mac's tool on PATH, printing the user id the way login does
-    tools = tmp_path / "go-bin"
-    tools.mkdir()
     seen_env = tmp_path / "seen-env"
-    tool = tools / "speediance-cli"
-    tool.write_text(
-        "#!/bin/sh\n"
+    _tool_on_path(
+        monkeypatch, tmp_path,
         f'env > "{seen_env}"\n'
         'echo "user id 4242-secret-user-id"\n'
         'echo "token at $SPEEDIANCE_TOKEN_CACHE" >&2\n'
-        "exit 2\n"
+        "exit 2\n",
     )
-    tool.chmod(0o755)
-    monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tmp_path / "absent")
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}/usr/bin:/bin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret")
 
     assert speediance_client.check_login(SECRET) == 2
@@ -253,13 +260,10 @@ def test_real_tool_writes_its_files_in_a_temp_folder_and_its_output_never_reache
     monkeypatch, tmp_path, capfd
 ):
     # a real process on PATH: library writes --out and prints the catalogue, push copies the plan file
-    tools = tmp_path / "go-bin"
-    tools.mkdir()
     seen = tmp_path / "seen"
     seen.mkdir()
-    tool = tools / "speediance-cli"
-    tool.write_text(
-        "#!/bin/sh\n"
+    _tool_on_path(
+        monkeypatch, tmp_path,
         'cmd="$1"\n'
         f'pwd -P > "{seen}/$cmd-cwd"\n'
         'echo "user 4242-secret-user-id" >&2\n'
@@ -272,11 +276,8 @@ def test_real_tool_writes_its_files_in_a_temp_folder_and_its_output_never_reache
         f'  cp "$2" "{seen}/plan-copy"\n'
         f'  ls > "{seen}/push-ls"\n'
         "  echo '{\"ok\": true}'\n"
-        "fi\n"
+        "fi\n",
     )
-    tool.chmod(0o755)
-    monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tmp_path / "absent")
-    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}/usr/bin:/bin")
     repo = Path(speediance_client.__file__).resolve().parent.parent
 
     assert speediance_client.get_library(SECRET) == CATALOGUE
