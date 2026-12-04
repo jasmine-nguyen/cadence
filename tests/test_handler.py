@@ -333,6 +333,38 @@ def test_api_handler_gives_503_with_a_fixed_body_when_the_secret_or_turso_fails(
         assert json.loads(response["body"]) == {"error": "server unavailable"}, arrange.__name__
 
 
+def test_api_handler_logs_the_error_type_and_rereads_the_secret_after_an_outage(
+    backend_db, monkeypatch, capsys
+):
+    # A rotated Turso token: a warm instance must not keep serving 503 from its cached secret.
+    from backend.handler import api_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    calls = fake_secrets_manager.install(
+        monkeypatch, response={"SecretString": json.dumps({"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})}
+    )
+    claims = _allowed_claims()
+
+    broken = _BrokenDatabase(TursoError("turso-detail-not-for-the-app"))
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: broken)
+    down = api_handler(_api_event(claims), None)
+    assert down["statusCode"] == 503
+    assert json.loads(down["body"]) == {"error": "server unavailable"}
+
+    out, err = capsys.readouterr()
+    assert "TursoError" in err
+    assert "turso-detail-not-for-the-app" not in out + err
+    assert len(calls) == 1
+
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200
+    assert len(calls) == 2  # the outage dropped the cached secret, so it was read again
+
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200
+    assert len(calls) == 2  # a successful request keeps using the cached secret
+
+
 def test_api_handler_decodes_a_base64_body_and_refuses_bad_base64(backend_db, monkeypatch):
     # [A3] API Gateway base64-encodes some bodies; the route must get the parsed JSON.
     from backend.handler import api_handler
