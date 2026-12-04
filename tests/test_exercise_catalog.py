@@ -26,7 +26,7 @@ LIBRARY = [
     {"id": 101, "name": "Barbell Back Squat", "muscle": "Legs", "tab": "Training"},  # repeated id
     {"id": 103, "name": "Bodyweight Squat", "muscle": "Legs", "tab": "Training"},
     {"id": 104, "name": "Push-Up", "muscle": "Chest", "tab": "Bodyweight"},  # no prefix, bodyweight tab
-    {"id": 105, "name": "Kettlebell Swing", "muscle": "Glutes", "tab": "Training"},  # unknown name start
+    {"id": 105, "name": "Kettlebell Swing", "muscle": "Glutes", "tab": "Training"},  # no equipment word
     {"id": 106, "name": "Barbell Hip Thrust", "muscle": "Glutes", "tab": "Stretch"},  # other tab
     {"id": 107, "name": "Tricep Rope Pushdown", "muscle": "Arms", "tab": "Warmup"},  # not owned
 ]
@@ -113,7 +113,7 @@ def test_command_dry_run_saves_nothing_then_a_real_run_saves_and_prints_only_cou
     assert read_exercise_catalog(database, user_id) == []
     assert "would save 5 exercises" in out
     assert "left out: other tab Stretch (1)" in out
-    assert "left out: unknown name start Kettlebell Swing (1)" in out
+    assert "left out: no equipment word Kettlebell Swing (1)" in out
     assert "Romanian" not in out and "Legs" not in out  # exercise names and muscles are never printed
 
     exercise_catalog.main(["--config", config])
@@ -141,7 +141,7 @@ def test_command_failures_exit_with_fixed_messages_and_save_nothing(
     assert read_exercise_catalog(database, user_id) == []
 
 
-def test_filter_catalog_drops_bad_ids_and_partial_name_starts_and_counts_what_it_left_out():  # [A1]
+def test_filter_catalog_drops_bad_ids_and_partial_equipment_words_and_counts_what_it_left_out():
     library = [
         {"id": "108", "name": "Barbell Curl", "muscle": "Arms", "tab": "Training"},  # id not a number
         {"id": None, "name": "Barbell Row", "muscle": "Back", "tab": "Training"},
@@ -150,31 +150,36 @@ def test_filter_catalog_drops_bad_ids_and_partial_name_starts_and_counts_what_it
         {"id": 109, "name": "Single-Armed Row", "muscle": "Back", "tab": "Training"},  # not the whole word
         {"id": 110, "name": "BarbellCurl", "muscle": "Arms", "tab": "Training"},
         {"id": 111, "name": "Dual-Handle Fly", "muscle": "Chest", "tab": "Bodyweight"},  # named gear wins over tab
-        {"id": 112, "name": "Barbell", "muscle": "Legs", "tab": "Warmup"},  # the start alone
+        {"id": 112, "name": "Barbell", "muscle": "Legs", "tab": "Warmup"},  # the word alone
         {"id": 112, "name": "Barbell", "muscle": "Legs", "tab": "Warmup"},
+        {"id": 113, "name": "\u200bBarbell Curl", "muscle": "Arms", "tab": "Training"},  # zero-width space
     ]
 
     kept, report = filter_catalog(library, OWNED)
 
-    assert [(row["id"], row["accessory"]) for row in kept] == [(112, "barbell")]
+    assert [(row["id"], row["name"], row["accessory"]) for row in kept] == [
+        (112, "Barbell", "barbell"), (113, "Barbell Curl", "barbell")]
     assert report.unknown_prefix == {"Single-Armed Row": 1, "BarbellCurl": 1}
-    assert (report.kept, report.not_owned, report.duplicate_ids) == (1, 1, 1)
+    assert (report.kept, report.not_owned, report.duplicate_ids, report.bad_ids) == (2, 1, 1, 4)
 
 
-def test_filter_catalog_takes_the_longest_name_start_and_drops_excluded_ids(monkeypatch):  # [A2]
-    monkeypatch.setitem(exercise_catalog.NAME_PREFIX_ACCESSORY, "Single-Arm Tricep Rope", "tricep_rope")
+def test_filter_catalog_finds_the_first_equipment_word_anywhere_and_drops_excluded_ids(monkeypatch):
     monkeypatch.setattr(exercise_catalog, "EXCLUDED_IDS", frozenset({101}))
     library = [
-        {"id": 120, "name": "Single-Arm Tricep Rope Pushdown", "muscle": "Arms", "tab": "Training"},
-        {"id": 121, "name": "Single-Arm Row", "muscle": "Back", "tab": "Training"},
-        {"id": 101, "name": "Barbell Back Squat", "muscle": "Legs", "tab": "Training"},
+        {"id": 120, "name": "Standing Barbell Curl", "muscle": "Arms", "tab": "Training"},
+        {"id": 121, "name": "Seated Single-Arm Tricep Rope Pushdown", "muscle": "Arms", "tab": "Training"},
+        {"id": 122, "name": "Kneeling Tricep Rope Crunch", "muscle": "Core", "tab": "Training"},
+        {"id": 123, "name": "Dead Bug", "muscle": "Core", "tab": "Warmup"},  # no word, Warmup tab
+        {"id": 124, "name": "Plank Hold", "muscle": "Core", "tab": "Training"},  # no word, Training tab
+        {"id": 101, "name": "Barbell Back Squat", "muscle": "Legs", "tab": "Training"},  # excluded
     ]
 
-    kept, _ = filter_catalog(library, OWNED | {"tricep_rope"})
+    kept, report = filter_catalog(library, OWNED)
 
-    assert [(row["id"], row["accessory"]) for row in kept] == [(120, "tricep_rope"), (121, "single_handle")]
-    kept, report = filter_catalog(library[:1], OWNED)  # tricep rope not owned: left out, not single handle
-    assert kept == [] and report.not_owned == 1
+    assert [(row["id"], row["accessory"]) for row in kept] == [
+        (120, "barbell"), (121, "single_handle"), (123, "bodyweight")]
+    assert report.not_owned == 1  # tricep rope isn't in OWNED
+    assert report.unknown_prefix == {"Plank Hold": 1}
 
 
 @pytest.mark.parametrize("setting, owned", [
@@ -187,7 +192,7 @@ def test_filter_catalog_takes_the_longest_name_start_and_drops_excluded_ids(monk
 ])
 def test_load_owned_accessories_adds_bodyweight_and_refuses_anything_else_without_echoing_it(
     tmp_path, setting, owned
-):  # [A3]
+):
     config = tmp_path / "config.yaml"
     config.write_text(f"goal: 5k\n{setting}\n", encoding="utf-8")
 
@@ -199,7 +204,7 @@ def test_load_owned_accessories_adds_bodyweight_and_refuses_anything_else_withou
     assert "kettlebell" not in str(error.value)
 
 
-def test_saved_shortlist_reads_back_in_order_with_every_field(backend_db):  # [A4]
+def test_saved_shortlist_reads_back_in_order_with_every_field(backend_db):
     database = backend_db[0]
     user_id = new_user(database)
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, NOW)

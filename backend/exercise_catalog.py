@@ -1,8 +1,9 @@
 """Her GM2 exercise shortlist: the Speediance catalogue cut to what her owned accessories allow.
 
 The catalogue (`speediance-cli library --json`) has only `id`, `name`, `muscle`, `tab`; the equipment is
-the start of the name (`Barbell …`, `Dual-Handle …`). A name with no known start is left out and
-reported, so the coach never gets an exercise she can't do. Names repeat with different ids: always
+a word in the name (`Barbell …`, `Standing Dual-Handle …`). A Warmup or Bodyweight item with no
+equipment word is bodyweight; a Training one is left out and reported, so the coach never gets an
+exercise she can't do. Names repeat with different ids: always
 select by id. The list is saved in `exercise_catalog` by this command, run on the Mac (config.yaml isn't
 in the Lambda zip); the server and the coach only read it. Never print the tool's raw output.
 
@@ -10,6 +11,7 @@ Run from the repo root:  python -m backend.exercise_catalog [--user-id ID] [--dr
 """
 
 import argparse
+import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -24,8 +26,8 @@ from backend.speediance_client import SpeedianceCliError, get_library
 
 ACCESSORIES = ("barbell", "dual_handles", "single_handle", "tricep_rope", "bench")  # allowed in owned_accessories
 ALWAYS_ALLOWED = "bodyweight"
-# Name start → accessory; the longest match wins. Add starts here after reviewing the command's report.
-NAME_PREFIX_ACCESSORY = {
+# Equipment word anywhere in the name (whole word) → accessory; the first one in the name wins.
+NAME_WORD_ACCESSORY = {
     "Barbell": "barbell",
     "Dual-Handle": "dual_handles",
     "Single-Arm": "single_handle",  # shortcut: assumed to be the single handle; drop misleading ones by id
@@ -34,6 +36,10 @@ NAME_PREFIX_ACCESSORY = {
 }
 EXCLUDED_IDS: frozenset[int] = frozenset()  # exercises whose name misleads about the equipment
 ALLOWED_TABS = ("Training", "Bodyweight", "Warmup")
+NO_EQUIPMENT_TABS = ("Bodyweight", "Warmup")  # an item here with no equipment word is bodyweight
+_ACCESSORY_WORD = re.compile(
+    "|".join(rf"(?<![\w-]){re.escape(word)}(?![\w-])" for word in NAME_WORD_ACCESSORY))
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"))  # one real name starts with U+200B
 
 
 class CatalogSettingsError(ValueError):
@@ -51,12 +57,13 @@ class CatalogReport:
     other_tab: dict[str, int] = field(default_factory=dict)
     unknown_prefix: dict[str, int] = field(default_factory=dict)  # first two words → count
     duplicate_ids: int = 0
+    bad_ids: int = 0  # rows whose id is missing or not a number
 
 
 def accessory_for(name: str) -> str | None:
-    """The accessory the name starts with (whole words, longest match), else None."""
-    matches = [prefix for prefix in NAME_PREFIX_ACCESSORY if name == prefix or name.startswith(prefix + " ")]
-    return NAME_PREFIX_ACCESSORY[max(matches, key=len)] if matches else None
+    """The accessory of the first equipment word in the name (whole words only), else None."""
+    match = _ACCESSORY_WORD.search(name)
+    return NAME_WORD_ACCESSORY[match.group()] if match else None
 
 
 def load_owned_accessories(path: Path = CONFIG_PATH) -> frozenset[str]:
@@ -77,18 +84,19 @@ def filter_catalog(library: Iterable[dict], owned: frozenset[str]) -> tuple[list
     for row in library:
         exercise_id = row.get("id")
         if not isinstance(exercise_id, int) or isinstance(exercise_id, bool):
+            report.bad_ids += 1
             continue
         if exercise_id in seen:
             report.duplicate_ids += 1
             continue
         seen.add(exercise_id)
-        name, tab = str(row.get("name", "")), str(row.get("tab", ""))
+        name, tab = str(row.get("name", "")).translate(_ZERO_WIDTH).strip(), str(row.get("tab", ""))
         if tab not in ALLOWED_TABS:
             other_tab[tab] += 1
             continue
         if exercise_id in EXCLUDED_IDS:
             continue
-        accessory = accessory_for(name) or (ALWAYS_ALLOWED if tab == "Bodyweight" else None)
+        accessory = accessory_for(name) or (ALWAYS_ALLOWED if tab in NO_EQUIPMENT_TABS else None)
         if accessory is None:
             unknown[" ".join(name.split()[:2])] += 1
             continue
@@ -135,7 +143,7 @@ def read_exercise_catalog(database: Database, user_id: str) -> list[dict]:
 def format_catalog_for_prompt(rows: Iterable[dict]) -> str:
     """The shortlist as prompt text for the strength coach: `## <muscle>` then `<exercise_id> <name>` lines.
 
-    The accessory is left out: the name already starts with it. Budget: 500 rows of typical names
+    The accessory is left out: the name already says it. Budget: 500 rows of typical names
     (~27 characters) stay under 25,000 characters (guarded by a test).
     """
     by_muscle: dict[str, list[dict]] = {}
@@ -153,11 +161,11 @@ def _print_report(rows: list[dict], report: CatalogReport) -> None:
     for column in ("accessory", "tab"):
         for value, count in sorted(Counter(row[column] for row in rows).items()):
             print(f"kept by {column}: {value} {count}")
-    print(f"left out: not owned {report.not_owned}, repeated id {report.duplicate_ids}")
+    print(f"left out: not owned {report.not_owned}, repeated id {report.duplicate_ids}, bad id {report.bad_ids}")
     for tab, count in sorted(report.other_tab.items(), key=lambda item: -item[1]):
         print(f"left out: other tab {tab} ({count})")
     for prefix, count in sorted(report.unknown_prefix.items(), key=lambda item: -item[1]):
-        print(f"left out: unknown name start {prefix} ({count})")
+        print(f"left out: no equipment word {prefix} ({count})")
 
 
 def main(argv: list[str] | None = None) -> None:

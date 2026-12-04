@@ -115,9 +115,10 @@ started may still have created the workout, so check the Speediance app before p
 The coach picks strength exercises from her shortlist in the `exercise_catalog` table: the
 catalogue cut to the accessories in `owned_accessories` (`config.yaml`; bodyweight is always
 allowed) and the `Training`, `Bodyweight` and `Warmup` tabs. The catalogue has no equipment
-field, so the accessory comes from the name's start (`NAME_PREFIX_ACCESSORY`; `Bench` isn't
-named, so owning one changes nothing yet). A name with no known start is left out, unless it's
-on the `Bodyweight` tab. Names repeat with different ids: always select by `exercise_id`.
+field, so the accessory comes from the first equipment word anywhere in the name
+(`NAME_WORD_ACCESSORY`: `Standing Barbell Curl` is barbell; `Bench` isn't named, so owning one
+changes nothing yet). With no equipment word, a `Warmup` or `Bodyweight` item counts as bodyweight
+and a `Training` one is left out. Zero-width spaces are stripped from names. Names repeat with different ids: always select by `exercise_id`.
 `format_catalog_for_prompt` gives the list as prompt text.
 
 Refresh it on the Mac (config.yaml isn't in the Lambda zip) when the catalogue or her
@@ -128,8 +129,8 @@ accessories change, not nightly:
 .venv/bin/python -m backend.exercise_catalog             # replaces her saved list
 ```
 
-It prints counts per accessory and tab, then what it left out: other tabs and unknown name
-starts. Review those: add a start to `NAME_PREFIX_ACCESSORY` or a misleading id to
+It prints counts per accessory and tab, then what it left out: other tabs, bad ids and
+`Training` items with no equipment word. Review those: add a word to `NAME_WORD_ACCESSORY` or a misleading id to
 `EXCLUDED_IDS`, then refresh. A read that keeps nothing is refused and the old list stays.
 
 ## Import gotcha

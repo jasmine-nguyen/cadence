@@ -196,7 +196,7 @@ On the Mac, from the main checkout (its `.env` has the Speediance keys), with th
 On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and `owned_accessories: [barbell, dual_handles, single_handle, tricep_rope, bench]` in `backend/config.yaml`. No cost.
 
 1. [ ] **Dry run.** `.venv/bin/python -m backend.exercise_catalog --dry-run` prints counts per accessory and tab, then what it left out. Nothing is saved.
-2. [ ] **Review what was left out.** Each `unknown name start` (and any other tab) is something you might be able to do: add its start to `NAME_PREFIX_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
+2. [ ] **Review what was left out.** Each `no equipment word` line (and any other tab) is something you might be able to do: add its equipment word to `NAME_WORD_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
 3. [ ] **Save it.** Run it without `--dry-run`: it prints `database: turso` and `saved <n> exercises`.
 
 ## Known gaps (not bugs, so don't fail a check on these)
