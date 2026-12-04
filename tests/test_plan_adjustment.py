@@ -19,7 +19,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
 from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, strength_workout_row
-from tests.support.core_rows import user_row, workout_row
+from tests.support.core_rows import save_adjustment, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -565,6 +565,32 @@ def test_adjust_tonight_ignores_other_sources_for_the_rerun_guard(backend_db):
     assert len(client.calls) == 1
 
 
+MORNING = datetime(2026, 11, 23, 20, 0, tzinfo=timezone.utc)  # 07:00 Tuesday in Melbourne
+
+
+def test_adjust_tonight_still_asks_the_coach_after_a_morning_check_in(backend_db):
+    # A check-in this morning never saw recovery or her cycle: it doesn't hold the night.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    save_adjustment(database, user_id, plan_id, "check_in", MORNING)
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    client = FakeClient(text=move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert (outcome.ok, outcome.status, len(client.calls)) == (True, "ok", 1)
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == 1
+
+
+def test_planner_skip_reason_counts_only_nightly_changes(backend_db):
+    database, user_id, plan_id, _ = _seeded(backend_db)
+    save_adjustment(database, user_id, plan_id, "check_in", MORNING)
+    assert plan_adjustment.planner_skip_reason(database, user_id, TUESDAY_NIGHT) is None
+
+    save_adjustment(database, user_id, plan_id, "nightly", MORNING)
+    assert plan_adjustment.planner_skip_reason(database, user_id, TUESDAY_NIGHT) == "already adjusted tonight"
+
+
 def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answered(backend_db):
     # One change a night: the first one saved wins.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
@@ -578,6 +604,24 @@ def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answ
     assert (outcome.ok, outcome.status, len(client.calls)) == (True, "skipped", 1)
     assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
+@pytest.mark.parametrize("saved_after_s, status, nightly_rows", [(0, "skipped", 0), (-1, "ok", 1)],
+                         ids=["same_second_as_the_read", "a_second_before_the_read"])
+def test_adjust_tonight_counts_a_check_in_as_a_conflict_only_from_the_second_it_read_the_week(
+        backend_db, saved_after_s, status, nightly_rows):
+    # [A1] A check-in stamped in the second the nightly read the week is treated as saved mid-answer (cautious);
+    # one stamped a second earlier was already in the week the coach saw, so the nightly change is saved.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    client = SavesAdjustmentDuringCall(database, user_id, plan_id, "check_in",
+                                      TUESDAY_NIGHT + timedelta(seconds=saved_after_s), move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert (outcome.status, len(client.calls)) == (status, 1)
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == nightly_rows
 
 
 def test_adjust_tonight_saves_nothing_when_she_skipped_a_run_the_coach_moves_while_it_answered(backend_db):

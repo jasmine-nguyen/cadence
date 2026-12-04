@@ -12,7 +12,7 @@ import pytest
 
 from backend import check_in
 from backend.planned_workouts import plan_week
-from tests.support.core_rows import new_id, plan_week_row, seed_user_with_plan, workout_row
+from tests.support.core_rows import new_id, plan_week_row, save_adjustment, seed_user_with_plan, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.plan_replies import change, easy_run_workout
@@ -241,6 +241,18 @@ def test_a_check_in_stuck_past_the_worker_limit_fails_and_no_longer_blocks_a_new
                                              WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1))
 
     assert (refusal, bool(later)) == (None, True)
+    assert _status(database, stuck) == "failed"
+
+
+def test_a_check_in_whose_worker_stopped_after_saving_its_change_refuses_another_start_that_day(backend_db):
+    # [A2] The worker saved the change, then the Lambda stopped: its misses count again, but the plan already
+    # changed today, so a new start is refused (only the nightly coach's skip rule ignores check-in changes).
+    database, user_id, plan_id, _ = _seeded(backend_db)
+    stuck, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+    save_adjustment(database, user_id, plan_id, "check_in", WEDNESDAY_NOON + timedelta(minutes=1))
+    later = WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1)
+
+    assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY, later) == (None, "adjusted_tonight")
     assert _status(database, stuck) == "failed"
 
 
