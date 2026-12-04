@@ -182,6 +182,15 @@ Notifications are a native add-on: test on a new TestFlight build. Before buildi
 6. [ ] **Refused prompt.** If you tap Don't Allow, the switch stays on and says to turn on notifications for Cadence in iPhone Settings.
 7. [ ] **Pick a time.** Tap Reminder time: a sheet lists 5:00 AM to 9:45 PM in 15-minute steps with the current one ticked. Pick one a little ahead: the row shows it and the reminder arrives then (a time already passed today waits for tomorrow). Switch off and on again: the picked time stays. With the switch off the row is dimmed and doesn't open.
 
+## Speediance reads and dry-run push (CAD-28)
+
+On the Mac, from the main checkout (its `.env` has the Speediance keys), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine.
+
+1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import secrets, speediance_client as s; c=secrets.get_secrets(); print(len(s.get_library(c))); print(len(s.get_workouts(c, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
+2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import secrets, speediance_client as s; p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(secrets.get_secrets(), p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
+3. [ ] **Wrong password.** With a wrong `SPEEDIANCE_PASSWORD`, a call still works while the cached token is valid: the tool logs in only once the token expires. To see `SpeedianceAuthError` (exit 2) straight away, set `SPEEDIANCE_TOKEN_CACHE` in the shell to a path that doesn't exist yet (e.g. `/tmp/speediance-test/token.json`) first.
+4. [ ] **Real push (only if you want one).** The same without `dry_run=True` adds one workout to the machine. Run it once only: a repeat adds a second.
+
 ## Known gaps (not bugs, so don't fail a check on these)
 
 - If a run is saved as a one-off and is linked to its calendar entry only later the same day, the planned workout stays missed. The one-off keeps the run.
