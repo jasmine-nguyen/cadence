@@ -15,6 +15,8 @@ interface DayRowProps {
   ghost?: Ghost;
   /** Show the drag grip handle (draggable upcoming/today sessions). */
   showGrip?: boolean;
+  /** A Mark done is saving: its label is dimmed. */
+  markingDone?: boolean;
 }
 
 function DayColumn({ day }: { day: PlanDay }) {
@@ -32,7 +34,7 @@ function DayColumn({ day }: { day: PlanDay }) {
 }
 
 /** A single day + its session card. Handles done/rest/today/upcoming/long + drag ghosts. */
-export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProps) {
+export function DayRow({ day, onLongPress, dimmed, ghost, showGrip, markingDone }: DayRowProps) {
   // Drag ghost states take over the card slot.
   if (ghost === 'source') {
     return (
@@ -69,7 +71,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
     return (
       <View style={[styles.row, dimmed && styles.dim]}>
         <DayColumn day={day} />
-        <StrengthCard strength={day.strength} />
+        <StrengthCard strength={day.strength} markingDone={markingDone} />
       </View>
     );
   }
@@ -134,7 +136,7 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
         <DayColumn day={day} />
         <View style={styles.stack}>
           <View style={isMuted && styles.dim}>{runCard}</View>
-          <StrengthCard strength={day.strength} />
+          <StrengthCard strength={day.strength} markingDone={markingDone} />
         </View>
       </View>
     );
@@ -148,23 +150,36 @@ export function DayRow({ day, onLongPress, dimmed, ghost, showGrip }: DayRowProp
   );
 }
 
-/** A strength day's card: dumbbell, title and its exercises line; muted once skipped, on hold or past. */
-function StrengthCard({ strength }: { strength: NonNullable<PlanDay['strength']> }) {
+/**
+ * A strength day's card: dumbbell, title and its exercises line; muted once skipped, on hold or past. A past day she
+ * can still mark done says so (a tap on the day asks; the week's drag gesture owns the touches).
+ */
+function StrengthCard({ strength, markingDone }: { strength: NonNullable<PlanDay['strength']>; markingDone?: boolean }) {
   const today = strength.status === 'today';
   const muted = strength.status === 'skipped' || strength.status === 'onhold' || strength.status === 'past';
   return (
-    <View style={[styles.card, today && styles.cardToday, muted && styles.dim]}>
-      <View style={[styles.tile, { backgroundColor: today ? alpha.cyanTile : colors.cardInset }]}>
-        <Dumbbell size={17} color={today ? colors.accentCyan : colors.textSecondary} strokeWidth={1.9} />
+    <View style={[styles.card, today && styles.cardToday]}>
+      <View style={[styles.cardRowInner, muted && styles.dim]}>
+        <View style={[styles.tile, { backgroundColor: today ? alpha.cyanTile : colors.cardInset }]}>
+          <Dumbbell size={17} color={today ? colors.accentCyan : colors.textSecondary} strokeWidth={1.9} />
+        </View>
+        <View style={styles.cardText}>
+          <Text variant="cardTitle" weight={today ? '700' : '600'} style={styles.title}>
+            {strength.title}
+          </Text>
+          <Text variant="meta" color="textSecondary">
+            {strength.meta}
+          </Text>
+        </View>
       </View>
-      <View style={styles.cardText}>
-        <Text variant="cardTitle" weight={today ? '700' : '600'} style={styles.title}>
-          {strength.title}
-        </Text>
-        <Text variant="meta" color="textSecondary">
-          {strength.meta}
-        </Text>
-      </View>
+      {strength.markDoneId ? (
+        <View style={[styles.markDone, markingDone && styles.dim]} accessibilityState={{ disabled: !!markingDone }}>
+          <Check size={16} color={colors.accentGreen} strokeWidth={2.2} />
+          <Text variant="meta" weight="600" color="accentGreen">
+            Mark done
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -194,6 +209,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cardText: { flex: 1 },
+  cardRowInner: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  markDone: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   title: { fontSize: 15 },
   todayChip: {

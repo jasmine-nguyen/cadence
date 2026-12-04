@@ -1895,8 +1895,8 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
         strength_workout_row(sub, plan_id, day="2026-11-20", strength_id="upper-last-week", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-11-17", strength_id="too-old"),
-        strength_workout_row(sub, plan_id, day="2026-11-18", strength_id="exactly-a-week-ago"),  # [A2]
-        strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="replaced", status="replaced"),  # [A3]
+        strength_workout_row(sub, plan_id, day="2026-11-18", strength_id="exactly-a-week-ago"),
+        strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="replaced", status="replaced"),
         strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="future", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="skipped", status="skipped"),
@@ -1918,6 +1918,10 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
     plan = _plan(database, sub)
     assert _reply_day(plan, "2026-11-20")["strength"]["status"] == "done"
     assert _reply_day(plan, "2026-11-17")["strength"]["status"] == "past"
+    # Plan offers Mark done only on an unmarked past day inside the week.
+    assert {day: _reply_day(plan, day)["strength"]["canMarkDone"] for day in (
+        "2026-11-17", "2026-11-18", "2026-11-20", "2026-11-25", "2026-11-27")} == {
+        "2026-11-17": False, "2026-11-18": True, "2026-11-20": False, "2026-11-25": False, "2026-11-27": False}
 
     for case, workout_id, status in [
         ("exactly 7 days back", "exactly-a-week-ago", 200),
@@ -1940,6 +1944,7 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
     database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
     assert _mark_done(database, sub, "yesterday").status == 409
     assert _strength_status(database, "yesterday") == "planned"
+    assert _reply_day(_plan(database, sub), "2026-11-24")["strength"]["canMarkDone"] is False
 
 
 def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothing(backend_db, monkeypatch):

@@ -71,13 +71,15 @@ export function PlannedWorkoutCard({
 }
 
 /** Today's strength day: its title, then each exercise with its sets; a Mark done row, and a skip row that opens the
- * skip sheet. */
+ * skip sheet. Both rows are disabled while either is saving (`busy`). */
 export function StrengthWorkoutCard({
   strength,
+  busy,
   onSkip,
   onMarkDone,
 }: {
   strength: StrengthCard;
+  busy: boolean;
   onSkip: () => void;
   onMarkDone: () => void;
 }) {
@@ -112,13 +114,23 @@ export function StrengthWorkoutCard({
         )}
         {strength.toDo ? (
           <>
-            <Pressable onPress={onMarkDone} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
+            <Pressable
+              onPress={onMarkDone}
+              disabled={busy}
+              accessibilityState={{ disabled: busy }}
+              style={({ pressed }) => [styles.viewRow, pressed && styles.pressed, busy && styles.busyRow]}
+            >
               <Check size={18} color={colors.accentGreen} strokeWidth={2.2} />
               <Text variant="bodySmall" color="accentGreen" style={styles.viewLabel}>
                 Mark done
               </Text>
             </Pressable>
-            <Pressable onPress={onSkip} style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}>
+            <Pressable
+              onPress={onSkip}
+              disabled={busy}
+              accessibilityState={{ disabled: busy }}
+              style={({ pressed }) => [styles.viewRow, pressed && styles.pressed, busy && styles.busyRow]}
+            >
               <ArrowRight size={18} color={colors.red} strokeWidth={1.8} />
               <Text variant="bodySmall" color="red" style={styles.viewLabel}>
                 Skip strength
@@ -344,4 +356,5 @@ const styles = StyleSheet.create({
   },
   journeyBtn: { paddingVertical: 13, borderRadius: 12 },
   pressed: { opacity: 0.85 },
+  busyRow: { opacity: 0.4 },
 });

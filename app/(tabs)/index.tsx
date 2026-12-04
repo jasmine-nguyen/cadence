@@ -104,8 +104,9 @@ export default function Today() {
   );
   // Saved as done → Today reloads and the strength card shows it done.
   const { run: runStrengthChange, busy: markingDone } = useServerChange();
+  const strengthBusy = markingDone || strengthSkip.busy; // one save at a time: Mark done or Skip
   const markStrengthDay = () => {
-    if (!strengthId || markingDone) return;
+    if (!strengthId || strengthBusy) return;
     void runStrengthChange(
       async () => {
         await markStrengthDone(strengthId);
@@ -183,7 +184,12 @@ export default function Today() {
               <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
             )}
             {view.strength ? (
-              <StrengthWorkoutCard strength={view.strength} onSkip={strengthSkip.show} onMarkDone={markStrengthDay} />
+              <StrengthWorkoutCard
+                strength={view.strength}
+                busy={strengthBusy}
+                onSkip={strengthSkip.show}
+                onMarkDone={markStrengthDay}
+              />
             ) : null}
             <WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />
           </ScreenScroll>

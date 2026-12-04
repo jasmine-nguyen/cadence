@@ -172,7 +172,15 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the watch gets the new week
     except (CorosSyncError, CorosWriteError) as error:  # the GM2 still gets tomorrow's workout
         sync_failure = error
-    push_failure = _push_strength(database, creds, user_id, today, practice)
+    if stage is not None:
+        stage.name = "strength push"
+    try:
+        push_failure = _push_strength(database, creds, user_id, today, practice)
+    except Exception as error:
+        if sync_failure is None:
+            raise
+        print(f"run_nightly: strength push failed ({type(error).__name__})")  # its text may hold her details
+        raise sync_failure from None  # the watch's failure is the one to report
     if sync_failure:  # the watch first: it's what she runs from
         raise sync_failure
     if planner_failure:

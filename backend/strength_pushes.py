@@ -21,6 +21,8 @@ from backend.db import Database
 from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper/Core"}
+# Refused login, usage, bad plan, config: the tool stops before pushing. Not found (127): it never ran.
+NOTHING_CREATED_EXITS = {2, 64, 65, 78, 127}
 
 
 class StrengthPushError(Exception):
@@ -44,8 +46,9 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     """Send tomorrow's planned strength workout (active plan) to the GM2 unless already sent; the status lines.
 
     `dry_run`: pass it through the tool's dry run and write nothing; a failure there is only a line.
-    Raises StrengthPushError after recording a failed send: it's never re-sent automatically (it may have
-    been created anyway).
+    Raises StrengthPushError on a failed send. When the tool certainly created nothing (`NOTHING_CREATED_EXITS`)
+    the record is deleted, so the next night tries again; otherwise it's kept as `failed` and never re-sent
+    automatically (it may have been created anyway).
     """
     tomorrow = today + timedelta(days=1)
     rows = database.execute(
@@ -65,16 +68,18 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
 
     workout_hash = plan_hash(row["plan_json"])
     earlier = database.execute(
-        "SELECT name, plan_hash, status FROM strength_pushes WHERE user_id = ? AND scheduled_date = ?"
+        "SELECT name, plan_hash, status, version FROM strength_pushes WHERE user_id = ? AND scheduled_date = ?"
         " ORDER BY version", (user_id, tomorrow.isoformat()))
-    same = [push for push in earlier if push["plan_hash"] == workout_hash]
-    if same:
-        status = same[0]["status"]
-        return [f"strength: already sent {same[0]['name']}" if status == "sent"
-                else f"strength: not sent again: earlier push {status}"]
-    version = len(earlier) + 1
+    latest = earlier[-1] if earlier else None
+    if latest and latest["plan_hash"] == workout_hash:  # only the latest: A → B → A sends A again
+        return [f"strength: already sent {latest['name']}" if latest["status"] == "sent"
+                else f"strength: not sent again: earlier push {latest['status']}"]
+    version = latest["version"] + 1 if latest else 1
     name = push_name(tomorrow, row["focus"], version)
-    lines = [f"strength: {earlier[-1]['name']} needs removing in the Speediance app"] if earlier else []
+    lines = []
+    if latest:  # a failed or unfinished send may not be on the machine
+        need = "needs" if latest["status"] == "sent" else "may need"
+        lines = [f"strength: {latest['name']} {need} removing in the Speediance app"]
     workout = {"name": name, "exercises": plan["exercises"]}
 
     if dry_run:
@@ -95,7 +100,11 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     try:
         push_plan(creds, workout, run=run)
     except SpeedianceCliError as error:
-        database.execute("UPDATE strength_pushes SET status = 'failed', error = ? WHERE id = ?", (str(error), push_id))
+        if error.exit_code in NOTHING_CREATED_EXITS:
+            database.execute("DELETE FROM strength_pushes WHERE id = ?", (push_id,))
+        else:
+            database.execute("UPDATE strength_pushes SET status = 'failed', error = ? WHERE id = ?",
+                             (str(error), push_id))
         exit_code = "?" if error.exit_code is None else error.exit_code
         raise StrengthPushError(f"strength push failed (exit {exit_code})") from None
     database.execute("UPDATE strength_pushes SET status = 'sent' WHERE id = ?", (push_id,))
@@ -110,21 +119,21 @@ def mark_done_from_machine(database: Database, creds: dict, user_id: str, today:
     machine's UTC day on Lambda): only the name counts. Never raises and never prints a session title.
     """
     days = ((today - timedelta(days=1)).isoformat(), today.isoformat())
-    sent = database.execute(
-        "SELECT DISTINCT s.id, p.name FROM strength_pushes p JOIN strength_workouts s ON s.id = p.strength_workout_id"
-        " JOIN plans pl ON pl.id = s.plan_id WHERE p.user_id = ? AND p.status = 'sent'"
-        " AND p.scheduled_date IN (?, ?) AND s.status = 'planned' AND pl.status = 'active'",
-        (user_id, *days))
-    if not sent:
-        return []
     try:
+        sent = database.execute(
+            "SELECT DISTINCT s.id, p.name FROM strength_pushes p JOIN strength_workouts s"
+            " ON s.id = p.strength_workout_id JOIN plans pl ON pl.id = s.plan_id WHERE p.user_id = ?"
+            " AND p.status = 'sent' AND p.scheduled_date IN (?, ?) AND s.status = 'planned' AND pl.status = 'active'",
+            (user_id, *days))
+        if not sent:
+            return []
         titles = {session.get("title") for session in get_workouts(creds, 2, run=run) or []}
+        matched = {row["id"] for row in sent if row["name"] in titles}
+        if dry_run:
+            return [f"would mark {len(matched)} strength day(s) done from the machine"]
+        for strength_id in matched:
+            database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status = 'planned'",
+                             (strength_id,))
     except Exception as error:  # a failed read never fails the night; its text may hold her details
         return [f"strength: machine read failed ({type(error).__name__})"]
-    matched = {row["id"] for row in sent if row["name"] in titles}
-    if dry_run:
-        return [f"would mark {len(matched)} strength day(s) done from the machine"]
-    for strength_id in matched:
-        database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status = 'planned'",
-                         (strength_id,))
     return [f"strength: {len(matched)} marked done from the machine"]

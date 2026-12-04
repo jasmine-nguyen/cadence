@@ -6,10 +6,13 @@ faked: speediance-cli (a stand-in for subprocess.run) and Turso (`backend_db` ru
 """
 
 import json
+import sqlite3
+import subprocess
 from datetime import date, timedelta
 
 import pytest
 
+from backend import speediance_client
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
@@ -83,7 +86,7 @@ def _off_shortlist_workout():
     (_off_shortlist_workout(), None, "strength: not sent: an exercise isn't on the shortlist"),
     (json.dumps(sample_strength_workout()), "failed", "strength: not sent again: earlier push failed"),
 ], ids=["no exercises yet", "an exercise off her shortlist", "an earlier send of it failed"])
-def test_tomorrows_workout_is_not_sent_without_exercises_off_her_shortlist_or_after_a_failed_send(
+def test_tomorrows_workout_is_not_sent_with_no_exercises_one_off_her_shortlist_or_after_its_send_failed(
     backend_db, monkeypatch, tmp_path, plan_json, earlier_push, line
 ):
     database = backend_db[0]
@@ -117,7 +120,6 @@ def _her_plan_with_a_strength_day(database, day="2026-12-06", status="planned", 
 def test_only_tomorrows_planned_day_on_her_active_plan_is_ever_sent(
     backend_db, monkeypatch, tmp_path, day, status, plan_status
 ):
-    # [A1] [A2] [A3]
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database, day=day, status=status, plan_status=plan_status)
@@ -130,13 +132,11 @@ def test_only_tomorrows_planned_day_on_her_active_plan_is_ever_sent(
 
 
 def test_an_upper_core_day_is_named_for_its_focus():
-    # [A5]
     assert [push_name(date(2026, 12, 6), "upper_core", version) for version in (1, 3)] == [
         "Cadence · 2026-12-06 · Upper/Core", "Cadence · 2026-12-06 · Upper/Core · v3"]
 
 
 def test_the_same_workout_saved_with_other_spacing_or_key_order_is_not_sent_again(backend_db, monkeypatch, tmp_path):
-    # [A6]
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database)
@@ -151,7 +151,6 @@ def test_the_same_workout_saved_with_other_spacing_or_key_order_is_not_sent_agai
 
 
 def test_a_practice_send_the_tool_refuses_is_only_a_line_and_records_nothing(backend_db, monkeypatch, tmp_path):
-    # [A8]
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database)
@@ -203,10 +202,10 @@ def test_a_sent_strength_day_is_marked_done_only_when_the_machine_has_a_session_
     ("2026-12-04", True, "active"),
     ("2026-12-04", False, "paused"),
 ], ids=["nothing sent", "sent for two days back", "the send failed", "plan paused"])
-def test_the_machine_is_never_read_when_no_workout_was_sent_for_today_or_yesterday(
+def test_the_machine_is_never_read_without_a_successful_send_for_a_planned_day_today_or_yesterday(
     backend_db, monkeypatch, tmp_path, sent_for, send_fails, plan_status
 ):
-    # [A1] most nights skip the Speediance login
+    # Most nights skip the Speediance login.
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database, day=sent_for or "2026-12-04")
@@ -224,7 +223,7 @@ def test_the_machine_is_never_read_when_no_workout_was_sent_for_today_or_yesterd
 
 
 def test_a_day_sent_twice_is_marked_done_once_by_either_name_and_the_count_says_so(backend_db, monkeypatch, tmp_path):
-    # [A2] v1 and v2 both on the machine with a session each: still one day done
+    # v1 and v2 both on the machine with a session each: still one day done.
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database, day="2026-12-05")
@@ -246,7 +245,6 @@ def test_a_day_sent_twice_is_marked_done_once_by_either_name_and_the_count_says_
 @pytest.mark.parametrize("stdout", ["{not json", '{"title": "x"}', "[1, 2]"],
                          ids=["not json", "an object, not a list", "rows that aren't objects"])
 def test_an_unreadable_machine_reply_marks_nothing_and_never_raises(backend_db, monkeypatch, tmp_path, stdout):
-    # [A3]
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database, day="2026-12-05")
@@ -256,3 +254,98 @@ def test_an_unreadable_machine_reply_marks_nothing_and_never_raises(backend_db, 
 
     assert len(lines) == 1 and lines[0].startswith("strength: machine read failed (")
     assert database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")[0]["status"] == "planned"
+
+
+def test_the_send_is_recorded_before_speediance_is_called_so_a_crash_mid_send_never_sends_it_twice(
+    backend_db, monkeypatch, tmp_path
+):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+    seen_during_send = []
+    cli = FakeSpeedianceCli(stdout="null", on_call=lambda: seen_during_send.append(_pushes(database, user_id)))
+
+    push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+
+    assert seen_during_send == [[("2026-12-06", NAME, 1, "sending")]]
+    assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "sent")]
+
+
+@pytest.mark.parametrize("returncode", [2, 64, 65, 78, None],
+                         ids=["login refused", "usage error", "plan refused", "config error", "tool not found"])
+def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_the_next_night_tries_again(
+    backend_db, monkeypatch, tmp_path, returncode
+):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+    if returncode is None:  # no bundled tool and none on PATH
+        monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tmp_path / "missing")
+        monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+
+    with pytest.raises(StrengthPushError, match=rf"^strength push failed \(exit {returncode or 127}\)$"):
+        push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(returncode=returncode or 0))
+    assert _pushes(database, user_id) == []
+
+    install_fake_tool(monkeypatch, tmp_path)
+    assert push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(stdout="null")) == [
+        f"sent {NAME}"]
+    assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "sent")]
+
+
+def _timing_out(args, **kwargs):
+    raise subprocess.TimeoutExpired(args, kwargs.get("timeout"))
+
+
+@pytest.mark.parametrize("cli", [FakeSpeedianceCli(returncode=1), FakeSpeedianceCli(stdout="{not json"), _timing_out],
+                         ids=["exit 1", "unreadable reply", "timed out"])
+def test_a_send_that_may_have_reached_the_machine_stays_failed_and_is_never_sent_again(
+    backend_db, monkeypatch, tmp_path, cli
+):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+
+    with pytest.raises(StrengthPushError):
+        push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+
+    assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "failed")]
+    retry = FakeSpeedianceCli(stdout="null")
+    assert push_strength_workouts(database, CREDS, user_id, TODAY, run=retry) == [
+        "strength: not sent again: earlier push failed"]
+    assert retry.calls == []
+
+
+def test_a_workout_changed_back_is_sent_again_and_a_failed_old_send_may_need_removing(backend_db, monkeypatch, tmp_path):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+    first, second = sample_strength_workout(), sample_strength_workout(sets_per_exercise=2)
+
+    def push_with(workout, cli):
+        database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'day'", (json.dumps(workout),))
+        return push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+
+    cli = FakeSpeedianceCli(stdout="null")
+    push_with(first, cli)
+    push_with(second, cli)
+    # Back to the first workout: the machine's latest copy is the second, so the first goes again as v3.
+    assert push_with(first, cli) == [f"strength: {NAME} · v2 needs removing in the Speediance app", f"sent {NAME} · v3"]
+    with pytest.raises(StrengthPushError):
+        push_with(second, FakeSpeedianceCli(returncode=1))
+    # The failed v4 may or may not be on the machine.
+    assert push_with(first, cli) == [f"strength: {NAME} · v4 may need removing in the Speediance app",
+                                     f"sent {NAME} · v5"]
+    assert [(version, status) for _, _, version, status in _pushes(database, user_id)] == [
+        (1, "sent"), (2, "sent"), (3, "sent"), (4, "failed"), (5, "sent")]
+
+
+def test_a_failed_database_read_while_checking_the_machine_never_fails_the_night():
+    class BrokenDatabase:
+        def execute(self, *args):
+            raise sqlite3.OperationalError("disk I/O error")
+
+    machine = FakeSpeedianceCli(stdout="[]")
+    assert mark_done_from_machine(BrokenDatabase(), CREDS, "jas", TODAY, run=machine) == [
+        "strength: machine read failed (OperationalError)"]
+    assert machine.calls == []

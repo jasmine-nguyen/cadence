@@ -247,6 +247,8 @@ export interface StrengthDay {
   title: string;
   status: "done" | "today" | "upcoming" | "skipped" | "onhold" | "past";
   exercises: StrengthExercise[];
+  /** Plan only: a past day she can still mark done (the last 7 days, active plan). */
+  canMarkDone?: boolean;
 }
 
 interface TodayWeekReply {

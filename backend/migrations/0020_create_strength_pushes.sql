@@ -1,6 +1,6 @@
 -- Every strength workout sent to her GM2, recorded before it's sent: Speediance doesn't de-duplicate a repeated push,
 -- can't date one and has no delete, so this record is what stops a second copy. plan_hash is the sent workout's
--- sha256; a changed workout for the same day is sent again as a new version.
+-- sha256; a changed workout for the same day is sent again as a new version (A, B, then A again is version 3).
 CREATE TABLE strength_pushes (
   id                  TEXT PRIMARY KEY,
   user_id             TEXT NOT NULL REFERENCES users(id),
@@ -13,4 +13,4 @@ CREATE TABLE strength_pushes (
   created_at          TEXT NOT NULL,
   error               TEXT
 );
-CREATE UNIQUE INDEX one_push_per_day_and_plan ON strength_pushes(user_id, scheduled_date, plan_hash);
+CREATE UNIQUE INDEX one_push_per_day_and_version ON strength_pushes(user_id, scheduled_date, version);

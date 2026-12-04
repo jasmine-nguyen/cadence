@@ -116,12 +116,16 @@ After the calendar sync (even a failed one), the nightly check sends **tomorrow'
 day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper/Core`), once. Each send is
 recorded in `strength_pushes` (name, date, sha256 of the workout, version, `sending`/`sent`/`failed`)
 before the tool runs. A rerun prints `strength: already sent …`; a day without exercises or with an id
-off her shortlist sends nothing. If the coach's workout for that day changed after it was sent, the new
-one goes as `… · v2` and the night prints `strength: <old name> needs removing in the Speediance app`
-(there's no delete command). A failed send records `failed`, fails the night after the sync
-(`run_nightly: strength push failed (exit N)`, so the alarm emails) and is never sent again
-automatically: a later night prints `strength: not sent again: earlier push failed` (or `sending`, if a
-night stopped mid-send). To recover, check the Speediance app first: if the workout is there, leave it.
+off her shortlist sends nothing. Only the latest send counts: if the coach's workout for that day changed
+after it was sent (even back to an earlier one), the new one goes as the next version (`… · v2`, `… · v3`)
+and the night prints `strength: <old name> needs removing in the Speediance app` (there's no delete
+command), or `may need removing` when that old send didn't finish as `sent`. A failed send fails the night
+after the sync (`run_nightly: strength push failed (exit N)`, so the alarm emails). When the tool certainly
+created nothing (refused login 2, usage 64, bad plan 65, config 78, or the tool not found, 127) its record
+is deleted and the next night tries again. Any other failure (exit 1, a timeout, an unreadable reply) may
+have created the workout, so it stays `failed` and is never sent again automatically: a later night prints
+`strength: not sent again: earlier push failed` (or `sending`, if a night stopped mid-send). To recover,
+check the Speediance app first: if the workout is there, leave it.
 Only if it isn't, delete that day's `strength_pushes` row (by `scheduled_date`) so the next nightly run
 sends it again. A practice run passes it through the tool's dry run and prints `would send …`.
 
@@ -285,7 +289,7 @@ both back ends.
 - `exercise_catalog` (`0017_create_exercise_catalog.sql`): her GM2 exercise shortlist, one
   row per user per Speediance `exercise_id`. See "Exercise catalogue".
 - `strength_pushes` (`0020_create_strength_pushes.sql`): every strength workout sent to the GM2,
-  recorded before it's sent; one per day per workout hash. See "Nightly push to the GM2".
+  recorded before it's sent; one per day per version. See "Nightly push to the GM2".
 
 ### Weekly split (`weekly_split.py`)
 
@@ -312,7 +316,9 @@ Every finished real sync (not `--dry-run`, not a failed write) stamps `users.cor
 A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
 are already saved, so rerun `python -m backend.calendar_sync`.
 Tomorrow's strength workout then goes to the GM2 (see "Nightly push to the GM2"); a failed send
-fails the night after the sync, ranked below a sync or planner failure.
+fails the night after the sync. When several things fail, the night reports one, in this order: the watch
+sync, then the planner, then the strength push. An unexpected push error after a failed sync prints
+`run_nightly: strength push failed (<error type>)` and the night still reports the sync failure.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
   `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),
@@ -670,7 +676,9 @@ writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
   `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
   or skipped), else `today` or `upcoming`. `distanceKm` is the recorded one, only when done.
   Each day also has `strength`: null, or her strength day `{id, title, status, exercises}` (same
-  statuses; `exercises` is the coach's speediance-cli list, empty until written). `GET /today` has today's
+  statuses, plus `past` for a past day still planned; `exercises` is the coach's speediance-cli list, empty
+  until written; on Plan, `canMarkDone` is true on a `past` day from the last 7 days of an active plan).
+  `GET /today` has today's
   (to do or done; null once skipped and while paused). The totals stay runs only.
   `extras`: runs outside the plan that day (added ones still planned or done, stray runs saved done) as
   `{id, title, minutes, distanceKm, status: done | today | upcoming}`; skipped and missed ones are left out.
