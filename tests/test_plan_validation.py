@@ -144,6 +144,35 @@ def test_adjustment_changes_are_checked_against_the_coming_week_across_a_plan_we
     assert (problems == []) is passes, problems
 
 
+def _easy_run_of(day, week, stated_min, block_s):
+    """An easy run whose reply says `stated_min` minutes while its blocks (what is saved and sent) last `block_s`."""
+    return dict(sample_plan()["workouts"][0], date=day, week=week, duration_min=stated_min,
+                blocks=[{"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": block_s}]}])
+
+
+# WEEK_EDGE plans 90 min, so the coming week may hold 99.
+BLOCK_LENGTH_CASES = {
+    # Monday's 30-min run stated as 30 but with 45 min of blocks: 105 min reach the watch.
+    "modify_with_longer_blocks": (change("modify", "w-e", "2026-11-30", "2026-11-30",
+                                         workout=_easy_run_of("2026-11-30", 2, 30, 2700)), False),
+    # A 5-min add with 25 min of blocks: 115 min reach the watch.
+    "add_with_longer_blocks": (change("add", date="2026-12-03",
+                                      workout=_easy_run_of("2026-12-03", 2, 5, 1500)), False),
+    "modify_with_matching_blocks": (change("modify", "w-e", "2026-11-30", "2026-11-30",
+                                           workout=_easy_run_of("2026-11-30", 2, 30, 1800)), True),
+}
+
+
+@pytest.mark.parametrize("one_change, passes", BLOCK_LENGTH_CASES.values(), ids=BLOCK_LENGTH_CASES)
+def test_the_10_percent_rule_counts_an_added_or_changed_run_by_its_blocks_not_its_stated_minutes(one_change, passes):
+    problems = check_adjustment(sample_adjustment(one_change), WEEK_EDGE)
+
+    if passes:
+        assert problems == []
+    else:
+        assert any("over the 10% rule" in problem for problem in problems), problems
+
+
 def _strength_day(day, title):
     return {"date": day, "week": 2, "session_type": "strength", "title": title}
 
