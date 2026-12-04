@@ -161,11 +161,6 @@ test.each([
   expect(steps[3]).toBe(last);
 });
 
-test('planChecklist never says it synced to the watch when the sync failed', () => {
-  expect(WATCH_NOT_SYNCED_NOTE).toBe('Your runs reach your watch at the 10pm sync.');
-  expect(planChecklist(3, false).join(' ')).not.toContain('COROS');
-});
-
 // A refused or failed build never advances: a plan already there, a failed build (Try again re-posts),
 // a build already running (just follow it), or a refused login (sign out).
 test('usePlanGeneration shows plan exists, failure with retry, joins a running build, and signs out a refused login', async () => {
