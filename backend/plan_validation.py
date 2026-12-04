@@ -238,9 +238,16 @@ def check_new_plan(reply, goal: dict) -> list[str]:
     return problems
 
 
+def _saved_minutes(workout: dict) -> int:
+    """The run's minutes as saved: the saved run takes its length from the blocks, so a short `duration_min` can't
+    hide longer blocks."""
+    return max(workout["duration_min"], round(block_seconds(workout["blocks"]) / 60))
+
+
 def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None = None) -> tuple[dict, set]:
     """The coming week by workout id once `changes` apply (removes dropped, moves on their new date, adds and
-    modifies as their new workout), and the ids of today's missed or skipped workouts (`movable_today`) moved in."""
+    modifies as their new workout, at their saved length), and the ids of today's missed or skipped workouts
+    (`movable_today`) moved in."""
     after = {workout_id: dict(item) for workout_id, item in upcoming.items()}
     moved_from_today = set()
     for index, change in enumerate(changes):
@@ -253,7 +260,7 @@ def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None 
             after[workout_id] = dict(movable_today[workout_id], date=change["date"])
             moved_from_today.add(workout_id)
         elif action != "move" and workout is not None:
-            after[workout_id or f"new-{index}"] = dict(workout)
+            after[workout_id or f"new-{index}"] = dict(workout, duration_min=_saved_minutes(workout))
     return after, moved_from_today
 
 
@@ -365,8 +372,8 @@ def check_adjustment(reply, situation: dict) -> list[str]:
 
     before_problems = week_problems(upcoming)
     problems += [problem for problem in week_problems(after) if problem not in before_problems]
-    # The upcoming items carry no blocks, so total minutes stand in for run time here. A workout moved from
-    # today is left out: its minutes were already planned.
+    # The upcoming items carry no blocks, so their minutes stand in for run time; added and changed runs count at
+    # their saved length (`_week_after`). A workout moved from today is left out: its minutes were already planned.
     before_min = sum(item["duration_min"] for item in before_items)
     after_min = sum(item["duration_min"] for workout_id, item in after.items() if workout_id not in moved_from_today)
     if after_min * 60 > _volume_limit(before_min * 60):
@@ -492,8 +499,7 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
         if action in ("add", "modify") and workout is not None:
             if workout["session_type"] in _EASY_ONLY_REFUSED_TYPES:
                 problems.append(f"{where}: {why}, no {workout['session_type']} sessions")
-            # The saved run takes its length from the blocks, so a short `duration_min` can't hide longer blocks.
-            minutes = max(workout["duration_min"], round(block_seconds(workout["blocks"]) / 60))
+            minutes = _saved_minutes(workout)
             if action == "modify" and workout_id in upcoming and minutes > upcoming[workout_id]["duration_min"]:
                 problems.append(f"{where}: {why}, keep minutes the same or lower "
                                 f"({minutes} after {upcoming[workout_id]['duration_min']})")
