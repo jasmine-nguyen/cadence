@@ -14,8 +14,8 @@ name: Release nightly job
 # backend/lambda-requirements.txt, and backend/db.py and backend/secrets.py (the
 # migrate step runs them) as carefully as the preview itself.
 #
-# The build job runs third-party build code (pip builds coros-mcp from git), so it
-# never gets a login token. Actions in the jobs that hold an AWS token are pinned
+# The build job runs third-party build code (pip builds coros-mcp from git, Go
+# downloads and builds speediance-cli), so it never gets a login token. Actions in the jobs that hold an AWS token are pinned
 # to commit SHAs so a moved tag can't reach the release login.
 on:
   pull_request:
@@ -60,6 +60,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12" # matches the Lambda runtime in infra/main/main.tf
+      # Cross-builds the arm64 speediance-cli into the zip. 1.24 is the tool's go.mod at the pinned
+      # commit; it takes the newest 1.24 patch (see backend/README.md). No go.sum here to cache on.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
       # Cross-builds linux/arm64 wheels, so it works on this x86 runner.
       - name: Build
         run: python -m backend.lambda_package

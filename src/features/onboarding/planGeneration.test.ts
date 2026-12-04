@@ -31,7 +31,7 @@ const mockStart = startPlanGeneration as jest.MockedFunction<typeof startPlanGen
 const mockFetch = fetchPlanGeneration as jest.MockedFunction<typeof fetchPlanGeneration>;
 
 // Her answers become the server's request: blank numbers left out, "3+" sent as 3, "None" as no injuries,
-// strength always 0 (ADR-007) and never a target date (the goal's default length).
+// strength always 0 (strength workouts aren't built yet) and never a target date (the goal's default length).
 test.each([
   [
     'blank weight and height, 3+ runs, no injuries',

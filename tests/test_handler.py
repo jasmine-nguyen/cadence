@@ -140,8 +140,11 @@ def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
         ({}, False),
         ({"practice_run": "yes"}, False),  # only a real true turns it on
         (None, False),  # [A6] a non-dict event runs for real instead of crashing
+        ({"source": "schedule", "speediance_login_check": True}, False),  # the schedule never just logs in
+        ({"speediance_login_check": "yes"}, False),
     ],
-    ids=["manual practice", "schedule with the flag", "schedule", "manual run", "flag not true", "no event"],
+    ids=["manual practice", "schedule with the flag", "schedule", "manual run", "flag not true", "no event",
+         "schedule with the login check", "login check not true"],
 )
 def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_says_so(
     monkeypatch, capsys, event, practice
@@ -177,6 +180,46 @@ def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_pract
         handler({"practice_run": True}, None)
 
     assert capsys.readouterr().err.strip().splitlines()[-1] == "nightly practice run: failed"
+
+
+@pytest.mark.parametrize(
+    "outcome, last_line",
+    [
+        (0, "speediance login check: ok"),
+        (2, "speediance login check: failed (exit 2)"),
+        ("timeout", "speediance login check: failed (speediance-cli login timed out)"),
+    ],
+    ids=["ok", "auth refused", "timed out"],
+)
+def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_text(
+    monkeypatch, capsys, outcome, last_line
+):
+    from backend import speediance_client
+    from backend.handler import handler
+
+    creds = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(creds)}])
+    logins = []
+
+    def fake_check_login(given):
+        logins.append(given)
+        if outcome == "timeout":
+            raise speediance_client.SpeedianceCliError("speediance-cli login timed out")
+        return outcome
+
+    monkeypatch.setattr(speediance_client, "check_login", fake_check_login)
+    monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the nightly check must not run"))
+
+    if outcome == 0:
+        assert handler({"speediance_login_check": True}, None) == {"status": "ok"}
+    else:
+        with pytest.raises(RuntimeError, match="^speediance login check failed$"):
+            handler({"speediance_login_check": True}, None)
+
+    assert logins == [creds]
+    out, err = capsys.readouterr()
+    assert (out + err).strip().splitlines()[-1] == last_line
+    assert "gm2-password" not in out + err
 
 
 API_EMAIL = "jas@example.test"

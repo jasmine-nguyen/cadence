@@ -104,7 +104,7 @@ export default function OnboardingStep3() {
             onChange={(v) => setRunDays(Number(v))}
           />
         </View>
-        {/* Fixed at 0 until ADR-007 decides strength content: a plan with strength would be refused. */}
+        {/* Fixed at 0 until strength workouts are built: a plan with strength would be refused. */}
         <View>
           <ValueField label="Strength days / week" value="0" />
           <Text variant="meta" color="textSecondary" style={styles.note}>

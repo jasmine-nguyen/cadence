@@ -10,6 +10,10 @@ The zip holds `backend/` (source, prompts, migrations, *.yaml but never the
 health-holding config.yaml) plus the deps at
 the top level, and is checked against Lambda's 50 MB zipped (direct upload) and
 250 MB unzipped limits. boto3 isn't bundled: the Lambda runtime ships it.
+
+The zip also ships `bin/speediance-cli` (0755): the Speediance tool, written in Go,
+cross-built for linux/arm64 from a pinned commit. Building the zip needs Go
+(`brew install go`).
 """
 
 import argparse
@@ -32,9 +36,19 @@ ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 _SKIPPED_DIRS = {"__pycache__", "build", "package"}
 _MB = 1024 * 1024
 
+# Commit f8157ef94171: the version the Mac uses and CAD-32 tested by hand. Keep the two in step.
+# The module path has no major-version suffix at this commit, so @latest would give the old v1.1.0.
+SPEEDIANCE_CLI_PACKAGE = "github.com/stozo04/speediance-cli/cmd/speediance-cli"
+SPEEDIANCE_CLI_VERSION = "v1.1.1-0.20260910174515-f8157ef94171"
+SPEEDIANCE_CLI_ZIP_PATH = Path("bin") / "speediance-cli"
+
 
 class PackageTooLargeError(Exception):
     """The package breaks a Lambda size limit."""
+
+
+class GoMissingError(Exception):
+    """Go isn't installed, so the Speediance tool can't be built."""
 
 
 def _is_local_only(relative: Path) -> bool:
@@ -125,11 +139,47 @@ def check_package_size(
         )
 
 
+def go_build_command(go_dir: Path) -> tuple[list[str], dict[str, str]]:
+    """The `go install` call and its env: the pinned Speediance tool for linux/arm64, all Go files under `go_dir`."""
+    go_dir = Path(go_dir)
+    env = {k: v for k, v in os.environ.items() if k != "GOBIN"}  # a cross-compiled go install refuses GOBIN
+    env.update(
+        GOOS="linux", GOARCH="arm64", CGO_ENABLED="0",
+        GOPATH=str(go_dir), GOCACHE=str(go_dir / "cache"), GOMODCACHE=str(go_dir / "mod"),
+    )
+    cmd = [
+        "go", "install", "-trimpath", "-modcacherw", "-ldflags=-s -w -buildid=",
+        f"{SPEEDIANCE_CLI_PACKAGE}@{SPEEDIANCE_CLI_VERSION}",
+    ]
+    return cmd, env
+
+
+def go_built_binary(go_dir: Path) -> Path:
+    """Where a cross-compiled `go install` writes the tool: $GOPATH/bin/<goos>_<goarch>/."""
+    return Path(go_dir) / "bin" / "linux_arm64" / "speediance-cli"
+
+
 def _run_pip(cmd: list[str]) -> None:
     subprocess.run(cmd, check=True)
 
 
-def _build(output: Path, backend_dir: Path, run_pip) -> tuple[Path, int]:
+def _run_go(cmd: list[str], env: dict[str, str]) -> None:
+    subprocess.run(cmd, env=env, check=True)
+
+
+def _add_speediance_cli(staging: Path, go_dir: Path, run_go) -> None:
+    cmd, env = go_build_command(go_dir)
+    try:
+        run_go(cmd, env)
+    except FileNotFoundError as err:
+        raise GoMissingError("Go isn't installed (brew install go)") from err
+    destination = staging / SPEEDIANCE_CLI_ZIP_PATH
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(go_built_binary(go_dir), destination)
+    os.chmod(destination, 0o755)
+
+
+def _build(output: Path, backend_dir: Path, run_pip, run_go=None) -> tuple[Path, int]:
     output = Path(output)
     backend_dir = Path(backend_dir)
     with tempfile.TemporaryDirectory() as tmp:
@@ -142,6 +192,7 @@ def _build(output: Path, backend_dir: Path, run_pip) -> tuple[Path, int]:
             run_pip(cmd)
         # pip -t writes console scripts with the Mac's Python in their shebang: useless on Lambda.
         shutil.rmtree(staging / "bin", ignore_errors=True)
+        _add_speediance_cli(staging, Path(tmp) / "go", run_go or _run_go)  # looked up now, so tests can fake it
         for relative in select_source_files(backend_dir):
             destination = staging / "backend" / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -152,9 +203,11 @@ def _build(output: Path, backend_dir: Path, run_pip) -> tuple[Path, int]:
     return output, unzipped
 
 
-def build_package(output: Path = DEFAULT_OUTPUT, backend_dir: Path = BACKEND_DIR, run_pip=_run_pip) -> Path:
+def build_package(
+    output: Path = DEFAULT_OUTPUT, backend_dir: Path = BACKEND_DIR, run_pip=_run_pip, run_go=None
+) -> Path:
     """Build the Lambda zip at `output` and return its path."""
-    return _build(output, backend_dir, run_pip)[0]
+    return _build(output, backend_dir, run_pip, run_go)[0]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -163,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         path, unzipped = _build(args.output, BACKEND_DIR, _run_pip)
-    except (PackageTooLargeError, subprocess.CalledProcessError) as err:
+    except (PackageTooLargeError, GoMissingError, subprocess.CalledProcessError) as err:
         print(f"Lambda package failed: {err}", file=sys.stderr)
         return 1
     print(f"Built {path} ({path.stat().st_size / _MB:.1f} MB zipped, {unzipped / _MB:.1f} MB unzipped)")

@@ -95,7 +95,7 @@ def goal_from_inputs(inputs: dict, today: date) -> dict:
     except WeeklySplitError as error:
         raise PlanInputsError(str(error)) from None
     if split.strength_days > 0:
-        raise PlanInputsError("strength_days must be 0: strength days wait for ADR-007")
+        raise PlanInputsError("strength_days must be 0: strength workouts aren't built yet")
     if inputs.get("running_background") not in BACKGROUNDS:
         raise PlanInputsError(f"running_background must be one of {', '.join(BACKGROUNDS)}")
     if not _is_whole(inputs.get("runs_per_week_now"), 0, 7):
@@ -161,7 +161,7 @@ def check_no_current_plan(database: Database, user_id: str, start_date: str) -> 
 def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
     """Save a checked plan, its weeks and its runs in one transaction. Returns (plan id, runs saved, strength sessions left out).
 
-    Strength sessions wait for ADR-007: workouts.type has no strength, so they're counted and skipped.
+    Strength workouts aren't built yet: workouts.type has no strength, so they're counted and skipped.
     """
     plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
     statements = [(

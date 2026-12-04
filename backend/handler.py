@@ -21,11 +21,16 @@ from backend.secrets import SecretsError
 def handler(event, context):
     """One invocation is one nightly run. The event is read for one flag only, never logged.
 
-    A manual `{"practice_run": true}` runs a practice night; the schedule's event (`source: schedule`) never does.
+    A manual `{"practice_run": true}` runs a practice night; a manual `{"speediance_login_check": true}`
+    only logs in to Speediance and runs no night. The schedule's event (`source: schedule`) never does either.
     """
+    manual = isinstance(event, dict) and event.get("source") != "schedule"
+    if manual and event.get("speediance_login_check") is True:
+        return _check_speediance_login()
+
     from backend import nightly  # here, so the API's cold start skips COROS and Claude
 
-    practice = isinstance(event, dict) and event.get("practice_run") is True and event.get("source") != "schedule"
+    practice =isinstance(event, dict) and event.get("practice_run") is True and event.get("source") != "schedule"
     label = "nightly practice run" if practice else "nightly run"
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
     try:
@@ -38,6 +43,23 @@ def handler(event, context):
         print(f"{label}: ok")
     else:
         print(f"{label}: ok · {result.summary()}")
+    return {"status": "ok"}
+
+
+def _check_speediance_login() -> dict:
+    """Run `speediance-cli login` with the secret's keys; log only ok or the exit code, never its output."""
+    from backend import speediance_client
+
+    secrets.clear_cache()
+    try:
+        code = speediance_client.check_login(secrets.get_secrets())
+    except (SecretsError, speediance_client.SpeedianceCliError) as err:
+        print(f"speediance login check: failed ({err})", file=sys.stderr)  # both carry fixed text only
+        raise RuntimeError("speediance login check failed") from None
+    if code != 0:
+        print(f"speediance login check: failed (exit {code})", file=sys.stderr)
+        raise RuntimeError("speediance login check failed")
+    print("speediance login check: ok")
     return {"status": "ok"}
 
 
