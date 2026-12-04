@@ -139,3 +139,92 @@ def test_command_failures_exit_with_fixed_messages_and_save_nothing(
 
     assert capsys.readouterr().err.strip() == f"error: exercise_catalog: {message}"
     assert read_exercise_catalog(database, user_id) == []
+
+
+def test_filter_catalog_drops_bad_ids_and_partial_name_starts_and_counts_what_it_left_out():  # [A1]
+    library = [
+        {"id": "108", "name": "Barbell Curl", "muscle": "Arms", "tab": "Training"},  # id not a number
+        {"id": None, "name": "Barbell Row", "muscle": "Back", "tab": "Training"},
+        {"id": True, "name": "Barbell Lunge", "muscle": "Legs", "tab": "Training"},
+        {"name": "Barbell Press", "muscle": "Shoulders", "tab": "Training"},  # no id
+        {"id": 109, "name": "Single-Armed Row", "muscle": "Back", "tab": "Training"},  # not the whole word
+        {"id": 110, "name": "BarbellCurl", "muscle": "Arms", "tab": "Training"},
+        {"id": 111, "name": "Dual-Handle Fly", "muscle": "Chest", "tab": "Bodyweight"},  # named gear wins over tab
+        {"id": 112, "name": "Barbell", "muscle": "Legs", "tab": "Warmup"},  # the start alone
+        {"id": 112, "name": "Barbell", "muscle": "Legs", "tab": "Warmup"},
+    ]
+
+    kept, report = filter_catalog(library, OWNED)
+
+    assert [(row["id"], row["accessory"]) for row in kept] == [(112, "barbell")]
+    assert report.unknown_prefix == {"Single-Armed Row": 1, "BarbellCurl": 1}
+    assert (report.kept, report.not_owned, report.duplicate_ids) == (1, 1, 1)
+
+
+def test_filter_catalog_takes_the_longest_name_start_and_drops_excluded_ids(monkeypatch):  # [A2]
+    monkeypatch.setitem(exercise_catalog.NAME_PREFIX_ACCESSORY, "Single-Arm Tricep Rope", "tricep_rope")
+    monkeypatch.setattr(exercise_catalog, "EXCLUDED_IDS", frozenset({101}))
+    library = [
+        {"id": 120, "name": "Single-Arm Tricep Rope Pushdown", "muscle": "Arms", "tab": "Training"},
+        {"id": 121, "name": "Single-Arm Row", "muscle": "Back", "tab": "Training"},
+        {"id": 101, "name": "Barbell Back Squat", "muscle": "Legs", "tab": "Training"},
+    ]
+
+    kept, _ = filter_catalog(library, OWNED | {"tricep_rope"})
+
+    assert [(row["id"], row["accessory"]) for row in kept] == [(120, "tricep_rope"), (121, "single_handle")]
+    kept, report = filter_catalog(library[:1], OWNED)  # tricep rope not owned: left out, not single handle
+    assert kept == [] and report.not_owned == 1
+
+
+@pytest.mark.parametrize("setting, owned", [
+    ("owned_accessories: [barbell, bench]", {"barbell", "bench", "bodyweight"}),
+    ("owned_accessories: []", {"bodyweight"}),
+    ("owned_accessories: [bodyweight]", None),  # always allowed, but not hers to list
+    ("owned_accessories: kettlebell", None),
+    ("owned_accessories:", None),
+    ("injuries: []", None),
+])
+def test_load_owned_accessories_adds_bodyweight_and_refuses_anything_else_without_echoing_it(
+    tmp_path, setting, owned
+):  # [A3]
+    config = tmp_path / "config.yaml"
+    config.write_text(f"goal: 5k\n{setting}\n", encoding="utf-8")
+
+    if owned is not None:
+        assert exercise_catalog.load_owned_accessories(config) == owned
+        return
+    with pytest.raises(exercise_catalog.CatalogSettingsError) as error:
+        exercise_catalog.load_owned_accessories(config)
+    assert "kettlebell" not in str(error.value)
+
+
+def test_saved_shortlist_reads_back_in_order_with_every_field(backend_db):  # [A4]
+    database = backend_db[0]
+    user_id = new_user(database)
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, NOW)
+
+    rows = read_exercise_catalog(database, user_id)
+
+    assert [(r["muscle"], r["name"], r["exercise_id"], r["tab"]) for r in rows] == [
+        ("Chest", "Push-Up", 104, "Bodyweight"),
+        ("Legs", "Barbell Back Squat", 101, "Training"),
+        ("Legs", "Bodyweight Squat", 103, "Training"),
+        ("Legs", "Single-Arm Single-Leg Romanian Deadlift", 372782731493377, "Training"),
+        ("Legs", "Single-Arm Single-Leg Romanian Deadlift", 389955728048129, "Training"),
+    ]
+
+
+def test_command_with_two_users_needs_user_id_and_saves_only_hers(backend_db, monkeypatch, capsys, tmp_path):  # [A5]
+    database = backend_db[0]
+    user_id = new_user(database)
+    other_user_id = new_user(database)
+    config = _install_command(monkeypatch, tmp_path, database)
+
+    with pytest.raises(SystemExit):
+        exercise_catalog.main(["--config", config])
+    assert capsys.readouterr().err.strip() == "error: exercise_catalog: expected exactly one user; pass --user-id"
+
+    exercise_catalog.main(["--config", config, "--user-id", user_id])
+    assert len(read_exercise_catalog(database, user_id)) == 5
+    assert read_exercise_catalog(database, other_user_id) == []
