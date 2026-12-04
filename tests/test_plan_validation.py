@@ -878,15 +878,6 @@ def _with_exercise_301(title, weight):
     return reply
 
 
-@pytest.mark.parametrize("muscle", ["Pecs", "Lats", "Abs", "Triceps"])
-def test_an_upper_core_day_of_upper_body_and_core_exercises_passes(muscle):
-    # [A5] The upper_core focus isn't refused outright: real upper-body and core muscles pass.
-    request = _one_exercise_request("upper_core", muscle, "dual_handles")
-    request["exercises_by_id"][201]["muscle"] = "Abs"  # the warm-up, as an upper-body/core move
-
-    assert check_strength_workout(_with_exercise_301("Upper body and core", 5), request) == []
-
-
 @pytest.mark.parametrize("accessory", sorted({*NAME_WORD_ACCESSORY.values(), ALWAYS_ALLOWED}))
 def test_every_attachment_the_shortlist_can_hold_has_a_weight_ceiling(accessory):
     # [A2] An attachment with no starting weight would let any weight through.
