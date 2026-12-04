@@ -1780,7 +1780,7 @@ def test_a_night_whose_only_run_she_skipped_asks_the_coach_once_and_never_logs_t
     backend_db, monkeypatch, capsys, added_run_skipped_too
 ):
     # A skip isn't a silent miss: nothing is missed and the row stays skipped, but the coach hears about it
-    # that night, with its reason. The reason goes to the coach only, never to stdout. [A1] An added run she
+    # that night, with its reason. The reason goes to the coach only, never to stdout. An added run she
     # removed the same day doesn't hide the plan run's skip.
     database, backend_name, _, _ = backend_db
     reason = "injury"
