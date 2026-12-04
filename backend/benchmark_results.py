@@ -72,10 +72,7 @@ def _effort_index(steps_json) -> tuple[int, int] | None:
     parsed = parse_steps(steps_json)
     if parsed is None:
         return None
-    try:
-        flat = _flat_steps(parsed[0])
-    except (KeyError, TypeError):
-        return None
+    flat = _flat_steps(parsed[0])
     efforts = [i for i, step in enumerate(flat)
                if step.get("name") == EFFORT_STEP_NAME and step.get("duration_minutes") == BENCHMARK_EFFORT_S / 60]
     return (efforts[0], len(flat)) if len(efforts) == 1 else None
