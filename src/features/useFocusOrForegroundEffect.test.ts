@@ -1,6 +1,5 @@
-import { AppState, AppStateStatus } from 'react-native';
-import { act } from 'react-test-renderer';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
+import { mockAppStateChanges } from '@/test-support/appState';
 import { renderHook } from '@/test-support/hooks';
 
 // Focus runs the effect like a mount; unmounting is the blur (its cleanup runs).
@@ -19,25 +18,14 @@ const effect = () => {
   };
 };
 
-let listeners: ((state: AppStateStatus) => void)[];
-const remove = jest.fn();
-const send = (state: AppStateStatus) => act(async () => listeners.forEach((l) => l(state)));
+let appState: ReturnType<typeof mockAppStateChanges>;
 
 beforeEach(() => {
   calls.length = 0;
-  listeners = [];
-  remove.mockClear();
-  AppState.currentState = 'active';
-  jest.spyOn(AppState, 'addEventListener').mockImplementation(((
-    type: string,
-    handler: (state: AppStateStatus) => void,
-  ) => {
-    if (type === 'change') listeners.push(handler);
-    return { remove };
-  }) as unknown as typeof AppState.addEventListener);
+  appState = mockAppStateChanges();
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => appState.restore());
 
 test('focus runs the effect once', async () => {
   await renderHook(() => useFocusOrForegroundEffect(effect));
@@ -46,21 +34,21 @@ test('focus runs the effect once', async () => {
 
 test('coming back from the background cleans up, then runs the effect again', async () => {
   await renderHook(() => useFocusOrForegroundEffect(effect));
-  await send('background');
-  await send('active');
+  await appState.send('background');
+  await appState.send('active');
   expect(calls).toEqual(['run', 'cleanup', 'run']);
 });
 
 test('pulling down Control Center (inactive to active) does not run it again', async () => {
   await renderHook(() => useFocusOrForegroundEffect(effect));
-  await send('inactive');
-  await send('active');
+  await appState.send('inactive');
+  await appState.send('active');
   expect(calls).toEqual(['run']);
 });
 
 test('leaving the screen stops listening and cleans up', async () => {
   const { unmount } = await renderHook(() => useFocusOrForegroundEffect(effect));
   unmount();
-  expect(remove).toHaveBeenCalledTimes(1);
+  expect(appState.remove).toHaveBeenCalledTimes(1);
   expect(calls).toEqual(['run', 'cleanup']);
 });
