@@ -531,17 +531,23 @@ The API has one `$default` route, so there's no Terraform change.
    DELETE FROM users WHERE id = 'jas';
    ```
 
-3. Sign up, confirm with the emailed code, log in and call the server:
+3. Create the account (self sign-up is closed: only an admin makes logins), log in
+   and call the server:
 
    ```sh
+   POOL_ID=$(terraform -chdir=infra/main output -raw user_pool_id)
    CLIENT_ID=$(terraform -chdir=infra/main output -raw user_pool_client_id)
    API_URL=$(terraform -chdir=infra/main output -raw api_url)
-   aws cognito-idp sign-up --client-id "$CLIENT_ID" --username "$EMAIL" --password "$PASSWORD"
-   aws cognito-idp confirm-sign-up --client-id "$CLIENT_ID" --username "$EMAIL" --confirmation-code 123456
+   aws cognito-idp admin-create-user --user-pool-id "$POOL_ID" --username "$EMAIL" \
+     --user-attributes Name=email,Value="$EMAIL" Name=email_verified,Value=true --message-action SUPPRESS
+   aws cognito-idp admin-set-user-password --user-pool-id "$POOL_ID" --username "$EMAIL" --password "$PASSWORD" --permanent
    ID_TOKEN=$(aws cognito-idp initiate-auth --client-id "$CLIENT_ID" --auth-flow USER_PASSWORD_AUTH \
      --auth-parameters USERNAME="$EMAIL",PASSWORD="$PASSWORD" --query AuthenticationResult.IdToken --output text)
    curl -H "Authorization: Bearer $ID_TOKEN" "${API_URL%/}/me"
    ```
+
+   `--permanent` matters: without it the account must change its password at first
+   login, and the app treats that request as a failed login.
 
    Send the **ID token**, not the access token: the authorizer checks its audience
    (the client id), and only the ID token carries the email.

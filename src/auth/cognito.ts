@@ -33,10 +33,6 @@ const ERRORS: Record<string, { kind: AuthErrorKind; message: string | null }> = 
   // Normally hidden by prevent_user_existence_errors; same text so it never leaks who has an account.
   UserNotFoundException: { kind: 'wrongCredentials', message: WRONG_CREDENTIALS },
   UserNotConfirmedException: { kind: 'notConfirmed', message: 'Confirm your email first.' },
-  UsernameExistsException: {
-    kind: 'other',
-    message: 'An account with this email already exists. Log in instead.',
-  },
   // Cognito's own text lists the pool's password policy.
   InvalidPasswordException: { kind: 'other', message: null },
   CodeMismatchException: {
@@ -118,15 +114,6 @@ export async function refresh(refreshToken: string): Promise<Tokens> {
 /** Ends the login on Cognito's side: the refresh token can't make new ID tokens any more. */
 export async function revokeToken(refreshToken: string): Promise<void> {
   await callCognito('RevokeToken', { Token: refreshToken });
-}
-
-/** Creates an unconfirmed account; Cognito emails a code to confirm it. */
-export async function signUp(email: string, password: string): Promise<void> {
-  await callCognito('SignUp', {
-    Username: email,
-    Password: password,
-    UserAttributes: [{ Name: 'email', Value: email }],
-  });
 }
 
 export async function confirmSignUp(email: string, code: string): Promise<void> {

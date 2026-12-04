@@ -9,8 +9,8 @@ The main Terraform stack:
 - An empty Secrets Manager secret. Values are set via CLI/console, never in
   Terraform, so they stay out of code and state.
 - CloudWatch logs.
-- The app's server (`api.tf`): a Cognito user pool (email + password, emailed
-  code; deletion-protected) and its app client (no secret), an HTTP API whose
+- The app's server (`api.tf`): a Cognito user pool (email + password, accounts
+  created by an admin only; emailed code for password reset; deletion-protected) and its app client (no secret), an HTTP API whose
   single `$default` route has a JWT authorizer, and a second Lambda,
   `cadence-api` (same zip, handler `backend.handler.api_handler`). Outputs
   `api_url`, `user_pool_id` and `user_pool_client_id` aren't secret; the app's

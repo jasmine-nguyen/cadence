@@ -35,11 +35,11 @@ https://github.com/jasmine-nguyen/cadence/pull/36
 
 After the release, follow "App server → First time" in `backend/README.md`.
 
-1. [ ] **Sign up.** `sign-up` with the AWS CLI sends an email code; `confirm-sign-up` with it succeeds.
+1. [ ] **Create the account.** `admin-create-user` then `admin-set-user-password --permanent` (README step 3) succeed.
 2. [ ] **Log in.** `initiate-auth --auth-flow USER_PASSWORD_AUTH` returns an ID token.
 3. [ ] **Your profile.** `curl` the `me` address with the ID token: 200 and your profile (your email, `Australia/Melbourne`, `km`).
 4. [ ] **No login.** The same `curl` without the `Authorization` header gives 401.
-5. [ ] **A stranger.** Sign up a second test account and call it with that token: 403, and `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
+5. [ ] **A stranger.** Make a second test account with `admin-create-user` (README step 3) and call it with that token: 403, and `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
 6. [ ] **The nightly job still runs** (exactly one user).
 
 ## Auth screens (CAD-11)
@@ -51,12 +51,29 @@ The login uses secure storage (a native add-on), so test on a new TestFlight bui
 3. [ ] **Stay logged in.** Close the app fully and reopen it: it opens on Today, not Login.
 4. [ ] **Offline start.** Turn on airplane mode, close and reopen the app: still on Today, not Login.
 5. [ ] **Sign out.** Settings → Sign out: back on Login. Close and reopen: still on Login.
-6. [ ] **A stranger.** Log in with a second test account (confirmed with the AWS CLI): "This account can't use Cadence." under the password field, and reopening the app stays on Login. `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
-7. [ ] **Create account.** On Login tap "Create account", enter a new test email and password, tap "Create account": the code screen opens, and "Resend now" can't be tapped until the countdown reaches 0:00.
-8. [ ] **Wrong code.** Enter six wrong digits and tap Verify: "That code isn't right. Check the email and try again." in red under the boxes.
-9. [ ] **A stranger signs up.** Enter the emailed code: "This account can't use Cadence." under the boxes, and reopening the app stays on Login. Delete that account afterwards.
-10. [ ] **Unconfirmed account.** Sign up another test email, go back without entering the code, then log in with it: a new code is emailed and the code screen opens. Delete that account afterwards.
+6. [ ] **A stranger.** Log in with a second test account made with `admin-create-user` (README step 3): "This account can't use Cadence." under the password field, and reopening the app stays on Login. `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
+7. ~~**Create account.**~~ No longer possible: sign-up is closed (CAD-98).
+8. [ ] **Wrong code.** On Login type your email, tap "Forgot password?", enter six wrong digits and a new password and tap Verify: "That code isn't right. Check the email and try again." in red under the boxes. "Resend now" can't be tapped until the countdown reaches 0:00.
+9. ~~**A stranger signs up.**~~ No longer possible: sign-up is closed (CAD-98).
+10. ~~**Unconfirmed account.**~~ No longer possible: sign-up is closed (CAD-98).
 11. [ ] **Forgot password.** On Login type your email, tap "Forgot password?": the code screen shows a "New password" field. Enter the emailed code and a new password: Today opens.
+
+## Sign-up closed (CAD-98)
+
+`POOL_ID=$(terraform -chdir=infra/main output -raw user_pool_id)` and `CLIENT_ID=$(terraform -chdir=infra/main output -raw user_pool_client_id)`.
+
+Before the release:
+
+1. [ ] **Your account is confirmed.** `aws cognito-idp admin-get-user --user-pool-id "$POOL_ID" --username "$EMAIL" --query UserStatus` prints `CONFIRMED`. If not, run `admin-confirm-sign-up`.
+2. [ ] **Only your account.** `aws cognito-idp list-users --user-pool-id "$POOL_ID" --query 'Users[].UserStatus'` lists one status (print statuses only, never another person's email). Closing sign-up doesn't remove accounts that already exist: delete any other with `aws cognito-idp admin-delete-user`.
+3. [ ] **The plan.** The PR's plan comment shows `aws_cognito_user_pool.app` "update in-place" with `allow_admin_create_user_only = true`, and nothing destroyed.
+
+After the release:
+
+4. [ ] **Sign-up refused.** `aws cognito-idp sign-up --client-id "$CLIENT_ID" --username <a new email> --password <any>` fails with `NotAuthorizedException`.
+5. [ ] **Login works.** Log in in the app: Today opens.
+6. [ ] **Password reset works.** "Forgot password?" emails a code, and the reset logs you in.
+7. [ ] **No sign-up button.** The Login screen has no "Create account".
 
 ## Pause and resume (CAD-34, PR #43)
 

@@ -6,7 +6,6 @@ import {
   refresh,
   resendCode,
   signIn,
-  signUp,
   SOMETHING_WENT_WRONG,
   WRONG_CREDENTIALS,
 } from '@/auth/cognito';
@@ -25,7 +24,6 @@ describe('login error messages', () => {
   const confirmForgotCall = () => confirmForgotPassword('jas@example.com', '123456', 'new-pass-1');
   const resendCall = () => resendCode('jas@example.com');
   const forgotCall = () => forgotPassword('jas@example.com');
-  const signUpCall = () => signUp('jas@example.com', 'secret-pass');
 
   test.each([
     ['wrong password', signInCall, () => replyWith(400, { __type: 'NotAuthorizedException' }), 'wrongCredentials', WRONG_CREDENTIALS],
@@ -42,10 +40,8 @@ describe('login error messages', () => {
     ['no connection', signInCall, failToConnect, 'offline', OFFLINE_MESSAGE],
     //forgotPassword is a public login call nothing else exercises.
     ['too many password-reset requests', forgotCall, () => replyWith(400, { __type: 'TooManyRequestsException' }), 'other', TOO_MANY_TRIES],
-    //sign-up with an email that already has an account.
-    ['sign-up with an existing account', signUpCall, () => replyWith(400, { __type: 'UsernameExistsException' }), 'other', 'An account with this email already exists. Log in instead.'],
     //InvalidPasswordException with no message of its own falls back to the generic text.
-    ['weak password without a policy message', signUpCall, () => replyWith(400, { __type: 'InvalidPasswordException' }), 'other', SOMETHING_WENT_WRONG],
+    ['weak password without a policy message', confirmForgotCall, () => replyWith(400, { __type: 'InvalidPasswordException' }), 'other', SOMETHING_WENT_WRONG],
     //an error reply that isn't JSON still gives the generic text, not a crash.
     ['error reply that is not JSON', signInCall, () => replyWithoutJson(502), 'other', SOMETHING_WENT_WRONG],
   ] as const)('%s shows the right message', async (_label, call, arrange, kind, message) => {
