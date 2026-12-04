@@ -863,6 +863,21 @@ run with a COROS activity id it reads COROS (web login, reads only) and fills an
 overwritten, so it's safe to rerun: a second run writes nothing. A run COROS doesn't list on its
 saved date stays empty and is counted. It prints counts only; `--dry-run` prints them and saves nothing.
 
+## The 5-min benchmark's result (`benchmark_results.py`)
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD [--user-id ID] [--dry-run]
+```
+
+The nightly check saves a done benchmark's 5-minute distance in `workouts.benchmark_distance_m`
+(whole metres) when its laps match the planned steps exactly; otherwise nothing is saved, and a
+value saved before is kept. This command does the same for one date: for every `done` run with a
+COROS activity id it prints the lap layout (each lap group's type, lap count, field names, and
+which laps last 5 minutes; never distances, heart rates or paces), then saves a benchmark's result
+(`--dry-run`: prints only). Other runs end with `not a benchmark: nothing saved`. COROS is only
+read, through the web login. Use it to check a real benchmark's lap layout, and to save a day again
+after the rule is fixed.
+
 ## Pause and resume (`plan_pause.py`)
 
 ```sh
