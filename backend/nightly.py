@@ -18,11 +18,15 @@ calendar for tomorrow plus 6 days: on the night a pause ends after resuming the 
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
 COROS login, so this is where the watch catches up). A paused night never asks the planner; the night a return
 date resumes the plan asks only after a long break. A failed planner call still
-syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. Today only: a run finished
+syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
+one) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
+`strength_pushes`); a failed send fails the night after the sync (`StrengthPushError`), ranked below a sync or
+planner failure. Today only: a run finished
 after the 22:00 check stays missed unless the check is rerun for that day.
 
 A practice run (`--practice`) reads and decides the same way, then prints what a real run would save,
-resume, ask and change on COROS ("would …" lines) and writes nothing. It never asks the planner.
+resume, ask, change on COROS and send to the GM2 ("would …" lines, the GM2 through the tool's dry run) and writes
+nothing. It never asks the planner.
 
 Run from the repo root:  python -m backend.nightly [--practice]
 """
@@ -45,6 +49,7 @@ from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, poor_recovery_needs_coach, read_daily_signals, save_daily_signals, summarise_recovery,
 )
 from backend.secrets import get_secrets
+from backend.strength_pushes import StrengthPushError, push_strength_workouts
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
 from backend.workout_comparison import DayComparison, compare_day, needs_planner
 from backend.workout_results import save_day_results
@@ -159,10 +164,32 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         if stage is not None:
             stage.name = "planner"
         planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result)
-    _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the watch gets the new week
+    sync_failure = None
+    try:
+        _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the watch gets the new week
+    except (CorosSyncError, CorosWriteError) as error:  # the GM2 still gets tomorrow's workout
+        sync_failure = error
+    push_failure = _push_strength(database, creds, user_id, today, practice)
+    if sync_failure:  # the watch first: it's what she runs from
+        raise sync_failure
     if planner_failure:
         raise PlannerError(f"planner failed (status={planner_failure})")
+    if push_failure:
+        raise push_failure
     return result
+
+
+def _push_strength(database: Database, creds: dict, user_id: str, today: date,
+                   practice: bool) -> StrengthPushError | None:
+    """Send tomorrow's strength workout to the GM2 and print its lines; the failure, raised after the sync."""
+    try:
+        lines = push_strength_workouts(database, creds, user_id, today, dry_run=practice)
+    except StrengthPushError as error:
+        print(f"run_nightly: {error}")
+        return error
+    for line in lines:
+        print(line)
+    return None
 
 
 def _preview_planner(database: Database, user_id: str) -> None:
@@ -240,7 +267,7 @@ def main(argv: list[str] | None = None) -> NightlyResult:
     args = parser.parse_args(argv)
     if args.practice:
         print(PRACTICE_BANNER)
-    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError), prefix="run_nightly: ") as stage:  # none holds secrets
+    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError, StrengthPushError), prefix="run_nightly: ") as stage:  # none holds secrets
         secrets = get_secrets()
         require_coros_credentials(secrets)
         database = connect(secrets)

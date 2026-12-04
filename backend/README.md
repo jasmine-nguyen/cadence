@@ -110,6 +110,25 @@ password in the secret raises `SpeedianceAuthError` only from then on, not strai
 never retried (a repeat creates a second workout); a timeout or non-zero exit after the tool
 started may still have created the workout, so check the Speediance app before pushing again.
 
+### Nightly push to the GM2 (`strength_pushes.py`)
+
+After the calendar sync (even a failed one), the nightly check sends **tomorrow's** planned strength
+day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper/Core`), once. Each send is
+recorded in `strength_pushes` (name, date, sha256 of the workout, version, `sending`/`sent`/`failed`)
+before the tool runs. A rerun prints `strength: already sent …`; a day without exercises or with an id
+off her shortlist sends nothing. If the coach's workout for that day changed after it was sent, the new
+one goes as `… · v2` and the night prints `strength: <old name> needs removing in the Speediance app`
+(there's no delete command). A failed send records `failed`, fails the night after the sync
+(`run_nightly: strength push failed (exit N)`, so the alarm emails) and is never sent again
+automatically: a later night prints `strength: not sent again: earlier push failed` (or `sending`, if a
+night stopped mid-send). To recover, check the Speediance app first: if the workout is there, leave it.
+Only if it isn't, delete that day's `strength_pushes` row (by `scheduled_date`) so the next nightly run
+sends it again. A practice run passes it through the tool's dry run and prints `would send …`.
+
+A local `python -m backend.nightly` now runs the tool too, so `.env` needs `SPEEDIANCE_EMAIL` and
+`SPEEDIANCE_PASSWORD` on any night with a strength day tomorrow; without them the night fails after the
+sync.
+
 ### Exercise catalogue (`exercise_catalog.py`)
 
 The coach picks strength exercises from her shortlist in the `exercise_catalog` table: the
@@ -142,8 +161,8 @@ her recovery and cycle summaries. `plan_validation.check_strength_workout` check
 weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
 an exercise and 12 in all on an eased day) and sends a failing one back once. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
-on those days (`strength_workouts.plan_json`, see plan generation); nothing is pushed to the machine
-yet. Print a sample to review (one paid Claude call, two on a retry):
+on those days (`strength_workouts.plan_json`, see plan generation); the nightly check sends it to
+the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
 
 ```sh
 .venv/bin/python -m backend.strength_generation --focus legs
@@ -259,6 +278,8 @@ both back ends.
   the app; one row per user per day, nothing else about the cycle. Health data: never logged.
 - `exercise_catalog` (`0017_create_exercise_catalog.sql`): her GM2 exercise shortlist, one
   row per user per Speediance `exercise_id`. See "Exercise catalogue".
+- `strength_pushes` (`0020_create_strength_pushes.sql`): every strength workout sent to the GM2,
+  recorded before it's sent; one per day per workout hash. See "Nightly push to the GM2".
 
 ### Weekly split (`weekly_split.py`)
 
@@ -284,6 +305,8 @@ tomorrow plus 6 days, sharing the check's sign-in. A rerun prints `nothing to ch
 Every finished real sync (not `--dry-run`, not a failed write) stamps `users.coros_synced_at` (UTC).
 A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
 are already saved, so rerun `python -m backend.calendar_sync`.
+Tomorrow's strength workout then goes to the GM2 (see "Nightly push to the GM2"); a failed send
+fails the night after the sync, ranked below a sync or planner failure.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
   `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),
@@ -392,6 +415,7 @@ aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-bas
   line a real run would print), and the calendar preview after it is the week before any change.
   To see Claude's decisions, use the plan adjustment preview below.
 - The calendar preview is `would add …` / `would remove …` lines, as `calendar_sync --dry-run`.
+- Tomorrow's strength workout runs through speediance-cli's dry run: `would send Cadence · <date> · <focus>`.
 - A resume night prints `would resume the plan from <tomorrow>` and skips the calendar preview
   (the runs would move first).
 - On AWS the log's last line is `nightly practice run: ok · …`. A failed practice run still

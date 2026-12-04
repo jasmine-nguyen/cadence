@@ -231,3 +231,11 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
 5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping it the day before or after a leg day says "That would put leg strength next to a run".
+
+## Tomorrow's strength workout on the GM2 (CAD-31)
+
+Needs a plan with a strength day tomorrow whose exercises are saved, and the Speediance keys in the secret.
+
+1. [ ] **Practice.** The `{"practice_run": true}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
+2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes` shows it `sent`.
+3. [ ] **A rerun** of the nightly event prints `strength: already sent …` and adds no second workout.

@@ -641,6 +641,52 @@ def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_resul
     assert today["status"] == "missed"
 
 
+@pytest.mark.parametrize(
+    "sync_fails, message",
+    [(False, "run_nightly: strength push failed (exit 1)"),
+     (True, "run_nightly: COROS sync failed (RuntimeError)")],
+    ids=["the push fails", "the watch sync fails too"],
+)
+def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night_and_is_recorded_as_failed(
+    backend_db, monkeypatch, capsys, tmp_path, sync_fails, message
+):
+    from backend.exercise_catalog import refresh_exercise_catalog
+    from backend.strength_generation import to_speediance_plan
+    from tests.support.core_rows import strength_workout_row
+    from tests.support.fake_coros_api import melbourne_day
+    from tests.support.fake_speediance_cli import install_fake_tool
+    from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply
+
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(
+        database,
+        dict(day=melbourne_day(2), workout_id="later", title="Easy run", planned_duration_s=1800,
+             steps_json=json.dumps(easy_run_steps(30))),
+    )
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(MELBOURNE))
+    database.execute(*strength_workout_row(user_id, plan_id, day=melbourne_day(1),
+                                           plan_json=json.dumps(to_speediance_plan(sample_strength_reply()))))
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    if sync_fails:
+        _fail_the_calendar_week_read(monkeypatch)
+    install_fake_tool(monkeypatch, tmp_path, script="exit 1\n")  # Speediance refuses the push
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main([])
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == f"error: {message}"  # a sync failure outranks the push failure
+    if not sync_fails:  # the watch got the week before the push was tried
+        assert (melbourne_happen_day(2), "Cadence · Easy run · 30 min") in [
+            (e["happenDay"], e["name"]) for e in coros.entries]
+    # The push was still tried, and its record says it failed, so it's never re-sent blindly.
+    [push] = database.execute("SELECT scheduled_date, status FROM strength_pushes WHERE user_id = ?", (user_id,))
+    assert (push["scheduled_date"], push["status"]) == (melbourne_day(1), "failed")
+
+
 MOVED_REASON = change("move")["reason"]
 
 
