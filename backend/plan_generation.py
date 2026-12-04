@@ -3,10 +3,10 @@
 Run from the repo root (`--dry-run` prints the plan and writes nothing: no database, no COROS):
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
 
-Without `--dry-run` the checked plan, its runs and its strength days are saved in one go. The strength coach then
-writes one GM2 workout per focus the plan uses (legs, upper body/core), stored on each strength day of that focus;
-a failed strength call leaves those days without exercises and doesn't fail the plan. Then the calendar sync puts tomorrow plus
-6 days on COROS (the nightly check adds the rest night by night). It refuses before asking Claude when a plan
+Without `--dry-run` the checked plan, its runs and its strength days are saved in one go. Then the calendar sync puts
+tomorrow plus 6 days on COROS (the nightly check adds the rest night by night). Last, the strength coach writes one
+GM2 workout per focus the plan uses (legs, upper body/core), stored on each strength day of that focus; a failed
+strength call leaves those days without exercises and doesn't fail the plan. It refuses before asking Claude when a plan
 already exists (active or paused) or an old plan still has planned runs.
 
 The app starts the same steps from its onboarding answers (`goal_from_onboarding`), run in a background Lambda by
@@ -235,11 +235,11 @@ def generate_plan(creds: dict, goal: dict, client=None) -> dict:
 def run_generation(database: Database, secrets: dict, run_id: str, today: date, client=None) -> None:
     """The app's background build: the command's steps, each recorded on the run row so the app can follow it.
 
-    analysing (refuse a clash) → paces (Claude) → scheduling (save, then the strength workouts) → syncing (COROS),
-    the command's order. The step is set again before the strength coach, so the app's checklist (and the stale
-    check) see the build still moving; a failed strength call never fails the build. A COROS failure still ends
-    done with the watch not synced: the plan is saved and the nightly check adds the week. Anything earlier ends
-    failed. A run no longer running (or stale) asks nothing. Output is fixed text plus the run id, never the goal.
+    analysing (refuse a clash) → paces (Claude) → scheduling (save) → syncing (COROS) → done, then the strength
+    workouts (the command's order). A saved plan never shows failed: a COROS failure still ends done with the watch
+    not synced (the nightly check adds the week), and a strength failure or timeout after done only leaves those
+    days without exercises. Anything before the save ends failed. A run no longer running (or stale) asks nothing.
+    Output is fixed text plus the run id, never the goal.
     """
     def now() -> datetime:
         return datetime.now(timezone.utc)
@@ -264,8 +264,6 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         plan_generation_runs.finish_run(database, run_id, "failed", now())
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
         return
-    plan_generation_runs.set_step(database, run_id, "scheduling", now())  # refreshed: the strength calls take time
-    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
     plan_generation_runs.set_step(database, run_id, "syncing", now())
     try:
         sync_calendar(database, secrets, user_id, today)
@@ -276,6 +274,8 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
               file=sys.stderr)
     plan_generation_runs.finish_run(database, run_id, "done", now(), plan_id=plan_id, watch_synced=watch_synced)
     print(f"{label}: done, {saved} runs and {strength_saved} strength days saved")
+    # After done: a Lambda timeout during these calls only leaves the strength days without exercises.
+    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
 
 
 def format_workout_lines(workout: dict) -> list[str]:
@@ -337,10 +337,12 @@ def main(argv: list[str] | None = None) -> int:
         stage.name = "database"
         plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], datetime.now(timezone.utc))
         print(f"saved: {goal['weeks_total']} weeks, {saved} runs, {strength_saved} strength days")
-        write_strength_workouts(database, secrets, user_id, plan_id, today, "strength")
         print("saved; if the COROS sync fails, the nightly check (or python -m backend.calendar_sync) adds the week")
         stage.name = "COROS sync"
-        sync_calendar(database, secrets, user_id, today)
+        try:
+            sync_calendar(database, secrets, user_id, today)
+        finally:  # the app build's order: sync, then strength, which runs (and never raises) even if the sync failed
+            write_strength_workouts(database, secrets, user_id, plan_id, today, "strength")
         return 0
 
 

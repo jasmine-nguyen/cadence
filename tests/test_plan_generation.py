@@ -872,10 +872,10 @@ def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_plann
         {"status": "failed"}]
 
 
-# A plan using both foci gets one coach call each, and every strength day gets its own focus's workout before the
-# COROS sync (the command's order): the build stays on `scheduling` (set again, so it doesn't look stuck) while the
-# strength coach writes, then moves to `syncing`.
-def test_run_generation_writes_both_foci_workouts_before_the_coros_sync(backend_db, monkeypatch):
+# A plan using both foci gets one coach call each, and every strength day gets its own focus's workout. The order is
+# the command's: save, COROS sync, done, then the strength coach, so a strength timeout never turns a saved plan
+# into a failed build.
+def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backend_db, monkeypatch):
     from backend import plan_generation_runs
 
     database, backend_name, _, _ = backend_db
@@ -888,7 +888,7 @@ def test_run_generation_writes_both_foci_workouts_before_the_coros_sync(backend_
     # The plan reply itself is tested above; here it's taken as checked so both foci reach the strength coach.
     monkeypatch.setattr(plan_generation, "generate_plan", lambda *args, **kwargs: {"ok": True, "plan": plan})
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
-    steps, written_at_sync = [], []
+    steps, written_at_sync, status_at_strength = [], [], []
     set_step = plan_generation_runs.set_step
     monkeypatch.setattr(plan_generation_runs, "set_step",
                         lambda db_, run, step, now: (steps.append(step), set_step(db_, run, step, now)))
@@ -896,13 +896,38 @@ def test_run_generation_writes_both_foci_workouts_before_the_coros_sync(backend_
         sorted(row["focus"] for row in database.execute(
             "SELECT focus FROM strength_workouts WHERE user_id = ? AND plan_json IS NOT NULL", (user_id,)))))
     client = FakeClient(texts=[json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())])
+    write = plan_generation.write_strength_workouts
+    monkeypatch.setattr(plan_generation, "write_strength_workouts", lambda *args, **kwargs: (
+        status_at_strength.append(database.execute(
+            "SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"]),
+        write(*args, **kwargs)))
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
 
     [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
     assert run["status"] == "done", backend_name
     assert len(client.calls) == 2
-    assert steps == ["paces", "scheduling", "scheduling", "syncing"]
-    assert written_at_sync == [["legs", "upper_core"]]
+    assert steps == ["paces", "scheduling", "syncing"]
+    assert written_at_sync == [[]]  # nothing written yet at the sync
+    assert status_at_strength == ["done"]
     names = {day: json.loads(row["plan_json"])["name"] for day, row in _strength_rows(database, user_id).items()}
     assert names == {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}
+
+
+# The command keeps the app build's order: save, COROS sync, then the strength coach. A failed sync still writes the
+# strength workouts (then the command reports the sync failure).
+@pytest.mark.parametrize("sync_error, code", [(None, 0), (RuntimeError("secret-token"), 1)],
+                         ids=["synced", "sync_fails"])
+def test_main_writes_the_strength_workouts_after_the_coros_sync(
+        backend_db, env_claude_key, tmp_path, monkeypatch, sync_error, code):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    config, _, synced = _wire_main(database, tmp_path, monkeypatch, {"ok": True, "plan": plan_with_strength(
+        "2026-11-26", "Upper body and core")}, sync_error=sync_error)
+    order = []
+    monkeypatch.setattr(plan_generation, "write_strength_workouts",
+                        lambda *args, **kwargs: order.append(("strength", len(synced))))
+
+    assert _exit_code(["--config", str(config)]) == code, backend_name
+
+    assert order == [("strength", 1)]  # after the one sync
