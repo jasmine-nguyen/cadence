@@ -1,6 +1,8 @@
 """A pretend anthropic client for planner tests: no network, records every request."""
 
 import re
+import sys
+import types
 import uuid
 from types import SimpleNamespace
 
@@ -18,6 +20,21 @@ def env_claude_key(tmp_path, monkeypatch):
     secrets.clear_cache()
 
 _THINKING_THEN_TEXT = object()
+
+
+def install_fake_anthropic(monkeypatch) -> list[dict]:
+    """Put a pretend `anthropic` module in sys.modules. Returns the list that collects each
+    `Anthropic(**kwargs)`; the client it builds fails every call with RuntimeError."""
+    made = []
+
+    def _fail(**kwargs):
+        raise RuntimeError("fake anthropic client")
+
+    fake = types.ModuleType("anthropic")
+    fake.Anthropic = lambda **kwargs: made.append(kwargs) or SimpleNamespace(
+        beta=SimpleNamespace(messages=SimpleNamespace(create=_fail)))
+    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    return made
 
 
 def tagged_block(text: str, tag: str) -> str:

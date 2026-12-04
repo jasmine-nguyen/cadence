@@ -19,7 +19,7 @@ import pytest
 from backend import db, secrets, week_suggestion
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import seed_user_with_plan
-from tests.support.fake_claude_client import FakeClient, text_block
+from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, text_block
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.fake_coros_api import FakeCorosCalendar, unreadable_secret
 from backend.weekly_split import WeeklySplit
@@ -307,12 +307,7 @@ def test_real_sdk_sends_the_request_with_claude_api_key_not_anthropic_api_key(mo
 
 def test_make_client_passes_claude_api_key_explicitly(monkeypatch):
     # the key is passed explicitly; the env's ANTHROPIC_API_KEY is never used or set
-    made = []
-    fake = types.ModuleType("anthropic")
-    fake.Anthropic = lambda **kwargs: made.append(kwargs) or SimpleNamespace(
-        beta=SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: (_ for _ in ()).throw(RuntimeError("x"))))
-    )
-    monkeypatch.setitem(sys.modules, "anthropic", fake)
+    made = install_fake_anthropic(monkeypatch)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
     result = week_suggestion.suggest_week(CREDS, reader=FakeReader(), today=TODAY, split=sample_split())
