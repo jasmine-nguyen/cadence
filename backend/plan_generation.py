@@ -205,16 +205,16 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
         try:
             result = generate_strength_workout(
                 secrets, build_strength_request(database, user_id, focus, today), client)
-            if not result["ok"]:
-                print(f"{label}: {focus} strength workout failed (planner {result['status']});"
-                      " its days are saved without exercises", file=sys.stderr)
+            if result["ok"]:
+                database.execute(
+                    "UPDATE strength_workouts SET plan_json = ? WHERE plan_id = ? AND focus = ? AND status = 'planned'",
+                    (json.dumps(to_speediance_plan(result["workout"])), plan_id, focus))
                 continue
-            database.execute(
-                "UPDATE strength_workouts SET plan_json = ? WHERE plan_id = ? AND focus = ? AND status = 'planned'",
-                (json.dumps(to_speediance_plan(result["workout"])), plan_id, focus))
+            reason = f"planner {result['status']}"
         except Exception as error:  # the type only: a message could quote her data
-            print(f"{label}: {focus} strength workout failed ({type(error).__name__});"
-                  " its days are saved without exercises", file=sys.stderr)
+            reason = type(error).__name__
+        print(f"{label}: {focus} strength workout failed ({reason}); its days are saved without exercises",
+              file=sys.stderr)
 
 
 def generate_plan(creds: dict, goal: dict, client=None) -> dict:
