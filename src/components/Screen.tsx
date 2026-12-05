@@ -26,6 +26,7 @@ export function Screen({ children, background = 'bg', edges = ['top', 'bottom'],
 
 interface ScreenScrollProps extends ScrollViewProps {
   children: React.ReactNode;
+  ref?: React.Ref<ScrollView>;
 }
 
 /**

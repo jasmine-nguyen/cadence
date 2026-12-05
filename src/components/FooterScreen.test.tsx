@@ -1,6 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { KeyboardAvoidingView, ScrollView, Text } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, ScrollView, Text, TextInput } from 'react-native';
 import { FooterScreen } from '@/components/FooterScreen';
 
 const hasTestID = (id: string) => (n: TestRenderer.ReactTestInstance) => n.props.testID === id;
@@ -22,4 +22,55 @@ test('the body scrolls and the footer sits after it, both inside a keyboard-avoi
   expect(lift.findAll(hasTestID('footer')).length).toBeGreaterThan(0);
   // The lift already makes room; the scroll's own keyboard insets would double the gap.
   expect(scroll.props.automaticallyAdjustKeyboardInsets).toBe(false);
+});
+
+// Jas's bug: on a small phone the focused field (Height, New password) sat behind the footer and keyboard.
+describe('when the keyboard opens', () => {
+  const FOOTER_TOP = 500;
+  let keyboardDidShow: () => void;
+  let tree: TestRenderer.ReactTestRenderer | undefined;
+
+  function renderWithFieldAt(fieldTop: number, fieldHeight = 48) {
+    jest.spyOn(Keyboard, 'addListener').mockImplementation(((_event: string, handler: () => void) => {
+      keyboardDidShow = handler;
+      return { remove: jest.fn() };
+    }) as unknown as typeof Keyboard.addListener);
+    jest.spyOn(TextInput.State, 'currentlyFocusedInput').mockReturnValue({
+      measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, fieldTop, 300, fieldHeight),
+    } as unknown as ReturnType<typeof TextInput.State.currentlyFocusedInput>);
+    act(() => {
+      tree = TestRenderer.create(
+        <FooterScreen footer={<Text>Verify</Text>}>
+          <Text>New password</Text>
+        </FooterScreen>,
+      );
+    });
+    const root = tree!.root;
+    const footer = root.find((n) => n.props.collapsable === false && n.instance != null);
+    footer.instance.measureInWindow = (cb: (x: number, y: number) => void) => cb(0, FOOTER_TOP);
+    const scroll = root.findByType(ScrollView);
+    // The test setup's scroll view shares one scrollTo mock across instances: give this one its own.
+    const scrollTo = jest.fn();
+    scroll.instance.scrollTo = scrollTo;
+    return { scroll, scrollTo };
+  }
+
+  afterEach(() => {
+    act(() => tree?.unmount());
+    jest.restoreAllMocks();
+  });
+
+  test('a focused field hidden behind the footer is scrolled up just clear of it', () => {
+    const { scroll, scrollTo } = renderWithFieldAt(480);
+    act(() => scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 40 } } }));
+    act(() => keyboardDidShow());
+    // Field bottom 528 + 12 gap − footer top 500 = 40 more, on top of the 40 already scrolled.
+    expect(scrollTo).toHaveBeenCalledWith({ y: 80 });
+  });
+
+  test('a focused field already clear of the footer leaves the scroll where it is', () => {
+    const { scrollTo } = renderWithFieldAt(300);
+    act(() => keyboardDidShow());
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
 });

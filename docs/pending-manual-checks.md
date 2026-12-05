@@ -400,8 +400,8 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 
 In the Simulator on an iPhone SE and a large iPhone (e.g. 16 Pro Max), screenshot each with the keyboard open, for the PR. Each time the focused field and the main button are both visible, nothing overlaps, and the gap between the button and the keyboard is small (about 24pt or less).
 
-1. [ ] **Verify (reset).** Forgot password → Verify → tap New password. If the field stays hidden, scroll the body to the end when it is focused.
+1. [ ] **Verify (reset).** Forgot password → Verify → tap New password → the page scrolls it up so it and Verify both show above the keyboard.
 2. [ ] **Login.** Tap Password → Continue is visible too. If not, scroll the body to the end when it is focused.
-3. [ ] **About you (onboarding step 1).** Tap Height → Continue sits just above the keyboard. Steps 2 and 3 look as before with the keyboard closed.
+3. [ ] **About you (onboarding step 1).** Tap Height → the page scrolls it up so it and Continue (just above the keyboard) both show. Steps 2 and 3 look as before with the keyboard closed.
 4. [ ] **How did it feel?** Tap the note → Save feedback sits above the keyboard.
 5. [ ] **Shoes.** Settings → shoes → tap Already run → the save button sits above the keyboard.
