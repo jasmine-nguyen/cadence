@@ -494,8 +494,8 @@ function ReschedulableWeek({
   // Leaving the tab mid-drag: no timer outlives the week.
   useEffect(
     () => () => {
-      if (longPressTimer.current) clearTimeout(longPressTimer.current);
-      if (autoScroll.current) clearInterval(autoScroll.current);
+      clearTimer();
+      stopAutoScroll();
     },
     [],
   );

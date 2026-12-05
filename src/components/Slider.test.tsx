@@ -3,16 +3,19 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { View } from 'react-native';
 import { Slider } from '@/components/Slider';
 
-// A touch at `x` across the slider, in the shape PanResponder reads.
+// A touch at page point (x, y), in the shape PanResponder reads. The track starts at x = 0.
 let stamp = 0;
-function touch(x: number) {
+function touchAt(x: number, y: number) {
   stamp += 1;
-  const record = { touchActive: true, currentPageX: x, currentPageY: 0, currentTimeStamp: stamp, previousPageX: x, previousPageY: 0 };
+  const record = { touchActive: true, currentPageX: x, currentPageY: y, currentTimeStamp: stamp, previousPageX: x, previousPageY: y };
   return {
-    nativeEvent: { locationX: x, pageX: x, pageY: 0 },
+    nativeEvent: { pageX: x, pageY: y },
     touchHistory: { numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: stamp, touchBank: [record] },
   };
 }
+
+// A touch at `x` across the slider, level with it.
+const touch = (x: number) => touchAt(x, 0);
 
 function renderSlider(props: Partial<React.ComponentProps<typeof Slider>> = {}) {
   const onChange = jest.fn();
@@ -71,15 +74,6 @@ test('[A7] after a re-render a tap calls the newest callbacks with the tapped va
   expect(onRelease).not.toHaveBeenCalled();
 });
 
-// A touch at page point (x, y), for gestures that move up and down as well as across.
-function touchAt(x: number, y: number) {
-  stamp += 1;
-  const record = { touchActive: true, currentPageX: x, currentPageY: y, currentTimeStamp: stamp, previousPageX: x, previousPageY: y };
-  return {
-    nativeEvent: { locationX: x, locationY: y, pageX: x, pageY: y },
-    touchHistory: { numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: stamp, touchBank: [record] },
-  };
-}
 
 test('a page scroll that starts on the slider and is taken by the scroll view neither moves nor saves it', () => {
   const { onChange, onRelease, hit } = renderSlider();
