@@ -15,7 +15,7 @@ interface CodeInputProps {
  * auto-advances; the active box (next empty slot) shows the cyan focus ring.
  */
 export function CodeInput({ length = 6, value, onChange, autoFocus = true }: CodeInputProps) {
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [focused, setFocused] = useState(false);
 
   const focus = () => inputRef.current?.focus();
