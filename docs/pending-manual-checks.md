@@ -442,7 +442,7 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 
 On Jas's iPhone Duo, closed (the outer screen). The Simulator's outer screen may not match the real phone.
 
-1. [ ] **Every screen fits.** Today, Plan, Insights, Activities, a run's page, Settings: nothing cut off, nothing under the time + Wi-Fi badge at the top right.
-2. [ ] **Sheets.** Shoes, Connected accounts, Add run, Skip, Pause and How did it feel: with the keyboard open the save button shows (scroll the sheet if needed).
-3. [ ] **Check-in.** Both the questions and the "Plan reshaped" result scroll, and their buttons never cover a reason or card. (The Simulator's test login has no missed runs, so these weren't screenshotted.)
+1. [ ] **Every screen fits.** Today, Plan (with her real plan: its header and Pause), Insights, Activities, a run's page, Settings: nothing cut off, nothing under the time + Wi-Fi badge at the top right. (The Simulator's test login has no plan or runs, so the real Plan screen and a run's page weren't screenshotted.)
+2. [ ] **Sheets.** Shoes, Connected accounts, Add run (Plan screen; not screenshotted, needs a plan), Skip, Pause and How did it feel: with the keyboard open the save button shows (scroll the sheet if needed). Also on an iPhone SE if one is handy: the SE and 17 Pro Max Simulators use the Mac's keyboard, so their keyboard-open shots are missing.
+3. [ ] **Check-in.** Both the questions and the "Plan reshaped" result scroll, and their buttons never cover a reason or card. With the "Couldn't save that" banner showing on the questions, Adjust my plan still shows below it. (The Simulator's test login has no missed runs, so these weren't screenshotted.)
 4. [ ] **Top-right buttons work.** In the Simulator a tap on the badge (top right, about 85 pt wide and down to ~155 pt) opens Control Center, so headers, titles and close buttons now keep left of it. Tap the check-in's ✕, the ✕ on "You did it" and Plan's Pause: each works and Control Center stays shut. If the real badge is smaller, the 84 pt gap on the right of those headers can be trimmed.
