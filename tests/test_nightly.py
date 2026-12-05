@@ -1712,7 +1712,7 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
 
 @pytest.mark.parametrize("stored", [True, False], ids=["her login is stored", "nothing stored"])
 def test_cli_signs_in_to_coros_with_her_stored_login_never_the_secrets(backend_db, monkeypatch, capsys, stored):
-    from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
+    from tests.support.account_logins import STORED_COROS, store_login
 
     database = backend_db[0]
     user_id, _ = _a_run_in_two_days(database)  # nothing today: the night asks no planner
@@ -1720,8 +1720,7 @@ def test_cli_signs_in_to_coros_with_her_stored_login_never_the_secrets(backend_d
         store_login(database, user_id, "coros", STORED_COROS)
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
-    nightly = _install_cli(monkeypatch, database, store_logins=False)
-    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, **KEY_SECRETS))  # the old shared login
+    nightly = _install_cli(monkeypatch, database, store_logins=False)  # the secret still holds the old shared login
 
     if stored:
         nightly.main([])

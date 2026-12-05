@@ -22,10 +22,12 @@ def store_logins_from(database, creds, user_id=None):
     """Store the COROS and Speediance logins found in `creds` (secret-style `COROS_*`/`SPEEDIANCE_*` keys) for
     `user_id` (default: every user in the database), as the copy command would. A service without an email is
     skipped."""
+    from backend.account_logins import _DEFAULT_REGIONS, _KEYS
+
     user_ids = [user_id] if user_id else [row["id"] for row in database.execute("SELECT id FROM users")]
     for uid in user_ids:
-        for service, prefix, region in (("coros", "COROS_", "us"), ("speediance", "SPEEDIANCE_", "Global")):
-            if creds.get(f"{prefix}EMAIL"):
-                store_login(database, uid, service, {"email": creds[f"{prefix}EMAIL"],
-                                                     "password": creds.get(f"{prefix}PASSWORD", ""),
-                                                     "region": creds.get(f"{prefix}REGION") or region})
+        for service, (email_key, password_key, region_key) in _KEYS.items():
+            if creds.get(email_key):
+                store_login(database, uid, service, {"email": creds[email_key],
+                                                     "password": creds.get(password_key, ""),
+                                                     "region": creds.get(region_key) or _DEFAULT_REGIONS[service]})
