@@ -112,10 +112,23 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (strides,)) == [{"status": "missed"}]
 
 
+def _weekday(day):
+    """The day, or the Saturday before if it's a Sunday, so the Sunday rule doesn't apply."""
+    return day - timedelta(days=1 if day.weekday() == 6 else 0)
+
+
 def _weekday_today():
     """Melbourne's today, or yesterday if today is Sunday, so the Sunday rule doesn't apply."""
-    now = datetime.now(MELBOURNE).date()
-    return now - timedelta(days=1 if now.weekday() == 6 else 0)
+    return _weekday(datetime.now(MELBOURNE).date())
+
+
+def _without_the_sunday_review(monkeypatch):
+    """Tests on the real date: a Sunday is judged like a Saturday, so only the day's own events can ask the coach."""
+    from backend import nightly
+
+    real = nightly.needs_planner
+    monkeypatch.setattr(nightly, "needs_planner",
+                        lambda comparison, today, **flags: real(comparison, _weekday(today), **flags))
 
 
 @pytest.mark.parametrize(
@@ -476,6 +489,7 @@ def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rer
     database, backend_name, _, _ = backend_db
     from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
+    _without_the_sunday_review(monkeypatch)
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=melbourne_day(1), workout_id="tomorrow", title="Easy run",
@@ -1404,6 +1418,7 @@ def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothi
     from backend.plan_pause import pause_plan
     from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
+    _without_the_sunday_review(monkeypatch)
     today = melbourne_today()
     user_id, plan_id = seed_user_with_plan(
         database,
@@ -1680,6 +1695,7 @@ def _install_cli(monkeypatch, database, store_logins=True):
 
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS))
+    _without_the_sunday_review(monkeypatch)
     if store_logins:
         store_logins_from(database, CREDS)
     return nightly
@@ -1705,8 +1721,7 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
         "weekly split: 4 run, 0 strength, 3 rest",
         "completed Easy run (30 → 31 min)",
     ]
-    sunday = today.weekday() == 6
-    assert ("run_nightly: planner needed" if sunday else "run_nightly: everything matches, no planner call") in lines
+    assert "run_nightly: everything matches, no planner call" in lines
 
 
 @pytest.mark.parametrize("stored", [True, False], ids=["her login is stored", "nothing stored"])
