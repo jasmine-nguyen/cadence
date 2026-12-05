@@ -3,49 +3,18 @@ import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Screen, ScreenScroll, Text, Button, TextField } from '@/components';
 import { BrandMark } from '@/components/icons';
-import {
-  AuthError,
-  forgotPassword,
-  resendCode,
-  errorMessage,
-  WRONG_CREDENTIALS,
-} from '@/auth/cognito';
-import { isConfigured } from '@/config';
+import { AuthError, forgotPassword, resendCode, WRONG_CREDENTIALS } from '@/auth/cognito';
+import { useAuthStep } from '@/auth/useAuthStep';
 import { useStore } from '@/state/store';
 
-type Purpose = 'signup' | 'reset';
-
-/** Login: email + password against the Cognito login (accounts are made by an admin). */
+/** Login: email + password against the Cognito login (invited people create their own account). */
 export default function Login() {
   const router = useRouter();
-  const { setAuth, logIn } = useStore();
+  const { logIn } = useStore();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  /** Runs one Cognito step with the spinner, showing any failure as the inline error. */
-  const attempt = async (step: () => Promise<void>) => {
-    if (!isConfigured()) {
-      setError("Cadence isn't set up yet.");
-      return;
-    }
-    setError(null);
-    setLoading(true);
-    try {
-      await step();
-    } catch (e) {
-      setError(errorMessage(e));
-    }
-    setLoading(false);
-  };
-
-  /** The code screen, remembering the email (and the password to log in after confirming). */
-  const openCodeScreen = (trimmed: string, purpose: Purpose, pendingPassword?: string) => {
-    setAuth((a) => ({ ...a, email: trimmed, pendingPassword }));
-    router.push({ pathname: '/login/verify', params: { purpose } });
-  };
+  const { error, setError, loading, attempt, openCodeScreen } = useAuthStep();
 
   const onContinue = () => {
     const trimmed = email.trim();
@@ -121,6 +90,19 @@ export default function Login() {
             </Text>
           </Pressable>
           <Button label="Continue" onPress={onContinue} loading={loading} style={styles.cta} />
+          <Pressable
+            style={styles.createAccount}
+            hitSlop={8}
+            onPress={() => router.push('/login/signup')}
+            disabled={loading}
+          >
+            <Text variant="meta" color="textSecondary" center>
+              New here?{' '}
+              <Text variant="meta" weight="500" color="accentCyan">
+                Create account
+              </Text>
+            </Text>
+          </Pressable>
         </View>
       </ScreenScroll>
     </Screen>
@@ -139,4 +121,5 @@ const styles = StyleSheet.create({
   form: { marginTop: 44, gap: 14 },
   forgot: { alignSelf: 'flex-end' },
   cta: { marginTop: 4 },
+  createAccount: { alignSelf: 'center', marginTop: 6 },
 });

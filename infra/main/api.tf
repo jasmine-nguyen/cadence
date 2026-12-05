@@ -6,7 +6,7 @@ locals {
   api_name = "cadence-api"
 }
 
-# --- Login: email + password; accounts made by an admin only -----------------------
+# --- Login: email + password; invited emails only, checked by the pre-sign-up trigger ---
 
 resource "aws_cognito_user_pool" "app" {
   name                     = "cadence"
@@ -15,10 +15,15 @@ resource "aws_cognito_user_pool" "app" {
   mfa_configuration        = "OFF"
   deletion_protection      = "ACTIVE"
 
-  # Only an admin creates logins (aws cognito-idp admin-create-user): strangers can't
-  # sign up and use up the pool's daily emails or call the API.
+  # Anyone may try to sign up, but the pre-sign-up trigger (sign_up.tf) refuses any email
+  # not in the secret's CADENCE_INVITED_EMAILS before a code is sent, so strangers can't
+  # use up the pool's daily emails or call the API. It runs for admin-create-user too.
   admin_create_user_config {
-    allow_admin_create_user_only = true
+    allow_admin_create_user_only = false
+  }
+
+  lambda_config {
+    pre_sign_up = aws_lambda_function.sign_up.arn
   }
 
   password_policy {

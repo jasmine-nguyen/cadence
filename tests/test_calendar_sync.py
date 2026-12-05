@@ -449,7 +449,7 @@ def _jas_through_the_app_server(backend_db, monkeypatch):
     db.apply_migrations(database)
 
     def app(method, path, body=None):
-        return handle_request(database, method, path, claims, body, email)
+        return handle_request(database, method, path, claims, body, frozenset({email}))
 
     assert app("GET", "/me").status == 200
     coros = FakeCorosCalendar()

@@ -229,8 +229,8 @@ returns a `dict[str, str]`:
   `.env.example`, then `chmod 600 .env`. `.env` is gitignored.
 
 The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
-`CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_API_ALLOWED_EMAIL`
-(the only login the app's server serves), `CADENCE_CREDS_KEY` (encrypts the stored
+`CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
+(the invite list: comma-separated emails, any case, that may sign up and that the app's server serves), `CADENCE_CREDS_KEY` (encrypts the stored
 logins, below) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
 `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
 `SPEEDIANCE_REGION` are read only by `copy-from-secret`, which stores them in the database; no
@@ -495,10 +495,11 @@ the same database, and `app_api.handle_request` runs the route.
 
 - **The user is the login.** `user_id` is always the login's `sub`; a `user_id` in
   the request is ignored.
-- **Only Jas.** Only a verified login whose email equals `CADENCE_API_ALLOWED_EMAIL`
-  (any case) is served. Anyone else gets 403 and nothing is written: the nightly job
-  needs exactly one user. A missing key refuses everyone.
-- **First `GET /me`** creates the `users` row from the login. If a row already has
+- **Invited only.** Only a verified login whose email is in `CADENCE_INVITED_EMAILS`
+  (any case) is served. Anyone else gets 403 and nothing is written. A missing key refuses
+  everyone. The nightly check, reminders and the command-line tools still expect exactly one
+  user, so keep the list to Jas until per-person COROS and nightly checks ship.
+- **First `GET /me`** creates the `users` row from the login, for each invited person. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
 - **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM' turns the reminder on; null turns it off and keeps the time, shown as `dailyReminder: false`) and
   `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
@@ -539,8 +540,13 @@ the same database, and `app_api.handle_request` runs the route.
   It logs the error's type only (e.g. `api: server unavailable (TursoError)`) and forgets the saved
   secret, so the next request reads it again (a rotated Turso token is picked up without a cold start).
   The event (which holds the token) is never logged.
-- The secret is read once per warm Lambda, so a changed allowed email takes effect
-  after the next cold start (or a config update to `cadence-api`).
+- **Inviting someone:** add their email to `CADENCE_INVITED_EMAILS` in `cadence/prod`. It works
+  right away for both sign-up (the `cadence-sign-up` trigger reads the secret on every sign-up and
+  refuses anyone else before a code is sent) and the server (a login not on the saved list makes it
+  read the secret once more). `aws cognito-idp admin-create-user` runs the trigger too, so the email
+  must be invited first. **Removing someone** reaches the server only when it next reads the secret
+  (a cold start, or after an outage), so also delete or disable their Cognito user
+  (`admin-delete-user` / `admin-disable-user`) to lock them out.
 
 **Adding an address:** write one function `def get_thing(database, request) -> Response`
 in `app_api.py`, add one line to `ROUTES` (`"GET /workouts/{id}": get_workout`; the
@@ -549,7 +555,7 @@ The API has one `$default` route, so there's no Terraform change.
 
 ### First time
 
-1. Add `CADENCE_API_ALLOWED_EMAIL` (Jas's login email) to the `cadence/prod` secret
+1. Add `CADENCE_INVITED_EMAILS` (Jas's login email) to the `cadence/prod` secret
    (see Secrets).
 2. Remove any hand-made test user (like the `'jas'` row in the calendar-sync check
    below). First check it has no plans:

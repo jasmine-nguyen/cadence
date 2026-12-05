@@ -147,7 +147,7 @@ locals {
   cadence_role_arn      = "arn:aws:iam::${local.account_id}:role/cadence-*"
   cadence_log_group_arn = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/cadence-*"
   cadence_secret_arn    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/*"
-  # Only the app server's secret (Turso keys + allowed email); the release reads it to apply migrations.
+  # Only the app server's secret (Turso keys + invite list `CADENCE_INVITED_EMAILS`); the release reads it to apply migrations.
   cadence_prod_secret_arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/prod-*"
   cadence_topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
   cadence_alarm_arn       = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"

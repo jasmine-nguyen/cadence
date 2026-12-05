@@ -2,10 +2,12 @@ import {
   confirmForgotPassword,
   confirmSignUp,
   forgotPassword,
+  NOT_INVITED,
   OFFLINE_MESSAGE,
   refresh,
   resendCode,
   signIn,
+  signUp,
   SOMETHING_WENT_WRONG,
   WRONG_CREDENTIALS,
 } from '@/auth/cognito';
@@ -24,6 +26,7 @@ describe('login error messages', () => {
   const confirmForgotCall = () => confirmForgotPassword('jas@example.com', '123456', 'new-pass-1');
   const resendCall = () => resendCode('jas@example.com');
   const forgotCall = () => forgotPassword('jas@example.com');
+  const signUpCall = () => signUp('friend@example.com', 'long-enough-1');
 
   test.each([
     ['wrong password', signInCall, () => replyWith(400, { __type: 'NotAuthorizedException' }), 'wrongCredentials', WRONG_CREDENTIALS],
@@ -40,6 +43,12 @@ describe('login error messages', () => {
     ['no connection', signInCall, failToConnect, 'offline', OFFLINE_MESSAGE],
     //forgotPassword is a public login call nothing else exercises.
     ['too many password-reset requests', forgotCall, () => replyWith(400, { __type: 'TooManyRequestsException' }), 'other', TOO_MANY_TRIES],
+    ['email already has an account', signUpCall, () => replyWith(400, { __type: 'UsernameExistsException' }), 'other', 'An account with this email already exists. Log in instead.'],
+    //Cognito wraps the pre-sign-up trigger's refusal in its own message.
+    ['email not on the invite list', signUpCall, () => replyWith(400, { __type: 'UserLambdaValidationException', message: 'PreSignUp failed with error not invited.' }), 'notInvited', NOT_INVITED],
+    //any other trigger failure never echoes Cognito's text.
+    ['sign-up check unavailable', signUpCall, () => replyWith(400, { __type: 'UserLambdaValidationException', message: 'PreSignUp failed with error sign-up unavailable.' }), 'other', SOMETHING_WENT_WRONG],
+    ['weak sign-up password shows the pool policy', signUpCall, () => replyWith(400, { __type: 'InvalidPasswordException', message: 'Password must have numeric characters' }), 'other', 'Password must have numeric characters'],
     //InvalidPasswordException with no message of its own falls back to the generic text.
     ['weak password without a policy message', confirmForgotCall, () => replyWith(400, { __type: 'InvalidPasswordException' }), 'other', SOMETHING_WENT_WRONG],
     //an error reply that isn't JSON still gives the generic text, not a crash.
@@ -68,6 +77,21 @@ test('signIn returns the tokens from a successful Cognito login', async () => {
     ClientId: 'test-client',
     AuthFlow: 'USER_PASSWORD_AUTH',
     AuthParameters: { USERNAME: 'jas@example.com', PASSWORD: 'secret-pass' },
+  });
+});
+
+test('signUp creates the account with the email as both username and email attribute', async () => {
+  const fake = replyWith(200, { UserConfirmed: false, UserSub: 'new-sub' });
+
+  await expect(signUp('friend@example.com', 'long-enough-1')).resolves.toBeUndefined();
+
+  const [, init] = fake.mock.calls[0];
+  expect(init.headers['X-Amz-Target']).toBe('AWSCognitoIdentityProviderService.SignUp');
+  expect(JSON.parse(init.body)).toEqual({
+    ClientId: 'test-client',
+    Username: 'friend@example.com',
+    Password: 'long-enough-1',
+    UserAttributes: [{ Name: 'email', Value: 'friend@example.com' }],
   });
 });
 
