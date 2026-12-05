@@ -224,18 +224,25 @@ def api_handler(event, context):
 
 
 def reminder_handler(event, context):
-    """One 15-minute schedule tick: send today's reminder if it's due. Logs fixed lines only, never the message or
-    the token; a failure raises a fixed error so the invocation counts as failed."""
+    """One 15-minute schedule tick: send every person's reminder that's due. Logs fixed lines and short ids only,
+    never the message or the token; any failure raises a fixed error (after the others are sent) so the alarm fires."""
     from backend import daily_reminder
 
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every run
     try:
-        sent = daily_reminder.send_reminder_now(secrets.get_secrets())
+        tick = daily_reminder.send_reminders_now(secrets.get_secrets())
     except Exception as error:
         print(f"reminder: failed ({type(error).__name__})", file=sys.stderr)
         raise RuntimeError("reminder failed") from None
-    print("reminder: sent" if sent else "reminder: not due")
-    return {"status": "sent" if sent else "not due"}
+    for user_id, error_type in tick.failed:
+        print(f"reminder: failed [{short_user_id(user_id)}] ({error_type})", file=sys.stderr)
+    if tick.sent:
+        print(f"reminder: sent {tick.sent}")
+    elif not tick.failed:
+        print("reminder: not due")
+    if tick.failed:
+        raise RuntimeError("reminder failed")
+    return {"status": "sent" if tick.sent else "not due"}
 
 
 def plan_generation_handler(event, context):

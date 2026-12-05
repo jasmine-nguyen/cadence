@@ -817,7 +817,7 @@ def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_l
     assert posted == [("https://exp.host/--/api/v2/push/send", {
         "to": token, "title": "Easy run · 30 min", "body": "Tap for why today", "sound": "default",
         "data": {"screen": "today"}})]
-    assert capsys.readouterr().out.splitlines() == ["reminder: sent", "reminder: not due"]
+    assert capsys.readouterr().out.splitlines() == ["reminder: sent 1", "reminder: not due"]
 
     failures = [
         # (Expo's reply, the error class logged, whether the token is forgotten)
@@ -833,7 +833,7 @@ def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_l
         with pytest.raises(RuntimeError) as error_info:
             reminder_handler({"source": "schedule"}, None)
         out, err = capsys.readouterr()
-        assert (out, err.splitlines(), str(error_info.value)) == ("", [f"reminder: failed ({logged})"],
+        assert (out, err.splitlines(), str(error_info.value)) == ("", [f"reminder: failed [{user_id[:8]}] ({logged})"],
                                                                    "reminder failed"), logged
         [row] = database.execute("SELECT push_token, reminder_sent_on FROM users WHERE id = ?", (user_id,))
         assert row == {"push_token": None if forgotten else token, "reminder_sent_on": "2026-12-03"}, logged

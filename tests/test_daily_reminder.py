@@ -188,3 +188,50 @@ def test_expo_refusals_raise_fixed_errors_that_never_carry_the_token_or_the_run(
             daily_reminder.send_expo_push(TOKEN, "Easy run · 30 min", "Tap for why today")
         assert type(error_info.value) is expected, case
         assert TOKEN not in str(error_info.value) and "Easy run" not in str(error_info.value), case
+
+
+def test_each_tick_reminds_every_person_at_their_own_time_and_one_failed_push_doesnt_stop_the_others(
+    backend_db, monkeypatch
+):
+    from backend import db
+
+    database = backend_db[0]
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    morning_token, evening_token = "ExponentPushToken[morning]", "ExponentPushToken[evening]"
+    morning = _seed(database, [_easy_run()], reminder_time="07:00", push_token=morning_token)
+    evening = _seed(database, [_easy_run(title="Tempo run", planned_duration_s=2400)], reminder_time="18:00",
+                    push_token=evening_token)
+    at_7_05am = datetime(2026, 12, 2, 20, 5, tzinfo=timezone.utc)  # 07:05 Thu 3 Dec in Melbourne
+
+    # Each person is reminded only inside their own window.
+    for now, expected in [
+        (at_7_05am, [(morning_token, "Easy run · 30 min", "Tap for why today")]),
+        (AT_6_05PM, [(evening_token, "Tempo run · 40 min", "Tap for why today")]),
+    ]:
+        sent = []
+        tick = daily_reminder.send_reminders_now({}, now=now, send=lambda *message: sent.append(message))
+        assert sent == expected, now
+        assert (tick.sent, tick.failed) == (1, []), now
+
+    # Both due at once: a dead phone for one is forgotten and reported, and the other is still reminded.
+    database.execute("UPDATE users SET reminder_time = '18:00', reminder_sent_on = NULL WHERE id IN (?, ?)",
+                     (morning, evening))
+    for dead_token, dead_user, live_token, live_user in [
+        (morning_token, morning, evening_token, evening),
+        (evening_token, evening, morning_token, morning),
+    ]:
+        database.execute("UPDATE users SET reminder_sent_on = NULL, push_token = CASE id WHEN ? THEN ? ELSE ? END"
+                         " WHERE id IN (?, ?)", (morning, morning_token, evening_token, morning, evening))
+        sent = []
+
+        def send(token, title, body, dead_token=dead_token, sent=sent):
+            if token == dead_token:
+                raise daily_reminder.DeviceNotRegistered("Expo push: device not registered")
+            sent.append(token)
+
+        tick = daily_reminder.send_reminders_now({}, now=AT_6_05PM, send=send)
+        assert sent == [live_token], dead_user
+        assert (tick.sent, tick.failed) == (1, [(dead_user, "DeviceNotRegistered")]), dead_user
+        tokens = {row["id"]: row["push_token"] for row in database.execute(
+            "SELECT id, push_token FROM users WHERE id IN (?, ?)", (morning, evening))}
+        assert tokens == {dead_user: None, live_user: live_token}, dead_user

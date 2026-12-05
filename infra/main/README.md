@@ -33,8 +33,9 @@ The main Terraform stack:
 - The daily reminder (`reminder.tf`): a fourth Lambda, `cadence-reminder`
   (same zip, handler `backend.handler.reminder_handler`, 30s), run every 15
   minutes by its own Scheduler schedule in `Australia/Melbourne` (the scheduler
-  role invokes it too). It sends the push through Expo's push service when her
-  reminder time falls in that quarter hour. Its role writes its logs and reads
+  role invokes it too). Each tick it checks every person and sends the push
+  through Expo's push service to each whose reminder time (in their own time
+  zone) falls in that quarter hour; one failed push doesn't stop the others. Its role writes its logs and reads
   the secret only. No retries: the next tick is 15 minutes away.
 
 - Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5

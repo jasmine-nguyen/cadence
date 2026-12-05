@@ -14,6 +14,18 @@ person only by the first 8 characters of their id. On the Mac, `python -m backen
 GitHub builds the package and releases it on every merge to `main` that touches
 `backend/` (see `infra/main/README.md`).
 
+`reminder_handler` (every 15 minutes) checks every person's daily reminder at their own
+time (`users.timezone`): one failed push is logged by short id and fails the tick, after the
+others are sent.
+
+**Cost:** Claude cost roughly scales with the number of people: each person's flagged night
+is one or two Opus calls, and each plan build or check-in is its own call.
+
+**Known limit: Melbourne time.** Background jobs (the 22:00 nightly check, plan builds,
+check-ins, the commands, the "after 22:00 counts as tomorrow" rule and COROS start times) use
+Melbourne time, not each person's `users.timezone`. Fine while everyone lives in Melbourne;
+only the daily reminder follows each person's time zone.
+
 ## Setup
 
 `backend/.python-version` pins Python 3.12 (a Lambda-supported runtime), but
@@ -35,11 +47,11 @@ To run the tests from this venv too, also install `backend/requirements-dev.txt`
 From the repo root, with the venv's interpreter:
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.nightly
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.nightly [--user-id ID]
 ```
 
-It needs exactly one user in the database with her COROS login stored (see Stored COROS and
-Speediance logins); otherwise it exits 1 with a fixed message. See "Nightly check" below.
+It needs the person's COROS login stored (see Stored COROS and Speediance logins), and
+`--user-id ID` when there's more than one user; otherwise it exits 1 with a fixed message. See "Nightly check" below.
 
 ## Lambda package
 
@@ -810,8 +822,10 @@ next to a run. A week that fails gets status `invalid` with its problems (no ret
 2. From the repo root:
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.week_suggestion
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.week_suggestion [--user-id ID]
 ```
+
+`--user-id ID` picks the person (needed with more than one user).
 
 The keyring setting stops the COROS login trying to use the system keyring.
 It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status

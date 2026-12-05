@@ -9,6 +9,7 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -130,16 +131,28 @@ def send_expo_push(token: str, title: str, body: str) -> None:
         raise PushError(f"Expo push failed: HTTP {status}")
 
 
-def send_reminder_now(secrets: dict[str, str]) -> bool:
-    """Send the one user's reminder if it's due now; whether it went (no user or several: not sent).
-    A dead token is forgotten, then DeviceNotRegistered is raised."""
-    database = db.connect(secrets)
-    user_id = db.only_user_id(database)
-    if user_id is None:
-        return False
-    try:
-        return send_due_reminder(database, user_id, datetime.now(timezone.utc), send_expo_push)
-    except DeviceNotRegistered:
-        database.execute("UPDATE users SET push_token = NULL WHERE id = ?", (user_id,))
-        raise
+@dataclass
+class ReminderTick:
+    """One tick's outcome: how many reminders went, and who failed (user id, error type; never the message)."""
+    sent: int
+    failed: list[tuple[str, str]]
 
+
+def send_reminders_now(secrets: dict[str, str], now: datetime | None = None, send: Send = send_expo_push) -> ReminderTick:
+    """Send every person's reminder that's due at `now` (default: the current time), each at their own time.
+    One person's failure is recorded and the others still go; a dead token is forgotten."""
+    database = db.connect(secrets)
+    now = now or datetime.now(timezone.utc)
+    rows = database.execute("SELECT id FROM users WHERE reminder_on = 1 AND push_token IS NOT NULL"
+                            " AND reminder_time IS NOT NULL ORDER BY id")
+    tick = ReminderTick(sent=0, failed=[])
+    for user_id in (row["id"] for row in rows):
+        try:
+            if send_due_reminder(database, user_id, now, send):
+                tick.sent += 1
+        except DeviceNotRegistered as error:
+            database.execute("UPDATE users SET push_token = NULL WHERE id = ?", (user_id,))
+            tick.failed.append((user_id, type(error).__name__))
+        except Exception as error:  # one person's failure never stops the others; the handler reports it
+            tick.failed.append((user_id, type(error).__name__))
+    return tick

@@ -527,3 +527,24 @@ def test_suggest_main_does_not_poison_cache(tmp_path, monkeypatch):
     )
     week_suggestion.main()
     assert secrets.get_secrets() == {"CADENCE_CREDS_KEY": TEST_CREDS_KEY}
+
+
+def test_main_with_two_users_suggests_the_named_persons_week_and_asks_for_an_id_without_one(
+    tmp_path, monkeypatch, capsys, current_plan
+):
+    monkeypatch.chdir(tmp_path)
+    database, _ = current_plan
+    other_user, _ = seed_user_with_plan(database, days_per_week=3, strength_days_per_week=1)
+    store_login(database, other_user, "coros", {**STORED_COROS, "email": "other@example.com"})
+    seen = []
+    monkeypatch.setattr(week_suggestion, "suggest_week",
+                        lambda creds, split: seen.append((creds["COROS_EMAIL"], split)) or NO_SUGGESTION)
+
+    week_suggestion.main(["--user-id", other_user])
+
+    assert seen == [("other@example.com", WeeklySplit(run_days=3, strength_days=1))]
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as exit_info:
+        week_suggestion.main()
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == "error: expected exactly one user; pass --user-id"
