@@ -2355,6 +2355,29 @@ def test_a_plan_build_is_refused_until_both_her_accounts_are_connected_and_start
     assert started == [started_build.body["id"]]
 
 
+def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_elses_logins(backend_db):
+    # [A2] Only her own two logins open the build: Speediance alone, or both saved for another person (the
+    # partner sharing the GM2), still gets 409 with nothing started.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, partner = new_id(), new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    database.execute(*user_row(partner))
+    started = []
+    cases = (
+        ("someone else's logins", partner, "coros", STORED_COROS),
+        ("someone else's logins", partner, "speediance", STORED_SPEEDIANCE),
+        ("only Speediance", sub, "speediance", STORED_SPEEDIANCE),
+    )
+    for case, user_id, service, login in cases:
+        store_login(database, user_id, service, login)
+        refused = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, JAS_EMAIL,
+                                 start_plan_generation=started.append)
+        assert (refused.status, refused.body) == (409, {"error": "accounts not connected"}), case
+    assert started == []
+    assert database.execute("SELECT id FROM plan_generation_runs") == []
+
+
 def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_reports_its_progress_or_refuses(
         backend_db):
     # Starting saves her answers on her profile, records a running build and hands only its id to the starter.
