@@ -12,6 +12,18 @@ export function useTopRightClearance(): ViewStyle {
   return { marginRight: useSafeAreaInsets().right };
 }
 
+// The smallest top inset of any portrait iPhone (the SE's status bar; notched phones are 44+).
+const MIN_STATUS_BAR_INSET = 20;
+
+/**
+ * Top padding for a header that paints its own background up to the screen's edge: the top inset
+ * plus `extra`. The iPhone Duo's outer screen reports a top inset of 0, which would put the header
+ * against the edge, so the inset is never less than a status bar. Other iPhones are unchanged.
+ */
+export function useHeaderTopPadding(extra: number): number {
+  return Math.max(useSafeAreaInsets().top, MIN_STATUS_BAR_INSET) + extra;
+}
+
 /**
  * True on a wide window: the iPhone Duo's inner screen (landscape). Switch styles on it, never
  * which components render or their keys, so folding and unfolding keeps typed text and place.

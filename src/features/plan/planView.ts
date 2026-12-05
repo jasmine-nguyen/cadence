@@ -138,6 +138,12 @@ export function toPlanView(reply: PlanReply, units: Units): PlanView {
   };
 }
 
+/** Which of Plan's week tabs shows plan week `weekNumber` (Today's "Week N"); null when there's none. */
+export function weekTabIndex(weeks: PlanWeek[], weekNumber: number): number | null {
+  const i = weeks.findIndex((w) => w.index === weekNumber);
+  return i === -1 ? null : i;
+}
+
 /** A run that's over: done, missed or skipped. */
 export function isClosed(status: SessionStatus): boolean {
   return status === 'done' || status === 'missed' || status === 'skipped';

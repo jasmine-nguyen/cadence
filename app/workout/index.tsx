@@ -10,6 +10,7 @@ import {
   ServerLoadState,
   ErrorBanner,
   SERVER_ERROR,
+  useHeaderTopPadding,
   useTopRightClearance,
 } from '@/components';
 import { FileText } from '@/components/icons';
@@ -38,7 +39,7 @@ export default function WorkoutDetail() {
 
 /** Loads the run from the server; a spinner while it loads, an error view if it can't. */
 function ServerWorkout({ id }: { id: string }) {
-  const insets = useSafeAreaInsets();
+  const paddingTop = useHeaderTopPadding(8);
   const { settings } = useStore();
   const { data, error, reload } = useServerData(() => fetchWorkout(id));
   // Only a still-planned run gets a forecast; it hides on any failure.
@@ -56,7 +57,7 @@ function ServerWorkout({ id }: { id: string }) {
     );
   }
   return (
-    <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
+    <View style={[styles.root, { paddingTop }]}>
       <View style={styles.topBar}>
         <BackButton color={colors.text} />
       </View>
@@ -82,6 +83,7 @@ function WorkoutScreen({
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const paddingTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   const WeatherIcon = conditionIcon(view.weather?.condition ?? 'cloudy');
   // Saved as skipped → back to Today, which reloads on focus and shows the rest-day card.
@@ -103,7 +105,7 @@ function WorkoutScreen({
       />
 
       <ScreenScroll
-        contentContainerStyle={[styles.column, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 32 }]}
+        contentContainerStyle={[styles.column, { paddingTop, paddingBottom: insets.bottom + 32 }]}
       >
         <View style={styles.topBar}>
           <View style={styles.topLeft}>

@@ -53,6 +53,8 @@ export default function SettingsScreen() {
   // The shoe value while dragging; saved once on release.
   const [shoeDraft, setShoeDraft] = useState<number | null>(null);
   const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
+  // iOS's scroll can cancel a slider drag that drifts up or down: the page holds still while sliding.
+  const [sliding, setSliding] = useState(false);
   const sync = watchSyncStatus(settings.corosSyncedAt, new Date());
   // Her period starts, newest first; null until loaded (the Cycle rows stay inert until then).
   const periodStarts = useServerData(fetchPeriodStarts);
@@ -104,7 +106,7 @@ export default function SettingsScreen() {
     <View style={styles.root}>
       <TabHeader title="Settings" columnWidth={contentWidth.page} />
 
-      <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
+      <ScreenScroll scrollEnabled={!sliding} contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
         {/* Account */}
         <Pressable style={styles.account}>
           <GradientTile size={46} radius={23}>
@@ -164,6 +166,8 @@ export default function SettingsScreen() {
               max={800}
               step={10}
               onChange={setShoeDraft}
+              onSlidingStart={() => setSliding(true)}
+              onSlidingEnd={() => setSliding(false)}
               onRelease={(v) => {
                 setShoeDraft(null);
                 void saveSettings({ shoeThresholdKm: v });

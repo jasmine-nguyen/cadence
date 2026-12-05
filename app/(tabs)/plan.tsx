@@ -1,15 +1,18 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Pressable,
   Alert,
   Animated,
   PanResponder,
+  ScrollView,
   StyleSheet,
   LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Text,
   Button,
@@ -19,6 +22,7 @@ import {
   ServerLoadState,
   ErrorBanner,
   SERVER_ERROR,
+  useHeaderTopPadding,
   useTopRightClearance,
   useWideScreen,
 } from '@/components';
@@ -29,7 +33,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
-import { draggable, dropMove, isClosed, PlanView, toPlanView } from '@/features/plan/planView';
+import { draggable, dropMove, isClosed, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
@@ -40,11 +44,16 @@ import { centredColumn, colors, contentWidth, radius as radii, screenPadding, al
 
 const CARD_HEIGHT = 58;
 const LONG_PRESS_MS = 240;
+// A dragged card this close (pt) to the top or bottom of the visible list scrolls it, EDGE_STEP pt a tick.
+const EDGE_PX = 56;
+const EDGE_STEP = 6;
+const EDGE_TICK_MS = 16;
 const ALL_WEEKS = -1;
 
 /** Plan / Calendar — week view · multi-week · reschedule · paused, from the server's plan. */
 export default function Plan() {
   const insets = useSafeAreaInsets();
+  const headerTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   const wide = useWideScreen();
   const { settings } = useStore();
@@ -61,6 +70,16 @@ export default function Plan() {
   const [pauseOpen, setPauseOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const router = useRouter();
+
+  // Today's week card opens Plan on its week (`week` = the plan week number). The param is
+  // cleared once used, so tapping it again works and a week chosen here isn't overridden.
+  const { week } = useLocalSearchParams<{ week?: string }>();
+  useEffect(() => {
+    if (!week || !view) return;
+    setTab(weekTabIndex(view.weeks, Number(week))); // null: the week holding today
+    router.setParams({ week: undefined });
+  }, [week, view, router]);
+
   const selected = !view
     ? 0
     : tab === ALL_WEEKS
@@ -133,7 +152,7 @@ export default function Plan() {
   return (
     <View style={styles.root}>
       {/* Wide: the goal and the stats share one row to save height. Styles switch, the tree doesn't. */}
-      <View style={[styles.header, { paddingTop: insets.top + 8 }, wide && styles.headerWide]}>
+      <View style={[styles.header, { paddingTop: headerTop }, wide && styles.headerWide]}>
         <View style={[styles.headerRow, clearance, wide && styles.headerRowWide]}>
           <View style={styles.headerText}>
             <Text variant="overline" color="textMuted" style={styles.overline}>
@@ -407,18 +426,49 @@ function ReschedulableWeek({
   const floatY = useRef(new Animated.Value(0)).current;
 
   const rowLayouts = useRef<{ y: number; h: number }[]>([]);
+  // The list's top on screen: kept in step with the scroll, measured again when a drag starts.
   const listPageY = useRef(0);
   const listRef = useRef<React.ComponentRef<typeof View>>(null);
+  const wrapRef = useRef<React.ComponentRef<typeof View>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const grabbedRef = useRef<number | null>(null);
   const targetRef = useRef<number | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const grabStartY = useRef(0);
+  const lastPageY = useRef(0);
+  // Bumped by every new touch and every reset: a long press still measuring checks it's the same touch.
+  const touchId = useRef(0);
+
+  // The scroll: offset, visible height and content height, plus the scroll view's and the card's
+  // frame on screen (for the edge auto-scroll and the floating card), measured when a drag starts.
+  const scrollY = useRef(0);
+  const viewportH = useRef(0);
+  const contentH = useRef(0);
+  const viewTop = useRef(0);
+  const viewBottom = useRef(0);
+  const wrapPageY = useRef(0);
+  const hintH = useRef(0);
+  const autoScroll = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoDir = useRef(0);
 
   const onListLayout = () => {
     listRef.current?.measureInWindow((_x, y) => {
       listPageY.current = y;
     });
   };
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = e.nativeEvent.contentOffset.y;
+    listPageY.current -= y - scrollY.current;
+    scrollY.current = y;
+  };
+
+  /** Top and height of a view on screen; null when it isn't mounted. */
+  const frameOnScreen = (view: Pick<React.ComponentRef<typeof View>, 'measureInWindow'> | null) =>
+    new Promise<{ y: number; h: number } | null>((resolve) => {
+      if (!view) resolve(null);
+      else view.measureInWindow((_x, y, _w, h) => resolve({ y, h }));
+    });
 
   const indexAtPageY = (pageY: number) => {
     const rel = pageY - listPageY.current;
@@ -436,46 +486,106 @@ function ReschedulableWeek({
     }
   };
 
+  const stopAutoScroll = () => {
+    if (autoScroll.current) clearInterval(autoScroll.current);
+    autoScroll.current = null;
+    autoDir.current = 0;
+  };
+  // Leaving the tab mid-drag: no timer outlives the week.
+  useEffect(
+    () => () => {
+      if (longPressTimer.current) clearTimeout(longPressTimer.current);
+      if (autoScroll.current) clearInterval(autoScroll.current);
+    },
+    [],
+  );
+
   const reset = () => {
     clearTimer();
+    stopAutoScroll();
+    touchId.current += 1;
     grabbedRef.current = null;
     targetRef.current = null;
     setDragIndex(null);
     setTargetIndex(null);
   };
 
+  /** The floating card follows the finger; the row under it is the drop target. */
+  const followFinger = (pageY: number) => {
+    floatY.setValue(pageY - wrapPageY.current - CARD_HEIGHT / 2);
+    const idx = indexAtPageY(pageY);
+    if (idx !== targetRef.current) {
+      targetRef.current = idx;
+      setTargetIndex(idx);
+    }
+  };
+
+  /** While a dragged card is held near the top or bottom of the visible list, scroll that way. */
+  const edgeScroll = (pageY: number) => {
+    const bottom = viewBottom.current - hintH.current; // the hint bar covers the list's bottom while dragging
+    autoDir.current = pageY < viewTop.current + EDGE_PX ? -1 : pageY > bottom - EDGE_PX ? 1 : 0;
+    if (autoDir.current === 0) return stopAutoScroll();
+    if (autoScroll.current) return;
+    autoScroll.current = setInterval(() => {
+      const max = Math.max(0, contentH.current - viewportH.current);
+      const next = Math.max(0, Math.min(max, scrollY.current + autoDir.current * EDGE_STEP));
+      if (next === scrollY.current) return;
+      // Moved here, not in onScroll: the scroll event then sees no change, so it isn't counted twice.
+      listPageY.current -= next - scrollY.current;
+      scrollY.current = next;
+      // Works while user scrolling is off: that only stops her finger scrolling it.
+      scrollRef.current?.scrollTo({ y: next, animated: false });
+      followFinger(lastPageY.current);
+    }, EDGE_TICK_MS);
+  };
+
   const pan = useRef(
     PanResponder.create({
-      // Own the gesture on the list so long-press → drag works reliably.
-      onStartShouldSetPanResponderCapture: () => true,
-      onMoveShouldSetPanResponderCapture: () => true,
+      // Bubble, not capture: the scroll view can take a swipe until the long press fires.
+      onStartShouldSetPanResponder: () => true,
+      // Before the long press a swipe is the page's scroll; once dragging, the drag keeps the touch.
+      onPanResponderTerminationRequest: () => grabbedRef.current === null,
       onPanResponderGrant: (e) => {
+        touchId.current += 1;
+        const touch = touchId.current;
         const pageY = e.nativeEvent.pageY;
         grabStartY.current = pageY;
+        lastPageY.current = pageY;
         const idx = indexAtPageY(pageY);
         if (!busyRef.current && draggable(daysRef.current[idx])) {
           longPressTimer.current = setTimeout(() => {
-            grabbedRef.current = idx;
-            targetRef.current = idx;
-            floatY.setValue(pageY - CARD_HEIGHT / 2 - listPageY.current);
-            setDragIndex(idx);
-            setTargetIndex(idx);
+            longPressTimer.current = null;
+            // The list moved with the scroll: measure everything again before the drag starts.
+            void Promise.all([
+              frameOnScreen(listRef.current),
+              frameOnScreen(scrollRef.current),
+              frameOnScreen(wrapRef.current),
+            ]).then(([list, scroll, wrap]) => {
+              // The touch ended or the scroll took it while measuring: no drag.
+              if (touch !== touchId.current || !list || !scroll || !wrap) return;
+              listPageY.current = list.y;
+              viewTop.current = scroll.y;
+              viewBottom.current = scroll.y + scroll.h;
+              wrapPageY.current = wrap.y;
+              grabbedRef.current = idx;
+              targetRef.current = idx;
+              floatY.setValue(lastPageY.current - wrap.y - CARD_HEIGHT / 2);
+              setDragIndex(idx);
+              setTargetIndex(idx);
+            });
           }, LONG_PRESS_MS);
         }
       },
       onPanResponderMove: (e) => {
         const pageY = e.nativeEvent.pageY;
+        lastPageY.current = pageY;
         if (grabbedRef.current === null) {
           // Not yet dragging — a real drag/scroll cancels the pending long-press.
           if (Math.abs(pageY - grabStartY.current) > 10) clearTimer();
           return;
         }
-        floatY.setValue(pageY - CARD_HEIGHT / 2 - listPageY.current);
-        const idx = indexAtPageY(pageY);
-        if (idx !== targetRef.current) {
-          targetRef.current = idx;
-          setTargetIndex(idx);
-        }
+        followFinger(pageY);
+        edgeScroll(pageY);
       },
       onPanResponderRelease: (e) => {
         const pageY = e.nativeEvent.pageY;
@@ -498,35 +608,52 @@ function ReschedulableWeek({
   const draggedDay = dragIndex !== null ? days[dragIndex] : null;
 
   return (
-    <View style={styles.weekWrap}>
-      {note ? (
-        <Text variant="meta" color="textSecondary" style={[styles.body, styles.watchNote]}>
-          {note}
-        </Text>
-      ) : null}
-      <View ref={listRef} onLayout={onListLayout} style={[styles.body, styles.dayList]} {...pan.panHandlers}>
-        {days.map((day, i) => {
-          const ghost = !dragging ? null : i === dragIndex ? 'source' : i === targetIndex ? 'target' : null;
-          return (
-            <View
-              key={`${day.weekday}-${day.date}`}
-              onLayout={(e: LayoutChangeEvent) => {
-                const { y, height } = e.nativeEvent.layout;
-                rowLayouts.current[i] = { y, h: height };
-              }}
-            >
-              <DayRow
-                day={day}
-                dimmed={dragging && ghost === null}
-                ghost={ghost}
-                showGrip={draggable(day)}
-                markingDone={markingDone}
-              />
-            </View>
-          );
-        })}
-      </View>
-      {!dragging ? <View style={styles.body}>{footer}</View> : null}
+    <View ref={wrapRef} style={styles.weekWrap}>
+      <ScreenScroll
+        ref={scrollRef}
+        scrollEnabled={!dragging}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        onLayout={(e) => {
+          viewportH.current = e.nativeEvent.layout.height;
+        }}
+        onContentSizeChange={(_w, h) => {
+          contentH.current = h;
+        }}
+        contentContainerStyle={{ paddingBottom: 100 + insets.bottom }}
+      >
+        {note ? (
+          <Text variant="meta" color="textSecondary" style={[styles.body, styles.watchNote]}>
+            {note}
+          </Text>
+        ) : null}
+        <View ref={listRef} onLayout={onListLayout} style={[styles.body, styles.dayList]} {...pan.panHandlers}>
+          {days.map((day, i) => {
+            const ghost = !dragging ? null : i === dragIndex ? 'source' : i === targetIndex ? 'target' : null;
+            return (
+              <View
+                key={`${day.weekday}-${day.date}`}
+                onLayout={(e: LayoutChangeEvent) => {
+                  const { y, height } = e.nativeEvent.layout;
+                  rowLayouts.current[i] = { y, h: height };
+                }}
+              >
+                <DayRow
+                  day={day}
+                  dimmed={dragging && ghost === null}
+                  ghost={ghost}
+                  showGrip={draggable(day)}
+                  markingDone={markingDone}
+                />
+              </View>
+            );
+          })}
+        </View>
+        {/* Hidden, not removed, while dragging: the scroll's height stays put under the finger. */}
+        <View style={[styles.body, dragging && styles.hidden]} pointerEvents={dragging ? 'none' : 'auto'}>
+          {footer}
+        </View>
+      </ScreenScroll>
 
       {dragging && draggedDay && (
         <>
@@ -550,7 +677,12 @@ function ReschedulableWeek({
               </View>
             </View>
           </Animated.View>
-          <View style={[styles.hintBar, { paddingBottom: insets.bottom + 16 }]}>
+          <View
+            style={[styles.hintBar, { paddingBottom: insets.bottom + 16 }]}
+            onLayout={(e) => {
+              hintH.current = e.nativeEvent.layout.height;
+            }}
+          >
             <Text variant="meta" weight="500" color="textSecondary" center>
               Release to reschedule · the rest of the week adapts
             </Text>
@@ -600,6 +732,7 @@ const styles = StyleSheet.create({
   watchNote: { paddingTop: 12 },
   dayList: { paddingTop: 16, gap: 9 },
   addBtn: { marginTop: 14 },
+  hidden: { opacity: 0 },
 
   pausedBanner: {
     marginTop: 18,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import { View, Pressable, StyleSheet } from 'react-native';
 import { Text, Button, SegmentedProgress } from '@/components';
 import { ChevronRight, Pause, Zap } from '@/components/icons';
 import { colors, radius as radii, alpha } from '@/theme';
@@ -8,22 +8,29 @@ import { colors, radius as radii, alpha } from '@/theme';
 export function WeekOverviewCard({
   week,
   progress,
-  showChevron = true,
+  onOpen,
   goalLabel = null,
 }: {
   week: number;
   progress: { workoutsDone: number; workoutsTotal: number; minutesDone: number; minutesPlanned: number };
-  showChevron?: boolean;
+  /** A tap on the card opens this week; the arrow shows only when it's set. */
+  onOpen?: () => void;
   /** "Goal · 20 Dec"; null hides the line. */
   goalLabel?: string | null;
 }) {
   return (
-    <View style={styles.card}>
+    <Pressable
+      style={styles.card}
+      onPress={onOpen}
+      disabled={!onOpen}
+      accessibilityRole={onOpen ? 'button' : undefined}
+      accessibilityLabel={onOpen ? `Open week ${week} in your plan` : undefined}
+    >
       <View style={styles.cardHead}>
         <Text variant="cardTitle" weight="600">
           Week {week} overview
         </Text>
-        {showChevron && <ChevronRight size={18} color={colors.textSecondary} strokeWidth={2.2} />}
+        {onOpen && <ChevronRight size={18} color={colors.textSecondary} strokeWidth={2.2} />}
       </View>
       <SegmentedProgress
         total={progress.workoutsTotal}
@@ -48,7 +55,7 @@ export function WeekOverviewCard({
         </Text>
       </View>
       {goalLabel ? <GoalLine label={goalLabel} /> : null}
-    </View>
+    </Pressable>
   );
 }
 

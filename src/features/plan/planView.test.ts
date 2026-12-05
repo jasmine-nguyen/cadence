@@ -1,5 +1,5 @@
 import type { PlanReply, StrengthDay } from '@/api/server';
-import { draggable, dropMove, toPlanView } from '@/features/plan/planView';
+import { draggable, dropMove, toPlanView, weekTabIndex } from '@/features/plan/planView';
 
 type ReplyDay = PlanReply['weeks'][number]['days'][number];
 
@@ -335,5 +335,20 @@ describe('dropMove', () => {
 
     expect(dropMove(days, 2, 3, '2026-12-02')).toBeNull();
     expect(dropMove(days, 2, 4, '2026-12-02')).toEqual({ workoutId: 'wed', date: '2026-12-04' });
+  });
+});
+
+describe('weekTabIndex', () => {
+  it("finds the tab for Today's week number, past the plan's planned weeks too, and null for an unknown week", () => {
+    // Weeks 1-3 (the plan planned 2; a resume pushed runs into week 3), in tabs 0-2.
+    const { weeks } = toPlanView(reply(), 'km');
+    const cases: [number, number | null][] = [
+      [1, 0],
+      [2, 1],
+      [3, 2],
+      [4, null],
+      [0, null],
+    ];
+    for (const [weekNumber, tab] of cases) expect(weekTabIndex(weeks, weekNumber)).toBe(tab);
   });
 });
