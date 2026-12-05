@@ -382,3 +382,10 @@ https://github.com/jasmine-nguyen/cadence/pull/130
 1. [ ] **Plan drag.** Hold an upcoming run, drag to another day, let go → the move saves as before.
 2. [ ] **Plan taps.** Tap a past strength day you can mark done → the question appears; tap a run you added → its page opens.
 3. [ ] **Screens.** Today, Plan, Activities, Insights, Settings offline then online → loading, error and banners as before.
+
+## A morning check-in no longer blocks that night's coach (CAD-95)
+
+https://github.com/jasmine-nguyen/cadence/pull/131
+
+1. [ ] **Check-in day.** On a night after a morning check-in that changed the plan, the nightly log shows the normal planner line (or no flag), never `already adjusted tonight, no planner call`.
+2. [ ] **Practice.** `python -m backend.nightly --practice` on a day with a morning check-in change and today's run missed → prints `would ask the planner …`, no Claude call.
