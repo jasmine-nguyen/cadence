@@ -66,7 +66,7 @@ export function planChecklist(runDays: number, watchSynced: boolean | undefined)
   ];
 }
 
-export type PlanGenerationState = 'starting' | 'running' | 'done' | 'failed' | 'planExists';
+export type PlanGenerationState = 'starting' | 'running' | 'done' | 'failed' | 'planExists' | 'accountsMissing';
 
 /**
  * Starts building her plan once, then follows the build every 2s until it's done or failed.
@@ -107,6 +107,7 @@ export function usePlanGeneration() {
       if (!mounted.current) return;
       if (e instanceof ServerError && e.code === 'already building') setState('running');
       else if (e instanceof ServerError && e.code === 'plan exists') setState('planExists');
+      else if (e instanceof ServerError && e.code === 'accounts not connected') setState('accountsMissing');
       else await refused(e);
     }
   }, [onboarding, refused]);

@@ -20,6 +20,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.account_logins import KEY_SECRETS, SECRET_WITH_OLD_LOGINS as SECRET, STORED_SPEEDIANCE
+from tests.support.account_logins import STORED_LOGIN_KEYS
 from tests.support.account_logins import store_login, store_logins_from
 from tests.support.fake_coros_api import COROS_CREDS, melbourne_day
 from tests.support.login_claims import login_claims
@@ -513,6 +514,7 @@ def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     claims = _allowed_claims()
     assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    store_logins_from(database, STORED_LOGIN_KEYS)  # a build needs both accounts connected
 
     started = api_handler(_api_event(claims, "POST", PLAN_GENERATE, json.dumps(ONBOARDING_BODY)), None)
 

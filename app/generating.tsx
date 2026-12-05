@@ -130,6 +130,21 @@ export default function Generating() {
     );
   }
 
+  if (state === 'accountsMissing') {
+    return (
+      <Screen>
+        <ServerLoadState
+          state="empty"
+          empty={{
+            title: 'Connect your accounts first',
+            message: 'Cadence needs your COROS and Speediance logins before it builds your plan.',
+            action: { label: 'Connect accounts', onPress: () => router.replace('/onboarding/accounts') },
+          }}
+        />
+      </Screen>
+    );
+  }
+
   return (
     <Screen>
       <View style={styles.center}>

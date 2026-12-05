@@ -366,7 +366,8 @@ def post_plan_generate(database: Database, request: Request) -> Response:
 
     Body: {profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries},
     goal: {type, runDays, strengthDays}}. Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
-    Refused (nothing started) with 409 when a plan exists or a build is already running. Errors never echo input.
+    Refused (nothing started) with 409 until both COROS and Speediance are connected, when a plan exists or a build
+    is already running. Errors never echo input.
     """
     from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
 
@@ -380,6 +381,8 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         return Response(400, {"error": "bad plan settings"})
     if not database.execute("SELECT id FROM users WHERE id = ?", (user_id,)):
         return Response(404, {"error": "no profile"})
+    if set(account_logins.SERVICES) - account_logins.connected_services(database, user_id).keys():
+        return Response(409, {"error": "accounts not connected"})
     try:
         plan_generation.check_no_current_plan(database, user_id, goal["start_date"])
     except plan_generation.PlanGenerationError:

@@ -161,9 +161,9 @@ test.each([
   expect(steps[3]).toBe(last);
 });
 
-// A refused or failed build never advances: a plan already there, a failed build (Try again re-posts),
+// A refused or failed build never advances: a plan already there, her accounts not connected, a failed build (Try again re-posts),
 // a build already running (just follow it), or a refused login (sign out).
-test('usePlanGeneration shows plan exists, failure with retry, joins a running build, and signs out a refused login', async () => {
+test('usePlanGeneration shows plan exists, accounts missing, failure with retry, joins a running build, and signs out a refused login', async () => {
   mockStart.mockRejectedValueOnce(new ServerError(409, 'plan exists'));
   await renderGeneration();
   expect(result.current.state).toBe('planExists');
@@ -193,6 +193,11 @@ test('usePlanGeneration shows plan exists, failure with retry, joins a running b
   mockStart.mockRejectedValueOnce(new ServerError(403));
   await renderGeneration();
   expect(mockSignOut).toHaveBeenCalledTimes(1);
+  unmount();
+
+  mockStart.mockRejectedValueOnce(new ServerError(409, 'accounts not connected'));
+  await renderGeneration();
+  expect(result.current.state).toBe('accountsMissing');
 });
 
 // [A1] The screen picks its copy by why it failed: a failed build says "Couldn't build your plan",
