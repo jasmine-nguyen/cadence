@@ -19,7 +19,10 @@ from backend.db import TursoError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.account_logins import KEY_SECRETS, STORED_SPEEDIANCE, store_login, store_logins_from
 from tests.support.fake_coros_api import COROS_CREDS, melbourne_day
+
+SECRET = dict(COROS_CREDS, **KEY_SECRETS)  # the logins key, plus the old shared COROS login the night never uses
 from tests.support.login_claims import login_claims
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import ONBOARDING_BODY
@@ -35,6 +38,7 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     db.apply_migrations(database)
     user_id = new_id()
     database.batch([user_row(user_id)])
+    store_logins_from(database, COROS_CREDS, user_id)
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     runs = []
 
@@ -46,9 +50,9 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
 
     leftover_password = "old-secret-pw-not-in-coros"
     calls = fake_secrets_manager.install(monkeypatch, response=[
-        {"SecretString": json.dumps(COROS_CREDS)},
-        {"SecretString": json.dumps(COROS_CREDS)},
-        # The password was removed from the secret: the next run must see that, not a cached copy.
+        {"SecretString": json.dumps(SECRET)},
+        {"SecretString": json.dumps(SECRET)},
+        # The logins key was removed from the secret: the next run must see that, not a cached copy.
         {"SecretString": json.dumps({"COROS_EMAIL": COROS_CREDS["COROS_EMAIL"], "TURSO_AUTH_TOKEN": leftover_password})},
     ])
 
@@ -65,7 +69,7 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     out, err = capsys.readouterr()
     assert len(calls) == 3
     assert str(error_info.value) == "nightly run failed"
-    assert err.strip().splitlines() == ["error: run_nightly: COROS credentials missing", "nightly run: failed"]
+    assert err.strip().splitlines() == ["error: run_nightly: logins key missing", "nightly run: failed"]
     shown = out + err + str(error_info.value)
     for value in (COROS_CREDS["COROS_EMAIL"], COROS_CREDS["COROS_PASSWORD"], leftover_password):
         assert value not in shown
@@ -76,7 +80,9 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
 ):
     database = backend_db[0]
     db.apply_migrations(database)
-    database.batch([user_row(new_id())])
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    store_logins_from(database, COROS_CREDS, user_id)
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     comparison = DayComparison(
         [
@@ -91,7 +97,7 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
         nightly, "run_nightly",
         lambda database, creds, uid, today, **kwargs: nightly.NightlyResult(comparison, True, None),
     )
-    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(COROS_CREDS)}])
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(SECRET)}])
 
     from backend.handler import handler
 
@@ -192,13 +198,19 @@ def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_pract
     ids=["ok", "auth refused", "timed out"],
 )
 def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_text(
-    monkeypatch, capsys, outcome, last_line
+    backend_db, monkeypatch, capsys, outcome, last_line
 ):
     from backend import speediance_client
     from backend.handler import handler
 
-    creds = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
-    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(creds)}])
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    store_login(database, user_id, "speediance", STORED_SPEEDIANCE)
+    monkeypatch.setattr(db, "connect", lambda secrets: database)
+    old_login = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(dict(old_login, **KEY_SECRETS))}])
     logins = []
 
     def fake_check_login(given):
@@ -216,10 +228,12 @@ def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_tex
         with pytest.raises(RuntimeError, match="^speediance login check failed$"):
             handler({"speediance_login_check": True}, None)
 
-    assert logins == [creds]
+    # her stored login, never the secret's old one
+    assert [(c["SPEEDIANCE_EMAIL"], c["SPEEDIANCE_PASSWORD"], c["SPEEDIANCE_REGION"]) for c in logins] == [
+        (STORED_SPEEDIANCE["email"], STORED_SPEEDIANCE["password"], STORED_SPEEDIANCE["region"])]
     out, err = capsys.readouterr()
     assert (out + err).strip().splitlines()[-1] == last_line
-    assert "gm2-password" not in out + err
+    assert STORED_SPEEDIANCE["password"] not in out + err
 
 
 def test_a_speediance_login_check_whose_secret_cant_be_read_fails_with_fixed_text(monkeypatch, capsys):

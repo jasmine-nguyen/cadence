@@ -395,3 +395,10 @@ https://github.com/jasmine-nguyen/cadence/pull/131
 https://github.com/jasmine-nguyen/cadence/pull/134
 
 1. [ ] **Optional race.** Pause with a return date; just after 22:00 on the last day off, tap Resume → the app either resumes or says it can't; next morning every run shows once on Plan and on the watch, and the night ends normally (log may say `run_nightly: plan already resumed in the app`, no alarm email).
+
+## Each person's COROS and Speediance logins (CAD-111)
+
+1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
+2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret` → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
+3. [ ] **Next morning.** The night ran normally (log ends `nightly run: ok`), runs on the watch and tomorrow's strength workout on the GM2 as usual.
+4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true}` event signs in once (her own token cache, so expect a fresh login).

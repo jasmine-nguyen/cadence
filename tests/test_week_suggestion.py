@@ -18,6 +18,7 @@ import pytest
 
 from backend import db, secrets, week_suggestion
 from tests.support import fake_secrets_manager
+from tests.support.account_logins import STORED_COROS, TEST_CREDS_KEY, store_login
 from tests.support.core_rows import seed_user_with_plan
 from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, route_real_anthropic, text_block
 from tests.support.frozen_clock import frozen_datetime
@@ -380,18 +381,25 @@ def test_format_week_shows_dash_for_rest_and_says_nothing_written():
 
 @pytest.fixture
 def current_plan(tmp_path, monkeypatch):
-    """main()'s database: a local SQLite file with one user and an active 4-run, 0-strength plan.
-    Returns (database, plan_id)."""
+    """main()'s database: a local SQLite file with one user (her COROS login stored) and an active 4-run,
+    0-strength plan; `.env` holds the logins key. Returns (database, plan_id)."""
     database = db.connect({}, local_path=tmp_path / "data" / "cadence.db")
-    _, plan_id = seed_user_with_plan(database)
+    user_id, plan_id = seed_user_with_plan(database)
+    store_login(database, user_id, "coros", STORED_COROS)
+    _write_env(tmp_path, "")
     monkeypatch.setattr(week_suggestion, "connect", lambda creds: database)
     return database, plan_id
+
+
+def _write_env(tmp_path, lines):
+    """`.env` in `tmp_path`: the logins key, then `lines`."""
+    (tmp_path / ".env").write_text(f"CADENCE_CREDS_KEY={TEST_CREDS_KEY}\n{lines}")
 
 
 @pytest.mark.usefixtures("current_plan")
 def test_main_prints_the_week_and_exits_zero(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text("COROS_EMAIL=a\nCOROS_PASSWORD=b\nCLAUDE_API_KEY=k\n")
+    _write_env(tmp_path, "COROS_EMAIL=a\nCOROS_PASSWORD=b\nCLAUDE_API_KEY=k\n")  # an old COROS login: never used
     seen = {}
     real_suggest_week = week_suggestion.suggest_week
 
@@ -407,6 +415,7 @@ def test_main_prints_the_week_and_exits_zero(tmp_path, monkeypatch, capsys):
     assert "Sat 10-03" in out and "walk_run" in out and "below 140" in out and "Walk run" in out
     assert "Sleep-HRV is 48" in out
     assert seen["CLAUDE_API_KEY"] == "k"
+    assert (seen["COROS_EMAIL"], seen["COROS_PASSWORD"]) == (STORED_COROS["email"], STORED_COROS["password"])
 
 
 @pytest.mark.usefixtures("current_plan")
@@ -461,9 +470,12 @@ def test_format_week_lists_the_problems_of_a_week_that_breaks_the_split():
 
 @pytest.mark.usefixtures("current_plan")
 def test_main_env_file_wins_and_environment_fills_gaps(tmp_path, monkeypatch, capsys):
-    # .env values win; empty/missing ones come from the environment; ANTHROPIC_API_KEY is ignored
+    # .env values win; empty/missing ones come from the environment; ANTHROPIC_API_KEY is ignored; COROS logins
+    # come only from her stored row, never the file or the environment
     monkeypatch.chdir(tmp_path)
-    (tmp_path / ".env").write_text("COROS_EMAIL=file@example.com\nCLAUDE_API_KEY=\n")
+    _write_env(tmp_path, "TURSO_DATABASE_URL=file-url\nCOROS_EMAIL=file@example.com\nCLAUDE_API_KEY=\n")
+    monkeypatch.setenv("TURSO_DATABASE_URL", "env-url")
+    monkeypatch.setenv("TURSO_AUTH_TOKEN", "env-token")
     monkeypatch.setenv("COROS_EMAIL", "env@example.com")
     monkeypatch.setenv("COROS_PASSWORD", "env-pw")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-anthropic-env")
@@ -476,8 +488,9 @@ def test_main_env_file_wins_and_environment_fills_gaps(tmp_path, monkeypatch, ca
 
     monkeypatch.setattr(week_suggestion, "suggest_week", fake)
     assert week_suggestion.main() == 1
-    assert seen["COROS_EMAIL"] == "file@example.com"
-    assert seen["COROS_PASSWORD"] == "env-pw"
+    assert seen["TURSO_DATABASE_URL"] == "file-url"
+    assert seen["TURSO_AUTH_TOKEN"] == "env-token"
+    assert (seen["COROS_EMAIL"], seen["COROS_PASSWORD"]) == (STORED_COROS["email"], STORED_COROS["password"])
     assert not seen.get("CLAUDE_API_KEY")
     assert "sk-anthropic-env" not in seen.values()
     assert "status=api_error" in capsys.readouterr().out
@@ -486,8 +499,9 @@ def test_main_env_file_wins_and_environment_fills_gaps(tmp_path, monkeypatch, ca
 @pytest.mark.usefixtures("current_plan")
 def test_suggest_main_uses_the_aws_secret_and_environment_fills_empty_keys(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)  # no .env here
-    fake_secrets_manager.install(monkeypatch, {"SecretString": json.dumps({"COROS_EMAIL": "jas@example.com", "COROS_PASSWORD": None})})
-    monkeypatch.setenv("COROS_PASSWORD", "env-pw")
+    fake_secrets_manager.install(monkeypatch, {"SecretString": json.dumps(
+        {"CADENCE_CREDS_KEY": TEST_CREDS_KEY, "COROS_EMAIL": "jas@example.com", "CLAUDE_API_KEY": None})})
+    monkeypatch.setenv("CLAUDE_API_KEY", "env-key")
     seen = {}
 
     def fake(creds, split):
@@ -496,20 +510,20 @@ def test_suggest_main_uses_the_aws_secret_and_environment_fills_empty_keys(tmp_p
 
     monkeypatch.setattr(week_suggestion, "suggest_week", fake)
     assert week_suggestion.main() == 1
-    assert seen["COROS_EMAIL"] == "jas@example.com"
-    assert seen["COROS_PASSWORD"] == "env-pw"
+    assert seen["CLAUDE_API_KEY"] == "env-key"
+    assert seen["COROS_EMAIL"] == STORED_COROS["email"]  # her stored login, not the secret's
 
 
 # week_suggestion.main() filling env fallbacks doesn't mutate the cached AWS secret.
 @pytest.mark.usefixtures("current_plan")
 def test_suggest_main_does_not_poison_cache(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    fake_secrets_manager.install(monkeypatch, {"SecretString": json.dumps({"COROS_EMAIL": "aws@example.com"})})
-    monkeypatch.setenv("COROS_PASSWORD", "env-pw")
+    fake_secrets_manager.install(monkeypatch, {"SecretString": json.dumps({"CADENCE_CREDS_KEY": TEST_CREDS_KEY})})
+    monkeypatch.setenv("CLAUDE_API_KEY", "env-key")
     monkeypatch.setattr(
         week_suggestion,
         "suggest_week",
         lambda creds, split: {"ok": False, "stage": "read", "status": "read_error", "error_type": "X"},
     )
     week_suggestion.main()
-    assert secrets.get_secrets() == {"COROS_EMAIL": "aws@example.com"}
+    assert secrets.get_secrets() == {"CADENCE_CREDS_KEY": TEST_CREDS_KEY}

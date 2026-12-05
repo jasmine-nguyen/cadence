@@ -33,8 +33,8 @@ From the repo root, with the venv's interpreter:
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.nightly
 ```
 
-It needs `COROS_EMAIL` and `COROS_PASSWORD` (see Secrets) and exactly one user in the
-database; otherwise it exits 1 with a fixed message. See "Nightly check" below.
+It needs exactly one user in the database with her COROS login stored (see Stored COROS and
+Speediance logins); otherwise it exits 1 with a fixed message. See "Nightly check" below.
 
 ## Lambda package
 
@@ -94,8 +94,9 @@ go install github.com/stozo04/speediance-cli/cmd/speediance-cli@v1.1.1-0.2026091
 
 Not `@latest`: the module path has no major-version suffix, so that gives the old v1.1.0.
 Locally the tool reads `.env` from the working directory; on Lambda `speediance_client`
-passes it only the Speediance keys, `PATH`/`HOME`/`TMPDIR` and `SPEEDIANCE_TOKEN_CACHE`
-(`/tmp/speediance/token.json`, set by Terraform). Device type `1` is the GM2's catalogue.
+passes it only her stored Speediance login, `PATH`/`HOME`/`TMPDIR` and `SPEEDIANCE_TOKEN_CACHE`
+(`/tmp/speediance/token.json`, set by Terraform, moved into a folder per Speediance email so two
+accounts sharing the GM2 never share a token). Device type `1` is the GM2's catalogue.
 Never log its output: it holds her user id. Check the login on AWS with the manual
 `{"speediance_login_check": true}` event (see `infra/main/README.md`).
 
@@ -106,7 +107,7 @@ in the repo. Plan weights are in kg (the tool converts to lb). Exit 2 raises
 `SpeedianceAuthError`, any other failure `SpeedianceCliError`: fixed text and `exit_code` only,
 never the tool's output, so on a failure run the tool by hand on the Mac to see why. The tool logs
 in only when its cached token (`SPEEDIANCE_TOKEN_CACHE`) is missing or expired, so a wrong
-password in the secret raises `SpeedianceAuthError` only from then on, not straight away. A push is
+stored password raises `SpeedianceAuthError` only from then on, not straight away. A push is
 never retried (a repeat creates a second workout); a timeout or non-zero exit after the tool
 started may still have created the workout, so check the Speediance app before pushing again.
 
@@ -136,11 +137,13 @@ check before midnight Melbourne, as below. A practice run passes it through the 
 1. From the alarm email, run its command: `aws logs tail /aws/lambda/cadence-nightly --since 1h`. Look
    for `run_nightly: strength push failed (exit N)`.
 2. What the exit code means:
-   - `2`: login refused. Fix `SPEEDIANCE_EMAIL`/`SPEEDIANCE_PASSWORD` in the `cadence/prod` secret first
-     (`aws secretsmanager put-secret-value`, under Secrets below), then check the login:
+   - `2`: login refused. Fix her stored Speediance login first: put the right `SPEEDIANCE_EMAIL`/
+     `SPEEDIANCE_PASSWORD` in a secret or `.env` that also holds the Turso keys and `CADENCE_CREDS_KEY`, run
+     `python -m backend.account_logins copy-from-secret` (see Stored COROS and Speediance logins), then
+     check the login:
      `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
-   - `78`: config error. Check that `cadence/prod` has non-empty `SPEEDIANCE_EMAIL` and
-     `SPEEDIANCE_PASSWORD` (set them as for `2`), run the login check above, then rerun.
+   - `78`: config error. Check that her Speediance login is stored (store it as for `2`), run the login
+     check above, then rerun.
    - `64`/`65`/`127`: a usage error, a refused workout or a missing tool. A rerun fails the same way: it
      needs a code fix and a release. Do the day's workout from Today.
    - Any other code: follow the `failed` advice above (check the Speediance app first).
@@ -162,9 +165,8 @@ session's title equals the sent name exactly (the tool's session date is ignored
 prints a count only (`strength: 1 marked done from the machine`, never titles); a failed read prints its type
 and never fails the night. Nights with nothing sent skip the Speediance login.
 
-A local `python -m backend.nightly` now runs the tool too, so `.env` needs `SPEEDIANCE_EMAIL` and
-`SPEEDIANCE_PASSWORD` on any night with a strength day tomorrow; without them the night fails after the
-sync.
+A local `python -m backend.nightly` now runs the tool too, so her Speediance login must be stored on any
+night with a strength day tomorrow; without it the night fails after the sync.
 
 ### Exercise catalogue (`exercise_catalog.py`)
 
@@ -243,6 +245,23 @@ and allows `secretsmanager:GetSecretValue` on that ARN only.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
 secret inside `with cli_failures(...)`, which turns any `SecretsError` into `error: could not read secret`.
+
+### Stored COROS and Speediance logins
+
+Sign-ins never use the secret's `COROS_*`/`SPEEDIANCE_*` login keys: each person's logins are stored
+encrypted in `account_logins` (`backend/account_logins.py`), and `user_credentials(database, secrets,
+user_id)` builds the creds dict every sign-in uses. With no stored login there's no fallback: the night
+fails with `COROS credentials missing`. Set up once:
+
+1. Make the key and add it to `cadence/prod` and `.env` as `CADENCE_CREDS_KEY`:
+   `.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+   Losing it makes every stored login unreadable (connect them again).
+2. With the logins still in the secret, copy them into the only user's row (prints
+   `coros: copied` / `speediance: copied` only; safe to rerun):
+   `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret`
+   (`--dry-run` says what it would copy, `--user-id` picks the person).
+3. After a night has run from the stored logins, remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`,
+   `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and `SPEEDIANCE_REGION` from the secret.
 
 ## Database (`db.py`)
 

@@ -21,6 +21,7 @@ Run from the repo root:  python -m backend.benchmark_results --date YYYY-MM-DD [
 import argparse
 from datetime import date
 
+from backend.account_logins import user_credentials
 from backend.cli_errors import cli_failures, require_coros_credentials, resolve_user_id
 from backend.coros_client import COROS_KM_LAP_CM, COROS_WHOLE_RUN_LAP_TYPE, CorosSession
 from backend.db import Database, backend_name, connect
@@ -186,12 +187,13 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     with cli_failures(prefix="benchmark_results: ") as stage:
         secrets = get_secrets()
-        require_coros_credentials(secrets)
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
+        creds = user_credentials(database, secrets, user_id)
+        require_coros_credentials(creds)
         stage.name = "COROS read"
-        describe_and_save_day(database, CorosSession(secrets), user_id, args.date, dry_run=args.dry_run)
+        describe_and_save_day(database, CorosSession(creds), user_id, args.date, dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

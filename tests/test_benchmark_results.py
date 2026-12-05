@@ -5,7 +5,8 @@ import pytest
 
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import seed_user_with_plan
-from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.account_logins import KEY_SECRETS, store_logins_from
+from tests.support.fake_coros_api import COROS_CREDS
 from tests.support.fake_coros_api import (
     BENCHMARK_EFFORT_CM,
     BENCHMARK_EFFORT_M,
@@ -16,6 +17,8 @@ from tests.support.fake_coros_api import (
     FakeCorosCalendar,
     melbourne_day,
 )
+
+CREDS = dict(COROS_CREDS, **KEY_SECRETS)  # the secret: the logins key and the old shared COROS login
 
 
 def _laps(edit=None):
@@ -127,6 +130,7 @@ def test_the_command_prints_a_days_lap_layout_without_distances_and_saves_only_a
     )
     monkeypatch.setattr(benchmark_results, "connect", lambda secrets: database)
     monkeypatch.setattr(benchmark_results, "get_secrets", lambda: dict(CREDS))
+    store_logins_from(database, COROS_CREDS)
 
     def run(*flags):
         benchmark_results.main(["--date", day, "--user-id", user_id, *flags])

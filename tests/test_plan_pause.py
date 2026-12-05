@@ -12,9 +12,12 @@ import pytest
 
 from tests.support.core_rows import freeze_plan_read, new_id, plan_row, planned_dates, seed_user_with_plan, user_row
 from tests.support.core_rows import workout_row
-from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.account_logins import KEY_SECRETS, store_logins_from
+from tests.support.fake_coros_api import COROS_CREDS
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
+
+CREDS = dict(COROS_CREDS, **KEY_SECRETS)  # the secret: the logins key and the old shared COROS login
 
 
 def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
@@ -22,6 +25,7 @@ def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
 
     monkeypatch.setattr(plan_pause, "connect", lambda secrets: database)
     monkeypatch.setattr(plan_pause, "get_secrets", get_secrets)
+    store_logins_from(database, COROS_CREDS)
     monkeypatch.setattr(sys, "argv", ["plan_pause", *argv])
     plan_pause.main()
 

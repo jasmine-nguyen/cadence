@@ -47,14 +47,24 @@ def handler(event, context):
 
 
 def _check_speediance_login() -> dict:
-    """Run `speediance-cli login` with the secret's keys; log only ok or the exit code, never its output."""
+    """Run `speediance-cli login` with the only user's stored login; log only ok or the exit code, never its output."""
     from backend import speediance_client
+    from backend.account_logins import AccountLoginsError, user_credentials
 
     secrets.clear_cache()
     try:
-        code = speediance_client.check_login(secrets.get_secrets())
-    except (SecretsError, speediance_client.SpeedianceCliError) as err:
-        print(f"speediance login check: failed ({err})", file=sys.stderr)  # both carry fixed text only
+        secrets_ = secrets.get_secrets()
+        database = db.connect(secrets_)
+        user_id = db.only_user_id(database)
+        if user_id is None:
+            print("speediance login check: failed (expected exactly one user)", file=sys.stderr)
+            raise RuntimeError("speediance login check failed")
+        code = speediance_client.check_login(user_credentials(database, secrets_, user_id))
+    except (SecretsError, AccountLoginsError, speediance_client.SpeedianceCliError) as err:
+        print(f"speediance login check: failed ({err})", file=sys.stderr)  # all carry fixed text only
+        raise RuntimeError("speediance login check failed") from None
+    except (TursoError, sqlite3.Error) as error:  # the type only: the text may hold SQL or response details
+        print(f"speediance login check: failed ({type(error).__name__})", file=sys.stderr)
         raise RuntimeError("speediance login check failed") from None
     if code != 0:
         print(f"speediance login check: failed (exit {code})", file=sys.stderr)

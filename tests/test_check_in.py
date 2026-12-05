@@ -14,10 +14,11 @@ from backend import check_in
 from backend.planned_workouts import plan_week
 from tests.support.core_rows import new_id, plan_week_row, save_adjustment, seed_user_with_plan, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall
+from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
 from tests.support.plan_replies import change, easy_run_workout
 
-CREDS = dict(COROS_CREDS, CLAUDE_API_KEY="sk-test-not-real")
+CREDS = dict(COROS_CREDS, CLAUDE_API_KEY="sk-test-not-real", **KEY_SECRETS)  # the old shared COROS login: never used
 # Wednesday 25 Nov, plan week 2 (the plan starts Mon 16 Nov); 12:00 in Melbourne.
 WEDNESDAY = date(2026, 11, 25)
 WEDNESDAY_NOON = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
@@ -25,9 +26,11 @@ EASY_STEPS = json.dumps(easy_run_steps(30))
 
 
 def _seeded(backend_db, **plan):
-    """Saturday done, Monday and Tuesday missed, Thursday and Saturday still planned. `plan` overrides plan columns."""
+    """Saturday done, Monday and Tuesday missed, Thursday and Saturday still planned; her COROS login is stored.
+    `plan` overrides plan columns."""
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, **plan)
+    store_login(database, user_id, "coros", STORED_COROS)
     days = {"sat_done": ("2026-11-21", "done"), "mon": ("2026-11-23", "missed"), "tue": ("2026-11-24", "missed"),
             "thu": ("2026-11-26", "planned"), "sat": ("2026-11-28", "planned")}
     ids = {key: new_id() for key in days}
@@ -71,8 +74,9 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
     adjustments = database.execute("SELECT source, kind, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
     assert [(a["source"], a["kind"], a["used_ai"]) for a in adjustments] == [("check_in", "missed", 1)]
 
-    # The watch now holds only Saturday's run for the coming week.
+    # The watch now holds only Saturday's run for the coming week, signed in with her stored login.
     assert [str(call["happen_day"]) for call in coros_fake.add_calls] == ["20261128"]
+    assert {(c["email"], c["region"]) for c in coros_fake.login_calls} == {(STORED_COROS["email"], STORED_COROS["region"])}
 
     # The check-in is done, with this week's runs before and after the change.
     [row] = database.execute("SELECT status, summary_json FROM check_ins WHERE id = ?", (check_in_id,))

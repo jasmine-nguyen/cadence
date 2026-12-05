@@ -13,6 +13,7 @@ from backend import calendar_sync, db, plan_generation
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
+from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient
 from tests.support.fake_coros_api import unreadable_secret
@@ -598,6 +599,7 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
 
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
+    store_login(database, user_id, "coros", STORED_COROS)
     goal = sample_goal(injuries=["left knee"], age=34, health_conditions=["asthma"])
     run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
     if already_failed:
@@ -619,13 +621,14 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
 
     def fake_sync(database, creds, sync_user, today, *args, **kwargs):
         steps_seen.append(current_step())
-        synced.append((sync_user, today, len(_saved_workouts(database, user_id))))
+        synced.append((sync_user, today, len(_saved_workouts(database, user_id)), creds.get("COROS_EMAIL")))
         if sync_error:
             raise sync_error
 
     monkeypatch.setattr(plan_generation, "sync_calendar", fake_sync)
+    secret = dict(CREDS, COROS_EMAIL="old.shared@example.com", **KEY_SECRETS)  # the old shared login: never used
 
-    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+    plan_generation.run_generation(database, secret, run_id, date(2026, 11, 18), client=client)
 
     assert len(client.calls) == asks, backend_name
     [run] = database.execute(
@@ -634,7 +637,8 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
     plans = database.execute("SELECT id, status, start_date FROM plans WHERE user_id = ?", (user_id,))
     if status == "done":
         assert steps_seen == ["paces", "syncing"]
-        assert synced == [(user_id, date(2026, 11, 18), 40)]  # saved before the sync, like the command
+        # saved before the sync, like the command; the watch signs in with her stored login
+        assert synced == [(user_id, date(2026, 11, 18), 40, STORED_COROS["email"])]
         assert plans == [{"id": run["plan_id"], "status": "active", "start_date": "2026-11-23"}]
     else:
         assert synced == [] and plans == [] and _saved_workouts(database, user_id) == []
