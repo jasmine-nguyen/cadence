@@ -89,4 +89,3 @@ test('text typed on a screen survives folding and unfolding the phone', () => {
   expect(tree.root.findByType(TextInput).props.value).toBe('jas@example.com');
   act(() => tree.unmount());
 });
-
