@@ -1434,6 +1434,53 @@ def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothi
     assert database.execute("SELECT id FROM workouts WHERE status = 'missed'") == []
 
 
+@pytest.mark.parametrize("stale_read", ["pause state", "pause state and plan"],
+                         ids=["app resumed before the nightly resume", "app resumed while the nightly resume saved"])
+def test_a_return_date_night_after_the_apps_resume_ends_normally_with_the_runs_moved_once(
+    backend_db, monkeypatch, capsys, stale_read
+):
+    # Paused 3 days ago, back tomorrow; she resumes in the app after 22:00 (from the day after tomorrow) after the
+    # nightly check read the plan as paused. The night's own resume saves nothing and the night goes on.
+    database, backend_name, _, _ = backend_db
+    from backend import nightly, plan_pause
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    today = melbourne_today()
+    user_id, plan_id = seed_user_with_plan(
+        database,
+        dict(day=melbourne_day(-2), workout_id="holiday", title="Easy run",
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+        dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run",
+             steps_json=json.dumps(easy_run_steps(45)), planned_duration_s=2700),
+        start_date=melbourne_day(-7),
+    )
+    database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
+                     (melbourne_day(-3), melbourne_day(0), plan_id))
+    stale_state = plan_pause.read_pause_state(database, user_id)
+    [stale_plan] = database.execute(
+        "SELECT id, start_date, weeks_total, target_date, paused_on FROM plans WHERE id = ?", (plan_id,))
+    plan_pause.resume_plan(database, user_id, today, today + timedelta(days=2))  # the app's resume wins
+    monkeypatch.setattr(nightly, "read_pause_state", lambda database, user_id: stale_state)
+    if stale_read == "pause state and plan":
+        monkeypatch.setattr(plan_pause, "_plan", lambda database, user_id, status: dict(stale_plan))
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+
+    result = nightly.run_nightly(database, CREDS, user_id, today)
+
+    assert result.needs_planner is False
+    assert pause_state(database, plan_id) == ("active", None, None), backend_name
+    assert planned_dates(database, plan_id) == [melbourne_day(3), melbourne_day(6)]
+    assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 1
+    assert sorted((e["happenDay"], e["name"]) for e in coros.entries) == [
+        (melbourne_happen_day(3), "Cadence · Easy run · 30 min"),
+        (melbourne_happen_day(6), "Cadence · Long run · 45 min"),
+    ]
+    out = capsys.readouterr().out
+    assert "run_nightly: plan already resumed in the app" in out
+    assert "run_nightly: plan resumed from" not in out
+
+
 @pytest.mark.parametrize(
     "resumed_by, days_paused, coach_asked",
     [("app", 20, True), ("app", 3, False), ("return date", 20, True), ("return date", 3, False)],

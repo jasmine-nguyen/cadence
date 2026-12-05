@@ -427,6 +427,8 @@ sync, then the planner, then the strength push. An unexpected push error after a
   `would remove`): the app's server pauses and resumes (`POST /plan/pause`, `POST /plan/resume`)
   without a COROS login, so the watch catches up here. An app resume from 22:00 Melbourne
   starts the day after tomorrow (`resume_first_day`), since tonight's sync has already run.
+  If the app resumed the plan first, the night prints `run_nightly: plan already resumed in the app`
+  and goes on as normal.
 - **Back after a long break:** after a resume that follows 14+ days without a run
   (`plan_pause.read_return_from_break`), a night before the first run back prints
   `run_nightly: back after a long break, planner needed` and asks the coach to ease the first
@@ -1038,7 +1040,9 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m
   or after `paused_on` moves later by the exact days paused (resume day − `paused_on`).
   Replace, don't edit: old rows become `replaced`, new rows carry one `pause` adjustment
   (`used_ai` 0). Weekdays shift with the move; rounding up to whole weeks would keep them
-  but could start on a rest day. The plan is `active` again, and COROS is synced. Done,
+  but could start on a rest day. The plan is `active` again, and COROS is synced. All or
+  nothing: it saves only while the plan is still paused from the day it read, so the app and the
+  nightly check resuming at once move the runs once (the second saves nothing). Done,
   skipped and missed rows never move. If the last run now falls after the plan's
   `target_date`, it prints `warning: the plan now ends after its target date`.
 - **COROS write failed** after a pause or resume: the database is already right; rerun

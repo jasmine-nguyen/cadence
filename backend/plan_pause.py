@@ -20,13 +20,14 @@ Run from the repo root:  python -m backend.plan_pause pause [--back YYYY-MM-DD] 
 """
 
 import argparse
+import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from backend.db import Database, backend_name, connect
-from backend.planned_workouts import adjustment_insert, shift_planned_workouts_statements
+from backend.db import Database, TursoSqlError, backend_name, connect
+from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
 from backend.planned_workouts import plan_week_number, read_active_plan
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
@@ -38,6 +39,13 @@ LONG_BREAK_DAYS = 14  # days without a run, up to the first run back, that make 
 
 class PlanPauseError(ValueError):
     """A pause or resume that can't happen. Messages hold only dates and counts."""
+
+
+class PlanAlreadyResumed(PlanPauseError):
+    """Another resume (the app's or the nightly check's) saved first, so this one saved nothing."""
+
+    def __init__(self) -> None:
+        super().__init__("plan already resumed: nothing saved")
 
 
 @dataclass
@@ -111,7 +119,10 @@ def pause_plan(database: Database, user_id: str, today: date, back_on: date | No
 
 
 def resume_plan(database: Database, user_id: str, today: date, first_day: date) -> ResumeSummary:
-    """Resume the paused plan from `first_day` (after today), moving its remaining planned runs later."""
+    """Resume the paused plan from `first_day` (after today), moving its remaining planned runs later.
+
+    All or nothing: saves only while the plan is still paused from the day read; a second resume saves nothing
+    (`PlanAlreadyResumed`)."""
     plan = _plan(database, user_id, "paused")
     if plan["paused_on"] is None:
         raise PlanPauseError("paused without a pause date: set status by hand")
@@ -123,11 +134,22 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     adjustment_id = str(uuid.uuid4())
     shifted, new_days = shift_planned_workouts_statements(
         database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now)
-    statements = [adjustment_insert(  # app_edit: this command stands in for the app's button
-        adjustment_id, user_id, plan["id"], "app_edit", "pause",
-        f"Back after {shift} days off: the rest of the plan moved {shift} days later.", False, now), *shifted]
-    statements.append(("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL WHERE id = ?", (plan["id"],)))
-    database.batch(statements)  # one transaction on both back ends
+    # The guarded update first: `changes()` in the adjustment insert reads only the statement just before it.
+    statements = [
+        ("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL"
+         " WHERE id = ? AND status = 'paused' AND paused_on = ?", (plan["id"], plan["paused_on"])),
+        guarded_adjustment_insert(  # app_edit: this command stands in for the app's button
+            adjustment_id, user_id, plan["id"], "app_edit", "pause",
+            f"Back after {shift} days off: the rest of the plan moved {shift} days later.", False, now, 1),
+        *shifted,
+    ]
+    try:
+        database.batch(statements)  # one transaction on both back ends
+    except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a lost race, or a real failure
+        if not database.execute("SELECT id FROM plans WHERE id = ? AND status = 'paused' AND paused_on = ?",
+                                (plan["id"], plan["paused_on"])):
+            raise PlanAlreadyResumed() from None
+        raise
 
     last_day = new_days[-1] if new_days else None
     past_target = bool(plan["target_date"] and last_day and last_day > plan["target_date"])
@@ -161,11 +183,19 @@ def resume_due(today: date, state: PauseState) -> bool:
 def resume_if_due(database: Database, user_id: str, today: date, state: PauseState) -> ResumeSummary | None:
     """Resume from tomorrow when `resume_due`, else None.
 
-    An overdue resume still starts tomorrow, so the runs move further: the conservative choice.
+    An overdue resume still starts tomorrow, so the runs move further: the conservative choice. When the app resumed
+    the plan after `state` was read, the night goes on as normal and this returns None.
     """
     if not resume_due(today, state):
         return None
-    return resume_plan(database, user_id, today, today + timedelta(days=1))
+    try:
+        return resume_plan(database, user_id, today, today + timedelta(days=1))
+    except PlanPauseError:
+        now = read_pause_state(database, user_id)
+        if now.paused and now.paused_on == state.paused_on:
+            raise
+        print("run_nightly: plan already resumed in the app")
+        return None
 
 
 def read_return_from_break(database: Database, user_id: str, today: date) -> dict | None:
