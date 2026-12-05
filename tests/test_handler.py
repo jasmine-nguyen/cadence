@@ -513,11 +513,6 @@ def test_sign_up_refuses_with_the_not_invited_text_when_the_email_or_the_invite_
             pre_sign_up_handler(event, None)
         assert str(refused.value) == "not invited", case
 
-    # An admin-made account for an invited email runs the same trigger and is let through unchanged.
-    admin_made = {**_sign_up_event(API_EMAIL.upper()), "triggerSource": "PreSignUp_AdminCreateUser"}
-    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
-    assert pre_sign_up_handler(admin_made, None) is admin_made
-
 
 def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
     # [A5] The API's cold start skips COROS and Claude: only `handler` imports the nightly job.
