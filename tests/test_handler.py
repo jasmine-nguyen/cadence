@@ -461,6 +461,8 @@ def test_api_handler_saves_a_login_only_after_a_real_sign_in_and_maps_each_failu
             assert timeout < 29
             if outcome == "timeout":
                 raise speediance_client.SpeedianceTimeoutError("speediance-cli login timed out")
+            if outcome == "not found":  # [A6] the tool missing from the zip
+                raise speediance_client.SpeedianceCliError("speediance-cli not found", exit_code=127)
             return outcome
         return check
 
@@ -471,6 +473,7 @@ def test_api_handler_saves_a_login_only_after_a_real_sign_in_and_maps_each_failu
         ("speediance", speediance_check(2), 422, "login refused"),
         ("speediance", speediance_check(1), 422, "service unavailable"),
         ("speediance", speediance_check("timeout"), 422, "login timed out"),
+        ("speediance", speediance_check("not found"), 422, "service unavailable"),
         ("coros", coros_check(None), 200, None),
         ("speediance", speediance_check(0), 200, None),
     ]
@@ -484,7 +487,7 @@ def test_api_handler_saves_a_login_only_after_a_real_sign_in_and_maps_each_failu
             assert json.loads(response["body"]) == {"error": error}
 
     # Speediance was always tried with an empty token cache, so a cached token never hid a wrong password.
-    assert speediance_checks == [(STORED_SPEEDIANCE["email"], True)] * 4
+    assert speediance_checks == [(STORED_SPEEDIANCE["email"], True)] * 5
     # Saved with the secret's logins key.
     creds = user_credentials(database, KEY_SECRETS, claims["sub"])
     assert (creds["COROS_EMAIL"], creds["SPEEDIANCE_EMAIL"]) == (STORED_COROS["email"], STORED_SPEEDIANCE["email"])

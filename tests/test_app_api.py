@@ -2937,3 +2937,86 @@ def test_a_refused_timed_out_or_down_sign_in_or_a_bad_login_saves_nothing_and_ne
 
     assert database.execute("SELECT * FROM account_logins") == []
     assert _accounts_request(database, sub, "GET", "/me/accounts").body == _NOTHING_CONNECTED
+
+
+def test_a_failed_replace_keeps_her_working_login_and_a_good_one_replaces_it(backend_db):
+    # [A1] [A2]
+    from tests.support.account_logins import CONNECTED_AT, store_login
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    store_login(database, sub, "coros", STORED_COROS)
+    new_login = {"email": "new.coros@example.com", "password": "N3w-Pass!", "region": "us"}
+
+    def refused(service, login):
+        raise _LoginCheckFailed("refused")
+
+    failed = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(new_login), refused)
+    assert failed.status == 422
+    creds = user_credentials(database, KEY_SECRETS, sub)
+    assert (creds["COROS_EMAIL"], creds["COROS_PASSWORD"], creds["COROS_REGION"]) == (
+        STORED_COROS["email"], STORED_COROS["password"], STORED_COROS["region"])
+    assert _accounts_request(database, sub, "GET", "/me/accounts").body["coros"] == {
+        "connected": True, "connectedAt": CONNECTED_AT}
+
+    replaced = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(new_login), lambda s, l: None)
+    assert replaced.status == 200
+    assert replaced.body["coros"]["connected"] is True and replaced.body["coros"]["connectedAt"] != CONNECTED_AT
+    assert replaced.body["speediance"] == {"connected": False, "connectedAt": None}
+    creds = user_credentials(database, KEY_SECRETS, sub)
+    assert (creds["COROS_EMAIL"], creds["COROS_PASSWORD"], creds["COROS_REGION"]) == (
+        new_login["email"], new_login["password"], new_login["region"])
+    assert len(database.execute("SELECT * FROM account_logins WHERE user_id = ?", (sub,))) == 1
+
+
+def test_a_login_save_refuses_malformed_input_before_signing_in_and_reads_only_a_known_failure_kind(
+        backend_db, capsys):
+    # [A3] [A4] [A5]
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    no_profile = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(STORED_COROS))
+    assert no_profile.status == 404  # no live sign-in for someone without a profile
+    handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+
+    bad_bodies = [
+        ("email too long", {**STORED_COROS, "email": "a" * 243 + "@example.com"}),  # 255 characters
+        ("password too long", {**STORED_COROS, "password": "p" * 129}),
+        ("empty email", {**STORED_COROS, "email": ""}),
+        ("email not text", {**STORED_COROS, "email": 12345}),
+        ("password not text", {**STORED_COROS, "password": None}),
+        ("no region", {"email": STORED_COROS["email"], "password": STORED_COROS["password"]}),
+        ("region in the wrong case", {**STORED_COROS, "region": "US"}),
+        ("a list, not an object", [STORED_COROS]),
+        ("no body", None),
+    ]
+    for case, body in bad_bodies:
+        response = _accounts_request(database, sub, "PUT", "/me/accounts/coros", body)
+        assert (response.status, response.body) == (400, {"error": "bad login"}), case
+        assert STORED_COROS["password"] not in "".join(capsys.readouterr()), case
+
+    class _Odd(Exception):
+        kind = "something new"
+
+    def raises(error):
+        def check(service, login):
+            raise error
+        return check
+
+    for case, error in (("no kind", RuntimeError(f"boom {STORED_COROS['password']}")),
+                        ("unknown kind", _Odd(STORED_COROS["email"]))):
+        response = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(STORED_COROS), raises(error))
+        assert (response.status, response.body) == (422, {"error": "service unavailable"}), case
+        printed = "".join(capsys.readouterr())
+        assert STORED_COROS["email"] not in printed and STORED_COROS["password"] not in printed, case
+    assert database.execute("SELECT * FROM account_logins") == []
+
+    # Exactly at the limits is fine.
+    longest = {"email": "a" * 242 + "@example.com", "password": "p" * 128, "region": "Global"}
+    checked = []
+    saved = _accounts_request(database, sub, "PUT", "/me/accounts/speediance", longest,
+                              lambda service, login: checked.append(login))
+    assert saved.status == 200 and saved.body["speediance"]["connected"] is True
+    assert checked == [longest]
