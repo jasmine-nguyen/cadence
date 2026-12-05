@@ -1,7 +1,6 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Screen, ScreenScroll, Text, Button, BackButton, SegmentedProgress } from '@/components';
+import { Screen, FooterScreen, Text, Button, BackButton, SegmentedProgress } from '@/components';
 import { screenPadding, spacing } from '@/theme';
 
 const STEPS = 4;
@@ -19,7 +18,7 @@ interface OnboardingChromeProps {
 
 /**
  * Shared onboarding chrome: back chevron + 4-segment progress bar, overline,
- * title/subtitle, scrollable body, and a fixed bottom primary CTA.
+ * title/subtitle, scrollable body, and a bottom primary CTA kept above the keyboard.
  */
 export function OnboardingChrome({
   step,
@@ -31,17 +30,21 @@ export function OnboardingChrome({
   onBack,
   children,
 }: OnboardingChromeProps) {
-  const insets = useSafeAreaInsets();
-
   return (
     <Screen edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <BackButton onPress={onBack} />
-        <SegmentedProgress total={STEPS}filled={step} style={styles.progress} />
-      </View>
-
-      <ScreenScroll
-        contentContainerStyle={[styles.body, { paddingBottom: 120 }]}
+      <FooterScreen
+        header={
+          <View style={styles.header}>
+            <BackButton onPress={onBack} />
+            <SegmentedProgress total={STEPS} filled={step} style={styles.progress} />
+          </View>
+        }
+        contentContainerStyle={styles.body}
+        footer={
+          <View style={styles.footer}>
+            <Button label={ctaLabel} onPress={onContinue} disabled={ctaDisabled} />
+          </View>
+        }
       >
         <Text variant="overline" color="textMuted">{`Step ${step} of ${STEPS}`}</Text>
         <Text variant="h1" style={styles.title}>
@@ -51,11 +54,7 @@ export function OnboardingChrome({
           {subtitle}
         </Text>
         <View style={styles.content}>{children}</View>
-      </ScreenScroll>
-
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
-        <Button label={ctaLabel} onPress={onContinue} disabled={ctaDisabled} />
-      </View>
+      </FooterScreen>
     </Screen>
   );
 }
@@ -73,15 +72,14 @@ const styles = StyleSheet.create({
   body: {
     paddingHorizontal: screenPadding.form,
     paddingTop: spacing.xxl,
+    paddingBottom: spacing.xl,
   },
   title: { marginTop: 10, marginBottom: 6 },
   content: { marginTop: spacing.xxl },
+  // Screen's bottom edge already clears the home bar.
   footer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
     paddingHorizontal: screenPadding.form,
     paddingTop: 12,
+    paddingBottom: 12,
   },
 });

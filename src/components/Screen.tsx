@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, StyleSheet, ViewStyle, ScrollView, ScrollViewProps } from 'react-native';
+import React, { useEffect, useImperativeHandle, useRef } from 'react';
+import { Keyboard, StyleSheet, ViewStyle, ScrollView, ScrollViewProps } from 'react-native';
 import { SafeAreaView, Edge } from 'react-native-safe-area-context';
 import { colors } from '@/theme';
 
@@ -26,14 +26,31 @@ export function Screen({ children, background = 'bg', edges = ['top', 'bottom'],
 
 interface ScreenScrollProps extends ScrollViewProps {
   children: React.ReactNode;
+  ref?: React.Ref<React.ComponentRef<typeof ScrollView>>;
+  /** Scroll to the end when the keyboard opens: for a form whose main button is its last item (Login). */
+  keepEndAboveKeyboard?: boolean;
 }
 
-/** Scrollable body with sensible defaults for these screens. */
-export function ScreenScroll({ children, contentContainerStyle, ...rest }: ScreenScrollProps) {
+/**
+ * Scrollable body with sensible defaults for these screens. It makes room for the keyboard so a
+ * focused field isn't hidden under it (a caller can turn that off).
+ */
+export function ScreenScroll({ children, contentContainerStyle, ref, keepEndAboveKeyboard, ...rest }: ScreenScrollProps) {
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useImperativeHandle(ref, () => scrollRef.current!);
+
+  useEffect(() => {
+    if (!keepEndAboveKeyboard) return;
+    const sub = Keyboard.addListener('keyboardDidShow', () => scrollRef.current?.scrollToEnd());
+    return () => sub.remove();
+  }, [keepEndAboveKeyboard]);
+
   return (
     <ScrollView
+      ref={scrollRef}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={contentContainerStyle}
       {...rest}
     >

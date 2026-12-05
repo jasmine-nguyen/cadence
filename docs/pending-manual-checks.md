@@ -141,7 +141,7 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
 4. [ ] **A good run logs a clean summary.** Run `aws lambda invoke --function-name cadence-nightly /tmp/out.json`, then `aws logs tail /aws/lambda/cadence-nightly --since 10m`.
    - The last line is `nightly run: ok · N completed, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
-5. [ ] **A real failure emails you.** Break the run on purpose (e.g. a wrong COROS password in the secret), invoke it, then put the secret back.
+5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the run, then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
    - The log ends with `error: run_nightly: …` then `nightly run: failed`.
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
@@ -405,3 +405,13 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.
 7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 3 says Continue and opens "Step 4 of 4 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
+
+## The keyboard never hides a field or the main button (CAD-113)
+
+In the Simulator on an iPhone SE and a large iPhone (e.g. 16 Pro Max), screenshot each with the keyboard open, for the PR. Each time the focused field and the main button are both visible, nothing overlaps, and the gap between the button and the keyboard is small (about 24pt or less).
+
+1. [ ] **Verify (reset).** Forgot password → Verify → tap New password → the page scrolls it up so it and Verify both show above the keyboard.
+2. [ ] **Login.** Tap Password → Continue is visible too. If not, scroll the body to the end when it is focused.
+3. [ ] **About you (onboarding step 1).** Tap Height → the page scrolls it up so it and Continue (just above the keyboard) both show. Steps 2 and 3 look as before with the keyboard closed.
+4. [ ] **How did it feel?** Tap the note → Save feedback sits above the keyboard.
+5. [ ] **Shoes.** Settings → shoes → tap Already run → the save button sits above the keyboard.
