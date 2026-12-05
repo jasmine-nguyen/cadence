@@ -17,7 +17,8 @@ import pytest
 from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
-from tests.support.core_rows import adjustment_row, feedback_row, new_id, pause_state, plan_row, plan_week_row
+from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
+from tests.support.core_rows import plan_week_row
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
@@ -1524,10 +1525,8 @@ def test_an_app_resume_that_loses_the_race_to_the_nightly_resume_is_refused_and_
         workout_row(sub, plan_id, day="2026-11-29", planned_duration_s=1800),
         workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800),
     ])
-    [stale] = database.execute(
-        "SELECT id, start_date, weeks_total, target_date, paused_on FROM plans WHERE id = ?", (plan_id,))
+    freeze_plan_read(database, monkeypatch, plan_id)
     plan_pause.resume_plan(database, sub, date(2026, 12, 1), date(2026, 12, 2))  # the nightly resume wins
-    monkeypatch.setattr(plan_pause, "_plan", lambda database, user_id, status: dict(stale))
 
     response = _plan_change(database, sub, "resume")
 

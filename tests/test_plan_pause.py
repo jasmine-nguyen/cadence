@@ -10,7 +10,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from tests.support.core_rows import new_id, plan_row, planned_dates, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import freeze_plan_read, new_id, plan_row, planned_dates, seed_user_with_plan, user_row
+from tests.support.core_rows import workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
@@ -526,10 +527,8 @@ def _resume_twice_from_one_paused_read(database, monkeypatch, user_id, first_res
     from `first_resume_day`, the second (the race's loser) from its stale read. `between` runs after the first."""
     from backend import plan_pause
 
-    [stale] = database.execute(
-        "SELECT id, start_date, weeks_total, target_date, paused_on FROM plans WHERE user_id = ? AND status = 'paused'",
-        (user_id,))
-    monkeypatch.setattr(plan_pause, "_plan", lambda database, user_id, status: dict(stale))
+    [plan] = database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'paused'", (user_id,))
+    freeze_plan_read(database, monkeypatch, plan["id"])
     today = date(2026, 12, 7)
     second_day = date(2026, 12, 9) if first_resume_day == date(2026, 12, 8) else date(2026, 12, 8)
     plan_pause.resume_plan(database, user_id, today, first_resume_day)

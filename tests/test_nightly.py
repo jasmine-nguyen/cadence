@@ -15,7 +15,7 @@ import pytest
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
-from tests.support.core_rows import user_row, workout_row
+from tests.support.core_rows import freeze_plan_read, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
@@ -1457,12 +1457,10 @@ def test_a_return_date_night_after_the_apps_resume_ends_normally_with_the_runs_m
     database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
                      (melbourne_day(-3), melbourne_day(0), plan_id))
     stale_state = plan_pause.read_pause_state(database, user_id)
-    [stale_plan] = database.execute(
-        "SELECT id, start_date, weeks_total, target_date, paused_on FROM plans WHERE id = ?", (plan_id,))
+    if stale_read == "pause state and plan":
+        freeze_plan_read(database, monkeypatch, plan_id)
     plan_pause.resume_plan(database, user_id, today, today + timedelta(days=2))  # the app's resume wins
     monkeypatch.setattr(nightly, "read_pause_state", lambda database, user_id: stale_state)
-    if stale_read == "pause state and plan":
-        monkeypatch.setattr(plan_pause, "_plan", lambda database, user_id, status: dict(stale_plan))
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
 
