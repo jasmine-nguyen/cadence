@@ -19,6 +19,7 @@ from backend.account_logins import user_credentials
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
+from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
 from tests.support.core_rows import plan_week_row
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
@@ -2326,11 +2327,6 @@ def test_today_shows_her_added_run_done_with_its_result_and_a_plan_run_ahead_of_
 PLAN_GENERATE = "/plan" + "/generate"
 
 
-def _connect_both_accounts(database, sub):
-    store_login(database, sub, "coros", STORED_COROS)
-    store_login(database, sub, "speediance", STORED_SPEEDIANCE)
-
-
 def test_a_plan_build_is_refused_until_both_her_accounts_are_connected_and_starts_once_they_are(backend_db):
     # Onboarding's "Connect your accounts" step comes before the build: without both a COROS and a Speediance
     # login saved, the server refuses with 409 and saves or starts nothing (her answers stay off her profile).
@@ -2377,7 +2373,7 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
 
     assert post(ONBOARDING_BODY).status == 404  # no profile row yet
     assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
-    _connect_both_accounts(database, sub)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
     none = get()
     assert (none.status, none.body) == (200, {"status": "none"})
 
@@ -2458,7 +2454,7 @@ def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them
     db.apply_migrations(database)
     sub = new_id()
     assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
-    _connect_both_accounts(database, sub)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
     database.execute("UPDATE users SET age = 50, weight_kg = 80, sex = 'male' WHERE id = ?", (sub,))
     started = []
     body = {**ONBOARDING_BODY, "profile": {"age": None, "sex": None},
@@ -2540,7 +2536,7 @@ def test_a_check_in_and_a_plan_build_never_run_at_the_same_time(backend_db, monk
     plan_id = new_id()
     database.batch([plan_row(plan_id, sub)] + [
         workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")])
-    _connect_both_accounts(database, sub)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
     started = []
 
     def call(method, path, body=None):

@@ -115,31 +115,24 @@ export default function Generating() {
     if (!notSynced) void openToday();
   }, [state, notSynced, activateNewPlan, openToday, goal, runDays]);
 
-  if (state === 'planExists') {
+  if (state === 'planExists' || state === 'accountsMissing') {
     return (
       <Screen>
         <ServerLoadState
           state="empty"
-          empty={{
-            title: 'You already have a plan',
-            message: 'Cadence builds one plan at a time. Your current plan is on Today.',
-            action: { label: 'Go to Today', onPress: () => void openToday() },
-          }}
-        />
-      </Screen>
-    );
-  }
-
-  if (state === 'accountsMissing') {
-    return (
-      <Screen>
-        <ServerLoadState
-          state="empty"
-          empty={{
-            title: 'Connect your accounts first',
-            message: 'Cadence needs your COROS and Speediance logins before it builds your plan.',
-            action: { label: 'Connect accounts', onPress: () => router.replace('/onboarding/accounts') },
-          }}
+          empty={
+            state === 'planExists'
+              ? {
+                  title: 'You already have a plan',
+                  message: 'Cadence builds one plan at a time. Your current plan is on Today.',
+                  action: { label: 'Go to Today', onPress: () => void openToday() },
+                }
+              : {
+                  title: 'Connect your accounts first',
+                  message: 'Cadence needs your COROS and Speediance logins before it builds your plan.',
+                  action: { label: 'Connect accounts', onPress: () => router.replace('/onboarding/accounts') },
+                }
+          }
         />
       </Screen>
     );
