@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollViewProps, View } from 'react-native';
+import { ScrollViewProps } from 'react-native';
 import { ScreenScroll } from './Screen';
 import { KeyboardLift } from './KeyboardLift';
 
@@ -22,7 +22,7 @@ export function FooterScreen({ header, footer, children, contentContainerStyle }
       <ScreenScroll style={{ flex: 1 }} contentContainerStyle={contentContainerStyle} automaticallyAdjustKeyboardInsets={false}>
         {children}
       </ScreenScroll>
-      <View>{footer}</View>
+      {footer}
     </KeyboardLift>
   );
 }
