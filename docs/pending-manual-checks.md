@@ -422,3 +422,18 @@ In the Simulator on an iPhone SE and a large iPhone (e.g. 16 Pro Max), screensho
 3. [ ] **About you (onboarding step 1).** Tap Height → the page scrolls it up so it and Continue (just above the keyboard) both show. Steps 2 and 3 look as before with the keyboard closed.
 4. [ ] **How did it feel?** Tap the note → Save feedback sits above the keyboard.
 5. [ ] **Shoes.** Settings → shoes → tap Already run → the save button sits above the keyboard.
+
+## Invite-only sign-up (CAD-110)
+
+Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_client_id> --username <email> --password <password> --user-attributes Name=email,Value=<email>` (then `confirm-sign-up` with the emailed code).
+
+1. [ ] **Before merging:** add `CADENCE_INVITED_EMAILS` (Jas's email) to the `cadence/prod` secret. Without it every server call gets 403 after the release.
+2. [ ] **A stranger is refused.** After the release, sign up with an uninvited email → refused with `not invited`, and no email arrives.
+3. [ ] **An invited throwaway gets in.** Add a throwaway email to `CADENCE_INVITED_EMAILS`, sign up → the code arrives; after the code and a login, `/me` returns an empty profile. Stop at onboarding; don't build a plan (it would sync onto Jas's COROS). While the throwaway `users` row exists, by-hand commands need `--user-id`.
+4. [ ] **Cold sign-up is fast.** Time a sign-up after the trigger has been idle a while (a cold start): well under 5 s (Cognito's limit). The `cadence-sign-up` logs show only `sign-up: allowed` or `sign-up: refused`.
+5. [ ] **Already registered.** Sign up with Jas's email → Cognito answers `UsernameExistsException` (not a pretend success).
+6. [ ] **Password rules.** `aws cognito-idp describe-user-pool --user-pool-id <user_pool_id>` → the password policy is at least 10 characters with no other required character types (or note what else it demands, for the app's rules line).
+7. [ ] **Clean up right after check 3, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`) and its `users` row, then remove the throwaway email from `CADENCE_INVITED_EMAILS`.
+8. [ ] **Jas is untouched.** Log in to the app as Jas → Today and Plan show her data as before.
+9. [ ] **After the release:** remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod`.
+10. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), update the lines saying the app's server serves "exactly one user": it now serves any invited email, and the nightly check and reminders run per person.

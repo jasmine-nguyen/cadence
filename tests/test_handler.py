@@ -487,7 +487,7 @@ def test_api_handler_turns_an_http_api_event_into_a_json_response_and_never_show
 
     database = backend_db[0]
     db.apply_migrations(database)
-    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     claims = _allowed_claims()
     sub = claims["sub"]
@@ -524,7 +524,7 @@ def test_api_handler_gives_503_with_a_fixed_body_when_the_secret_or_turso_fails(
         fake_secrets_manager.install(monkeypatch, error=RuntimeError("AccessDenied"))
 
     def turso_down():
-        _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+        _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
         down = _BrokenDatabase(TursoError("turso-detail-not-for-the-app"))
         monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: down)
 
@@ -545,7 +545,7 @@ def test_api_handler_logs_the_error_type_and_rereads_the_secret_after_an_outage(
     database = backend_db[0]
     db.apply_migrations(database)
     calls = fake_secrets_manager.install(
-        monkeypatch, response={"SecretString": json.dumps({"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})}
+        monkeypatch, response={"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": API_EMAIL})}
     )
     claims = _allowed_claims()
 
@@ -572,7 +572,7 @@ def test_api_handler_decodes_a_base64_body_and_refuses_bad_base64(backend_db, mo
     # [A3] API Gateway base64-encodes some bodies; the route must get the parsed JSON.
     from backend.handler import api_handler
 
-    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: backend_db[0])
     seen = []
 
@@ -593,7 +593,7 @@ def test_api_handler_decodes_a_base64_body_and_refuses_bad_base64(backend_db, mo
     assert seen == [{"felt": "good"}]
 
 
-def test_api_handler_refuses_everyone_and_writes_nothing_when_the_secret_has_no_allowed_email(
+def test_api_handler_refuses_everyone_and_writes_nothing_when_the_secret_has_no_invited_emails(
     backend_db, monkeypatch
 ):
     # [A4] The key isn't in the secret yet: the safe side is 403, never "any verified login".
@@ -608,6 +608,113 @@ def test_api_handler_refuses_everyone_and_writes_nothing_when_the_secret_has_no_
 
     assert response["statusCode"] == 403
     assert database.execute("SELECT id FROM users") == []
+
+
+def test_api_handler_rereads_the_invite_list_once_when_a_login_is_not_on_the_saved_one(backend_db, monkeypatch):
+    # A warm instance saved the list before Jas invited someone: their first visit must not wait for a cold start.
+    from backend.handler import api_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    calls = fake_secrets_manager.install(monkeypatch, response=[
+        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": API_EMAIL})},
+        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": f"{API_EMAIL},partner@example.test"})},
+    ])
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    assert api_handler(_api_event(_allowed_claims()), None)["statusCode"] == 200
+    assert len(calls) == 1
+
+    partner = login_claims(new_id(), "partner@example.test")
+    assert api_handler(_api_event(partner), None)["statusCode"] == 200
+    assert len(calls) == 2
+    assert {"id": partner["sub"]} in database.execute("SELECT id FROM users")
+
+    # Still not on the list after the re-read: refused, no row.
+    stranger = login_claims(new_id(), "stranger@example.test")
+    assert api_handler(_api_event(stranger), None)["statusCode"] == 403
+    assert len(calls) == 3
+    assert len(database.execute("SELECT id FROM users")) == 2
+
+
+def _sign_up_event(email):
+    """A Cognito pre-sign-up event (`PreSignUp_SignUp`), as the user pool sends it."""
+    return {
+        "version": "1",
+        "triggerSource": "PreSignUp_SignUp",
+        "region": "ap-southeast-2",
+        "userPoolId": "ap-southeast-2_Example",
+        "userName": new_id(),
+        "callerContext": {"awsSdkVersion": "aws-sdk-unknown", "clientId": "example-client"},
+        "request": {"userAttributes": {"email": email}, "validationData": None},
+        "response": {"autoConfirmUser": False, "autoVerifyEmail": False, "autoVerifyPhone": False},
+    }
+
+
+def test_sign_up_lets_in_only_invited_emails_reads_each_new_invite_and_logs_only_the_outcome(monkeypatch, capsys):
+    from backend.handler import pre_sign_up_handler
+
+    partner = "Partner@Example.test"
+    stranger = "stranger@example.test"
+    calls = fake_secrets_manager.install(monkeypatch, response=[
+        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": API_EMAIL})},
+        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": f"{API_EMAIL}, partner@example.test"})},
+    ])
+
+    # Not on the list yet: refused before Cognito sends a code, with the fixed refusal text.
+    with pytest.raises(Exception) as refused:
+        pre_sign_up_handler(_sign_up_event(partner), None)
+    assert "not invited" in str(refused.value)
+    assert "sign-up: refused" in capsys.readouterr().out
+
+    # Jas adds the email to the secret: the next sign-up sees it on the same warm instance (any case),
+    # and the event goes back unchanged, so the code is still emailed.
+    allowed_event = _sign_up_event(partner)
+    unchanged = json.loads(json.dumps(allowed_event))
+    assert pre_sign_up_handler(allowed_event, None) == unchanged
+    assert "sign-up: allowed" in capsys.readouterr().out
+    assert len(calls) == 2
+
+    with pytest.raises(Exception) as stranger_refused:
+        pre_sign_up_handler(_sign_up_event(stranger), None)
+    assert "not invited" in str(stranger_refused.value)
+
+    # The secret can't be read: a fixed error that isn't the refusal, so the app doesn't say "not invited".
+    secrets.clear_cache()
+    fake_secrets_manager.install(monkeypatch, error=RuntimeError("AccessDenied secret-detail"))
+    with pytest.raises(RuntimeError) as unavailable:
+        pre_sign_up_handler(_sign_up_event(partner), None)
+    assert str(unavailable.value) == "sign-up unavailable"
+
+    out, err = capsys.readouterr()
+    assert "sign-up: unavailable" in out + err
+    shown = out + err + str(refused.value) + str(stranger_refused.value) + str(unavailable.value)
+    for private in (partner, partner.lower(), stranger, API_EMAIL, "secret-detail"):
+        assert private not in shown
+
+
+def test_sign_up_refuses_with_the_not_invited_text_when_the_email_or_the_invite_list_is_missing(monkeypatch):
+    # [A1] Odd events or a secret without the key are refusals Cognito passes on as "not invited", never a crash
+    # (a KeyError would read as "something went wrong" in the app) and never an allowed sign-up.
+    from backend.handler import pre_sign_up_handler
+
+    no_email = _sign_up_event(API_EMAIL)
+    del no_email["request"]["userAttributes"]["email"]
+    no_request = _sign_up_event(API_EMAIL)
+    del no_request["request"]
+    blank_email = _sign_up_event("")
+    cases = [
+        # (what's missing, secret, event)
+        ("no invite list in the secret", {"TURSO_DATABASE_URL": ""}, _sign_up_event(API_EMAIL)),
+        ("only blanks in the invite list", {"CADENCE_INVITED_EMAILS": " , ,"}, blank_email),
+        ("no email attribute", {"CADENCE_INVITED_EMAILS": API_EMAIL}, no_email),
+        ("no request", {"CADENCE_INVITED_EMAILS": API_EMAIL}, no_request),
+    ]
+    for case, secret, event in cases:
+        secrets.clear_cache()
+        _install_api_secret(monkeypatch, secret)
+        with pytest.raises(Exception) as refused:
+            pre_sign_up_handler(event, None)
+        assert str(refused.value) == "not invited", case
 
 
 def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
@@ -630,7 +737,7 @@ def test_api_handler_saves_a_login_only_after_a_real_sign_in_and_maps_each_failu
 
     database = backend_db[0]
     db.apply_migrations(database)
-    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL, **KEY_SECRETS})
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL, **KEY_SECRETS})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     claims = _allowed_claims()
     assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
@@ -692,7 +799,7 @@ def test_api_handler_refuses_a_login_save_with_503_before_signing_in_when_the_lo
 
     database = backend_db[0]
     db.apply_migrations(database)
-    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})  # no CADENCE_CREDS_KEY
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})  # no CADENCE_CREDS_KEY
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     claims = _allowed_claims()
     assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
@@ -712,7 +819,7 @@ def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only
 
     database = backend_db[0]
     db.apply_migrations(database)
-    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
     invokes = _install_fake_lambda(monkeypatch)
     monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
@@ -758,7 +865,7 @@ def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_la
 
     database = backend_db[0]
     db.apply_migrations(database)
-    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
     invokes = _install_fake_lambda(monkeypatch)
     monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)

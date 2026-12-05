@@ -16,8 +16,8 @@ The main Terraform stack:
 - An empty Secrets Manager secret. Values are set via CLI/console, never in
   Terraform, so they stay out of code and state.
 - CloudWatch logs.
-- The app's server (`api.tf`): a Cognito user pool (email + password, accounts
-  created by an admin only; emailed code for password reset; deletion-protected) and its app client (no secret), an HTTP API whose
+- The app's server (`api.tf`): a Cognito user pool (email + password, self
+  sign-up for invited emails only; emailed code for sign-up and password reset; deletion-protected) and its app client (no secret), an HTTP API whose
   single `$default` route has a JWT authorizer, and a second Lambda,
   `cadence-api` (same zip, handler `backend.handler.api_handler`). Outputs
   `api_url`, `user_pool_id` and `user_pool_client_id` aren't secret; the app's
@@ -37,6 +37,11 @@ The main Terraform stack:
   through Expo's push service to each whose reminder time (in their own time
   zone) falls in that quarter hour; one failed push doesn't stop the others. Its role writes its logs and reads
   the secret only. No retries: the next tick is 15 minutes away.
+- The sign-up guard (`sign_up.tf`): a fifth Lambda, `cadence-sign-up` (same zip,
+  handler `backend.handler.pre_sign_up_handler`, 5s, Cognito's limit), the user
+  pool's pre-sign-up trigger. It refuses any email not in the secret's
+  `CADENCE_INVITED_EMAILS` before a code is sent, and logs the outcome only. Its
+  role writes its logs and reads the secret only; Cognito may invoke it.
 
 - Alerts: an SNS topic emailing Jas, an alarm on failed runs, and a US$5
   monthly Cadence-only budget (see Alerts).
