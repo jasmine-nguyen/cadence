@@ -152,6 +152,14 @@ def melbourne_happen_day(offset):
     return int(_ymd(offset))
 
 
+class FakeCorosAPIError(ValueError):
+    """coros-mcp's CorosAPIError: a non-success result code, kept on `code`; the message may quote COROS."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 class FakeCorosCalendar:
     PLAN_ID = 987654
 
@@ -333,7 +341,7 @@ class FakeCorosCalendar:
         api.fetch_activity_detail = fetch_activity_detail
         api.fetch_daily_records = fetch_daily_records
         api.remove_scheduled_workout = remove_scheduled_workout
-        api.CorosAPIError = type("CorosAPIError", (Exception,), {})
+        api.CorosAPIError = FakeCorosAPIError
         pkg.coros_api = api
         monkeypatch.setitem(sys.modules, "coros_mcp", pkg)
         monkeypatch.setitem(sys.modules, "coros_mcp.coros_api", api)

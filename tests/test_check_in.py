@@ -14,11 +14,11 @@ from backend import check_in
 from backend.planned_workouts import plan_week
 from tests.support.core_rows import new_id, plan_week_row, save_adjustment, seed_user_with_plan, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall
-from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
-from tests.support.fake_coros_api import COROS_CREDS, FakeCorosCalendar, easy_run_steps
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
+from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
 from tests.support.plan_replies import change, easy_run_workout
 
-CREDS = dict(COROS_CREDS, CLAUDE_API_KEY="sk-test-not-real", **KEY_SECRETS)  # the old shared COROS login: never used
+CREDS = dict(SECRET_WITH_OLD_LOGINS, CLAUDE_API_KEY="sk-test-not-real")
 # Wednesday 25 Nov, plan week 2 (the plan starts Mon 16 Nov); 12:00 in Melbourne.
 WEDNESDAY = date(2026, 11, 25)
 WEDNESDAY_NOON = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)

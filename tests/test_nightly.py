@@ -18,7 +18,6 @@ from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates
 from tests.support.core_rows import freeze_plan_read, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
-from tests.support.fake_coros_api import COROS_CREDS
 from tests.support.fake_coros_api import (
     BENCHMARK_EFFORT_CM,
     BENCHMARK_EFFORT_M,
@@ -33,9 +32,9 @@ from tests.support.fake_coros_api import (
     melbourne_happen_day,
 )
 from tests.support.repo import REPO_ROOT
-from tests.support.account_logins import KEY_SECRETS as _KEY_SECRETS, store_logins_from
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, store_logins_from
 
-CREDS = dict(COROS_CREDS, **_KEY_SECRETS)  # the secret: the old shared COROS login plus the logins key
+CREDS = SECRET_WITH_OLD_LOGINS
 
 
 def _no_change_coach():
@@ -1734,6 +1733,30 @@ def test_cli_signs_in_to_coros_with_her_stored_login_never_the_secrets(backend_d
         assert exit_info.value.code == 1
         assert capsys.readouterr().err.strip() == "error: run_nightly: COROS credentials missing"
         assert coros.login_calls == []  # no fallback to the secret's login
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["her GM2 login is stored", "no GM2 login stored"])
+def test_cli_gives_the_night_her_stored_speediance_login_never_the_secrets(backend_db, monkeypatch, stored):
+    # [A3] the GM2 push and the machine read use the night's creds: a shared GM2 must never reach Jas's account
+    from tests.support.account_logins import STORED_COROS, STORED_SPEEDIANCE, store_login
+
+    database = backend_db[0]
+    user_id, _ = _a_run_in_two_days(database)
+    store_login(database, user_id, "coros", STORED_COROS)
+    if stored:
+        store_login(database, user_id, "speediance", STORED_SPEEDIANCE)
+    nightly = _install_cli(monkeypatch, database, store_logins=False)
+    old_gm2 = {"SPEEDIANCE_EMAIL": "jas.gm2@example.com", "SPEEDIANCE_PASSWORD": "old-gm2-pw", "SPEEDIANCE_REGION": "Global"}
+    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, **old_gm2))
+    seen = []
+    monkeypatch.setattr(nightly, "run_nightly", lambda database, creds, *args, **kwargs: seen.append(creds))
+
+    nightly.main([])
+
+    [creds] = seen
+    gm2 = {k: v for k, v in creds.items() if k.startswith("SPEEDIANCE_")}
+    assert gm2 == ({"SPEEDIANCE_EMAIL": STORED_SPEEDIANCE["email"], "SPEEDIANCE_PASSWORD": STORED_SPEEDIANCE["password"],
+                    "SPEEDIANCE_REGION": STORED_SPEEDIANCE["region"]} if stored else {})
 
 
 @pytest.mark.parametrize("two_users", [False, True], ids=["no users", "two users"])

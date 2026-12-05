@@ -80,3 +80,54 @@ def test_a_stored_login_read_with_a_wrong_or_missing_key_or_moved_to_another_per
         assert str(raised.value) == message
         assert raised.value.__cause__ is None  # nothing chained: a decrypt error could carry the token
         assert raised.value.__context__ is None or raised.value.__suppress_context__
+
+
+def test_copy_from_secret_copies_only_what_the_secret_holds_and_a_dry_run_saves_nothing(backend_db, monkeypatch, capsys):
+    # [A1] a service missing from the secret is reported and left unstored; --dry-run stores nothing;
+    # a missing region takes the service's default; a rerun replaces the stored password.
+    from backend import account_logins
+
+    database = backend_db[0]
+    jas = new_user(database)
+    secret = {**KEY_SECRETS, "COROS_EMAIL": SECRET["COROS_EMAIL"], "COROS_PASSWORD": SECRET["COROS_PASSWORD"],
+              "SPEEDIANCE_EMAIL": SECRET["SPEEDIANCE_EMAIL"]}  # no COROS region, no Speediance password
+    monkeypatch.setattr(account_logins, "get_secrets", lambda: dict(secret))
+    monkeypatch.setattr(account_logins, "connect", lambda secrets: database)
+
+    account_logins.main(["copy-from-secret", "--dry-run"])
+    assert capsys.readouterr().out.splitlines() == ["coros: would copy", "speediance: not in secret"]
+    assert database.execute("SELECT * FROM account_logins") == []
+
+    account_logins.main(["copy-from-secret"])
+    assert capsys.readouterr().out.splitlines() == ["coros: copied", "speediance: not in secret"]
+    creds = account_logins.user_credentials(database, KEY_SECRETS, jas)
+    assert {k: v for k, v in creds.items() if k.startswith(("COROS_", "SPEEDIANCE_"))} == {
+        "COROS_EMAIL": SECRET["COROS_EMAIL"], "COROS_PASSWORD": SECRET["COROS_PASSWORD"], "COROS_REGION": "us"}
+
+    secret["COROS_PASSWORD"] = "n3w-C0r0s-Pass!"
+    account_logins.main(["copy-from-secret"])
+    assert account_logins.user_credentials(database, KEY_SECRETS, jas)["COROS_PASSWORD"] == "n3w-C0r0s-Pass!"
+
+
+def test_copy_from_secret_without_the_logins_key_exits_1_with_fixed_text_and_stores_nothing(
+    backend_db, monkeypatch, capsys
+):
+    # [A2]
+    import pytest
+
+    from backend import account_logins
+
+    database = backend_db[0]
+    new_user(database)
+    secret = {k: v for k, v in SECRET.items() if k != "CADENCE_CREDS_KEY"}
+    monkeypatch.setattr(account_logins, "get_secrets", lambda: dict(secret))
+    monkeypatch.setattr(account_logins, "connect", lambda secrets: database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        account_logins.main(["copy-from-secret"])
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == "error: copy logins: logins key missing"
+    assert not [value for value in LOGIN_VALUES if value in out + err]
+    assert database.execute("SELECT * FROM account_logins") == []

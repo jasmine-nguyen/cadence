@@ -19,10 +19,9 @@ from backend.db import TursoError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
-from tests.support.account_logins import KEY_SECRETS, STORED_SPEEDIANCE, store_login, store_logins_from
+from tests.support.account_logins import KEY_SECRETS, SECRET_WITH_OLD_LOGINS as SECRET, STORED_SPEEDIANCE
+from tests.support.account_logins import store_login, store_logins_from
 from tests.support.fake_coros_api import COROS_CREDS, melbourne_day
-
-SECRET = dict(COROS_CREDS, **KEY_SECRETS)  # the logins key, plus the old shared COROS login the night never uses
 from tests.support.login_claims import login_claims
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import ONBOARDING_BODY

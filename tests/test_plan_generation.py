@@ -663,6 +663,27 @@ def test_run_generation_asks_nothing_for_a_build_started_more_than_16_minutes_ag
     assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == []
 
 
+def test_run_generation_whose_stored_login_cant_be_read_ends_failed_before_asking_the_coach(backend_db, capsys):
+    # [A4] a missing logins key in the secret: the build fails with fixed text, no paid call, nothing saved
+    from backend import plan_generation_runs
+
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    store_login(database, user_id, "coros", STORED_COROS)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    client = FakeClient(text=json.dumps(sample_plan()))
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert client.calls == []
+    [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert run["status"] == "failed"
+    assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == []
+    err = capsys.readouterr().err
+    assert f"plan generation {run_id}: failed (AccountLoginsError); nothing was saved" in err
+    assert STORED_COROS["email"] not in err and STORED_COROS["password"] not in err
+
+
 # [A2] The app's answers map onto the planner goal: "none" and unknown injuries are dropped, a target date the app
 # might send is ignored (the goal's default length), strength defaults to 0 and health conditions are always empty.
 @pytest.mark.parametrize("goal_type, injuries, extra_goal, expected_injuries, weeks", [

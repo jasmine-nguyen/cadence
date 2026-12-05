@@ -80,12 +80,20 @@ def cli_environment(creds: dict[str, str], base_env=os.environ) -> dict[str, str
     return env
 
 
-def check_login(creds: dict[str, str], run: Runner = subprocess.run, timeout: int = 60) -> int:
+def check_login(
+    creds: dict[str, str], run: Runner = subprocess.run, timeout: int = 60, fresh_token_cache: bool = False
+) -> int:
     """Run `speediance-cli login` and return its exit code only; its output is dropped.
 
+    With `fresh_token_cache` the tool gets an empty token cache in a temp folder, removed afterwards, so a cached
+    token can't hide a wrong password and nothing is kept (checking a login before it's saved).
     Exit codes: 0 ok, 1 failure, 2 auth, 64 usage, 65 unknown exercise id or bad plan, 78 config.
     """
-    return _run(creds, ["login"], run, timeout).returncode
+    if not fresh_token_cache:
+        return _run(creds, ["login"], run, timeout).returncode
+    with tempfile.TemporaryDirectory(prefix="speediance-login-") as tmp:
+        base_env = {**os.environ, "SPEEDIANCE_TOKEN_CACHE": str(Path(tmp) / "token.json")}
+        return _run(creds, ["login"], run, timeout, base_env=base_env).returncode
 
 
 def get_library(creds: dict[str, str], run: Runner = subprocess.run, timeout: int = 120) -> list[LibraryExercise]:
@@ -117,11 +125,11 @@ def get_workouts(creds: dict[str, str], days: int, run: Runner = subprocess.run,
 
 
 def _run(
-    creds: dict[str, str], args: list[str], run: Runner, timeout: int, cwd: str | None = None
+    creds: dict[str, str], args: list[str], run: Runner, timeout: int, cwd: str | None = None, base_env=None
 ) -> subprocess.CompletedProcess:
     try:
         return run(
-            [cli_path(), *args], env=cli_environment(creds),
+            [cli_path(), *args], env=cli_environment(creds, os.environ if base_env is None else base_env),
             capture_output=True, text=True, timeout=timeout, cwd=cwd,
         )
     except subprocess.TimeoutExpired:

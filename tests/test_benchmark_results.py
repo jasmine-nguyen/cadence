@@ -5,8 +5,7 @@ import pytest
 
 from backend.workout_steps import coros_steps
 from tests.support.core_rows import seed_user_with_plan
-from tests.support.account_logins import KEY_SECRETS, store_logins_from
-from tests.support.fake_coros_api import COROS_CREDS
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
 from tests.support.fake_coros_api import (
     BENCHMARK_EFFORT_CM,
     BENCHMARK_EFFORT_M,
@@ -18,7 +17,7 @@ from tests.support.fake_coros_api import (
     melbourne_day,
 )
 
-CREDS = dict(COROS_CREDS, **KEY_SECRETS)  # the secret: the logins key and the old shared COROS login
+CREDS = SECRET_WITH_OLD_LOGINS
 
 
 def _laps(edit=None):
@@ -130,7 +129,7 @@ def test_the_command_prints_a_days_lap_layout_without_distances_and_saves_only_a
     )
     monkeypatch.setattr(benchmark_results, "connect", lambda secrets: database)
     monkeypatch.setattr(benchmark_results, "get_secrets", lambda: dict(CREDS))
-    store_logins_from(database, COROS_CREDS)
+    store_logins_from(database, STORED_LOGIN_KEYS)  # not the secret's old login, so the test can tell them apart
 
     def run(*flags):
         benchmark_results.main(["--date", day, "--user-id", user_id, *flags])
@@ -163,6 +162,7 @@ def test_the_command_prints_a_days_lap_layout_without_distances_and_saves_only_a
         "benchmark: would save",
     ]
     assert saved() == {"easy": None, "bench": None}
+    assert {c["email"] for c in coros.login_calls} == {STORED_COROS["email"]}  # [A6] never the secret's login
 
     for _ in range(2):  # a rerun saves the same value
         assert _by_run(run())["5-min benchmark"][-1] == "benchmark: saved"

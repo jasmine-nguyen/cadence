@@ -78,6 +78,23 @@ def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_
     assert "gm2-password" not in captured.out + captured.err
 
 
+def test_a_fresh_login_check_uses_an_empty_temp_token_cache_never_the_saved_one_and_keeps_nothing(
+    monkeypatch, tmp_path
+):
+    _fake_tool(monkeypatch, tmp_path)
+    for name, value in BASE_ENV.items():
+        monkeypatch.setenv(name, value)
+    cli = _FakeCli(returncode=2)
+
+    assert speediance_client.check_login(SECRET, run=cli, fresh_token_cache=True) == 2
+
+    cache = Path(cli.calls[0][1]["env"]["SPEEDIANCE_TOKEN_CACHE"])
+    saved_cache = Path(BASE_ENV["SPEEDIANCE_TOKEN_CACHE"]).parent
+    assert saved_cache not in cache.parents  # a cached token can't hide a wrong password
+    assert Path(tempfile.gettempdir()) in cache.parents
+    assert not cache.parent.parent.exists()  # the temp folder is gone afterwards
+
+
 def test_a_login_timeout_raises_a_fixed_error_without_the_captured_output(monkeypatch, tmp_path):
     _fake_tool(monkeypatch, tmp_path)
 

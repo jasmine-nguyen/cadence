@@ -1,11 +1,24 @@
 """Shared stored-login setup: a test `CADENCE_CREDS_KEY` and `store_login`, which saves one person's
 COROS or Speediance login in `account_logins` through the module's own save."""
 
+from tests.support.fake_coros_api import COROS_CREDS
+
 TEST_CREDS_KEY = "tZ9iX9FAqBpf0-B2C-POmys5s3AVAcmlKzhn85sKpWA="  # a Fernet key made for tests only
 KEY_SECRETS = {"CADENCE_CREDS_KEY": TEST_CREDS_KEY}
+# The secret as it is before the old keys are removed: the logins key plus the old shared COROS login, which no
+# sign-in may use.
+SECRET_WITH_OLD_LOGINS = {**COROS_CREDS, **KEY_SECRETS}
 
 STORED_COROS = {"email": "partner.coros@example.com", "password": "St0red-C0r0s-Pass!", "region": "eu"}
 STORED_SPEEDIANCE = {"email": "partner.gm2@example.com", "password": "St0red-Gym-Pass!", "region": "EU"}
+
+# The same logins as secret-style keys, for `store_logins_from`: distinct from any test secret's own login.
+STORED_LOGIN_KEYS = {
+    "COROS_EMAIL": STORED_COROS["email"], "COROS_PASSWORD": STORED_COROS["password"],
+    "COROS_REGION": STORED_COROS["region"],
+    "SPEEDIANCE_EMAIL": STORED_SPEEDIANCE["email"], "SPEEDIANCE_PASSWORD": STORED_SPEEDIANCE["password"],
+    "SPEEDIANCE_REGION": STORED_SPEEDIANCE["region"],
+}
 
 CONNECTED_AT = "2026-12-05T09:00:00+00:00"
 

@@ -12,12 +12,11 @@ import pytest
 
 from tests.support.core_rows import freeze_plan_read, new_id, plan_row, planned_dates, seed_user_with_plan, user_row
 from tests.support.core_rows import workout_row
-from tests.support.account_logins import KEY_SECRETS, store_logins_from
-from tests.support.fake_coros_api import COROS_CREDS
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
 
-CREDS = dict(COROS_CREDS, **KEY_SECRETS)  # the secret: the logins key and the old shared COROS login
+CREDS = SECRET_WITH_OLD_LOGINS
 
 
 def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
@@ -25,7 +24,7 @@ def _run_command(monkeypatch, database, *argv, get_secrets=lambda: dict(CREDS)):
 
     monkeypatch.setattr(plan_pause, "connect", lambda secrets: database)
     monkeypatch.setattr(plan_pause, "get_secrets", get_secrets)
-    store_logins_from(database, COROS_CREDS)
+    store_logins_from(database, STORED_LOGIN_KEYS)  # not the secret's old login, so a test can tell them apart
     monkeypatch.setattr(sys, "argv", ["plan_pause", *argv])
     plan_pause.main()
 
@@ -70,6 +69,7 @@ def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(ba
     _run_command(monkeypatch, database, "pause")
     assert _plan(database, plan_id) == ("paused", melbourne_day(0)), backend_name
     assert coros.names() == []
+    assert coros.login_calls[-1]["email"] == STORED_COROS["email"]  # [A6] her stored login, never the secret's
 
     # A second pause is refused: there's no active plan left.
     with pytest.raises(SystemExit) as exit_info:

@@ -229,11 +229,12 @@ returns a `dict[str, str]`:
   `.env.example`, then `chmod 600 .env`. `.env` is gitignored.
 
 The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
-`COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `CLAUDE_API_KEY`,
-`TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_API_ALLOWED_EMAIL` (the only
-login the app's server serves), `SPEEDIANCE_EMAIL` and `SPEEDIANCE_PASSWORD`, plus
-optional `SPEEDIANCE_REGION` (default `Global`) and `SPEEDIANCE_DEVICE_TYPE`
-(default `1`, the GM2's catalogue). Terraform creates it empty; set the value yourself:
+`CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_API_ALLOWED_EMAIL`
+(the only login the app's server serves), `CADENCE_CREDS_KEY` (encrypts the stored
+logins, below) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
+`COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
+`SPEEDIANCE_REGION` are read only by `copy-from-secret`, which stores them in the database; no
+sign-in uses them. Terraform creates it empty; set the value yourself:
 
 ```sh
 aws secretsmanager put-secret-value --secret-id cadence/prod --secret-string file://creds.json
@@ -789,8 +790,9 @@ run days, at most its strength days (cross training counts as one, so rest days
 never drop below the split's), never three runs in a row, and no leg strength
 next to a run. A week that fails gets status `invalid` with its problems (no retry).
 
-1. Copy `.env.example` (repo root) to `.env` and fill in `COROS_EMAIL`,
-   `COROS_PASSWORD`, `COROS_REGION` (`us`) and `CLAUDE_API_KEY`. Name the
+1. Copy `.env.example` (repo root) to `.env` and fill in `CADENCE_CREDS_KEY` and
+   `CLAUDE_API_KEY`. It signs in to COROS only with her stored login (see Stored COROS
+   and Speediance logins); without it, it exits 1 with a fixed message. Name the
    Claude key `CLAUDE_API_KEY`, never `ANTHROPIC_API_KEY`. `.env` is gitignored.
 2. From the repo root:
 
@@ -940,7 +942,7 @@ writes go through coros-mcp. See ADR-010 (decision records live in Jas's Obsidia
 ## Add and remove runs (`coros_client.py`)
 
 Writes go through coros-mcp's web login (never the mobile one). `CorosSession(creds)`
-(credentials from `get_secrets()`) signs in once for all its calls; the calendar
+(her stored login, from `user_credentials`) signs in once for all its calls; the calendar
 sync uses one per run (the nightly check passes it its own, so both share one sign-in):
 
 - `schedule_run(day, name, steps)` adds a heart-rate run named
