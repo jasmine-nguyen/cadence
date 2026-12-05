@@ -837,3 +837,45 @@ def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_l
                                                                    "reminder failed"), logged
         [row] = database.execute("SELECT push_token, reminder_sent_on FROM users WHERE id = ?", (user_id,))
         assert row == {"push_token": None if forgotten else token, "reminder_sent_on": "2026-12-03"}, logged
+
+
+def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id_and_fails_after(
+    backend_db, monkeypatch, capsys
+):
+    # [A3] the sent count still prints, the failure names only the short id, and the tick fails for the alarm.
+    import io
+
+    from backend import daily_reminder
+    from backend.handler import reminder_handler
+    from tests.support.core_rows import seed_user_with_plan
+
+    database = backend_db[0]
+    tokens = {}
+    for name in ("ok", "dead"):
+        user_id, _ = seed_user_with_plan(database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
+        tokens[name] = (user_id, f"ExponentPushToken[{name}]")
+        database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00', push_token = ? WHERE id = ?",
+                         (tokens[name][1], user_id))
+    _install_api_secret(monkeypatch, {})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    monkeypatch.setattr(daily_reminder, "datetime", frozen_datetime(datetime(2026, 12, 3, 7, 5, tzinfo=timezone.utc)))
+    pushed = []
+
+    class FakeExpo:  # Expo's push service: the outside boundary; the "dead" phone is no longer registered
+        def open(self, request, timeout):
+            token = json.loads(request.data)["to"]
+            pushed.append(token)
+            ticket = ({"status": "error", "details": {"error": "DeviceNotRegistered"}} if token == tokens["dead"][1]
+                      else {"status": "ok", "id": "ticket"})
+            return io.BytesIO(json.dumps({"data": ticket}).encode())
+
+    monkeypatch.setattr(daily_reminder, "_opener", FakeExpo())
+
+    with pytest.raises(RuntimeError, match="^reminder failed$"):
+        reminder_handler({"source": "schedule"}, None)
+
+    out, err = capsys.readouterr()
+    dead_user = tokens["dead"][0]
+    assert sorted(pushed) == sorted(token for _, token in tokens.values())
+    assert (out.splitlines(), err.splitlines()) == (
+        ["reminder: sent 1"], [f"reminder: failed [{dead_user[:8]}] (DeviceNotRegistered)"])
