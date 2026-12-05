@@ -1,6 +1,6 @@
 """The app's server addresses (`backend/app_api.py`), with no AWS involved.
 
-Seam: `handle_request(database, method, path, claims, body, allowed_email)`. Only the
+Seam: `handle_request(database, method, path, claims, body, invited_emails)`. Only the
 database is a real boundary here (`backend_db`: local SQLite and fake Turso).
 """
 
@@ -28,6 +28,7 @@ from tests.support.plan_goals import ONBOARDING_BODY
 from tests.support.strength_replies import sample_strength_workout
 
 JAS_EMAIL = "jas@example.test"
+INVITED = frozenset({JAS_EMAIL})
 
 
 def _claims(sub, email=JAS_EMAIL, verified="true"):
@@ -38,26 +39,31 @@ def _users(database):
     return database.execute("SELECT id, email FROM users ORDER BY id")
 
 
-def test_only_the_allowed_verified_login_gets_its_profile_and_the_user_comes_from_the_login(backend_db):
+def test_any_invited_verified_login_gets_its_own_profile_on_first_visit_and_strangers_are_refused(backend_db):
     database = backend_db[0]
     db.apply_migrations(database)
+    partner_email = "partner@example.test"
+    # The secret's list: comma-separated, any case, stray spaces and blanks.
+    invited = app_api.parse_invited_emails(" JAS@example.test, ,Partner@Example.Test ,")
+    assert invited == frozenset({JAS_EMAIL, partner_email})
+    assert app_api.parse_invited_emails("") == frozenset()
     sub = new_id()
 
     refused = [
-        # (what's wrong, claims, allowed_email, expected status, expected body)
-        ("no sub", {"email": JAS_EMAIL, "email_verified": "true"}, JAS_EMAIL, 401, None),
-        ("stranger", _claims(new_id(), email="stranger@example.test"), JAS_EMAIL, 403, {"error": "not allowed"}),
-        ("unverified email", _claims(sub, verified="false"), JAS_EMAIL, 403, {"error": "not allowed"}),
-        ("empty allow-list", _claims(sub), "", 403, {"error": "not allowed"}),
+        # (what's wrong, claims, invited_emails, expected status, expected body)
+        ("no sub", {"email": JAS_EMAIL, "email_verified": "true"}, invited, 401, None),
+        ("stranger", _claims(new_id(), email="stranger@example.test"), invited, 403, {"error": "not allowed"}),
+        ("unverified email", _claims(sub, verified="false"), invited, 403, {"error": "not allowed"}),
+        ("empty invite list", _claims(sub), frozenset(), 403, {"error": "not allowed"}),
     ]
-    for case, claims, allowed, status, body in refused:
-        response = handle_request(database, "GET", "/me", claims, None, allowed)
+    for case, claims, invited_emails, status, body in refused:
+        response = handle_request(database, "GET", "/me", claims, None, invited_emails=invited_emails)
         assert response.status == status, case
         if body is not None:
             assert response.body == body, case
     assert _users(database) == []
 
-    assert handle_request(database, "GET", "/nowhere", _claims(sub), None, JAS_EMAIL).status == 404
+    assert handle_request(database, "GET", "/nowhere", _claims(sub), None, invited_emails=invited).status == 404
 
     expected = {
         "id": sub,
@@ -76,20 +82,28 @@ def test_only_the_allowed_verified_login_gets_its_profile_and_the_user_comes_fro
         "injuries": None,
         "corosSyncedAt": None,  # no watch sync yet
     }
-    # The allow-list match ignores case; a user_id sent by the app is ignored.
+    # The first visit creates the row; a user_id sent by the app is ignored.
     first = handle_request(
-        database, "GET", "/me", _claims(sub), {"user_id": "someone-else"}, "JAS@example.test"
+        database, "GET", "/me", _claims(sub), {"user_id": "someone-else"}, invited_emails=invited
     )
     assert (first.status, first.body) == (200, expected)
-    second = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    second = handle_request(database, "GET", "/me", _claims(sub), None, invited_emails=invited)
     assert (second.status, second.body) == (200, expected)
-    assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
 
-    # A new login with the same email (e.g. an old hand-made row) is refused and changes nothing.
-    other_sub = new_id()
-    conflict = handle_request(database, "GET", "/me", _claims(other_sub), None, JAS_EMAIL)
+    # A second invitee gets an empty profile of their own, keyed by their login.
+    partner_sub = new_id()
+    partner = handle_request(
+        database, "GET", "/me", _claims(partner_sub, email=partner_email), None, invited_emails=invited
+    )
+    assert (partner.status, partner.body) == (200, {**expected, "id": partner_sub, "email": partner_email})
+    assert sorted((row["id"], row["email"]) for row in _users(database)) == sorted(
+        [(sub, JAS_EMAIL), (partner_sub, partner_email)]
+    )
+
+    # A new login with an email already on a profile (e.g. an old hand-made row) is refused and changes nothing.
+    conflict = handle_request(database, "GET", "/me", _claims(new_id()), None, invited_emails=invited)
     assert (conflict.status, conflict.body) == (409, {"error": "profile conflict"})
-    assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
+    assert len(_users(database)) == 2
 
 
 def test_a_route_with_a_named_segment_gets_it_as_a_path_param(backend_db, monkeypatch):
@@ -103,10 +117,10 @@ def test_a_route_with_a_named_segment_gets_it_as_a_path_param(backend_db, monkey
     monkeypatch.setitem(app_api.ROUTES, "GET /workouts/{id}", get_workout)
     sub = new_id()
 
-    assert handle_request(database, "GET", "/workouts/w-42", _claims(sub), None, JAS_EMAIL).status == 200
+    assert handle_request(database, "GET", "/workouts/w-42", _claims(sub), None, INVITED).status == 200
     assert seen == [({"id": "w-42"}, sub)]
     for path in ("/workouts", "/workouts/w-42/skip", "/workouts/"):
-        assert handle_request(database, "GET", path, _claims(sub), None, JAS_EMAIL).status == 404, path
+        assert handle_request(database, "GET", path, _claims(sub), None, INVITED).status == 404, path
 
 
 def test_a_hand_made_row_whose_email_differs_only_in_case_gives_409_and_the_nightly_job_keeps_one_user(backend_db):
@@ -118,7 +132,7 @@ def test_a_hand_made_row_whose_email_differs_only_in_case_gives_409_and_the_nigh
         ("Jas@Example.Test",),
     )
 
-    response = handle_request(database, "GET", "/me", _claims(new_id()), None, JAS_EMAIL)
+    response = handle_request(database, "GET", "/me", _claims(new_id()), None, INVITED)
 
     assert (response.status, response.body) == (409, {"error": "profile conflict"})
     assert db.only_user_id(database) == "jas"
@@ -159,7 +173,7 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
         "splits": [],
     }
 
-    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL)
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, INVITED)
 
     assert listed.status == 200, backend_name
     assert listed.body["units"] == "km"
@@ -177,10 +191,10 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     }
 
     # A run's page: the same row. Another user's, a not-done or an unknown id is 404.
-    detail = handle_request(database, "GET", "/activities/aug-easy", _claims(sub), None, JAS_EMAIL)
+    detail = handle_request(database, "GET", "/activities/aug-easy", _claims(sub), None, INVITED)
     assert (detail.status, detail.body) == (200, {**aug_easy, "units": "km"})
     for workout_id in ("theirs", "missed", "planned", "nope"):
-        refused = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, JAS_EMAIL)
+        refused = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, INVITED)
         assert (refused.status, refused.body) == (404, {"error": "not found"}), workout_id
 
 
@@ -197,7 +211,7 @@ def test_a_user_with_no_done_runs_or_no_profile_row_gets_zero_totals_in_km_and_n
     }
 
     for user in (sub, no_row):
-        listed = handle_request(database, "GET", "/activities", _claims(user), None, JAS_EMAIL)
+        listed = handle_request(database, "GET", "/activities", _claims(user), None, INVITED)
         assert (listed.status, listed.body) == (200, empty), user
 
 
@@ -223,7 +237,7 @@ def test_activity_times_paces_and_months_are_right_at_their_boundaries(backend_d
         for wid, started, seconds, km, hr, _ in rows
     ])
 
-    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL).body
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, INVITED).body
 
     # 3600 + 3599 + 1830 + 600 s = 9629 s = 160.48 min, shown as 2:40.
     assert listed["summary"] == {"runs": 4, "totalKm": "13.0", "totalDistance": "13.0", "movingTime": "2:40"}
@@ -248,7 +262,7 @@ def test_a_runs_page_shows_its_saved_per_km_splits_with_a_short_last_split_marke
                     actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(saved_splits)),
     ])
 
-    detail = handle_request(database, "GET", "/activities/split-run", _claims(sub), None, JAS_EMAIL)
+    detail = handle_request(database, "GET", "/activities/split-run", _claims(sub), None, INVITED)
 
     assert detail.status == 200
     shown = [(s["label"], s["time"], s.get("partial", False)) for s in detail.body["splits"]]
@@ -256,7 +270,7 @@ def test_a_runs_page_shows_its_saved_per_km_splits_with_a_short_last_split_marke
     assert [s["ratio"] for s in detail.body["splits"]] == pytest.approx([620 / 650, 1.0, 600 / 650], abs=0.01)
 
     # The list's rows stay light: splits are only on the run's page.
-    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL).body
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, INVITED).body
     assert listed["months"][0]["activities"][0]["splits"] == []
 
 
@@ -284,7 +298,7 @@ def test_with_units_set_to_miles_activities_show_miles_and_a_runs_page_is_re_cut
                     actual_distance_km=1.0, actual_avg_hr=130),
     ])
 
-    listed = handle_request(database, "GET", "/activities", _claims(sub), None, JAS_EMAIL)
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, INVITED)
 
     assert listed.status == 200
     assert listed.body["units"] == "mi"
@@ -295,7 +309,7 @@ def test_with_units_set_to_miles_activities_show_miles_and_a_runs_page_is_re_cut
 
     pages = {}
     for workout_id in ("long", "short", "no-splits"):
-        detail = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, JAS_EMAIL)
+        detail = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, INVITED)
         assert detail.status == 200, workout_id
         assert detail.body["units"] == "mi", workout_id
         pages[workout_id] = detail.body
@@ -325,8 +339,8 @@ def test_activities_follow_the_units_saved_through_patch_me_and_switching_back_r
     ])
 
     def replies(user):
-        listed = handle_request(database, "GET", "/activities", _claims(user), None, JAS_EMAIL).body
-        detail = handle_request(database, "GET", f"/activities/run-{user}", _claims(user), None, JAS_EMAIL).body
+        listed = handle_request(database, "GET", "/activities", _claims(user), None, INVITED).body
+        detail = handle_request(database, "GET", f"/activities/run-{user}", _claims(user), None, INVITED).body
         return listed, detail
 
     km_list, km_detail = replies(sub)
@@ -364,7 +378,7 @@ def test_a_mile_split_near_a_whole_mile_never_reads_dot_zero_zero_or_one_point_z
                     actual_splits_json=json.dumps(splits)),
     ])
 
-    shown = handle_request(database, "GET", "/activities/run", _claims(sub), None, JAS_EMAIL).body["splits"]
+    shown = handle_request(database, "GET", "/activities/run", _claims(sub), None, INVITED).body["splits"]
 
     assert [s["label"] for s in shown[:full_miles]] == [str(n) for n in range(1, full_miles + 1)]
     assert not any(s["partial"] for s in shown[:full_miles])
@@ -377,12 +391,12 @@ def _jas_with_a_profile(database, monkeypatch, instant):
     db.apply_migrations(database)
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(instant))
     sub = new_id()
-    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
     return sub
 
 
 def _today(database, sub):
-    response = handle_request(database, "GET", "/today", _claims(sub), None, JAS_EMAIL)
+    response = handle_request(database, "GET", "/today", _claims(sub), None, INVITED)
     assert response.status == 200
     return response.body
 
@@ -416,7 +430,7 @@ def test_me_and_today_reply_with_the_last_watch_sync_time(backend_db, monkeypatc
 
     database.execute("UPDATE users SET coros_synced_at = ? WHERE id = ?", ("2026-11-24T11:04:00+00:00", sub))
 
-    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    me = handle_request(database, "GET", "/me", _claims(sub), None, INVITED)
     assert me.body["corosSyncedAt"] == "2026-11-24T11:04:00+00:00"
     assert _today(database, sub)["corosSyncedAt"] == "2026-11-24T11:04:00+00:00"
 
@@ -525,7 +539,7 @@ def test_today_refuses_a_strangers_login_and_writes_no_row(backend_db):
         ("unverified email", _claims(new_id(), verified="false")),
     ]:
         for path in ("/today", "/plan"):  # [A1] GET /plan refuses the same logins
-            response = handle_request(database, "GET", path, claims, None, JAS_EMAIL)
+            response = handle_request(database, "GET", path, claims, None, INVITED)
             assert (response.status, response.body) == (403, {"error": "not allowed"}), (case, path)
     assert _users(database) == []
 
@@ -809,7 +823,7 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
 
 
 def _workout(database, sub, workout_id):
-    return handle_request(database, "GET", f"/workouts/{workout_id}", _claims(sub), None, JAS_EMAIL)
+    return handle_request(database, "GET", f"/workouts/{workout_id}", _claims(sub), None, INVITED)
 
 
 def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_steps_as_blocks(
@@ -924,7 +938,7 @@ def test_workout_detail_can_skip_only_a_planned_run_of_an_active_plan_from_her_l
 
 
 def _skip(database, workout_id, body, claims):
-    return handle_request(database, "POST", f"/workouts/{workout_id}/skip", claims, body, JAS_EMAIL)
+    return handle_request(database, "POST", f"/workouts/{workout_id}/skip", claims, body, INVITED)
 
 
 def test_workout_detail_says_todays_run_is_on_the_watch_only_once_synced(backend_db, monkeypatch):
@@ -1100,13 +1114,13 @@ def test_a_skip_of_a_replaced_unplanned_or_finished_plan_run_or_with_no_body_is_
 
 
 def _me(database, sub):
-    response = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    response = handle_request(database, "GET", "/me", _claims(sub), None, INVITED)
     assert response.status == 200
     return response.body
 
 
 def _patch_me(database, claims, body):
-    return handle_request(database, "PATCH", "/me", claims, body, JAS_EMAIL)
+    return handle_request(database, "PATCH", "/me", claims, body, INVITED)
 
 
 def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreign_changes_save_nothing(
@@ -1168,7 +1182,7 @@ def test_her_phone_registers_for_reminders_and_sign_out_clears_it_without_the_to
     token = "ExponentPushToken[abcDEF123_-xyz]"
 
     def put(body, claims=None):
-        return handle_request(database, "PUT", "/me/push-token", claims or _claims(sub), body, JAS_EMAIL)
+        return handle_request(database, "PUT", "/me/push-token", claims or _claims(sub), body, INVITED)
 
     def saved_token():
         [row] = database.execute("SELECT push_token FROM users WHERE id = ?", (sub,))
@@ -1244,7 +1258,7 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
     sub, plan_id = new_id(), new_id()
     database.batch([user_row(sub)])
 
-    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body == {"state": "none"}
 
     # A 2-week plan from Mon 16 Nov. Week 2 has no saved name, only its phase.
     database.batch(
@@ -1272,7 +1286,7 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
         return [[(d["date"], d["kind"], d["status"]) for d in week["days"]] for week in reply["weeks"]]
 
     rest = "rest"
-    response = handle_request(database, "GET", "/plan", _claims(sub), {"user_id": "someone-else"}, JAS_EMAIL)
+    response = handle_request(database, "GET", "/plan", _claims(sub), {"user_id": "someone-else"}, INVITED)
     assert response.status == 200
     reply = response.body
     assert (reply["goalType"], reply["status"], reply["pausedOn"], reply["today"], reply["currentWeek"]) == (
@@ -1308,7 +1322,7 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
 
     # Paused from today: today's run and every later one is on hold; done and missed stay as they were.
     database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-18' WHERE id = ?", (plan_id,))
-    paused = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    paused = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
     assert (paused["status"], paused["pausedOn"]) == ("paused", "2026-11-18")
     assert [[(d, s) for d, k, s in week if k != rest] for week in days(paused)] == [
         [("2026-11-16", "done"), ("2026-11-17", "missed"), ("2026-11-18", "onhold"), ("2026-11-21", "onhold")],
@@ -1333,7 +1347,7 @@ def test_the_plan_reply_keeps_a_skipped_run_skipped_and_a_missed_run_missed(back
         ]
     )
 
-    reply = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    reply = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
     statuses = {d["date"]: d["status"] for d in reply["weeks"][0]["days"] if d["kind"] != "rest"}
     assert statuses == {"2026-11-16": "missed", "2026-11-17": "skipped"}
 
@@ -1358,7 +1372,7 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
         ]
     )
 
-    reply = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    reply = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
 
     assert [(w["number"], w["title"]) for w in reply["weeks"]] == [
         (1, "Ease back in"), (2, "Build the base"), (3, None), (4, None)
@@ -1380,13 +1394,13 @@ def test_plan_and_today_show_the_goal_date_and_the_plan_says_when_her_runs_go_pa
         workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800, status="replaced", workout_id=late_run),
     ])
 
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
     assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", False)
     assert _today(database, sub)["targetDate"] == "2026-11-29"
 
     # A resume moved a run past the goal: the stored date stays, and the Plan reply says the runs now go past it.
     database.execute("UPDATE workouts SET status = 'planned' WHERE id = ?", (late_run,))
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
     assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", True)
 
     # Paused, "where you left off" still carries the goal date.
@@ -1420,7 +1434,7 @@ def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span
     ]
     for case, instant, today, current_week, weeks_done in cases:
         monkeypatch.setattr(app_api, "datetime", frozen_datetime(instant))
-        reply = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body
+        reply = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
         assert (reply["today"], reply["currentWeek"], reply["totals"]["weeksDone"]) == (
             today, current_week, weeks_done), case
         assert [w["title"] for w in reply["weeks"]] == [None, None, None], case
@@ -1429,11 +1443,11 @@ def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span
         assert (reply["totals"]["sessionsDone"], reply["totals"]["minutesDone"]) == (1, 29), case
 
     database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
-    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body == {"state": "none"}
 
 
 def _plan_change(database, sub, action, body=None):
-    return handle_request(database, "POST", "/plan/" + action, _claims(sub), body, JAS_EMAIL)
+    return handle_request(database, "POST", "/plan/" + action, _claims(sub), body, INVITED)
 
 
 def _pause_state_and_planned_days(database, plan_id):
@@ -1506,7 +1520,7 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
     database.execute("UPDATE plans SET status = 'paused', paused_on = NULL WHERE id = ?", (plan_id,))
     assert _plan_change(database, sub, "resume").body == {"error": "can't resume"}
     stranger = handle_request(
-        database, "POST", "/plan/resume", _claims(new_id(), email="stranger@example.test"), None, JAS_EMAIL)
+        database, "POST", "/plan/resume", _claims(new_id(), email="stranger@example.test"), None, INVITED)
     assert stranger.status == 403
 
 
@@ -1584,7 +1598,7 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 
     def post(workout_id, body, claims=None):
         path = "/".join(["", "workouts", workout_id, "feedback"])
-        return handle_request(database, "POST", path, claims or _claims(sub), body, JAS_EMAIL)
+        return handle_request(database, "POST", path, claims or _claims(sub), body, INVITED)
 
     refused = [
         # (case, workout id, body, expected status, expected body)
@@ -1615,12 +1629,12 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
     assert (second.status, second.body) == (200, {"felt": "hard", "note": note, "nextUp": next_up})
     assert _feedback_rows(database) == [{"workout_id": "done-today", "felt": "hard", "note": note}]
 
-    detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, JAS_EMAIL)
+    detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED)
     assert (detail.status, detail.body["felt"]) == (200, "hard")
 
 
 def _reschedule(database, sub, workout_id, body):
-    return handle_request(database, "POST", f"/workouts/{workout_id}/reschedule", _claims(sub), body, JAS_EMAIL)
+    return handle_request(database, "POST", f"/workouts/{workout_id}/reschedule", _claims(sub), body, INVITED)
 
 
 def _live_runs(database, plan_id):
@@ -1790,7 +1804,7 @@ def test_a_move_of_a_run_she_cant_move_or_that_breaks_the_weeks_rules_saves_noth
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
     # [A5] No plan: the Plan reply has no earliest move day.
-    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body == {"state": "none"}
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body == {"state": "none"}
     plan_id, stranger, stranger_plan = new_id(), new_id(), new_id()
     database.batch([
         plan_row(plan_id, sub),
@@ -1845,7 +1859,7 @@ def test_a_move_of_a_run_she_cant_move_or_that_breaks_the_weeks_rules_saves_noth
     assert copy == {"scheduled_date": "2026-12-04", "status": "planned", "coros_name": None}
 
     # [A5] The Plan, pause and resume replies all carry the earliest move day.
-    assert handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL).body["earliestChangeDate"] == (
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body["earliestChangeDate"] == (
         "2026-12-03")
     assert _plan_change(database, sub, "pause", {"duration": "until-resume"}).body["earliestChangeDate"] == "2026-12-03"
     assert _plan_change(database, sub, "resume").body["earliestChangeDate"] == "2026-12-03"
@@ -1916,7 +1930,7 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
 
 
 def _mark_done(database, sub, workout_id):
-    return handle_request(database, "POST", f"/workouts/{workout_id}/done", _claims(sub), None, JAS_EMAIL)
+    return handle_request(database, "POST", f"/workouts/{workout_id}/done", _claims(sub), None, INVITED)
 
 
 def _strength_status(database, strength_id):
@@ -2116,11 +2130,11 @@ def test_a_run_moved_onto_any_saved_strength_day_is_refused_but_a_skipped_leg_da
 
 
 def _add_run(database, sub, body):
-    return handle_request(database, "POST", "/workouts", _claims(sub), body, JAS_EMAIL)
+    return handle_request(database, "POST", "/workouts", _claims(sub), body, INVITED)
 
 
 def _plan(database, sub):
-    response = handle_request(database, "GET", "/plan", _claims(sub), None, JAS_EMAIL)
+    response = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED)
     assert response.status == 200
     return response.body
 
@@ -2334,14 +2348,14 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
     started = []
 
     def post(body, starter=started.append):
-        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, JAS_EMAIL,
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                               start_plan_generation=starter)
 
     def get():
-        return handle_request(database, "GET", PLAN_GENERATE, _claims(sub), None, JAS_EMAIL)
+        return handle_request(database, "GET", PLAN_GENERATE, _claims(sub), None, INVITED)
 
     assert post(ONBOARDING_BODY).status == 404  # no profile row yet
-    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
     none = get()
     assert (none.status, none.body) == (200, {"status": "none"})
 
@@ -2411,7 +2425,7 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
     assert {**row, "injuries_json": json.loads(row["injuries_json"])} == {
         "age": 34, "weight_kg": 61.5, "height_cm": 165, "sex": "female", "running_background": "getting-back",
         "runs_per_week_now": 2, "injuries_json": ["knee"]}
-    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
+    me = handle_request(database, "GET", "/me", _claims(sub), None, INVITED).body
     assert (me["runningBackground"], me["runsPerWeekNow"], me["injuries"]) == ("getting-back", 2, ["knee"])
 
 
@@ -2421,18 +2435,18 @@ def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them
     database = backend_db[0]
     db.apply_migrations(database)
     sub = new_id()
-    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
     database.execute("UPDATE users SET age = 50, weight_kg = 80, sex = 'male' WHERE id = ?", (sub,))
     started = []
     body = {**ONBOARDING_BODY, "profile": {"age": None, "sex": None},
             "background": {**ONBOARDING_BODY["background"], "injuries": ["none"]}}
 
-    response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, JAS_EMAIL,
+    response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                               start_plan_generation=started.append)
 
     assert response.status == 202
     assert started == [response.body["id"]]
-    me = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).body
+    me = handle_request(database, "GET", "/me", _claims(sub), None, INVITED).body
     assert {key: me[key] for key in ("age", "weightKg", "heightCm", "sex", "injuries")} == {
         "age": None, "weightKg": None, "heightCm": None, "sex": None, "injuries": []}
 
@@ -2459,7 +2473,7 @@ def test_two_missed_runs_in_a_row_bring_up_the_check_in_which_she_can_dismiss_or
     started = []
 
     def call(method, path, body=None):
-        return handle_request(database, method, path, _claims(sub), body, JAS_EMAIL, start_check_in=started.append)
+        return handle_request(database, method, path, _claims(sub), body, INVITED, start_check_in=started.append)
 
     assert _today(database, sub)["checkIn"] == {"due": True, "missedInARow": 2}
 
@@ -2506,7 +2520,7 @@ def test_a_check_in_and_a_plan_build_never_run_at_the_same_time(backend_db, monk
     started = []
 
     def call(method, path, body=None):
-        return handle_request(database, method, path, _claims(sub), body, JAS_EMAIL,
+        return handle_request(database, method, path, _claims(sub), body, INVITED,
                               start_plan_generation=started.append, start_check_in=started.append)
 
     build_id = plan_generation_runs.start_run(database, sub, {}, datetime(2026, 11, 25, 0, 59, tzinfo=timezone.utc))
@@ -2531,20 +2545,20 @@ def test_a_check_in_whose_worker_cannot_start_fails_at_once_so_she_can_try_again
     def lambda_down(check_in_id):
         raise RuntimeError("invoke failed")
 
-    down = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, JAS_EMAIL,
+    down = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, INVITED,
                           start_check_in=lambda_down)
     assert down.status == 503
-    assert handle_request(database, "GET", CHECK_IN, _claims(sub), None, JAS_EMAIL).body == {
+    assert handle_request(database, "GET", CHECK_IN, _claims(sub), None, INVITED).body == {
         "checkIn": {"due": True, "missedInARow": 2}, "latest": {"status": "failed"}}
 
     started = []
-    retry = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, JAS_EMAIL,
+    retry = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, INVITED,
                            start_check_in=started.append)
     assert (retry.status, started) == (202, [retry.body["id"]])
 
 
 def _weather(database, sub, day, email=JAS_EMAIL):
-    return handle_request(database, "GET", f"/weather/{day}", _claims(sub, email=email), None, JAS_EMAIL)
+    return handle_request(database, "GET", f"/weather/{day}", _claims(sub, email=email), None, INVITED)
 
 
 def test_weather_is_the_melbourne_forecast_at_her_reminder_time_else_6pm_and_any_failure_is_a_503(
@@ -2622,10 +2636,10 @@ def test_insights_are_served_only_to_the_allowed_login_for_this_week_in_her_time
         workout_row(sub, plan_id, day="2026-12-02"),
     ])
 
-    stranger = handle_request(database, "GET", "/insights", _claims(new_id(), email="x@example.test"), None, JAS_EMAIL)
+    stranger = handle_request(database, "GET", "/insights", _claims(new_id(), email="x@example.test"), None, INVITED)
     assert (stranger.status, stranger.body) == (403, {"error": "not allowed"})
 
-    response = handle_request(database, "GET", "/insights", _claims(sub), None, JAS_EMAIL)
+    response = handle_request(database, "GET", "/insights", _claims(sub), None, INVITED)
 
     assert response.status == 200
     assert response.body["today"] == "2026-11-30"
@@ -2640,7 +2654,7 @@ PERIOD_STARTS = "/period" + "-starts"
 
 
 def _period_starts(database, sub, method="GET", path=PERIOD_STARTS, body=None, claims=None):
-    return handle_request(database, method, path, claims or _claims(sub), body, JAS_EMAIL)
+    return handle_request(database, method, path, claims or _claims(sub), body, INVITED)
 
 
 def _logged_starts(database, sub):
@@ -2734,11 +2748,11 @@ def test_period_start_days_follow_her_melbourne_today_a_year_back_inclusive_and_
 
 def _shoes(database, sub, method="GET", body=None, claims=None):
     path = "/shoes/current" if method == "GET" else "/shoes"
-    return handle_request(database, method, path, claims or _claims(sub), body, JAS_EMAIL)
+    return handle_request(database, method, path, claims or _claims(sub), body, INVITED)
 
 
 def _insights_shoe(database, sub):
-    response = handle_request(database, "GET", "/insights", _claims(sub), None, JAS_EMAIL)
+    response = handle_request(database, "GET", "/insights", _claims(sub), None, INVITED)
     assert response.status == 200
     return response.body["shoe"]
 

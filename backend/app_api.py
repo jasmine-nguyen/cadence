@@ -1,8 +1,8 @@
 """The app's server addresses: one function per address, listed in `ROUTES`. No AWS knowledge.
 
 `handle_request` checks the login, then calls the route. The user always comes from the
-login's `sub`, never from the request. Only the allowed, verified email is served: the
-nightly job needs exactly one user, so a stranger's login must never create a row.
+login's `sub`, never from the request. Only a verified email on the invite list is served, so a
+stranger's login never creates a row; an invited login's first `/me` creates its own.
 
 To add an address: write `def get_thing(database, request) -> Response`, add one line to
 `ROUTES` (e.g. `"GET /workouts/{id}": get_workout`; `{id}` lands in `request.path_params`),
@@ -60,7 +60,7 @@ class Response:
 
 
 def get_me(database: Database, request: Request) -> Response:
-    """Jas's profile, created from her login on the first call."""
+    """The login's profile, created on its first call."""
     clash = database.execute(
         "SELECT id FROM users WHERE lower(email) = lower(?) AND id != ?", (request.email, request.user_id)
     )
@@ -585,8 +585,13 @@ def _match(method: str, path: str) -> tuple[Handler, dict[str, str]] | None:
     return None
 
 
+def parse_invited_emails(raw: str) -> frozenset[str]:
+    """The secret's comma-separated invite list, lowercased, blanks dropped."""
+    return frozenset(email for part in raw.split(",") if (email := part.strip().lower()))
+
+
 def handle_request(
-    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str,
+    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, invited_emails: frozenset[str],
     start_plan_generation: Callable[[str], None] = _no_plan_generation_starter,
     start_check_in: Callable[[str], None] = _no_check_in_starter,
 ) -> Response:
@@ -596,8 +601,7 @@ def handle_request(
     if not user_id:
         return Response(401, {"error": "not logged in"})
     email = str(claims.get("email") or "")
-    allowed = allowed_email.strip().lower()
-    if not allowed or email.lower() != allowed or str(claims.get("email_verified")).lower() != "true":
+    if email.lower() not in invited_emails or str(claims.get("email_verified")).lower() != "true":
         return Response(403, {"error": "not allowed"})
     matched = _match(method.upper(), path)
     if matched is None:
