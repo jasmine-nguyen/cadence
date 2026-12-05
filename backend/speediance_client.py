@@ -2,7 +2,7 @@
 
 On Lambda the tool ships at `bin/speediance-cli` in the zip (`backend/lambda_package.py`); on the
 Mac it's the one on PATH. Locally the tool reads `.env` from the working directory; here it gets
-its settings as env vars instead, built from the secret: only the Speediance keys, the token cache
+its settings as env vars instead, built from her stored login: only the Speediance keys, the token cache
 and basic paths, so AWS keys and the other services' secrets never reach a third-party tool.
 
 Every command but login runs with `--json` in a fresh temp folder (`/tmp` on Lambda), removed
@@ -13,6 +13,7 @@ Never log the credentials or the tool's output (it holds her user id). Errors ca
 the exit code only, never the output.
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -40,8 +41,12 @@ class SpeedianceAuthError(SpeedianceCliError):
     """The tool exited 2: Speediance refused the login.
 
     Only seen once the cached token in `SPEEDIANCE_TOKEN_CACHE` has expired or is missing: while it's
-    valid the tool skips the login, so a wrong password in the secret doesn't fail.
+    valid the tool skips the login, so a wrong stored password doesn't fail.
     """
+
+
+class SpeedianceTimeoutError(SpeedianceCliError):
+    """The tool didn't finish in time."""
 
 
 class LibraryExercise(TypedDict):
@@ -62,8 +67,16 @@ def cli_path() -> Path:
 
 
 def cli_environment(creds: dict[str, str], base_env=os.environ) -> dict[str, str]:
-    """The tool's whole environment: basic paths and the token cache, plus the secret's Speediance keys."""
+    """The tool's whole environment: basic paths and the token cache, plus her stored Speediance login.
+
+    The token cache moves into a folder named from a hash of the email, so each Speediance account (two people
+    sharing one GM2) signs in with its own cached token and never another's.
+    """
     env = {key: base_env[key] for key in _PASSED_FROM_ENV if key in base_env}
+    if env.get("SPEEDIANCE_TOKEN_CACHE"):
+        cache = Path(env["SPEEDIANCE_TOKEN_CACHE"])
+        account = hashlib.sha256(creds.get("SPEEDIANCE_EMAIL", "").strip().lower().encode()).hexdigest()[:16]
+        env["SPEEDIANCE_TOKEN_CACHE"] = str(cache.parent / account / cache.name)
     env["SPEEDIANCE_EMAIL"] = creds.get("SPEEDIANCE_EMAIL", "")
     env["SPEEDIANCE_PASSWORD"] = creds.get("SPEEDIANCE_PASSWORD", "")
     env["SPEEDIANCE_REGION"] = creds.get("SPEEDIANCE_REGION") or DEFAULT_REGION
@@ -71,12 +84,20 @@ def cli_environment(creds: dict[str, str], base_env=os.environ) -> dict[str, str
     return env
 
 
-def check_login(creds: dict[str, str], run: Runner = subprocess.run, timeout: int = 60) -> int:
+def check_login(
+    creds: dict[str, str], run: Runner = subprocess.run, timeout: int = 60, fresh_token_cache: bool = False
+) -> int:
     """Run `speediance-cli login` and return its exit code only; its output is dropped.
 
+    With `fresh_token_cache` the tool gets an empty token cache in a temp folder, removed afterwards, so a cached
+    token can't hide a wrong password and nothing is kept (checking a login before it's saved).
     Exit codes: 0 ok, 1 failure, 2 auth, 64 usage, 65 unknown exercise id or bad plan, 78 config.
     """
-    return _run(creds, ["login"], run, timeout).returncode
+    if not fresh_token_cache:
+        return _run(creds, ["login"], run, timeout).returncode
+    with tempfile.TemporaryDirectory(prefix="speediance-login-") as tmp:
+        base_env = {**os.environ, "SPEEDIANCE_TOKEN_CACHE": str(Path(tmp) / "token.json")}
+        return _run(creds, ["login"], run, timeout, base_env=base_env).returncode
 
 
 def get_library(creds: dict[str, str], run: Runner = subprocess.run, timeout: int = 120) -> list[LibraryExercise]:
@@ -108,15 +129,15 @@ def get_workouts(creds: dict[str, str], days: int, run: Runner = subprocess.run,
 
 
 def _run(
-    creds: dict[str, str], args: list[str], run: Runner, timeout: int, cwd: str | None = None
+    creds: dict[str, str], args: list[str], run: Runner, timeout: int, cwd: str | None = None, base_env=os.environ
 ) -> subprocess.CompletedProcess:
     try:
         return run(
-            [cli_path(), *args], env=cli_environment(creds),
+            [cli_path(), *args], env=cli_environment(creds, base_env),
             capture_output=True, text=True, timeout=timeout, cwd=cwd,
         )
     except subprocess.TimeoutExpired:
-        raise SpeedianceCliError(f"speediance-cli {args[0]} timed out") from None  # it carries the output
+        raise SpeedianceTimeoutError(f"speediance-cli {args[0]} timed out") from None  # it carries the output
 
 
 def _run_json(
@@ -137,7 +158,7 @@ def _run_json(
     if result.returncode == 2:
         raise SpeedianceAuthError(
             f"speediance-cli {command}: Speediance refused the login (exit 2); "
-            "check SPEEDIANCE_EMAIL and SPEEDIANCE_PASSWORD in the secret",
+            "check the Speediance login",
             exit_code=2,
         )
     if result.returncode != 0:

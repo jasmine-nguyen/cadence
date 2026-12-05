@@ -141,7 +141,7 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
 4. [ ] **A good run logs a clean summary.** Run `aws lambda invoke --function-name cadence-nightly /tmp/out.json`, then `aws logs tail /aws/lambda/cadence-nightly --since 10m`.
    - The last line is `nightly run: ok · N completed, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
-5. [ ] **A real failure emails you.** Break the run on purpose (e.g. a wrong COROS password in the secret), invoke it, then put the secret back.
+5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the run, then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
    - The log ends with `error: run_nightly: …` then `nightly run: failed`.
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
@@ -395,6 +395,16 @@ https://github.com/jasmine-nguyen/cadence/pull/131
 https://github.com/jasmine-nguyen/cadence/pull/134
 
 1. [ ] **Optional race.** Pause with a return date; just after 22:00 on the last day off, tap Resume → the app either resumes or says it can't; next morning every run shows once on Plan and on the watch, and the night ends normally (log may say `run_nightly: plan already resumed in the app`, no alarm email).
+
+## Each person's COROS and Speediance logins (CAD-111)
+
+1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
+2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret` → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
+3. [ ] **Next morning.** The night ran normally (log ends `nightly run: ok`), runs on the watch and tomorrow's strength workout on the GM2 as usual.
+4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true}` event signs in once (her own token cache, so expect a fresh login).
+5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
+6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.
+7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 3 says Continue and opens "Step 4 of 4 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
 
 ## The keyboard never hides a field or the main button (CAD-113)
 

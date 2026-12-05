@@ -14,7 +14,7 @@ from backend import db
 from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.login_claims import login_claims
-from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.fake_coros_api import (
     FakeCorosCalendar,
@@ -23,6 +23,8 @@ from tests.support.fake_coros_api import (
     melbourne_today,
     walk_run_steps,
 )
+
+CREDS = SECRET_WITH_OLD_LOGINS
 
 
 def _steps(minutes):
@@ -198,6 +200,7 @@ def test_cli_failure_exits_1_without_showing_the_error_text(monkeypatch, capsys,
     database = db.connect(secrets)
     db.apply_migrations(database)
     database.batch([user_row(new_id())])
+    store_logins_from(database, CREDS)
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
 
@@ -313,6 +316,7 @@ def _install_cli(monkeypatch, database, argv):
 
     monkeypatch.setattr(calendar_sync, "connect", lambda secrets: database)
     monkeypatch.setattr(calendar_sync, "get_secrets", lambda: dict(CREDS))
+    store_logins_from(database, STORED_LOGIN_KEYS)  # not the secret's old login, so a test can tell them apart
     monkeypatch.setattr(sys, "argv", ["calendar_sync", *argv])
     return calendar_sync
 
@@ -352,6 +356,8 @@ def test_cli_user_id_syncs_only_that_users_runs(backend_db, monkeypatch, capsys)
     calendar_sync.main()
 
     assert coros.names() == [_cadence(25, "Other")]
+    # [A6] signed in with that person's stored login, never the secret's
+    assert {(c["email"], c["region"]) for c in coros.login_calls} == {(STORED_COROS["email"], STORED_COROS["region"])}
 
 
 @pytest.mark.parametrize(

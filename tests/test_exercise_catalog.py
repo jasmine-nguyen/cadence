@@ -121,6 +121,29 @@ def test_command_dry_run_saves_nothing_then_a_real_run_saves_and_prints_only_cou
     assert len(read_exercise_catalog(database, user_id)) == 5
 
 
+def test_command_reads_the_catalogue_with_the_chosen_persons_stored_speediance_login(
+    backend_db, monkeypatch, capsys, tmp_path
+):
+    # [A5] never the secret's old login: a second person's shortlist comes from her own account
+    from tests.support.account_logins import KEY_SECRETS, STORED_SPEEDIANCE, store_login
+
+    database = backend_db[0]
+    new_user(database)
+    partner = new_user(database)
+    store_login(database, partner, "speediance", STORED_SPEEDIANCE)
+    config = _install_command(monkeypatch, tmp_path, database)
+    monkeypatch.setattr(exercise_catalog, "get_secrets", lambda: dict(
+        KEY_SECRETS, SPEEDIANCE_EMAIL="jas.gm2@example.com", SPEEDIANCE_PASSWORD="old-gm2-pw"))
+    seen = []
+    monkeypatch.setattr(exercise_catalog, "get_library", lambda creds: seen.append(creds) or LIBRARY)
+
+    exercise_catalog.main(["--config", config, "--user-id", partner, "--dry-run"])
+
+    assert [(c["SPEEDIANCE_EMAIL"], c["SPEEDIANCE_PASSWORD"], c["SPEEDIANCE_REGION"]) for c in seen] == [
+        (STORED_SPEEDIANCE["email"], STORED_SPEEDIANCE["password"], STORED_SPEEDIANCE["region"])]
+    assert STORED_SPEEDIANCE["password"] not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("owned, library, message", [
     ("[barbell, kettlebell]", LIBRARY,
      "owned_accessories must be a list from: barbell, dual_handles, single_handle, tricep_rope, bench"),

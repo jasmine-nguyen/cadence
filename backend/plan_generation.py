@@ -30,6 +30,7 @@ from pathlib import Path
 import yaml
 
 from backend import plan_generation_runs
+from backend.account_logins import user_credentials
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
@@ -252,6 +253,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     user_id, goal = found
     try:
         check_no_current_plan(database, user_id, goal["start_date"])
+        secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         plan_generation_runs.set_step(database, run_id, "paces", now())
         result = generate_plan(secrets, goal, client)
         if not result["ok"]:
@@ -326,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"database: {backend_name(database)}")
             user_id = resolve_user_id(database, args.user_id)
             check_no_current_plan(database, user_id, goal["start_date"])
+            secrets = user_credentials(database, secrets, user_id)
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)
         print(format_plan(result))

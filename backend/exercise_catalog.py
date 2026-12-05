@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend.account_logins import user_credentials
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.db import Database, backend_name, connect
 from backend.plan_generation import CONFIG_PATH, PlanInputsError, load_plan_inputs
@@ -184,7 +185,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
         stage.name = "Speediance read"
-        library = get_library(secrets)
+        library = get_library(user_credentials(database, secrets, user_id))
         rows, report = filter_catalog(library, owned)
         _print_report(rows, report)
         if args.dry_run:

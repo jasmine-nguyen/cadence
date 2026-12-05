@@ -15,6 +15,7 @@ import sys
 from datetime import datetime
 
 from backend import app_api, db, secrets
+from backend.account_logins import AccountLoginsError, user_credentials
 from backend.db import TursoError
 from backend.secrets import SecretsError
 
@@ -48,14 +49,23 @@ def handler(event, context):
 
 
 def _check_speediance_login() -> dict:
-    """Run `speediance-cli login` with the secret's keys; log only ok or the exit code, never its output."""
+    """Run `speediance-cli login` with the only user's stored login; log only ok or the exit code, never its output."""
     from backend import speediance_client
 
     secrets.clear_cache()
     try:
-        code = speediance_client.check_login(secrets.get_secrets())
-    except (SecretsError, speediance_client.SpeedianceCliError) as err:
-        print(f"speediance login check: failed ({err})", file=sys.stderr)  # both carry fixed text only
+        secrets_ = secrets.get_secrets()
+        database = db.connect(secrets_)
+        user_id = db.only_user_id(database)
+        if user_id is None:
+            print("speediance login check: failed (expected exactly one user)", file=sys.stderr)
+            raise RuntimeError("speediance login check failed")
+        code = speediance_client.check_login(user_credentials(database, secrets_, user_id))
+    except (SecretsError, AccountLoginsError, speediance_client.SpeedianceCliError) as err:
+        print(f"speediance login check: failed ({err})", file=sys.stderr)  # all carry fixed text only
+        raise RuntimeError("speediance login check failed") from None
+    except (TursoError, sqlite3.Error) as error:  # the type only: the text may hold SQL or response details
+        print(f"speediance login check: failed ({type(error).__name__})", file=sys.stderr)
         raise RuntimeError("speediance login check failed") from None
     if code != 0:
         print(f"speediance login check: failed (exit {code})", file=sys.stderr)
@@ -104,6 +114,45 @@ def _read_invited_emails() -> frozenset[str]:
     return app_api.parse_invited_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
 
 
+class _LoginCheckError(Exception):
+    """A live login check failed; `kind` is refused, timeout or unavailable. Fixed text only."""
+
+    def __init__(self, kind: str):
+        super().__init__(f"login {kind}")
+        self.kind = kind
+
+
+_LOGIN_CHECK_TIMEOUT_S = 12  # one check must fit in the API Lambda's 29 s
+
+
+def _check_login(service: str, login: dict) -> None:
+    """Sign in to COROS or Speediance once with a login she's saving (Settings or onboarding's Connect your accounts).
+
+    The clients are imported here, so other requests' cold start skips coros-mcp. A failure raises an error with a
+    `kind` (refused, timeout or unavailable): `coros_client.CorosLoginError` for COROS, `_LoginCheckError` for
+    Speediance. Nothing is kept (Speediance gets an empty token cache)."""
+    if service == "coros":
+        from backend import coros_client
+
+        # CorosLoginError carries the same `kind`
+        coros_client.check_login(login["email"], login["password"], login["region"], timeout_s=_LOGIN_CHECK_TIMEOUT_S)
+        return
+    from backend import speediance_client
+
+    creds = {"SPEEDIANCE_EMAIL": login["email"], "SPEEDIANCE_PASSWORD": login["password"],
+             "SPEEDIANCE_REGION": login["region"]}
+    try:
+        code = speediance_client.check_login(creds, timeout=_LOGIN_CHECK_TIMEOUT_S, fresh_token_cache=True)
+    except speediance_client.SpeedianceTimeoutError:
+        raise _LoginCheckError("timeout") from None
+    except speediance_client.SpeedianceCliError:
+        raise _LoginCheckError("unavailable") from None
+    if code == 2:
+        raise _LoginCheckError("refused")
+    if code != 0:
+        raise _LoginCheckError("unavailable")
+
+
 def api_handler(event, context):
     """One API Gateway HTTP API (payload 2.0) request. The event holds the token: never log it."""
     context_ = event.get("requestContext") or {}
@@ -133,8 +182,10 @@ def api_handler(event, context):
             invited_emails=invited_emails,
             start_plan_generation=_start_plan_generation,
             start_check_in=_start_check_in,
+            check_login=_check_login,
+            creds_key=secrets_.get("CADENCE_CREDS_KEY", ""),
         )
-    except (TursoError, SecretsError, sqlite3.Error) as error:
+    except (TursoError, SecretsError, sqlite3.Error, AccountLoginsError) as error:
         # the type only: the error's text may hold SQL or response details
         print(f"api: server unavailable ({type(error).__name__})", file=sys.stderr)
         secrets.clear_cache()  # the token may have changed: the next request re-reads the secret

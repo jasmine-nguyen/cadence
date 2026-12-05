@@ -16,6 +16,7 @@ import sys
 from datetime import date, datetime, timedelta
 from itertools import groupby
 
+from backend.account_logins import user_credentials
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import CADENCE_WORKOUT_PREFIX, MELBOURNE
 from backend.db import Database, backend_name, connect
@@ -105,7 +106,8 @@ def main(argv: list[str] | None = None) -> None:
         print(format_strength_workout(plan))
         if args.speediance_dry_run:
             stage.name = "Speediance dry run"
-            push_plan(secrets, plan, dry_run=True)  # its reply holds her user id: never printed
+            # its reply holds her user id: never printed
+            push_plan(user_credentials(database, secrets, user_id), plan, dry_run=True)
             print("accepted by speediance-cli dry run")
 
 

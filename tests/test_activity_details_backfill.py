@@ -13,11 +13,14 @@ import pytest
 
 from backend.coros_client import CorosSession
 from tests.support.core_rows import seed_user_with_plan
-from tests.support.fake_coros_api import COROS_CREDS as CREDS
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
+from tests.support.fake_coros_api import COROS_CREDS
 from tests.support.fake_coros_api import MELBOURNE, RUN_LAP_SPLITS, FakeCorosCalendar, melbourne_day
 
 KEPT_START = "2026-01-05T06:00:00+11:00"
 KEPT_SPLITS = json.dumps([{"km": 1.0, "seconds": 700}])
+
+CREDS = SECRET_WITH_OLD_LOGINS
 
 
 def _melbourne_7am(offset):
@@ -106,9 +109,10 @@ def test_command_dry_run_saves_nothing_and_failures_exit_with_fixed_messages(bac
     user_id, _ = seed_user_with_plan(database, dict(workout_id="older-run", day=melbourne_day(-4), status="done",
                                                 coros_activity_id="older-run"))
     monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
+    monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(CREDS))
+    store_logins_from(database, STORED_LOGIN_KEYS)  # not the secret's old login, so the test can tell them apart
 
-    def run(*argv, secrets=CREDS):
-        monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(secrets))
+    def run(*argv):
         activity_details_backfill.main(list(argv))
         return capsys.readouterr()
 
@@ -116,20 +120,24 @@ def test_command_dry_run_saves_nothing_and_failures_exit_with_fixed_messages(bac
     out, _ = run("--dry-run")
     assert any(line.startswith("would fill:") for line in out.splitlines()), out
     assert _saved(database, user_id) == {"older-run": (None, None)}, backend_name
+    assert {c["email"] for c in coros.login_calls} == {STORED_COROS["email"]}  # [A6] never the secret's login
     coros.login_calls.clear()
 
-    # Failures exit 1 with a fixed message: no COROS credentials (no sign-in tried), or a failed COROS read.
+    # Failures exit 1 with a fixed message: no stored COROS login (no sign-in tried), or a failed COROS read.
     def failing_login(*args, **kwargs):
         raise RuntimeError(f"login refused for {CREDS['COROS_EMAIL']} / {CREDS['COROS_PASSWORD']}")
 
-    for secrets, broken_login, message in [
-        (dict(CREDS, COROS_PASSWORD=""), False, "error: activity_details_backfill: COROS credentials missing"),
-        (CREDS, True, "error: activity_details_backfill: COROS read failed (RuntimeError)"),
+    for broken_login, message in [
+        (False, "error: activity_details_backfill: COROS credentials missing"),
+        (True, "error: activity_details_backfill: COROS read failed (RuntimeError)"),
     ]:
         if broken_login:
+            store_logins_from(database, STORED_LOGIN_KEYS)
             monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "login", failing_login)
+        else:  # the secret still holds the old login: it's never used
+            database.execute("DELETE FROM account_logins")
         with pytest.raises(SystemExit) as exit_info:
-            run(secrets=secrets)
+            run()
         out, err = capsys.readouterr()
         assert exit_info.value.code == 1
         assert err.strip() == message
@@ -154,6 +162,7 @@ def test_command_fills_only_the_chosen_users_runs_and_prints_counts(backend_db, 
                                                 coros_activity_id="theirs"))
     monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
     monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(CREDS))
+    store_logins_from(database, COROS_CREDS)
 
     # Two users and no --user-id: a fixed error, nothing read or saved.
     with pytest.raises(SystemExit):

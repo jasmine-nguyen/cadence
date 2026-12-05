@@ -18,7 +18,6 @@ from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates
 from tests.support.core_rows import freeze_plan_read, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
-from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import (
     BENCHMARK_EFFORT_CM,
     BENCHMARK_EFFORT_M,
@@ -33,6 +32,9 @@ from tests.support.fake_coros_api import (
     melbourne_happen_day,
 )
 from tests.support.repo import REPO_ROOT
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, store_logins_from
+
+CREDS = SECRET_WITH_OLD_LOGINS
 
 
 def _no_change_coach():
@@ -1672,11 +1674,14 @@ def test_cli_coros_failure_on_a_resume_night_exits_1_with_a_fixed_message_after_
     assert plan["status"] == "active"
 
 
-def _install_cli(monkeypatch, database):
+def _install_cli(monkeypatch, database, store_logins=True):
+    """The command reads `CREDS` as the secret and, with `store_logins`, every user has its logins stored."""
     from backend import nightly
 
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS))
+    if store_logins:
+        store_logins_from(database, CREDS)
     return nightly
 
 
@@ -1704,6 +1709,60 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
     assert ("run_nightly: planner needed" if sunday else "run_nightly: everything matches, no planner call") in lines
 
 
+@pytest.mark.parametrize("stored", [True, False], ids=["her login is stored", "nothing stored"])
+def test_cli_signs_in_to_coros_only_with_her_stored_login_and_exits_1_without_one(
+    backend_db, monkeypatch, capsys, stored
+):
+    from tests.support.account_logins import STORED_COROS, store_login
+
+    database = backend_db[0]
+    user_id, _ = _a_run_in_two_days(database)  # nothing today: the night asks no planner
+    if stored:
+        store_login(database, user_id, "coros", STORED_COROS)
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database, store_logins=False)  # the secret still holds the old shared login
+
+    if stored:
+        nightly.main([])
+        assert [(c["email"], c["region"]) for c in coros.login_calls] == [
+            (STORED_COROS["email"], STORED_COROS["region"])]
+        out, err = capsys.readouterr()
+        assert STORED_COROS["password"] not in out + err
+    else:
+        with pytest.raises(SystemExit) as exit_info:
+            nightly.main([])
+        assert exit_info.value.code == 1
+        assert capsys.readouterr().err.strip() == "error: run_nightly: COROS credentials missing"
+        assert coros.login_calls == []  # no fallback to the secret's login
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["her GM2 login is stored", "no GM2 login stored"])
+def test_cli_gives_the_night_her_stored_speediance_login_never_the_secrets(backend_db, monkeypatch, stored):
+    # [A3] the GM2 push and the machine read use the night's creds: a shared GM2 must never reach Jas's account
+    from tests.support.account_logins import STORED_COROS, STORED_SPEEDIANCE, store_login
+
+    database = backend_db[0]
+    user_id, _ = _a_run_in_two_days(database)
+    store_login(database, user_id, "coros", STORED_COROS)
+    if stored:
+        store_login(database, user_id, "speediance", STORED_SPEEDIANCE)
+    nightly = _install_cli(monkeypatch, database, store_logins=False)
+    old_gm2 = {"SPEEDIANCE_EMAIL": "jas.gm2@example.com", "SPEEDIANCE_PASSWORD": "old-gm2-pw",
+               "SPEEDIANCE_REGION": "Global"}
+    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, **old_gm2))
+    seen = []
+    monkeypatch.setattr(nightly, "run_nightly", lambda database, creds, *args, **kwargs: seen.append(creds))
+
+    nightly.main([])
+
+    [creds] = seen
+    gm2 = {k: v for k, v in creds.items() if k.startswith("SPEEDIANCE_")}
+    stored_gm2 = {"SPEEDIANCE_EMAIL": STORED_SPEEDIANCE["email"], "SPEEDIANCE_PASSWORD": STORED_SPEEDIANCE["password"],
+                  "SPEEDIANCE_REGION": STORED_SPEEDIANCE["region"]}
+    assert gm2 == (stored_gm2 if stored else {})
+
+
 @pytest.mark.parametrize("two_users", [False, True], ids=["no users", "two users"])
 def test_cli_without_exactly_one_user_exits_1_before_reading_coros(backend_db, monkeypatch, capsys, two_users):
     # [A4]
@@ -1715,7 +1774,7 @@ def test_cli_without_exactly_one_user_exits_1_before_reading_coros(backend_db, m
         database.batch([("DELETE FROM plans", ()), ("DELETE FROM users", ())])
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
-    nightly = _install_cli(monkeypatch, database)
+    nightly = _install_cli(monkeypatch, database, store_logins=False)
 
     with pytest.raises(SystemExit) as exit_info:
         nightly.main([])
@@ -1795,7 +1854,7 @@ def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypat
     database = backend_db[0]
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
-    nightly = _install_cli(monkeypatch, database)
+    nightly = _install_cli(monkeypatch, database, store_logins=False)
 
     with pytest.raises(SystemExit) as exit_info:
         nightly.main([])
@@ -1817,7 +1876,7 @@ def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypat
 def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypatch, capsys, error, message):
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
-    nightly = _install_cli(monkeypatch, backend_db[0])
+    nightly = _install_cli(monkeypatch, backend_db[0], store_logins=False)
 
     def unreadable_secret():
         raise error
@@ -1834,7 +1893,7 @@ def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypa
     assert coros.login_calls == []
 
 
-def test_cli_without_coros_credentials_exits_1_cleanly(tmp_path):
+def test_cli_with_no_env_or_secret_exits_1_with_a_fixed_message_and_no_traceback(tmp_path):
     # A real `python -m backend.nightly` run with no .env and no AWS secret: fixed message, no traceback.
     env = {k: v for k, v in os.environ.items() if k != "CADENCE_AWS_SECRET_ID"}
     env["PYTHONPATH"] = str(REPO_ROOT)
@@ -1842,8 +1901,7 @@ def test_cli_without_coros_credentials_exits_1_cleanly(tmp_path):
         [sys.executable, "-m", "backend.nightly"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30
     )
     assert result.returncode == 1, result.stderr
-    assert "run_nightly" in result.stderr
-    assert "COROS credentials missing" in result.stderr
+    assert result.stderr.startswith("error: run_nightly: ")
     assert "Traceback" not in result.stderr
 
 

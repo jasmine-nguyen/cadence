@@ -19,6 +19,9 @@ from backend.db import TursoError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.account_logins import KEY_SECRETS, SECRET_WITH_OLD_LOGINS as SECRET, STORED_SPEEDIANCE
+from tests.support.account_logins import STORED_LOGIN_KEYS
+from tests.support.account_logins import store_login, store_logins_from
 from tests.support.fake_coros_api import COROS_CREDS, melbourne_day
 from tests.support.login_claims import login_claims
 from tests.support.frozen_clock import frozen_datetime
@@ -35,6 +38,7 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     db.apply_migrations(database)
     user_id = new_id()
     database.batch([user_row(user_id)])
+    store_logins_from(database, COROS_CREDS, user_id)
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     runs = []
 
@@ -46,9 +50,9 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
 
     leftover_password = "old-secret-pw-not-in-coros"
     calls = fake_secrets_manager.install(monkeypatch, response=[
-        {"SecretString": json.dumps(COROS_CREDS)},
-        {"SecretString": json.dumps(COROS_CREDS)},
-        # The password was removed from the secret: the next run must see that, not a cached copy.
+        {"SecretString": json.dumps(SECRET)},
+        {"SecretString": json.dumps(SECRET)},
+        # The logins key was removed from the secret: the next run must see that, not a cached copy.
         {"SecretString": json.dumps({"COROS_EMAIL": COROS_CREDS["COROS_EMAIL"], "TURSO_AUTH_TOKEN": leftover_password})},
     ])
 
@@ -65,7 +69,7 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     out, err = capsys.readouterr()
     assert len(calls) == 3
     assert str(error_info.value) == "nightly run failed"
-    assert err.strip().splitlines() == ["error: run_nightly: COROS credentials missing", "nightly run: failed"]
+    assert err.strip().splitlines() == ["error: run_nightly: logins key missing", "nightly run: failed"]
     shown = out + err + str(error_info.value)
     for value in (COROS_CREDS["COROS_EMAIL"], COROS_CREDS["COROS_PASSWORD"], leftover_password):
         assert value not in shown
@@ -76,7 +80,9 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
 ):
     database = backend_db[0]
     db.apply_migrations(database)
-    database.batch([user_row(new_id())])
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    store_logins_from(database, COROS_CREDS, user_id)
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     comparison = DayComparison(
         [
@@ -91,7 +97,7 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
         nightly, "run_nightly",
         lambda database, creds, uid, today, **kwargs: nightly.NightlyResult(comparison, True, None),
     )
-    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(COROS_CREDS)}])
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(SECRET)}])
 
     from backend.handler import handler
 
@@ -192,13 +198,19 @@ def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_pract
     ids=["ok", "auth refused", "timed out"],
 )
 def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_text(
-    monkeypatch, capsys, outcome, last_line
+    backend_db, monkeypatch, capsys, outcome, last_line
 ):
     from backend import speediance_client
     from backend.handler import handler
 
-    creds = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
-    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(creds)}])
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    store_login(database, user_id, "speediance", STORED_SPEEDIANCE)
+    monkeypatch.setattr(db, "connect", lambda secrets: database)
+    old_login = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(dict(old_login, **KEY_SECRETS))}])
     logins = []
 
     def fake_check_login(given):
@@ -216,10 +228,12 @@ def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_tex
         with pytest.raises(RuntimeError, match="^speediance login check failed$"):
             handler({"speediance_login_check": True}, None)
 
-    assert logins == [creds]
+    # her stored login, never the secret's old one
+    assert [(c["SPEEDIANCE_EMAIL"], c["SPEEDIANCE_PASSWORD"], c["SPEEDIANCE_REGION"]) for c in logins] == [
+        (STORED_SPEEDIANCE["email"], STORED_SPEEDIANCE["password"], STORED_SPEEDIANCE["region"])]
     out, err = capsys.readouterr()
     assert (out + err).strip().splitlines()[-1] == last_line
-    assert "gm2-password" not in out + err
+    assert STORED_SPEEDIANCE["password"] not in out + err
 
 
 def test_a_speediance_login_check_whose_secret_cant_be_read_fails_with_fixed_text(monkeypatch, capsys):
@@ -526,6 +540,91 @@ def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
     assert result.stdout.strip() == "set()"
 
 
+def test_api_handler_saves_a_login_only_after_a_real_sign_in_and_maps_each_failure(backend_db, monkeypatch):
+    from backend import coros_client, speediance_client
+    from backend.account_logins import user_credentials
+    from backend.handler import api_handler
+    from tests.support.account_logins import STORED_COROS
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL, **KEY_SECRETS})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    speediance_checks = []
+
+    def coros_check(outcome):
+        def check(email, password, region, timeout_s):
+            assert (email, password, region) == (STORED_COROS["email"], STORED_COROS["password"],
+                                                 STORED_COROS["region"])
+            assert timeout_s < 29  # fits the API Lambda's time limit
+            if outcome:
+                raise coros_client.CorosLoginError(outcome)
+        return check
+
+    def speediance_check(outcome):
+        def check(creds, timeout, fresh_token_cache):
+            speediance_checks.append((creds["SPEEDIANCE_EMAIL"], fresh_token_cache))
+            assert timeout < 29
+            if outcome == "timeout":
+                raise speediance_client.SpeedianceTimeoutError("speediance-cli login timed out")
+            if outcome == "not found":  # [A6] the tool missing from the zip
+                raise speediance_client.SpeedianceCliError("speediance-cli not found", exit_code=127)
+            return outcome
+        return check
+
+    cases = [
+        # (service, fake checker, status, reply error)
+        ("coros", coros_check("refused"), 422, "login refused"),
+        ("coros", coros_check("timeout"), 422, "login timed out"),
+        ("speediance", speediance_check(2), 422, "login refused"),
+        ("speediance", speediance_check(1), 422, "service unavailable"),
+        ("speediance", speediance_check("timeout"), 422, "login timed out"),
+        ("speediance", speediance_check("not found"), 422, "service unavailable"),
+        ("coros", coros_check(None), 200, None),
+        ("speediance", speediance_check(0), 200, None),
+    ]
+    for service, check, status, error in cases:
+        client = coros_client if service == "coros" else speediance_client
+        monkeypatch.setattr(client, "check_login", check)
+        login = STORED_COROS if service == "coros" else STORED_SPEEDIANCE
+        response = api_handler(_api_event(claims, "PUT", f"/me/accounts/{service}", json.dumps(login)), None)
+        assert response["statusCode"] == status, (service, error)
+        if error:
+            assert json.loads(response["body"]) == {"error": error}
+
+    # Speediance was always tried with an empty token cache, so a cached token never hid a wrong password.
+    assert speediance_checks == [(STORED_SPEEDIANCE["email"], True)] * 5
+    # Saved with the secret's logins key.
+    creds = user_credentials(database, KEY_SECRETS, claims["sub"])
+    assert (creds["COROS_EMAIL"], creds["SPEEDIANCE_EMAIL"]) == (STORED_COROS["email"], STORED_SPEEDIANCE["email"])
+
+
+def test_api_handler_refuses_a_login_save_with_503_before_signing_in_when_the_logins_key_is_missing(
+    backend_db, monkeypatch, capsys
+):
+    from backend import coros_client
+    from backend.handler import api_handler
+    from tests.support.account_logins import STORED_COROS
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})  # no CADENCE_CREDS_KEY
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    signed_in = []
+    monkeypatch.setattr(coros_client, "check_login", lambda *args, **kwargs: signed_in.append(True))
+
+    response = api_handler(_api_event(claims, "PUT", "/me/accounts/coros", json.dumps(STORED_COROS)), None)
+
+    assert (response["statusCode"], json.loads(response["body"])) == (503, {"error": "server unavailable"})
+    assert signed_in == []
+    assert not database.execute("SELECT 1 FROM account_logins")
+    assert STORED_COROS["email"] not in capsys.readouterr().err
+
+
 def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only_the_run_id(backend_db, monkeypatch):
     from backend.handler import api_handler
 
@@ -546,6 +645,7 @@ def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     claims = _allowed_claims()
     assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    store_logins_from(database, STORED_LOGIN_KEYS)  # a build needs both accounts connected
 
     started = api_handler(_api_event(claims, "POST", PLAN_GENERATE, json.dumps(ONBOARDING_BODY)), None)
 
