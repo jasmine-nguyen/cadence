@@ -17,7 +17,7 @@ import { fetchActivity } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { Activity, Split } from '@/state/types';
-import { colors, radius as radii, screenPadding } from '@/theme';
+import { centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
 
 const GRADIENT_HEIGHT = 230;
 
@@ -60,7 +60,7 @@ export default function ActivityDetail() {
         style={[styles.gradient, { height: GRADIENT_HEIGHT }]}
       />
 
-      <ScreenScroll contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 40 + insets.bottom }}>
+      <ScreenScroll contentContainerStyle={[styles.column, { paddingTop: insets.top + 8, paddingBottom: 40 + insets.bottom }]}>
         <View style={styles.topBar}>
           <BackButton color={colors.text} />
         </View>
@@ -149,6 +149,8 @@ function SplitRow({ split }: { split: Split }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  // Full width on a phone; a centred column on the Duo's inner screen (the gradient stays full width).
+  column: centredColumn(contentWidth.page),
   gradient: { position: 'absolute', top: 0, left: 0, right: 0 },
   topBar: {
     flexDirection: 'row',

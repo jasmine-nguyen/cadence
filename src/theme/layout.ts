@@ -1,3 +1,19 @@
+import type { ViewStyle } from 'react-native';
+
+/**
+ * Window widths where the layout changes. Only the iPhone Duo's inner screen (951 pt, landscape)
+ * is `wide`: every other iPhone runs portrait (Pro Max 440, the Duo's outer screen 466).
+ */
+export const breakpoints = { wide: 700 } as const;
+
+/** Most a centred column grows to on a wide screen; wider than any portrait iPhone, so those are unchanged. */
+export const contentWidth = { form: 480, sheet: 560, page: 640 } as const;
+
+/** A column that fills the width up to `maxWidth`, then sits centred. */
+export function centredColumn(maxWidth: number): ViewStyle {
+  return { width: '100%', maxWidth, alignSelf: 'center' };
+}
+
 /** Spacing scale (4px base) + screen padding + radii from the handoff. */
 export const spacing = {
   xs: 4,

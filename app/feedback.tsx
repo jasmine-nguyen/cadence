@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Text, Button, TextField, Screen, ScreenScroll, SheetFrame } from '@/components';
+import { Text, Button, TextField, Screen, ScreenScroll, BottomSheet } from '@/components';
 import { Smile, Meh, Frown, Check, Clock } from '@/components/icons';
 import { FeedbackNextUp, postFeedback } from '@/api/server';
 import { errorMessage } from '@/auth/cognito';
@@ -34,6 +34,8 @@ export default function Feedback() {
   const [error, setError] = useState<string | null>(null);
   // Set once saved; its nextUp is null when no run is planned.
   const [saved, setSaved] = useState<{ nextUp: FeedbackNextUp | null } | null>(null);
+  const [open, setOpen] = useState(true);
+  const close = () => setOpen(false);
 
   const save = async () => {
     if (!workoutId) {
@@ -96,8 +98,8 @@ export default function Feedback() {
   }
 
   return (
-    // This route is already a transparent modal, so it uses the sheet's layout without BottomSheet's own Modal.
-    <SheetFrame onDismiss={() => router.back()}>
+    // Closing slides the sheet away first; the route is left once it's gone.
+    <BottomSheet visible={open} onDismiss={close} onClosed={() => router.back()}>
       <Text variant="h2" style={styles.title}>
         How did it feel?
       </Text>
@@ -139,12 +141,12 @@ export default function Feedback() {
         </Text>
       ) : null}
       <Button label="Save feedback" onPress={save} loading={saving} style={styles.saveBtn} />
-      <Pressable style={styles.skip} onPress={() => router.back()} hitSlop={6}>
+      <Pressable style={styles.skip} onPress={close} hitSlop={6}>
         <Text variant="body" weight="600" color="textSecondary">
           Skip
         </Text>
       </Pressable>
-    </SheetFrame>
+    </BottomSheet>
   );
 }
 

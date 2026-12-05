@@ -7,7 +7,7 @@ import { X, Trophy } from '@/components/icons';
 import { useStore } from '@/state/store';
 import { GoalType, JourneyPoint } from '@/state/types';
 import { formatKm, journeyLead, nextGoalOptions } from '@/state/journey';
-import { colors, alpha, screenPadding } from '@/theme';
+import { centredColumn, colors, alpha, contentWidth, screenPadding } from '@/theme';
 
 /** Room for the pinned CTA + "Not now" so the last select row can scroll clear. */
 const FOOTER_CLEARANCE = 150;
@@ -39,13 +39,13 @@ export default function PlanComplete() {
 
   return (
     <View style={styles.root}>
-      <View style={[styles.closeRow, clearance, { paddingTop: insets.top + 12 }]}>
+      <View style={[styles.closeRow, styles.column, clearance, { paddingTop: insets.top + 12 }]}>
         <Pressable hitSlop={12} onPress={() => router.back()} accessibilityLabel="Close">
           <X size={24} color={colors.textSecondary} strokeWidth={2} />
         </Pressable>
       </View>
 
-      <ScreenScroll contentContainerStyle={{ paddingBottom: FOOTER_CLEARANCE + insets.bottom }}>
+      <ScreenScroll contentContainerStyle={[styles.column, { paddingBottom: FOOTER_CLEARANCE + insets.bottom }]}>
         <View style={styles.top}>
           <View style={styles.trophyDisc}>
             <Trophy size={36} color={colors.gold} strokeWidth={1.9} />
@@ -113,12 +113,14 @@ export default function PlanComplete() {
       </ScreenScroll>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
-        <Button label="Set up my next plan" onPress={setUpNext} disabled={!next} />
-        <Pressable style={styles.later} onPress={() => router.back()} hitSlop={6}>
-          <Text variant="body" weight="600" color="textSecondary">
-            Not now
-          </Text>
-        </Pressable>
+        <View style={styles.column}>
+          <Button label="Set up my next plan" onPress={setUpNext} disabled={!next} />
+          <Pressable style={styles.later} onPress={() => router.back()} hitSlop={6}>
+            <Text variant="body" weight="600" color="textSecondary">
+              Not now
+            </Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -126,6 +128,8 @@ export default function PlanComplete() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  // Full width on a phone; a centred column on the Duo's inner screen.
+  column: centredColumn(contentWidth.page),
   closeRow: { paddingHorizontal: 24, alignItems: 'flex-end' },
   top: { paddingHorizontal: screenPadding.form, paddingTop: 8, alignItems: 'center' },
   trophyDisc: {
