@@ -10,6 +10,7 @@ import {
   ServerLoadState,
   ErrorBanner,
   SERVER_ERROR,
+  useHeaderTopPadding,
   useTopRightClearance,
 } from '@/components';
 import { Check } from '@/components/icons';
@@ -31,6 +32,7 @@ const FELT_LABEL: Record<NonNullable<Activity['felt']>, string> = {
 export default function ActivityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  const paddingTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   const result = useServerData(() => fetchActivity(id));
   const activity = result.data;
@@ -38,7 +40,7 @@ export default function ActivityDetail() {
 
   if (state !== 'ready' || !activity) {
     return (
-      <View style={[styles.root, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.root, { paddingTop }]}>
         <View style={styles.topBar}>
           <BackButton color={colors.text} />
         </View>
@@ -60,7 +62,7 @@ export default function ActivityDetail() {
         style={[styles.gradient, { height: GRADIENT_HEIGHT }]}
       />
 
-      <ScreenScroll contentContainerStyle={[styles.column, { paddingTop: insets.top + 8, paddingBottom: 40 + insets.bottom }]}>
+      <ScreenScroll contentContainerStyle={[styles.column, { paddingTop, paddingBottom: 40 + insets.bottom }]}>
         <View style={styles.topBar}>
           <BackButton color={colors.text} />
         </View>

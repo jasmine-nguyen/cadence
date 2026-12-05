@@ -1,7 +1,6 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, useTopRightClearance } from '@/components';
+import { Text, useHeaderTopPadding, useTopRightClearance } from '@/components';
 import { centredColumn, colors, screenPadding } from '@/theme';
 
 interface TabHeaderProps {
@@ -15,10 +14,10 @@ interface TabHeaderProps {
 
 /** Elevated tab header bar with rounded bottom corners. */
 export function TabHeader({ title, right, children, columnWidth }: TabHeaderProps) {
-  const insets = useSafeAreaInsets();
+  const paddingTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   return (
-    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+    <View style={[styles.header, { paddingTop }]}>
       {/* The same box as the body's column (cap, then padding inside it), so the title lines up with
           the cards; the clearance sits inside on its own View, or the cap would centre past it. */}
       <View style={[columnWidth ? centredColumn(columnWidth) : undefined, styles.padded]}>

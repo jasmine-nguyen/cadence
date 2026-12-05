@@ -197,7 +197,14 @@ export default function Today() {
                   ) : null}
                 </>
               }
-              side={<WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />}
+              side={
+                <WeekOverviewCard
+                  week={view.weekNumber}
+                  progress={view.overview}
+                  goalLabel={view.goalLabel}
+                  onOpen={() => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } })}
+                />
+              }
             />
           </ScreenScroll>
         </>
@@ -285,7 +292,6 @@ export default function Today() {
                   <WeekOverviewCard
                     week={view.weekNumber}
                     progress={view.overview}
-                    showChevron={false}
                     goalLabel={view.goalLabel}
                   />
                 </>
