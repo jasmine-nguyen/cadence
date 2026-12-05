@@ -389,3 +389,9 @@ https://github.com/jasmine-nguyen/cadence/pull/131
 
 1. [ ] **Check-in day.** On a night after a morning check-in that changed the plan, the nightly log shows the normal planner line (or no flag), never `already adjusted tonight, no planner call`.
 2. [ ] **Practice.** `python -m backend.nightly --practice` on a day with a morning check-in change and today's run missed → prints `would ask the planner …`, no Claude call.
+
+## Two resumes can't double the plan (CAD-100)
+
+https://github.com/jasmine-nguyen/cadence/pull/134
+
+1. [ ] **Optional race.** Pause with a return date; just after 22:00 on the last day off, tap Resume → the app either resumes or says it can't; next morning every run shows once on Plan and on the watch, and the night ends normally (log may say `run_nightly: plan already resumed in the app`, no alarm email).
