@@ -10,7 +10,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from tests.support.core_rows import new_id, plan_row, planned_dates, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import freeze_plan_read, new_id, plan_row, planned_dates, seed_user_with_plan, user_row
+from tests.support.core_rows import workout_row
 from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
@@ -519,3 +520,78 @@ def test_the_first_run_back_is_her_earliest_planned_run_from_the_resume_so_a_ski
 
     assert read_return_from_break(database, user_id, date(2026, 11, 22)) == {
         "days_off": 54, "first_run_back": "2026-11-24"}
+
+
+def _resume_twice_from_one_paused_read(database, monkeypatch, user_id, first_resume_day, between=None):
+    """The nightly check and the app both read the plan as paused (2026-12-01) on 7 Dec, then both resume: the first
+    from `first_resume_day`, the second (the race's loser) from its stale read. `between` runs after the first."""
+    from backend import plan_pause
+
+    [plan] = database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'paused'", (user_id,))
+    freeze_plan_read(database, monkeypatch, plan["id"])
+    today = date(2026, 12, 7)
+    second_day = date(2026, 12, 9) if first_resume_day == date(2026, 12, 8) else date(2026, 12, 8)
+    plan_pause.resume_plan(database, user_id, today, first_resume_day)
+    if between:
+        between()
+    with pytest.raises(plan_pause.PlanPauseError) as error:
+        plan_pause.resume_plan(database, user_id, today, second_day)
+    return error.value
+
+
+@pytest.mark.parametrize("first_resume_day", [date(2026, 12, 8), date(2026, 12, 9)], ids=["nightly-first", "app-first"])
+def test_a_second_resume_from_a_stale_paused_read_saves_nothing_and_says_already_resumed(
+    backend_db, monkeypatch, first_resume_day
+):
+    database = backend_db[0]
+    from backend import plan_pause
+
+    user_id, plan_id = _seed(
+        database, dict(day="2026-12-03", workout_id="a"), dict(day="2026-12-05", workout_id="b"),
+        status="paused", paused_on="2026-12-01",
+    )
+
+    error = _resume_twice_from_one_paused_read(database, monkeypatch, user_id, first_resume_day)
+
+    assert isinstance(error, plan_pause.PlanAlreadyResumed)  # a PlanPauseError, so the app still answers 409
+    shift = (first_resume_day - date(2026, 12, 1)).days
+    assert planned_dates(database, plan_id) == [
+        (date(2026, 12, 3) + timedelta(days=shift)).isoformat(), (date(2026, 12, 5) + timedelta(days=shift)).isoformat()]
+    assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 1
+    assert len(database.execute("SELECT id FROM workouts WHERE plan_id = ?", (plan_id,))) == 4
+    assert _plan(database, plan_id) == ("active", None)
+
+
+def test_a_stale_resume_after_a_resume_and_a_new_pause_saves_nothing_and_keeps_the_new_pause(backend_db, monkeypatch):
+    database = backend_db[0]
+    from backend import plan_pause
+
+    user_id, plan_id = _seed(
+        database, dict(day="2026-12-03", workout_id="a"), dict(day="2026-12-05", workout_id="b"),
+        status="paused", paused_on="2026-12-01",
+    )
+
+    error = _resume_twice_from_one_paused_read(
+        database, monkeypatch, user_id, date(2026, 12, 8),
+        between=lambda: database.execute(
+            "UPDATE plans SET status = 'paused', paused_on = '2026-12-09' WHERE id = ?", (plan_id,)))
+
+    assert isinstance(error, plan_pause.PlanAlreadyResumed)
+    assert _plan(database, plan_id) == ("paused", "2026-12-09")
+    assert planned_dates(database, plan_id) == ["2026-12-10", "2026-12-12"]
+    assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 1
+
+
+def test_a_pause_from_a_stale_active_read_saves_nothing_and_says_why(backend_db, monkeypatch):
+    database = backend_db[0]
+    from backend import plan_pause
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-03", workout_id="a"))
+    freeze_plan_read(database, monkeypatch, plan_id)
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-01' WHERE id = ?", (plan_id,))
+
+    with pytest.raises(plan_pause.PlanPauseError, match="nothing saved"):
+        plan_pause.pause_plan(database, user_id, date(2026, 12, 2), back_on=date(2026, 12, 9))
+
+    assert _plan(database, plan_id) == ("paused", "2026-12-01")
+    assert _paused_until(database, plan_id) == ("paused", None)

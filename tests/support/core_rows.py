@@ -1,6 +1,6 @@
 """Shared row builders for the core tables (each returns an (sql, params) pair for `execute` / `batch`),
 `new_user` (migrate, then save a user with no plan), `seed_user_with_plan` (migrate, then save a user with a plan),
-and small readers for what tests check after a pause or resume."""
+small readers for what tests check after a pause or resume, and `freeze_plan_read` (a stale paused read)."""
 
 import uuid
 from datetime import timezone
@@ -130,6 +130,15 @@ def pause_state(database, plan_id):
     """The plan's (status, paused_on, paused_until)."""
     [row] = database.execute("SELECT status, paused_on, paused_until FROM plans WHERE id = ?", (plan_id,))
     return row["status"], row["paused_on"], row["paused_until"]
+
+
+def freeze_plan_read(database, monkeypatch, plan_id):
+    """Make `resume_plan` read the plan as it is now, as a caller that read it before a racing resume would."""
+    from backend import plan_pause
+
+    [row] = database.execute(
+        "SELECT id, start_date, weeks_total, target_date, paused_on FROM plans WHERE id = ?", (plan_id,))
+    monkeypatch.setattr(plan_pause, "_plan", lambda database, user_id, status: dict(row))
 
 
 def planned_dates(database, plan_id):
