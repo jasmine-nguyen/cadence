@@ -91,7 +91,7 @@ resource "aws_lambda_function" "api" {
   architectures    = ["arm64"]
   runtime          = "python3.12"
   handler          = "backend.handler.api_handler"
-  timeout          = 29 # a few Turso calls, or one live COROS/Speediance login check (12 s) when she saves a login; the gateway stops at 30 s
+  timeout          = 29  # a few Turso calls, or one live COROS/Speediance login check (12 s) when she saves a login; the gateway stops at 30 s
   memory_size      = 512 # the coros-mcp import and speediance-cli during a login check
   filename         = local.lambda_zip
   source_code_hash = fileexists(local.lambda_zip) ? filebase64sha256(local.lambda_zip) : null
