@@ -31,6 +31,24 @@ PLAN_GENERATE = "/plan" + "/generate"
 CHECK_IN = "/check" + "-in"
 
 
+def _install_fake_lambda(monkeypatch, fail_for=lambda payload: False) -> list[dict]:
+    """Fake `boto3.client("lambda")` (Secrets Manager stays faked as before): returns the list each `invoke`'s
+    keyword arguments are appended to. An invoke whose payload `fail_for` accepts raises after being recorded."""
+    fake_boto3 = sys.modules["boto3"]
+    secrets_client = fake_boto3.client
+    invokes = []
+
+    class FakeLambda:
+        def invoke(self, **kwargs):
+            invokes.append(kwargs)
+            if fail_for(json.loads(kwargs["Payload"])):
+                raise RuntimeError("TooManyRequestsException")
+
+    monkeypatch.setattr(
+        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    return invokes
+
+
 def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_error(
     backend_db, monkeypatch, capsys
 ):
@@ -138,22 +156,31 @@ def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(
-    "event, practice",
+    "event, argv, label",
     [
-        ({"practice_run": True}, True),
-        ({"source": "schedule", "practice_run": True}, False),  # the 10pm schedule can't turn it on
-        ({"source": "schedule"}, False),
-        ({}, False),
-        ({"practice_run": "yes"}, False),  # only a real true turns it on
-        (None, False),  # [A6] a non-dict event runs for real instead of crashing
-        ({"source": "schedule", "speediance_login_check": True}, False),  # the schedule never just logs in
-        ({"speediance_login_check": "yes"}, False),
+        ({"practice_run": True}, ["--practice"], "nightly practice run"),
+        ({"source": "schedule", "practice_run": True}, [], "nightly run"),  # the 10pm schedule can't turn it on
+        ({"source": "schedule"}, [], "nightly run"),
+        ({}, [], "nightly run"),
+        ({"practice_run": "yes"}, [], "nightly run"),  # only a real true turns it on
+        (None, [], "nightly run"),  # [A6] a non-dict event runs for real instead of crashing
+        ({"source": "schedule", "speediance_login_check": True}, [], "nightly run"),  # the schedule never just logs in
+        ({"speediance_login_check": "yes"}, [], "nightly run"),
+        ({"user_id": "ab12cd34-5678-person", "practice_run": True},
+         ["--user-id", "ab12cd34-5678-person", "--practice"], "nightly practice run [ab12cd34]"),
+        # the starter's event can't turn on a practice night even when it names the person
+        ({"source": "schedule", "user_id": "ab12cd34-5678-person", "practice_run": True},
+         ["--user-id", "ab12cd34-5678-person"], "nightly run [ab12cd34]"),
+        ({"user_id": ""}, [], "nightly run"),  # an empty or non-text id is the only user's night
+        ({"user_id": 12345678}, [], "nightly run"),
+        ({"user_id": ["ab12cd34"]}, [], "nightly run"),
     ],
     ids=["manual practice", "schedule with the flag", "schedule", "manual run", "flag not true", "no event",
-         "schedule with the login check", "login check not true"],
+         "schedule with the login check", "login check not true", "manual practice for a person",
+         "schedule can't practise for a person", "empty id", "number id", "list id"],
 )
 def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_says_so(
-    monkeypatch, capsys, event, practice
+    monkeypatch, capsys, event, argv, label
 ):
     seen = []
 
@@ -167,10 +194,10 @@ def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_say
 
     assert handler(event, None) == {"status": "ok"}
 
-    assert seen == [["--practice"] if practice else []]  # always an explicit argv, never Lambda's sys.argv
-    last_line = capsys.readouterr().out.strip().splitlines()[-1]
-    prefix = "nightly practice run: ok · " if practice else "nightly run: ok · "
-    assert last_line == prefix + "0 completed, 0 partial, 0 missed, 0 extra; planner not needed"
+    assert seen == [argv]  # always an explicit argv, never Lambda's sys.argv
+    out = capsys.readouterr().out
+    assert out.strip().splitlines()[-1] == f"{label}: ok · 0 completed, 0 partial, 0 missed, 0 extra; planner not needed"
+    assert "ab12cd34-5678-person" not in out  # only the 8-character code names a person
 
 
 def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_practice_run(monkeypatch, capsys):
@@ -248,30 +275,105 @@ def test_the_nightly_starter_starts_one_async_night_per_person_with_a_live_plan_
     store_login(database, login_only, "coros", STORED_COROS)
     fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(KEY_SECRETS)}])
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    fake_boto3 = sys.modules["boto3"]
-    secrets_client = fake_boto3.client
-    invokes = []
-
-    class FakeLambda:
-        def invoke(self, **kwargs):
-            invokes.append((kwargs["FunctionName"], kwargs["InvocationType"], json.loads(kwargs["Payload"])))
-            if json.loads(kwargs["Payload"])["user_id"] == paused:
-                raise RuntimeError("TooManyRequestsException")
-
-    monkeypatch.setattr(
-        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    calls = _install_fake_lambda(monkeypatch, fail_for=lambda payload: payload["user_id"] == paused)
     monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
     monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the starter never runs a night itself"))
 
     with pytest.raises(RuntimeError, match="^nightly starter failed$"):
         nightly_starter_handler({"source": "schedule"}, None)
 
+    invokes = [(c["FunctionName"], c["InvocationType"], json.loads(c["Payload"])) for c in calls]
     assert invokes == [("cadence-nightly", "Event", {"source": "schedule", "user_id": uid})
                        for uid in sorted((active, paused, login_only))]  # one failed start doesn't stop the rest
     out, err = capsys.readouterr()
     for uid in (active, login_only):
         assert f"nightly starter: started [{uid[:8]}]" in out.splitlines()
     for leaked in (active, paused, login_only, STORED_COROS["email"], "TooManyRequestsException"):
+        assert leaked not in out + err
+
+
+def test_the_nightly_starter_with_nobody_to_run_starts_nothing_and_succeeds(backend_db, monkeypatch, capsys):
+    # [A2] an empty night (no plans, no COROS logins) is not a failure: no alarm email
+    from backend.handler import nightly_starter_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    finished = new_id()
+    database.batch([user_row(finished), plan_row(new_id(), finished, status="finished")])
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(KEY_SECRETS)}])
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    invokes = _install_fake_lambda(monkeypatch)
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+
+    assert nightly_starter_handler({"source": "schedule"}, None) == {"status": "ok", "started": 0}
+    assert invokes == []
+
+
+@pytest.mark.parametrize("failure", [
+    {"error": RuntimeError("AccessDenied for turso-token-value")},  # the secret read
+    {"database": TursoError("POST https://db.turso.io failed with turso-token-value")},
+    {"database": sqlite3.OperationalError("no such table: plans turso-token-value")},
+], ids=["secret", "turso", "sqlite"])
+def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_with_the_error_type_only(
+    monkeypatch, capsys, failure
+):
+    # [A1] the alarm emails, nothing is started, and the log never quotes the secret, SQL or a response
+    from backend.handler import nightly_starter_handler
+
+    if "error" in failure:
+        fake_secrets_manager.install(monkeypatch, error=failure["error"])
+    else:
+        fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(KEY_SECRETS)}])
+
+        def broken_connect(secrets, *args, **kwargs):
+            raise failure["database"]
+
+        monkeypatch.setattr(db, "connect", broken_connect)
+    invokes = _install_fake_lambda(monkeypatch)
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+
+    with pytest.raises(RuntimeError, match="^nightly starter failed$") as raised:
+        nightly_starter_handler({"source": "schedule"}, None)
+
+    assert raised.value.__cause__ is None
+    assert invokes == []
+    out, err = capsys.readouterr()
+    assert err.strip().splitlines()[-1].startswith("nightly starter: failed (")
+    assert "turso-token-value" not in out + err
+
+
+def test_a_speediance_login_check_naming_a_person_uses_only_their_login_and_without_a_name_two_people_fail(
+    backend_db, monkeypatch, capsys
+):
+    # [A4] with two people the event picks whose GM2 login is tried; without user_id nothing is tried
+    from backend import speediance_client
+    from backend.handler import handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    jas, partner = new_id(), new_id()
+    database.batch([user_row(jas), user_row(partner)])
+    jas_gm2 = {"email": "jas.gm2@example.com", "password": "Jas-Gym-Pass!", "region": "EU"}
+    store_login(database, jas, "speediance", jas_gm2)
+    store_login(database, partner, "speediance", STORED_SPEEDIANCE)
+    monkeypatch.setattr(db, "connect", lambda secrets: database)
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(KEY_SECRETS)}] * 2)
+    logins = []
+    monkeypatch.setattr(speediance_client, "check_login", lambda given: logins.append(given["SPEEDIANCE_EMAIL"]) or 0)
+    monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the nightly check must not run"))
+
+    assert handler({"speediance_login_check": True, "user_id": partner}, None) == {"status": "ok"}
+    assert logins == [STORED_SPEEDIANCE["email"]]
+    out, err = capsys.readouterr()
+    assert out.splitlines()[-2:] == [f"speediance login check [{partner[:8]}]", "speediance login check: ok"]
+
+    with pytest.raises(RuntimeError, match="^speediance login check failed$"):
+        handler({"speediance_login_check": True}, None)
+    assert logins == [STORED_SPEEDIANCE["email"]]  # no guess at whose login to try
+    out, err = capsys.readouterr()
+    assert err.strip().splitlines()[-1] == (
+        "speediance login check: failed (expected exactly one user; add user_id to the event)")
+    for leaked in (jas, partner, jas_gm2["email"], jas_gm2["password"], STORED_SPEEDIANCE["email"]):
         assert leaked not in out + err
 
 
@@ -611,16 +713,7 @@ def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only
     database = backend_db[0]
     db.apply_migrations(database)
     _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
-    fake_boto3 = sys.modules["boto3"]
-    secrets_client = fake_boto3.client
-    invokes = []
-
-    class FakeLambda:
-        def invoke(self, **kwargs):
-            invokes.append(kwargs)
-
-    monkeypatch.setattr(
-        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    invokes = _install_fake_lambda(monkeypatch)
     monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     claims = _allowed_claims()
@@ -666,16 +759,7 @@ def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_la
     database = backend_db[0]
     db.apply_migrations(database)
     _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})
-    fake_boto3 = sys.modules["boto3"]
-    secrets_client = fake_boto3.client
-    invokes = []
-
-    class FakeLambda:
-        def invoke(self, **kwargs):
-            invokes.append(kwargs)
-
-    monkeypatch.setattr(
-        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    invokes = _install_fake_lambda(monkeypatch)
     monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     claims = _allowed_claims()

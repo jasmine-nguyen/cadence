@@ -137,3 +137,24 @@ def test_the_skipped_read_returns_only_live_skips_in_range_with_their_reason(bac
     assert [(r["plan_id"], r["scheduled_date"], r["skip_reason"]) for r in rows] == [
         (active, "2026-11-24", "injury"), (active, "2026-11-26", "too-busy")], backend_name
     assert read_skipped_workouts(database, paused_user, "2026-11-24", "2026-11-29") == [], backend_name
+
+
+def test_users_for_nightly_lists_each_person_once_with_a_live_plan_or_a_coros_login_only(backend_db):
+    # [A6] a person with both a live plan and a COROS login gets one night, never two (duplicate COROS writes)
+    from backend.planned_workouts import list_users_for_nightly
+    from tests.support.account_logins import STORED_COROS, STORED_SPEEDIANCE, store_login
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    both, paused_no_login, gm2_only, replaced = new_id(), new_id(), new_id(), new_id()
+    database.batch([user_row(uid) for uid in (both, paused_no_login, gm2_only, replaced)] + [
+        plan_row(new_id(), both),
+        plan_row(new_id(), both, status="finished"),
+        plan_row(new_id(), paused_no_login, status="paused"),
+        plan_row(new_id(), replaced, status="replaced"),
+    ])
+    store_login(database, both, "coros", STORED_COROS)
+    store_login(database, both, "speediance", STORED_SPEEDIANCE)
+    store_login(database, gm2_only, "speediance", STORED_SPEEDIANCE)  # a GM2 login alone has nothing to sync
+
+    assert list_users_for_nightly(database) == sorted([both, paused_no_login])
