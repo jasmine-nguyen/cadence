@@ -1,8 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, SelectRow, GradientTile, Screen, ServerLoadState, ErrorBanner } from '@/components';
+import {
+  Text,
+  Button,
+  SelectRow,
+  GradientTile,
+  Screen,
+  FooterScreen,
+  ServerLoadState,
+  ErrorBanner,
+} from '@/components';
 import { X, MessageCircle, Check, Trophy } from '@/components/icons';
 import {
   CheckInRefusal,
@@ -85,7 +93,6 @@ function weekRuns({ runs, easyRuns }: CheckInWeek): string {
 /** Missed-session check-in — prompt (reasons) → the coach reshapes the week → adjusted (before vs after). */
 export default function Checkin() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { signOut } = useStore();
   const [reason, setReason] = useState<CheckinReason>('low-energy');
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
@@ -226,121 +233,129 @@ export default function Checkin() {
 
   if (phase.name === 'done') {
     return (
-      <View style={styles.root}>
-        <View style={[styles.adjustedTop, { paddingTop: insets.top + 24 }]}>
-          <View style={styles.successDisc}>
-            <Check size={34} color={colors.accentGreen} strokeWidth={2.2} />
+      <Screen>
+        <FooterScreen
+          footer={
+            <View style={styles.footer}>
+              <Button label="See my updated week" onPress={() => router.replace('/(tabs)/plan')} />
+            </View>
+          }
+        >
+          <View style={styles.adjustedTop}>
+            <View style={styles.successDisc}>
+              <Check size={34} color={colors.accentGreen} strokeWidth={2.2} />
+            </View>
+            <Text variant="h1" center style={styles.h1}>
+              Plan reshaped for you
+            </Text>
+            <Text variant="body" color="textSecondary" center style={styles.lead}>
+              {phase.newTargetDate
+                ? "I've eased this week back and added a gentle restart, so your goal moves a little later."
+                : "I've eased this week back so you can restart gently. You're still on track."}
+            </Text>
           </View>
-          <Text variant="h1" center style={styles.h1}>
-            Plan reshaped for you
-          </Text>
-          <Text variant="body" color="textSecondary" center style={styles.lead}>
-            {phase.newTargetDate
-              ? "I've eased this week back and added a gentle restart, so your goal moves a little later."
-              : "I've eased this week back so you can restart gently. You're still on track."}
-          </Text>
-        </View>
 
-        <View style={styles.beforeAfterCard}>
-          <View style={styles.beforeRow}>
-            <Text variant="meta" weight="500" color="textMuted" style={styles.strike}>
-              Coming week · {weekRuns(phase.before)}
-            </Text>
-            <Text variant="meta" color="textMuted">
-              before
-            </Text>
-          </View>
-          <View style={styles.afterRow}>
-            <View style={styles.afterLeft}>
-              <View style={styles.afterTile}>
-                <Check size={18} color={colors.accentGreen} strokeWidth={2} />
+          <View style={styles.beforeAfterCard}>
+            <View style={styles.beforeRow}>
+              <Text variant="meta" weight="500" color="textMuted" style={styles.strike}>
+                Coming week · {weekRuns(phase.before)}
+              </Text>
+              <Text variant="meta" color="textMuted">
+                before
+              </Text>
+            </View>
+            <View style={styles.afterRow}>
+              <View style={styles.afterLeft}>
+                <View style={styles.afterTile}>
+                  <Check size={18} color={colors.accentGreen} strokeWidth={2} />
+                </View>
+                <View>
+                  <Text variant="cardTitle" weight="700" style={styles.afterTitle}>
+                    Coming week · {weekRuns(phase.after)}
+                  </Text>
+                  <Text variant="meta" color="accentGreen">
+                    lighter restart
+                  </Text>
+                </View>
               </View>
+              <Text variant="meta" weight="600" color="accentGreen">
+                now
+              </Text>
+            </View>
+          </View>
+
+          {phase.newTargetDate ? (
+            <View style={styles.goalCard}>
+              <Trophy size={20} color={colors.gold} strokeWidth={1.9} />
               <View>
-                <Text variant="cardTitle" weight="700" style={styles.afterTitle}>
-                  Coming week · {weekRuns(phase.after)}
+                <Text variant="bodySmall" weight="600">
+                  Goal → {dayMonth(phase.newTargetDate)}
                 </Text>
-                <Text variant="meta" color="accentGreen">
-                  lighter restart
+                <Text variant="meta" color="textSecondary">
+                  moved {phase.goalShiftDays / 7} week
+                  {phase.goalShiftDays === 7 ? '' : 's'} later
                 </Text>
               </View>
             </View>
-            <Text variant="meta" weight="600" color="accentGreen">
-              now
-            </Text>
-          </View>
-        </View>
-
-        {phase.newTargetDate ? (
-          <View style={styles.goalCard}>
-            <Trophy size={20} color={colors.gold} strokeWidth={1.9} />
-            <View>
-              <Text variant="bodySmall" weight="600">
-                Goal → {dayMonth(phase.newTargetDate)}
-              </Text>
-              <Text variant="meta" color="textSecondary">
-                moved {phase.goalShiftDays / 7} week
-                {phase.goalShiftDays === 7 ? '' : 's'} later
-              </Text>
-            </View>
-          </View>
-        ) : null}
-
-        <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
-          <Button label="See my updated week" onPress={() => router.replace('/(tabs)/plan')} />
-        </View>
-      </View>
+          ) : null}
+        </FooterScreen>
+      </Screen>
     );
   }
 
   return (
-    <View style={styles.root}>
-      <View style={[styles.closeRow, { paddingTop: insets.top + 12 }]}>
-        <Pressable hitSlop={12} onPress={() => void dismiss()} accessibilityLabel="Dismiss">
-          <X size={24} color={colors.textSecondary} strokeWidth={2} />
-        </Pressable>
-      </View>
-
-      <View style={styles.promptTop}>
-        <GradientTile size={72} radius={20} style={styles.avatar}>
-          <MessageCircle size={38} color={colors.onAccent} strokeWidth={2} />
-        </GradientTile>
-        <Text variant="h1" center style={styles.h1}>
-          Life happens — let's regroup
-        </Text>
-        <Text variant="body" color="textSecondary" center style={styles.lead}>
-          You've missed the last {phase.missed} sessions. No guilt here — tell me what's going on and I'll reshape the
-          week so it still fits.
-        </Text>
-      </View>
-
-      <View style={styles.reasons}>
-        {REASONS.map((r) => (
-          <SelectRow key={r.value} label={r.label} selected={reason === r.value} onPress={() => setReason(r.value)} />
-        ))}
-        {dismissFailed ? (
-          <ErrorBanner
-            title="Couldn't save that"
-            message="Your plan stays as it is, but I'll keep asking until this is saved. Check your connection and try again."
-            retryLabel="Try again"
-            onRetry={() => void dismiss()}
-          />
-        ) : null}
-      </View>
-
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
-        <Button label="Adjust my plan" onPress={() => void adjust()} />
-        <Pressable style={styles.keep} onPress={() => void dismiss()} hitSlop={6}>
-          <Text variant="body" weight="600" color="textSecondary">
-            I'm fine — keep it as is
+    <Screen>
+      <FooterScreen
+        header={
+          <View style={styles.closeRow}>
+            <Pressable hitSlop={12} onPress={() => void dismiss()} accessibilityLabel="Dismiss">
+              <X size={24} color={colors.textSecondary} strokeWidth={2} />
+            </Pressable>
+          </View>
+        }
+        footer={
+          <View style={styles.footer}>
+            <Button label="Adjust my plan" onPress={() => void adjust()} />
+            <Pressable style={styles.keep} onPress={() => void dismiss()} hitSlop={6}>
+              <Text variant="body" weight="600" color="textSecondary">
+                I'm fine — keep it as is
+              </Text>
+            </Pressable>
+          </View>
+        }
+      >
+        <View style={styles.promptTop}>
+          <GradientTile size={72} radius={20} style={styles.avatar}>
+            <MessageCircle size={38} color={colors.onAccent} strokeWidth={2} />
+          </GradientTile>
+          <Text variant="h1" center style={styles.h1}>
+            Life happens — let's regroup
           </Text>
-        </Pressable>
-      </View>
-    </View>
+          <Text variant="body" color="textSecondary" center style={styles.lead}>
+            You've missed the last {phase.missed} sessions. No guilt here — tell me what's going on and I'll reshape the
+            week so it still fits.
+          </Text>
+        </View>
+
+        <View style={styles.reasons}>
+          {REASONS.map((r) => (
+            <SelectRow key={r.value} label={r.label} selected={reason === r.value} onPress={() => setReason(r.value)} />
+          ))}
+          {dismissFailed ? (
+            <ErrorBanner
+              title="Couldn't save that"
+              message="Your plan stays as it is, but I'll keep asking until this is saved. Check your connection and try again."
+              retryLabel="Try again"
+              onRetry={() => void dismiss()}
+            />
+          ) : null}
+        </View>
+      </FooterScreen>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
   reshaping: {
     flex: 1,
     alignItems: 'center',
@@ -348,7 +363,7 @@ const styles = StyleSheet.create({
     gap: 16,
     paddingBottom: 80,
   },
-  closeRow: { paddingHorizontal: 24, alignItems: 'flex-end' },
+  closeRow: { paddingHorizontal: 24, paddingTop: 12, alignItems: 'flex-end' },
   promptTop: {
     paddingHorizontal: screenPadding.form,
     paddingTop: 20,
@@ -358,16 +373,13 @@ const styles = StyleSheet.create({
   h1: { fontSize: 25, marginBottom: 12, lineHeight: 31 },
   lead: { lineHeight: 24 },
   reasons: { paddingHorizontal: screenPadding.form, paddingTop: 26, gap: 10 },
-  footer: {
-    position: 'absolute',
-    left: screenPadding.form,
-    right: screenPadding.form,
-    bottom: 0,
-  },
+  // Below the scrolling body, so it never covers the last reason or card. Screen adds the home-bar inset.
+  footer: { paddingHorizontal: screenPadding.form, paddingTop: 12, paddingBottom: 20 },
   keep: { alignItems: 'center', paddingTop: 12 },
 
   adjustedTop: {
     paddingHorizontal: screenPadding.form,
+    paddingTop: 24,
     alignItems: 'center',
     paddingBottom: 4,
   },

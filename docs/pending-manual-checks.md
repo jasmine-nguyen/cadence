@@ -437,3 +437,11 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 8. [ ] **Jas is untouched.** Log in to the app as Jas → Today and Plan show her data as before.
 9. [ ] **After the release:** remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod`.
 10. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), update the lines saying the app's server serves "exactly one user": it now serves any invited email, and the nightly check and reminders run per person.
+
+## iPhone Duo outer screen (CAD-115)
+
+On Jas's iPhone Duo, closed (the outer screen). The Simulator's outer screen may not match the real phone.
+
+1. [ ] **Every screen fits.** Today, Plan, Insights, Activities, a run's page, Settings: nothing cut off, nothing under the time + Wi-Fi badge at the top right.
+2. [ ] **Sheets.** Shoes, Connected accounts, Add run, Skip, Pause and How did it feel: each stops below the badge; with the keyboard open the save button shows (scroll the sheet if needed).
+3. [ ] **Check-in.** Both the questions and the "Plan reshaped" result scroll, and their buttons never cover a reason or card.

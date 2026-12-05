@@ -1,15 +1,50 @@
 import React, { useEffect, useRef } from 'react';
-import {
-  Modal,
-  View,
-  Pressable,
-  Animated,
-  StyleSheet,
-  useWindowDimensions,
-} from 'react-native';
+import { Modal, View, Pressable, Animated, StyleSheet, StyleProp, ViewStyle, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius as radii, shadows, spacing } from '@/theme';
 import { KeyboardLift } from './KeyboardLift';
+import { ScreenScroll } from './Screen';
+
+/** Room kept between the status area (the outer screen's floating time badge, the notch) and a full-height sheet. */
+const SHEET_TOP_GAP = 24;
+
+interface SheetFrameProps {
+  /** A tap on the dimmed backdrop. */
+  onDismiss: () => void;
+  /** The backdrop's fade (BottomSheet's); fully dimmed without one. */
+  backdropOpacity?: Animated.Value;
+  /** Extra panel style, e.g. BottomSheet's slide-up transform. */
+  panelStyle?: Animated.WithAnimatedValue<StyleProp<ViewStyle>>;
+  children: React.ReactNode;
+}
+
+/**
+ * A bottom sheet's layout without the Modal: the rounded panel at the bottom, above the keyboard,
+ * stopping below the status area. Contents that don't fit (a short screen, the keyboard open)
+ * scroll; contents that fit draw as before. BottomSheet uses it, and so does a route that is
+ * already a transparent modal (How did it feel).
+ */
+export function SheetFrame({ onDismiss, backdropOpacity, panelStyle, children }: SheetFrameProps) {
+  const insets = useSafeAreaInsets();
+  return (
+    // Lifts the panel above the keyboard (Shoes' fields); the backdrop still fills the screen.
+    <KeyboardLift
+      style={[styles.root, { paddingTop: insets.top + SHEET_TOP_GAP }]}
+      hiddenBehindKeyboard={insets.bottom}
+    >
+      <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdropOpacity ?? 1 }]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} accessibilityLabel="Dismiss" />
+      </Animated.View>
+      <Animated.View style={[styles.sheet, shadows.sheet, { paddingBottom: insets.bottom + 22 }, panelStyle]}>
+        <View style={styles.handle} />
+        {/* KeyboardLift already makes room: the scroll's own keyboard insets would double the gap. */}
+        <ScreenScroll style={styles.body} bounces={false} automaticallyAdjustKeyboardInsets={false}>
+          {children}
+        </ScreenScroll>
+      </Animated.View>
+    </KeyboardLift>
+  );
+}
 
 interface BottomSheetProps {
   visible: boolean;
@@ -24,7 +59,6 @@ interface BottomSheetProps {
  */
 export function BottomSheet({ visible, onDismiss, children }: BottomSheetProps) {
   const { height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const translateY = useRef(new Animated.Value(height)).current;
   const backdrop = useRef(new Animated.Value(0)).current;
   // Keep the Modal mounted through the exit animation.
@@ -56,22 +90,9 @@ export function BottomSheet({ visible, onDismiss, children }: BottomSheetProps) 
 
   return (
     <Modal transparent visible={mounted} onRequestClose={onDismiss} animationType="none">
-      {/* Lifts the panel above the keyboard (Shoes' fields); the backdrop still fills the screen. */}
-      <KeyboardLift style={styles.root} hiddenBehindKeyboard={insets.bottom}>
-        <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdrop }]}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} accessibilityLabel="Dismiss" />
-        </Animated.View>
-        <Animated.View
-          style={[
-            styles.sheet,
-            shadows.sheet,
-            { paddingBottom: insets.bottom + 22, transform: [{ translateY }] },
-          ]}
-        >
-          <View style={styles.handle} />
-          {children}
-        </Animated.View>
-      </KeyboardLift>
+      <SheetFrame onDismiss={onDismiss} backdropOpacity={backdrop} panelStyle={{ transform: [{ translateY }] }}>
+        {children}
+      </SheetFrame>
     </Modal>
   );
 }
@@ -85,6 +106,8 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.sheet,
     paddingHorizontal: 24,
     paddingTop: 12,
+    // Shrinks to the room left under the status area and above the keyboard; the body then scrolls.
+    flexShrink: 1,
   },
   handle: {
     width: 40,
@@ -94,4 +117,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     marginBottom: spacing.xl + 2,
   },
+  // Its contents' height when they fit, less when the panel has to shrink.
+  body: { flexGrow: 0, flexShrink: 1 },
 });

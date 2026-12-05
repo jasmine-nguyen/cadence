@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { View, Animated, Easing, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
-import { Button, ErrorBanner, Screen, SERVER_ERROR, ServerLoadState, Text } from '@/components';
+import { Button, ErrorBanner, Screen, ScreenScroll, SERVER_ERROR, ServerLoadState, Text } from '@/components';
 import { Zap, CheckDisc } from '@/components/icons';
 import { checklistDone, planChecklist, usePlanGeneration } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
@@ -140,7 +140,7 @@ export default function Generating() {
 
   return (
     <Screen>
-      <View style={styles.center}>
+      <ScreenScroll centered contentContainerStyle={styles.center}>
         {state === 'failed' ? (
           <View style={styles.banner}>
             <ErrorBanner
@@ -199,19 +199,15 @@ export default function Generating() {
             );
           })}
         </View>
-        {notSynced && (
-          <Button label="Go to Today" onPress={() => void openToday()} full style={styles.goToday} />
-        )}
-      </View>
+        {notSynced && <Button label="Go to Today" onPress={() => void openToday()} full style={styles.goToday} />}
+      </ScreenScroll>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   center: {
-    flex: 1,
     alignItems: 'center',
-    justifyContent: 'center',
     paddingHorizontal: 40,
     paddingBottom: 80,
   },

@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, TextField, KeyboardLift } from '@/components';
+import { Text, Button, TextField, Screen, ScreenScroll, SheetFrame } from '@/components';
 import { Smile, Meh, Frown, Check, Clock } from '@/components/icons';
 import { FeedbackNextUp, postFeedback } from '@/api/server';
 import { errorMessage } from '@/auth/cognito';
 import { FELT_LABEL, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
 import { FeltRating } from '@/state/types';
-import { colors, radius as radii, shadows } from '@/theme';
+import { colors, radius as radii } from '@/theme';
 
 const OPTIONS: {
   value: FeltRating;
@@ -28,7 +27,6 @@ const PREVIEW_NEXT_UP: FeedbackNextUp = { date: '2026-11-27', title: 'Walk-Run',
 /** Post-Workout Feedback — prompt (bottom sheet) → saved confirmation. Skip saves nothing. */
 export default function Feedback() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { workoutId } = useLocalSearchParams<{ workoutId?: string }>();
   const [felt, setFelt] = useState<FeltRating>('just_right');
   const [note, setNote] = useState('');
@@ -57,8 +55,8 @@ export default function Feedback() {
   if (saved) {
     const next = saved.nextUp ? nextUpLabel(saved.nextUp) : null;
     return (
-      <View style={styles.savedRoot}>
-        <View style={styles.savedWrap}>
+      <Screen>
+        <ScreenScroll centered contentContainerStyle={styles.savedWrap}>
           <View style={styles.successDisc}>
             <View style={styles.successInner}>
               <Check size={34} color={colors.onAccent} strokeWidth={2.6} />
@@ -92,77 +90,65 @@ export default function Feedback() {
           ) : null}
 
           <Button label="Back to today" onPress={() => router.back()} />
-        </View>
-      </View>
+        </ScreenScroll>
+      </Screen>
     );
   }
 
   return (
-    <KeyboardLift style={styles.promptRoot} hiddenBehindKeyboard={insets.bottom}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => router.back()} accessibilityLabel="Dismiss" />
-      <View style={[styles.sheet, shadows.sheet, { paddingBottom: insets.bottom + 22 }]}>
-        <View style={styles.handle} />
-        <Text variant="h2" style={styles.title}>
-          How did it feel?
-        </Text>
-        <Text variant="body" color="textSecondary" style={styles.copy}>
-          One tap helps your coach set the right effort next time.
-        </Text>
+    // This route is already a transparent modal, so it uses the sheet's layout without BottomSheet's own Modal.
+    <SheetFrame onDismiss={() => router.back()}>
+      <Text variant="h2" style={styles.title}>
+        How did it feel?
+      </Text>
+      <Text variant="body" color="textSecondary" style={styles.copy}>
+        One tap helps your coach set the right effort next time.
+      </Text>
 
-        <View style={styles.options}>
-          {OPTIONS.map((o) => {
-            const selected = felt === o.value;
-            return (
-              <Pressable
-                key={o.value}
-                onPress={() => setFelt(o.value)}
-                style={[styles.option, selected ? styles.optionSelected : styles.optionIdle]}
-              >
-                <o.Icon size={34} color={o.color} strokeWidth={1.7} />
-                <Text variant="bodySmall" weight={selected ? '700' : '600'} style={styles.optionLabel}>
-                  {o.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <TextField
-          value={note}
-          onChangeText={setNote}
-          placeholder="Add a note (optional) — e.g. legs felt heavy at the start…"
-          multiline
-          maxLength={NOTE_MAX_CHARS}
-          accessibilityLabel="Note"
-          style={styles.noteField}
-        />
-
-        {error ? (
-          <Text variant="bodySmall" color="red" center style={styles.error}>
-            {error}
-          </Text>
-        ) : null}
-        <Button label="Save feedback" onPress={save} loading={saving} style={styles.saveBtn} />
-        <Pressable style={styles.skip} onPress={() => router.back()} hitSlop={6}>
-          <Text variant="body" weight="600" color="textSecondary">
-            Skip
-          </Text>
-        </Pressable>
+      <View style={styles.options}>
+        {OPTIONS.map((o) => {
+          const selected = felt === o.value;
+          return (
+            <Pressable
+              key={o.value}
+              onPress={() => setFelt(o.value)}
+              style={[styles.option, selected ? styles.optionSelected : styles.optionIdle]}
+            >
+              <o.Icon size={34} color={o.color} strokeWidth={1.7} />
+              <Text variant="bodySmall" weight={selected ? '700' : '600'} style={styles.optionLabel}>
+                {o.label}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
-    </KeyboardLift>
+
+      <TextField
+        value={note}
+        onChangeText={setNote}
+        placeholder="Add a note (optional) — e.g. legs felt heavy at the start…"
+        multiline
+        maxLength={NOTE_MAX_CHARS}
+        accessibilityLabel="Note"
+        style={styles.noteField}
+      />
+
+      {error ? (
+        <Text variant="bodySmall" color="red" center style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+      <Button label="Save feedback" onPress={save} loading={saving} style={styles.saveBtn} />
+      <Pressable style={styles.skip} onPress={() => router.back()} hitSlop={6}>
+        <Text variant="body" weight="600" color="textSecondary">
+          Skip
+        </Text>
+      </Pressable>
+    </SheetFrame>
   );
 }
 
 const styles = StyleSheet.create({
-  promptRoot: { flex: 1, backgroundColor: 'rgba(26,27,38,0.6)', justifyContent: 'flex-end' },
-  sheet: {
-    backgroundColor: colors.bgElevated,
-    borderTopLeftRadius: radii.sheet,
-    borderTopRightRadius: radii.sheet,
-    paddingHorizontal: 24,
-    paddingTop: 12,
-  },
-  handle: { width: 40, height: 5, borderRadius: 3, backgroundColor: '#3a3c52', alignSelf: 'center', marginBottom: 22 },
   title: { fontSize: 23, marginBottom: 6 },
   copy: { marginBottom: 20 },
   options: { flexDirection: 'row', gap: 10, marginBottom: 20 },
@@ -175,8 +161,7 @@ const styles = StyleSheet.create({
   saveBtn: { borderRadius: 15, marginBottom: 4 },
   skip: { alignItems: 'center', paddingVertical: 12 },
 
-  savedRoot: { flex: 1, backgroundColor: colors.bg },
-  savedWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 44 },
+  savedWrap: { alignItems: 'center', paddingHorizontal: 44 },
   successDisc: {
     width: 100,
     height: 100,

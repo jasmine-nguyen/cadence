@@ -29,13 +29,22 @@ interface ScreenScrollProps extends ScrollViewProps {
   ref?: React.Ref<React.ComponentRef<typeof ScrollView>>;
   /** Scroll to the end when the keyboard opens: for a form whose main button is its last item (Login). */
   keepEndAboveKeyboard?: boolean;
+  /** Centre the contents while they fit, scroll once they don't (a short screen): Generating, Logged. */
+  centered?: boolean;
 }
 
 /**
  * Scrollable body with sensible defaults for these screens. It makes room for the keyboard so a
  * focused field isn't hidden under it (a caller can turn that off).
  */
-export function ScreenScroll({ children, contentContainerStyle, ref, keepEndAboveKeyboard, ...rest }: ScreenScrollProps) {
+export function ScreenScroll({
+  children,
+  contentContainerStyle,
+  ref,
+  keepEndAboveKeyboard,
+  centered,
+  ...rest
+}: ScreenScrollProps) {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   useImperativeHandle(ref, () => scrollRef.current!);
 
@@ -51,7 +60,7 @@ export function ScreenScroll({ children, contentContainerStyle, ref, keepEndAbov
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
       automaticallyAdjustKeyboardInsets
-      contentContainerStyle={contentContainerStyle}
+      contentContainerStyle={centered ? [styles.centered, contentContainerStyle] : contentContainerStyle}
       {...rest}
     >
       {children}
@@ -63,4 +72,6 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  // flexGrow, not flex: 1, so taller contents still scroll.
+  centered: { flexGrow: 1, justifyContent: 'center' },
 });

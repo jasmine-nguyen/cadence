@@ -11,7 +11,7 @@ export { TextField, ValueField, SelectRow, FieldLabel } from './TextField';
 export { CodeInput } from './CodeInput';
 export { ProgressRing } from './ProgressRing';
 export { SegmentedProgress } from './SegmentedProgress';
-export { BottomSheet } from './BottomSheet';
+export { BottomSheet, SheetFrame } from './BottomSheet';
 export { SheetHeader, SheetDismiss } from './SheetParts';
 export { BackButton } from './BackButton';
 export { Toggle } from './Toggle';
