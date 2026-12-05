@@ -115,11 +115,8 @@ def _check_login(service: str, login: dict) -> None:
     if service == "coros":
         from backend import coros_client
 
-        try:
-            coros_client.check_login(login["email"], login["password"], login["region"],
-                                     timeout_s=_LOGIN_CHECK_TIMEOUT_S)
-        except coros_client.CorosLoginError as error:
-            raise _LoginCheckError(error.kind) from None
+        # CorosLoginError carries the same `kind`
+        coros_client.check_login(login["email"], login["password"], login["region"], timeout_s=_LOGIN_CHECK_TIMEOUT_S)
         return
     from backend import speediance_client
 
