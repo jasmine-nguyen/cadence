@@ -98,6 +98,45 @@ def _start_check_in(check_in_id: str) -> None:
     _start_worker({"check_in_id": check_in_id})
 
 
+class _LoginCheckError(Exception):
+    """A live login check failed; `kind` is refused, timeout or unavailable. Fixed text only."""
+
+    def __init__(self, kind: str):
+        super().__init__(f"login {kind}")
+        self.kind = kind
+
+
+_LOGIN_CHECK_TIMEOUT_S = 12  # one check must fit in the API Lambda's 29 s
+
+
+def _check_login(service: str, login: dict) -> None:
+    """Sign in to COROS or Speediance once with a login she's saving (Settings). Imported here, so other requests'
+    cold start skips coros-mcp. Raises _LoginCheckError; nothing is kept (Speediance gets an empty token cache)."""
+    if service == "coros":
+        from backend import coros_client
+
+        try:
+            coros_client.check_login(login["email"], login["password"], login["region"],
+                                     timeout_s=_LOGIN_CHECK_TIMEOUT_S)
+        except coros_client.CorosLoginError as error:
+            raise _LoginCheckError(error.kind) from None
+        return
+    from backend import speediance_client
+
+    creds = {"SPEEDIANCE_EMAIL": login["email"], "SPEEDIANCE_PASSWORD": login["password"],
+             "SPEEDIANCE_REGION": login["region"]}
+    try:
+        code = speediance_client.check_login(creds, timeout=_LOGIN_CHECK_TIMEOUT_S, fresh_token_cache=True)
+    except speediance_client.SpeedianceTimeoutError:
+        raise _LoginCheckError("timeout") from None
+    except speediance_client.SpeedianceCliError:
+        raise _LoginCheckError("unavailable") from None
+    if code == 2:
+        raise _LoginCheckError("refused")
+    if code != 0:
+        raise _LoginCheckError("unavailable")
+
+
 def api_handler(event, context):
     """One API Gateway HTTP API (payload 2.0) request. The event holds the token: never log it."""
     context_ = event.get("requestContext") or {}
@@ -126,6 +165,8 @@ def api_handler(event, context):
             allowed_email=secrets_.get("CADENCE_API_ALLOWED_EMAIL", ""),
             start_plan_generation=_start_plan_generation,
             start_check_in=_start_check_in,
+            check_login=_check_login,
+            creds_key=secrets_.get("CADENCE_CREDS_KEY", ""),
         )
     except (TursoError, SecretsError, sqlite3.Error) as error:
         # the type only: the error's text may hold SQL or response details

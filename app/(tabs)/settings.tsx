@@ -12,18 +12,24 @@ import {
   ChevronRight,
   CalendarPlus,
   CalendarRange,
+  Watch,
+  Dumbbell,
 } from '@/components/icons';
 import {
   addPeriodStart,
   changePeriodStart,
   deletePeriodStart,
+  fetchAccounts,
   fetchCurrentShoe,
+  type AccountService,
   fetchPeriodStarts,
   replaceShoe,
 } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { anyFirstLoadFailed } from '@/api/serverLoadState';
 import { TabHeader } from '@/features/TabHeader';
+import { ConnectedAccountSheet } from '@/features/ConnectedAccountSheet';
+import { connectionLabel } from '@/features/connectedAccounts';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
 import { lastStartLabel, loggedToday, startToMove } from '@/features/periodStarts';
@@ -82,6 +88,10 @@ export default function SettingsScreen() {
       failed,
     );
   };
+
+  // Which logins she has connected (never the logins); the rows stay inert until loaded.
+  const accounts = useServerData(fetchAccounts);
+  const [accountOpen, setAccountOpen] = useState<AccountService | null>(null);
 
   const signOut = () =>
     Alert.alert('Sign out?', 'You can sign back in any time.', [
@@ -181,12 +191,13 @@ export default function SettingsScreen() {
           </Row>
         </Group>
 
-        {anyFirstLoadFailed([currentShoe, periodStarts]) && (
+        {anyFirstLoadFailed([currentShoe, periodStarts, accounts]) && (
           <ErrorBanner
             {...SERVER_ERROR}
             onRetry={() => {
               currentShoe.reload();
               periodStarts.reload();
+              accounts.reload();
             }}
           />
         )}
@@ -228,6 +239,29 @@ export default function SettingsScreen() {
           </Row>
         </Group>
 
+        {/* Connected accounts: whether each login is saved, never the login. */}
+        <Group label="Connected accounts">
+          <Row
+            icon={<Watch size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+            label="COROS"
+            onPress={accounts.data ? () => setAccountOpen('coros') : undefined}
+            divider
+          >
+            <Text variant="body" weight="500" color="textSecondary">
+              {accounts.data ? connectionLabel(accounts.data.coros) : ''}
+            </Text>
+          </Row>
+          <Row
+            icon={<Dumbbell size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+            label="Speediance"
+            onPress={accounts.data ? () => setAccountOpen('speediance') : undefined}
+          >
+            <Text variant="body" weight="500" color="textSecondary">
+              {accounts.data ? connectionLabel(accounts.data.speediance) : ''}
+            </Text>
+          </Row>
+        </Group>
+
         <Pressable style={styles.signOut} onPress={signOut}>
           <Text variant="body" weight="600" color="red">
             Sign out
@@ -261,6 +295,15 @@ export default function SettingsScreen() {
         busy={savingShoe}
         onDismiss={() => setShoeOpen(false)}
         onSave={saveShoe}
+      />
+      <ConnectedAccountSheet
+        service={accountOpen}
+        connected={accountOpen !== null && !!accounts.data?.[accountOpen].connected}
+        onDismiss={() => setAccountOpen(null)}
+        onSaved={() => {
+          setAccountOpen(null);
+          accounts.reload();
+        }}
       />
       <ReminderTimeSheet
         visible={timeOpen}

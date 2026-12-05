@@ -432,6 +432,64 @@ def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
     assert result.stdout.strip() == "set()"
 
 
+def test_api_handler_saves_a_login_only_after_a_real_sign_in_and_maps_each_failure(backend_db, monkeypatch):
+    from backend import coros_client, speediance_client
+    from backend.account_logins import user_credentials
+    from backend.handler import api_handler
+    from tests.support.account_logins import STORED_COROS
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL, **KEY_SECRETS})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    speediance_checks = []
+
+    def coros_check(outcome):
+        def check(email, password, region, timeout_s):
+            assert (email, password, region) == (STORED_COROS["email"], STORED_COROS["password"],
+                                                 STORED_COROS["region"])
+            assert timeout_s < 29  # fits the API Lambda's time limit
+            if outcome:
+                raise coros_client.CorosLoginError(outcome)
+        return check
+
+    def speediance_check(outcome):
+        def check(creds, timeout, fresh_token_cache):
+            speediance_checks.append((creds["SPEEDIANCE_EMAIL"], fresh_token_cache))
+            assert timeout < 29
+            if outcome == "timeout":
+                raise speediance_client.SpeedianceTimeoutError("speediance-cli login timed out")
+            return outcome
+        return check
+
+    cases = [
+        # (service, fake checker, status, reply error)
+        ("coros", coros_check("refused"), 422, "login refused"),
+        ("coros", coros_check("timeout"), 422, "login timed out"),
+        ("speediance", speediance_check(2), 422, "login refused"),
+        ("speediance", speediance_check(1), 422, "service unavailable"),
+        ("speediance", speediance_check("timeout"), 422, "login timed out"),
+        ("coros", coros_check(None), 200, None),
+        ("speediance", speediance_check(0), 200, None),
+    ]
+    for service, check, status, error in cases:
+        client = coros_client if service == "coros" else speediance_client
+        monkeypatch.setattr(client, "check_login", check)
+        login = STORED_COROS if service == "coros" else STORED_SPEEDIANCE
+        response = api_handler(_api_event(claims, "PUT", f"/me/accounts/{service}", json.dumps(login)), None)
+        assert response["statusCode"] == status, (service, error)
+        if error:
+            assert json.loads(response["body"]) == {"error": error}
+
+    # Speediance was always tried with an empty token cache, so a cached token never hid a wrong password.
+    assert speediance_checks == [(STORED_SPEEDIANCE["email"], True)] * 4
+    # Saved with the secret's logins key.
+    creds = user_credentials(database, KEY_SECRETS, claims["sub"])
+    assert (creds["COROS_EMAIL"], creds["SPEEDIANCE_EMAIL"]) == (STORED_COROS["email"], STORED_SPEEDIANCE["email"])
+
+
 def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only_the_run_id(backend_db, monkeypatch):
     from backend.handler import api_handler
 

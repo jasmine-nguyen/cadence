@@ -45,6 +45,10 @@ class SpeedianceAuthError(SpeedianceCliError):
     """
 
 
+class SpeedianceTimeoutError(SpeedianceCliError):
+    """The tool didn't finish in time."""
+
+
 class LibraryExercise(TypedDict):
     id: int
     name: str
@@ -133,7 +137,7 @@ def _run(
             capture_output=True, text=True, timeout=timeout, cwd=cwd,
         )
     except subprocess.TimeoutExpired:
-        raise SpeedianceCliError(f"speediance-cli {args[0]} timed out") from None  # it carries the output
+        raise SpeedianceTimeoutError(f"speediance-cli {args[0]} timed out") from None  # it carries the output
 
 
 def _run_json(

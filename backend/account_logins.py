@@ -20,6 +20,7 @@ from backend.secrets import get_secrets
 
 CREDS_KEY = "CADENCE_CREDS_KEY"
 SERVICES = ("coros", "speediance")
+REGIONS = {"coros": ("eu", "us", "asia", "cn"), "speediance": ("Global", "EU")}  # what each service accepts
 _KEYS = {
     "coros": ("COROS_EMAIL", "COROS_PASSWORD", "COROS_REGION"),
     "speediance": ("SPEEDIANCE_EMAIL", "SPEEDIANCE_PASSWORD", "SPEEDIANCE_REGION"),
@@ -64,6 +65,12 @@ def save_login(database: Database, secrets: dict, user_id: str, service: str, em
         "connected_at = excluded.connected_at",
         (user_id, service, encrypt_login(secrets, user_id, service, email, password, region), now),
     )
+
+
+def connected_services(database: Database, user_id: str) -> dict[str, str]:
+    """service → when it was connected, for each login `user_id` has stored. Nothing is decrypted."""
+    rows = database.execute("SELECT service, connected_at FROM account_logins WHERE user_id = ?", (user_id,))
+    return {row["service"]: row["connected_at"] for row in rows}
 
 
 def user_credentials(database: Database, secrets: dict, user_id: str) -> dict:

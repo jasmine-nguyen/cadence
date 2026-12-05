@@ -98,7 +98,7 @@ def test_a_fresh_login_check_uses_an_empty_temp_token_cache_never_the_saved_one_
 def test_a_login_timeout_raises_a_fixed_error_without_the_captured_output(monkeypatch, tmp_path):
     _fake_tool(monkeypatch, tmp_path)
 
-    with pytest.raises(speediance_client.SpeedianceCliError) as err:
+    with pytest.raises(speediance_client.SpeedianceTimeoutError) as err:  # Settings shows it as "took too long"
         speediance_client.check_login(SECRET, run=_hangs)
 
     assert str(err.value) == "speediance-cli login timed out"

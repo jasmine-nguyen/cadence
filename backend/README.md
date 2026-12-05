@@ -519,6 +519,13 @@ the same database, and `app_api.handle_request` runs the route.
   else gets 400 `{"error": "bad shoe"}`; no profile row gets 404. `km` = starting km + her `done` runs
   (plan runs and one-offs) from the start day, so a run counts once the nightly check saves it. The name is
   her own text: never logged or echoed in errors.
+- **Connected accounts** (`account_logins.py`): `GET /me/accounts` returns
+  `{coros|speediance: {connected, connectedAt}}`, never a login. `PUT /me/accounts/{coros|speediance}`
+  (`{"email", "password", "region"}`: non-empty, ≤254 / ≤128 characters; region `us|eu|asia|cn` for COROS,
+  `Global|EU` for Speediance, else 400 `bad login`) signs in with it first, through the checker
+  `handler.api_handler` passes (`_check_login`, 12 s; Speediance with an empty token cache). It saves and replies
+  like `GET` only when that works; otherwise 422 `login refused`, `login timed out` or `service unavailable`, and
+  nothing is saved. Logs carry the service and the failure kind only.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
   `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
@@ -604,6 +611,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 | `GET /weather/{date}` | `WeatherReply` (`src/api/server.ts`) | CAD-12 (built) |
 | `GET /shoes/current`, `POST /shoes` (`{"name", "startingKm"?}`) | `ShoeReply` (`src/api/server.ts`) | CAD-45 (built) |
+| `GET /me/accounts`, `PUT /me/accounts/{service}` (`{"email", "password", "region"}`) | `AccountsReply` (`src/api/server.ts`) | CAD-111 (built) |
 
 The app's login screens are CAD-11.
 
