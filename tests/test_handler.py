@@ -781,35 +781,54 @@ def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_la
     assert runs == [(check_in_id, date.fromisoformat(melbourne_day(0)))]
 
 
-def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_lines_and_forgets_a_dead_phone(
-    backend_db, monkeypatch, capsys
-):
-    import io
-    import urllib.error
-
-    from backend import daily_reminder
-    from backend.handler import reminder_handler
+def _seed_due_reminder(database, token):
+    """A person with an easy run on 2026-12-03 and an 18:00 reminder on, to `token`; returns their user id."""
     from tests.support.core_rows import seed_user_with_plan
 
-    database = backend_db[0]
-    token = "ExponentPushToken[abcDEF123_-xyz]"
-    user_id, _ = seed_user_with_plan(
-        database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
-    database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00', push_token = ? WHERE id = ?", (token, user_id))
+    user_id, _ = seed_user_with_plan(database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
+    database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00', push_token = ? WHERE id = ?",
+                     (token, user_id))
+    return user_id
+
+
+def _install_reminder_tick(monkeypatch, database, replies):
+    """The reminder Lambda's world at 18:05 Melbourne on 2026-12-03: the secret, `database` and a fake Expo.
+    `replies` is a list (each push takes the next; an Exception is raised) or a function of the pushed payload.
+    Returns the (url, payload) list of pushes."""
+    import io
+
+    from backend import daily_reminder
+
     _install_api_secret(monkeypatch, {})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     monkeypatch.setattr(daily_reminder, "datetime", frozen_datetime(datetime(2026, 12, 3, 7, 5, tzinfo=timezone.utc)))
-    posted, replies = [], []
+    posted = []
 
     class FakeExpo:  # Expo's push service: the outside boundary
         def open(self, request, timeout):
-            posted.append((request.full_url, json.loads(request.data)))
-            reply = replies.pop(0)
+            payload = json.loads(request.data)
+            posted.append((request.full_url, payload))
+            reply = replies(payload) if callable(replies) else replies.pop(0)
             if isinstance(reply, Exception):
                 raise reply
             return io.BytesIO(json.dumps(reply).encode())
 
     monkeypatch.setattr(daily_reminder, "_opener", FakeExpo())
+    return posted
+
+
+def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_lines_and_forgets_a_dead_phone(
+    backend_db, monkeypatch, capsys
+):
+    import urllib.error
+
+    from backend.handler import reminder_handler
+
+    database = backend_db[0]
+    token = "ExponentPushToken[abcDEF123_-xyz]"
+    user_id = _seed_due_reminder(database, token)
+    replies = []
+    posted = _install_reminder_tick(monkeypatch, database, replies)
 
     replies.append({"data": {"status": "ok", "id": "ticket-1"}})
     assert reminder_handler({"source": "schedule"}, None) == {"status": "sent"}
@@ -843,39 +862,21 @@ def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id
     backend_db, monkeypatch, capsys
 ):
     # [A3] the sent count still prints, the failure names only the short id, and the tick fails for the alarm.
-    import io
-
-    from backend import daily_reminder
     from backend.handler import reminder_handler
-    from tests.support.core_rows import seed_user_with_plan
 
     database = backend_db[0]
-    tokens = {}
-    for name in ("ok", "dead"):
-        user_id, _ = seed_user_with_plan(database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
-        tokens[name] = (user_id, f"ExponentPushToken[{name}]")
-        database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00', push_token = ? WHERE id = ?",
-                         (tokens[name][1], user_id))
-    _install_api_secret(monkeypatch, {})
-    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    monkeypatch.setattr(daily_reminder, "datetime", frozen_datetime(datetime(2026, 12, 3, 7, 5, tzinfo=timezone.utc)))
-    pushed = []
-
-    class FakeExpo:  # Expo's push service: the outside boundary; the "dead" phone is no longer registered
-        def open(self, request, timeout):
-            token = json.loads(request.data)["to"]
-            pushed.append(token)
-            ticket = ({"status": "error", "details": {"error": "DeviceNotRegistered"}} if token == tokens["dead"][1]
-                      else {"status": "ok", "id": "ticket"})
-            return io.BytesIO(json.dumps({"data": ticket}).encode())
-
-    monkeypatch.setattr(daily_reminder, "_opener", FakeExpo())
+    tokens = {name: f"ExponentPushToken[{name}]" for name in ("ok", "dead")}
+    dead_user = _seed_due_reminder(database, tokens["dead"])
+    _seed_due_reminder(database, tokens["ok"])
+    posted = _install_reminder_tick(  # the "dead" phone is no longer registered
+        monkeypatch, database,
+        lambda payload: {"data": {"status": "error", "details": {"error": "DeviceNotRegistered"}}
+                         if payload["to"] == tokens["dead"] else {"status": "ok", "id": "ticket"}})
 
     with pytest.raises(RuntimeError, match="^reminder failed$"):
         reminder_handler({"source": "schedule"}, None)
 
     out, err = capsys.readouterr()
-    dead_user = tokens["dead"][0]
-    assert sorted(pushed) == sorted(token for _, token in tokens.values())
+    assert sorted(payload["to"] for _, payload in posted) == sorted(tokens.values())
     assert (out.splitlines(), err.splitlines()) == (
         ["reminder: sent 1"], [f"reminder: failed [{dead_user[:8]}] (DeviceNotRegistered)"])
