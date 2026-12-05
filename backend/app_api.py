@@ -576,6 +576,8 @@ def put_account(database: Database, request: Request) -> Response:
         return _BAD_LOGIN
     if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
         return Response(404, {"error": "no profile"})
+    key_secrets = {account_logins.CREDS_KEY: request.creds_key}
+    account_logins.require_creds_key(key_secrets)  # a missing key is a fast 503, before any live sign-in
     try:
         request.check_login(service, {"email": email, "password": password, "region": region})
     except Exception as error:  # the checker's own error type; only its `kind` is read, never its text
@@ -583,7 +585,7 @@ def put_account(database: Database, request: Request) -> Response:
         kind = kind if kind in _LOGIN_FAILURES else "unavailable"
         print(f"accounts: {service} login check failed ({kind})", file=sys.stderr)
         return Response(422, {"error": _LOGIN_FAILURES[kind]})
-    account_logins.save_login(database, {account_logins.CREDS_KEY: request.creds_key}, request.user_id, service,
+    account_logins.save_login(database, key_secrets, request.user_id, service,
                               email, password, region, datetime.now(timezone.utc).isoformat())
     return _accounts_reply(database, request.user_id)
 

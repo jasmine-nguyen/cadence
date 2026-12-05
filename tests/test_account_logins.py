@@ -82,7 +82,9 @@ def test_a_stored_login_read_with_a_wrong_or_missing_key_or_moved_to_another_per
         assert raised.value.__context__ is None or raised.value.__suppress_context__
 
 
-def test_copy_from_secret_copies_only_what_the_secret_holds_and_a_dry_run_saves_nothing(backend_db, monkeypatch, capsys):
+def test_copy_from_secret_copies_only_what_the_secret_holds_and_a_dry_run_saves_nothing(
+    backend_db, monkeypatch, capsys
+):
     # [A1] a service missing from the secret is reported and left unstored; --dry-run stores nothing;
     # a missing region takes the service's default; a rerun replaces the stored password.
     from backend import account_logins
@@ -107,6 +109,28 @@ def test_copy_from_secret_copies_only_what_the_secret_holds_and_a_dry_run_saves_
     secret["COROS_PASSWORD"] = "n3w-C0r0s-Pass!"
     account_logins.main(["copy-from-secret"])
     assert account_logins.user_credentials(database, KEY_SECRETS, jas)["COROS_PASSWORD"] == "n3w-C0r0s-Pass!"
+
+
+def test_copy_from_secret_dry_run_with_both_logins_and_a_run_with_neither_store_nothing_and_print_no_login(
+    backend_db, monkeypatch, capsys
+):
+    from backend import account_logins
+
+    database = backend_db[0]
+    new_user(database)
+    monkeypatch.setattr(account_logins, "connect", lambda secrets: database)
+
+    monkeypatch.setattr(account_logins, "get_secrets", lambda: dict(SECRET))
+    account_logins.main(["copy-from-secret", "--dry-run"])
+    assert capsys.readouterr().out.splitlines() == ["coros: would copy", "speediance: would copy"]
+
+    monkeypatch.setattr(account_logins, "get_secrets", lambda: dict(KEY_SECRETS))
+    account_logins.main(["copy-from-secret"])
+    out, err = capsys.readouterr()
+    assert out.splitlines() == ["coros: not in secret", "speediance: not in secret"]
+
+    assert database.execute("SELECT * FROM account_logins") == []
+    assert not [value for value in LOGIN_VALUES if value in out + err]
 
 
 def test_copy_from_secret_without_the_logins_key_exits_1_with_fixed_text_and_stores_nothing(

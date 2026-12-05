@@ -37,10 +37,9 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from backend.account_logins import user_credentials
 from backend.benchmark_results import save_benchmark_results
 from backend.calendar_sync import sync_calendar
-from backend.cli_errors import CliStage, cli_failures, require_coros_credentials, resolve_user_id
+from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import cycle_needs_coach, read_period_starts, summarise_cycle
@@ -288,8 +287,7 @@ def main(argv: list[str] | None = None) -> NightlyResult:
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, None, hint=None)  # no --user-id flag on the nightly run
-        creds = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
-        require_coros_credentials(creds)
+        creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         stage.name = "COROS read"
         return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,
                            practice=args.practice)

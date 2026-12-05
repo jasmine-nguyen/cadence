@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { BottomSheet, Button, FieldLabel, SegmentedControl, SheetDismiss, SheetHeader, Text, TextField } from '@/components';
 import { Dumbbell, Watch } from '@/components/icons';
-import { loginRefused, saveAccount, type AccountService, type AccountsReply } from '@/api/server';
+import { loginRefused, saveAccount, type AccountService } from '@/api/server';
 import { accountErrorMessage, SERVICE_NAMES, SERVICE_REGIONS } from '@/features/connectedAccounts';
 import { useStore } from '@/state/store';
 import { alpha, colors } from '@/theme';
@@ -17,7 +17,7 @@ interface ConnectedAccountSheetProps {
   connected: boolean;
   onDismiss: () => void;
   /** After the server signed in with the login and saved it. */
-  onSaved: (accounts: AccountsReply) => void;
+  onSaved: () => void;
 }
 
 /**
@@ -33,6 +33,8 @@ export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }
   const [region, setRegion] = useState(SERVICE_REGIONS[shown][0]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // State updates land a render later: a second tap in the same frame would start a second save.
+  const saving = useRef(false);
 
   // A fresh form each time it opens: nothing typed is kept.
   useEffect(() => {
@@ -45,10 +47,13 @@ export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }
   const canSave = email.trim() !== '' && password !== '' && !busy;
 
   const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
     setBusy(true);
     setError(null);
     try {
-      onSaved(await saveAccount(shown, { email: email.trim(), password, region }));
+      await saveAccount(shown, { email: email.trim(), password, region });
+      onSaved();
     } catch (e) {
       if (loginRefused(e)) {
         await signOut();
@@ -56,6 +61,7 @@ export function ConnectedAccountSheet({ service, connected, onDismiss, onSaved }
       }
       setError(accountErrorMessage(shown, e));
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };

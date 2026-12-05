@@ -195,7 +195,8 @@ def main() -> None:
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
         stage.name = "COROS sync"
-        sync_calendar(database, user_credentials(database, secrets, user_id), user_id, datetime.now(MELBOURNE).date(), dry_run=args.dry_run)
+        creds = user_credentials(database, secrets, user_id)
+        sync_calendar(database, creds, user_id, datetime.now(MELBOURNE).date(), dry_run=args.dry_run)
 
 
 if __name__ == "__main__":

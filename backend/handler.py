@@ -14,6 +14,7 @@ import sys
 from datetime import datetime
 
 from backend import app_api, db, secrets
+from backend.account_logins import AccountLoginsError, user_credentials
 from backend.db import TursoError
 from backend.secrets import SecretsError
 
@@ -49,7 +50,6 @@ def handler(event, context):
 def _check_speediance_login() -> dict:
     """Run `speediance-cli login` with the only user's stored login; log only ok or the exit code, never its output."""
     from backend import speediance_client
-    from backend.account_logins import AccountLoginsError, user_credentials
 
     secrets.clear_cache()
     try:
@@ -110,8 +110,11 @@ _LOGIN_CHECK_TIMEOUT_S = 12  # one check must fit in the API Lambda's 29 s
 
 
 def _check_login(service: str, login: dict) -> None:
-    """Sign in to COROS or Speediance once with a login she's saving (Settings). Imported here, so other requests'
-    cold start skips coros-mcp. Raises _LoginCheckError; nothing is kept (Speediance gets an empty token cache)."""
+    """Sign in to COROS or Speediance once with a login she's saving (Settings or onboarding's Connect your accounts).
+
+    The clients are imported here, so other requests' cold start skips coros-mcp. A failure raises an error with a
+    `kind` (refused, timeout or unavailable): `coros_client.CorosLoginError` for COROS, `_LoginCheckError` for
+    Speediance. Nothing is kept (Speediance gets an empty token cache)."""
     if service == "coros":
         from backend import coros_client
 
@@ -165,7 +168,7 @@ def api_handler(event, context):
             check_login=_check_login,
             creds_key=secrets_.get("CADENCE_CREDS_KEY", ""),
         )
-    except (TursoError, SecretsError, sqlite3.Error) as error:
+    except (TursoError, SecretsError, sqlite3.Error, AccountLoginsError) as error:
         # the type only: the error's text may hold SQL or response details
         print(f"api: server unavailable ({type(error).__name__})", file=sys.stderr)
         secrets.clear_cache()  # the token may have changed: the next request re-reads the secret

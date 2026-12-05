@@ -15,8 +15,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from itertools import groupby
 
-from backend.account_logins import user_credentials
-from backend.cli_errors import cli_failures, require_coros_credentials, resolve_user_id
+from backend.cli_errors import cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import CorosSession
 from backend.db import Database, backend_name, connect
 from backend.nightly import read_run_splits
@@ -89,8 +88,7 @@ def main(argv: list[str] | None = None) -> None:
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
-        creds = user_credentials(database, secrets, user_id)
-        require_coros_credentials(creds)
+        creds = stored_coros_credentials(database, secrets, user_id)
         stage.name = "COROS read"
         counts = fill_activity_details(database, user_id, CorosSession(creds), dry_run=args.dry_run)
     summary = ", ".join(f"{name.replace('_', ' ')} {value}" for name, value in asdict(counts).items())

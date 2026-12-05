@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NoReturn
 
-from backend.account_logins import AccountLoginsError
+from backend.account_logins import AccountLoginsError, user_credentials
 from backend.coros_client import CorosWriteError
 from backend.db import Database, TursoError, only_user_id
 from backend.secrets import SecretsError
@@ -31,10 +31,12 @@ def resolve_user_id(database: Database, user_id_arg: str | None, *, hint: str | 
     return user_id
 
 
-def require_coros_credentials(secrets: dict) -> None:
-    """Raise CliError before any COROS sign-in when the COROS email or password is empty."""
-    if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
+def stored_coros_credentials(database: Database, secrets: dict, user_id: str) -> dict:
+    """`user_id`'s stored logins (`user_credentials`); CliError before any COROS sign-in when COROS isn't connected."""
+    creds = user_credentials(database, secrets, user_id)
+    if not (creds.get("COROS_EMAIL") and creds.get("COROS_PASSWORD")):
         raise CliError("COROS credentials missing")
+    return creds
 
 
 @dataclass

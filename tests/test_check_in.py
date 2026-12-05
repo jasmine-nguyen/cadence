@@ -76,7 +76,8 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
 
     # The watch now holds only Saturday's run for the coming week, signed in with her stored login.
     assert [str(call["happen_day"]) for call in coros_fake.add_calls] == ["20261128"]
-    assert {(c["email"], c["region"]) for c in coros_fake.login_calls} == {(STORED_COROS["email"], STORED_COROS["region"])}
+    logins = {(c["email"], c["region"]) for c in coros_fake.login_calls}
+    assert logins == {(STORED_COROS["email"], STORED_COROS["region"])}
 
     # The check-in is done, with this week's runs before and after the change.
     [row] = database.execute("SELECT status, summary_json FROM check_ins WHERE id = ?", (check_in_id,))

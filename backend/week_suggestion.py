@@ -10,8 +10,7 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 
-from backend.account_logins import user_credentials
-from backend.cli_errors import CliError, cli_failures, require_coros_credentials, resolve_user_id
+from backend.cli_errors import CliError, cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosReader
 from backend.db import connect
 from backend.workout_planner import format_failure
@@ -99,8 +98,7 @@ def main() -> int:
         secrets = fill_from_env(get_secrets(), KEYS)
         database = connect(secrets)
         user_id = resolve_user_id(database, None, hint=None)
-        creds = user_credentials(database, secrets, user_id)
-        require_coros_credentials(creds)
+        creds = stored_coros_credentials(database, secrets, user_id)
         split = read_weekly_split(database, user_id)
         if split is None:
             raise CliError("no active plan")

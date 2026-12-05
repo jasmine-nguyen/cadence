@@ -40,6 +40,11 @@ def _fernet(secrets: dict) -> Fernet:
         raise AccountLoginsError("logins key missing") from None
 
 
+def require_creds_key(secrets: dict) -> None:
+    """Raise AccountLoginsError when `CADENCE_CREDS_KEY` is missing or isn't a Fernet key."""
+    _fernet(secrets)
+
+
 def encrypt_login(secrets: dict, user_id: str, service: str, email: str, password: str, region: str) -> str:
     login = {"user_id": user_id, "service": service, "email": email, "password": password, "region": region}
     return _fernet(secrets).encrypt(json.dumps(login).encode()).decode()

@@ -1710,7 +1710,9 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
 
 
 @pytest.mark.parametrize("stored", [True, False], ids=["her login is stored", "nothing stored"])
-def test_cli_signs_in_to_coros_with_her_stored_login_never_the_secrets(backend_db, monkeypatch, capsys, stored):
+def test_cli_signs_in_to_coros_only_with_her_stored_login_and_exits_1_without_one(
+    backend_db, monkeypatch, capsys, stored
+):
     from tests.support.account_logins import STORED_COROS, store_login
 
     database = backend_db[0]
@@ -1746,7 +1748,8 @@ def test_cli_gives_the_night_her_stored_speediance_login_never_the_secrets(backe
     if stored:
         store_login(database, user_id, "speediance", STORED_SPEEDIANCE)
     nightly = _install_cli(monkeypatch, database, store_logins=False)
-    old_gm2 = {"SPEEDIANCE_EMAIL": "jas.gm2@example.com", "SPEEDIANCE_PASSWORD": "old-gm2-pw", "SPEEDIANCE_REGION": "Global"}
+    old_gm2 = {"SPEEDIANCE_EMAIL": "jas.gm2@example.com", "SPEEDIANCE_PASSWORD": "old-gm2-pw",
+               "SPEEDIANCE_REGION": "Global"}
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, **old_gm2))
     seen = []
     monkeypatch.setattr(nightly, "run_nightly", lambda database, creds, *args, **kwargs: seen.append(creds))
@@ -1755,8 +1758,9 @@ def test_cli_gives_the_night_her_stored_speediance_login_never_the_secrets(backe
 
     [creds] = seen
     gm2 = {k: v for k, v in creds.items() if k.startswith("SPEEDIANCE_")}
-    assert gm2 == ({"SPEEDIANCE_EMAIL": STORED_SPEEDIANCE["email"], "SPEEDIANCE_PASSWORD": STORED_SPEEDIANCE["password"],
-                    "SPEEDIANCE_REGION": STORED_SPEEDIANCE["region"]} if stored else {})
+    stored_gm2 = {"SPEEDIANCE_EMAIL": STORED_SPEEDIANCE["email"], "SPEEDIANCE_PASSWORD": STORED_SPEEDIANCE["password"],
+                  "SPEEDIANCE_REGION": STORED_SPEEDIANCE["region"]}
+    assert gm2 == (stored_gm2 if stored else {})
 
 
 @pytest.mark.parametrize("two_users", [False, True], ids=["no users", "two users"])

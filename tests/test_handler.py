@@ -494,6 +494,30 @@ def test_api_handler_saves_a_login_only_after_a_real_sign_in_and_maps_each_failu
     assert (creds["COROS_EMAIL"], creds["SPEEDIANCE_EMAIL"]) == (STORED_COROS["email"], STORED_SPEEDIANCE["email"])
 
 
+def test_api_handler_refuses_a_login_save_with_503_before_signing_in_when_the_logins_key_is_missing(
+    backend_db, monkeypatch, capsys
+):
+    from backend import coros_client
+    from backend.handler import api_handler
+    from tests.support.account_logins import STORED_COROS
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_API_ALLOWED_EMAIL": API_EMAIL})  # no CADENCE_CREDS_KEY
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    signed_in = []
+    monkeypatch.setattr(coros_client, "check_login", lambda *args, **kwargs: signed_in.append(True))
+
+    response = api_handler(_api_event(claims, "PUT", "/me/accounts/coros", json.dumps(STORED_COROS)), None)
+
+    assert (response["statusCode"], json.loads(response["body"])) == (503, {"error": "server unavailable"})
+    assert signed_in == []
+    assert not database.execute("SELECT 1 FROM account_logins")
+    assert STORED_COROS["email"] not in capsys.readouterr().err
+
+
 def test_api_handler_starts_the_plan_build_lambda_without_waiting_and_sends_only_the_run_id(backend_db, monkeypatch):
     from backend.handler import api_handler
 
