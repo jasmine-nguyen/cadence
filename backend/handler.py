@@ -92,10 +92,15 @@ def _start_check_in(check_in_id: str) -> None:
 def _invited_emails(email: str) -> frozenset[str]:
     """The secret's invite list. On a miss the saved secret is dropped and read again once, so an email just added
     to the secret gets in on a warm instance."""
-    invited = app_api.parse_invited_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
+    invited = _read_invited_emails()
     if email.lower() in invited:
         return invited
     secrets.clear_cache()
+    return _read_invited_emails()
+
+
+def _read_invited_emails() -> frozenset[str]:
+    """The secret's invite list (`CADENCE_INVITED_EMAILS`), parsed."""
     return app_api.parse_invited_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
 
 
@@ -145,7 +150,7 @@ def pre_sign_up_handler(event, context):
     Logs the outcome only, never the email or the event."""
     secrets.clear_cache()  # a warm Lambda keeps memory: a newly added invite must count right away
     try:
-        invited = app_api.parse_invited_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
+        invited = _read_invited_emails()
     except SecretsError as error:
         print(f"sign-up: unavailable ({type(error).__name__})", file=sys.stderr)
         raise RuntimeError("sign-up unavailable") from None
