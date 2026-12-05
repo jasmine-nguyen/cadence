@@ -77,10 +77,12 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: colors.accentCyan,
   },
+  // As tall as the boxes, so scrolling the focused input into view shows the whole row.
   hiddenInput: {
     position: 'absolute',
     opacity: 0,
+    top: 0,
+    bottom: 0,
     width: 1,
-    height: 1,
   },
 });

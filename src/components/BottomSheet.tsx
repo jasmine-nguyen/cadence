@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, radius as radii, shadows, spacing } from '@/theme';
+import { KeyboardLift } from './KeyboardLift';
 
 interface BottomSheetProps {
   visible: boolean;
@@ -55,7 +56,8 @@ export function BottomSheet({ visible, onDismiss, children }: BottomSheetProps) 
 
   return (
     <Modal transparent visible={mounted} onRequestClose={onDismiss} animationType="none">
-      <View style={styles.root}>
+      {/* Lifts the panel above the keyboard (Shoes' fields); the backdrop still fills the screen. */}
+      <KeyboardLift style={styles.root} hiddenBehindKeyboard={insets.bottom}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, { opacity: backdrop }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onDismiss} accessibilityLabel="Dismiss" />
         </Animated.View>
@@ -69,7 +71,7 @@ export function BottomSheet({ visible, onDismiss, children }: BottomSheetProps) 
           <View style={styles.handle} />
           {children}
         </Animated.View>
-      </View>
+      </KeyboardLift>
     </Modal>
   );
 }
