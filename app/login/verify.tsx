@@ -19,7 +19,7 @@ const CODE_LENGTH = 6;
 const RESEND_SECONDS = 24;
 
 /**
- * The emailed code: confirms an account that was never confirmed (`purpose=signup`) or, with a new
+ * The emailed code: confirms a new or never-confirmed account (`purpose=signup`, then onboarding) or, with a new
  * password, resets one (`purpose=reset`). Logging in never asks for it (MFA is off).
  */
 export default function Verify() {
