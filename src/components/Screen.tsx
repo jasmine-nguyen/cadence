@@ -26,7 +26,7 @@ export function Screen({ children, background = 'bg', edges = ['top', 'bottom'],
 
 interface ScreenScrollProps extends ScrollViewProps {
   children: React.ReactNode;
-  ref?: React.Ref<ScrollView>;
+  ref?: React.Ref<React.ComponentRef<typeof ScrollView>>;
   /** Scroll to the end when the keyboard opens: for a form whose main button is its last item (Login). */
   keepEndAboveKeyboard?: boolean;
 }
@@ -36,7 +36,7 @@ interface ScreenScrollProps extends ScrollViewProps {
  * focused field isn't hidden under it (a caller can turn that off).
  */
 export function ScreenScroll({ children, contentContainerStyle, ref, keepEndAboveKeyboard, ...rest }: ScreenScrollProps) {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   useImperativeHandle(ref, () => scrollRef.current!);
 
   useEffect(() => {

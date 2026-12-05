@@ -22,8 +22,8 @@ const FIELD_GAP = 28;
  * the footer. Goes inside the caller's `Screen`.
  */
 export function FooterScreen({ header, footer, children, contentContainerStyle }: FooterScreenProps) {
-  const scrollRef = useRef<ScrollView>(null);
-  const footerRef = useRef<View>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const footerRef = useRef<React.ComponentRef<typeof View>>(null);
   const scrollY = useRef(0);
 
   // Fires again when the focus moves to a field with another keyboard (code pad → New password).
