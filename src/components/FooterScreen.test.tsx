@@ -64,8 +64,8 @@ describe('when the keyboard opens', () => {
     const { scroll, scrollTo } = renderWithFieldAt(480);
     act(() => scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 40 } } }));
     act(() => keyboardDidShow());
-    // Field bottom 528 + 12 gap − footer top 500 = 40 more, on top of the 40 already scrolled.
-    expect(scrollTo).toHaveBeenCalledWith({ y: 80 });
+    // Field bottom 528 + 28 gap − footer top 500 = 56 more, on top of the 40 already scrolled.
+    expect(scrollTo).toHaveBeenCalledWith({ y: 96 });
   });
 
   test('a focused field already clear of the footer leaves the scroll where it is', () => {

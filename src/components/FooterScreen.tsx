@@ -10,8 +10,11 @@ interface FooterScreenProps {
   contentContainerStyle?: ScrollViewProps['contentContainerStyle'];
 }
 
-/** Space left between the focused field and the footer once it's scrolled into view. */
-const FIELD_GAP = 12;
+/**
+ * Space below the focused typing line once it's scrolled into view: covers a text box's own
+ * padding and border under that line (16pt in TextField) plus a 12pt gap above the footer.
+ */
+const FIELD_GAP = 28;
 
 /**
  * A scrolling body with a footer (the main button) under it. While the keyboard is open the body

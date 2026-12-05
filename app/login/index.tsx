@@ -80,7 +80,7 @@ export default function Login() {
 
   return (
     <Screen>
-      <ScreenScroll contentContainerStyle={styles.scroll}>
+      <ScreenScroll contentContainerStyle={styles.scroll} keepEndAboveKeyboard>
         <View style={styles.brand}>
           <BrandMark size={66} />
           <Text variant="h1Large" style={styles.wordmark}>
