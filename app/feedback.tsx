@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, TextField } from '@/components';
+import { Text, Button, TextField, KeyboardLift } from '@/components';
 import { Smile, Meh, Frown, Check, Clock } from '@/components/icons';
 import { FeedbackNextUp, postFeedback } from '@/api/server';
 import { errorMessage } from '@/auth/cognito';
@@ -98,7 +98,7 @@ export default function Feedback() {
   }
 
   return (
-    <View style={styles.promptRoot}>
+    <KeyboardLift style={styles.promptRoot} hiddenBehindKeyboard={insets.bottom}>
       <Pressable style={StyleSheet.absoluteFill} onPress={() => router.back()} accessibilityLabel="Dismiss" />
       <View style={[styles.sheet, shadows.sheet, { paddingBottom: insets.bottom + 22 }]}>
         <View style={styles.handle} />
@@ -149,7 +149,7 @@ export default function Feedback() {
           </Text>
         </Pressable>
       </View>
-    </View>
+    </KeyboardLift>
   );
 }
 

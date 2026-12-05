@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, KeyboardAvoidingView, Pressable, StyleSheet } from 'react-native';
+import { View, Pressable, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Screen, Text, Button, BackButton, CodeInput, TextField } from '@/components';
+import { Screen, FooterScreen, Text, Button, BackButton, CodeInput, TextField } from '@/components';
 import { Lock } from '@/components/icons';
 import {
   AuthError,
@@ -93,91 +93,92 @@ export default function Verify() {
 
   return (
     <Screen>
-      {/* Lifts the Verify button above the number pad instead of under it. */}
-      <KeyboardAvoidingView style={styles.fill} behavior="padding">
-        <View style={styles.header}>
-          <BackButton />
+      {/* The body scrolls and the Verify button sits above the number pad, never over the fields. */}
+      <FooterScreen
+        header={
+          <View style={styles.header}>
+            <BackButton />
+          </View>
+        }
+        contentContainerStyle={styles.body}
+        footer={
+          <View style={styles.footer}>
+            <Button label="Verify" onPress={onVerify} loading={verifying} disabled={!ready} />
+          </View>
+        }
+      >
+        <View style={styles.lockTile}>
+          <Lock size={28} color={colors.accentCyan} strokeWidth={1.9} />
+        </View>
+        <Text variant="h1" center style={styles.title}>
+          Verify it's you
+        </Text>
+        <Text variant="body" color="textSecondary" center>
+          We sent a 6-digit code to
+        </Text>
+        <Text variant="body" weight="600" center>
+          {email}
+        </Text>
+
+        <View style={styles.codeWrap}>
+          <CodeInput
+            length={CODE_LENGTH}
+            value={code}
+            onChange={(c) => {
+              setCode(c);
+              setError(null);
+            }}
+          />
         </View>
 
-        <View style={styles.body}>
-          <View style={styles.lockTile}>
-            <Lock size={28} color={colors.accentCyan} strokeWidth={1.9} />
-          </View>
-          <Text variant="h1" center style={styles.title}>
-            Verify it's you
+        {error && (
+          <Text variant="bodySmall" color="red" center style={styles.error}>
+            {error}
           </Text>
-          <Text variant="body" color="textSecondary" center>
-            We sent a 6-digit code to
-          </Text>
-          <Text variant="body" weight="600" center>
-            {email}
-          </Text>
+        )}
 
-          <View style={styles.codeWrap}>
-            <CodeInput
-              length={CODE_LENGTH}
-              value={code}
-              onChange={(c) => {
-                setCode(c);
+        {reset && (
+          <View style={styles.newPassword}>
+            <TextField
+              label="New password"
+              value={newPassword}
+              onChangeText={(t) => {
+                setNewPassword(t);
                 setError(null);
               }}
+              secure
+              placeholder="••••••••"
             />
           </View>
+        )}
 
-          {error && (
-            <Text variant="bodySmall" color="red" center style={styles.error}>
-              {error}
-            </Text>
-          )}
-
-          {reset && (
-            <View style={styles.newPassword}>
-              <TextField
-                label="New password"
-                value={newPassword}
-                onChangeText={(t) => {
-                  setNewPassword(t);
-                  setError(null);
-                }}
-                secure
-                placeholder="••••••••"
-              />
-            </View>
-          )}
-
-          <Pressable
-            hitSlop={8}
-            disabled={countdown > 0}
-            onPress={onResend}
-            style={styles.resend}
-          >
-            <Text variant="bodySmall" color="textMuted" center>
-              Resend code in{' '}
-              {countdown > 0 ? (
-                <Text variant="bodySmall" color="textSecondary">
-                  {mmss}
-                </Text>
-              ) : (
-                <Text variant="bodySmall" weight="600" color="accentCyan">
-                  Resend now
-                </Text>
-              )}
-            </Text>
-          </Pressable>
-        </View>
-
-        <View style={styles.footer}>
-          <Button label="Verify" onPress={onVerify} loading={verifying} disabled={!ready} />
-        </View>
-      </KeyboardAvoidingView>
+        <Pressable
+          hitSlop={8}
+          disabled={countdown > 0}
+          onPress={onResend}
+          style={styles.resend}
+        >
+          <Text variant="bodySmall" color="textMuted" center>
+            Resend code in{' '}
+            {countdown > 0 ? (
+              <Text variant="bodySmall" color="textSecondary">
+                {mmss}
+              </Text>
+            ) : (
+              <Text variant="bodySmall" weight="600" color="accentCyan">
+                Resend now
+              </Text>
+            )}
+          </Text>
+        </Pressable>
+      </FooterScreen>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
   header: { paddingHorizontal: 26, paddingTop: 14 },
-  body: { flex: 1, paddingHorizontal: 32, paddingTop: 44, alignItems: 'center' },
+  body: { paddingHorizontal: 32, paddingTop: 44, alignItems: 'center' },
   lockTile: {
     width: 60,
     height: 60,

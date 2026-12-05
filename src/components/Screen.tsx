@@ -28,12 +28,16 @@ interface ScreenScrollProps extends ScrollViewProps {
   children: React.ReactNode;
 }
 
-/** Scrollable body with sensible defaults for these screens. */
+/**
+ * Scrollable body with sensible defaults for these screens. It makes room for the keyboard so a
+ * focused field isn't hidden under it (a caller can turn that off).
+ */
 export function ScreenScroll({ children, contentContainerStyle, ...rest }: ScreenScrollProps) {
   return (
     <ScrollView
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={contentContainerStyle}
       {...rest}
     >
