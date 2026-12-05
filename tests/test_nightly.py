@@ -1893,7 +1893,7 @@ def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypa
     assert coros.login_calls == []
 
 
-def test_cli_without_coros_credentials_exits_1_cleanly(tmp_path):
+def test_cli_with_no_env_or_secret_exits_1_with_a_fixed_message_and_no_traceback(tmp_path):
     # A real `python -m backend.nightly` run with no .env and no AWS secret: fixed message, no traceback.
     env = {k: v for k, v in os.environ.items() if k != "CADENCE_AWS_SECRET_ID"}
     env["PYTHONPATH"] = str(REPO_ROOT)
@@ -1901,7 +1901,7 @@ def test_cli_without_coros_credentials_exits_1_cleanly(tmp_path):
         [sys.executable, "-m", "backend.nightly"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30
     )
     assert result.returncode == 1, result.stderr
-    assert result.stderr.startswith("error: run_nightly: ")  # a missing login is checked after the database
+    assert result.stderr.startswith("error: run_nightly: ")
     assert "Traceback" not in result.stderr
 
 
