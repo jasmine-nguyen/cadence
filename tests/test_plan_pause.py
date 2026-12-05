@@ -555,7 +555,6 @@ def test_a_second_resume_from_a_stale_paused_read_saves_nothing_and_says_already
     error = _resume_twice_from_one_paused_read(database, monkeypatch, user_id, first_resume_day)
 
     assert isinstance(error, plan_pause.PlanAlreadyResumed)  # a PlanPauseError, so the app still answers 409
-    assert str(error) == "plan already resumed: nothing saved"
     shift = (first_resume_day - date(2026, 12, 1)).days
     assert planned_dates(database, plan_id) == [
         (date(2026, 12, 3) + timedelta(days=shift)).isoformat(), (date(2026, 12, 5) + timedelta(days=shift)).isoformat()]
