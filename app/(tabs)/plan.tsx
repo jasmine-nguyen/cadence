@@ -392,7 +392,7 @@ function ReschedulableWeek({
 
   const rowLayouts = useRef<{ y: number; h: number }[]>([]);
   const listPageY = useRef(0);
-  const listRef = useRef<View>(null);
+  const listRef = useRef<React.ComponentRef<typeof View>>(null);
   const grabbedRef = useRef<number | null>(null);
   const targetRef = useRef<number | null>(null);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
