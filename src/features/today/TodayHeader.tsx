@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, ProgressRing } from '@/components';
+import { Text, ProgressRing, useTopRightClearance } from '@/components';
 import { User, Bell, ChevronDown, Pause } from '@/components/icons';
 import { CalendarDotsIcon } from './CalendarDotsIcon';
 import { WeekDay } from '@/state/types';
@@ -30,12 +30,13 @@ const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
 /** Elevated header: profile/bell, week ring + label, calendar icon, week strip. */
 export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress }: TodayHeaderProps) {
   const insets = useSafeAreaInsets();
+  const clearance = useTopRightClearance();
   const paused = variant === 'paused';
   const completed = variant === 'completed';
 
   return (
     <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      <View style={styles.topRow}>
+      <View style={[styles.topRow, clearance]}>
         <View style={styles.leftIcons}>
           <User size={24} color={colors.text} strokeWidth={1.7} />
           {!completed && (
@@ -76,7 +77,7 @@ export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress 
         <CalendarDotsIcon muted={paused} />
       </View>
 
-      <View style={[styles.weekStrip, paused && styles.dimmed]}>
+      <View style={[styles.weekStrip, clearance, paused && styles.dimmed]}>
         {week.map((day) => {
           const isToday = day.isToday;
           return (

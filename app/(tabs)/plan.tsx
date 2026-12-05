@@ -10,7 +10,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { Text, Button, ScreenScroll, StatTile, Chip, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
+import {
+  Text,
+  Button,
+  ScreenScroll,
+  StatTile,
+  Chip,
+  ServerLoadState,
+  ErrorBanner,
+  SERVER_ERROR,
+  useTopRightClearance,
+} from '@/components';
 import { Pause } from '@/components/icons';
 import { fetchPlan, loginRefused, markStrengthDone, rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
@@ -34,6 +44,7 @@ const ALL_WEEKS = -1;
 /** Plan / Calendar — week view · multi-week · reschedule · paused, from the server's plan. */
 export default function Plan() {
   const insets = useSafeAreaInsets();
+  const clearance = useTopRightClearance();
   const { settings } = useStore();
   const result = useServerData(fetchPlan);
   const { pause, resume, busy } = usePlanPause(result.reload);
@@ -118,7 +129,7 @@ export default function Plan() {
   return (
     <View style={styles.root}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <View style={styles.headerRow}>
+        <View style={[styles.headerRow, clearance]}>
           <View style={styles.headerText}>
             <Text variant="overline" color="textMuted" style={styles.overline}>
               Your plan
@@ -139,7 +150,7 @@ export default function Plan() {
         </View>
 
         {view && !paused && (
-          <View style={styles.stats}>
+          <View style={[styles.stats, clearance]}>
             <StatTile card value={`${view.tiles.weeks.done}`} suffix={`/${view.tiles.weeks.total}`} label="Weeks" />
             <StatTile
               card

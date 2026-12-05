@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { Screen, ScreenScroll, Text, Button, BackButton, TextField } from '@/components';
+import { Screen, ScreenScroll, Text, Button, BackButton, TextField, useTopRightClearance } from '@/components';
 import { signUp } from '@/auth/cognito';
 import { checkSignUpForm, PASSWORD_RULES } from '@/auth/signUpForm';
 import { useAuthStep } from '@/auth/useAuthStep';
@@ -11,6 +11,7 @@ export default function SignUp() {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const { error, setError, loading, attempt, openCodeScreen } = useAuthStep();
+  const clearance = useTopRightClearance();
 
   const edit = (set: (t: string) => void) => (t: string) => {
     set(t);
@@ -34,12 +35,14 @@ export default function SignUp() {
     <Screen>
       <ScreenScroll contentContainerStyle={styles.scroll} keepEndAboveKeyboard>
         <BackButton />
-        <Text variant="h1" style={styles.title}>
-          Create account
-        </Text>
-        <Text variant="body" color="textSecondary">
-          Cadence is invite-only. Use the email you were invited with.
-        </Text>
+        <View style={clearance}>
+          <Text variant="h1" style={styles.title}>
+            Create account
+          </Text>
+          <Text variant="body" color="textSecondary">
+            Cadence is invite-only. Use the email you were invited with.
+          </Text>
+        </View>
 
         <View style={styles.form}>
           <Text variant="meta" color="textSecondary">

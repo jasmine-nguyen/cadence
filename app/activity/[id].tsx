@@ -3,7 +3,15 @@ import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
+import {
+  Text,
+  BackButton,
+  ScreenScroll,
+  ServerLoadState,
+  ErrorBanner,
+  SERVER_ERROR,
+  useTopRightClearance,
+} from '@/components';
 import { Check } from '@/components/icons';
 import { fetchActivity } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
@@ -23,6 +31,7 @@ const FELT_LABEL: Record<NonNullable<Activity['felt']>, string> = {
 export default function ActivityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  const clearance = useTopRightClearance();
   const result = useServerData(() => fetchActivity(id));
   const activity = result.data;
   const state = serverLoadState(result);
@@ -60,7 +69,7 @@ export default function ActivityDetail() {
           <ErrorBanner {...SERVER_ERROR} onRetry={result.reload} style={styles.reloadBanner} />
         ) : null}
 
-        <View style={styles.titleBlock}>
+        <View style={[styles.titleBlock, clearance]}>
           <Text variant="overline" weight="700" color="textSecondary" style={styles.date}>
             {activity.dateLabel.toUpperCase()}
           </Text>

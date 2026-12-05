@@ -3,7 +3,15 @@ import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, BackButton, ScreenScroll, ServerLoadState, ErrorBanner, SERVER_ERROR } from '@/components';
+import {
+  Text,
+  BackButton,
+  ScreenScroll,
+  ServerLoadState,
+  ErrorBanner,
+  SERVER_ERROR,
+  useTopRightClearance,
+} from '@/components';
 import { FileText } from '@/components/icons';
 import { fetchWorkout, ServerError, skipWorkout } from '@/api/server';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
@@ -74,6 +82,7 @@ function WorkoutScreen({
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const clearance = useTopRightClearance();
   const WeatherIcon = conditionIcon(view.weather?.condition ?? 'cloudy');
   // Saved as skipped → back to Today, which reloads on focus and shows the rest-day card.
   // The sample run (no id) saves nothing.
@@ -109,7 +118,7 @@ function WorkoutScreen({
           <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
         ) : null}
 
-        <View style={styles.titleBlock}>
+        <View style={[styles.titleBlock, clearance]}>
           <View style={styles.dateRow}>
             <Text variant="overline" weight="700" color="textSecondary" style={styles.dateText}>
               {view.dateLabel}
