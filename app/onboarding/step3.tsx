@@ -37,7 +37,7 @@ const GOALS: GoalDef[] = [
   },
 ];
 
-/** Onboarding · Step 3 — Your goal. CTA becomes "Build my plan". */
+/** Onboarding · Step 3 — Your goal. Continues to connecting her accounts. */
 export default function OnboardingStep3() {
   const router = useRouter();
   const { onboarding, setOnboarding } = useStore();
@@ -66,8 +66,8 @@ export default function OnboardingStep3() {
       step={3}
       title="Your goal"
       subtitle="What are we building toward?"
-      ctaLabel="Build my plan"
-      onContinue={() => router.replace('/generating')}
+      ctaLabel="Continue"
+      onContinue={() => router.push('/onboarding/accounts')}
     >
       <View style={styles.goals}>
         {GOALS.map((g) => {

@@ -258,6 +258,7 @@ def _latest_resume(database: Database, plan_id: str) -> dict | None:
 
 def main() -> None:
     # here, so the app server's start-up skips COROS
+    from backend.account_logins import user_credentials
     from backend.calendar_sync import sync_calendar
     from backend.cli_errors import cli_failures, resolve_user_id
 
@@ -291,7 +292,7 @@ def main() -> None:
             if resumed.past_target:
                 print("warning: the plan now ends after its target date")
         stage.name = "COROS sync"
-        sync_calendar(database, secrets, user_id, today)
+        sync_calendar(database, user_credentials(database, secrets, user_id), user_id, today)
 
 
 if __name__ == "__main__":

@@ -46,6 +46,44 @@ def test_on_lambda_coros_mcp_keeps_its_tokens_in_the_writable_folder(monkeypatch
     assert coros.env_at_login["HOME"] == "/tmp"
 
 
+def test_a_login_check_signs_in_once_on_the_web_and_maps_each_failure_to_a_fixed_kind(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from backend.coros_client import CorosLoginError, check_login
+    from tests.support.fake_coros_api import FakeCorosAPIError
+
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    check_login(CREDS["COROS_EMAIL"], CREDS["COROS_PASSWORD"], "eu")  # a good login returns quietly
+    assert coros.login_calls == [{"email": CREDS["COROS_EMAIL"], "region": "eu", "skip_mobile": True}]
+
+    async def hangs(*args, **kwargs):
+        await asyncio.sleep(5)
+
+    leak = f"{CREDS['COROS_EMAIL']} {CREDS['COROS_PASSWORD']}"
+    for login_error, kind in [
+        (FakeCorosAPIError("1030", f"Coros login error: no such account {leak}"), "refused"),
+        (FakeCorosAPIError("5001", f"Coros login error: something new {leak}"), "unavailable"),  # unknown code
+        (httpx.ConnectTimeout(leak), "timeout"),
+        (hangs, "timeout"),
+        (httpx.ConnectError(leak), "unavailable"),
+        (RuntimeError(leak), "unavailable"),
+    ]:
+        async def failing_login(*args, error=login_error, **kwargs):
+            if callable(error) and not isinstance(error, BaseException):
+                return await error()
+            raise error
+
+        monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], "login", failing_login)
+        with pytest.raises(CorosLoginError) as raised:
+            check_login(CREDS["COROS_EMAIL"], CREDS["COROS_PASSWORD"], "us", timeout_s=0.05)
+        assert raised.value.kind == kind
+        assert str(raised.value) == f"COROS login {kind}"
+        assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
 def test_a_run_that_lands_twice_on_the_calendar_is_reported_not_hidden(monkeypatch):
     coros = FakeCorosCalendar(copies=2)
     coros.install(monkeypatch)

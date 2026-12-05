@@ -181,6 +181,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
     active plan isn't the one she checked in on. A planner failure saves nothing. A COROS failure still ends done:
     the change is saved and the nightly check updates the watch. Output is fixed text plus the id, never her reason.
     """
+    from backend.account_logins import user_credentials
     from backend.calendar_sync import sync_calendar
     from backend.coros_client import CorosSession
     from backend.plan_adjustment import adjusted_tonight, adjustment_statements, build_situation
@@ -209,6 +210,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         start = date.fromisoformat(plan["start_date"])
         missed = _missed_runs(database, user_id, plan["id"], date.fromisoformat(row["missed_through"]) + timedelta(days=1),
                               now(), exclude_id=check_in_id)
+        secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         coros = CorosSession(secrets)
         situation = build_situation(database, user_id, today, DayComparison([], []), check_in={
             "reason": row["reason"],

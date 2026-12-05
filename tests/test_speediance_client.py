@@ -66,7 +66,7 @@ def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_
             "PATH": BASE_ENV["PATH"],
             "HOME": BASE_ENV["HOME"],
             "TMPDIR": BASE_ENV["TMPDIR"],
-            "SPEEDIANCE_TOKEN_CACHE": "/tmp/speediance/token.json",
+            "SPEEDIANCE_TOKEN_CACHE": "/tmp/speediance/968ac4d06aa62022/token.json",  # her account's own cache
             "SPEEDIANCE_EMAIL": "jas@example.com",
             "SPEEDIANCE_PASSWORD": "gm2-password",
             "SPEEDIANCE_REGION": region,
@@ -78,10 +78,27 @@ def test_login_passes_only_speediance_keys_and_the_token_cache_and_never_echoes_
     assert "gm2-password" not in captured.out + captured.err
 
 
+def test_a_fresh_login_check_uses_an_empty_temp_token_cache_never_the_saved_one_and_keeps_nothing(
+    monkeypatch, tmp_path
+):
+    _fake_tool(monkeypatch, tmp_path)
+    for name, value in BASE_ENV.items():
+        monkeypatch.setenv(name, value)
+    cli = _FakeCli(returncode=2)
+
+    assert speediance_client.check_login(SECRET, run=cli, fresh_token_cache=True) == 2
+
+    cache = Path(cli.calls[0][1]["env"]["SPEEDIANCE_TOKEN_CACHE"])
+    saved_cache = Path(BASE_ENV["SPEEDIANCE_TOKEN_CACHE"]).parent
+    assert saved_cache not in cache.parents  # a cached token can't hide a wrong password
+    assert Path(tempfile.gettempdir()) in cache.parents
+    assert not cache.parent.parent.exists()  # the temp folder is gone afterwards
+
+
 def test_a_login_timeout_raises_a_fixed_error_without_the_captured_output(monkeypatch, tmp_path):
     _fake_tool(monkeypatch, tmp_path)
 
-    with pytest.raises(speediance_client.SpeedianceCliError) as err:
+    with pytest.raises(speediance_client.SpeedianceTimeoutError) as err:  # Settings shows it as "took too long"
         speediance_client.check_login(SECRET, run=_hangs)
 
     assert str(err.value) == "speediance-cli login timed out"
@@ -231,12 +248,23 @@ def test_a_non_zero_exit_raises_a_fixed_error_with_the_code_and_no_output(tool, 
     assert "secret-user-id" not in captured.out + captured.err
 
 
-def test_exit_2_says_the_login_was_refused_and_which_keys_to_check(tool):
+def test_exit_2_says_the_login_was_refused_and_to_check_the_login(tool):
     with pytest.raises(speediance_client.SpeedianceAuthError) as err:
         speediance_client.get_library(SECRET, run=_FakeCli(returncode=2))
 
     assert "refused the login" in str(err.value)
-    assert "SPEEDIANCE_EMAIL" in str(err.value) and "SPEEDIANCE_PASSWORD" in str(err.value)
+    assert "check the Speediance login" in str(err.value)
+    assert "jas@example.com" not in str(err.value)
+
+
+def test_each_speediance_account_gets_its_own_token_cache_so_a_shared_gm2_never_crosses_accounts():
+    def cache(email):
+        return speediance_client.cli_environment({"SPEEDIANCE_EMAIL": email}, BASE_ENV)["SPEEDIANCE_TOKEN_CACHE"]
+
+    assert cache("jas@example.com") == "/tmp/speediance/968ac4d06aa62022/token.json"
+    assert cache(" Jas@Example.com") == cache("jas@example.com")  # one account, one cache
+    assert cache("partner@example.com") == "/tmp/speediance/594c99fe9fa5b19d/token.json"
+    assert "SPEEDIANCE_TOKEN_CACHE" not in speediance_client.cli_environment(SECRET, {"HOME": "/home/sbx_user"})
 
 
 def test_unreadable_output_raises_a_fixed_error_with_nothing_chained(tool):

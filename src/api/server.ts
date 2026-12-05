@@ -594,6 +594,39 @@ export function replaceShoe(name: string, startingKm: number): Promise<ShoeReply
   });
 }
 
+export type AccountService = "coros" | "speediance";
+
+/** One connected account: never the login itself. `connectedAt` is an ISO time, null when not connected. */
+export interface AccountConnection {
+  connected: boolean;
+  connectedAt: string | null;
+}
+
+/** `GET /me/accounts` and `PUT /me/accounts/{service}`. */
+export type AccountsReply = Record<AccountService, AccountConnection>;
+
+export interface AccountLogin {
+  email: string;
+  password: string;
+  /** COROS: eu | us | asia | cn. Speediance: Global | EU. */
+  region: string;
+}
+
+export function fetchAccounts(): Promise<AccountsReply> {
+  return serverFetch<AccountsReply>("/me/accounts");
+}
+
+/**
+ * Replace her COROS or Speediance login. The server signs in with it first (up to about 15 s) and saves nothing
+ * when that fails: a 422 whose code is 'login refused', 'login timed out' or 'service unavailable'.
+ */
+export function saveAccount(service: AccountService, login: AccountLogin): Promise<AccountsReply> {
+  return serverFetch<AccountsReply>(`/me/accounts/${service}`, {
+    method: "PUT",
+    body: JSON.stringify(login),
+  });
+}
+
 /** Her next live planned run, for the screen after a save. */
 export interface FeedbackNextUp {
   /** ISO date. */

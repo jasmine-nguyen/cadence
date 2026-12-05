@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NoReturn
 
+from backend.account_logins import AccountLoginsError, user_credentials
 from backend.coros_client import CorosWriteError
 from backend.db import Database, TursoError, only_user_id
 from backend.secrets import SecretsError
@@ -30,10 +31,12 @@ def resolve_user_id(database: Database, user_id_arg: str | None, *, hint: str | 
     return user_id
 
 
-def require_coros_credentials(secrets: dict) -> None:
-    """Raise CliError before any COROS sign-in when the COROS email or password is empty."""
-    if not (secrets.get("COROS_EMAIL") and secrets.get("COROS_PASSWORD")):
+def stored_coros_credentials(database: Database, secrets: dict, user_id: str) -> dict:
+    """`user_id`'s stored logins (`user_credentials`); CliError before any COROS sign-in when COROS isn't connected."""
+    creds = user_credentials(database, secrets, user_id)
+    if not (creds.get("COROS_EMAIL") and creds.get("COROS_PASSWORD")):
         raise CliError("COROS credentials missing")
+    return creds
 
 
 @dataclass
@@ -58,7 +61,7 @@ def cli_failures(safe_errors: tuple[type[Exception], ...] = (), prefix: str = ""
         fail(f"{prefix}COROS write failed")
     except SecretsError:  # its text varies and may quote the secret
         fail(f"{prefix}could not read secret")
-    except (CliError, *safe_errors) as error:
+    except (CliError, AccountLoginsError, *safe_errors) as error:
         fail(f"{prefix}{error}")
     except Exception as error:  # coros-mcp and network errors: their text may hold credentials
         fail(f"{prefix}{stage.name} failed ({type(error).__name__})")

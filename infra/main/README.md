@@ -119,7 +119,7 @@ aws logs tail /aws/lambda/cadence-nightly --since 10m
 A practice run (prints what it would change, writes nothing; see `backend/README.md`) adds
 `--cli-binary-format raw-in-base64-out --payload '{"practice_run": true}'` to the invoke line.
 
-To check the Speediance login on Lambda (runs only `speediance-cli login`, no night):
+To check the only user's stored Speediance login on Lambda (runs only `speediance-cli login`, no night):
 
 ```sh
 aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \

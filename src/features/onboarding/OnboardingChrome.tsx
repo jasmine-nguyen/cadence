@@ -3,18 +3,21 @@ import { View, StyleSheet } from 'react-native';
 import { Screen, FooterScreen, Text, Button, BackButton, SegmentedProgress } from '@/components';
 import { screenPadding, spacing } from '@/theme';
 
+const STEPS = 4;
+
 interface OnboardingChromeProps {
-  step: 1 | 2 | 3;
+  step: 1 | 2 | 3 | 4;
   title: string;
   subtitle: string;
   ctaLabel: string;
+  ctaDisabled?: boolean;
   onContinue: () => void;
   onBack?: () => void;
   children: React.ReactNode;
 }
 
 /**
- * Shared onboarding chrome: back chevron + 3-segment progress bar, overline,
+ * Shared onboarding chrome: back chevron + 4-segment progress bar, overline,
  * title/subtitle, scrollable body, and a bottom primary CTA kept above the keyboard.
  */
 export function OnboardingChrome({
@@ -22,6 +25,7 @@ export function OnboardingChrome({
   title,
   subtitle,
   ctaLabel,
+  ctaDisabled,
   onContinue,
   onBack,
   children,
@@ -32,17 +36,17 @@ export function OnboardingChrome({
         header={
           <View style={styles.header}>
             <BackButton onPress={onBack} />
-            <SegmentedProgress total={3} filled={step} style={styles.progress} />
+            <SegmentedProgress total={STEPS} filled={step} style={styles.progress} />
           </View>
         }
         contentContainerStyle={styles.body}
         footer={
           <View style={styles.footer}>
-            <Button label={ctaLabel} onPress={onContinue} />
+            <Button label={ctaLabel} onPress={onContinue} disabled={ctaDisabled} />
           </View>
         }
       >
-        <Text variant="overline" color="textMuted">{`Step ${step} of 3`}</Text>
+        <Text variant="overline" color="textMuted">{`Step ${step} of ${STEPS}`}</Text>
         <Text variant="h1" style={styles.title}>
           {title}
         </Text>

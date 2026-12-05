@@ -15,8 +15,11 @@ from pathlib import Path
 import pytest
 
 from backend import app_api, db, plan_generation_runs, workout_detail
+from backend.account_logins import user_credentials
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps
+from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
+from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
 from tests.support.core_rows import plan_week_row
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
@@ -2324,6 +2327,57 @@ def test_today_shows_her_added_run_done_with_its_result_and_a_plan_run_ahead_of_
 PLAN_GENERATE = "/plan" + "/generate"
 
 
+def test_a_plan_build_is_refused_until_both_her_accounts_are_connected_and_starts_once_they_are(backend_db):
+    # Onboarding's "Connect your accounts" step comes before the build: without both a COROS and a Speediance
+    # login saved, the server refuses with 409 and saves or starts nothing (her answers stay off her profile).
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    started = []
+
+    def post():
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, JAS_EMAIL,
+                              start_plan_generation=started.append)
+
+    for service, login in (("coros", STORED_COROS), ("speediance", STORED_SPEEDIANCE)):
+        # (none connected), then only COROS connected
+        refused = post()
+        assert (refused.status, refused.body) == (409, {"error": "accounts not connected"}), service
+        assert started == []
+        assert database.execute("SELECT id FROM plan_generation_runs") == []
+        assert database.execute("SELECT age, running_background FROM users WHERE id = ?", (sub,)) == [
+            {"age": None, "running_background": None}]
+        store_login(database, sub, service, login)
+
+    started_build = post()
+    assert started_build.status == 202
+    assert started == [started_build.body["id"]]
+
+
+def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_elses_logins(backend_db):
+    # [A2] Only her own two logins open the build: Speediance alone, or both saved for another person (the
+    # partner sharing the GM2), still gets 409 with nothing started.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, partner = new_id(), new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    database.execute(*user_row(partner))
+    started = []
+    cases = (
+        ("someone else's logins", partner, "coros", STORED_COROS),
+        ("someone else's logins", partner, "speediance", STORED_SPEEDIANCE),
+        ("only Speediance", sub, "speediance", STORED_SPEEDIANCE),
+    )
+    for case, user_id, service, login in cases:
+        store_login(database, user_id, service, login)
+        refused = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, JAS_EMAIL,
+                                 start_plan_generation=started.append)
+        assert (refused.status, refused.body) == (409, {"error": "accounts not connected"}), case
+    assert started == []
+    assert database.execute("SELECT id FROM plan_generation_runs") == []
+
+
 def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_reports_its_progress_or_refuses(
         backend_db):
     # Starting saves her answers on her profile, records a running build and hands only its id to the starter.
@@ -2342,6 +2396,7 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
 
     assert post(ONBOARDING_BODY).status == 404  # no profile row yet
     assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
     none = get()
     assert (none.status, none.body) == (200, {"status": "none"})
 
@@ -2422,6 +2477,7 @@ def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them
     db.apply_migrations(database)
     sub = new_id()
     assert handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL).status == 200
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
     database.execute("UPDATE users SET age = 50, weight_kg = 80, sex = 'male' WHERE id = ?", (sub,))
     started = []
     body = {**ONBOARDING_BODY, "profile": {"age": None, "sex": None},
@@ -2503,6 +2559,7 @@ def test_a_check_in_and_a_plan_build_never_run_at_the_same_time(backend_db, monk
     plan_id = new_id()
     database.batch([plan_row(plan_id, sub)] + [
         workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")])
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
     started = []
 
     def call(method, path, body=None):
@@ -2841,3 +2898,180 @@ def test_shoes_added_in_miles_keep_their_decimal_km_and_a_not_a_number_or_infini
     added = _shoes(database, sub, "POST", {"name": "Pegasus", "startingKm": 16.09})
     assert added.status == 200
     assert (added.body["shoe"]["startingKm"], added.body["shoe"]["km"]) == (16.09, 16.1)
+
+
+class _LoginCheckFailed(Exception):
+    """What a live login checker raises: `kind` is refused, timeout or unavailable."""
+
+    def __init__(self, kind):
+        super().__init__(f"login {kind}")
+        self.kind = kind
+
+
+def _no_check_expected(service, login):
+    raise AssertionError("no live check expected")
+
+
+def _accounts_request(database, sub, method, path, body=None, check_login=_no_check_expected):
+    return handle_request(database, method, path, _claims(sub), body, JAS_EMAIL,
+                          check_login=check_login, creds_key=TEST_CREDS_KEY)
+
+
+_NOTHING_CONNECTED = {"coros": {"connected": False, "connectedAt": None},
+                      "speediance": {"connected": False, "connectedAt": None}}
+
+
+def test_settings_connects_coros_and_speediance_only_after_a_live_sign_in_and_never_shows_the_login_again(
+        backend_db, capsys):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+
+    before = _accounts_request(database, sub, "GET", "/me/accounts")
+    assert (before.status, before.body) == (200, _NOTHING_CONNECTED)
+
+    checked = []
+    replies = []
+    for service, login in (("coros", STORED_COROS), ("speediance", STORED_SPEEDIANCE)):
+        saved = _accounts_request(database, sub, "PUT", f"/me/accounts/{service}", dict(login),
+                                  check_login=lambda svc, sent: checked.append((svc, sent)))
+        assert saved.status == 200, service
+        assert saved.body[service]["connected"] is True and saved.body[service]["connectedAt"], service
+        replies.append(saved.body)
+    # Each login was tried live, as typed, before it was saved.
+    assert checked == [("coros", STORED_COROS), ("speediance", STORED_SPEEDIANCE)]
+
+    after = _accounts_request(database, sub, "GET", "/me/accounts")
+    assert after.status == 200
+    assert after.body["coros"]["connected"] is True and after.body["speediance"]["connected"] is True
+
+    # Her sign-ins now use what she saved.
+    creds = user_credentials(database, KEY_SECRETS, sub)
+    assert (creds["COROS_EMAIL"], creds["COROS_PASSWORD"], creds["COROS_REGION"]) == (
+        STORED_COROS["email"], STORED_COROS["password"], STORED_COROS["region"])
+    assert (creds["SPEEDIANCE_EMAIL"], creds["SPEEDIANCE_PASSWORD"], creds["SPEEDIANCE_REGION"]) == (
+        STORED_SPEEDIANCE["email"], STORED_SPEEDIANCE["password"], STORED_SPEEDIANCE["region"])
+
+    # No reply (accounts or profile) and nothing printed holds an email or password.
+    profile = handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    shown = json.dumps([before.body, *replies, after.body, profile.body]) + "".join(capsys.readouterr())
+    for login in (STORED_COROS, STORED_SPEEDIANCE):
+        assert login["email"] not in shown and login["password"] not in shown
+
+
+def test_a_refused_timed_out_or_down_sign_in_or_a_bad_login_saves_nothing_and_never_echoes_it(backend_db, capsys):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+
+    def failing(kind):
+        def check(service, login):
+            raise _LoginCheckFailed(kind)
+        return check
+
+    cases = [
+        # (case, service, body, checker, expected status, expected body)
+        ("wrong password", "coros", STORED_COROS, failing("refused"), 422, {"error": "login refused"}),
+        ("sign-in timed out", "speediance", STORED_SPEEDIANCE, failing("timeout"), 422, {"error": "login timed out"}),
+        ("service down", "coros", STORED_COROS, failing("unavailable"), 422, {"error": "service unavailable"}),
+        ("region not the service's", "coros", {**STORED_COROS, "region": "EU"}, _no_check_expected, 400,
+         {"error": "bad login"}),
+        ("empty password", "speediance", {**STORED_SPEEDIANCE, "password": ""}, _no_check_expected, 400,
+         {"error": "bad login"}),
+        ("unknown service", "strava", STORED_COROS, _no_check_expected, 404, None),
+    ]
+    for case, service, body, checker, status, reply in cases:
+        response = _accounts_request(database, sub, "PUT", f"/me/accounts/{service}", dict(body), checker)
+        assert response.status == status, case
+        if reply is not None:
+            assert response.body == reply, case
+        shown = json.dumps(response.body) + "".join(capsys.readouterr())
+        assert body["email"] not in shown and (not body["password"] or body["password"] not in shown), case
+
+    assert database.execute("SELECT * FROM account_logins") == []
+    assert _accounts_request(database, sub, "GET", "/me/accounts").body == _NOTHING_CONNECTED
+
+
+def test_a_failed_replace_keeps_her_working_login_and_a_good_one_replaces_it(backend_db):
+    # [A1] [A2]
+    from tests.support.account_logins import CONNECTED_AT, store_login
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+    store_login(database, sub, "coros", STORED_COROS)
+    new_login = {"email": "new.coros@example.com", "password": "N3w-Pass!", "region": "us"}
+
+    def refused(service, login):
+        raise _LoginCheckFailed("refused")
+
+    failed = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(new_login), refused)
+    assert failed.status == 422
+    creds = user_credentials(database, KEY_SECRETS, sub)
+    assert (creds["COROS_EMAIL"], creds["COROS_PASSWORD"], creds["COROS_REGION"]) == (
+        STORED_COROS["email"], STORED_COROS["password"], STORED_COROS["region"])
+    assert _accounts_request(database, sub, "GET", "/me/accounts").body["coros"] == {
+        "connected": True, "connectedAt": CONNECTED_AT}
+
+    replaced = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(new_login), lambda s, l: None)
+    assert replaced.status == 200
+    assert replaced.body["coros"]["connected"] is True and replaced.body["coros"]["connectedAt"] != CONNECTED_AT
+    assert replaced.body["speediance"] == {"connected": False, "connectedAt": None}
+    creds = user_credentials(database, KEY_SECRETS, sub)
+    assert (creds["COROS_EMAIL"], creds["COROS_PASSWORD"], creds["COROS_REGION"]) == (
+        new_login["email"], new_login["password"], new_login["region"])
+    assert len(database.execute("SELECT * FROM account_logins WHERE user_id = ?", (sub,))) == 1
+
+
+def test_a_login_save_refuses_malformed_input_before_signing_in_and_reads_only_a_known_failure_kind(
+        backend_db, capsys):
+    # [A3] [A4] [A5]
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    no_profile = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(STORED_COROS))
+    assert no_profile.status == 404  # no live sign-in for someone without a profile
+    handle_request(database, "GET", "/me", _claims(sub), None, JAS_EMAIL)
+
+    bad_bodies = [
+        ("email too long", {**STORED_COROS, "email": "a" * 243 + "@example.com"}),  # 255 characters
+        ("password too long", {**STORED_COROS, "password": "p" * 129}),
+        ("empty email", {**STORED_COROS, "email": ""}),
+        ("email not text", {**STORED_COROS, "email": 12345}),
+        ("password not text", {**STORED_COROS, "password": None}),
+        ("no region", {"email": STORED_COROS["email"], "password": STORED_COROS["password"]}),
+        ("region in the wrong case", {**STORED_COROS, "region": "US"}),
+        ("a list, not an object", [STORED_COROS]),
+        ("no body", None),
+    ]
+    for case, body in bad_bodies:
+        response = _accounts_request(database, sub, "PUT", "/me/accounts/coros", body)
+        assert (response.status, response.body) == (400, {"error": "bad login"}), case
+        assert STORED_COROS["password"] not in "".join(capsys.readouterr()), case
+
+    class _Odd(Exception):
+        kind = "something new"
+
+    def raises(error):
+        def check(service, login):
+            raise error
+        return check
+
+    for case, error in (("no kind", RuntimeError(f"boom {STORED_COROS['password']}")),
+                        ("unknown kind", _Odd(STORED_COROS["email"]))):
+        response = _accounts_request(database, sub, "PUT", "/me/accounts/coros", dict(STORED_COROS), raises(error))
+        assert (response.status, response.body) == (422, {"error": "service unavailable"}), case
+        printed = "".join(capsys.readouterr())
+        assert STORED_COROS["email"] not in printed and STORED_COROS["password"] not in printed, case
+    assert database.execute("SELECT * FROM account_logins") == []
+
+    # Exactly at the limits is fine.
+    longest = {"email": "a" * 242 + "@example.com", "password": "p" * 128, "region": "Global"}
+    checked = []
+    saved = _accounts_request(database, sub, "PUT", "/me/accounts/speediance", longest,
+                              lambda service, login: checked.append(login))
+    assert saved.status == 200 and saved.body["speediance"]["connected"] is True
+    assert checked == [longest]

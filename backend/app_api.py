@@ -13,11 +13,13 @@ Terraform change is needed.
 import json
 import re
 import sqlite3
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from backend import account_logins
 from backend import (activity_history, check_in, menstrual_cycle, plan_generation_runs, running_shoes,
                      weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
@@ -39,6 +41,10 @@ def _no_check_in_starter(check_in_id: str) -> None:
     raise RuntimeError("no check-in starter")
 
 
+def _no_login_checker(service: str, login: dict) -> None:
+    raise RuntimeError("no login checker")
+
+
 @dataclass(frozen=True)
 class Request:
     method: str
@@ -51,6 +57,10 @@ class Request:
     start_plan_generation: Callable[[str], None]
     # Starts the background check-in re-plan for a check-in id, likewise.
     start_check_in: Callable[[str], None] = _no_check_in_starter
+    # Tries a login live (service, {email, password, region}); raises an error whose `kind` is refused, timeout or
+    # unavailable. Passed in so this file never signs in to COROS or Speediance itself.
+    check_login: Callable[[str, dict], None] = _no_login_checker
+    creds_key: str = ""  # the secret's CADENCE_CREDS_KEY, which encrypts saved logins
 
 
 @dataclass(frozen=True)
@@ -356,7 +366,8 @@ def post_plan_generate(database: Database, request: Request) -> Response:
 
     Body: {profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries},
     goal: {type, runDays, strengthDays}}. Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
-    Refused (nothing started) with 409 when a plan exists or a build is already running. Errors never echo input.
+    Refused (nothing started) with 409 until both COROS and Speediance are connected, when a plan exists or a build
+    is already running. Errors never echo input.
     """
     from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
 
@@ -370,6 +381,8 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         return Response(400, {"error": "bad plan settings"})
     if not database.execute("SELECT id FROM users WHERE id = ?", (user_id,)):
         return Response(404, {"error": "no profile"})
+    if set(account_logins.SERVICES) - account_logins.connected_services(database, user_id).keys():
+        return Response(409, {"error": "accounts not connected"})
     try:
         plan_generation.check_no_current_plan(database, user_id, goal["start_date"])
     except plan_generation.PlanGenerationError:
@@ -532,6 +545,51 @@ def post_shoe(database: Database, request: Request) -> Response:
     return _shoe_reply(database, request.user_id)
 
 
+_BAD_LOGIN = Response(400, {"error": "bad login"})  # fixed text: never echo a login
+_LOGIN_FAILURES = {"refused": "login refused", "timeout": "login timed out", "unavailable": "service unavailable"}
+
+
+def _accounts_reply(database: Database, user_id: str) -> Response:
+    connected = account_logins.connected_services(database, user_id)
+    return Response(200, {service: {"connected": connected.get(service) is not None,
+                                    "connectedAt": connected.get(service)}
+                          for service in account_logins.SERVICES})
+
+
+def get_accounts(database: Database, request: Request) -> Response:
+    """Which of COROS and Speediance she has connected, and when. Never the login itself."""
+    return _accounts_reply(database, request.user_id)
+
+
+def put_account(database: Database, request: Request) -> Response:
+    """Replace her COROS or Speediance login: tried live first, saved only when the sign-in works."""
+    service = request.path_params["service"]
+    if service not in account_logins.SERVICES:
+        return Response(404, {"error": "not found"})
+    body = request.body if isinstance(request.body, dict) else {}
+    email, password, region = body.get("email"), body.get("password"), body.get("region")
+    if not (
+        isinstance(email, str) and 0 < len(email) <= 254
+        and isinstance(password, str) and 0 < len(password) <= 128
+        and region in account_logins.REGIONS[service]
+    ):
+        return _BAD_LOGIN
+    if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
+        return Response(404, {"error": "no profile"})
+    key_secrets = {account_logins.CREDS_KEY: request.creds_key}
+    account_logins.require_creds_key(key_secrets)  # a missing key is a fast 503, before any live sign-in
+    try:
+        request.check_login(service, {"email": email, "password": password, "region": region})
+    except Exception as error:  # the checker's own error type; only its `kind` is read, never its text
+        kind = getattr(error, "kind", None)
+        kind = kind if kind in _LOGIN_FAILURES else "unavailable"
+        print(f"accounts: {service} login check failed ({kind})", file=sys.stderr)
+        return Response(422, {"error": _LOGIN_FAILURES[kind]})
+    account_logins.save_login(database, key_secrets, request.user_id, service,
+                              email, password, region, datetime.now(timezone.utc).isoformat())
+    return _accounts_reply(database, request.user_id)
+
+
 Handler = Callable[[Database, Request], Response]
 
 ROUTES: dict[str, Handler] = {
@@ -563,6 +621,8 @@ ROUTES: dict[str, Handler] = {
     "DELETE /period-starts/{id}": delete_period_start,
     "GET /shoes/current": get_current_shoe,
     "POST /shoes": post_shoe,
+    "GET /me/accounts": get_accounts,
+    "PUT /me/accounts/{service}": put_account,
 }
 
 
@@ -589,9 +649,12 @@ def handle_request(
     database: Database, method: str, path: str, claims: dict[str, Any], body: Any, allowed_email: str,
     start_plan_generation: Callable[[str], None] = _no_plan_generation_starter,
     start_check_in: Callable[[str], None] = _no_check_in_starter,
+    check_login: Callable[[str, dict], None] = _no_login_checker,
+    creds_key: str = "",
 ) -> Response:
     """Check the login's claims, then run the matching route. `start_plan_generation` starts a background build,
-    `start_check_in` a background check-in re-plan."""
+    `start_check_in` a background check-in re-plan, `check_login` tries a COROS or Speediance login live and
+    `creds_key` encrypts a saved one."""
     user_id = str(claims.get("sub") or "")
     if not user_id:
         return Response(401, {"error": "not logged in"})
@@ -604,4 +667,4 @@ def handle_request(
         return Response(404, {"error": "not found"})
     route, params = matched
     return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation,
-                                   start_check_in))
+                                   start_check_in, check_login, creds_key))
