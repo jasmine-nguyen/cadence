@@ -105,16 +105,19 @@ def _left_off(database: Database, plan: dict, day: date) -> LeftOff:
 def pause_plan(database: Database, user_id: str, today: date, back_on: date | None = None) -> PauseSummary:
     """Pause the active plan from today, until `back_on` (first day back) or until resumed by hand.
 
-    Today's planned run (done or not) moves with the rest on resume.
+    Today's planned run (done or not) moves with the rest on resume. One guarded statement, so all or nothing: if the
+    plan stopped being active after it was read (a racing resume or pause won), nothing is saved and it raises.
     """
     if back_on is not None and back_on <= today:
         raise PlanPauseError("come back from tomorrow or later")
     plan = _plan(database, user_id, "active")
     paused_until = (back_on - timedelta(days=1)).isoformat() if back_on else None
-    database.execute(
-        "UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ? AND status = 'active'",
+    if not database.execute(
+        "UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ? AND status = 'active'"
+        " RETURNING id",
         (today.isoformat(), paused_until, plan["id"]),
-    )
+    ):
+        raise PlanPauseError("plan no longer active: nothing saved")
     return PauseSummary(today.isoformat(), _left_off(database, plan, today), back_on.isoformat() if back_on else None)
 
 
@@ -192,6 +195,7 @@ def resume_if_due(database: Database, user_id: str, today: date, state: PauseSta
         return resume_plan(database, user_id, today, today + timedelta(days=1))
     except PlanPauseError:
         now = read_pause_state(database, user_id)
+        # A re-pause on another day (resumed, then paused again) counts as already resumed too: the night goes on.
         if now.paused and now.paused_on == state.paused_on:
             raise
         print("run_nightly: plan already resumed in the app")

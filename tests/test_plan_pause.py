@@ -580,3 +580,18 @@ def test_a_stale_resume_after_a_resume_and_a_new_pause_saves_nothing_and_keeps_t
     assert _plan(database, plan_id) == ("paused", "2026-12-09")
     assert planned_dates(database, plan_id) == ["2026-12-10", "2026-12-12"]
     assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 1
+
+
+def test_a_pause_from_a_stale_active_read_saves_nothing_and_says_why(backend_db, monkeypatch):
+    database = backend_db[0]
+    from backend import plan_pause
+
+    user_id, plan_id = _seed(database, dict(day="2026-12-03", workout_id="a"))
+    freeze_plan_read(database, monkeypatch, plan_id)
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-01' WHERE id = ?", (plan_id,))
+
+    with pytest.raises(plan_pause.PlanPauseError, match="nothing saved"):
+        plan_pause.pause_plan(database, user_id, date(2026, 12, 2), back_on=date(2026, 12, 9))
+
+    assert _plan(database, plan_id) == ("paused", "2026-12-01")
+    assert _paused_until(database, plan_id) == ("paused", None)
