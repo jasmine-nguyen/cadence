@@ -9,7 +9,7 @@ import { ActivityRow } from '@/features/activities/ActivityRow';
 import { fetchActivities } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
-import { colors, radius as radii, screenPadding } from '@/theme';
+import { centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
 
 /** Activities — completed-run history from the server · list / empty / error (detail is a pushed route). */
 export default function Activities() {
@@ -26,7 +26,7 @@ export default function Activities() {
       {state !== 'ready' || !data ? (
         // `data` is set whenever the state is ready; the `!data` check only narrows its type.
         <>
-          <TabHeader title="Activities" />
+          <TabHeader title="Activities" columnWidth={contentWidth.page} />
           <ServerLoadState
             state={state === 'ready' ? 'loading' : state}
             onRetry={result.reload}
@@ -45,7 +45,7 @@ export default function Activities() {
       ) : (
         <>
           {/* No filter icon: the design never draws the filter, and a few runs a month don't need one. */}
-          <TabHeader title="Activities">
+          <TabHeader title="Activities" columnWidth={contentWidth.page}>
             <View style={styles.summary}>
               <StatTile value={`${data.summary.runs}`} label="runs" />
               <StatTile value={data.summary.totalDistance} suffix={` ${data.units}`} label="total" />
@@ -88,7 +88,7 @@ export default function Activities() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   summary: { flexDirection: 'row', gap: 20, marginTop: 14 },
-  body: { paddingHorizontal: screenPadding.content, paddingTop: 16 },
+  body: { paddingHorizontal: screenPadding.content, paddingTop: 16, ...centredColumn(contentWidth.page) },
   reloadBanner: { marginBottom: 22 },
   monthGroup: { marginBottom: 22 },
   month: { letterSpacing: 0.4, marginBottom: 10 },

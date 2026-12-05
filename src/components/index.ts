@@ -1,6 +1,7 @@
 export { Text } from './Text';
 export type { TextProps } from './Text';
-export { Screen, ScreenScroll, useTopRightClearance } from './Screen';
+export { Screen, ScreenScroll, useTopRightClearance, useWideScreen } from './Screen';
+export { Columns } from './Columns';
 export { KeyboardLift } from './KeyboardLift';
 export { FooterScreen } from './FooterScreen';
 export { Button } from './Button';
@@ -11,7 +12,7 @@ export { TextField, ValueField, SelectRow, FieldLabel } from './TextField';
 export { CodeInput } from './CodeInput';
 export { ProgressRing } from './ProgressRing';
 export { SegmentedProgress } from './SegmentedProgress';
-export { BottomSheet, SheetFrame } from './BottomSheet';
+export { BottomSheet } from './BottomSheet';
 export { SheetHeader, SheetDismiss } from './SheetParts';
 export { BackButton } from './BackButton';
 export { Toggle } from './Toggle';

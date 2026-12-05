@@ -41,7 +41,7 @@ import { isoDate } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { formatShoeDistance } from '@/state/units';
 import { watchSyncStatus } from '@/state/watchSync';
-import { colors, radius as radii, screenPadding } from '@/theme';
+import { centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
 
 /** Settings — reminders · shoe threshold · pause · connections. */
 export default function SettingsScreen() {
@@ -102,7 +102,7 @@ export default function SettingsScreen() {
 
   return (
     <View style={styles.root}>
-      <TabHeader title="Settings" />
+      <TabHeader title="Settings" columnWidth={contentWidth.page} />
 
       <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
         {/* Account */}
@@ -363,7 +363,7 @@ function Row({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  body: { paddingHorizontal: screenPadding.content, paddingTop: 16, gap: 20 },
+  body: { paddingHorizontal: screenPadding.content, paddingTop: 16, gap: 20, ...centredColumn(contentWidth.page) },
   account: {
     backgroundColor: colors.card,
     borderRadius: radii.card,

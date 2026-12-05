@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Modal, View, Pressable, Animated, StyleSheet, StyleProp, ViewStyle, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, radius as radii, shadows, spacing } from '@/theme';
+import { centredColumn, colors, contentWidth, radius as radii, shadows, spacing } from '@/theme';
 import { KeyboardLift } from './KeyboardLift';
 import { ScreenScroll } from './Screen';
 
@@ -19,12 +19,11 @@ interface SheetFrameProps {
 }
 
 /**
- * A bottom sheet's layout without the Modal: the rounded panel at the bottom, above the keyboard,
- * stopping below the status area. Contents that don't fit (a short screen, the keyboard open)
- * scroll; contents that fit draw as before. BottomSheet uses it, and so does a route that is
- * already a transparent modal (How did it feel).
+ * A bottom sheet's layout inside BottomSheet's Modal: the rounded panel at the bottom, above the
+ * keyboard, stopping below the status area, centred and width-capped on a wide screen. Contents
+ * that don't fit (a short screen, the keyboard open) scroll; contents that fit draw as before.
  */
-export function SheetFrame({ onDismiss, backdropOpacity, panelStyle, children }: SheetFrameProps) {
+function SheetFrame({ onDismiss, backdropOpacity, panelStyle, children }: SheetFrameProps) {
   const insets = useSafeAreaInsets();
   return (
     // Lifts the panel above the keyboard (Shoes' fields); the backdrop still fills the screen.
@@ -49,6 +48,8 @@ export function SheetFrame({ onDismiss, backdropOpacity, panelStyle, children }:
 interface BottomSheetProps {
   visible: boolean;
   onDismiss: () => void;
+  /** Once a closing sheet has slid away: a route that is only this sheet leaves then (How did it feel). */
+  onClosed?: () => void;
   children: React.ReactNode;
 }
 
@@ -57,7 +58,7 @@ interface BottomSheetProps {
  * rounded panel that slides up from the bottom. Swappable for
  * `@gorhom/bottom-sheet` later without changing call sites.
  */
-export function BottomSheet({ visible, onDismiss, children }: BottomSheetProps) {
+export function BottomSheet({ visible, onDismiss, onClosed, children }: BottomSheetProps) {
   const { height } = useWindowDimensions();
   const translateY = useRef(new Animated.Value(height)).current;
   const backdrop = useRef(new Animated.Value(0)).current;
@@ -81,7 +82,11 @@ export function BottomSheet({ visible, onDismiss, children }: BottomSheetProps) 
       Animated.parallel([
         Animated.timing(backdrop, { toValue: 0, duration: 180, useNativeDriver: true }),
         Animated.timing(translateY, { toValue: height, duration: 220, useNativeDriver: true }),
-      ]).start(({ finished }) => finished && setMounted(false));
+      ]).start(({ finished }) => {
+        if (!finished) return;
+        setMounted(false);
+        onClosed?.();
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
@@ -108,6 +113,8 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     // Shrinks to the room left under the status area and above the keyboard; the body then scrolls.
     flexShrink: 1,
+    // Full width on a phone; a centred panel on the Duo's inner screen.
+    ...centredColumn(contentWidth.sheet),
   },
   handle: {
     width: 40,

@@ -26,7 +26,7 @@ import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
 import { conditionIcon, weatherCard } from '@/state/weather';
 import { SkipReason } from '@/state/types';
-import { colors, radius as radii, screenPadding, alpha } from '@/theme';
+import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
 
 const GRADIENT_HEIGHT = 210;
 
@@ -103,7 +103,7 @@ function WorkoutScreen({
       />
 
       <ScreenScroll
-        contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 32 }}
+        contentContainerStyle={[styles.column, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 32 }]}
       >
         <View style={styles.topBar}>
           <View style={styles.topLeft}>
@@ -194,6 +194,8 @@ function WorkoutScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
+  // Full width on a phone; a centred column on the Duo's inner screen (the gradient stays full width).
+  column: centredColumn(contentWidth.page),
   gradient: { position: 'absolute', top: 0, left: 0, right: 0 },
   topBar: {
     flexDirection: 'row',

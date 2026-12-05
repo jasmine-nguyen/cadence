@@ -1,7 +1,7 @@
 import React, { useEffect, useImperativeHandle, useRef } from 'react';
-import { Keyboard, StyleSheet, ViewStyle, ScrollView, ScrollViewProps } from 'react-native';
+import { Keyboard, StyleSheet, View, ViewStyle, ScrollView, ScrollViewProps, useWindowDimensions } from 'react-native';
 import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '@/theme';
+import { breakpoints, centredColumn, colors, contentWidth } from '@/theme';
 
 /**
  * Keeps a screen's top block (header, title, close button) clear of the right-hand safe area.
@@ -10,6 +10,14 @@ import { colors } from '@/theme';
  */
 export function useTopRightClearance(): ViewStyle {
   return { marginRight: useSafeAreaInsets().right };
+}
+
+/**
+ * True on a wide window: the iPhone Duo's inner screen (landscape). Switch styles on it, never
+ * which components render or their keys, so folding and unfolding keeps typed text and place.
+ */
+export function useWideScreen(): boolean {
+  return useWindowDimensions().width >= breakpoints.wide;
 }
 
 interface ScreenProps {
@@ -28,7 +36,8 @@ interface ScreenProps {
 export function Screen({ children, background = 'bg', edges = ['top', 'bottom'], style }: ScreenProps) {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: colors[background] }, style]} edges={edges}>
-      {children}
+      {/* Capped wider than any portrait iPhone: only the Duo's inner screen sees a centred column. */}
+      <View style={[styles.column, centredColumn(contentWidth.form)]}>{children}</View>
     </SafeAreaView>
   );
 }
@@ -81,6 +90,7 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
+  column: { flex: 1 },
   // flexGrow, not flex: 1, so taller contents still scroll.
   centered: { flexGrow: 1, justifyContent: 'center' },
 });
