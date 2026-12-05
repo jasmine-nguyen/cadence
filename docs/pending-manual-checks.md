@@ -419,3 +419,4 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 7. [ ] **Clean up right after check 3, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`) and its `users` row, then remove the throwaway email from `CADENCE_INVITED_EMAILS`.
 8. [ ] **Jas is untouched.** Log in to the app as Jas → Today and Plan show her data as before.
 9. [ ] **After the release:** remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod`.
+10. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), update the lines saying the app's server serves "exactly one user": it now serves any invited email, while the nightly side still expects one user until multi-user part 3.

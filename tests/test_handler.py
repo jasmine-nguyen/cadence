@@ -489,6 +489,36 @@ def test_sign_up_lets_in_only_invited_emails_reads_each_new_invite_and_logs_only
         assert private not in shown
 
 
+def test_sign_up_refuses_with_the_not_invited_text_when_the_email_or_the_invite_list_is_missing(monkeypatch):
+    # [A1] Odd events or a secret without the key are refusals Cognito passes on as "not invited", never a crash
+    # (a KeyError would read as "something went wrong" in the app) and never an allowed sign-up.
+    from backend.handler import pre_sign_up_handler
+
+    no_email = _sign_up_event(API_EMAIL)
+    del no_email["request"]["userAttributes"]["email"]
+    no_request = _sign_up_event(API_EMAIL)
+    del no_request["request"]
+    blank_email = _sign_up_event("")
+    cases = [
+        # (what's missing, secret, event)
+        ("no invite list in the secret", {"TURSO_DATABASE_URL": ""}, _sign_up_event(API_EMAIL)),
+        ("only blanks in the invite list", {"CADENCE_INVITED_EMAILS": " , ,"}, blank_email),
+        ("no email attribute", {"CADENCE_INVITED_EMAILS": API_EMAIL}, no_email),
+        ("no request", {"CADENCE_INVITED_EMAILS": API_EMAIL}, no_request),
+    ]
+    for case, secret, event in cases:
+        secrets.clear_cache()
+        _install_api_secret(monkeypatch, secret)
+        with pytest.raises(Exception) as refused:
+            pre_sign_up_handler(event, None)
+        assert str(refused.value) == "not invited", case
+
+    # An admin-made account for an invited email runs the same trigger and is let through unchanged.
+    admin_made = {**_sign_up_event(API_EMAIL.upper()), "triggerSource": "PreSignUp_AdminCreateUser"}
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
+    assert pre_sign_up_handler(admin_made, None) is admin_made
+
+
 def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
     # [A5] The API's cold start skips COROS and Claude: only `handler` imports the nightly job.
     result = subprocess.run(
