@@ -20,6 +20,7 @@ import {
   ErrorBanner,
   SERVER_ERROR,
   useTopRightClearance,
+  useWideScreen,
 } from '@/components';
 import { Pause } from '@/components/icons';
 import { fetchPlan, loginRefused, markStrengthDone, rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
@@ -35,7 +36,7 @@ import { useServerChange } from '@/features/useServerChange';
 import { weekdayName } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
-import { colors, radius as radii, screenPadding, alpha } from '@/theme';
+import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
 
 const CARD_HEIGHT = 58;
 const LONG_PRESS_MS = 240;
@@ -45,6 +46,7 @@ const ALL_WEEKS = -1;
 export default function Plan() {
   const insets = useSafeAreaInsets();
   const clearance = useTopRightClearance();
+  const wide = useWideScreen();
   const { settings } = useStore();
   const result = useServerData(fetchPlan);
   const { pause, resume, busy } = usePlanPause(result.reload);
@@ -85,7 +87,9 @@ export default function Plan() {
     body = (
       <>
         {onReloadFailed ? (
-          <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
+          <View style={styles.pageColumn}>
+            <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
+          </View>
         ) : null}
         <View style={styles.tabsRow}>
           <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
@@ -108,7 +112,7 @@ export default function Plan() {
         </View>
 
         {selected === ALL_WEEKS ? (
-          <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
+          <ScreenScroll contentContainerStyle={[styles.body, styles.pageColumn, { paddingBottom: 100 + insets.bottom }]}>
             <MultiWeek weeks={view.weeks} sessionsTotal={view.tiles.sessions.total} />
           </ScreenScroll>
         ) : (
@@ -128,8 +132,9 @@ export default function Plan() {
 
   return (
     <View style={styles.root}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <View style={[styles.headerRow, clearance]}>
+      {/* Wide: the goal and the stats share one row to save height. Styles switch, the tree doesn't. */}
+      <View style={[styles.header, { paddingTop: insets.top + 8 }, wide && styles.headerWide]}>
+        <View style={[styles.headerRow, clearance, wide && styles.headerRowWide]}>
           <View style={styles.headerText}>
             <Text variant="overline" color="textMuted" style={styles.overline}>
               Your plan
@@ -150,7 +155,7 @@ export default function Plan() {
         </View>
 
         {view && !paused && (
-          <View style={[styles.stats, clearance]}>
+          <View style={[styles.stats, clearance, wide && styles.statsWide]}>
             <StatTile card value={`${view.tiles.weeks.done}`} suffix={`/${view.tiles.weeks.total}`} label="Weeks" />
             <StatTile
               card
@@ -227,7 +232,7 @@ function PausedPlan({
     (d) => d.type !== 'rest' && !isClosed(d.status),
   );
   return (
-    <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: 100 + insets.bottom }]}>
+    <ScreenScroll contentContainerStyle={[styles.body, styles.pageColumn, { paddingBottom: 100 + insets.bottom }]}>
       {onReloadFailed ? (
         <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
       ) : null}
@@ -565,7 +570,9 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
+  headerWide: { flexDirection: 'row', alignItems: 'center', gap: 20 },
   headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
+  headerRowWide: { flex: 1, alignItems: 'center' },
   headerText: { flex: 1 },
   overline: { letterSpacing: 0.4 },
   goal: { fontSize: 23, marginTop: 3 },
@@ -580,13 +587,16 @@ const styles = StyleSheet.create({
   pausePillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
   pausePillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },
-  tabsRow: { paddingTop: 16 },
+  statsWide: { marginTop: 0, width: 380 },
+  tabsRow: { paddingTop: 16, ...centredColumn(contentWidth.page) },
   tabs: { paddingHorizontal: screenPadding.content, gap: 8 },
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
   reloadBanner: { marginTop: 16 },
   weekReloadBanner: { marginTop: 16, marginHorizontal: screenPadding.content },
-  weekWrap: { flex: 1 },
+  // The floating drag card is absolute inside this, so it stays in the capped column; drag maths use pageY.
+  weekWrap: { flex: 1, ...centredColumn(contentWidth.page) },
+  pageColumn: centredColumn(contentWidth.page),
   watchNote: { paddingTop: 12 },
   dayList: { paddingTop: 16, gap: 9 },
   addBtn: { marginTop: 14 },

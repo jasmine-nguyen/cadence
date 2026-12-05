@@ -2,7 +2,7 @@ import React, { useCallback, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
+import { Text, Button, Columns, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
 import { markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
@@ -38,7 +38,14 @@ import { watchSyncStatus } from '@/state/watchSync';
 import { conditionIcon, weatherChip } from '@/state/weather';
 import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
-import { colors, radius as radii, screenPadding } from '@/theme';
+import { centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
+
+/**
+ * Wide screen only: drops the side column so its first card (marginTop 14) lines up with main's
+ * first card below the "Today's workout" header (~20 + 27 + 13); paused lines up its two banners.
+ */
+const SIDE_UNDER_HEADER = 47;
+const SIDE_BESIDE_BANNER = 6;
 
 /** Section header "Today's workout" + weather. */
 function SectionHeader({ temp, condition = 'cloudy' }: { temp?: string; condition?: WeatherCondition }) {
@@ -167,24 +174,31 @@ export default function Today() {
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {staleSync}
-            <SectionHeader temp={weather ? weatherChip(weather) : undefined} condition={weather?.condition} />
-            {view.workout ? (
-              <>
-                <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />
-                <WatchGuidance style={styles.watchHint} />
-              </>
-            ) : view.strength ? null : (
-              <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
-            )}
-            {view.strength ? (
-              <StrengthWorkoutCard
-                strength={view.strength}
-                busy={strengthBusy}
-                onSkip={strengthSkip.show}
-                onMarkDone={markStrengthDay}
-              />
-            ) : null}
-            <WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />
+            <Columns
+              sideOffset={SIDE_UNDER_HEADER}
+              main={
+                <>
+                  <SectionHeader temp={weather ? weatherChip(weather) : undefined} condition={weather?.condition} />
+                  {view.workout ? (
+                    <>
+                      <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />
+                      <WatchGuidance style={styles.watchHint} />
+                    </>
+                  ) : view.strength ? null : (
+                    <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
+                  )}
+                  {view.strength ? (
+                    <StrengthWorkoutCard
+                      strength={view.strength}
+                      busy={strengthBusy}
+                      onSkip={strengthSkip.show}
+                      onMarkDone={markStrengthDay}
+                    />
+                  ) : null}
+                </>
+              }
+              side={<WeekOverviewCard week={view.weekNumber} progress={view.overview} goalLabel={view.goalLabel} />}
+            />
           </ScreenScroll>
         </>
       );
@@ -202,23 +216,32 @@ export default function Today() {
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {staleSync}
-            {view.paused ? (
-              <>
-                {/* The seed preview resumes on the phone only. */}
-                <PausedBanner
-                  pausedAt={view.paused.pausedOn}
-                  onResume={real ? resume : () => setTodayState('planned')}
-                  busy={resuming}
-                />
-                <WhereYouLeftOff
-                  week={view.paused.week}
-                  totalWeeks={view.paused.totalWeeks}
-                  progress={view.paused}
-                  goalLabel={view.goalLabel}
-                />
-              </>
-            ) : null}
-            <RestNote />
+            <Columns
+              sideOffset={SIDE_BESIDE_BANNER}
+              main={
+                view.paused ? (
+                  // The seed preview resumes on the phone only.
+                  <PausedBanner
+                    pausedAt={view.paused.pausedOn}
+                    onResume={real ? resume : () => setTodayState('planned')}
+                    busy={resuming}
+                  />
+                ) : null
+              }
+              side={
+                <>
+                  {view.paused ? (
+                    <WhereYouLeftOff
+                      week={view.paused.week}
+                      totalWeeks={view.paused.totalWeeks}
+                      progress={view.paused}
+                      goalLabel={view.goalLabel}
+                    />
+                  ) : null}
+                  <RestNote />
+                </>
+              }
+            />
           </ScreenScroll>
         </>
       );
@@ -230,30 +253,43 @@ export default function Today() {
           <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} progress={view.progress} />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {staleSync}
-            <View style={styles.sectionOnly}>
-              <Text variant="h2">Today's workout</Text>
-            </View>
-            {view.workout && view.result ? (
-              <CompletedWorkoutCard workout={view.workout} result={view.result} />
-            ) : null}
-            <NiceWorkCard
-              briefing={view.briefing}
-              onFeedback={() =>
-                // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
-                real && today?.state === 'completed'
-                  ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
-                  : router.push('/feedback')
+            <Columns
+              sideOffset={SIDE_UNDER_HEADER}
+              main={
+                <>
+                  <View style={styles.sectionOnly}>
+                    <Text variant="h2">Today's workout</Text>
+                  </View>
+                  {view.workout && view.result ? (
+                    <CompletedWorkoutCard workout={view.workout} result={view.result} />
+                  ) : null}
+                </>
               }
-              // Only a real done run has an Activity page (same id); the seeded preview shows no Summary.
-              onSummary={
-                real && today?.state === 'completed' ? () => router.push(`/activity/${today.workout.id}`) : undefined
+              side={
+                <>
+                  <NiceWorkCard
+                    briefing={view.briefing}
+                    onFeedback={() =>
+                      // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
+                      real && today?.state === 'completed'
+                        ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
+                        : router.push('/feedback')
+                    }
+                    // Only a real done run has an Activity page (same id); the seeded preview shows no Summary.
+                    onSummary={
+                      real && today?.state === 'completed'
+                        ? () => router.push(`/activity/${today.workout.id}`)
+                        : undefined
+                    }
+                  />
+                  <WeekOverviewCard
+                    week={view.weekNumber}
+                    progress={view.overview}
+                    showChevron={false}
+                    goalLabel={view.goalLabel}
+                  />
+                </>
               }
-            />
-            <WeekOverviewCard
-              week={view.weekNumber}
-              progress={view.overview}
-              showChevron={false}
-              goalLabel={view.goalLabel}
             />
           </ScreenScroll>
         </>
@@ -270,13 +306,22 @@ export default function Today() {
             progress={1}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-            <View style={styles.sectionOnly}>
-              <Text variant="h2">Today's workout</Text>
-            </View>
-            <CompletedWorkoutCard workout={seedGoalWorkout} result={seedGoalResult} />
-            <PlanCompleteCard
-              copy={`${goalHeadline(journey)} That's the whole plan — ${journey.sessionsCompleted} sessions done.`}
-              onOpen={() => router.push('/plan-complete')}
+            <Columns
+              sideOffset={SIDE_UNDER_HEADER}
+              main={
+                <>
+                  <View style={styles.sectionOnly}>
+                    <Text variant="h2">Today's workout</Text>
+                  </View>
+                  <CompletedWorkoutCard workout={seedGoalWorkout} result={seedGoalResult} />
+                </>
+              }
+              side={
+                <PlanCompleteCard
+                  copy={`${goalHeadline(journey)} That's the whole plan — ${journey.sessionsCompleted} sessions done.`}
+                  onOpen={() => router.push('/plan-complete')}
+                />
+              }
             />
           </ScreenScroll>
         </>
@@ -314,10 +359,17 @@ export default function Today() {
           {simpleHeader}
           <ScreenScroll contentContainerStyle={[styles.body, styles.bannerTop, bodyPad]}>
             <ErrorBanner {...(real ? SERVER_ERROR : COROS_SYNC_ERROR)} onRetry={loadToday} />
-            <View style={styles.sectionOnly}>
-              <Text variant="h2">Today's workout</Text>
-            </View>
-            <ErrorWorkoutCard workout={errorWorkout} />
+            <Columns
+              main={
+                <>
+                  <View style={styles.sectionOnly}>
+                    <Text variant="h2">Today's workout</Text>
+                  </View>
+                  <ErrorWorkoutCard workout={errorWorkout} />
+                </>
+              }
+              side={null}
+            />
           </ScreenScroll>
         </>
       );
@@ -353,7 +405,13 @@ const styles = StyleSheet.create({
   sectionOnly: { marginTop: 22, marginBottom: 13 },
   weather: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   watchHint: { marginTop: 14 },
-  emptyWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 },
+  emptyWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+    ...centredColumn(contentWidth.form),
+  },
   emptyTile: {
     width: 96,
     height: 96,
