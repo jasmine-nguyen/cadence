@@ -19,9 +19,10 @@ export function TabHeader({ title, right, children, columnWidth }: TabHeaderProp
   const clearance = useTopRightClearance();
   return (
     <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      {/* The cap sits inside the clearance: on one View, the width ignores the margin and centres past it. */}
-      <View style={clearance}>
-        <View style={columnWidth ? centredColumn(columnWidth) : undefined}>
+      {/* The same box as the body's column (cap, then padding inside it), so the title lines up with
+          the cards; the clearance sits inside on its own View, or the cap would centre past it. */}
+      <View style={[columnWidth ? centredColumn(columnWidth) : undefined, styles.padded]}>
+        <View style={clearance}>
           <View style={styles.row}>
             <Text variant="cardTitle" weight="700" style={styles.title}>
               {title}
@@ -44,11 +45,11 @@ export function TabHeader({ title, right, children, columnWidth }: TabHeaderProp
 const styles = StyleSheet.create({
   header: {
     backgroundColor: colors.bgElevated,
-    paddingHorizontal: screenPadding.content,
     paddingBottom: 16,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
+  padded: { paddingHorizontal: screenPadding.content },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 20 },
 });

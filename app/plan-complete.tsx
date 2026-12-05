@@ -116,7 +116,7 @@ export default function PlanComplete() {
       </ScreenScroll>
 
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
-        <View style={styles.column}>
+        <View style={styles.footerColumn}>
           <Button label="Set up my next plan" onPress={setUpNext} disabled={!next} />
           <Pressable style={styles.later} onPress={() => router.back()} hitSlop={6}>
             <Text variant="body" weight="600" color="textSecondary">
@@ -133,6 +133,8 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   // Full width on a phone; a centred column on the Duo's inner screen.
   column: centredColumn(contentWidth.page),
+  // The footer is already inset from the screen edges, so it caps at the column minus that inset.
+  footerColumn: centredColumn(contentWidth.page - 2 * screenPadding.form),
   closeRow: { paddingHorizontal: 24, alignItems: 'flex-end' },
   top: { paddingHorizontal: screenPadding.form, paddingTop: 8, alignItems: 'center' },
   trophyDisc: {
