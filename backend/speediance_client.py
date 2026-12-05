@@ -125,11 +125,11 @@ def get_workouts(creds: dict[str, str], days: int, run: Runner = subprocess.run,
 
 
 def _run(
-    creds: dict[str, str], args: list[str], run: Runner, timeout: int, cwd: str | None = None, base_env=None
+    creds: dict[str, str], args: list[str], run: Runner, timeout: int, cwd: str | None = None, base_env=os.environ
 ) -> subprocess.CompletedProcess:
     try:
         return run(
-            [cli_path(), *args], env=cli_environment(creds, os.environ if base_env is None else base_env),
+            [cli_path(), *args], env=cli_environment(creds, base_env),
             capture_output=True, text=True, timeout=timeout, cwd=cwd,
         )
     except subprocess.TimeoutExpired:
