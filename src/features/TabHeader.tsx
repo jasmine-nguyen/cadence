@@ -19,20 +19,23 @@ export function TabHeader({ title, right, children, columnWidth }: TabHeaderProp
   const clearance = useTopRightClearance();
   return (
     <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      <View style={[clearance, columnWidth ? centredColumn(columnWidth) : undefined]}>
-        <View style={styles.row}>
-          <Text variant="cardTitle" weight="700" style={styles.title}>
-            {title}
-          </Text>
-          {typeof right === 'string' ? (
-            <Text variant="meta" weight="500" color="textSecondary">
-              {right}
+      {/* The cap sits inside the clearance: on one View, the width ignores the margin and centres past it. */}
+      <View style={clearance}>
+        <View style={columnWidth ? centredColumn(columnWidth) : undefined}>
+          <View style={styles.row}>
+            <Text variant="cardTitle" weight="700" style={styles.title}>
+              {title}
             </Text>
-          ) : (
-            right
-          )}
+            {typeof right === 'string' ? (
+              <Text variant="meta" weight="500" color="textSecondary">
+                {right}
+              </Text>
+            ) : (
+              right
+            )}
+          </View>
+          {children}
         </View>
-        {children}
       </View>
     </View>
   );

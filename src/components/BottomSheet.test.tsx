@@ -55,3 +55,35 @@ test('a backdrop tap asks to close, and onClosed fires once the closing sheet ha
     jest.useRealTimers();
   }
 });
+
+// [A5] Reopened before it has slid away (a quick second tap), the sheet stays open and never reports closed.
+test('a sheet reopened mid-slide stays open and never reports closed', () => {
+  jest.useFakeTimers();
+  try {
+    const onClosed = jest.fn();
+    const sheet = (visible: boolean) => (
+      <BottomSheet visible={visible} onDismiss={() => {}} onClosed={onClosed}>
+        <Text>Shoes</Text>
+      </BottomSheet>
+    );
+    let tree!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      tree = TestRenderer.create(sheet(true));
+    });
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    act(() => tree.update(sheet(false)));
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
+    act(() => tree.update(sheet(true)));
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(tree.root.findAllByType(Modal)).toHaveLength(1);
+    expect(onClosed).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});

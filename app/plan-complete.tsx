@@ -39,10 +39,13 @@ export default function PlanComplete() {
 
   return (
     <View style={styles.root}>
-      <View style={[styles.closeRow, styles.column, clearance, { paddingTop: insets.top + 12 }]}>
-        <Pressable hitSlop={12} onPress={() => router.back()} accessibilityLabel="Close">
-          <X size={24} color={colors.textSecondary} strokeWidth={2} />
-        </Pressable>
+      {/* The cap and the clearance on separate Views: on one, the width ignores the margin and centres past it. */}
+      <View style={styles.column}>
+        <View style={[styles.closeRow, clearance, { paddingTop: insets.top + 12 }]}>
+          <Pressable hitSlop={12} onPress={() => router.back()} accessibilityLabel="Close">
+            <X size={24} color={colors.textSecondary} strokeWidth={2} />
+          </Pressable>
+        </View>
       </View>
 
       <ScreenScroll contentContainerStyle={[styles.column, { paddingBottom: FOOTER_CLEARANCE + insets.bottom }]}>
