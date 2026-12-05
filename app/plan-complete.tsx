@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Text, Button, SelectRow, StatTile, ScreenScroll } from '@/components';
+import { Text, Button, SelectRow, StatTile, ScreenScroll, useTopRightClearance } from '@/components';
 import { X, Trophy } from '@/components/icons';
 import { useStore } from '@/state/store';
 import { GoalType, JourneyPoint } from '@/state/types';
@@ -23,6 +23,7 @@ function pointLine(p: JourneyPoint) {
 export default function PlanComplete() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const clearance = useTopRightClearance();
   const { journey, beginNextPlan } = useStore();
   const options = nextGoalOptions(journey.goalType);
   const [picked, setPicked] = useState<GoalType | undefined>(options[0]?.value);
@@ -38,7 +39,7 @@ export default function PlanComplete() {
 
   return (
     <View style={styles.root}>
-      <View style={[styles.closeRow, { paddingTop: insets.top + 12 }]}>
+      <View style={[styles.closeRow, clearance, { paddingTop: insets.top + 12 }]}>
         <Pressable hitSlop={12} onPress={() => router.back()} accessibilityLabel="Close">
           <X size={24} color={colors.textSecondary} strokeWidth={2} />
         </Pressable>

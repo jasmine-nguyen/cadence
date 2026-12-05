@@ -1,6 +1,6 @@
 export { Text } from './Text';
 export type { TextProps } from './Text';
-export { Screen, ScreenScroll } from './Screen';
+export { Screen, ScreenScroll, useTopRightClearance } from './Screen';
 export { KeyboardLift } from './KeyboardLift';
 export { FooterScreen } from './FooterScreen';
 export { Button } from './Button';

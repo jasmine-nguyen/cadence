@@ -1,7 +1,16 @@
 import React, { useEffect, useImperativeHandle, useRef } from 'react';
 import { Keyboard, StyleSheet, ViewStyle, ScrollView, ScrollViewProps } from 'react-native';
-import { SafeAreaView, Edge } from 'react-native-safe-area-context';
+import { SafeAreaView, Edge, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '@/theme';
+
+/**
+ * Keeps a screen's top block (header, title, close button) clear of the right-hand safe area.
+ * On the iPhone Duo's outer screen the clock and Wi-Fi badge floats there, over the top of the
+ * screen, and a tap on it opens Control Center. Other iPhones have none in portrait: nothing moves.
+ */
+export function useTopRightClearance(): ViewStyle {
+  return { marginRight: useSafeAreaInsets().right };
+}
 
 interface ScreenProps {
   children: React.ReactNode;

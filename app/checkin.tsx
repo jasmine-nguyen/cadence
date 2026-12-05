@@ -10,6 +10,7 @@ import {
   FooterScreen,
   ServerLoadState,
   ErrorBanner,
+  useTopRightClearance,
 } from '@/components';
 import { X, MessageCircle, Check, Trophy } from '@/components/icons';
 import {
@@ -93,6 +94,7 @@ function weekRuns({ runs, easyRuns }: CheckInWeek): string {
 /** Missed-session check-in — prompt (reasons) → the coach reshapes the week → adjusted (before vs after). */
 export default function Checkin() {
   const router = useRouter();
+  const clearance = useTopRightClearance();
   const { signOut } = useStore();
   const [reason, setReason] = useState<CheckinReason>('low-energy');
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
@@ -307,7 +309,7 @@ export default function Checkin() {
     <Screen>
       <FooterScreen
         header={
-          <View style={styles.closeRow}>
+          <View style={[styles.closeRow, clearance]}>
             <Pressable hitSlop={12} onPress={() => void dismiss()} accessibilityLabel="Dismiss">
               <X size={24} color={colors.textSecondary} strokeWidth={2} />
             </Pressable>

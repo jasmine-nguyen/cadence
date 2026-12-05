@@ -443,5 +443,6 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 On Jas's iPhone Duo, closed (the outer screen). The Simulator's outer screen may not match the real phone.
 
 1. [ ] **Every screen fits.** Today, Plan, Insights, Activities, a run's page, Settings: nothing cut off, nothing under the time + Wi-Fi badge at the top right.
-2. [ ] **Sheets.** Shoes, Connected accounts, Add run, Skip, Pause and How did it feel: each stops below the badge; with the keyboard open the save button shows (scroll the sheet if needed).
-3. [ ] **Check-in.** Both the questions and the "Plan reshaped" result scroll, and their buttons never cover a reason or card.
+2. [ ] **Sheets.** Shoes, Connected accounts, Add run, Skip, Pause and How did it feel: with the keyboard open the save button shows (scroll the sheet if needed).
+3. [ ] **Check-in.** Both the questions and the "Plan reshaped" result scroll, and their buttons never cover a reason or card. (The Simulator's test login has no missed runs, so these weren't screenshotted.)
+4. [ ] **Top-right buttons work.** In the Simulator a tap on the badge (top right, about 85 pt wide and down to ~155 pt) opens Control Center, so headers, titles and close buttons now keep left of it. Tap the check-in's ✕, the ✕ on "You did it" and Plan's Pause: each works and Control Center stays shut. If the real badge is smaller, the 84 pt gap on the right of those headers can be trimmed.

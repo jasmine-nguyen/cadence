@@ -61,7 +61,10 @@ note above's job.
 ## Proof for each check
 
 - Screenshot: `axe screenshot --udid <UDID> --output /tmp/<card>-<screen>.png`,
-  then Read the image.
+  then shrink it before opening it:
+  `sips -Z 1000 -s format jpeg -s formatQuality 70 <file> --out <file>.jpg`, and
+  Read only the `.jpg`. A full-size screenshot is over 1 MB, which crashes a
+  build's agent. Keep the full-size PNG for the PR.
 - Re-run `axe describe-ui --udid <UDID>` and confirm the expected text or element.
 - A check passes only when both agree.
 

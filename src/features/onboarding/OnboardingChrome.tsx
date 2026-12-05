@@ -1,6 +1,14 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { Screen, FooterScreen, Text, Button, BackButton, SegmentedProgress } from '@/components';
+import {
+  Screen,
+  FooterScreen,
+  Text,
+  Button,
+  BackButton,
+  SegmentedProgress,
+  useTopRightClearance,
+} from '@/components';
 import { screenPadding, spacing } from '@/theme';
 
 const STEPS = 4;
@@ -30,11 +38,12 @@ export function OnboardingChrome({
   onBack,
   children,
 }: OnboardingChromeProps) {
+  const clearance = useTopRightClearance();
   return (
     <Screen edges={['top', 'bottom']}>
       <FooterScreen
         header={
-          <View style={styles.header}>
+          <View style={[styles.header, clearance]}>
             <BackButton onPress={onBack} />
             <SegmentedProgress total={STEPS} filled={step} style={styles.progress} />
           </View>
@@ -46,13 +55,15 @@ export function OnboardingChrome({
           </View>
         }
       >
-        <Text variant="overline" color="textMuted">{`Step ${step} of ${STEPS}`}</Text>
-        <Text variant="h1" style={styles.title}>
-          {title}
-        </Text>
-        <Text variant="body" color="textSecondary">
-          {subtitle}
-        </Text>
+        <View style={clearance}>
+          <Text variant="overline" color="textMuted">{`Step ${step} of ${STEPS}`}</Text>
+          <Text variant="h1" style={styles.title}>
+            {title}
+          </Text>
+          <Text variant="body" color="textSecondary">
+            {subtitle}
+          </Text>
+        </View>
         <View style={styles.content}>{children}</View>
       </FooterScreen>
     </Screen>

@@ -7,6 +7,9 @@ import { colors } from '@/theme';
 export default function TabsLayout() {
   return (
     <Tabs
+      // The iPhone Duo's outer screen reports side insets (its clock badge's column, at the top),
+      // which squeezed the tab labels ("Activiti…"). The bar sits at the bottom, clear of the badge.
+      safeAreaInsets={{ left: 0, right: 0 }}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.accentCyan,
