@@ -112,7 +112,7 @@ resource "aws_iam_role" "scheduler" {
 data "aws_iam_policy_document" "scheduler" {
   statement {
     actions   = ["lambda:InvokeFunction"]
-    resources = [aws_lambda_function.nightly.arn, aws_lambda_function.reminder.arn]
+    resources = [aws_lambda_function.nightly_starter.arn, aws_lambda_function.reminder.arn]
   }
 }
 
@@ -131,12 +131,13 @@ resource "aws_scheduler_schedule" "nightly" {
     mode = "OFF"
   }
 
+  # The starter (nightly_starter.tf) starts one nightly run per person.
   target {
-    arn      = aws_lambda_function.nightly.arn
+    arn      = aws_lambda_function.nightly_starter.arn
     role_arn = aws_iam_role.scheduler.arn
     input    = jsonencode({ source = "schedule" })
 
-    # No retries: a retried run could write duplicate COROS workouts (see the invoke config above).
+    # No retries: a retried start could run someone's night twice and write duplicate COROS workouts.
     retry_policy {
       maximum_retry_attempts       = 0
       maximum_event_age_in_seconds = 3600

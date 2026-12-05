@@ -21,8 +21,9 @@ resource "aws_sns_topic_subscription" "nightly_alerts_email" {
 # outage (one email); it returns to OK only after a full day without errors.
 resource "aws_cloudwatch_metric_alarm" "errors" {
   for_each = {
-    (local.name)          = { description = "The 22:00 nightly run failed", period = 300, logs_since = "1h" }
-    (local.reminder_name) = { description = "The daily reminder failed to send", period = 86400, logs_since = "24h" }
+    (local.name)                 = { description = "The 22:00 nightly run failed", period = 300, logs_since = "1h" }
+    (local.nightly_starter_name) = { description = "The 22:00 nightly starter failed", period = 300, logs_since = "1h" }
+    (local.reminder_name)        = { description = "The daily reminder failed to send", period = 86400, logs_since = "24h" }
   }
   alarm_name          = "${each.key}-errors"
   alarm_description   = "${each.value.description}. Check: aws logs tail /aws/lambda/${each.key} --since ${each.value.logs_since}"
@@ -36,7 +37,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.nightly_alerts.arn]
-  depends_on          = [aws_lambda_function.nightly, aws_lambda_function.reminder]
+  depends_on          = [aws_lambda_function.nightly, aws_lambda_function.nightly_starter, aws_lambda_function.reminder]
 }
 
 moved {

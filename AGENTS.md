@@ -25,7 +25,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 ## Current decisions (as of 2026-10-03)
 
 - **Develop on Mac**, in the existing GitHub repo `jasmine-nguyen/cadence`.
-- **Runtime: AWS Lambda**, triggered by **EventBridge Scheduler** at 22:00 **`Australia/Melbourne`** (Scheduler supports time zones; classic EventBridge cron rules are UTC-only). The Pi is no longer the runtime. To be recorded in ADR-008.
+- **Runtime: AWS Lambda**, triggered by **EventBridge Scheduler** at 22:00 **`Australia/Melbourne`** (Scheduler supports time zones; classic EventBridge cron rules are UTC-only). It starts `cadence-nightly-starter`, which invokes `cadence-nightly` once per person with an active or paused plan or a stored COROS login (async, event `user_id`), so each night has its own 15 minutes and fails alone; logs name a person by the first 8 characters of their id only. The Pi is no longer the runtime. To be recorded in ADR-008.
 - **IaC: Terraform.** State in S3 with native locking (`use_lockfile = true`). **No DynamoDB** — DynamoDB locking is deprecated. A one-time `infra/bootstrap` config creates the state bucket (versioning + encryption + block public access); `infra/main` names it in its backend block.
 - **AWS region: Sydney (`ap-southeast-2`)**, where the spike runs succeeded (Jas, 2026-10-03).
 - **Secrets: AWS Secrets Manager**, one secret holding a JSON object with all keys (Claude, Turso, `CADENCE_CREDS_KEY`, …). Terraform creates the empty secret only; values are set via CLI/console so they never appear in code or Terraform state. Each person's COROS and Speediance logins live encrypted in the database (`account_logins`), not in the secret.

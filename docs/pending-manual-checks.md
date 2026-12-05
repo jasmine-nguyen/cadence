@@ -406,6 +406,11 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.
 7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 3 says Continue and opens "Step 4 of 4 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
 
+## One nightly check per person (CAD-112)
+
+1. [ ] **After release, the next morning.** CloudWatch logs for `cadence-nightly-starter` show one `nightly starter: started [xxxxxxxx]` per person, and `cadence-nightly`'s one `nightly run [xxxxxxxx]: ok · …` per person, with the same codes.
+2. [ ] **Manual runs with two people.** A manual nightly invoke needs `"user_id": "<id>"` in the payload (practice runs and `{"speediance_login_check": true}` too); without it the log says `expected exactly one user`.
+
 ## The keyboard never hides a field or the main button (CAD-113)
 
 In the Simulator on an iPhone SE and a large iPhone (e.g. 16 Pro Max), screenshot each with the keyboard open, for the PR. Each time the focused field and the main button are both visible, nothing overlaps, and the gap between the button and the keyboard is small (about 24pt or less).

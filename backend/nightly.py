@@ -279,6 +279,7 @@ def main(argv: list[str] | None = None) -> NightlyResult:
     parser = argparse.ArgumentParser(description="The nightly check: save today's results, adjust and sync COROS.")
     parser.add_argument("--practice", action="store_true",
                         help="print what a real run would change; save and write nothing")
+    parser.add_argument("--user-id", help="whose night to run (default: the only user)")
     args = parser.parse_args(argv)
     if args.practice:
         print(PRACTICE_BANNER)
@@ -286,7 +287,7 @@ def main(argv: list[str] | None = None) -> NightlyResult:
         secrets = get_secrets()
         database = connect(secrets)
         print(f"database: {backend_name(database)}")
-        user_id = resolve_user_id(database, None, hint=None)  # no --user-id flag on the nightly run
+        user_id = resolve_user_id(database, args.user_id, hint=None)
         creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         stage.name = "COROS read"
         return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,

@@ -54,6 +54,15 @@ def read_active_plan(database: Database, user_id: str) -> dict | None:
     return rows[0] if rows else None  # at most one: the one_active_plan index
 
 
+def list_users_for_nightly(database: Database) -> list[str]:
+    """Who gets a nightly run: everyone with an active or paused plan (a paused plan's runs still leave the watch)
+    or a stored COROS login (her done runs are still saved), by id."""
+    rows = database.execute(
+        "SELECT user_id FROM plans WHERE status IN ('active', 'paused')"
+        " UNION SELECT user_id FROM account_logins WHERE service = 'coros' ORDER BY user_id")
+    return [row["user_id"] for row in rows]
+
+
 def read_current_plan(database: Database, user_id: str) -> dict | None:
     """The user's active or paused plan (id, goal_type, status, start_date, weeks_total, paused_on, target_date,
     days_per_week, strength_days_per_week), or None. Use it where a paused plan still counts (screens, a new plan's

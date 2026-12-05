@@ -2,10 +2,15 @@
 
 The Python nightly job. It runs on AWS Lambda, but all the logic lives in
 `run_nightly()` (`nightly.py`), which runs on a Mac with no AWS involved.
-`handler.py` is the only file that knows about Lambda: `handler(event, context)`
-clears the secret cache (so a warm Lambda re-reads the secret each night), runs
-`nightly.main()`, and turns a failed run into a failed invocation with the fixed
-message `nightly run failed`. Deploy and invoke it: `infra/main/README.md`.
+`handler.py` is the only file that knows about Lambda: at 22:00
+`nightly_starter_handler` starts one `cadence-nightly` invocation per person with an active or
+paused plan or a stored COROS login (event `{"source": "schedule", "user_id": …}`), so one
+person's failure (e.g. a changed COROS password) never stops another's night.
+`handler(event, context)` clears the secret cache (so a warm Lambda re-reads the secret each
+night), runs `nightly.main(["--user-id", …])` (without `user_id`: the only user), and turns a
+failed run into a failed invocation with the fixed message `nightly run failed`. Logs name a
+person only by the first 8 characters of their id. On the Mac, `python -m backend.nightly
+--user-id ID` picks the person (default: the only user). Deploy and invoke it: `infra/main/README.md`.
 GitHub builds the package and releases it on every merge to `main` that touches
 `backend/` (see `infra/main/README.md`).
 

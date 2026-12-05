@@ -4,7 +4,14 @@ The main Terraform stack:
 
 - Lambda (arm64, `runtime = "python3.12"`, matching `backend/.python-version`)
   with a raised timeout.
-- EventBridge Scheduler at 22:00 `Australia/Melbourne`.
+- EventBridge Scheduler at 22:00 `Australia/Melbourne`, which starts
+  `cadence-nightly-starter` (`nightly_starter.tf`, same zip, handler
+  `backend.handler.nightly_starter_handler`, 60s). The starter invokes
+  `cadence-nightly` once per person with an active or paused plan or a stored
+  COROS login (async, event `{"source": "schedule", "user_id": …}`), so each
+  night has its own 15 minutes and fails alone. Its role writes its logs, reads
+  the secret and invokes `cadence-nightly` only; retries are off (a retried
+  starter would run nights twice) and it has its own alarm.
 - IAM for the Lambda.
 - An empty Secrets Manager secret. Values are set via CLI/console, never in
   Terraform, so they stay out of code and state.
@@ -116,10 +123,14 @@ aws lambda invoke --function-name cadence-nightly /tmp/out.json && cat /tmp/out.
 aws logs tail /aws/lambda/cadence-nightly --since 10m
 ```
 
-A practice run (prints what it would change, writes nothing; see `backend/README.md`) adds
-`--cli-binary-format raw-in-base64-out --payload '{"practice_run": true}'` to the invoke line.
+Without a payload it runs the only user's night; with more than one user, name the person:
+`--cli-binary-format raw-in-base64-out --payload '{"user_id": "<id>"}'`. A practice run (prints what it
+would change, writes nothing; see `backend/README.md`) adds `"practice_run": true` to the payload.
+Logs name a person only by the first 8 characters of their id, e.g. `nightly run [ab12cd34]: ok · …`;
+the starter's log (`cadence-nightly-starter`) has `nightly starter: started [ab12cd34]` per person.
 
-To check the only user's stored Speediance login on Lambda (runs only `speediance-cli login`, no night):
+To check a stored Speediance login on Lambda (runs only `speediance-cli login`, no night; add
+`"user_id": "<id>"` with more than one user):
 
 ```sh
 aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \

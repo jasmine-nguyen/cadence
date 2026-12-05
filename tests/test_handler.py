@@ -188,6 +188,93 @@ def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_pract
     assert capsys.readouterr().err.strip().splitlines()[-1] == "nightly practice run: failed"
 
 
+def test_each_scheduled_night_runs_for_its_own_person_with_their_logins_and_a_missing_login_fails_only_theirs(
+    backend_db, monkeypatch, capsys
+):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    first, second, unconnected = new_id(), new_id(), new_id()
+    database.batch([user_row(uid) for uid in (first, second, unconnected)])
+    store_logins_from(database, STORED_LOGIN_KEYS, first)
+    store_logins_from(database, COROS_CREDS, second)
+    monkeypatch.setattr(nightly, "connect", lambda secrets: database)
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(KEY_SECRETS)}])
+    runs = []
+
+    def fake_run_nightly(database, creds, uid, today, **kwargs):
+        runs.append((uid, creds["COROS_EMAIL"]))
+        return nightly.NightlyResult(DayComparison([], []), False, None)
+
+    monkeypatch.setattr(nightly, "run_nightly", fake_run_nightly)
+
+    from backend.handler import handler
+
+    shown = ""
+    for uid in (first, second):
+        assert handler({"source": "schedule", "user_id": uid}, None) == {"status": "ok"}
+        out, err = capsys.readouterr()
+        shown += out + err
+        assert out.strip().splitlines()[-1] == (
+            f"nightly run [{uid[:8]}]: ok · 0 completed, 0 partial, 0 missed, 0 extra; planner not needed")
+    assert runs == [(first, STORED_LOGIN_KEYS["COROS_EMAIL"]), (second, COROS_CREDS["COROS_EMAIL"])]
+
+    with pytest.raises(RuntimeError, match="^nightly run failed$"):
+        handler({"source": "schedule", "user_id": unconnected}, None)
+
+    out, err = capsys.readouterr()
+    shown += out + err
+    assert err.strip().splitlines()[-2:] == [
+        "error: run_nightly: COROS credentials missing", f"nightly run [{unconnected[:8]}]: failed"]
+    assert len(runs) == 2  # the unconnected person's night never started
+    for leaked in (first, second, unconnected, STORED_LOGIN_KEYS["COROS_EMAIL"], COROS_CREDS["COROS_EMAIL"],
+                   f"{first}@example.test"):
+        assert leaked not in shown  # only the 8-character code names a person
+
+
+def test_the_nightly_starter_starts_one_async_night_per_person_with_a_live_plan_or_coros_login_and_fails_after_all(
+    backend_db, monkeypatch, capsys
+):
+    from backend.handler import nightly_starter_handler
+    from tests.support.account_logins import STORED_COROS
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    active, paused, login_only, finished = new_id(), new_id(), new_id(), new_id()
+    database.batch([user_row(uid) for uid in (active, paused, login_only, finished)] + [
+        plan_row(new_id(), active),
+        plan_row(new_id(), paused, status="paused"),
+        plan_row(new_id(), finished, status="finished"),
+    ])
+    store_login(database, login_only, "coros", STORED_COROS)
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(KEY_SECRETS)}])
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    fake_boto3 = sys.modules["boto3"]
+    secrets_client = fake_boto3.client
+    invokes = []
+
+    class FakeLambda:
+        def invoke(self, **kwargs):
+            invokes.append((kwargs["FunctionName"], kwargs["InvocationType"], json.loads(kwargs["Payload"])))
+            if json.loads(kwargs["Payload"])["user_id"] == paused:
+                raise RuntimeError("TooManyRequestsException")
+
+    monkeypatch.setattr(
+        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    monkeypatch.setenv("CADENCE_NIGHTLY_FUNCTION", "cadence-nightly")
+    monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the starter never runs a night itself"))
+
+    with pytest.raises(RuntimeError, match="^nightly starter failed$"):
+        nightly_starter_handler({"source": "schedule"}, None)
+
+    assert invokes == [("cadence-nightly", "Event", {"source": "schedule", "user_id": uid})
+                       for uid in sorted((active, paused, login_only))]  # one failed start doesn't stop the rest
+    out, err = capsys.readouterr()
+    for uid in (active, login_only):
+        assert f"nightly starter: started [{uid[:8]}]" in out.splitlines()
+    for leaked in (active, paused, login_only, STORED_COROS["email"], "TooManyRequestsException"):
+        assert leaked not in out + err
+
+
 @pytest.mark.parametrize(
     "outcome, last_line",
     [
