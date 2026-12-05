@@ -406,6 +406,13 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.
 7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 3 says Continue and opens "Step 4 of 4 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
 
+## One nightly check per person (CAD-112)
+
+1. [ ] **After release, the next morning.** CloudWatch logs for `cadence-nightly-starter` show one `nightly starter: started [xxxxxxxx]` per person, and `cadence-nightly`'s one `nightly run [xxxxxxxx]: ok · …` per person, with the same codes.
+2. [ ] **Manual runs with two people.** A manual nightly invoke needs `"user_id": "<id>"` in the payload (practice runs and `{"speediance_login_check": true}` too); without it the log says `expected exactly one user`.
+3. [ ] **Commands with two people.** Every command in this file (`backend.nightly`, `backend.week_suggestion`, `backend.calendar_sync`, `backend.plan_pause`, `backend.benchmark_results`, `backend.activity_details_backfill`, `backend.account_logins`, …) needs `--user-id <id>` once there's more than one user (for `plan_pause`, before `pause`/`resume`); without it they exit with `expected exactly one user`.
+4. [ ] **Reminders for two people.** With two people's reminders on at different times on a run day, each phone gets its own run's reminder at its own time, once; the `cadence-reminder` log shows `reminder: sent 1` at each.
+
 ## The keyboard never hides a field or the main button (CAD-113)
 
 In the Simulator on an iPhone SE and a large iPhone (e.g. 16 Pro Max), screenshot each with the keyboard open, for the PR. Each time the focused field and the main button are both visible, nothing overlaps, and the gap between the button and the keyboard is small (about 24pt or less).
@@ -422,11 +429,11 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 
 1. [ ] **Before merging:** add `CADENCE_INVITED_EMAILS` (Jas's email) to the `cadence/prod` secret. Without it every server call gets 403 after the release.
 2. [ ] **A stranger is refused.** After the release, sign up with an uninvited email → refused with `not invited`, and no email arrives.
-3. [ ] **An invited throwaway gets in.** Add a throwaway email to `CADENCE_INVITED_EMAILS`, sign up → the code arrives; after the code and a login, `/me` returns an empty profile. Stop at onboarding; don't build a plan (it would sync onto Jas's COROS). While the throwaway `users` row exists, Jas's reminders and the nightly check stop working, so do this well before 22:00.
+3. [ ] **An invited throwaway gets in.** Add a throwaway email to `CADENCE_INVITED_EMAILS`, sign up → the code arrives; after the code and a login, `/me` returns an empty profile. Stop at onboarding; don't build a plan (it would sync onto Jas's COROS). While the throwaway `users` row exists, by-hand commands need `--user-id`.
 4. [ ] **Cold sign-up is fast.** Time a sign-up after the trigger has been idle a while (a cold start): well under 5 s (Cognito's limit). The `cadence-sign-up` logs show only `sign-up: allowed` or `sign-up: refused`.
 5. [ ] **Already registered.** Sign up with Jas's email → Cognito answers `UsernameExistsException` (not a pretend success).
 6. [ ] **Password rules.** `aws cognito-idp describe-user-pool --user-pool-id <user_pool_id>` → the password policy is at least 10 characters with no other required character types (or note what else it demands, for the app's rules line).
 7. [ ] **Clean up right after check 3, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`) and its `users` row, then remove the throwaway email from `CADENCE_INVITED_EMAILS`.
 8. [ ] **Jas is untouched.** Log in to the app as Jas → Today and Plan show her data as before.
 9. [ ] **After the release:** remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod`.
-10. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), update the lines saying the app's server serves "exactly one user": it now serves any invited email, while the nightly side still expects one user until multi-user part 3.
+10. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), update the lines saying the app's server serves "exactly one user": it now serves any invited email, and the nightly check and reminders run per person.

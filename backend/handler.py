@@ -20,23 +20,36 @@ from backend.db import TursoError
 from backend.secrets import SecretsError
 
 
-def handler(event, context):
-    """One invocation is one nightly run. The event is read for one flag only, never logged.
+def short_user_id(user_id: str) -> str:
+    """The code that names a person in logs: the first 8 characters of their id, never the email."""
+    return user_id[:8]
 
-    A manual `{"practice_run": true}` runs a practice night; a manual `{"speediance_login_check": true}`
-    only logs in to Speediance and runs no night. The schedule's event (`source: schedule`) never does either.
+
+def handler(event, context):
+    """One invocation is one person's nightly run. The event is read for its flags and `user_id` only, never logged.
+
+    The starter (`nightly_starter_handler`) sends `{"source": "schedule", "user_id": ...}`, one per person; without
+    `user_id` (a manual run) it's the only user. A manual `{"practice_run": true}` runs a practice night; a manual
+    `{"speediance_login_check": true}` only logs in to Speediance and runs no night. The schedule's event
+    (`source: schedule`) never does either.
     """
+    user_id = event.get("user_id") if isinstance(event, dict) else None
+    if not (isinstance(user_id, str) and user_id):
+        user_id = None
     manual = isinstance(event, dict) and event.get("source") != "schedule"
     if manual and event.get("speediance_login_check") is True:
-        return _check_speediance_login()
+        return _check_speediance_login(user_id)
 
     from backend import nightly  # here, so the API's cold start skips COROS and Claude
 
     practice = manual and event.get("practice_run") is True
     label = "nightly practice run" if practice else "nightly run"
+    if user_id:
+        label += f" [{short_user_id(user_id)}]"
+    argv = (["--user-id", user_id] if user_id else []) + (["--practice"] if practice else [])
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
     try:
-        result = nightly.main(["--practice"] if practice else [])  # explicit argv: never Lambda's sys.argv
+        result = nightly.main(argv)  # explicit argv: never Lambda's sys.argv
     except SystemExit as exit_:
         if exit_.code not in (None, 0):
             # fail() already printed the fixed reason to stderr (CloudWatch); mark the run failed.
@@ -48,18 +61,21 @@ def handler(event, context):
     return {"status": "ok"}
 
 
-def _check_speediance_login() -> dict:
-    """Run `speediance-cli login` with the only user's stored login; log only ok or the exit code, never its output."""
+def _check_speediance_login(user_id: str | None) -> dict:
+    """Run `speediance-cli login` with `user_id`'s (else the only user's) stored login; log only ok or the exit code,
+    never its output."""
     from backend import speediance_client
 
     secrets.clear_cache()
     try:
         secrets_ = secrets.get_secrets()
         database = db.connect(secrets_)
-        user_id = db.only_user_id(database)
+        user_id = user_id or db.only_user_id(database)
         if user_id is None:
-            print("speediance login check: failed (expected exactly one user)", file=sys.stderr)
+            print("speediance login check: failed (expected exactly one user; add user_id to the event)",
+                  file=sys.stderr)
             raise RuntimeError("speediance login check failed")
+        print(f"speediance login check [{short_user_id(user_id)}]")
         code = speediance_client.check_login(user_credentials(database, secrets_, user_id))
     except (SecretsError, AccountLoginsError, speediance_client.SpeedianceCliError) as err:
         print(f"speediance login check: failed ({err})", file=sys.stderr)  # all carry fixed text only
@@ -78,15 +94,46 @@ def _response(status: int, body) -> dict:
     return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(body)}
 
 
-def _start_worker(payload: dict) -> None:
-    """Invoke the plan build Lambda without waiting for it."""
+def _invoke_async(function_name: str, payload: dict) -> None:
+    """Invoke a Lambda without waiting for it."""
     import boto3  # ships with the Lambda runtime; not needed locally
 
-    boto3.client("lambda").invoke(
-        FunctionName=os.environ["CADENCE_PLAN_GENERATION_FUNCTION"],
-        InvocationType="Event",
-        Payload=json.dumps(payload),
-    )
+    boto3.client("lambda").invoke(FunctionName=function_name, InvocationType="Event", Payload=json.dumps(payload))
+
+
+def _start_worker(payload: dict) -> None:
+    """Invoke the plan build Lambda without waiting for it."""
+    _invoke_async(os.environ["CADENCE_PLAN_GENERATION_FUNCTION"], payload)
+
+
+def nightly_starter_handler(event, context):
+    """The 22:00 schedule's target: start one nightly run (`cadence-nightly`, async) per person who gets a night
+    (`list_users_for_nightly`), so each has its own 15 minutes and fails alone. Never runs a night itself.
+    One failed start doesn't stop the rest; the invocation fails after all were tried. Logs name a person by
+    `short_user_id` only and an error by its type only."""
+    from backend.planned_workouts import list_users_for_nightly
+
+    secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
+    try:
+        user_ids = list_users_for_nightly(db.connect(secrets.get_secrets()))
+    except (SecretsError, TursoError, sqlite3.Error) as error:  # the type only: the text may hold SQL or responses
+        print(f"nightly starter: failed ({type(error).__name__})", file=sys.stderr)
+        raise RuntimeError("nightly starter failed") from None
+    function_name = os.environ["CADENCE_NIGHTLY_FUNCTION"]
+    failed = 0
+    for user_id in user_ids:
+        try:
+            _invoke_async(function_name, {"source": "schedule", "user_id": user_id})
+        except Exception as error:  # the type only: AWS text may hold the payload
+            failed += 1
+            print(f"nightly starter: failed to start [{short_user_id(user_id)}] ({type(error).__name__})",
+                  file=sys.stderr)
+        else:
+            print(f"nightly starter: started [{short_user_id(user_id)}]")
+    if failed:
+        print(f"nightly starter: {failed} of {len(user_ids)} failed to start", file=sys.stderr)
+        raise RuntimeError("nightly starter failed")
+    return {"status": "ok", "started": len(user_ids)}
 
 
 def _start_plan_generation(run_id: str) -> None:
@@ -214,18 +261,25 @@ def pre_sign_up_handler(event, context):
 
 
 def reminder_handler(event, context):
-    """One 15-minute schedule tick: send today's reminder if it's due. Logs fixed lines only, never the message or
-    the token; a failure raises a fixed error so the invocation counts as failed."""
+    """One 15-minute schedule tick: send every person's reminder that's due. Logs fixed lines and short ids only,
+    never the message or the token; any failure raises a fixed error (after the others are sent) so the alarm fires."""
     from backend import daily_reminder
 
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every run
     try:
-        sent = daily_reminder.send_reminder_now(secrets.get_secrets())
+        tick = daily_reminder.send_reminders_now(secrets.get_secrets())
     except Exception as error:
         print(f"reminder: failed ({type(error).__name__})", file=sys.stderr)
         raise RuntimeError("reminder failed") from None
-    print("reminder: sent" if sent else "reminder: not due")
-    return {"status": "sent" if sent else "not due"}
+    for user_id, error_type in tick.failed:
+        print(f"reminder: failed [{short_user_id(user_id)}] ({error_type})", file=sys.stderr)
+    if tick.sent:
+        print(f"reminder: sent {tick.sent}")
+    elif not tick.failed:
+        print("reminder: not due")
+    if tick.failed:
+        raise RuntimeError("reminder failed")
+    return {"status": "sent" if tick.sent else "not due"}
 
 
 def plan_generation_handler(event, context):

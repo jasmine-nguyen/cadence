@@ -2,12 +2,29 @@
 
 The Python nightly job. It runs on AWS Lambda, but all the logic lives in
 `run_nightly()` (`nightly.py`), which runs on a Mac with no AWS involved.
-`handler.py` is the only file that knows about Lambda: `handler(event, context)`
-clears the secret cache (so a warm Lambda re-reads the secret each night), runs
-`nightly.main()`, and turns a failed run into a failed invocation with the fixed
-message `nightly run failed`. Deploy and invoke it: `infra/main/README.md`.
+`handler.py` is the only file that knows about Lambda: at 22:00
+`nightly_starter_handler` starts one `cadence-nightly` invocation per person with an active or
+paused plan or a stored COROS login (event `{"source": "schedule", "user_id": …}`), so one
+person's failure (e.g. a changed COROS password) never stops another's night.
+`handler(event, context)` clears the secret cache (so a warm Lambda re-reads the secret each
+night), runs `nightly.main(["--user-id", …])` (without `user_id`: the only user), and turns a
+failed run into a failed invocation with the fixed message `nightly run failed`. Logs name a
+person only by the first 8 characters of their id. On the Mac, `python -m backend.nightly
+--user-id ID` picks the person (default: the only user). Deploy and invoke it: `infra/main/README.md`.
 GitHub builds the package and releases it on every merge to `main` that touches
 `backend/` (see `infra/main/README.md`).
+
+`reminder_handler` (every 15 minutes) checks every person's daily reminder at their own
+time (`users.timezone`): one failed push is logged by short id and fails the tick, after the
+others are sent.
+
+**Cost:** Claude cost roughly scales with the number of people: each person's flagged night
+is one or two Opus calls, and each plan build or check-in is its own call.
+
+**Known limit: Melbourne time.** Background jobs (the 22:00 nightly check, plan builds,
+check-ins, the commands, the "after 22:00 counts as tomorrow" rule and COROS start times) use
+Melbourne time, not each person's `users.timezone`. Fine while everyone lives in Melbourne;
+only the daily reminder follows each person's time zone.
 
 ## Setup
 
@@ -30,11 +47,11 @@ To run the tests from this venv too, also install `backend/requirements-dev.txt`
 From the repo root, with the venv's interpreter:
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.nightly
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.nightly [--user-id ID]
 ```
 
-It needs exactly one user in the database with her COROS login stored (see Stored COROS and
-Speediance logins); otherwise it exits 1 with a fixed message. See "Nightly check" below.
+It needs the person's COROS login stored (see Stored COROS and Speediance logins), and
+`--user-id ID` when there's more than one user; otherwise it exits 1 with a fixed message. See "Nightly check" below.
 
 ## Lambda package
 
@@ -811,8 +828,10 @@ next to a run. A week that fails gets status `invalid` with its problems (no ret
 2. From the repo root:
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.week_suggestion
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.week_suggestion [--user-id ID]
 ```
+
+`--user-id ID` picks the person (needed with more than one user).
 
 The keyring setting stops the COROS login trying to use the system keyring.
 It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status

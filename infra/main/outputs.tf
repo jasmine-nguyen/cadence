@@ -31,6 +31,10 @@ output "user_pool_client_id" {
   value = aws_cognito_user_pool_client.app.id
 }
 
+output "nightly_starter_function_name" {
+  value = aws_lambda_function.nightly_starter.function_name
+}
+
 output "reminder_function_name" {
   value = aws_lambda_function.reminder.function_name
 }

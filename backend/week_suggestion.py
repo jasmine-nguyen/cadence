@@ -1,9 +1,10 @@
 """Suggest the next 7 days (tomorrow plus 6) from COROS data, for the current plan's weekly split.
 Read-only: nothing is written.
 
-Run from the repo root:  python -m backend.week_suggestion
+Run from the repo root:  python -m backend.week_suggestion [--user-id ID]  (the id is needed with more than one user)
 """
 
+import argparse
 import dataclasses
 import os
 import sys
@@ -93,11 +94,14 @@ def format_week(result: dict) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Print a suggested next 7 days for the plan's weekly split (writes nothing).")
+    parser.add_argument("--user-id", help="whose week to suggest (default: the only user)")
+    args = parser.parse_args(argv or [])
     with cli_failures((WeeklySplitError,)):  # its text holds only numbers
         secrets = fill_from_env(get_secrets(), KEYS)
         database = connect(secrets)
-        user_id = resolve_user_id(database, None, hint=None)
+        user_id = resolve_user_id(database, args.user_id)
         creds = stored_coros_credentials(database, secrets, user_id)
         split = read_weekly_split(database, user_id)
         if split is None:
@@ -109,4 +113,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
