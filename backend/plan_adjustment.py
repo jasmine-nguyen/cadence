@@ -364,11 +364,13 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
 
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
                      now: datetime, today: str) -> list[dict]:
-    """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing). Returns each change's
-    {action, kind, from_date, date}."""
+    """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing), rolled back when the
+    nightly check saved one since Melbourne midnight or a check-in did since `now` (when the coach read the week).
+    Returns each change's {action, kind, from_date, date}."""
     statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today)
     if statements:
-        database.batch(statements)
+        database.batch([_fails_if_adjusted_since(
+            user_id, {"nightly": _melbourne_midnight(now), "check_in": now}), *statements])
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
@@ -379,6 +381,26 @@ def _adjustment_saved_since(database: Database, user_id: str, since: datetime, s
     return bool(database.execute(
         f"SELECT id FROM adjustments WHERE user_id = ? AND source IN ({', '.join('?' * len(sources))})"
         " AND created_at >= ? LIMIT 1", (user_id, *sources, stamp)))
+
+
+def _fails_if_adjusted_since(user_id: str, since_by_source: dict[str, datetime]) -> tuple[str, tuple]:
+    """The first statement of a coach save's `database.batch`: rolls the whole batch back when an adjustment from a
+    source in `since_by_source` was saved at or after that source's time (it copies one such row with no `kind`,
+    which the NOT NULL constraint refuses); otherwise it inserts nothing. Being a write, it reads under SQLite's
+    one-writer lock, so a check-in and the nightly check can't both pass it, as they can a read before the save."""
+    clauses = " OR ".join("(source = ? AND created_at >= ?)" for _ in since_by_source)
+    params = [value for source, since in since_by_source.items()
+              for value in (source, since.astimezone(timezone.utc).isoformat(timespec="seconds"))]
+    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " SELECT id, user_id, plan_id, source, NULL, reason, used_ai, created_at FROM adjustments"
+            f" WHERE user_id = ? AND ({clauses}) LIMIT 1", (user_id, *params))
+
+
+def not_adjusted_tonight_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
+    """`adjusted_tonight` inside a check-in's save: put it first in the batch, which it rolls back when the nightly
+    check or a check-in saved an adjustment since Melbourne midnight of `now`'s day."""
+    midnight = _melbourne_midnight(now)
+    return _fails_if_adjusted_since(user_id, {"nightly": midnight, "check_in": midnight})
 
 
 def _melbourne_midnight(now: datetime) -> datetime:
@@ -445,8 +467,11 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     # A check-in can save while the coach answers (minutes): the first one saved wins. `now` was taken before
     # build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
     # second counts as a mid-answer conflict: the cautious choice. A check-in from earlier today doesn't.
-    if nightly_adjusted_tonight(database, user_id, now) or _adjustment_saved_since(
-            database, user_id, now, ("nightly", "check_in")):
+    def adjusted_meanwhile() -> bool:
+        return nightly_adjusted_tonight(database, user_id, now) or _adjustment_saved_since(
+            database, user_id, now, ("nightly", "check_in"))
+
+    if adjusted_meanwhile():
         if asked_on_break:
             mark_break_coach_asked(database, user_id, now)
         return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
@@ -455,7 +480,11 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
         return AdjustmentOutcome(True, "skipped", skipped_reason=PAUSED_MEANWHILE_REASON)
     try:
         changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat())
-    except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: her edit meanwhile, else a real failure
+    except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a save meanwhile or her edit, else a real failure
+        if adjusted_meanwhile():  # a check-in saved between the check above and this save
+            if asked_on_break:
+                mark_break_coach_asked(database, user_id, now)
+            return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         if _plan_changed_meanwhile(database, user_id, result["adjustment"]["changes"], today.isoformat()):
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise

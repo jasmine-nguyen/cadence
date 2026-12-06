@@ -63,8 +63,10 @@ def skip_strength_day(database: Database, user_id: str, strength_id: str, today:
         if not (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
                 and row["plan_status"] == "active"):
             return 409, {"error": "can't skip this strength day"}
-        database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status = 'planned'",
-                         (strength_id,))
+        if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
+                "UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status IN ('planned', 'skipped')"
+                " RETURNING id", (strength_id,)):
+            return 409, {"error": "can't skip this strength day"}
     return 200, strength_reply(dict(row, status="skipped"), "skipped")
 
 
@@ -79,6 +81,8 @@ def mark_strength_done(database: Database, user_id: str, strength_id: str, today
         if not (row["status"] == "planned" and first_day <= row["scheduled_date"] <= today.isoformat()
                 and row["plan_status"] == "active"):
             return 409, {"error": "can't mark this strength day done"}
-        database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status = 'planned'",
-                         (strength_id,))
+        if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
+                "UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status IN ('planned', 'done')"
+                " RETURNING id", (strength_id,)):
+            return 409, {"error": "can't mark this strength day done"}
     return 200, strength_reply(dict(row, status="done"), "done")

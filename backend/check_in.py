@@ -13,12 +13,13 @@ Light imports at the top (the app server's cold start); the worker's COROS and C
 """
 
 import json
+import sqlite3
 import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from backend import plan_generation_runs
-from backend.db import Database
+from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
 from backend.planned_workouts import (
     adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts,
@@ -186,7 +187,9 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
     from backend.account_logins import user_credentials
     from backend.calendar_sync import sync_calendar
     from backend.coros_client import CorosSession
-    from backend.plan_adjustment import adjusted_tonight, adjustment_statements, build_situation
+    from backend.plan_adjustment import (
+        adjusted_tonight, adjustment_statements, build_situation, not_adjusted_tonight_guard,
+    )
     from backend.workout_comparison import DayComparison
     from backend.workout_planners.claude import ask_claude
 
@@ -247,7 +250,14 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             statements += _goal_shift_statements(database, user_id, plan, date.fromisoformat(
                 situation["check_in"]["restart_from"]), shift, reply["restart_workouts"], new_target, now())
         if statements:
-            database.batch(statements)  # one transaction: the change, the shift and the new goal date
+            try:  # one transaction: the change, the shift and the new goal date
+                database.batch([not_adjusted_tonight_guard(user_id, now()), *statements])
+            except (sqlite3.IntegrityError, TursoSqlError):
+                if not adjusted_tonight(database, user_id, now()):
+                    raise
+                finish_check_in(database, check_in_id, "failed", now())  # the nightly check saved after the re-check
+                print(f"{label}: the plan changed while the coach answered; nothing was saved", file=sys.stderr)
+                return
             saved = True
         summary = {"before": before, "after": _coming_week_runs(database, user_id, plan["id"], today),
                    "goalShiftDays": shift}
