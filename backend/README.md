@@ -130,7 +130,8 @@ started may still have created the workout, so check the Speediance app before p
 
 ### Nightly push to the GM2 (`strength_pushes.py`)
 
-After the calendar sync (even a failed one), the nightly check sends **tomorrow's** planned strength
+After the calendar sync (even a failed one, or none when reading COROS, asking the coach or saving its change
+failed), the nightly check sends **tomorrow's** planned strength
 day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper/Core`), once. Each send is
 recorded in `strength_pushes` (name, date, sha256 of the workout, version, `sending`/`sent`/`failed`)
 before the tool runs. A rerun prints `strength: already sent …`; a day without exercises or with an id
@@ -158,22 +159,24 @@ check before midnight Melbourne, as below. A practice run passes it through the 
      `SPEEDIANCE_PASSWORD` in a secret or `.env` that also holds the Turso keys and `CADENCE_CREDS_KEY`, run
      `python -m backend.account_logins copy-from-secret` (see Stored COROS and Speediance logins), then
      check the login:
-     `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
+     `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
    - `78`: config error. Check that her Speediance login is stored (store it as for `2`), run the login
      check above, then rerun.
    - `64`/`65`/`127`: a usage error, a refused workout or a missing tool. A rerun fails the same way: it
      needs a code fix and a release. Do the day's workout from Today.
    - Any other code: follow the `failed` advice above (check the Speediance app first).
 3. **Before midnight Melbourne**, rerun the real night:
-   `aws lambda invoke --region ap-southeast-2 --cli-read-timeout 900 --function-name cadence-nightly /tmp/out.json && cat /tmp/out.json`.
-   Expect `{"status": "ok"}`. The night can take up to 15 minutes; without the longer read timeout the CLI
-   gives up after 60 s and invokes the Lambda again. No CLI to hand (phone)? Use the AWS console: Lambda
-   (Sydney) → `cadence-nightly` → Test → event JSON `{}` → Test.
+   `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`
+   (`<user id>` is hers, from the `users` table). Expect `{"status": "ok"}`. The night can take up to 15
+   minutes: `--cli-read-timeout 0` waits for it and `AWS_MAX_ATTEMPTS=1` stops the CLI retrying, which
+   would start a second night. No CLI to hand (phone)? Use the AWS console: Lambda (Sydney) →
+   `cadence-nightly` → Test → event JSON `{"user_id": "<user id>"}` → Test.
 4. Confirm with `aws logs tail /aws/lambda/cadence-nightly --since 10m`: the log shows
    `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
 
 A rerun is safe: rerunning the same day writes the same values, the sync prints `nothing to change`, a
-sent day prints `strength: already sent …`, and the planner is asked at most once a night. Midnight
+sent day prints `strength: already sent …`, and the planner isn't asked again once it changed the plan that
+night (a night it changed nothing asks again). Midnight
 matters because after it the check takes the next Melbourne day and sends the day after instead.
 
 Before the push, when a workout was sent for today or yesterday and that strength day is still planned, the
@@ -380,9 +383,11 @@ Every finished real sync (not `--dry-run`, not a failed write) stamps `users.cor
 A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
 are already saved, so rerun `python -m backend.calendar_sync`.
 Tomorrow's strength workout then goes to the GM2 (see "Nightly push to the GM2"); a failed send
-fails the night after the sync. When several things fail, the night reports one, in this order: the watch
-sync, then the planner, then the strength push. An unexpected push error after a failed sync prints
-`run_nightly: strength push failed (<error type>)` and the night still reports the sync failure.
+fails the night after the sync. An error reading COROS, asking the coach or saving its change skips the sync
+but still sends the strength workout, then fails the night with that error. When several things fail, the
+night reports one, in this order: that error, the watch sync, then the planner, then the strength push. An
+unexpected push error after an earlier failure prints `run_nightly: strength push failed (<error type>)`
+and the night still reports the earlier one.
 
 - **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
   `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),

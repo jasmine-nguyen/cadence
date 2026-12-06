@@ -13,13 +13,14 @@ poor recovery with a hard session, benchmark or long run in the next 3 days, lat
 with a hard session or benchmark in the next 3 days), or a night
 before her first run back from a resume after 14+ days without a run
 (`read_return_from_break`). On a flagged night with an active plan it
-asks the planner and saves its checked changes (once a night). Every night then syncs the COROS
+asks the planner and saves its checked changes (not again once it changed the plan that night). Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
 COROS login, so this is where the watch catches up). A paused night never asks the planner; the night a return
 date resumes the plan asks only after a long break. A failed planner call still
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
-one) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
+one; skipped after an error reading COROS, asking the planner or saving its change, which then fails the
+night) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
 `strength_pushes`); a failed send fails the night after the sync (`StrengthPushError`), ranked below a sync or
 planner failure. Before that, a sent strength day (today or yesterday) is marked done when the GM2 has a session
 with its exact name (`mark_done_from_machine`; a failed read never fails the night). Today only: a run finished
@@ -94,7 +95,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
 
     Prints the weekly split, one line per outcome and extra, then the saved counts. Rerunning on the
     same day is safe: it writes the same values, and only ever turns missed into done, and the planner
-    is asked at most once a night. `client` is the Claude client (tests); `stage` names main's error stage.
+    isn't asked again once it changed the plan that night. `client` is the Claude client (tests); `stage` names main's error stage.
     `practice`: print "would …" lines instead of saving, resuming, asking the planner or writing to COROS.
     """
     split = read_weekly_split(database, user_id)
@@ -105,85 +106,96 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     pause = read_pause_state(database, user_id)
     planned = read_day_workouts(database, user_id, today.isoformat())
     skipped = read_skipped_workouts(database, user_id, today.isoformat(), today.isoformat())  # reasons never printed
-    coros = CorosSession(creds)  # one sign-in for both reads
-    comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
-    for o in comparison.outcomes:
-        print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
-    for a in comparison.extras:
-        print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
-    if not practice:
-        save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
-    for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
-        print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
-    missed = sum(o.status == "missed" for o in comparison.outcomes)
-    runs = len(comparison.unplanned_runs)
-    saved = "would save" if practice else "saved"
-    skips = f", {len(skipped)} skipped" if skipped else ""
-    print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
-    for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):
-        print(f"benchmark: {status}")  # never the distance: health data
-    daily_signals = _read_daily_signals(coros, today)
-    if daily_signals is not None and practice:
-        print(f"would save daily signals for {len(dated_days(daily_signals))} days")
-    elif daily_signals is not None:
-        save_daily_signals(database, user_id, daily_signals, datetime.now(MELBOURNE))
-    if daily_signals is None:  # tonight's read failed: judge the days saved on earlier nights
-        daily_signals = read_daily_signals(database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
-    recovery = summarise_recovery(daily_signals, today)  # never printed: health data
-    cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
-
-    # Added runs (plan_id NULL) are removed by skipping and the coach never sees them: only plan runs flag.
-    flagged = needs_planner(comparison, today, skipped_today=any(row["plan_id"] is not None for row in skipped),
-                            poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery),
-                            period_ease=cycle_needs_coach(database, user_id, today, cycle))
-    result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
-    resumed = None
-    if pause.paused:
-        print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}")
-        if practice and resume_due(today, pause):
-            print(f"would resume the plan from {today + timedelta(days=1)}")
-            print("calendar preview skipped: the runs would move first")
-            return result
-        resumed = None if practice else resume_if_due(database, user_id, today, pause)
-        if resumed:
-            print(f"run_nightly: plan resumed from {resumed.first_day}: {resumed.moved} runs moved {resumed.shift_days}"
-                  " days later")
-            if resumed.past_target:
-                print("warning: the plan now ends after its target date")
-        # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).
-    back = None if pause.paused and not resumed else read_return_from_break(database, user_id, today)
-    # A resume night asks only after a long break: `flagged` was decided while the plan was paused.
-    result.needs_planner = back is not None if pause.paused else flagged or back is not None
-    if back is not None:
-        print("run_nightly: back after a long break, planner needed")
-    elif pause.paused:
-        print("run_nightly: no planner call")
-    elif not result.needs_planner:
-        print("run_nightly: everything matches, no planner call")
     planner_failure = None
-    if result.needs_planner and practice:
-        _preview_planner(database, user_id)
-    elif result.needs_planner:
-        print("run_nightly: planner needed")
-        if stage is not None:
-            stage.name = "planner"
-        planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result)
-    sync_failure = None
+    first_failure = None  # a COROS read, planner or save error: raised after the GM2 push
     try:
-        _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the watch gets the new week
-    except (CorosSyncError, CorosWriteError) as error:  # the GM2 still gets tomorrow's workout
-        sync_failure = error
+        coros = CorosSession(creds)  # one sign-in for both reads
+        comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
+        for o in comparison.outcomes:
+            print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
+        for a in comparison.extras:
+            print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
+        if not practice:
+            save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
+        for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
+            print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
+        missed = sum(o.status == "missed" for o in comparison.outcomes)
+        runs = len(comparison.unplanned_runs)
+        saved = "would save" if practice else "saved"
+        skips = f", {len(skipped)} skipped" if skipped else ""
+        print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
+        for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):
+            print(f"benchmark: {status}")  # never the distance: health data
+        daily_signals = _read_daily_signals(coros, today)
+        if daily_signals is not None and practice:
+            print(f"would save daily signals for {len(dated_days(daily_signals))} days")
+        elif daily_signals is not None:
+            save_daily_signals(database, user_id, daily_signals, datetime.now(MELBOURNE))
+        if daily_signals is None:  # tonight's read failed: judge the days saved on earlier nights
+            daily_signals = read_daily_signals(database, user_id,
+                                               today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today)
+        recovery = summarise_recovery(daily_signals, today)  # never printed: health data
+        cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
+
+        # Added runs (plan_id NULL) are removed by skipping and the coach never sees them: only plan runs flag.
+        flagged = needs_planner(comparison, today, skipped_today=any(row["plan_id"] is not None for row in skipped),
+                                poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery),
+                                period_ease=cycle_needs_coach(database, user_id, today, cycle))
+        result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
+        resumed = None
+        if pause.paused:
+            print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}")
+            if practice and resume_due(today, pause):
+                print(f"would resume the plan from {today + timedelta(days=1)}")
+                print("calendar preview skipped: the runs would move first")
+                return result
+            resumed = None if practice else resume_if_due(database, user_id, today, pause)
+            if resumed:
+                print(f"run_nightly: plan resumed from {resumed.first_day}: {resumed.moved} runs moved"
+                      f" {resumed.shift_days} days later")
+                if resumed.past_target:
+                    print("warning: the plan now ends after its target date")
+            # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).
+        back = None if pause.paused and not resumed else read_return_from_break(database, user_id, today)
+        # A resume night asks only after a long break: `flagged` was decided while the plan was paused.
+        result.needs_planner = back is not None if pause.paused else flagged or back is not None
+        if back is not None:
+            print("run_nightly: back after a long break, planner needed")
+        elif pause.paused:
+            print("run_nightly: no planner call")
+        elif not result.needs_planner:
+            print("run_nightly: everything matches, no planner call")
+        if result.needs_planner and practice:
+            _preview_planner(database, user_id)
+        elif result.needs_planner:
+            print("run_nightly: planner needed")
+            if stage is not None:
+                stage.name = "planner"
+            planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result)
+    except Exception as error:  # the GM2 still gets tomorrow's workout
+        if practice:
+            raise
+        first_failure = error
+    sync_failure = None
+    if first_failure is None:  # after a failed read or save there's no checked week to sync
+        try:
+            _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the new week
+        except (CorosSyncError, CorosWriteError) as error:  # the GM2 still gets tomorrow's workout
+            sync_failure = error
+    failure = first_failure or sync_failure  # the first to fail is the one reported
+    failed_stage = stage.name if stage is not None else None
     if stage is not None:
         stage.name = "strength push"
     try:
         push_failure = _push_strength(database, creds, user_id, today, practice)
     except Exception as error:
-        if sync_failure is None:
+        if failure is None:
             raise
         print(f"run_nightly: strength push failed ({type(error).__name__})")  # its text may hold her details
-        raise sync_failure from None  # the watch's failure is the one to report
-    if sync_failure:  # the watch first: it's what she runs from
-        raise sync_failure
+    if failure is not None:  # the watch first: it's what she runs from
+        if stage is not None:
+            stage.name = failed_stage  # main names the step that failed, not the push
+        raise failure
     if planner_failure:
         raise PlannerError(f"planner failed (status={planner_failure})")
     if push_failure:
