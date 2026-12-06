@@ -57,7 +57,9 @@ class FakeTursoServer:
         self._conn = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler_class())
         self.url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread = threading.Thread(
+            target=lambda: self._httpd.serve_forever(poll_interval=0.01), daemon=True
+        )  # the 0.5 s default poll made every close() wait ~0.5 s
         self._thread.start()
 
     def close(self):

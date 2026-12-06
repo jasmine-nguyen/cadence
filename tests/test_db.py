@@ -286,8 +286,8 @@ def test_non_https_turso_url_is_refused_without_echoing_it(url):
 @pytest.mark.parametrize(
     "raw, expected",
     [
-        ("libsql://cadence-jas.turso.io", "https://cadence-jas.turso.io"),
-        ("https://cadence-jas.turso.io/", "https://cadence-jas.turso.io"),
+        ("libsql://cadence-test.turso.io", "https://cadence-test.turso.io"),
+        ("https://cadence-test.turso.io/", "https://cadence-test.turso.io"),
         ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
         ("http://localhost:8080/", "http://localhost:8080"),
     ],
