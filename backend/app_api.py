@@ -359,11 +359,14 @@ _SEXES = ("female", "male", "na")
 
 
 def _valid_profile(profile: dict) -> bool:
-    """Onboarding step 1: every field optional (null or left out). Age is checked with the goal."""
+    """Onboarding step 1: every field optional (null or left out). Age is checked with the goal.
+
+    Weight and height: any number over 0 up to 1000, like the app's step 1 (no tighter range there).
+    """
     sex = profile.get("sex")
     for key in ("weightKg", "heightCm"):
         value = profile.get(key)
-        if value is not None and not (type(value) in (int, float) and value > 0):
+        if value is not None and not (type(value) in (int, float) and 0 < value <= 1000):  # also NaN and Infinity
             return False
     return sex is None or sex in _SEXES
 
@@ -394,17 +397,17 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         plan_generation.check_no_current_plan(database, user_id, goal["start_date"])
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
-    database.execute(
-        "UPDATE users SET age = ?, weight_kg = ?, height_cm = ?, sex = ?, running_background = ?,"
-        " runs_per_week_now = ?, injuries_json = ? WHERE id = ?",
-        (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
-         goal["runs_per_week_now"], json.dumps(goal["injuries"]), user_id),
-    )
     if check_in.check_in_running(database, user_id, now):
         return Response(409, {"error": "check-in running"})
     run_id = plan_generation_runs.start_run(database, user_id, goal, now)
     if run_id is None:
         return Response(409, {"error": "already building"})
+    database.execute(  # only once the build is ours: a refused start leaves her profile as it was
+        "UPDATE users SET age = ?, weight_kg = ?, height_cm = ?, sex = ?, running_background = ?,"
+        " runs_per_week_now = ?, injuries_json = ? WHERE id = ?",
+        (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
+         goal["runs_per_week_now"], json.dumps(goal["injuries"]), user_id),
+    )
     try:
         request.start_plan_generation(run_id)
     except Exception:
@@ -569,7 +572,10 @@ def get_accounts(database: Database, request: Request) -> Response:
 
 
 def put_account(database: Database, request: Request) -> Response:
-    """Replace her COROS or Speediance login: tried live first, saved only when the sign-in works."""
+    """Replace her COROS or Speediance login: tried live first, saved only when the sign-in works.
+
+    A COROS account another person already uses is refused with 409 `account in use`.
+    """
     service = request.path_params["service"]
     if service not in account_logins.SERVICES:
         return Response(404, {"error": "not found"})
@@ -592,6 +598,11 @@ def put_account(database: Database, request: Request) -> Response:
         kind = kind if kind in _LOGIN_FAILURES else "unavailable"
         print(f"accounts: {service} login check failed ({kind})", file=sys.stderr)
         return Response(422, {"error": _LOGIN_FAILURES[kind]})
+    # Each person's watch sync removes every `Cadence · ` entry, so one COROS account can't serve two people.
+    # Speediance stays shareable (a shared GM2). Checked after the sign-in, so only the password's owner learns it.
+    if service == "coros" and account_logins.email_used_by_someone_else(
+            database, key_secrets, request.user_id, service, email):
+        return Response(409, {"error": "account in use"})
     account_logins.save_login(database, key_secrets, request.user_id, service,
                               email, password, region, datetime.now(timezone.utc).isoformat())
     return _accounts_reply(database, request.user_id)
