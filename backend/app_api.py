@@ -157,7 +157,14 @@ def put_push_token(database: Database, request: Request) -> Response:
     token = body["token"]
     if token is not None and not (isinstance(token, str) and _PUSH_TOKEN.fullmatch(token)):
         return Response(400, {"error": "bad push token"})
-    database.execute("UPDATE users SET push_token = ? WHERE id = ?", (token, request.user_id))
+    save = ("UPDATE users SET push_token = ? WHERE id = ?", (token, request.user_id))
+    if token is None:
+        database.execute(*save)
+    else:
+        # One phone, one account: a token left on another login (sign-out's clear is best-effort)
+        # would send that person's reminders to this phone.
+        others = ("UPDATE users SET push_token = NULL WHERE push_token = ? AND id != ?", (token, request.user_id))
+        database.batch([others, save])
     return Response(204)
 
 
