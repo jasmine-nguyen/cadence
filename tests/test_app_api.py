@@ -3119,3 +3119,72 @@ def test_a_login_save_refuses_malformed_input_before_signing_in_and_reads_only_a
                               lambda service, login: checked.append(login))
     assert saved.status == 200 and saved.body["speediance"]["connected"] is True
     assert checked == [longest]
+
+
+def test_a_coros_account_another_person_uses_is_refused_but_a_shared_speediance_login_is_fine(backend_db):
+    # Each person's watch sync removes every `Cadence · ` entry, so two people on one COROS account would wipe
+    # each other's runs. The GM2 is shared by design.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, partner = new_id(), new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, INVITED)
+    database.execute(*user_row(partner))
+    store_login(database, partner, "coros", STORED_COROS)
+    store_login(database, partner, "speediance", STORED_SPEEDIANCE)
+    accepted = lambda service, login: None  # noqa: E731
+
+    same_coros = {**STORED_COROS, "email": STORED_COROS["email"].upper(), "password": "Her-0wn-Pass!"}
+    refused = _accounts_request(database, sub, "PUT", "/me/accounts/coros", same_coros, accepted)
+    assert (refused.status, refused.body) == (409, {"error": "account in use"})
+    assert database.execute("SELECT service FROM account_logins WHERE user_id = ?", (sub,)) == []
+    partner_creds = user_credentials(database, KEY_SECRETS, partner)
+    assert (partner_creds["COROS_EMAIL"], partner_creds["COROS_PASSWORD"]) == (
+        STORED_COROS["email"], STORED_COROS["password"])
+
+    shared_gm2 = _accounts_request(database, sub, "PUT", "/me/accounts/speediance", dict(STORED_SPEEDIANCE),
+                                   accepted)
+    assert shared_gm2.status == 200 and shared_gm2.body["speediance"]["connected"] is True
+
+
+def test_a_refused_plan_build_leaves_her_saved_profile_as_it_was(backend_db):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, INVITED)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+
+    def post(body):
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
+                              start_plan_generation=lambda run_id: None)
+
+    def profile():
+        return database.execute("SELECT age, weight_kg, height_cm, sex, running_background, runs_per_week_now,"
+                                " injuries_json FROM users WHERE id = ?", (sub,))
+
+    assert post(ONBOARDING_BODY).status == 202
+    saved = profile()
+    changed = {**ONBOARDING_BODY, "profile": {"age": 50, "weightKg": 80, "heightCm": 180, "sex": "male"},
+               "background": {**ONBOARDING_BODY["background"], "injuries": []}}
+    again = post(changed)
+    assert (again.status, again.body) == (409, {"error": "already building"})
+    assert profile() == saved
+
+
+@pytest.mark.parametrize("field, value", [
+    ("weightKg", float("inf")), ("weightKg", float("nan")), ("weightKg", 1e300), pytest.param("weightKg", 10 ** 400, id="weightKg-huge-int"),
+    ("weightKg", 0), ("weightKg", 1001), ("heightCm", float("inf")), ("heightCm", 1e300), ("heightCm", 1001),
+])
+def test_a_plan_build_refuses_an_infinite_or_absurd_weight_or_height(backend_db, field, value):
+    # The app's step 1 takes any number over 0; past 1000 kg or cm is never a real answer.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, INVITED)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    body = {**ONBOARDING_BODY, "profile": {**ONBOARDING_BODY["profile"], field: value}}
+
+    response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
+                              start_plan_generation=lambda run_id: None)
+
+    assert (response.status, response.body) == (400, {"error": "bad plan settings"})
+    assert database.execute("SELECT id FROM plan_generation_runs") == []

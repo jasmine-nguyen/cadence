@@ -72,6 +72,14 @@ def save_login(database: Database, secrets: dict, user_id: str, service: str, em
     )
 
 
+def email_used_by_someone_else(database: Database, secrets: dict, user_id: str, service: str, email: str) -> bool:
+    """True when another person has a `service` login stored with `email` (any case)."""
+    rows = database.execute("SELECT user_id, login_enc FROM account_logins WHERE service = ? AND user_id != ?",
+                            (service, user_id))
+    return any(decrypt_login(secrets, row["user_id"], service, row["login_enc"])["email"].lower() == email.lower()
+               for row in rows)
+
+
 def connected_services(database: Database, user_id: str) -> dict[str, str]:
     """service → when it was connected, for each login `user_id` has stored. Nothing is decrypted."""
     rows = database.execute("SELECT service, connected_at FROM account_logins WHERE user_id = ?", (user_id,))
