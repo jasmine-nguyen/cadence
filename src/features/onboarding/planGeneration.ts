@@ -10,8 +10,8 @@ import {
 } from '@/api/server';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
+import { usePolling } from '@/features/usePolling';
 
-const POLL_MS = 2000;
 const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncing'];
 
 /**
@@ -121,26 +121,17 @@ export function usePlanGeneration() {
     // Once on mount: a changed answer mustn't start a second (paid) build.
   }, []);
 
-  useEffect(() => {
-    if (state !== 'running') return;
-    let stopped = false;
-    const timer = setInterval(async () => {
-      try {
-        const reply = await fetchPlanGeneration();
-        if (stopped) return;
-        if (reply.step) setStep(reply.step);
-        if (reply.status === 'done') setWatchSynced(reply.watchSynced);
-        // 'none' can't follow a started build; treat it like a failure so she can try again.
-        if (reply.status !== 'running') setState(reply.status === 'done' ? 'done' : 'failed');
-      } catch (e) {
-        if (!stopped) await refused(e);
-      }
-    }, POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [state, refused]);
+  usePolling(
+    state === 'running',
+    fetchPlanGeneration,
+    (reply) => {
+      if (reply.step) setStep(reply.step);
+      if (reply.status === 'done') setWatchSynced(reply.watchSynced);
+      // 'none' can't follow a started build; treat it like a failure so she can try again.
+      if (reply.status !== 'running') setState(reply.status === 'done' ? 'done' : 'failed');
+    },
+    refused,
+  );
 
   return { state, step, unreachable, watchSynced, retry: start };
 }

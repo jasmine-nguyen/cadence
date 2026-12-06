@@ -22,6 +22,7 @@ import {
   ServerError,
   startCheckIn,
 } from '@/api/server';
+import { usePolling } from '@/features/usePolling';
 import { useStore } from '@/state/store';
 import { dayMonth } from '@/state/dates';
 import { CheckinReason } from '@/state/types';
@@ -33,7 +34,6 @@ const REASONS: { value: CheckinReason; label: string }[] = [
   { value: 'injury', label: 'A niggle or minor injury' },
 ];
 
-const POLL_MS = 2000;
 /** How long the screen waits on the coach before saying to check back later. */
 const WAIT_MS = 60_000;
 
@@ -99,6 +99,8 @@ export default function Checkin() {
   const [reason, setReason] = useState<CheckinReason>('low-energy');
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [dismissFailed, setDismissFailed] = useState(false);
+  // "Adjust my plan" is waiting for the server to start the check-in.
+  const [starting, setStarting] = useState(false);
   const mounted = useRef(true);
 
   const failed = useCallback(
@@ -131,49 +133,45 @@ export default function Checkin() {
   }, [load]);
 
   // Follow the coach's re-plan until it's done or failed.
+  usePolling(
+    phase.name === 'running',
+    fetchCheckIn,
+    ({ latest }) => {
+      if (!latest || latest.status === 'running') return;
+      if (latest.status === 'done' && latest.before && latest.after) {
+        setPhase({
+          name: 'done',
+          before: latest.before,
+          after: latest.after,
+          goalShiftDays: latest.goalShiftDays ?? 0,
+          newTargetDate: latest.newTargetDate,
+        });
+      } else setPhase({ name: latest.status === 'done' ? 'updated' : 'failed' });
+    },
+    (e) => failed(e, { name: 'failed' }),
+  );
+
   useEffect(() => {
     if (phase.name !== 'running') return;
-    let stopped = false;
-    const giveUpAt = Date.now() + WAIT_MS;
-    const timer = setInterval(async () => {
-      if (Date.now() > giveUpAt) {
-        stopped = true;
-        clearInterval(timer);
-        setPhase({ name: 'slow' });
-        return;
-      }
-      try {
-        const { latest } = await fetchCheckIn();
-        if (stopped || !latest || latest.status === 'running') return;
-        if (latest.status === 'done' && latest.before && latest.after) {
-          setPhase({
-            name: 'done',
-            before: latest.before,
-            after: latest.after,
-            goalShiftDays: latest.goalShiftDays ?? 0,
-            newTargetDate: latest.newTargetDate,
-          });
-        } else setPhase({ name: latest.status === 'done' ? 'updated' : 'failed' });
-      } catch (e) {
-        if (!stopped) await failed(e, { name: 'failed' });
-      }
-    }, POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [phase.name, failed]);
+    const timer = setTimeout(() => setPhase({ name: 'slow' }), WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [phase.name]);
 
+  // Follow the check-in only once the server has saved it: polling sooner could show the previous one as this result.
   const adjust = async () => {
-    setPhase({ name: 'running' });
+    setStarting(true);
     try {
       await startCheckIn(reason);
+      if (mounted.current) setPhase({ name: 'running' });
     } catch (e) {
       const code = e instanceof ServerError && e.status === 409 ? (e.code as CheckInRefusal) : undefined;
-      if (code === 'running') return; // already reshaping: keep following it
-      if (code === 'not_due') setPhase({ name: 'notDue' });
+      if (!mounted.current) return;
+      if (code === 'running') setPhase({ name: 'running' }); // already reshaping: follow it
+      else if (code === 'not_due') setPhase({ name: 'notDue' });
       else if (code && REFUSALS[code]) setPhase({ name: 'refused', refusal: code });
       else await failed(e, { name: 'failed' });
+    } finally {
+      if (mounted.current) setStarting(false);
     }
   };
 
@@ -310,15 +308,15 @@ export default function Checkin() {
       <FooterScreen
         header={
           <View style={[styles.closeRow, clearance]}>
-            <Pressable hitSlop={12} onPress={() => void dismiss()} accessibilityLabel="Dismiss">
+            <Pressable hitSlop={12} onPress={() => void dismiss()} disabled={starting} accessibilityLabel="Dismiss">
               <X size={24} color={colors.textSecondary} strokeWidth={2} />
             </Pressable>
           </View>
         }
         footer={
           <View style={styles.footer}>
-            <Button label="Adjust my plan" onPress={() => void adjust()} />
-            <Pressable style={styles.keep} onPress={() => void dismiss()} hitSlop={6}>
+            <Button label="Adjust my plan" onPress={() => void adjust()} loading={starting} />
+            <Pressable style={styles.keep} onPress={() => void dismiss()} disabled={starting} hitSlop={6}>
               <Text variant="body" weight="600" color="textSecondary">
                 I'm fine — keep it as is
               </Text>
