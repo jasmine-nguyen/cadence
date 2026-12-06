@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
+import { useStore } from '@/state/store';
+import { loginRefused } from './server';
 
 export interface ServerData<T> {
   data: T | null;
@@ -18,6 +20,7 @@ export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const active = useRef(true);
+  const { signOut } = useStore();
 
   const reload = useCallback(() => {
     setError(null);
@@ -27,11 +30,16 @@ export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
         setData(result);
       },
       (e: unknown) => {
+        // A refused login signs out even if she has left the screen.
+        if (loginRefused(e)) {
+          void signOut();
+          return;
+        }
         if (!active.current) return;
         setError(e instanceof Error ? e : new Error(String(e)));
       },
     );
-  }, []);
+  }, [signOut]);
 
   useFocusOrForegroundEffect(
     useCallback(() => {

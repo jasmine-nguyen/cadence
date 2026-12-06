@@ -211,6 +211,52 @@ test("[A5] signing out while /me is still on its way keeps the settings cleared"
   expect(store.settings).toEqual(seedSettings);
 });
 
+test("a second person logging in after sign out sees none of the first person's answers or day", async () => {
+  await signedInWith(savedAnswers);
+  replyWith(200, { state: "planned", workout: null, corosSyncedAt: null });
+  await act(async () => store.loadToday());
+  act(() => store.markCelebrationSeen());
+  expect(store.today).not.toBeNull();
+
+  await act(async () => store.signOut());
+  replyWith(200, {
+    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
+  });
+  mockFetchMe.mockResolvedValueOnce(meReply({ id: "sub-2", email: "b@example.test" }));
+  await act(async () => store.logIn("b@example.test", "secret-pass"));
+
+  expect(store.auth.email).toBe("b@example.test");
+  expect(store.onboarding.profile).toEqual({});
+  expect(store.onboarding.background).toEqual({
+    ability: "getting-back",
+    frequency: 1,
+    injuries: ["none"],
+  });
+  expect(store.today).toBeNull();
+  expect(store.todayLoadFailed).toBe(false);
+  expect(store.celebrationSeen).toBe(false);
+});
+
+test("a Today reply that arrives after sign out is dropped", async () => {
+  await signedInWith({});
+  const reply = pending<Response>();
+  globalThis.fetch = jest.fn(() => reply.promise) as unknown as typeof fetch;
+  let load!: Promise<void>;
+  act(() => {
+    load = store.loadToday();
+  });
+  await act(async () => store.signOut());
+  await act(async () => {
+    reply.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({ state: "planned", workout: null, corosSyncedAt: null }),
+    } as Response);
+    await load;
+  });
+  expect(store.today).toBeNull();
+});
+
 test("[A6] logging in loads her saved settings", async () => {
   await readyToLogIn();
   mockFetchMe.mockResolvedValueOnce(

@@ -111,14 +111,11 @@ export default function SettingsScreen() {
         <Pressable style={styles.account}>
           <GradientTile size={46} radius={23}>
             <Text variant="cardTitle" weight="700" color="onAccent">
-              J
+              {auth.email.charAt(0).toUpperCase()}
             </Text>
           </GradientTile>
           <View style={styles.accountText}>
             <Text variant="cardTitle" weight="600">
-              Jasmine
-            </Text>
-            <Text variant="meta" color="textSecondary">
               {auth.email}
             </Text>
           </View>
