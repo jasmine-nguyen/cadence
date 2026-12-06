@@ -167,6 +167,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     signOuts.current += 1;
     latestSave.current = {};
     putSettings(() => seedSettings);
+    // The next login on this phone mustn't see her answers or her day.
+    setOnboarding(initialOnboarding);
+    setToday(null);
+    setTodayLoadFailed(false);
+    setTodayState('planned');
+    setCelebrationSeen(false);
     // Before the login is cleared, while the call can still be made; a failure mustn't stop the sign out.
     await forgetPushToken().catch(() => {});
     await clearSession();
@@ -230,7 +236,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const loadToday = useCallback(async () => {
     try {
+      const started = signOuts.current;
       const reply = await fetchToday();
+      // Signed out while waiting: keep Today cleared.
+      if (signOuts.current !== started) return;
       setToday(reply);
       setTodayLoadFailed(false);
       setTodayState(reply.state);

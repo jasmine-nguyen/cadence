@@ -3,9 +3,10 @@ import { View, Pressable, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Text, Button, TextField, Screen, ScreenScroll, BottomSheet } from '@/components';
 import { Smile, Meh, Frown, Check, Clock } from '@/components/icons';
-import { FeedbackNextUp, postFeedback } from '@/api/server';
+import { FeedbackNextUp, loginRefused, postFeedback } from '@/api/server';
 import { errorMessage } from '@/auth/cognito';
 import { FELT_LABEL, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
+import { useStore } from '@/state/store';
 import { FeltRating } from '@/state/types';
 import { colors, radius as radii } from '@/theme';
 
@@ -28,6 +29,7 @@ const PREVIEW_NEXT_UP: FeedbackNextUp = { date: '2026-11-27', title: 'Walk-Run',
 export default function Feedback() {
   const router = useRouter();
   const { workoutId } = useLocalSearchParams<{ workoutId?: string }>();
+  const { signOut } = useStore();
   const [felt, setFelt] = useState<FeltRating>('just_right');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -48,6 +50,11 @@ export default function Feedback() {
       const reply = await postFeedback(workoutId, felt, note.trim() || null);
       setSaved({ nextUp: reply.nextUp });
     } catch (e) {
+      // The root layout sends a signed-out route back to Login.
+      if (loginRefused(e)) {
+        await signOut();
+        return;
+      }
       setError(errorMessage(e));
     } finally {
       setSaving(false);
