@@ -21,11 +21,16 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # What the strength coach sees of a strength request; the rest (her shortlist's ids, muscles and accessories) is
 # for the checks only.
 STRENGTH_PROMPT_KEYS = ("focus", "catalog", "starting_weights_kg", "recovery", "cycle", "ease_off")
-# How long one call may wait: the client default (new plan, suggested week, strength).
+# How long one call may wait: the client default (new plan, suggested week, strength). A new plan's two calls (one
+# reply retry) share it too, so the build's COROS sync (up to a 240 s lock wait, plus its calls) fits the 900 s Lambda.
 CLIENT_TIMEOUT_S = 540
-# Nightly adjustment and check-in calls: two of them (one reply retry) plus the COROS reads, sync and GM2 push must
-# fit in the Lambda's 900 s.
-COACH_CALL_TIMEOUT_S = 300
+# Nightly adjustment and check-in calls: one waits at most COACH_CALL_TIMEOUT_S and both share COACH_CALLS_BUDGET_S.
+# A night's worst case: GM2 read 45 + coach 300 + sync lock wait 240 + GM2 push 120 = 705 s, leaving 135 s for the
+# COROS calls under 840 s (the Lambda stops at 900 s).
+COACH_CALL_TIMEOUT_S = 240
+COACH_CALLS_BUDGET_S = 300
+# The reply retry gets what's left of its budget, and is skipped (the bad reply fails) with less than this left.
+MIN_RETRY_S = 90
 
 
 def make_client(api_key: str):
@@ -168,15 +173,20 @@ class ClaudePlanner:
         problems = check(reply)
         return (None, "invalid", problems) if problems else (reply, None, [])
 
-    def _ask_json(self, request: dict, key: str, check) -> dict:
+    def _ask_json(self, request: dict, key: str, check, budget_s: float) -> dict:
         """Send the request, decode a JSON object reply and `check` it. A reply that fails is sent back once
-        with its problems. Returns {ok, status, <key>?, error_type?, problems?, usage}; no <key> unless ok."""
+        with its problems, if at least MIN_RETRY_S of `budget_s` (both calls' time) is left; the retry waits at most
+        what's left. Returns {ok, status, <key>?, error_type?, problems?, usage}; no <key> unless ok."""
+        started = time.monotonic()
         status, text, usage, error_type = self._call(request)
         if status:  # refusal, max_tokens and API errors aren't retried: only a bad reply is
             return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
         reply, status, problems = self._check_reply(request, text, check)
-        if status:
-            status, text, retry_usage, error_type = self._call(_retry_request(request, text, problems))
+        left_s = budget_s - (time.monotonic() - started)
+        if status and left_s >= MIN_RETRY_S:
+            retry = _retry_request(request, text, problems)
+            retry["timeout"] = min(request.get("timeout", CLIENT_TIMEOUT_S), left_s)
+            status, text, retry_usage, error_type = self._call(retry)
             usage = _add_usage(usage, retry_usage)
             if status:
                 return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
@@ -190,27 +200,27 @@ class ClaudePlanner:
 
         The plan has passed `plan_validation.check_new_plan`, after at most one retry."""
         return self._ask_json(self.build_plan_request(goal), "plan",
-                              lambda reply: plan_validation.check_new_plan(reply, goal))
+                              lambda reply: plan_validation.check_new_plan(reply, goal), CLIENT_TIMEOUT_S)
 
     def adjust_plan(self, situation: dict) -> dict:
         """Ask whether tonight's plan needs changing. Returns {ok, status, adjustment?, error_type?, problems?, usage}.
 
         The adjustment has passed `plan_validation.check_adjustment`, after at most one retry."""
         return self._ask_json(self.build_adjustment_request(situation), "adjustment",
-                              lambda reply: plan_validation.check_adjustment(reply, situation))
+                              lambda reply: plan_validation.check_adjustment(reply, situation), COACH_CALLS_BUDGET_S)
 
     def check_in(self, situation: dict) -> dict:
         """Reshape the plan after missed runs, with her reason. Returns {ok, status, adjustment?, error_type?,
         problems?, usage}. The reply has passed `plan_validation.check_check_in`, after at most one retry."""
         return self._ask_json(self.build_check_in_request(situation), "adjustment",
-                              lambda reply: plan_validation.check_check_in(reply, situation))
+                              lambda reply: plan_validation.check_check_in(reply, situation), COACH_CALLS_BUDGET_S)
 
     def generate_strength_workout(self, request: dict) -> dict:
         """Ask for one GM2 strength session. Returns {ok, status, workout?, error_type?, problems?, usage}.
 
         The workout has passed `plan_validation.check_strength_workout`, after at most one retry."""
         return self._ask_json(self.build_strength_request(request), "workout",
-                              lambda reply: plan_validation.check_strength_workout(reply, request))
+                              lambda reply: plan_validation.check_strength_workout(reply, request), CLIENT_TIMEOUT_S)
 
 
 def _retry_request(request: dict, bad_text: str, problems: list[str]) -> dict:

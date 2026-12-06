@@ -216,6 +216,27 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
     assert "the plan was paused while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
+def test_a_check_in_delivered_twice_asks_the_coach_once_and_a_late_failure_never_overwrites_done(
+        backend_db, monkeypatch, capsys):
+    # AWS can deliver the worker's event twice, even while the first is still asking the coach.
+    database, user_id, _, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    def deliver_again():
+        check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    client = RunsDuringCall(deliver_again, _remove_reply(ids["thu"], "2026-11-26"))
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+    deliver_again()  # and once more after it finished
+
+    assert len(client.calls) == 1
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'check_in'")) == 1
+    assert capsys.readouterr().err.count("already claimed; nothing was asked") == 2
+    check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
+    assert _status(database, check_in_id) == "done"
+
+
 def test_the_before_and_after_shows_a_change_the_coach_made_past_this_plan_week(backend_db, monkeypatch):
     # [A2] On Wednesday the coach may change Thursday to next Wednesday; dropping next Monday's run is a real
     # change, so the screen must not show the same week before and after.

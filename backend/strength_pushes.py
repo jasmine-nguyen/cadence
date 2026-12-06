@@ -21,8 +21,10 @@ from backend.db import Database
 from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper/Core"}
-# Refused login, usage, bad plan, config: the tool stops before pushing. Not found (127): it never ran.
+# Refused login, usage, bad plan, config: the tool stops before pushing. Not found or couldn't start (127): it never
+# ran.
 NOTHING_CREATED_EXITS = {2, 64, 65, 78, 127}
+MACHINE_READ_TIMEOUT_S = 45  # part of the night's 900 s budget (`workout_planners/claude.py`)
 
 
 class StrengthPushError(Exception):
@@ -128,7 +130,8 @@ def mark_done_from_machine(database: Database, creds: dict, user_id: str, today:
             (user_id, *days))
         if not sent:
             return []
-        titles = {session.get("title") for session in get_workouts(creds, 2, run=run) or []}
+        sessions = get_workouts(creds, 2, run=run, timeout=MACHINE_READ_TIMEOUT_S) or []
+        titles = {session.get("title") for session in sessions}
         matched = {row["id"] for row in sent if row["name"] in titles}
         if dry_run:
             return [f"would mark {len(matched)} strength day(s) done from the machine"]

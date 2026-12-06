@@ -138,6 +138,8 @@ def _run(
         )
     except subprocess.TimeoutExpired:
         raise SpeedianceTimeoutError(f"speediance-cli {args[0]} timed out") from None  # it carries the output
+    except OSError:  # e.g. the bundled file isn't executable: like not found, it never ran
+        raise SpeedianceCliError(f"speediance-cli {args[0]} could not start", exit_code=127) from None
 
 
 def _run_json(
