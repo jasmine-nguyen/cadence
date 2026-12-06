@@ -825,6 +825,34 @@ def test_cli_an_unexpected_strength_push_error_names_the_push_and_never_hides_a_
     assert "held her details" not in out + err
 
 
+@pytest.mark.parametrize("failing", ["login", "fetch_activities"], ids=["COROS sign-in", "COROS activity read"])
+def test_cli_a_failed_coros_read_still_sends_tomorrows_strength_workout_then_fails_the_night(
+    backend_db, monkeypatch, capsys, tmp_path, failing
+):
+    from tests.support.fake_speediance_cli import install_fake_tool
+
+    database = backend_db[0]
+    user_id, plan_id = _a_run_in_two_days(database)
+    name = _a_legs_day_tomorrow(database, user_id, plan_id)
+    FakeCorosCalendar().install(monkeypatch)
+
+    async def refused(*args, **kwargs):
+        raise RuntimeError(f"refused for {CREDS['COROS_PASSWORD']}")
+
+    monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], failing, refused)
+    install_fake_tool(monkeypatch, tmp_path, script="echo null\n")
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main([])
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == "error: run_nightly: COROS read failed (RuntimeError)"  # the COROS error, not the push
+    assert CREDS["COROS_PASSWORD"] not in out + err
+    assert _strength_pushes(database, user_id) == [(name, "sent")]
+
+
 def test_cli_a_night_with_no_strength_sent_or_due_never_runs_the_speediance_tool(
     backend_db, monkeypatch, capsys, tmp_path
 ):
