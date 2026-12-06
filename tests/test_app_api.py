@@ -1218,6 +1218,36 @@ def test_her_phone_registers_for_reminders_and_sign_out_clears_it_without_the_to
     assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
 
 
+def test_a_phone_registered_on_a_second_login_takes_its_token_off_the_first_so_reminders_never_cross_accounts(backend_db):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    partner_email = "partner@example.test"
+    invited = frozenset({JAS_EMAIL, partner_email})
+    jas, partner = new_id(), new_id()
+    shared_phone, partner_phone = "ExponentPushToken[sharedPhone]", "ExponentPushToken[partnerPhone]"
+
+    def put(sub, email, token):
+        return handle_request(database, "PUT", "/me/push-token", _claims(sub, email=email), {"token": token}, invited)
+
+    def saved_tokens():
+        rows = database.execute("SELECT id, push_token FROM users")
+        return {row["id"]: row["push_token"] for row in rows}
+
+    for sub, email in ((jas, JAS_EMAIL), (partner, partner_email)):  # first /me creates the row
+        assert handle_request(database, "GET", "/me", _claims(sub, email=email), None, invited).status == 200
+    assert put(jas, JAS_EMAIL, shared_phone).status == 204
+    assert put(partner, partner_email, partner_phone).status == 204
+    assert saved_tokens() == {jas: shared_phone, partner: partner_phone}
+
+    # Jas never signed out on the shared phone; her partner signs in on it.
+    assert put(partner, partner_email, shared_phone).status == 204
+    assert saved_tokens() == {jas: None, partner: shared_phone}
+
+    # Re-registering the same token on the same login keeps it.
+    assert put(partner, partner_email, shared_phone).status == 204
+    assert saved_tokens() == {jas: None, partner: shared_phone}
+
+
 def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past_them(backend_db):
     # [A10]
     database = backend_db[0]
