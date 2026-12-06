@@ -293,7 +293,7 @@ https://github.com/jasmine-nguyen/cadence/pull/104
 
 https://github.com/jasmine-nguyen/cadence/pull/103
 
-1. [ ] **Nightly timing.** On the first flagged night after release, open CloudWatch logs for the nightly Lambda → the adjustment call's `duration_ms` is well under 300000 and the night's REPORT duration is under 900 s. If calls get near 300 s, raise `COACH_CALL_TIMEOUT_S`.
+1. [ ] **Nightly timing.** On the first flagged night after release, open CloudWatch logs for the nightly Lambda → the adjustment call's `duration_ms` is well under 240000 (one call's cap; the call and its retry share 300 s) and the night's REPORT duration is under 900 s. If calls get near 240 s, revisit `COACH_CALL_TIMEOUT_S` and `COACH_CALLS_BUDGET_S` (`backend/workout_planners/claude.py`).
 2. [ ] **Check-in.** Run "Adjust my plan" in the app → it finishes (changed, or a clear failure) within 15 minutes, and the watch shows the synced week next morning.
 
 ## Today's week ring shows the real fill (CAD-104)

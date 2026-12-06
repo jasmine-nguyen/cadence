@@ -2111,6 +2111,29 @@ def test_only_her_planned_strength_day_from_today_on_an_active_plan_can_be_skipp
     assert _strength_statuses(database) == before
 
 
+def test_a_strength_day_done_between_the_read_and_the_save_refuses_a_skip_or_mark_done_and_keeps_its_status(
+    backend_db, monkeypatch
+):
+    # Two taps (or the nightly check) at once: the read still saw it planned, so only the save can refuse.
+    from backend import strength_days
+
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, strength_days_per_week=1),
+                    strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="legs-today")])
+    planned_row = strength_days._her_strength_day(database, sub, "legs-today")
+    monkeypatch.setattr(strength_days, "_her_strength_day", lambda *args: planned_row)
+
+    database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = 'legs-today'")
+    assert _skip(database, "legs-today", {"reason": "too-busy"}, _claims(sub)).status == 409
+    assert _strength_status(database, "legs-today") == "done"
+
+    database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE id = 'legs-today'")
+    assert _mark_done(database, sub, "legs-today").status == 409
+    assert _strength_status(database, "legs-today") == "skipped"
+
+
 def test_a_paused_plans_strength_days_are_on_hold_on_plan_and_off_today_and_a_done_one_shows_done(
     backend_db, monkeypatch
 ):

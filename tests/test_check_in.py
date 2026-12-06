@@ -182,6 +182,31 @@ def test_a_check_in_saves_nothing_when_the_nightly_check_changed_the_plan_while_
     assert _status(database, check_in_id) == "failed"
 
 
+def test_a_check_in_saves_nothing_when_the_nightly_check_saves_between_its_last_check_and_its_save(
+        backend_db, monkeypatch, capsys):
+    # The race the re-check can't close: the night saves just after it, so the guard inside the save refuses.
+    database, user_id, plan_id, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    real_week_runs, nightly_saved = check_in._coming_week_runs, []
+
+    def nightly_saves_first(*args):  # the before-week read sits between the re-check and the save
+        if not nightly_saved:
+            save_adjustment(database, user_id, plan_id, "nightly", datetime.now(timezone.utc))
+            nightly_saved.append(True)
+        return real_week_runs(*args)
+
+    monkeypatch.setattr(check_in, "_coming_week_runs", nightly_saves_first)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
+                          client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
+
+    assert [a["source"] for a in database.execute("SELECT source FROM adjustments")] == ["nightly"]
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
+    assert _status(database, check_in_id) == "failed"
+    assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
+
+
 def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_coach_was_answering(
         backend_db, monkeypatch):
     # Her skip is the newer decision: the coach's removal of that run isn't saved over it.
