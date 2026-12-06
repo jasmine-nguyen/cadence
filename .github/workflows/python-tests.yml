@@ -14,12 +14,18 @@ on:
       - "backend/**"
       - "tests/**"
       - "pytest.ini"
+      # Tests read these too (test_gitignore.py, test_cloud_setup.py).
+      - ".gitignore"
+      - ".claude/hooks/**"
       - ".github/workflows/python-tests.yml"
   pull_request:
     paths:
       - "backend/**"
       - "tests/**"
       - "pytest.ini"
+      # Tests read these too (test_gitignore.py, test_cloud_setup.py).
+      - ".gitignore"
+      - ".claude/hooks/**"
       - ".github/workflows/python-tests.yml"
   # deploy.yml calls this before building the release zip, so red tests never release.
   workflow_call:

@@ -9,7 +9,7 @@ name: Client tests
 # Caveat: if branch protection ever marks this a REQUIRED check, a path-skipped run
 # leaves the PR's check "pending" and can block merge — revisit paths if that's turned on.
 #
-# A coverage floor for the `test` job comes later.
+# A coverage floor for the app tests comes later.
 on:
   push:
     branches: [main]
@@ -45,8 +45,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  typecheck:
-    name: typecheck
+  # One job, one npm ci: typecheck, bundle and tests run as steps in order.
+  client:
+    name: client
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,44 +63,16 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-  # The typecheck doesn't BUILD the app, so a break in how modules resolve at bundle
-  # time (a bad babel alias, an ESM-only package, a native-only import) would pass it
-  # and only surface on a device build. This exports the phone JS bundle with Metro —
-  # no native toolchain, no EAS credits or token.
-  # iOS only: the app is iPhone-first and has no .ios/.android divergent files. Web is
-  # not set up (react-native-web isn't installed), so there is no web export.
-  bundle:
-    name: bundle
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
+      # The typecheck doesn't BUILD the app, so a break in how modules resolve at bundle
+      # time (a bad babel alias, an ESM-only package, a native-only import) would pass it
+      # and only surface on a device build. This exports the phone JS bundle with Metro —
+      # no native toolchain, no EAS credits or token.
+      # iOS only: the app is iPhone-first and has no .ios/.android divergent files. Web is
+      # not set up (react-native-web isn't installed), so there is no web export.
       # expo export refuses an output dir outside the project; dist/ is gitignored.
       - name: Build the phone bundle
         run: npx expo export -p ios --output-dir dist
 
-  # App tests (Jest, jest-expo preset): `*.test.ts` files next to their module in src/.
-  test:
-    name: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
+      # App tests (Jest, jest-expo preset): `*.test.ts` files next to their module in src/.
       - name: App tests
         run: npm test -- --ci
