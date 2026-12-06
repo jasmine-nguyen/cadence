@@ -236,25 +236,25 @@ def generate_plan(creds: dict, goal: dict, client=None) -> dict:
 def run_generation(database: Database, secrets: dict, run_id: str, today: date, client=None) -> None:
     """The app's background build: the command's steps, each recorded on the run row so the app can follow it.
 
-    analysing (refuse a clash) → paces (Claude) → scheduling (save) → syncing (COROS) → done, then the strength
-    workouts (the command's order). A saved plan never shows failed: a COROS failure still ends done with the watch
-    not synced (the nightly check adds the week), and a strength failure or timeout after done only leaves those
-    days without exercises. Anything before the save ends failed. A run no longer running (or stale) asks nothing.
+    analysing → paces (claimed, so a second delivery of the event asks nothing; refuse a clash; Claude) → scheduling
+    (save) → syncing (COROS) → done, then the strength workouts (the command's order). A saved plan never shows
+    failed: a COROS failure still ends done with the watch not synced (the nightly check adds the week), and a
+    strength failure or timeout after done only leaves those days without exercises. Anything before the save ends
+    failed. A run no longer running (or stale, or already claimed) asks nothing.
     Output is fixed text plus the run id, never the goal.
     """
     def now() -> datetime:
         return datetime.now(timezone.utc)
 
     label = f"plan generation {run_id}"
-    found = plan_generation_runs.run_goal(database, run_id, now())
+    found = plan_generation_runs.claim_run(database, run_id, now())
     if found is None:
-        print(f"{label}: not running; nothing was asked", file=sys.stderr)
+        print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
         return
     user_id, goal = found
     try:
         check_no_current_plan(database, user_id, goal["start_date"])
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
-        plan_generation_runs.set_step(database, run_id, "paces", now())
         result = generate_plan(secrets, goal, client)
         if not result["ok"]:
             plan_generation_runs.finish_run(database, run_id, "failed", now())

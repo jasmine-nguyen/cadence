@@ -240,6 +240,7 @@ def test_a_day_sent_twice_is_marked_done_once_by_either_name_and_the_count_says_
     # Once done, the next read has nothing to look for and skips the login.
     assert mark_done_from_machine(database, CREDS, user_id, TODAY, run=machine) == []
     assert len(machine.calls) == 1
+    assert machine.calls[0][1]["timeout"] == 45  # the machine read fits the night's 900 s budget
 
 
 @pytest.mark.parametrize("stdout", ["{not json", '{"title": "x"}', "[1, 2]"],
@@ -298,6 +299,21 @@ def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_a_rerun_the_same
     assert push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(stdout="null")) == [
         f"sent {NAME}"]
     assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "sent")]
+
+
+def test_a_tool_that_cannot_start_is_forgotten_like_one_not_found_so_a_rerun_sends_it(
+    backend_db, monkeypatch, tmp_path
+):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+
+    def cannot_start(args, **kwargs):
+        raise PermissionError("not executable")
+
+    with pytest.raises(StrengthPushError, match=r"^strength push failed \(exit 127\)$"):
+        push_strength_workouts(database, CREDS, user_id, TODAY, run=cannot_start)
+    assert _pushes(database, user_id) == []
 
 
 def _timing_out(args, **kwargs):

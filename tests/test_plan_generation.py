@@ -15,7 +15,7 @@ from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
-from tests.support.fake_claude_client import FakeClient
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import sample_goal
@@ -663,6 +663,31 @@ def test_run_generation_asks_nothing_for_a_build_started_more_than_16_minutes_ag
     assert database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,)) == []
 
 
+def test_run_generation_delivered_twice_asks_the_coach_once(backend_db, monkeypatch, capsys):
+    # AWS can deliver the worker's event twice, even while the first is still asking the coach.
+    from backend import plan_generation_runs
+
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    store_login(database, user_id, "coros", STORED_COROS)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+
+    secret = dict(CREDS, **KEY_SECRETS)
+
+    def deliver_again():
+        plan_generation.run_generation(database, secret, run_id, date(2026, 11, 18), client=client)
+
+    client = RunsDuringCall(deliver_again, json.dumps(sample_plan()))
+    plan_generation.run_generation(database, secret, run_id, date(2026, 11, 18), client=client)
+    deliver_again()  # and once more after it finished
+
+    assert len(client.calls) == 1
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"] == "done"
+    assert len(database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,))) == 1
+    assert capsys.readouterr().err.count("already claimed; nothing was asked") == 2
+
+
 def test_run_generation_whose_stored_login_cant_be_read_ends_failed_before_asking_the_coach(backend_db, capsys):
     # [A4] a missing logins key in the secret: the build fails with fixed text, no paid call, nothing saved
     from backend import plan_generation_runs
@@ -932,7 +957,7 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
     [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
     assert run["status"] == "done", backend_name
     assert len(client.calls) == 2
-    assert steps == ["paces", "scheduling", "syncing"]
+    assert steps == ["scheduling", "syncing"]  # paces is set by the claim
     assert written_at_sync == [[]]  # nothing written yet at the sync
     assert status_at_strength == ["done"]
     names = {day: json.loads(row["plan_json"])["name"] for day, row in _strength_rows(database, user_id).items()}

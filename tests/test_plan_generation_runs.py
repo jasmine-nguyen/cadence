@@ -21,12 +21,12 @@ def test_a_build_still_running_after_16_minutes_counts_as_failed_and_no_longer_b
     within = STARTED + timedelta(minutes=15)
     assert plan_generation_runs.latest_run(database, user_id, within)["status"] == "running"
     assert plan_generation_runs.start_run(database, user_id, sample_goal(), within) is None
-    assert plan_generation_runs.run_goal(database, run_id, within) == (user_id, sample_goal())
+    assert plan_generation_runs.claim_run(database, run_id, within) == (user_id, sample_goal())
+    assert plan_generation_runs.claim_run(database, run_id, within) is None  # a second delivery asks nothing
 
     past = STARTED + timedelta(minutes=17)
-    assert plan_generation_runs.run_goal(database, run_id, past) is None  # the worker asks nothing
     assert plan_generation_runs.latest_run(database, user_id, past) == {
-        "id": run_id, "status": "failed", "step": "analysing"}
+        "id": run_id, "status": "failed", "step": "paces"}
     second = plan_generation_runs.start_run(database, user_id, sample_goal(), past)
     assert second not in (None, run_id)
     assert plan_generation_runs.latest_run(database, user_id, past)["id"] == second
@@ -49,3 +49,35 @@ def test_the_reply_says_whether_the_watch_synced_and_each_user_sees_and_blocks_o
             "id": run_id, "status": "done", "step": "analysing", "watchSynced": watch_synced}
     assert plan_generation_runs.latest_run(database, other, STARTED) == {
         "id": other_run, "status": "running", "step": "analysing"}
+
+
+def test_a_build_that_stopped_while_syncing_counts_as_done_with_the_watch_not_synced(backend_db):
+    # Its plan was saved before the sync: the nightly check adds the week. A build stopped earlier saved nothing.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    jas, other = new_id(), new_id()
+    database.batch([user_row(jas), user_row(other)])
+    syncing = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
+    plan_generation_runs.set_step(database, syncing, "syncing", STARTED)
+    scheduling = plan_generation_runs.start_run(database, other, sample_goal(), STARTED)
+    plan_generation_runs.set_step(database, scheduling, "scheduling", STARTED)
+
+    past = STARTED + timedelta(minutes=17)
+    assert plan_generation_runs.latest_run(database, jas, past) == {
+        "id": syncing, "status": "done", "step": "syncing", "watchSynced": False}
+    assert plan_generation_runs.latest_run(database, other, past) == {
+        "id": scheduling, "status": "failed", "step": "scheduling"}
+
+
+def test_a_late_finish_never_overwrites_how_a_build_ended(backend_db):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), STARTED)
+    plan_generation_runs.finish_run(database, run_id, "done", STARTED, watch_synced=True)
+
+    plan_generation_runs.finish_run(database, run_id, "failed", STARTED)  # e.g. a second delivery of the event
+
+    assert plan_generation_runs.latest_run(database, user_id, STARTED) == {
+        "id": run_id, "status": "done", "step": "analysing", "watchSynced": True}

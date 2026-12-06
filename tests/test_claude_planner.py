@@ -169,11 +169,11 @@ def test_make_client_turns_off_sdk_retries_and_keeps_the_client_timeout(monkeypa
     assert made[0].get("timeout") == 540
 
 
-def test_nightly_and_check_in_calls_wait_at_most_five_minutes_each():
+def test_nightly_and_check_in_calls_wait_at_most_four_minutes_each():
     planner = ClaudePlanner(client=None)
 
-    assert planner.build_adjustment_request(NIGHT).get("timeout") == 300
-    assert planner.build_check_in_request(CHECK_IN).get("timeout") == 300
+    assert planner.build_adjustment_request(NIGHT).get("timeout") == 240
+    assert planner.build_check_in_request(CHECK_IN).get("timeout") == 240
     assert "timeout" not in planner.build_plan_request(PLAN_GOAL)
 
 
@@ -183,7 +183,42 @@ def test_reply_retry_keeps_the_coach_call_timeout():
     result = ClaudePlanner(client).adjust_plan(NIGHT)
 
     assert result["status"] == "malformed"
-    assert [call.get("timeout") for call in client.calls] == [300, 300]
+    assert [call.get("timeout") for call in client.calls] == [240, 240]
+
+
+def _clock(monkeypatch, *seconds):
+    """`time.monotonic` in the planner returns these readings in turn."""
+    readings = iter(seconds)
+    monkeypatch.setattr(claude.time, "monotonic", lambda: next(readings, seconds[-1]))
+
+
+def test_coach_retry_is_skipped_when_it_would_not_fit_the_nights_budget(monkeypatch):
+    _clock(monkeypatch, 0, claude.COACH_CALLS_BUDGET_S - claude.MIN_RETRY_S + 1)
+    client = FakeClient(texts=["not json"])
+
+    result = ClaudePlanner(client).adjust_plan(NIGHT)
+
+    assert result["status"] == "malformed"
+    assert len(client.calls) == 1
+
+
+def test_coach_retry_waits_only_for_what_is_left_of_the_budget(monkeypatch):
+    _clock(monkeypatch, 0, 150)
+    client = FakeClient(texts=["not json"])
+
+    ClaudePlanner(client).check_in(CHECK_IN)
+
+    assert [call.get("timeout") for call in client.calls] == [240, claude.COACH_CALLS_BUDGET_S - 150]
+
+
+def test_plan_retry_shares_the_client_timeout_so_the_build_fits_its_lambda(monkeypatch):
+    _clock(monkeypatch, 0, 400, 0, claude.CLIENT_TIMEOUT_S - claude.MIN_RETRY_S + 1)
+    client = FakeClient(texts=["not json"])
+
+    ClaudePlanner(client).generate_plan(PLAN_GOAL)  # the first call took 400 s: the retry gets the last 140 s
+    ClaudePlanner(client).generate_plan(PLAN_GOAL)  # too little left: no retry
+
+    assert [call.get("timeout") for call in client.calls] == [None, claude.CLIENT_TIMEOUT_S - 400, None]
 
 
 def test_timed_out_coach_call_is_not_retried():
@@ -195,8 +230,8 @@ def test_timed_out_coach_call_is_not_retried():
     assert len(client.calls) == 1
 
 
-def test_real_sdk_sends_a_timed_out_coach_call_once_with_the_five_minute_limit(monkeypatch):
-    # The real SDK, built by make_client: a hung coach call is tried once (no SDK retries), with a 300 s
+def test_real_sdk_sends_a_timed_out_coach_call_once_with_the_four_minute_limit(monkeypatch):
+    # The real SDK, built by make_client: a hung coach call is tried once (no SDK retries), with a 240 s
     # read limit sent as a client option, never as a body field Claude would refuse.
     sent = []
 
@@ -211,5 +246,5 @@ def test_real_sdk_sends_a_timed_out_coach_call_once_with_the_five_minute_limit(m
     assert result["status"] == "api_error"
     assert len(sent) == 1
     limits, body = sent[0]
-    assert limits["read"] == 300
+    assert limits["read"] == 240
     assert "timeout" not in body

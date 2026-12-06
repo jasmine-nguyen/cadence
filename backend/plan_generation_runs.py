@@ -1,8 +1,9 @@
 """Plan builds started from the app: one `plan_generation_runs` row each, recording the step it's on and how it ended.
 
-Steps: analysing (checks) → paces (Claude) → scheduling (save) → syncing (COROS). One build runs at a time per
-user (a unique index). A build still running after `STALE_AFTER` is marked failed: the worker Lambda stops at 15
-minutes, so it can't still be going.
+Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save) → syncing (COROS). One
+build runs at a time per user (a unique index). A build still running after `STALE_AFTER` has stopped (the worker
+Lambda stops at 15 minutes): it's marked failed, or done with the watch not synced when it stopped while syncing (its
+plan is saved; the nightly check adds the week).
 
 The goal holds age and injuries: it's read by the background build only, never returned or logged.
 """
@@ -20,15 +21,20 @@ def utc_stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-_STALE_TABLES = ("plan_generation_runs", "check_ins")  # tables of jobs the worker Lambda runs
+# Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan.
+_STALE_ENDINGS = {
+    "plan_generation_runs": "status = CASE WHEN step = 'syncing' THEN 'done' ELSE 'failed' END,"
+                            " watch_synced = CASE WHEN step = 'syncing' THEN 0 END",
+    "check_ins": "status = 'failed'",
+}
 
 
 def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime) -> None:
-    """Mark the user's rows in `table` still running after `STALE_AFTER` failed: the worker Lambda has stopped."""
-    if table not in _STALE_TABLES:  # the table name goes into the SQL: only fixed names
+    """End the user's rows in `table` still running after `STALE_AFTER`: the worker Lambda has stopped."""
+    if table not in _STALE_ENDINGS:  # the table name goes into the SQL: only fixed names
         raise ValueError("not a worker table")
     database.execute(
-        f"UPDATE {table} SET status = 'failed', updated_at = ?"
+        f"UPDATE {table} SET {_STALE_ENDINGS[table]}, updated_at = ?"
         " WHERE user_id = ? AND status = 'running' AND created_at < ?",
         (utc_stamp(now), user_id, utc_stamp(now - STALE_AFTER)),
     )
@@ -53,9 +59,10 @@ def set_step(database: Database, run_id: str, step: str, now: datetime) -> None:
 
 def finish_run(database: Database, run_id: str, status: str, now: datetime, plan_id: str | None = None,
                watch_synced: bool | None = None) -> None:
-    """End a build as 'done' or 'failed'."""
+    """End a build as 'done' or 'failed'; one already ended (e.g. marked stale) is left as it is."""
     database.execute(
-        "UPDATE plan_generation_runs SET status = ?, plan_id = ?, watch_synced = ?, updated_at = ? WHERE id = ?",
+        "UPDATE plan_generation_runs SET status = ?, plan_id = ?, watch_synced = ?, updated_at = ?"
+        " WHERE id = ? AND status = 'running'",
         (status, plan_id, None if watch_synced is None else int(watch_synced), utc_stamp(now), run_id),
     )
 
@@ -77,10 +84,12 @@ def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
     return reply
 
 
-def run_goal(database: Database, run_id: str, now: datetime) -> tuple[str, dict] | None:
-    """(user id, goal) for a build that's still running and not stale; None otherwise, so nothing is asked."""
+def claim_run(database: Database, run_id: str, now: datetime) -> tuple[str, dict] | None:
+    """Claim a running, not stale build for the worker, moving it from analysing to paces: (user id, goal). None when
+    it's no longer running, stale or already claimed (AWS may deliver the worker's event twice), so nothing is asked."""
     rows = database.execute(
-        "SELECT user_id, goal_json FROM plan_generation_runs WHERE id = ? AND status = 'running' AND created_at >= ?",
-        (run_id, utc_stamp(now - STALE_AFTER)),
+        "UPDATE plan_generation_runs SET step = 'paces', updated_at = ?"
+        " WHERE id = ? AND status = 'running' AND step = 'analysing' AND created_at >= ? RETURNING user_id, goal_json",
+        (utc_stamp(now), run_id, utc_stamp(now - STALE_AFTER)),
     )
     return (rows[0]["user_id"], json.loads(rows[0]["goal_json"])) if rows else None

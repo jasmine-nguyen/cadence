@@ -132,7 +132,8 @@ def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | N
 
 
 def finish_check_in(database: Database, check_in_id: str, status: str, now: datetime) -> None:
-    database.execute("UPDATE check_ins SET status = ?, updated_at = ? WHERE id = ?",
+    """End a running check-in; one already ended (e.g. marked stale) is left as it is."""
+    database.execute("UPDATE check_ins SET status = ?, updated_at = ? WHERE id = ? AND status = 'running'",
                      (status, utc_stamp(now), check_in_id))
 
 
@@ -177,9 +178,10 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
 def run_check_in(database: Database, secrets: dict, check_in_id: str, today: date, client=None) -> None:
     """The worker: ask the coach with her reason, save its checked change and update the watch.
 
-    Asks nothing (and fails the check-in) when it's no longer running, the plan already changed tonight or the
-    active plan isn't the one she checked in on. A planner failure saves nothing. A COROS failure still ends done:
-    the change is saved and the nightly check updates the watch. Output is fixed text plus the id, never her reason.
+    Asks nothing when it's no longer running or already claimed (AWS may deliver the event twice), and fails the
+    check-in when the plan already changed tonight or the active plan isn't the one she checked in on. A planner
+    failure saves nothing. A COROS failure still ends done: the change is saved and the nightly check updates the
+    watch. Output is fixed text plus the id, never her reason.
     """
     from backend.account_logins import user_credentials
     from backend.calendar_sync import sync_calendar
@@ -193,10 +195,11 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
 
     label = f"check-in {check_in_id}"
     rows = database.execute(
-        "SELECT user_id, plan_id, reason, missed_through FROM check_ins WHERE id = ? AND status = 'running'",
-        (check_in_id,))
+        "UPDATE check_ins SET claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claimed_at IS NULL"
+        " RETURNING user_id, plan_id, reason, missed_through",
+        (utc_stamp(now()), utc_stamp(now()), check_in_id))
     if not rows:
-        print(f"{label}: not running; nothing was asked", file=sys.stderr)
+        print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
         return
     row = rows[0]
     user_id = row["user_id"]
