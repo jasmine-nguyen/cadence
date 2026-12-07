@@ -153,6 +153,8 @@ export default function Generating() {
                   })}
               onRetry={() => void retry()}
             />
+            {/* A first build has no screen underneath: Today's 'Create your plan' reopens onboarding. */}
+            <Button label="Go to Today" variant="outline" onPress={() => void openToday()} full style={styles.leave} />
           </View>
         ) : notSynced ? null : (
           <GeneratingRing />
@@ -219,6 +221,7 @@ const styles = StyleSheet.create({
   checklist: { alignSelf: 'stretch', gap: 16 },
   checkItem: { flexDirection: 'row', alignItems: 'center', gap: 13 },
   goToday: { marginTop: 40 },
+  leave: { marginTop: 16 },
   pending: { opacity: 0.4 },
   ringOutline: {
     width: 22,

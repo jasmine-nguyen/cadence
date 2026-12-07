@@ -3,10 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { Dimensions, Keyboard, ScrollView, Text, TextInput } from 'react-native';
 import { Screen, ScreenScroll } from '@/components/Screen';
 
-jest.mock('react-native-safe-area-context', () => ({
-  ...require('@/test-support/nativeMocks').safeAreaMock,
-  SafeAreaView: require('react-native').View,
-}));
+jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 
 function scrollProps(props: Partial<React.ComponentProps<typeof ScreenScroll>> = {}) {
   let tree!: TestRenderer.ReactTestRenderer;

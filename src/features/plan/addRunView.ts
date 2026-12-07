@@ -22,10 +22,14 @@ export interface AddableDay {
   label: string;
 }
 
-/** The days she can add a run to: from `addFrom` (the server's, after the 10pm rule) to `today` + 7. */
-export function addableDays(addFrom: string, today: string): AddableDay[] {
-  const last = calendarDay(today);
-  last.setDate(last.getDate() + LATEST_DAYS_AHEAD);
+/**
+ * The days she can add a run to: from `addFrom` (the server's, after the 10pm rule) to `today` + 7, or the plan's
+ * last day if that's sooner (the server refuses a run after it).
+ */
+export function addableDays(addFrom: string, today: string, lastPlanDay: string): AddableDay[] {
+  const weekAhead = calendarDay(today);
+  weekAhead.setDate(weekAhead.getDate() + LATEST_DAYS_AHEAD);
+  const last = lastPlanDay < isoDate(weekAhead) ? calendarDay(lastPlanDay) : weekAhead;
   const days: AddableDay[] = [];
   for (const d = calendarDay(addFrom); d <= last; d.setDate(d.getDate() + 1)) {
     days.push({ date: isoDate(d), label: `${titleCaseWeekday(WEEKDAYS[d.getDay()])} ${d.getDate()}` });

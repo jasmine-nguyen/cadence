@@ -102,11 +102,12 @@ interface Store {
    */
   checkAccount: (options?: { untilOnline?: boolean }) => Promise<void>;
   /**
-   * Log in, keep the login and check the account with `/me`. Throws the error
-   * to show; any `/me` failure but offline signs out again. Offline keeps the stored login with auth still
-   * signed out, for the caller to decide (the code screen goes on signed in).
+   * Log in, keep the login and check the account with `/me`. Throws the error to show; any `/me` failure but
+   * offline signs out again. Offline clears the stored login too (nothing left behind Login for the next start),
+   * unless `keepLoginOffline`: it's kept with auth still signed out, for the caller to decide (the sign-up's code
+   * screen goes on signed in).
    */
-  logIn: (email: string, password: string) => Promise<void>;
+  logIn: (email: string, password: string, options?: { keepLoginOffline?: boolean }) => Promise<void>;
 
   setTodayState: (s: TodayState) => void;
   markCelebrationSeen: () => void;
@@ -297,7 +298,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [signOut, putSettings, checkAccount]);
 
   const logIn = useCallback(
-    async (email: string, password: string) => {
+    async (email: string, password: string, { keepLoginOffline = false }: { keepLoginOffline?: boolean } = {}) => {
       const tokens = await signIn(email, password);
       await signingOut.current;
       await saveSession(email, tokens);
@@ -307,8 +308,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         applyMe(me);
       } catch (e) {
         // A refused account (not Jas's, or her email on another login) or a server error: don't keep the
-        // login, or the next start would open her account on a phone showing Login. Offline keeps it (verify.tsx).
+        // login, or the next start would open her account on a phone showing Login. Offline keeps it only when
+        // asked (verify.tsx's sign-up); clearSession, not signOut, so the code screen keeps her email for a retry.
         if (!isOffline(e)) await signOut();
+        else if (!keepLoginOffline) await clearSession();
         throw e;
       }
     },

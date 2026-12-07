@@ -5,10 +5,7 @@ import { Modal } from 'react-native';
 import Feedback from '../../../app/feedback';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
-jest.mock('react-native-safe-area-context', () => ({
-  ...require('@/test-support/nativeMocks').safeAreaMock,
-  SafeAreaView: require('react-native').View,
-}));
+jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 jest.mock('@/state/store', () => ({ useStore: () => ({ signOut: jest.fn() }) }));
 const mockBack = jest.fn();
 jest.mock('expo-router', () => ({
