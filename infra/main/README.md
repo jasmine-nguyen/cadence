@@ -91,9 +91,11 @@ change: the zip built on Linux differs from the one built on the Mac.
 To check a release worked: the "Release to AWS" job in the Actions run is green,
 then run the job by hand and read its logs (below).
 
-First time only: create the Turso tables from the Mac (`python -m backend.db`,
-see `backend/README.md`), since Lambda runs no migrations, and put the secret
-value (Secrets section of `backend/README.md`). It must include
+Migrations: every release applies them to Turso with the keys in `cadence/prod`
+(step 2 above); the Lambdas themselves never migrate. First time only, on a new
+stack: `terraform apply` from the Mac creates the empty secret; put its value
+(Secrets section of `backend/README.md`), then create the tables with
+`backend.db --require-turso` as in "Releasing by hand" below. The secret must include
 `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is read-only, so the
 local SQLite fallback can't work there. Set the alert email as the
 `CADENCE_ALERT_EMAIL` GitHub secret (it's never committed), and after the first
@@ -138,22 +140,23 @@ or `export TF_VAR_alert_email=…`.
 ## Run it by hand and read the logs
 
 ```sh
-aws lambda invoke --function-name cadence-nightly /tmp/out.json && cat /tmp/out.json
-aws logs tail /aws/lambda/cadence-nightly --since 10m
+AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly \
+  --cli-binary-format raw-in-base64-out --payload '{"user_id": "<id>"}' /tmp/out.json && cat /tmp/out.json
+aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m
 ```
 
-Without a payload it runs the only user's night; with more than one user, name the person:
-`--cli-binary-format raw-in-base64-out --payload '{"user_id": "<id>"}'`. A practice run (prints what it
-would change, writes nothing; see `backend/README.md`) adds `"practice_run": true` to the payload.
+It runs that person's real night (`<id>` from the `users` table; without `user_id` it runs only when
+there's exactly one user). A night can take up to 15 minutes: `--cli-read-timeout 0` waits for it and
+`AWS_MAX_ATTEMPTS=1` stops the CLI retrying, which would start a second night. A practice run (prints
+what it would change, writes nothing; see `backend/README.md`) adds `"practice_run": true` to the payload.
 Logs name a person only by the first 8 characters of their id, e.g. `nightly run [ab12cd34]: ok · …`;
 the starter's log (`cadence-nightly-starter`) has `nightly starter: started [ab12cd34]` per person.
 
-To check a stored Speediance login on Lambda (runs only `speediance-cli login`, no night; add
-`"user_id": "<id>"` with more than one user):
+To check a person's stored Speediance login on Lambda (runs only `speediance-cli login`, no night):
 
 ```sh
-aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
-  --payload '{"speediance_login_check": true}' /tmp/out.json && cat /tmp/out.json
+aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+  --payload '{"speediance_login_check": true, "user_id": "<id>"}' /tmp/out.json && cat /tmp/out.json
 ```
 
 The log says `speediance login check: ok`, or `speediance login check: failed (exit N)`
