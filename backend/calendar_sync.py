@@ -29,6 +29,7 @@ from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession, cadence_name
 from backend.db import Database, backend_name, connect
 from backend.distance_units import in_units, read_units
+from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import parse_steps, read_planned_workouts
 from backend.secrets import get_secrets
 from backend.week_suggestion import plan_dates
@@ -92,28 +93,39 @@ def plan_calendar_changes(desired: set[Pair], actual: list[Pair], protected: set
     return changes
 
 
-LOCK_STALE_AFTER = timedelta(minutes=3)  # a sync is a handful of COROS calls: a lock this old has stopped
+# A sync renews its lock before each COROS write (`keep_lock`), so a lock this old has stopped however many writes
+# a slow sync makes: one write is a few COROS requests, each capped at 30 s by coros-mcp.
+LOCK_STALE_AFTER = timedelta(minutes=3)
 _LOCK_WAIT = timedelta(minutes=4)  # past LOCK_STALE_AFTER, so a stopped sync's lock is always taken over
 _LOCK_POLL_S = 2
 
 
 @contextmanager
 def _sync_lock(database: Database, user_id: str):
-    """Hold the user's watch-update lock, waiting while another sync holds it."""
+    """Hold the user's watch-update lock, waiting while another sync holds it. Yields `keep_lock`, which renews it
+    and raises when another sync took it over meanwhile, so this one stops writing."""
     token, deadline = str(uuid.uuid4()), datetime.now(timezone.utc) + _LOCK_WAIT
     while True:
         now = datetime.now(timezone.utc)
         database.execute("DELETE FROM calendar_sync_locks WHERE user_id = ? AND locked_at < ?",
-                         (user_id, (now - LOCK_STALE_AFTER).isoformat(timespec="seconds")))
+                         (user_id, utc_stamp(now - LOCK_STALE_AFTER)))
         database.execute("INSERT INTO calendar_sync_locks (user_id, token, locked_at) VALUES (?, ?, ?)"
-                         " ON CONFLICT DO NOTHING", (user_id, token, now.isoformat(timespec="seconds")))
+                         " ON CONFLICT DO NOTHING", (user_id, token, utc_stamp(now)))
         if database.execute("SELECT token FROM calendar_sync_locks WHERE user_id = ? AND token = ?", (user_id, token)):
             break
         if now > deadline:
             raise RuntimeError("another watch update is still running")
         time.sleep(_LOCK_POLL_S)
+
+    def keep_lock() -> None:
+        renewed = database.execute(
+            "UPDATE calendar_sync_locks SET locked_at = ? WHERE user_id = ? AND token = ? RETURNING token",
+            (utc_stamp(datetime.now(timezone.utc)), user_id, token))
+        if not renewed:
+            raise RuntimeError("another watch update took over this one's lock")
+
     try:
-        yield
+        yield keep_lock
     finally:
         database.execute("DELETE FROM calendar_sync_locks WHERE user_id = ? AND token = ?", (user_id, token))
 
@@ -136,12 +148,12 @@ def sync_calendar(
     """
     if dry_run:
         return _sync(database, creds, user_id, today, True, coros, now)
-    with _sync_lock(database, user_id):
-        return _sync(database, creds, user_id, today, False, coros, now)
+    with _sync_lock(database, user_id) as keep_lock:
+        return _sync(database, creds, user_id, today, False, coros, now, keep_lock)
 
 
 def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: bool, coros: CorosSession | None,
-          now: datetime | None) -> CalendarChanges:
+          now: datetime | None, keep_lock=lambda: None) -> CalendarChanges:
     dates = plan_dates(today)
     desired = _desired(database, user_id, dates)
     coros = coros or CorosSession(creds)
@@ -163,9 +175,11 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
         return changes
 
     for day, name in changes.remove:
+        keep_lock()
         coros.remove_scheduled_workout(date.fromisoformat(day), name)
         print(f"removed {day} {name}")
     for day, name in changes.add:
+        keep_lock()
         coros.schedule_run(date.fromisoformat(day), name, desired.steps[(day, name)])
         print(f"added {day} {name}")
 

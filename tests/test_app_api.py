@@ -1401,7 +1401,7 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
             workout_row(sub, plan_id, day="2026-11-23", status="replaced", planned_duration_s=1800),
             workout_row(sub, plan_id, day="2026-11-29", status="replaced", planned_duration_s=2700),
             workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-12-09", planned_duration_s=2700),
+            workout_row(sub, plan_id, day="2026-12-09", planned_duration_s=2700, workout_id=(last_run := new_id())),
         ]
     )
 
@@ -1413,6 +1413,14 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
     run_dates = [d["date"] for w in reply["weeks"] for d in w["days"] if d["kind"] != "rest"]
     assert run_dates == ["2026-11-16", "2026-11-18", "2026-12-03", "2026-12-09"]
     assert (reply["totals"]["sessionsTotal"], reply["totals"]["weeksTotal"]) == (4, 2)
+
+    # On Wed 9 Dec Plan, Today, the run page and the paused card all say week 4 of the 4 weeks Plan shows.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 12, 8, 23, 0, tzinfo=timezone.utc)))
+    assert handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body["currentWeek"] == 4
+    assert {k: _today(database, sub)["week"][k] for k in ("number", "total")} == {"number": 4, "total": 4}
+    assert _workout(database, sub, last_run).body["week"] == {"number": 4, "total": 4}
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-12-09' WHERE id = ?", (plan_id,))
+    assert {k: _today(database, sub)["paused"][k] for k in ("week", "weeksTotal")} == {"week": 4, "weeksTotal": 4}
 
 
 def test_plan_and_today_show_the_goal_date_and_the_plan_says_when_her_runs_go_past_it(backend_db, monkeypatch):
@@ -2242,6 +2250,7 @@ def test_she_can_add_a_timed_run_from_the_watchs_first_day_to_a_week_ahead_see_i
         ("not a step of 5", {"id": new_id(), "date": "2026-12-04", "minutes": 32}, 400),
         ("minutes as text", {"id": new_id(), "date": "2026-12-04", "minutes": "30"}, 400),
         ("not a uuid", {"id": "run-1", "date": "2026-12-04", "minutes": 30}, 400),
+        ("a date without dashes", {"id": new_id(), "date": "20261204", "minutes": 30}, 400),
         ("no body", None, 400),
     ]
     for case, body, status in refused:
@@ -2702,6 +2711,7 @@ def test_weather_is_the_melbourne_forecast_at_her_reminder_time_else_6pm_and_any
     fetched = len(urls)
     for day, status, body in [
         ("not-a-date", 400, {"error": "bad date"}),
+        ("20261201", 400, {"error": "bad date"}),  # only YYYY-MM-DD, like every other date the app sends
         ("2026-11-24", 404, {"error": "no forecast"}),  # yesterday, her time
         ("2026-12-02", 404, {"error": "no forecast"}),  # today + 7
     ]:

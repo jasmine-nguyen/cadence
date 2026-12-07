@@ -616,3 +616,75 @@ def test_a_sync_takes_over_the_lock_of_one_that_stopped(backend_db, monkeypatch)
     calendar_sync.sync_calendar(database, CREDS, user_id, melbourne_today())
 
     assert database.execute("SELECT user_id FROM calendar_sync_locks") == []
+
+
+def _slow_session(monkeypatch, database, user_id, during_write):
+    """A COROS session on the fake calendar whose every add calls `during_write()` first, then takes longer than
+    LOCK_STALE_AFTER (its lock is aged past it)."""
+    from backend import calendar_sync
+    from backend.coros_client import CorosSession
+
+    FakeCorosCalendar().install(monkeypatch)
+    session = CorosSession(CREDS)
+    stale = datetime.now(timezone.utc) - calendar_sync.LOCK_STALE_AFTER - timedelta(minutes=1)
+    schedule_run = session.schedule_run
+
+    def slow_schedule_run(day, name, steps):
+        during_write()
+        schedule_run(day, name, steps)
+        database.execute("UPDATE calendar_sync_locks SET locked_at = ? WHERE user_id = ?",
+                         (stale.isoformat(timespec="seconds"), user_id))
+
+    monkeypatch.setattr(session, "schedule_run", slow_schedule_run)
+    return session
+
+
+def _two_runs(database):
+    user_id, plan_id = seed_user_with_plan(database)
+    database.batch([workout_row(user_id, plan_id, day=melbourne_day(offset), steps_json=_steps(30),
+                                planned_duration_s=1800) for offset in (1, 2)])
+    return user_id
+
+
+def test_a_slow_sync_keeps_its_lock_so_another_sync_waits_instead_of_adding_runs_twice(backend_db, monkeypatch):
+    # Each add takes longer than LOCK_STALE_AFTER; before every add another sync still finds the lock held.
+    from backend import calendar_sync
+
+    database = backend_db[0]
+    user_id = _two_runs(database)
+    monkeypatch.setattr(calendar_sync, "_LOCK_WAIT", timedelta(seconds=-1))  # the other sync gives up at once
+    attempts = []
+
+    def another_sync_tries():
+        with pytest.raises(RuntimeError, match="still running"):
+            with calendar_sync._sync_lock(database, user_id):
+                pass
+        attempts.append(True)
+
+    session = _slow_session(monkeypatch, database, user_id, another_sync_tries)
+
+    changes = calendar_sync.sync_calendar(database, CREDS, user_id, melbourne_today(), coros=session)
+
+    assert (len(changes.add), len(attempts)) == (2, 2)
+    assert database.execute("SELECT user_id FROM calendar_sync_locks") == []
+
+
+def test_a_sync_whose_lock_was_taken_over_stops_writing(backend_db, monkeypatch):
+    # The first add took so long that another sync took the lock over: the second add is left to that one.
+    from backend import calendar_sync
+
+    database = backend_db[0]
+    user_id = _two_runs(database)
+
+    def another_sync_takes_over():
+        database.execute("DELETE FROM calendar_sync_locks WHERE user_id = ?", (user_id,))
+        database.execute("INSERT INTO calendar_sync_locks (user_id, token, locked_at) VALUES (?, 'the-other-sync', ?)",
+                         (user_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+
+    session = _slow_session(monkeypatch, database, user_id, another_sync_takes_over)
+
+    with pytest.raises(RuntimeError, match="took over"):
+        calendar_sync.sync_calendar(database, CREDS, user_id, melbourne_today(), coros=session)
+
+    assert len(session.list_cadence_workouts(melbourne_today(), melbourne_today() + timedelta(days=7))) == 1
+    assert [row["token"] for row in database.execute("SELECT token FROM calendar_sync_locks")] == ["the-other-sync"]

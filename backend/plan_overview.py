@@ -12,6 +12,8 @@ from backend.db import Database
 from backend.planned_workouts import (
     DAY_PREFERENCE,
     pick_day_workout,
+    plan_week,
+    plan_week_number,
     planned_minutes,
     read_ad_hoc_workouts,
     read_current_plan,
@@ -22,6 +24,18 @@ from backend.strength_days import MARK_DONE_DAYS, read_strength_days, strength_r
 # Older plans saved no week names: the phase stands in when one was saved.
 _PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
 _DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
+
+
+def plan_week_and_count(database: Database, plan_id: str, start_date: str, weeks_total: int,
+                        day: date) -> tuple[int, int]:
+    """(the plan week `day` falls in, how many weeks the plan runs), the week clamped to 1..that count. The weeks
+    run to her latest plan run, past `weeks_total` once a resume moved runs past the planned end (plans start on
+    a Monday). Plan, Today and the run page all number weeks this way."""
+    [row] = database.execute("SELECT MAX(scheduled_date) AS last_day FROM workouts WHERE plan_id = ?"
+                             " AND status IN ('planned', 'done', 'missed', 'skipped')", (plan_id,))
+    start = date.fromisoformat(start_date)
+    weeks = max(weeks_total, plan_week(start, date.fromisoformat(row["last_day"])) if row["last_day"] else 0)
+    return plan_week_number(start_date, weeks, day), weeks
 
 
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
@@ -91,11 +105,9 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     weeks_total = plan["weeks_total"]
     paused_on = date.fromisoformat(plan["paused_on"]) if plan["status"] == "paused" and plan["paused_on"] else None
 
-    # A resume moves runs past the planned end, so the weeks run to the latest run (plans start on a Monday).
     rows = read_plan_workouts(database, user_id, plan["id"], start.isoformat(), "9999-12-31")
-    run_days = [date.fromisoformat(row["scheduled_date"]) for row in rows]
-    last_day = max([start + timedelta(days=7 * weeks_total - 1), *run_days])
-    weeks_count = (last_day - start).days // 7 + 1
+    current_week, weeks_count = plan_week_and_count(database, plan["id"], plan["start_date"], weeks_total, today)
+    last_day = start + timedelta(days=7 * weeks_count - 1)
     week_rows = database.execute("SELECT week, title, phase, deload FROM plan_weeks WHERE plan_id = ?", (plan["id"],))
     # Weeks past the plan's end (after a resume) have no name.
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
@@ -137,7 +149,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         # A resume can move runs past the goal date, which stays put: the screen says so.
         "pastTarget": bool(plan["target_date"]) and any(
             row["scheduled_date"] > plan["target_date"] for row in rows if row["status"] != "skipped"),
-        "currentWeek": min(max(elapsed_weeks + 1, 1), weeks_count),
+        "currentWeek": current_week,
         "totals": {
             "weeksDone": min(max(elapsed_weeks, 0), weeks_count),  # weeks whose Sunday is before today
             "weeksTotal": weeks_total,

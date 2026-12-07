@@ -218,9 +218,8 @@ DEFAULT_RUN_TIME = "18:00"  # matches the app's default reminder time (src/state
 
 def get_weather(database: Database, request: Request) -> Response:
     """The forecast at her planned run time (her reminder time, else 6pm) for a day in the forecast window."""
-    try:
-        day = date.fromisoformat(request.path_params["date"])
-    except ValueError:
+    day = parse_iso_date(request.path_params["date"])
+    if day is None:
         return Response(400, {"error": "bad date"})
     user_id = request.user_id
     today = _user_today(database, user_id)
