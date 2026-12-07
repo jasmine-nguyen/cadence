@@ -17,6 +17,8 @@ let current: { idToken: string; expiresAt: number } | null = null;
 let inFlight: Promise<string> | null = null;
 /** Bumped by sign out, so a refresh that finishes afterwards is dropped. */
 let generation = 0;
+/** A login being cleared: its refresh token, in memory only, while sign out makes its last calls. */
+let leaving: string | null = null;
 
 function remember(tokens: Tokens) {
   current = { idToken: tokens.idToken, expiresAt: Date.now() + tokens.expiresIn * 1000 };
@@ -28,14 +30,23 @@ export async function saveSession(email: string, tokens: Tokens): Promise<void> 
   remember(tokens);
 }
 
-/** Forgets the login on this phone, then revokes it with Cognito (best effort: offline still signs out). */
-export async function clearSession(): Promise<void> {
+/**
+ * Forgets the login on this phone, then revokes it with Cognito (best effort: offline still signs out). The
+ * keychain is emptied first, so an app killed at any point after starts signed out; `lastCalls` (e.g. telling the
+ * server to stop reminders) then still run as this login, from memory, and their failure never stops the clear.
+ */
+export async function clearSession(lastCalls?: () => Promise<void>): Promise<void> {
+  generation += 1;
+  inFlight = null;
+  const refreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+  leaving = refreshToken;
+  await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
+  await SecureStore.deleteItemAsync(EMAIL_KEY);
+  if (lastCalls) await lastCalls().catch(() => {});
   generation += 1;
   current = null;
   inFlight = null;
-  const refreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
-  await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
-  await SecureStore.deleteItemAsync(EMAIL_KEY);
+  leaving = null;
   if (refreshToken) await revokeToken(refreshToken).catch(() => {});
 }
 
@@ -66,7 +77,7 @@ export async function getIdToken(forceRefresh = false): Promise<string> {
 
 async function refreshIdToken(): Promise<string> {
   const started = generation;
-  const refreshToken = await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+  const refreshToken = leaving ?? (await SecureStore.getItemAsync(REFRESH_TOKEN_KEY));
   if (!refreshToken) throw new AuthError('signedOut', 'Log in again.');
   try {
     const tokens = await refresh(refreshToken);

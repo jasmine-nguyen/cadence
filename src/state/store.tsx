@@ -148,6 +148,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const signingOut = useRef<Promise<unknown>>(Promise.resolve());
   // Her /me has filled in her settings: until then they're defaults, so a save could overwrite her saved ones.
   const meApplied = useRef(false);
+  // The last PATCH /me still on its way: the next save waits for it to settle, so the server applies them in order.
+  const patchQueue = useRef<Promise<void> | null>(null);
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
@@ -186,10 +188,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setTodayLoadFailed(false);
     setTodayState('planned');
     setCelebrationSeen(false);
-    // Before the login is cleared, while the call can still be made; a failure mustn't stop the sign out.
-    const cleared = forgetPushToken()
-      .catch(() => {})
-      .then(clearSession);
+    // The keychain is emptied first; stopping reminders then runs as her login from memory (a failure mustn't stop it).
+    const cleared = clearSession(forgetPushToken);
     signingOut.current = Promise.all([signingOut.current, cleared.catch(() => {})]);
     await cleared;
   }, [putSettings]);
@@ -257,8 +257,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       };
 
       putSettings((s) => ({ ...s, ...change }));
+      const patch = settingsPatch(change, previous.reminderTime);
+      const started = signOuts.current;
+      // Signed out while waiting its turn: send nothing, or it could land on the next person's account.
+      const send = () => (signOuts.current === started ? updateMe(patch) : null);
+      const sent = patchQueue.current ? patchQueue.current.then(send) : send();
+      const settled = Promise.resolve(sent).then(() => {}, () => {});
+      patchQueue.current = settled;
+      void settled.then(() => {
+        if (patchQueue.current === settled) patchQueue.current = null;
+      });
       try {
-        const reply = await updateMe(settingsPatch(change, previous.reminderTime));
+        const reply = await sent;
+        if (!reply) return;
         putSettings((s) => ifStillLatest(settingsFromMe(reply, s))(s));
         if (change.dailyReminder === true) await registerQuietly(true);
       } catch (e) {
