@@ -951,6 +951,21 @@ def test_fill_strength_days_copies_a_focus_existing_workout_and_asks_only_for_a_
     assert json.loads(rows["2026-11-26"]["plan_json"])["name"] == "Cadence · Upper body and core"
 
 
+# [A7] A plan paused (or ended) before the fill job ran: nothing is asked or written.
+def test_fill_strength_days_on_a_plan_no_longer_active_asks_nothing(backend_db):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+    database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
+    client = FakeClient(texts=[json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())])
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 18), client)
+
+    assert client.calls == []
+    assert all(row["plan_json"] is None for row in _strength_rows(database, user_id).values())
+
+
 # [A2] Without her shortlist saved, a plan with strength days still builds and syncs; the strength coach isn't paid
 # for (refused before the call) and the strength days are saved without exercises.
 def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_the_strength_coach(

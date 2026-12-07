@@ -112,14 +112,18 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         raise StrengthDaysError("check_in_running")
 
     # The hour's margin, as a plan build: a change from 21:00 can't be sure to reach tonight's 22:00 GM2 send.
-    first_day = earliest_change_day(now + BUILD_ALLOWANCE, today)
+    # Never before the plan's first day: a plan built ahead starts next Monday.
+    start = date.fromisoformat(plan["start_date"])
+    first_day = max(earliest_change_day(now + BUILD_ALLOWANCE, today), start)
     last_day = last_plan_day(database, plan)
     reach_from, reach_to = (first_day - timedelta(days=1)).isoformat(), (last_day + timedelta(days=1)).isoformat()
+    # Strength days from first_day's whole week (the days she already has count), plus the day before (a leg day).
+    strength_from = plan_week_start(start, first_day) - timedelta(days=1)
     runs = database.execute(
         "SELECT scheduled_date FROM workouts WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
         f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?",
         (user_id, plan["id"], *_RUN_STATUSES, reach_from, reach_to))
-    strength_rows = read_strength_days(database, user_id, plan["id"], reach_from, reach_to,
+    strength_rows = read_strength_days(database, user_id, plan["id"], strength_from.isoformat(), reach_to,
                                        statuses=("planned", "done", "skipped"))
     change = plan_strength_change(plan, strength_days, first_day, last_day,
                                   {date.fromisoformat(row["scheduled_date"]) for row in runs}, strength_rows)
