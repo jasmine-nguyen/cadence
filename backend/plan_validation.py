@@ -276,6 +276,17 @@ def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None 
     return after, moved_from_today
 
 
+def _added_time_problems(weeks: list[tuple[str, int, int]]) -> list[str]:
+    """Each plan week a change touches, as (name, minutes planned, minutes after), against the added-time rule:
+    Per plan week, a change never makes the week's planned running time larger than it was planned, except that
+    today's missed or skipped run may move to another day in its own plan week (its minutes were already that
+    week's). Moving it into a later plan week counts as added time for that week.
+    A minute allowed for rounding."""
+    # The plan already rises up to 10% a week, so a change adds nothing on top.
+    return [f"{name}: {after} min after {before} planned; a change never adds running time to a plan week "
+            "(the plan already rises up to 10% a week)" for name, before, after in weeks if after > before + 1]
+
+
 def _movable_today(situation: dict) -> dict:
     """Today's missed or skipped workouts by id: the only ones from today a move may take."""
     return {o["workout_id"]: o for o in situation["today_outcomes"] if o["status"] in ("missed", "skipped")}
@@ -284,7 +295,7 @@ def _movable_today(situation: dict) -> dict:
 def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, saved strength days included; hard sessions,
-    the weekly split per plan week, three runs in a row, leg strength, no added minutes; easy-only after a long
+    the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); easy-only after a long
     break; with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
     checked unless poor recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
     in the next `easy_days`; no new title naming her cycle). Today's
@@ -393,15 +404,8 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
 
     before_problems = week_problems(upcoming)
     problems += [problem for problem in week_problems(after) if problem not in before_problems]
-    # The upcoming items carry no blocks, so their minutes stand in for run time; added and changed runs count at
-    # their saved length (`_week_after`). A workout moved from today is left out: its minutes were already planned.
-    before_min = sum(item["duration_min"] for item in before_items)
-    after_min = sum(item["duration_min"] for workout_id, item in after.items() if workout_id not in moved_from_today)
-    # The plan already rises up to 10% a week, so a change adds nothing on top (a minute allowed for rounding).
-    if after_min > before_min + 1 and not goal_shift_days:
-        window = "coming week" if last == _date(today) + timedelta(days=7) else f"tomorrow to {last.isoformat()}"
-        problems.append(f"{window}: {after_min} min after {before_min} planned; a change never adds running time "
-                        "(the plan already rises up to 10% a week)")
+    if not goal_shift_days:
+        problems += _added_time_problems(_plan_week_minutes(upcoming, after, moved_from_today, movable_today, week_of))
     if situation.get("return_from_break"):
         problems += _easy_only_problems(applied, upcoming, after, "after a long break")
     recovery = situation.get("recovery") or {}
@@ -427,13 +431,39 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
 _EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
 
 
+def _plan_week_minutes(upcoming: dict, after: dict, moved_from_today: set, movable_today: dict,
+                       week_of) -> list[tuple[str, int, int]]:
+    """Each plan week the coming week's changes touch as (name, minutes planned, minutes after), for
+    `_added_time_problems`. Only the workouts a change may touch: the rest of each plan week is the same both ways.
+    The upcoming items carry no blocks, so their minutes stand in for run time; added and changed runs count at
+    their saved length (`_week_after`). A workout counts in every plan week its date could fall in; today's moved
+    one counts in none that could be its own."""
+    def weeks(item: dict) -> set:
+        day = _date(item["date"])
+        return (week_of(day) if day else set()) or {item.get("week")}
+
+    before, after_min = Counter(), Counter()
+    for item in upcoming.values():
+        before.update(dict.fromkeys(weeks(item), item["duration_min"]))
+    for workout_id, item in after.items():
+        landing = weeks(item)
+        if workout_id in moved_from_today:
+            # Its minutes were already its own plan week's. shortcut: without the plan's start (only the preview's
+            # example nights) today's week can be two; both count as its own. Real nights always carry the start.
+            landing -= weeks(movable_today[workout_id])
+        after_min.update(dict.fromkeys(landing, item["duration_min"]))
+    return [(f"plan week {week}" if week is not None else "coming week", before[week], minutes)
+            for week, minutes in after_min.items()]
+
+
 def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     """A goal shift of `shift` days: changes stay in this plan week (the rest moves away), and the restart workouts
     fill exactly the inserted weeks from `restart_from`: each week at least one run and at most her run days, easy
     runs no longer than this week's longest, each week's total within the 10% rule of this week's, never on a date
     she skipped or on or next to her saved leg days, never three run days in a row with the runs held either side.
     A goal shift doesn't move strength days, so no run it moves may land on one or next to a leg day either. And
-    no window it touches (the coming 7 days, each restart week) holds more running time than it had planned."""
+    no plan week it touches (the rest of this one, each restart week) holds more running time than it had planned
+    (`_planned_window_problems`)."""
     check_in, workouts = situation["check_in"], reply["restart_workouts"]
     first = _date(check_in["restart_from"])
     last = first + timedelta(days=shift - 1)
@@ -495,10 +525,10 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
 
 
 def _planned_window_problems(reply: dict, situation: dict, shift: int, moved: list[dict]) -> list[str]:
-    """A check-in never adds running time to a planned week: the coming 7 days and each restart week hold no more
-    minutes after the shift (the runs from `restart_from` `moved` later, the restart runs in, the changes applied)
-    than that same window had planned before, a minute allowed for rounding. A run moved from today is left out, as
-    in `check_adjustment`: its minutes were already planned."""
+    """`_added_time_problems` for a check-in's goal shift: this plan week's rest (tomorrow to the day before
+    `restart_from`) and each restart week hold no more minutes after the shift (the runs from `restart_from` `moved`
+    later, the restart runs in, the changes applied) than those same dates had planned before. Changes stay before
+    `restart_from`, in today's plan week, so a run moved from today is left out."""
     check_in = situation["check_in"]
     first, today = _date(check_in["restart_from"]), _date(situation["today"])
     upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
@@ -515,18 +545,13 @@ def _planned_window_problems(reply: dict, situation: dict, shift: int, moved: li
     before = staying_before + [(_date(run["date"]), run["duration_min"]) for run in check_in["runs_from_restart"]]
     restart = [dict(workout, duration_min=_saved_minutes(workout)) for workout in reply["restart_workouts"]]
     after_runs = staying_after + runs(moved) + runs(restart)
-    windows = [("coming 7 days", today + timedelta(days=1))]
-    windows += [(f"restart week {offset // 7 + 1}", first + timedelta(days=offset)) for offset in range(0, shift, 7)]
-    problems = []
-    for name, start in windows:
-        end = start + timedelta(days=6)
-        before_min = sum(minutes for day, minutes in before if start <= day <= end)
-        after_min = sum(minutes for day, minutes in after_runs if start <= day <= end)
-        if after_min > before_min + 1:
-            problems.append(f"{name} ({start} to {end}): {after_min} min after {before_min} planned; a check-in never "
-                            f"adds running time (the restart runs count, and the runs from {first} move {shift} "
-                            "days later)")
-    return problems
+    windows = [("this plan week", today + timedelta(days=1), first - timedelta(days=1))]
+    windows += [(f"restart week {offset // 7 + 1}", first + timedelta(days=offset), first + timedelta(days=offset + 6))
+                for offset in range(0, shift, 7)]
+    return _added_time_problems([(f"{name} ({start} to {end})",
+                                  sum(minutes for day, minutes in before if start <= day <= end),
+                                  sum(minutes for day, minutes in after_runs if start <= day <= end))
+                                 for name, start, end in windows if start <= end])
 
 
 def check_check_in(reply, situation: dict) -> list[str]:
