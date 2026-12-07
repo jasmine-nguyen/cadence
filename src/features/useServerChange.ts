@@ -5,16 +5,21 @@ import { useStore } from '@/state/store';
 
 /**
  * One change sent to the server (pause, resume, add a run), with the shared error handling: a refused login signs
- * out, a refusal (409) shows `refusedMessage`, anything else `failedMessage`. After a change (or a refused one, to
- * show the truth) it reloads Today, then calls `onChanged`. `run` resolves true only when the change went through;
- * a second call while one is saving is ignored (resolves false).
+ * out, a refusal (409) shows `refusedMessage` (or its text for the reply's code), anything else `failedMessage`.
+ * After any outcome but a refused login it reloads Today, then calls `onChanged`: a failed change's reply may be
+ * lost after the server saved it, so the screen shows what the server holds. `run` resolves true only when the
+ * change went through; a second call while one is saving is ignored (resolves false).
  */
 export function useServerChange(onChanged?: () => void) {
   const { loadToday, signOut } = useStore();
   const [busy, setBusy] = useState(false);
   const saving = useRef(false); // set at once: two taps in one frame both see `busy` false
 
-  const run = async (call: () => Promise<void>, refusedMessage: string, failedMessage: string): Promise<boolean> => {
+  const run = async (
+    call: () => Promise<void>,
+    refusedMessage: string | ((code?: string) => string),
+    failedMessage: string,
+  ): Promise<boolean> => {
     if (saving.current) return false;
     saving.current = true;
     setBusy(true);
@@ -26,9 +31,8 @@ export function useServerChange(onChanged?: () => void) {
         await signOut();
         return false;
       }
-      const refused = e instanceof ServerError && e.status === 409;
-      Alert.alert(refused ? refusedMessage : failedMessage);
-      if (!refused) return false;
+      if (!(e instanceof ServerError && e.status === 409)) Alert.alert(failedMessage);
+      else Alert.alert(typeof refusedMessage === 'string' ? refusedMessage : refusedMessage(e.code));
       ok = false;
     } finally {
       saving.current = false;

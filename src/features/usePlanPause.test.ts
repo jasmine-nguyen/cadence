@@ -79,21 +79,21 @@ test('a resume tells her the day her runs start again, then reloads', async () =
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 
-// [A3] [A4] [A5] Failures: a refused change reloads to show the truth; others leave the screen as is.
+// [A3] [A4] [A5] Failures reload to show the truth: a refused change, and one whose reply may be lost after it saved.
 test.each([
-  ['pause', '409 refused', new ServerError(409), 'Your plan was already paused.', true],
-  ['resume', '409 refused', new ServerError(409), "Can't resume this plan from the app.", true],
-  ['pause', 'server error', new ServerError(500), "Couldn't pause your plan. Try again.", false],
-  ['resume', 'offline', new TypeError('Network request failed'), "Couldn't resume your plan. Try again.", false],
-])('a %s that fails with %s shows its message', async (action, _kind, error, message, reloads) => {
+  ['pause', '409 refused', new ServerError(409), 'Your plan was already paused.'],
+  ['resume', '409 refused', new ServerError(409), "Can't resume this plan from the app."],
+  ['pause', 'server error', new ServerError(500), "Couldn't pause your plan. Try again."],
+  ['resume', 'offline', new TypeError('Network request failed'), "Couldn't resume your plan. Try again."],
+])('a %s that fails with %s shows its message, then reloads', async (action, _kind, error, message) => {
   (action === 'pause' ? mockPause : mockResume).mockRejectedValueOnce(error);
   const onChanged = await renderPause();
 
   await act(() => (action === 'pause' ? result.current.pause('2weeks') : result.current.resume()));
 
   expect(alert).toHaveBeenCalledWith(message);
-  expect(mockLoadToday).toHaveBeenCalledTimes(reloads ? 1 : 0);
-  expect(onChanged).toHaveBeenCalledTimes(reloads ? 1 : 0);
+  expect(mockLoadToday).toHaveBeenCalledTimes(1);
+  expect(onChanged).toHaveBeenCalledTimes(1);
   expect(mockSignOut).not.toHaveBeenCalled();
   expect(result.current.busy).toBe(false);
 });

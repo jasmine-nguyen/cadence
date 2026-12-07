@@ -1,4 +1,4 @@
-import { addableDays, addRunBody, noDayNote, retryOrNewRun } from '@/features/plan/addRunView';
+import { addableDays, addRunBody, addRunRefusedMessage, noDayNote, retryOrNewRun } from '@/features/plan/addRunView';
 
 describe('addRunBody', () => {
   it.each([
@@ -16,19 +16,28 @@ describe('addRunBody', () => {
 });
 
 describe('retryOrNewRun', () => {
+  // The failed try may have saved with its reply lost: any retry keeps its id, so the server can't save a second run.
   const failed = addRunBody('id-1', '2026-12-03', 'time', 30, 'km');
   it.each([
-    // [case, the next try (made with a new id), the id sent]
-    ['an identical retry keeps the failed id', addRunBody('id-2', '2026-12-03', 'time', 30, 'km'), 'id-1'],
-    ['another day gets the new id', addRunBody('id-2', '2026-12-04', 'time', 30, 'km'), 'id-2'],
-    ['other minutes get the new id', addRunBody('id-2', '2026-12-03', 'time', 45, 'km'), 'id-2'],
-    ['a distance instead gets the new id', addRunBody('id-2', '2026-12-03', 'distance', 30, 'km'), 'id-2'],
-  ] as const)('%s', (_case, next, id) => {
-    expect(retryOrNewRun(failed, next)).toEqual({ ...next, id });
+    // [case, the next try (made with a new id)]
+    ['an identical retry', addRunBody('id-2', '2026-12-03', 'time', 30, 'km')],
+    ['another day', addRunBody('id-2', '2026-12-04', 'time', 30, 'km')],
+    ['other minutes', addRunBody('id-2', '2026-12-03', 'time', 45, 'km')],
+    ['a distance instead', addRunBody('id-2', '2026-12-03', 'distance', 30, 'km')],
+  ] as const)('%s keeps the failed id', (_case, next) => {
+    expect(retryOrNewRun(failed, next)).toEqual({ ...next, id: 'id-1' });
   });
 
   it('a first try sends the new id', () => {
     expect(retryOrNewRun(null, failed)).toBe(failed);
+  });
+
+  it.each([
+    // [case, the 409's code, the message]
+    ['the earlier try saved', 'id already used for another run', "Your earlier try was saved, so this one wasn't. It's on your plan now."],
+    ['the day is refused', "can't add a run that day", "That day can't take another run. Pick another day."],
+  ])('a refusal when %s says so', (_case, code, message) => {
+    expect(addRunRefusedMessage(code)).toBe(message);
   });
 });
 
