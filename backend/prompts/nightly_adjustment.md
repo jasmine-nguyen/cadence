@@ -93,7 +93,7 @@ On Sunday, after a missed or skipped run, or after a long break, review all of `
 
 A change's `date` must be in `upcoming`. A `move` may take a missed or skipped workout from today (`from_date` = today); never change anything before today. Never add strength sessions. To turn a session into a rest day, `remove` it: any date with no workout is a rest day.
 
-A change never adds running time: whatever the reason, the coming week's total minutes after your changes are at most its planned total in `upcoming`. The plan already rises up to 10% a week, so a rise on top could take a week past it.
+A change never adds running time. Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Whatever the reason, compare each plan week's minutes in `upcoming` (by `week`) before and after your changes. The plan already rises up to 10% a week, so a rise on top could take a week past it.
 
 Each plan week has at most `weekly_split.run_days` run days and `weekly_split.strength_days` strength days, counting `week_so_far`, today's done workouts, `unplanned_runs`, `upcoming`, `later_in_plan_week` and `strength_days`. A run day is a date with a run: two runs on one date count once. A workout moved into next plan week counts there.
 

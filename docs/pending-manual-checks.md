@@ -269,7 +269,7 @@ https://github.com/jasmine-nguyen/cadence/pull/101
 
 https://github.com/jasmine-nguyen/cadence/pull/104
 
-1. [ ] **Next coach night.** On the next night the coach changes the plan, read the run log → the night isn't failed by a new "a change never adds running time" refusal (before round 14: "over the 10% rule") for a run with walk recoveries. If it is, check that run really would have added minutes to the coming week.
+1. [ ] **Next coach night.** On the next night the coach changes the plan, read the run log → the night isn't failed by a new "a change never adds running time" refusal (before round 14: "over the 10% rule") for a run with walk recoveries. If it is, check that run really would have added minutes to its plan week.
 
 ## Coach calls capped at 5 minutes (CAD-91)
 

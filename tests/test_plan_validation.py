@@ -147,7 +147,7 @@ def _easy_run_of(day, week, stated_min, block_s):
                 blocks=[{"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": block_s}]}])
 
 
-# WEEK_EDGE plans 90 min, so the coming week may hold 91 (a rounding minute): a change never adds running time.
+# WEEK_EDGE plans 60 min in plan week 2, so it may hold 61 (a rounding minute): a change never adds running time.
 BLOCK_LENGTH_CASES = {
     # Monday's 30-min run stated as 30 but with 45 min of blocks: 105 min reach the watch.
     "modify_with_longer_blocks": (change("modify", "w-e", "2026-11-30", "2026-11-30",
@@ -177,14 +177,14 @@ def test_an_adjustments_minutes_count_an_added_or_changed_run_by_its_blocks_not_
 # could take a week past the rule: the nightly coach and a check-in add none.
 ADDED_TIME_CASES = {
     # (reply, situation, the problem it must report, or None when it passes)
-    # Monday's 30-min run made 38: 98 min after 90 planned.
+    # Monday's 30-min run made 38: plan week 2 holds 68 min after 60 planned.
     "nightly_run_made_longer": (
         sample_adjustment(change("modify", "w-e", "2026-11-30", "2026-11-30",
                                  workout=_easy_run_of("2026-11-30", 2, 38, 2280))),
-        WEEK_EDGE, "coming week: 98 min after 90 planned; a change never adds running time"),
+        WEEK_EDGE, "plan week 2: 68 min after 60 planned; a change never adds running time"),
     "nightly_run_added": (
         sample_adjustment(change("add", date="2026-12-03", workout=_easy_run_of("2026-12-03", 2, 8, 480))),
-        WEEK_EDGE, "coming week: 98 min after 90 planned"),
+        WEEK_EDGE, "plan week 2: 68 min after 60 planned"),
     "nightly_same_minutes_pass": (
         sample_adjustment(change("modify", "w-e", "2026-11-30", "2026-11-30",
                                  workout=_easy_run_of("2026-11-30", 2, 31, 1860))),
@@ -393,6 +393,56 @@ def test_todays_skipped_run_can_move_but_no_change_lands_on_a_skipped_date_and_n
     assert [p for p in problems for reason in SKIP_REASONS if reason in p] == []
 
 
+def _missed_today(day, minutes, status="missed", session_type="easy_run"):
+    return dict(_today("w-1", status, session_type, day=day), duration_min=minutes)
+
+
+# Per plan week, a coach change never makes the week's planned running time larger than it was planned, except that
+# today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's).
+# Moving it into a later plan week counts as added time for that week. The plan starts Mon 23 Nov.
+MOVED_FROM_TODAY_CASES = {
+    # Sunday review: the missed 60-min long run moved to Tue 1 Dec, Monday's 30 removed: week 2 goes 156 -> 186.
+    "sunday_long_run_moved_into_next_week": (
+        _tonight([_missed_today("2026-11-29", 60, session_type="long_easy_run")],
+                 [_upcoming("w-2", "2026-11-30", 2, "easy_run"), _upcoming("w-3", "2026-12-02", 2, "easy_run"),
+                  _upcoming("w-4", "2026-12-04", 2, "easy_run", 36),
+                  _upcoming("w-5", "2026-12-06", 2, "long_easy_run", 60)], today="2026-11-29"),
+        sample_adjustment(change("move", "w-1", "2026-11-29", "2026-12-01"),
+                          change("remove", "w-2", "2026-11-30", "2026-11-30")),
+        "plan week 2: 186 min after 156 planned"),
+    # Wednesday's missed 45 min moved to Mon 30 Nov, Tuesday's 30 dropped: week 2 gains 15.
+    "wednesday_miss_moved_into_next_week": (
+        _tonight([_missed_today("2026-11-25", 45)],
+                 [_upcoming("w-2", "2026-11-27", 1, "easy_run"), _upcoming("w-3", "2026-11-29", 1, "easy_run"),
+                  _upcoming("w-4", "2026-12-01", 2, "easy_run"), _upcoming("w-5", "2026-12-02", 2, "easy_run")],
+                 today="2026-11-25"),
+        sample_adjustment(change("move", "w-1", "2026-11-25", "2026-11-30"),
+                          change("remove", "w-4", "2026-12-01", "2026-12-01")),
+        "plan week 2: 75 min after 60 planned"),
+    "miss_moved_within_its_own_week_passes": (
+        _tonight([_missed_today("2026-11-25", 45)],
+                 [_upcoming("w-2", "2026-11-26", 1, "easy_run"), _upcoming("w-3", "2026-11-29", 1, "long_easy_run", 60),
+                  _upcoming("w-4", "2026-12-01", 2, "easy_run")], today="2026-11-25"),
+        sample_adjustment(change("move", "w-1", "2026-11-25", "2026-11-28")), None),
+    "skip_moved_within_its_own_week_passes": (
+        _tonight([dict(_missed_today("2026-11-25", 45, "skipped"), skip_reason="too-busy")],
+                 [_upcoming("w-2", "2026-11-26", 1, "easy_run"), _upcoming("w-3", "2026-11-29", 1, "long_easy_run", 60),
+                  _upcoming("w-4", "2026-12-01", 2, "easy_run")], today="2026-11-25"),
+        sample_adjustment(change("move", "w-1", "2026-11-25", "2026-11-28", kind="skip")), None),
+}
+
+
+@pytest.mark.parametrize("situation, reply, problem", MOVED_FROM_TODAY_CASES.values(), ids=MOVED_FROM_TODAY_CASES)
+def test_todays_missed_or_skipped_run_may_move_within_its_own_plan_week_but_adds_time_to_a_later_one(
+        situation, reply, problem):
+    problems = check_adjustment(reply, situation)
+
+    if problem is None:
+        assert problems == []
+    else:
+        assert [p for p in problems if problem in p and "a change never adds running time" in p], problems
+
+
 def _plan_without_workout(*indexes):
     plan = sample_plan()
     for index in sorted(indexes, reverse=True):
@@ -449,12 +499,15 @@ WEEKLY_SPLIT_CASES = {
                        _upcoming("w-4", "2026-12-05", 2, "easy_run")], today="2026-11-28"),
              later_in_plan_week=[_held("2026-12-06", week=2)]),
         sample_adjustment(change("move", "w-1", "2026-11-28", "2026-11-30")), False),
-    # The same move with nothing later in week 2 leaves it at 4 run days.
+    # The same move with nothing later in week 2 leaves it at 4 run days (Tuesday's 60 min made 30, so week 2 gains
+    # no running time).
     "move_into_next_week_with_room_passes": (
         _tonight([_today("w-1", "missed", day="2026-11-28")],
-                 [_upcoming("w-2", "2026-12-01", 2, "easy_run"), _upcoming("w-3", "2026-12-03", 2, "easy_run"),
+                 [_upcoming("w-2", "2026-12-01", 2, "easy_run", 60), _upcoming("w-3", "2026-12-03", 2, "easy_run"),
                   _upcoming("w-4", "2026-12-05", 2, "easy_run")], today="2026-11-28"),
-        sample_adjustment(change("move", "w-1", "2026-11-28", "2026-11-30")), True),
+        sample_adjustment(change("move", "w-1", "2026-11-28", "2026-11-30"),
+                          change("modify", "w-2", "2026-12-01", "2026-12-01",
+                                 workout=_easy_run_of("2026-12-01", 2, 30, 1800))), True),
     # Later-in-week workouts count for the hard-session cap too: week 2 already has Sunday 6 Dec's intervals.
     "missed_intervals_moved_into_a_week_with_intervals_past_the_coming_week": (
         dict(_tonight([_today("w-1", "missed", "intervals", day="2026-11-28")],
@@ -618,19 +671,26 @@ CHECK_IN_CASES = {
     "check_in_run_made_longer": (
         _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26",
                                workout=dict(SHORTER_EASY_RUN, duration_min=34))),
-        _check_in_night("busy"), "coming week: 34 min after 30 planned; a change never adds running time"),
-    # A check-in never adds running time to a planned week: each window it touches (the coming 7 days, each
-    # restart week) holds no more after the shift than it had planned, restart runs in and moved runs out.
-    # Tuesday's busy check-in: the coming 7 days plan Thu 30 + next Mon 20 + Tue 20 = 70. A 7-day shift moves Mon
-    # and Tue away, and 30-min restart runs on Mon, Tue, Thu and Sat (120, within this week's 120 +10% and restart
-    # week 1's 120 planned) put 90 in the coming 7 days.
-    "restart_runs_put_more_in_the_coming_7_days_than_planned": (
+        _check_in_night("busy"), "plan week 1: 34 min after 30 planned; a change never adds running time"),
+    # A check-in never adds running time to a plan week: each one it touches (the rest of this one, each restart
+    # week) holds no more after the shift than it had planned, restart runs in and moved runs out.
+    # Tuesday's busy check-in: a 7-day shift moves next week's Mon 20, Tue 20, Thu 40 and Sat 40 away, and 30-min
+    # restart runs on Mon, Tue, Thu and Sat put 120 in restart week 1: heavier in its first days than they had
+    # planned, but within the week's 120 planned, so it passes.
+    "restart_week_heavier_early_but_within_its_planned_total_passes": (
         _check_in_reply(goal_shift_days=7, restart_workouts=[easy_run_workout(date(2026, 11, 30), 2, 20),
                                                              easy_run_workout(date(2026, 12, 1), 2, 20),
                                                              easy_run_workout(date(2026, 12, 3), 2, 20),
                                                              easy_run_workout(date(2026, 12, 5), 2, 20)]),
-        _restart_night(moving={"2026-11-30": 20, "2026-12-01": 20, "2026-12-03": 40, "2026-12-05": 40}),
-        "coming 7 days (2026-11-25 to 2026-12-01): 90 min after 70 planned; a check-in never adds running time"),
+        _restart_night(moving={"2026-11-30": 20, "2026-12-01": 20, "2026-12-03": 40, "2026-12-05": 40}), None),
+    # The rest of this plan week counts on its own: Thursday's 30 made 40 isn't hidden by a restart week lighter
+    # in its first days.
+    "shift_with_a_longer_run_this_plan_week": (
+        _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26",
+                               workout=dict(SHORTER_EASY_RUN, duration_min=40)),
+                        goal_shift_days=7, restart_workouts=_restart_runs(2, 4, 6)),
+        _restart_night(),
+        "this plan week (2026-11-25 to 2026-11-29): 40 min after 30 planned; a change never adds running time"),
     # Restart week 1 within this week's 120 +10% but over the 90 it had planned.
     "restart_week_over_its_planned_total": (
         _check_in_reply(goal_shift_days=7, restart_workouts=[easy_run_workout(date(2026, 12, 2), 2, 30),
@@ -646,11 +706,11 @@ CHECK_IN_CASES = {
         _restart_night(moving={**{day: 30 for day in ("2026-11-30", "2026-12-02", "2026-12-04", "2026-12-06")},
                                "2026-12-07": 30, "2026-12-10": 30}),
         "restart week 2 (2026-12-07 to 2026-12-13): 75 min after 60 planned"),
-    # Without a shift the coming week keeps its own check, unchanged.
-    "no_shift_keeps_the_coming_week_check": (
+    # Without a shift a check-in follows the nightly coach's plan week rule.
+    "no_shift_follows_the_plan_week_rule": (
         _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26",
                                workout=dict(SHORTER_EASY_RUN, duration_min=34))),
-        _restart_night(), "coming week: 34 min after 30 planned; a change never adds running time"),
+        _restart_night(), "plan week 1: 34 min after 30 planned; a change never adds running time"),
     "restart_run_longer_than_this_weeks_longest": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
         _restart_night(longest=20), "at most 20"),

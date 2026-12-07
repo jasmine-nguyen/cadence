@@ -612,12 +612,12 @@ def test_a_run_she_skipped_today_is_made_up_once_by_that_nights_coach_never_by_t
     assert "not a workout in the coming week" in json.dumps(check_in_client.calls[1]["messages"])
     assert _status(database, check_in_id) == "failed"
 
-    # That night's coach makes it up, once.
+    # That night's coach makes it up, once, in its own plan week (a move into next week would add time to it).
     outcome = plan_adjustment.adjust_tonight(
-        database, CREDS, user_id, WEDNESDAY, DayComparison([], []), client=FakeClient(text=move_to("2026-12-01")),
+        database, CREDS, user_id, WEDNESDAY, DayComparison([], []), client=FakeClient(text=move_to("2026-11-29")),
         now=datetime(2026, 11, 25, 11, 0, tzinfo=timezone.utc))
     assert (outcome.ok, outcome.status) == (True, "ok"), outcome
     made_up = database.execute(
         "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND adjustment_id IS NOT NULL AND status = 'planned'",
         (plan_id,))
-    assert [row["scheduled_date"] for row in made_up] == ["2026-12-01"]
+    assert [row["scheduled_date"] for row in made_up] == ["2026-11-29"]

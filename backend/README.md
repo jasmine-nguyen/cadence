@@ -772,10 +772,10 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
 - **Goal date shift.** On a plan with a `target_date` the coach may pick `goal_shift_days` 7 or 14: one or two
   restart weeks from the next plan week's Monday (`restart_from`), filled with its `restart_workouts` (easy runs,
   1 to her run days a week, none longer than this week's longest, each week's total within 10% of this week's
-  planned total (20% under 60 min), never on a skipped date). A check-in never adds running time to a planned
-  week: the coming 7 days and each restart week hold no more after the shift (restart runs in, the runs from
-  `restart_from` moved out, changes applied) than that same window had planned before, a minute allowed for
-  rounding (`runs_from_restart` carries each moved run's minutes). A shift doesn't move strength days, so one whose
+  planned total (20% under 60 min), never on a skipped date). A check-in never adds running time, the nightly
+  coach's rule: the plan weeks a shift touches (the rest of this one, each restart week) hold no more after it
+  (restart runs in, the runs from `restart_from` moved out, changes applied) than those same dates had planned
+  before, a minute allowed for rounding (`runs_from_restart` carries each moved run's minutes). A shift doesn't move strength days, so one whose
   moved runs would land on a strength day or next to a leg day is refused (the coach retries with another shift,
   or 0). Its `changes` then
   stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later
@@ -1022,8 +1022,8 @@ and the week after the changes (counting this plan week so far, today's
 moved run, and the planned runs past the changes' last day through the end of
 that day's plan week) causes no new break of one workout a date, the interval/fartlek
 limit, the weekly split, three runs in a row or leg strength next to a run, and never adds running
-time to the planned coming week (a minute allowed for rounding: the plan already rises up to 10% a week,
-so a change on top could take a week past it). Each problem names its break (a
+time (a minute allowed for rounding: the plan already rises up to 10% a week, so a change on top could take a
+week past it): Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Each problem names its break (a
 leg day and the run beside it, a date and its count, a week and its count of hard
 sessions, three run dates), so a break the week already had never hides another of the
 same kind (common after a resume: runs shift, strength days don't); the app's run move
