@@ -39,3 +39,12 @@ export type RunLength = 'time' | 'distance';
 export function addRunBody(id: string, date: string, length: RunLength, amount: number, units: Units): AddRunBody {
   return length === 'time' ? { id, date, minutes: amount } : { id, date, distanceKm: kmFromUnits(amount, units) };
 }
+
+/**
+ * What to send: the failed attempt again when nothing changed (a retry after a lost reply never saves a second run),
+ * else `next` with its new id (the server refuses a reused id with another day or length).
+ */
+export function retryOrNewRun(failed: AddRunBody | null, next: AddRunBody): AddRunBody {
+  const sameRun = failed && JSON.stringify({ ...failed, id: '' }) === JSON.stringify({ ...next, id: '' });
+  return sameRun ? failed : next;
+}

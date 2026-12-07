@@ -34,7 +34,7 @@ export function PickListSheet({ visible, title, options, selected, onDismiss, on
               accessibilityState={{ selected: isSelected }}
               style={({ pressed }) => [styles.row, isSelected && styles.rowSelected, pressed && styles.pressed]}
             >
-              <Text variant="body" weight={isSelected ? '600' : '500'} color={isSelected ? 'accentCyan' : 'textPrimary'}>
+              <Text variant="body" weight={isSelected ? '600' : '500'} color={isSelected ? 'accentCyan' : 'text'}>
                 {label}
               </Text>
               {isSelected && <Check size={18} color={colors.accentCyan} strokeWidth={2.4} />}

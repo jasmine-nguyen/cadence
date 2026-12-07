@@ -15,7 +15,7 @@ export interface TextProps extends RNTextProps {
   /** Named role from the type scale (defaults to `body`). */
   variant?: TypeRole;
   /** Named color token (defaults to `text`). */
-  color?: ColorName | (string & {});
+  color?: ColorName;
   weight?: '400' | '500' | '600' | '700';
   center?: boolean;
 }
@@ -36,7 +36,6 @@ export function Text({
   style,
   ...rest
 }: TextProps) {
-  const resolvedColor = (colors as Record<string, string>)[color] ?? color;
   const base = typeScale[variant] as TextStyle;
   const { fontSize, lineHeight } = StyleSheet.flatten([base, style]) ?? {};
   const fitLineHeight =
@@ -47,7 +46,7 @@ export function Text({
     <RNText
       style={[
         base,
-        { color: resolvedColor },
+        { color: colors[color] },
         weight ? { fontWeight: weight } : null,
         center ? styles.center : null,
         style,

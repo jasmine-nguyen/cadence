@@ -1,6 +1,8 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { Button } from '@/components';
+import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
+import { ServerError } from '@/api/server';
+import { Button, ServerLoadState } from '@/components';
 // The check-in screen (Expo Router owns app/, so its test lives here).
 import Checkin from '../../../app/checkin';
 
@@ -15,10 +17,12 @@ const mockStore = { signOut: jest.fn() };
 jest.mock('@/state/store', () => ({ useStore: () => mockStore }));
 const mockFetchCheckIn = jest.fn();
 const mockDismissCheckIn = jest.fn();
+const mockStartCheckIn = jest.fn();
 jest.mock('@/api/server', () => ({
   ...jest.requireActual('@/api/server'),
   fetchCheckIn: () => mockFetchCheckIn(),
   dismissCheckIn: () => mockDismissCheckIn(),
+  startCheckIn: () => mockStartCheckIn(),
 }));
 
 const textIn = (node: TestRenderer.ReactTestInstance) =>
@@ -27,12 +31,15 @@ const textIn = (node: TestRenderer.ReactTestInstance) =>
     .map((n) => n.props.children as string)
     .join(' ');
 
+let tree: TestRenderer.ReactTestRenderer | undefined;
+// Unmounted after each test, so a screen still following a re-plan stops polling.
+afterEach(() => act(() => tree?.unmount()));
+
 async function renderCheckin() {
-  let tree!: TestRenderer.ReactTestRenderer;
   await act(async () => {
     tree = TestRenderer.create(<Checkin />);
   });
-  return tree.root;
+  return tree!.root;
 }
 
 // A failed "keep my plan" save keeps her on the check-in and says so, with the questions still there.
@@ -47,4 +54,49 @@ test('the check-in shows its questions and a couldn’t-save message when closin
   expect(textIn(root)).toContain('A niggle or minor injury');
   expect(textIn(root)).toContain("Couldn't save that");
   expect(root.findAllByType(Button).map((b) => b.props.label)).toContain('Adjust my plan');
+});
+
+const due = { checkIn: { due: true, missedInARow: 2 }, latest: null };
+const running = { checkIn: { due: false, missedInARow: 0 }, latest: { status: 'running' } };
+const reshaped = {
+  checkIn: { due: false, missedInARow: 0 },
+  latest: { status: 'done', before: { runs: 4, easyRuns: 2 }, after: { runs: 3, easyRuns: 3 }, goalShiftDays: 0 },
+};
+const tryAgain = (root: TestRenderer.ReactTestInstance) =>
+  act(async () => root.findByType(ServerLoadState).props.onRetry());
+
+// The server may still save the re-plan: a lost reply mustn't say "Nothing was changed".
+test("a lost reply to Adjust my plan says Couldn't reach Cadence, and Try again follows the running re-plan", async () => {
+  mockFetchCheckIn.mockReset().mockResolvedValueOnce(due).mockResolvedValueOnce(running);
+  mockStartCheckIn.mockRejectedValueOnce(new ServerError(503));
+  const root = await renderCheckin();
+  const adjust = root.findAllByType(Button).find((b) => b.props.label === 'Adjust my plan')!;
+  await act(async () => adjust.props.onPress());
+  expect(textIn(root)).toContain("Couldn't reach Cadence");
+  expect(textIn(root)).not.toContain('Nothing was changed');
+
+  await tryAgain(root);
+  expect(textIn(root)).toContain('Reshaping your week');
+});
+
+test('a failed poll says Couldn’t reach Cadence, and Try again shows the re-plan that finished meanwhile', async () => {
+  jest.useFakeTimers();
+  try {
+    mockFetchCheckIn
+      .mockReset()
+      .mockResolvedValueOnce(running)
+      .mockRejectedValueOnce(new AuthError('offline', OFFLINE_MESSAGE))
+      .mockResolvedValueOnce(reshaped);
+    const root = await renderCheckin();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2000);
+    });
+    expect(textIn(root)).toContain("Couldn't reach Cadence");
+
+    await tryAgain(root);
+    expect(textIn(root)).toContain('Plan reshaped for you');
+    expect(textIn(root)).not.toContain("You're on track");
+  } finally {
+    jest.useRealTimers();
+  }
 });

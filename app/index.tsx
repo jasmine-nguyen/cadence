@@ -14,7 +14,8 @@ export default function Index() {
       .then((session) => {
         if (!session) return setAuth({ status: 'signedOut', email: '' });
         setAuth({ status: 'signedIn', email: session.email });
-        void checkAccount();
+        // Offline at start: keep trying, or her settings stay defaults all session.
+        void checkAccount({ untilOnline: true });
       })
       .catch(() => setAuth({ status: 'signedOut', email: '' }));
   }, [auth.status, setAuth, checkAccount]);

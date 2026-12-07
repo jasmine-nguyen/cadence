@@ -145,6 +145,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const signOuts = useRef(0);
   // Every sign-out still clearing a login: a log-in waits for them, so they can't clear or revoke the new one.
   const signingOut = useRef<Promise<unknown>>(Promise.resolve());
+  // Her /me has filled in her settings: until then they're defaults, so a save could overwrite her saved ones.
+  const meApplied = useRef(false);
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
@@ -174,6 +176,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     setAuth({ status: 'signedOut', email: '' });
     signOuts.current += 1;
+    meApplied.current = false;
     latestSave.current = {};
     putSettings(() => seedSettings);
     // The next login on this phone mustn't see her answers or her day.
@@ -195,6 +198,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (me: Me) => {
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
       putSettings((s) => settingsFromMe(me, s));
+      meApplied.current = true;
       setOnboarding((o) => onboardingFromMe(me, o));
       // Reminder on or off: the server then takes the token off whoever used this phone before (never prompts).
       void registerQuietly(false);
@@ -226,6 +230,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const saveSettings = useCallback(
     async (change: Partial<SettingsState>) => {
+      // Defaults on screen (e.g. reminder time) would overwrite her saved settings: fetch them first instead.
+      if (!meApplied.current) {
+        void checkAccount();
+        Alert.alert("Couldn't save", 'Check your connection and try again.');
+        return;
+      }
       const keys = Object.keys(change) as (keyof SettingsState)[];
       const previous = settingsNow.current;
       const mine: Partial<Record<keyof SettingsState, number>> = {};
@@ -259,7 +269,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         Alert.alert("Couldn't save", 'Check your connection and try again.');
       }
     },
-    [putSettings, signOut],
+    [putSettings, signOut, checkAccount],
   );
 
   const loadToday = useCallback(async () => {
@@ -273,6 +283,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTodayState(reply.state);
       // Settings' COROS row follows the newest sync time, not the one /me had at app start.
       if (reply.state !== 'empty') putSettings((s) => ({ ...s, corosSyncedAt: reply.corosSyncedAt ?? null }));
+      // The server is back after a /me that failed (e.g. a 5xx at start): try it once more.
+      if (!meApplied.current) void checkAccount();
     } catch (e) {
       if (loginRefused(e)) {
         await signOut();
@@ -282,7 +294,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTodayLoadFailed(true);
       setTodayState('error');
     }
-  }, [signOut, putSettings]);
+  }, [signOut, putSettings, checkAccount]);
 
   const logIn = useCallback(
     async (email: string, password: string) => {
