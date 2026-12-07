@@ -49,9 +49,6 @@ export interface PlanState {
   /** The goal this plan was built for. Owned by the plan, not the onboarding
    *  answers, which "What's next?" rewrites for the next plan. */
   goalType: GoalType;
-  /** The weekly split this plan was built with (rules: `src/state/weeklySplit.ts`). */
-  runDaysPerWeek: number;
-  strengthDaysPerWeek: number;
   progress: PlanProgress;
   week: WeekDay[];
 }

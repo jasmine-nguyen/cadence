@@ -4,8 +4,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Screen, FooterScreen, Text, Button, BackButton, CodeInput, TextField } from '@/components';
 import { Lock } from '@/components/icons';
 import {
-  AuthError,
   confirmForgotPassword,
+  isOffline,
   confirmSignUp,
   forgotPassword,
   resendCode,
@@ -26,7 +26,7 @@ export default function Verify() {
   const router = useRouter();
   const { purpose } = useLocalSearchParams<{ purpose?: 'signup' | 'reset' }>();
   const reset = purpose === 'reset';
-  const { auth, setAuth, logIn } = useStore();
+  const { auth, setAuth, logIn, checkAccount } = useStore();
   const { email, pendingPassword } = auth;
 
   const [code, setCode] = useState('');
@@ -67,9 +67,10 @@ export default function Verify() {
         await logIn(email, pendingPassword);
       } catch (e) {
         // Logged in but offline for the account check: onboarding doesn't need the server yet.
-        const offline = e instanceof AuthError && e.kind === 'offline';
-        if (!offline || !(await restoreSession())) throw e;
+        if (!isOffline(e) || !(await restoreSession())) throw e;
         setAuth({ status: 'signedIn', email });
+        // Her first /me creates her account on the server, which saving her logins in step 4 needs.
+        void checkAccount({ untilOnline: true });
       }
       router.replace('/onboarding');
     } catch (e) {

@@ -3,7 +3,7 @@ import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
 import { TextField, SegmentedControl, FieldLabel } from '@/components';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
-import { AGE_RANGE, profileNumber } from '@/features/onboarding/planGeneration';
+import { AGE_RANGE, PROFILE_NUMBER_MAX, profileNumber } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
 import { Sex } from '@/state/types';
 import { spacing } from '@/theme';
@@ -36,7 +36,8 @@ function NumberField({
   const { onboarding, setOnboarding } = useStore();
   const [text, setText] = useState(() => String(onboarding.profile[field] ?? ''));
   const refused = text.trim() !== '' && profileNumber(field, text) === undefined;
-  const hint = field === 'age' ? `Enter an age from ${AGE_RANGE.min} to ${AGE_RANGE.max}` : 'Enter a number';
+  const hint =
+    field === 'age' ? `Enter an age from ${AGE_RANGE.min} to ${AGE_RANGE.max}` : `Enter a number up to ${PROFILE_NUMBER_MAX}`;
   return (
     <TextField
       style={style}

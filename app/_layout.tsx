@@ -2,6 +2,7 @@ import React, { useCallback, useEffect } from 'react';
 import { DarkTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { shouldGoToLogin } from '@/auth/signedOutRedirect';
 import { useReminderTap } from '@/notifications/pushRegistration';
 import { StoreProvider, useStore } from '@/state/store';
 import { colors } from '@/theme';
@@ -20,16 +21,21 @@ const navTheme = {
   },
 };
 
-/** Back to Login whenever the login ends while a tab is showing (Sign out, refused account, expired login). */
+/**
+ * Back to Login whenever the login ends on any screen past the start screen (Sign out, refused account, expired
+ * login), closing modals first so nothing signed-in stays underneath.
+ */
 function SignedOutRedirect() {
   const { auth } = useStore();
   const segments = useSegments();
   const router = useRouter();
-  const onTabs = segments[0] === '(tabs)';
+  const goToLogin = shouldGoToLogin(segments, auth.status);
 
   useEffect(() => {
-    if (auth.status === 'signedOut' && onTabs) router.replace('/login');
-  }, [auth.status, onTabs, router]);
+    if (!goToLogin) return;
+    if (router.canDismiss()) router.dismissAll();
+    router.replace('/login');
+  }, [goToLogin, router]);
 
   return null;
 }

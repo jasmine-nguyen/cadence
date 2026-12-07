@@ -60,6 +60,11 @@ const ERRORS: Record<string, { kind: AuthErrorKind; message: string | null }> = 
 
 export const OFFLINE_MESSAGE = "Can't reach Cadence. Check your connection.";
 
+/** The call never reached Cognito or the app's server (no connection), as opposed to a refusal or a server error. */
+export function isOffline(e: unknown): boolean {
+  return e instanceof AuthError && e.kind === 'offline';
+}
+
 async function callCognito<T>(action: string, body: object): Promise<T> {
   let res: Response;
   try {

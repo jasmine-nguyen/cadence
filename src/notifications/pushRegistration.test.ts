@@ -1,7 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { savePushToken } from '@/api/server';
-import { registerForReminders, useReminderTap } from '@/notifications/pushRegistration';
+import { forgetPushToken, registerForReminders, useReminderTap } from '@/notifications/pushRegistration';
 import { notificationsModule as notifications, permission, PUSH_TOKEN, tappedNotification } from '@/test-support/notifications';
 
 jest.mock('expo-notifications', () => require('@/test-support/notifications').notificationsModule);
@@ -24,6 +24,24 @@ test.each([
 
   expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(prompted ? 1 : 0);
   expect(jest.mocked(savePushToken).mock.calls).toEqual(result === 'registered' ? [[PUSH_TOKEN]] : []);
+});
+
+test('forgetting the token gives up waiting after 5 s, so a stalled server never holds up sign out', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.mocked(savePushToken).mockReturnValueOnce(new Promise(() => {}));
+    let settled = false;
+    const forgetting = forgetPushToken().then(() => {
+      settled = true;
+    });
+    await jest.advanceTimersByTimeAsync(4999);
+    expect(settled).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await forgetting;
+    expect(jest.mocked(savePushToken).mock.calls).toEqual([[null]]);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('a tapped reminder opens Today once, only when ready, and other notifications open nothing', async () => {

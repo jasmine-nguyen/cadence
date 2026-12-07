@@ -109,11 +109,11 @@ export default function Generating() {
     if (state !== 'done') return;
     if (!activated.current) {
       // Keeps the seeded tab parts in step until they read the real plan (CAD-48).
-      activateNewPlan(goal, runDays, 0);
+      activateNewPlan(goal);
       activated.current = true;
     }
     if (!notSynced) void openToday();
-  }, [state, notSynced, activateNewPlan, openToday, goal, runDays]);
+  }, [state, notSynced, activateNewPlan, openToday, goal]);
 
   if (state === 'planExists' || state === 'accountsMissing') {
     return (
