@@ -86,9 +86,16 @@ def _run_seconds(workout: dict) -> int:
                for block in workout["blocks"])
 
 
+def _whole_minutes(seconds: float) -> int:
+    """Seconds as whole minutes, rounded as every minute in the situation is (`round`, in plan_adjustment): each
+    minute cap or planned value is compared with the reply's minutes rounded this way, never with its raw seconds,
+    so a copy of the run a cap came from always passes."""
+    return round(seconds / 60)
+
+
 def _run_minutes(workout: dict) -> int:
     """A planner workout's running minutes (`_run_seconds`), rounded as the saved run's `run_min` is."""
-    return round(_run_seconds(workout) / 60)
+    return _whole_minutes(_run_seconds(workout))
 
 
 def _volume_limit(baseline_s: float) -> float:
@@ -263,7 +270,7 @@ def check_new_plan(reply, goal: dict) -> list[str]:
 def _saved_minutes(workout: dict) -> int:
     """The run's minutes as saved: the saved run takes its length from the blocks, so a short `duration_min` can't
     hide longer blocks."""
-    return max(workout["duration_min"], round(block_seconds(workout["blocks"]) / 60))
+    return max(workout["duration_min"], _whole_minutes(block_seconds(workout["blocks"])))
 
 
 def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None = None) -> tuple[dict, set]:
@@ -504,14 +511,12 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{where}: was skipped; leave it free")
         if workout["session_type"] in (*_EASY_ONLY_REFUSED_TYPES, "strength"):
             problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
-        total_s = block_seconds(workout["blocks"])
-        cap = rules["longest_run_min"]
-        if total_s > cap * 60:
-            problems.append(f"{where}: {round(total_s / 60)} min; at most {cap}, this week's longest run")
-        run_cap = rules["longest_run_run_min"]
-        if _run_seconds(workout) > run_cap * 60:
-            problems.append(f"{where}: {_run_minutes(workout)} running min; at most {run_cap}, this week's longest "
-                            "run's")
+        minutes, cap = _whole_minutes(block_seconds(workout["blocks"])), rules["longest_run_min"]
+        if minutes > cap:
+            problems.append(f"{where}: {minutes} min; at most {cap}, this week's longest run")
+        run_minutes, run_cap = _run_minutes(workout), rules["longest_run_run_min"]
+        if run_minutes > run_cap:
+            problems.append(f"{where}: {run_minutes} running min; at most {run_cap}, this week's longest run's")
     moved = [{"date": (_date(run["date"]) + timedelta(days=shift)).isoformat(), "session_type": "run",
               "duration_min": run["duration_min"], "run_min": run["run_min"]} for run in check_in["runs_from_restart"]]
     with_strength = workouts + moved + situation.get("strength_days", [])
@@ -526,12 +531,13 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         if not _run_dates(days):
             problems.append(f"{name}: no runs; a restart week needs at least one")
         runs = [w for w in days if w["session_type"] not in NON_RUN_SESSION_TYPES]
-        week_s, week_run_s = sum(block_seconds(w["blocks"]) for w in runs), sum(_run_seconds(w) for w in runs)
-        if week_s > _volume_limit(baseline_min * 60):
-            problems.append(f"{name}: {round(week_s / 60)} min after {baseline_min} this week; over the 10% rule "
+        week_min = _whole_minutes(sum(block_seconds(w["blocks"]) for w in runs))
+        week_run_min = _whole_minutes(sum(_run_seconds(w) for w in runs))
+        if week_min * 60 > _volume_limit(baseline_min * 60):
+            problems.append(f"{name}: {week_min} min after {baseline_min} this week; over the 10% rule "
                             "(20% while under 60 min a week)")
-        if week_run_s > _volume_limit(baseline_run_min * 60):
-            problems.append(f"{name}: {round(week_run_s / 60)} running min after {baseline_run_min} this week; over "
+        if week_run_min * 60 > _volume_limit(baseline_run_min * 60):
+            problems.append(f"{name}: {week_run_min} running min after {baseline_run_min} this week; over "
                             "the 10% rule (20% while under 60 min a week)")
         problems += _weekly_split_problems(name, days, rules["run_days"], situation["weekly_split"]["strength_days"],
                                            full=False)

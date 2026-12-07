@@ -21,7 +21,7 @@ from backend.workout_steps import coros_steps
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
-from tests.support.core_rows import plan_week_row
+from tests.support.core_rows import plan_week_row, push_tokens
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
@@ -1196,14 +1196,10 @@ def test_her_phone_registers_for_reminders_and_sign_out_clears_it_without_the_to
     def put(body, claims=None):
         return handle_request(database, "PUT", "/me/push-token", claims or _claims(sub), body, INVITED)
 
-    def saved_token():
-        [row] = database.execute("SELECT push_token FROM users WHERE id = ?", (sub,))
-        return row["push_token"]
-
     saved = put({"token": token})
     assert saved.status == 204
     assert token not in repr(saved.body)
-    assert saved_token() == token
+    assert push_tokens(database, sub) == [token]
     assert _me(database, sub) == before  # the token is never in her profile
 
     refused = [
@@ -1219,12 +1215,48 @@ def test_her_phone_registers_for_reminders_and_sign_out_clears_it_without_the_to
         response = put(body, claims)
         assert response.status == status, case
         assert "abc" not in repr(response.body) and "other" not in repr(response.body), case
-    assert saved_token() == token
+    assert push_tokens(database, sub) == [token]
 
+    # An older app's sign-out sends null: every one of her phones stops.
+    second_phone = "ExponentPushToken[secondPhone]"
+    assert put({"token": second_phone}).status == 204
+    assert push_tokens(database, sub) == [token, second_phone]
     cleared = put({"token": None})
     assert cleared.status == 204
-    assert saved_token() is None
+    assert push_tokens(database, sub) == []
     assert _users(database) == [{"id": sub, "email": JAS_EMAIL}]
+
+
+def test_signing_out_on_one_phone_forgets_only_that_phone_and_never_another_persons(backend_db):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    partner_email = "partner@example.test"
+    invited = frozenset({JAS_EMAIL, partner_email})
+    jas, partner = new_id(), new_id()
+    phone, tablet, partner_phone = (f"ExponentPushToken[{name}]" for name in ("phone", "tablet", "partnerPhone"))
+
+    def call(method, path, sub, email, body):
+        return handle_request(database, method, path, _claims(sub, email=email), body, invited)
+
+    for sub, email in ((jas, JAS_EMAIL), (partner, partner_email)):  # first /me creates the row
+        assert call("GET", "/me", sub, email, None).status == 200
+    for sub, email, token in ((jas, JAS_EMAIL, phone), (jas, JAS_EMAIL, tablet), (partner, partner_email, partner_phone)):
+        assert call("PUT", "/me/push-token", sub, email, {"token": token}).status == 204
+
+    forgotten = call("POST", "/me/push-token/forget", jas, JAS_EMAIL, {"token": phone})
+    assert (forgotten.status, forgotten.body) == (204, None)
+    assert push_tokens(database, jas) == [tablet]
+
+    # Her partner's phone, or one never registered, is left alone and the reply is the same.
+    for token in (partner_phone, "ExponentPushToken[unknown]"):
+        assert call("POST", "/me/push-token/forget", jas, JAS_EMAIL, {"token": token}).status == 204
+    assert (push_tokens(database, jas), push_tokens(database, partner)) == ([tablet], [partner_phone])
+
+    for case, body in [("null", {"token": None}), ("not an Expo token", {"token": "phone"}), ("no token key", {}),
+                       ("not an object", [tablet])]:
+        refused = call("POST", "/me/push-token/forget", jas, JAS_EMAIL, body)
+        assert (refused.status, refused.body) == (400, {"error": "bad push token"}), case
+    assert push_tokens(database, jas) == [tablet]
 
 
 def test_a_phone_registered_on_a_second_login_takes_its_token_off_the_first_so_reminders_never_cross_accounts(backend_db):
@@ -1239,22 +1271,21 @@ def test_a_phone_registered_on_a_second_login_takes_its_token_off_the_first_so_r
         return handle_request(database, "PUT", "/me/push-token", _claims(sub, email=email), {"token": token}, invited)
 
     def saved_tokens():
-        rows = database.execute("SELECT id, push_token FROM users")
-        return {row["id"]: row["push_token"] for row in rows}
+        return {sub: push_tokens(database, sub) for sub in (jas, partner)}
 
     for sub, email in ((jas, JAS_EMAIL), (partner, partner_email)):  # first /me creates the row
         assert handle_request(database, "GET", "/me", _claims(sub, email=email), None, invited).status == 200
     assert put(jas, JAS_EMAIL, shared_phone).status == 204
     assert put(partner, partner_email, partner_phone).status == 204
-    assert saved_tokens() == {jas: shared_phone, partner: partner_phone}
+    assert saved_tokens() == {jas: [shared_phone], partner: [partner_phone]}
 
     # Jas never signed out on the shared phone; her partner signs in on it.
     assert put(partner, partner_email, shared_phone).status == 204
-    assert saved_tokens() == {jas: None, partner: shared_phone}
+    assert saved_tokens() == {jas: [], partner: [partner_phone, shared_phone]}
 
     # Re-registering the same token on the same login keeps it.
     assert put(partner, partner_email, shared_phone).status == 204
-    assert saved_tokens() == {jas: None, partner: shared_phone}
+    assert saved_tokens() == {jas: [], partner: [partner_phone, shared_phone]}
 
 
 def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past_them(backend_db):

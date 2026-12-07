@@ -125,7 +125,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0014_create_daily_signals.sql, 0015_create_period_starts.sql, 0016_create_shoes.sql,"
         " 0017_create_exercise_catalog.sql, 0018_add_benchmark_distance_to_workouts.sql,"
         " 0019_create_strength_workouts.sql, 0020_create_strength_pushes.sql, 0021_create_account_logins.sql,"
-        " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql",
+        " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -435,6 +435,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0021_create_account_logins.sql",
         "0022_add_claimed_at_to_check_ins.sql",
         "0023_add_heart_rate_to_users.sql",
+        "0024_create_push_tokens.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -692,7 +693,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         "0014_create_daily_signals.sql", "0015_create_period_starts.sql", "0016_create_shoes.sql",
         "0017_create_exercise_catalog.sql", "0018_add_benchmark_distance_to_workouts.sql",
         "0019_create_strength_workouts.sql", "0020_create_strength_pushes.sql", "0021_create_account_logins.sql",
-        "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql"]
+        "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql"]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [
@@ -701,19 +702,24 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
     ]
 
 
-def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(backend_db, tmp_path):
-    # Jas's row holds the values her bands were built from; anyone else starts without (no heart-rate targets).
-    database = backend_db[0]
+def _apply_migrations_before(database, tmp_path, name):
+    """Apply every real migration numbered before `name`, as a database that hasn't had it yet."""
     before = tmp_path / "migrations"
     before.mkdir()
     for path in db.MIGRATIONS_DIR.glob("*.sql"):
-        if path.name != "0023_add_heart_rate_to_users.sql":
+        if path.name < name:
             (before / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     db.apply_migrations(database, before)
+
+
+def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(backend_db, tmp_path):
+    # Jas's row holds the values her bands were built from; anyone else starts without (no heart-rate targets).
+    database = backend_db[0]
+    _apply_migrations_before(database, tmp_path, "0023_add_heart_rate_to_users.sql")
     jas, partner = "d95e34e8-9031-707a-8147-2f934cfad0f0", _new_id()
     database.batch([_user(jas), _user(partner)])
 
-    assert db.apply_migrations(database) == ["0023_add_heart_rate_to_users.sql"]
+    assert db.apply_migrations(database)[0] == "0023_add_heart_rate_to_users.sql"
 
     rows = database.execute("SELECT id, lthr_bpm, max_hr_bpm FROM users")
     assert {row["id"]: (row["lthr_bpm"], row["max_hr_bpm"]) for row in rows} == {
@@ -721,6 +727,23 @@ def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(ba
     for lthr, max_hr in [(160, 160), (90, 169), (153, 240)]:
         with pytest.raises((sqlite3.IntegrityError, db.TursoSqlError)):
             database.execute("UPDATE users SET lthr_bpm = ?, max_hr_bpm = ? WHERE id = ?", (lthr, max_hr, partner))
+
+
+def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes_theirs_along(backend_db, tmp_path):
+    database = backend_db[0]
+    _apply_migrations_before(database, tmp_path, "0024_create_push_tokens.sql")
+    jas, partner, no_phone = _new_id(), _new_id(), _new_id()
+    database.batch([_user(jas), _user(partner), _user(no_phone)])
+    for user_id, token in ((jas, "ExponentPushToken[jas]"), (partner, "ExponentPushToken[partner]")):
+        database.execute("UPDATE users SET push_token = ? WHERE id = ?", (token, user_id))
+
+    assert db.apply_migrations(database) == ["0024_create_push_tokens.sql"]
+
+    rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
+    assert [(row["token"], row["user_id"]) for row in rows] == [
+        ("ExponentPushToken[jas]", jas), ("ExponentPushToken[partner]", partner)]
+    database.execute("DELETE FROM users WHERE id = ?", (partner,))
+    assert [row["user_id"] for row in database.execute("SELECT user_id FROM push_tokens")] == [jas]
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):
