@@ -87,7 +87,7 @@ export function PausedBanner({
         </Text>
       </View>
       <Text variant="bodySmall" color="textSecondary" style={styles.pausedCopy}>
-        No workouts scheduled while you're paused.{pausedAt ? ` Paused on ${pausedAt}.` : ''} Resume any
+        No plan workouts while you're paused (runs you added are listed on Plan).{pausedAt ? ` Paused on ${pausedAt}.` : ''} Resume any
         time and we'll pick up where you left off, shifting the remaining weeks forward.
       </Text>
       {onResume ? <Button label="Resume plan" onPress={onResume} loading={busy} style={styles.resumeBtn} /> : null}
