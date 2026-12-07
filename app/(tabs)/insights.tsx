@@ -77,7 +77,7 @@ export default function Insights() {
                       }
                     : null
                 }
-                easyPct={easyEffort.dataReady ? easyEffort.pct : null}
+                easy={easyEffort}
               />
             </>
           }

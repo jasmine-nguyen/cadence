@@ -165,6 +165,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const patchQueue = useRef<Promise<void> | null>(null);
   // A failed save's /me re-read hasn't reached the server yet: the next Today load or Settings focus tries again.
   const rereadOwed = useRef(false);
+  // Number every /me request (reads and saves) and every /today read: only the newest read's reply is shown, so a
+  // slow one started before a change or a save can't put the old values back.
+  const latestMe = useRef(0);
+  const latestToday = useRef(0);
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
@@ -231,10 +235,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     async ({ untilOnline = false }: { untilOnline?: boolean } = {}) => {
       const started = signOuts.current;
       for (;;) {
+        const n = ++latestMe.current;
         try {
           const me = await fetchMe();
           // Signed out while waiting: keep the email and settings cleared, even once someone else has logged in.
-          if (signOuts.current === started) applyMe(me);
+          // A newer /me request on its way (a read or a save) owns the outcome.
+          if (signOuts.current === started && n === latestMe.current) applyMe(me);
           return;
         } catch (e) {
           // Offline or a server hiccup keeps her logged in.
@@ -281,7 +287,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       putSettings((s) => ({ ...s, ...change }));
       const started = signOuts.current;
       // Signed out while waiting its turn: send nothing, or it could land on the next person's account.
-      const send = () => (signOuts.current === started ? updateMe(patch) : null);
+      const send = () => {
+        if (signOuts.current !== started) return null;
+        latestMe.current += 1; // a /me read started before this save mustn't show the values it replaces
+        return updateMe(patch);
+      };
       const sent = patchQueue.current ? patchQueue.current.then(send) : send();
       const settled = Promise.resolve(sent).then(() => {}, () => {});
       patchQueue.current = settled;
@@ -320,11 +330,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const loadToday = useCallback(async () => {
+    const n = ++latestToday.current;
     try {
       const started = signOuts.current;
       const reply = await fetchToday();
-      // Signed out while waiting: keep Today cleared.
-      if (signOuts.current !== started) return;
+      // Signed out while waiting: keep Today cleared. A newer load on its way shows its own reply.
+      if (signOuts.current !== started || n !== latestToday.current) return;
       setToday(reply);
       setTodayLoadFailed(false);
       setTodayState(reply.state);
@@ -338,6 +349,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         await signOut();
         return;
       }
+      if (n !== latestToday.current) return;
       // Keep the last reply: the error view still shows today's run from it.
       setTodayLoadFailed(true);
       setTodayState('error');
@@ -349,6 +361,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const tokens = await signIn(email, password);
       await signingOut.current;
       await saveSession(email, tokens);
+      latestMe.current += 1; // an older account check's reply mustn't show over hers
       try {
         const me = await fetchMe();
         setAuth({ status: 'signedIn', email: me.email });

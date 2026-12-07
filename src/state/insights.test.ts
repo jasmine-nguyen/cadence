@@ -1,4 +1,4 @@
-import { benchmarkCard, consistencyCard, easyNote, readinessLabel, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
+import { benchmarkCard, consistencyCard, easyLockedNote, easyNote, readinessLabel, shoeCard, volumeBars, volumeDelta } from '@/state/insights';
 
 describe('shoe card', () => {
   it('never nudges or breaks the bar when no limit above 0 is saved', () => {
@@ -57,6 +57,15 @@ describe('easy effort and recovery text', () => {
     expect(easyNote(80)).toEqual({ label: 'Kept easy — nice', tone: 'good' });
     expect(easyNote(100)).toEqual({ label: 'Kept easy — nice', tone: 'good' });
     expect(easyNote(79)).toEqual({ label: 'A bit hard — ease off', tone: 'caution' });
+  });
+
+  // Without her heart-rate values the share never fills, so it mustn't wait for a run; an older server sends no reason.
+  it('says why easy effort has no share: no heart-rate values, else no easy runs yet', () => {
+    expect(easyLockedNote({ dataReady: false, reason: 'no_heart_rate' })).toBe(
+      'Needs your heart-rate values to show easy effort',
+    );
+    expect(easyLockedNote({ dataReady: false, reason: 'no_runs' })).toBe('No easy runs yet this week');
+    expect(easyLockedNote({ dataReady: false })).toBe('No easy runs yet this week');
   });
 
   it('labels readiness, with a muted pill when there is no recent watch data', () => {

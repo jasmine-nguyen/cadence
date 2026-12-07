@@ -22,6 +22,7 @@ import type { SettingsState } from "@/state/types";
 import { StoreProvider, useStore } from "@/state/store";
 import { replyWith, restoreFetch } from "@/test-support/cognito";
 import { meReply } from "@/test-support/server";
+import { pending } from "@/test-support/pending";
 import { planGenerationRequest } from "@/features/onboarding/planGeneration";
 // The start screen (Expo Router owns app/, so its test lives here with the store it starts).
 import Index from "../../app/index";
@@ -58,17 +59,6 @@ const mockUpdateMe = updateMe as jest.MockedFunction<typeof updateMe>;
 const mockSavePushToken = savePushToken as jest.MockedFunction<
   typeof savePushToken
 >;
-
-/** A reply the test settles by hand, to put replies in any order. */
-function pending<T>() {
-  let resolve!: (v: T) => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 let store: ReturnType<typeof useStore>;
 function Probe() {
@@ -271,6 +261,60 @@ test("a Today reply that arrives after sign out is dropped", async () => {
     await load;
   });
   expect(store.today).toBeNull();
+});
+
+// A slow Today load started before a change (e.g. a move or Mark done, then its reload) must not put the old day back.
+test.each([
+  ["a reply", (old: ReturnType<typeof pending<Response>>) =>
+    old.resolve({ ok: true, status: 200, json: async () => ({ state: "empty" }) } as Response)],
+  ["a failure", (old: ReturnType<typeof pending<Response>>) => old.reject(new TypeError("Network request failed"))],
+])("an older Today load whose %s lands after the newer one is ignored", async (_kind, settleOld) => {
+  await signedInWith({});
+  const older = pending<Response>();
+  const newer = pending<Response>();
+  globalThis.fetch = jest
+    .fn()
+    .mockReturnValueOnce(older.promise)
+    .mockReturnValueOnce(newer.promise) as unknown as typeof fetch;
+  let first!: Promise<void>;
+  let second!: Promise<void>;
+  act(() => {
+    first = store.loadToday();
+    second = store.loadToday();
+  });
+  await act(async () => {
+    newer.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({ state: "planned", workout: null, corosSyncedAt: null }),
+    } as Response);
+    await second;
+  });
+  await act(async () => {
+    settleOld(older);
+    await first;
+  });
+  expect(store.todayState).toBe("planned");
+  expect(store.todayLoadFailed).toBe(false);
+});
+
+// An account check started before a save (e.g. a re-read at start) must not show the value the save replaced.
+test("an older /me read that lands after a settings save keeps the saved value", async () => {
+  await signedInWith({});
+  const late = pending<Me>();
+  mockFetchMe.mockReturnValueOnce(late.promise);
+  let check!: Promise<void>;
+  act(() => {
+    check = store.checkAccount();
+  });
+  mockUpdateMe.mockResolvedValueOnce(meReply({ units: "mi" }));
+  await act(async () => store.saveSettings({ units: "mi" }));
+
+  await act(async () => {
+    late.resolve(meReply({ units: "km" }));
+    await check;
+  });
+  expect(store.settings.units).toBe("mi");
 });
 
 test("[A6] logging in loads her saved settings", async () => {

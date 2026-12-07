@@ -201,6 +201,12 @@ test('usePlanGeneration shows plan exists, accounts missing, failure with retry,
   mockStart.mockRejectedValueOnce(new ServerError(409, 'accounts not connected'));
   await renderGeneration();
   expect(result.current.state).toBe('accountsMissing');
+  unmount();
+
+  // A check-in re-plan still running says so, not "Couldn't build your plan".
+  mockStart.mockRejectedValueOnce(new ServerError(409, 'check-in running'));
+  await renderGeneration();
+  expect(result.current.state).toBe('checkInRunning');
 });
 
 // [A1] The screen picks its copy by why it failed: a failed build says "Couldn't build your plan",

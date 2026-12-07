@@ -3,8 +3,8 @@ import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Text, SegmentedProgress } from '@/components';
 import { Flame, ChevronUp, ChevronDown, Lock, Clock, Shoe } from '@/components/icons';
-import { easyNote, readinessLabel } from '@/state/insights';
-import type { DeltaDirection, Recovery, ShoeView, Tone } from '@/state/insights';
+import { easyLockedNote, easyNote, readinessLabel } from '@/state/insights';
+import type { DeltaDirection, EasyEffort, Recovery, ShoeView, Tone } from '@/state/insights';
 import { colors, radius as radii, alpha } from '@/theme';
 import type { ColorToken } from '@/theme';
 
@@ -100,11 +100,11 @@ export interface VolumeView {
 }
 
 /**
- * Weekly volume + Easy effort (two-up). Null volume shows that half locked; a null easy share (no easy run
- * with a heart rate yet this week) says so, unlocked, since it fills again on the next run.
+ * Weekly volume + Easy effort (two-up). Null volume shows that half locked; Easy effort without a share says why
+ * (`easyLockedNote`), unlocked, since with her heart-rate values it fills again on the next run.
  */
-export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; easyPct: number | null }) {
-  const note = easyPct === null ? null : easyNote(easyPct);
+export function VolumeEasyRow({ volume, easy }: { volume: VolumeView | null; easy: EasyEffort }) {
+  const note = easy.dataReady ? easyNote(easy.pct) : null;
   return (
     <View style={styles.twoUp}>
       {volume === null ? (
@@ -140,14 +140,10 @@ export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; 
         <Text variant="meta" weight="600" color="textSecondary">
           Easy effort
         </Text>
-        {easyPct === null || note === null ? (
-          <Text variant="meta" color="textMuted" style={styles.easyNote}>
-            No easy runs yet this week
-          </Text>
-        ) : (
+        {easy.dataReady && note ? (
           <>
             <Text style={styles.metricBig}>
-              {easyPct}
+              {easy.pct}
               <Text variant="meta" color="textMuted" style={styles.unit}>
                 {' %'}
               </Text>
@@ -160,10 +156,14 @@ export function VolumeEasyRow({ volume, easyPct }: { volume: VolumeView | null; 
                 colors={[colors.accentGreen, colors.accentCyan]}
                 start={{ x: 0, y: 0.5 }}
                 end={{ x: 1, y: 0.5 }}
-                style={[styles.meterFill, { width: `${easyPct}%` }]}
+                style={[styles.meterFill, { width: `${easy.pct}%` }]}
               />
             </View>
           </>
+        ) : (
+          <Text variant="meta" color="textMuted" style={styles.easyNote}>
+            {easyLockedNote(easy)}
+          </Text>
         )}
         <Text variant="meta" color="textMuted" style={styles.caption}>
           by average heart rate

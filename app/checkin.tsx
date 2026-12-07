@@ -132,6 +132,8 @@ export default function Checkin() {
   const mounted = useRef(true);
   // This screen started or followed a re-plan: a reload then shows how it ended, not "on track".
   const followed = useRef(false);
+  // Numbers each load: only the newest one's reply shows (Try again tapped twice).
+  const latestLoad = useRef(0);
 
   const failed = useCallback(
     async (e: unknown, fallback: Phase) => {
@@ -142,10 +144,11 @@ export default function Checkin() {
   );
 
   const load = useCallback(async () => {
+    const n = ++latestLoad.current;
     setPhase({ name: 'loading' });
     try {
       const { checkIn, latest } = await fetchCheckIn();
-      if (!mounted.current) return;
+      if (!mounted.current || n !== latestLoad.current) return;
       if (latest?.status === 'running') {
         followed.current = true;
         setPhase({ name: 'running' });
@@ -155,7 +158,7 @@ export default function Checkin() {
       else if (checkIn?.due) setPhase({ name: 'prompt', missed: checkIn.missedInARow });
       else setPhase({ name: 'notDue' });
     } catch (e) {
-      await failed(e, { name: 'error' });
+      if (loginRefused(e) || n === latestLoad.current) await failed(e, { name: 'error' });
     }
   }, [failed]);
 
