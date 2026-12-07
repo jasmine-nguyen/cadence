@@ -194,6 +194,32 @@ def test_a_failed_add_raises_and_a_rerun_finishes_the_sync(backend_db, monkeypat
     assert sync_calendar(database, CREDS, user_id, melbourne_today()).keep == [(melbourne_day(1), "Cadence · Easy run · 30 min")]
 
 
+def test_an_added_entry_keeps_its_name_when_a_later_write_in_the_sync_fails(backend_db, monkeypatch):
+    # Else the next night can't match her run to tomorrow's entry and saves it missed.
+    from backend.calendar_sync import sync_calendar
+    from backend.coros_client import CorosSession, CorosWriteError
+
+    database = backend_db[0]
+    user_id = _two_runs(database)
+    FakeCorosCalendar().install(monkeypatch)
+    session = CorosSession(CREDS)
+    schedule_run = session.schedule_run
+
+    def second_add_fails(day, name, steps):
+        if session.list_cadence_workouts(melbourne_today(), melbourne_today() + timedelta(days=7)):
+            raise CorosWriteError("schedule failed")
+        schedule_run(day, name, steps)
+
+    monkeypatch.setattr(session, "schedule_run", second_add_fails)
+
+    with pytest.raises(CorosWriteError):
+        sync_calendar(database, CREDS, user_id, melbourne_today(), coros=session)
+
+    names = {row["scheduled_date"]: row["coros_name"]
+             for row in database.execute("SELECT scheduled_date, coros_name FROM workouts")}
+    assert names == {melbourne_day(1): "Cadence · Easy run · 30 min", melbourne_day(2): None}
+
+
 def test_cli_failure_exits_1_without_showing_the_error_text(monkeypatch, capsys, fake_turso):
     url, _ = fake_turso(TOKEN)
     secrets = dict(CREDS, TURSO_DATABASE_URL=url, TURSO_AUTH_TOKEN=TOKEN)
