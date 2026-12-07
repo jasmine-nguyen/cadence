@@ -5,6 +5,7 @@ import { AuthError, OFFLINE_MESSAGE } from "@/auth/cognito";
 import { clearSession, restoreSession, saveSession } from "@/auth/session";
 import {
   fetchMe,
+  forgetPhonePushToken,
   Me,
   savePushToken,
   ServerError,
@@ -42,6 +43,7 @@ jest.mock("@/api/server", () => ({
   fetchMe: jest.fn(),
   updateMe: jest.fn(),
   savePushToken: jest.fn(async () => {}),
+  forgetPhonePushToken: jest.fn(async () => {}),
 }));
 jest.mock(
   "expo-secure-store",
@@ -59,6 +61,7 @@ const mockUpdateMe = updateMe as jest.MockedFunction<typeof updateMe>;
 const mockSavePushToken = savePushToken as jest.MockedFunction<
   typeof savePushToken
 >;
+const mockForgetPhonePushToken = jest.mocked(forgetPhonePushToken);
 
 let store: ReturnType<typeof useStore>;
 function Probe() {
@@ -388,8 +391,9 @@ test.each([
 
 test("a sign-out still clearing when the next person logs in can't clear or revoke their login", async () => {
   await signedInWith({});
+  notifications.getPermissionsAsync.mockResolvedValueOnce(permission("granted"));
   const forget = pending<void>();
-  mockSavePushToken.mockReturnValueOnce(forget.promise);
+  mockForgetPhonePushToken.mockReturnValueOnce(forget.promise);
   const order: string[] = [];
   jest.mocked(clearSession).mockImplementationOnce(async (lastCalls) => {
     await lastCalls?.();
@@ -828,8 +832,9 @@ test("sign out empties the keychain before reminders stop, and a login meanwhile
   jest.mocked(saveSession).mockImplementationOnce(realSession.saveSession);
   await signedInWith({});
   await realSession.saveSession("a@example.test", { idToken: "id-a", refreshToken: "refresh-a", expiresIn: 3600 });
+  notifications.getPermissionsAsync.mockResolvedValueOnce(permission("granted"));
   const forget = pending<void>();
-  mockSavePushToken.mockReturnValueOnce(forget.promise);
+  mockForgetPhonePushToken.mockReturnValueOnce(forget.promise);
 
   let signingOut!: Promise<void>;
   act(() => {
@@ -839,7 +844,8 @@ test("sign out empties the keychain before reminders stop, and a login meanwhile
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   // Killed now, the next start opens Login, not her account.
-  expect(mockSavePushToken).toHaveBeenCalledWith(null);
+  expect(mockForgetPhonePushToken.mock.calls).toEqual([[PUSH_TOKEN]]);
+  expect(mockSavePushToken).not.toHaveBeenCalledWith(null);
   await expect(realSession.restoreSession()).resolves.toBeNull();
 
   replyWith(200, {

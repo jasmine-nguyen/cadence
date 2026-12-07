@@ -1,11 +1,11 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { savePushToken } from '@/api/server';
+import { forgetPhonePushToken, savePushToken } from '@/api/server';
 import { forgetPushToken, registerForReminders, useReminderTap } from '@/notifications/pushRegistration';
 import { notificationsModule as notifications, permission, PUSH_TOKEN, tappedNotification } from '@/test-support/notifications';
 
 jest.mock('expo-notifications', () => require('@/test-support/notifications').notificationsModule);
-jest.mock('@/api/server', () => ({ savePushToken: jest.fn(async () => {}) }));
+jest.mock('@/api/server', () => ({ savePushToken: jest.fn(async () => {}), forgetPhonePushToken: jest.fn(async () => {}) }));
 
 beforeEach(() => jest.clearAllMocks());
 
@@ -29,7 +29,8 @@ test.each([
 test('forgetting the token gives up waiting after 5 s, so a stalled server never holds up sign out', async () => {
   jest.useFakeTimers();
   try {
-    jest.mocked(savePushToken).mockReturnValueOnce(new Promise(() => {}));
+    notifications.getPermissionsAsync.mockResolvedValueOnce(permission('granted'));
+    jest.mocked(forgetPhonePushToken).mockReturnValueOnce(new Promise(() => {}));
     let settled = false;
     const forgetting = forgetPushToken().then(() => {
       settled = true;
@@ -38,10 +39,26 @@ test('forgetting the token gives up waiting after 5 s, so a stalled server never
     expect(settled).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     await forgetting;
-    expect(jest.mocked(savePushToken).mock.calls).toEqual([[null]]);
+    expect(jest.mocked(forgetPhonePushToken).mock.calls).toEqual([[PUSH_TOKEN]]);
   } finally {
     jest.useRealTimers();
   }
+});
+
+test.each([
+  // (when, iOS's answer, this phone's token)
+  ['notifications allowed: forgets this phone only', permission('granted'), true, [[PUSH_TOKEN]]],
+  ['notifications off: nothing to forget, never prompts', permission('denied'), true, []],
+  ['no push token (e.g. a simulator): nothing to forget', permission('granted'), false, []],
+])('sign out %s', async (_when, now, hasToken, forgotten) => {
+  notifications.getPermissionsAsync.mockResolvedValueOnce(now);
+  if (!hasToken) notifications.getExpoPushTokenAsync.mockRejectedValueOnce(new Error('no APNs token'));
+
+  await forgetPushToken().catch(() => {}); // sign out's clear swallows a failure
+
+  expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(jest.mocked(forgetPhonePushToken).mock.calls).toEqual(forgotten);
+  expect(savePushToken).not.toHaveBeenCalled();
 });
 
 test('a tapped reminder opens Today once, only when ready, and other notifications open nothing', async () => {
