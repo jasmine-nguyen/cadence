@@ -905,7 +905,7 @@ nightly check fails the night before such a day; refill with `--strength-only`, 
 (`python -m backend.exercise_catalog --user-id <user id>`). Plan and Today show them, and the nightly
 check sends tomorrow's to the GM2 (see "Nightly push to the GM2"). It refuses before the paid call when a plan already
 exists (active or paused) or an old plan still has planned runs or strength days
-from the start date on. First, an active plan that's over (its target date passed and no run or strength day
+from the start date on. First, an active plan that's over (its target date passed and no run (the plan's or one she added) or strength day
 planned from today on; `finish_past_plan`) is marked `finished`, so it doesn't block the next goal; the nightly
 check does the same each night after saving the day's results. A paused plan is never finished. The plan's strength workouts ignore that day's recovery and
 cycle, so a build on a bad day doesn't ease every strength day. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync --user-id <user id>`.
@@ -1046,8 +1046,9 @@ with status `planned` (of an active plan, or ad-hoc runs; a paused plan's runs o
 after it's resumed). Runna's and Jas's own entries are never listed or removed.
 
 - **Last sync:** a finished real sync, even one with nothing to change, saves `now` (default: the current
-  UTC time) in `users.coros_synced_at`, in the same batch as the `coros_name` updates. A dry run or a failed
-  COROS write leaves it alone. The app warns once it's over 26 hours old.
+  UTC time) in `users.coros_synced_at`, stamped last. Each entry's `coros_name` is saved as soon as it's on the watch
+  (kept ones before any write, added ones right after each add), so a sync that fails part-way keeps the names it
+  already wrote. A dry run or a failed COROS write leaves `coros_synced_at` alone. The app warns once it's over 26 hours old.
 - **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
   matched by (date, name). A run whose title and minutes stay the same but whose
