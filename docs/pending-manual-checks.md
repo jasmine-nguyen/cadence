@@ -186,8 +186,9 @@ Notifications are a native add-on: test on a new TestFlight build. Before buildi
 3. [ ] **Tapping opens Today**, with the app closed and with it in the background. Reopening the app afterwards doesn't jump to Today again.
 4. [ ] **Only once** that day, and **none** on a rest day, a skipped day, or while the plan is paused.
 5. [ ] **Switch off or sign out:** no reminder the next run day.
-6. [ ] **Refused prompt.** If you tap Don't Allow, the switch stays on and says to turn on notifications for Cadence in iPhone Settings.
-7. [ ] **Pick a time.** Tap Reminder time: a sheet lists 5:00 AM to 9:45 PM in 15-minute steps with the current one ticked. Pick one a little ahead: the row shows it and the reminder arrives then (a time already passed today waits for tomorrow). Switch off and on again: the picked time stays. With the switch off the row is dimmed and doesn't open.
+6. [ ] **Notifications off, then sign out.** Signed in as A with the reminder on, turn Cadence's notifications off in iPhone Settings, sign out, and log in as B (B doesn't open Settings). Turn notifications back on in iPhone Settings → on A's next run day, no reminder for A's run shows on this phone.
+7. [ ] **Refused prompt.** If you tap Don't Allow, the switch stays on and says to turn on notifications for Cadence in iPhone Settings.
+8. [ ] **Pick a time.** Tap Reminder time: a sheet lists 5:00 AM to 9:45 PM in 15-minute steps with the current one ticked. Pick one a little ahead: the row shows it and the reminder arrives then (a time already passed today waits for tomorrow). Switch off and on again: the picked time stays. With the switch off the row is dimmed and doesn't open.
 
 ## Speediance reads and dry-run push (CAD-28)
 

@@ -17,6 +17,7 @@ import {
   permission,
   PUSH_TOKEN,
 } from "@/test-support/notifications";
+import { clearSecureStore } from "@/test-support/secureStore";
 import { seedSettings } from "@/state/data";
 import { settingsFromMe } from "@/state/settings";
 import type { SettingsState } from "@/state/types";
@@ -100,6 +101,7 @@ async function readyToLogIn() {
 let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
+  clearSecureStore(); // no token remembered from another test's registration
   // Unless a test sets a reply, /me is out of reach (e.g. the re-read after a failed save).
   mockFetchMe.mockReset().mockRejectedValue(offline());
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
