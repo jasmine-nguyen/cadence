@@ -2279,3 +2279,32 @@ def test_a_practice_run_in_the_easing_window_previews_the_ask_but_asks_no_one_sa
     assert "would ask the planner" in out
     for logged in ("period", "luteal", "follicular", "cycle", start.isoformat()):
         assert logged not in out, logged
+
+
+# B1: the night her plan's last run (resumed past its target date) is saved done, nothing is left planned, so the plan
+# is marked finished: Today shows no plan and a new goal can be built. A practice run only says it would.
+def test_the_night_after_the_last_run_of_a_plan_past_its_target_marks_it_finished(backend_db, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(day=today.isoformat(), steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
+                       coros_name="Cadence · Easy run · 30 min"),
+        target_date=(today - timedelta(days=1)).isoformat())
+    coros = FakeCorosCalendar()
+    run = coros.add_activity(base, minutes=30, hour=7)
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=run)
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    def plan_status():
+        return database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,))[0]["status"]
+
+    run_nightly(database, CREDS, user_id, today, practice=True)
+    assert plan_status() == "active", backend_name  # practice: today's run isn't saved, so it's still planned
+    capsys.readouterr()
+
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
+
+    assert plan_status() == "finished"
+    assert "run_nightly: marked the plan finished (past its target date)" in capsys.readouterr().out.splitlines()

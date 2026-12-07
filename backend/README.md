@@ -145,10 +145,13 @@ check before midnight Melbourne, as below. A practice run passes it through the 
 
 #### Failed strength send: rerun that evening
 
-1. From the alarm email, run its command: `aws logs tail /aws/lambda/cadence-nightly --since 1h`. Look
-   for `run_nightly: strength push failed (exit N)`.
+1. Read the logs: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 1h`. Look
+   for `run_nightly: strength push failed (exit N)`, then the `nightly run [xxxxxxxx]: failed` line in the same
+   log stream (each person's night is its own invocation): `xxxxxxxx` is the first 8 characters of whose night
+   failed. `<user id>` below is the `users.id` starting with it
+   (`SELECT id FROM users WHERE id LIKE 'xxxxxxxx%'`).
 2. What the exit code means:
-   - `2`: login refused. She reconnects Speediance in the app (Settings → Connected accounts → Speediance):
+   - `2`: login refused. That person reconnects Speediance in the app (Settings → Connected accounts → Speediance):
      it signs in live and saves only a login that works and no one else uses. Then check the stored login:
      `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
      Only if the app can't be used, see the last resort under Stored COROS and Speediance logins.
@@ -159,11 +162,11 @@ check before midnight Melbourne, as below. A practice run passes it through the 
    - Any other code: follow the `failed` advice above (check the Speediance app first).
 3. **Before midnight Melbourne**, rerun the real night:
    `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`
-   (`<user id>` is hers, from the `users` table). Expect `{"status": "ok"}`. The night can take up to 15
+   (`<user id>` from step 1). Expect `{"status": "ok"}`. The night can take up to 15
    minutes: `--cli-read-timeout 0` waits for it and `AWS_MAX_ATTEMPTS=1` stops the CLI retrying, which
    would start a second night. No CLI to hand (phone)? Use the AWS console: Lambda (Sydney) →
    `cadence-nightly` → Test → event JSON `{"user_id": "<user id>"}` → Test.
-4. Confirm with `aws logs tail /aws/lambda/cadence-nightly --since 10m`: the log shows
+4. Confirm with `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`: the log shows
    `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
 
 #### Strength day without exercises
@@ -510,11 +513,13 @@ removed from COROS. Its first line is `PRACTICE RUN: nothing is saved and COROS 
 # On the Mac
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --user-id <user id> --practice
 # On AWS (an on-demand run; the 10pm schedule's event can't turn it on)
-aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly \
+  --cli-binary-format raw-in-base64-out \
   --payload '{"practice_run": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json
 ```
 
 - `would save: N done, M missed, K unplanned run(s)` replaces `saved: …` (no splits are read).
+- A plan past its target date with nothing left planned prints `run_nightly: would mark the plan finished …`.
 - Claude is never asked: a flagged night prints `would ask the planner …` (or the same skip
   line a real run would print), and the calendar preview after it is the week before any change.
   To see Claude's decisions, use the plan adjustment preview below.
@@ -587,7 +592,34 @@ the same database, and `app_api.handle_request` runs the route.
   read the secret once more). `aws cognito-idp admin-create-user` runs the trigger too, so the email
   must be invited first. **Removing someone** reaches the server only when it next reads the secret
   (a cold start, or after an outage), so also delete or disable their Cognito user
-  (`admin-delete-user` / `admin-disable-user`) to lock them out.
+  (`admin-delete-user` / `admin-disable-user`) to lock them out. Full steps: Removing someone, below.
+
+#### Removing someone
+
+Their rows stay (runs, plans, period starts); this only stops everything that runs for them.
+
+1. Take their email off `CADENCE_INVITED_EMAILS` in `cadence/prod` (no new sign-up; the server drops them on
+   its next secret read).
+2. Stop their nights and reminders. `list_users_for_nightly` lists anyone with an active or paused plan **or** a
+   stored COROS login, so both must go. In the Turso shell (`turso db shell cadence`), with their `users.id`
+   (`SELECT id FROM users WHERE email = '<their email>';`):
+
+   ```sql
+   UPDATE plans SET status = 'replaced' WHERE user_id = '<their user id>' AND status IN ('active', 'paused');
+   UPDATE users SET push_token = NULL, reminder_on = 0 WHERE id = '<their user id>';
+   DELETE FROM account_logins WHERE user_id = '<their user id>';
+   ```
+
+   Their watch keeps the `Cadence · ` entries already synced (up to 7 days); nothing removes them now.
+3. Check the nightly starter skips them (from the repo root, Turso keys as in Releasing by hand in
+   `infra/main/README.md`; must print `turso False`):
+
+   ```sh
+   .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
+   ```
+
+4. Optional: delete their Cognito user (`POOL_ID` as in First time below):
+   `aws cognito-idp admin-delete-user --region ap-southeast-2 --user-pool-id "$POOL_ID" --username '<their email>'`.
 
 **Adding an address:** write one function `def get_thing(database, request) -> Response`
 in `app_api.py`, add one line to `ROUTES` (`"GET /workouts/{id}": get_workout`; the
@@ -598,8 +630,8 @@ The API has one `$default` route, so there's no Terraform change.
 
 1. Add `CADENCE_INVITED_EMAILS` (Jas's login email) to the `cadence/prod` secret
    (see Secrets).
-2. Remove any hand-made test user (like the `'jas'` row in the calendar-sync check
-   below). First check it has no plans:
+2. Remove any hand-made test user (like a `'jas'` row from the old calendar-sync check). First check it has no
+   plans:
 
    ```sql
    SELECT COUNT(*) FROM plans WHERE user_id = 'jas';
@@ -861,7 +893,9 @@ nightly check fails the night before such a day; refill with `--strength-only`, 
 (`python -m backend.exercise_catalog --user-id <user id>`). Plan and Today show them, and the nightly
 check sends tomorrow's to the GM2 (see "Nightly push to the GM2"). It refuses before the paid call when a plan already
 exists (active or paused) or an old plan still has planned runs or strength days
-from the start date on. The plan's strength workouts ignore that day's recovery and
+from the start date on. First, an active plan that's over (its target date passed and no run or strength day
+planned from today on; `finish_past_plan`) is marked `finished`, so it doesn't block the next goal; the nightly
+check does the same each night after saving the day's results. A paused plan is never finished. The plan's strength workouts ignore that day's recovery and
 cycle, so a build on a bad day doesn't ease every strength day. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync --user-id <user id>`.
 The app's build syncs from the plan's first day when it finished past it (asked late Sunday, built after midnight).
 
@@ -1024,21 +1058,10 @@ database it used (`local` or `turso`). **Check it in the dry run:** if it's `loc
 while you meant Turso (Turso keys missing), the database has no planned runs and the
 sync removes every Cadence entry in the window.
 
-**Manual check (Mac, once):** apply migrations, then add a user, a plan and one
-planned run for tomorrow (`sqlite3 backend/.data/cadence.db`, or the Turso shell):
-
-```sql
-INSERT INTO users (id, email, created_at) VALUES ('jas', 'jas@example.com', datetime('now'));
-INSERT INTO plans (id, user_id, goal_type, days_per_week, status, start_date, weeks_total, created_at)
-  VALUES ('plan1', 'jas', '5k', 4, 'active', date('now'), 8, datetime('now'));
-INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, steps_json, status, created_at)
-  VALUES ('run1', 'jas', 'plan1', date('now', '+1 day'), 'run', 'Easy run',
-  '[{"name":"Easy run","duration_minutes":30,"intensity_low":100,"intensity_high":135}]', 'planned', datetime('now'));
-```
-
-Run `--dry-run`, then for real, and check the PACE 4 shows `Cadence · Easy run · 30 min`.
-Rerun (expect `nothing to change`), `DELETE FROM workouts WHERE id = 'run1';`, rerun,
-and check the entry is gone.
+**Manual check:** done once (CAD-15) with a made-up user and run; don't repeat it: a real sync for a test user
+would remove that person's real Cadence entries from the watch (each sync owns every `Cadence · ` entry). To check a
+person's sync now, run the dry run above with their `--user-id` against Turso and compare the `would add` /
+`would remove` lines (or `nothing to change`) with their Plan screen's next 7 days.
 
 ## Fill in older runs' start times and splits (`activity_details_backfill.py`)
 

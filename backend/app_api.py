@@ -381,8 +381,9 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
 
     user_id, now = request.user_id, datetime.now(timezone.utc)
+    today = _user_today(database, user_id)
     try:
-        goal = plan_generation.goal_from_onboarding(request.body, _user_today(database, user_id), now)
+        goal = plan_generation.goal_from_onboarding(request.body, today, now)
     except plan_generation.PlanInputsError:
         return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
     profile = request.body["profile"]
@@ -393,7 +394,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     if set(account_logins.SERVICES) - account_logins.connected_services(database, user_id).keys():
         return Response(409, {"error": "accounts not connected"})
     try:
-        plan_generation.check_no_current_plan(database, user_id, goal["start_date"])
+        plan_generation.check_no_current_plan(database, user_id, goal["start_date"], today)
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
     if check_in.check_in_running(database, user_id, now):

@@ -41,7 +41,7 @@ from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.plan_pause import earliest_change_day
 from backend.plan_validation import strength_focus
-from backend.planned_workouts import planner_workout_insert, read_current_plan
+from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_planner import format_failure
@@ -167,8 +167,10 @@ class PlanGenerationError(ValueError):
     """A fixed message: the plan can't be saved, so nothing was asked or saved."""
 
 
-def check_no_current_plan(database: Database, user_id: str, start_date: str) -> None:
-    """Refuse before the paid call when saving would clash with a plan already in the database."""
+def check_no_current_plan(database: Database, user_id: str, start_date: str, today: date) -> None:
+    """Refuse before the paid call when saving would clash with a plan already in the database. An active plan that's
+    over (`finish_past_plan`) is marked finished first, so it doesn't block her next goal."""
+    finish_past_plan(database, user_id, today)
     if read_current_plan(database, user_id):
         raise PlanGenerationError("a plan already exists (active or paused); nothing was asked or saved")
     # A plan finished or replaced by hand can leave planned runs; the one-run-a-day index would fail the save.
@@ -284,7 +286,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         return
     user_id, goal = found
     try:
-        check_no_current_plan(database, user_id, goal["start_date"])
+        check_no_current_plan(database, user_id, goal["start_date"], today)
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
@@ -369,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
             database = connect(secrets)
             print(f"database: {backend_name(database)}")
             user_id = resolve_user_id(database, args.user_id)
-            check_no_current_plan(database, user_id, goal["start_date"])
+            check_no_current_plan(database, user_id, goal["start_date"], today)
             secrets = user_credentials(database, secrets, user_id)
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)

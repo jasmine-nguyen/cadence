@@ -47,7 +47,7 @@ from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import cycle_needs_coach, read_period_starts, summarise_cycle
 from backend.plan_adjustment import PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
-from backend.planned_workouts import read_day_workouts, read_skipped_workouts
+from backend.planned_workouts import finish_past_plan, read_day_workouts, read_skipped_workouts
 from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, poor_recovery_needs_coach, read_daily_signals, save_daily_signals, summarise_recovery,
 )
@@ -125,6 +125,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         saved = "would save" if practice else "saved"
         skips = f", {len(skipped)} skipped" if skipped else ""
         print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
+        if finish_past_plan(database, user_id, today, dry_run=practice):  # after today's results: none left planned
+            print(f"run_nightly: {'would mark' if practice else 'marked'} the plan finished (past its target date)")
         for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):
             print(f"benchmark: {status}")  # never the distance: health data
         daily_signals = _read_daily_signals(coros, today)

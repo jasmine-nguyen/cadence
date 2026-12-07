@@ -158,3 +158,35 @@ def test_users_for_nightly_lists_each_person_once_with_a_live_plan_or_a_coros_lo
     store_login(database, gm2_only, "speediance", STORED_SPEEDIANCE)  # a GM2 login alone has nothing to sync
 
     assert list_users_for_nightly(database) == sorted([both, paused_no_login])
+
+
+TODAY = date(2027, 2, 1)
+# What's left of the plan on TODAY → whether finish_past_plan marks it finished (B1: else a new goal is refused forever).
+FINISH_CASES = {
+    "past_its_target_with_nothing_left_planned": ({}, [("2027-01-31", "done"), ("2027-02-02", "skipped")], [], True),
+    "a_run_still_planned_today": ({}, [("2027-02-01", "planned")], [], False),
+    "a_resumed_run_past_the_target": ({}, [("2027-02-05", "planned")], [], False),
+    "a_strength_day_still_planned": ({}, [], [("2027-02-03", "planned")], False),
+    "its_target_is_today": ({"target_date": "2027-02-01"}, [], [], False),
+    "no_target_date": ({"target_date": None}, [], [], False),
+    "paused": ({"status": "paused"}, [], [], False),
+}
+
+
+@pytest.mark.parametrize("plan, runs, strength_days, finished", FINISH_CASES.values(), ids=FINISH_CASES)
+def test_an_active_plan_past_its_target_with_nothing_left_planned_is_marked_finished(
+        backend_db, plan, runs, strength_days, finished):
+    from backend.planned_workouts import finish_past_plan
+    from tests.support.core_rows import strength_workout_row
+
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, **{"target_date": "2027-01-31", **plan})
+    database.batch([workout_row(user_id, plan_id, day=day, status=status) for day, status in runs]
+                   + [strength_workout_row(user_id, plan_id, day=day, status=status) for day, status in strength_days])
+    before = database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,))
+
+    assert finish_past_plan(database, user_id, TODAY, dry_run=True) is finished
+    assert database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,)) == before  # a dry run writes nothing
+    assert finish_past_plan(database, user_id, TODAY) is finished
+    assert database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,)) == (
+        [{"status": "finished"}] if finished else before)

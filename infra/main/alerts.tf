@@ -1,4 +1,4 @@
-# Failure alerting: an email per failed nightly run, at most about one a day for the daily reminder, plus a monthly cost budget.
+# Failure alerting: one email per 5-minute window with a failed nightly run (the logs name each person by short id), at most about one a day for the daily reminder, plus a monthly cost budget.
 
 # No kms_master_key_id: the AWS-managed SNS key blocks CloudWatch alarms from publishing.
 resource "aws_sns_topic" "nightly_alerts" {

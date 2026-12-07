@@ -545,6 +545,27 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     assert len(database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))) == 1
 
 
+# B1: an active plan past its target date with nothing left planned is marked finished, so her next goal builds; one
+# with a run still planned from today (18 Nov) on still blocks it, before the paid call.
+@pytest.mark.parametrize("old_run_day, exit_code, old_status", [
+    ("2026-11-15", 0, "finished"),
+    ("2026-11-19", 1, "active"),
+], ids=["last_run_past", "run_still_planned"])
+def test_main_finishes_an_old_active_plan_that_is_over_and_builds_the_next_one(
+        backend_db, env_claude_key, tmp_path, monkeypatch, old_run_day, exit_code, old_status):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    old_plan = new_id()
+    database.batch([plan_row(old_plan, user_id, target_date="2026-11-15"),
+                    workout_row(user_id, old_plan, day=old_run_day)])
+    config, asked, _ = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
+
+    assert _exit_code(["--config", str(config)]) == exit_code, backend_name
+
+    assert len(asked) == 1 - exit_code
+    assert database.execute("SELECT status FROM plans WHERE id = ?", (old_plan,)) == [{"status": old_status}]
+
+
 # [A4] --user-id picks whose plan is saved and synced when there's more than one user; without it, nothing is asked.
 def test_main_saves_for_the_user_id_given_and_refuses_to_guess_between_users(
         backend_db, env_claude_key, tmp_path, monkeypatch, capsys):
