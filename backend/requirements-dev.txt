@@ -1,4 +1,6 @@
-# Test-only tools for the backend; install alongside requirements.txt.
+# Mac-only tools for the backend (tests, runbook commands); install alongside requirements.txt. Never in the
+# Lambda zip, which is built from requirements.txt and lambda-requirements.txt only.
 # Pin exact versions (package==x.y.z).
 pytest==9.2.0
 pytest-cov==7.1.0
+boto3==1.44.19  # runbook commands reading cadence/prod (CADENCE_AWS_SECRET_ID); the Lambda runtime ships its own

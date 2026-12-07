@@ -113,8 +113,8 @@ https://github.com/jasmine-nguyen/cadence/pull/37
 
 These run in AWS, not against the database, so they don't need a saved plan. Run from `infra/main`.
 
-1. [ ] **The plan adds only the alert pieces.** With `TF_VAR_alert_email` set, run `terraform plan`.
-   - It adds 1 email topic (`cadence-nightly-alerts`), 1 email subscription, 1 alarm (`cadence-nightly-errors`) and 1 budget (`cadence-monthly-cost`, US$5).
+1. [ ] **The alert pieces are already there.** With `TF_VAR_alert_email` set, run `terraform plan`.
+   - It shows no changes: the email topic (`cadence-nightly-alerts`), its email subscription, the alarm (`cadence-nightly-errors`) and the budget (`cadence-monthly-cost`, US$5) were applied by earlier releases.
    - `git grep` finds your email address in no committed file.
    - With `alert_email = "notanemail"` it fails with `alert_email must be an email address.`
 2. [ ] **Confirm the email.** After `terraform apply`, click the link in the AWS "Subscription Confirmation" email. In the SNS console the subscription shows Confirmed. No alerts arrive until you do this.
@@ -380,7 +380,7 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 
 1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
 2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (only while the secret holds only her logins; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
-3. [ ] **Next morning.** The night ran normally (log ends `nightly run: ok`), runs on the watch and tomorrow's strength workout on the GM2 as usual.
+3. [ ] **Next morning.** The night ran normally (log ends `nightly run [xxxxxxxx]: ok · …`, `xxxxxxxx` the first 8 characters of her user id), runs on the watch and tomorrow's strength workout on the GM2 as usual.
 4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
 5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.

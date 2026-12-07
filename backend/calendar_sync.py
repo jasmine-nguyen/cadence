@@ -24,8 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from backend.account_logins import user_credentials
-from backend.cli_errors import cli_failures, resolve_user_id
+from backend.cli_errors import cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, cadence_name
 from backend.db import Database, backend_name, connect
 from backend.distance_units import in_units, read_units
@@ -214,11 +213,11 @@ def main() -> None:
     with cli_failures() as stage:
         secrets = get_secrets()
         database = connect(secrets)
-        # If this says local while you expected Turso, stop: an empty database removes every Cadence entry.
+        # If this says local while you expected Turso, stop: a local database's runs aren't the real plan.
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
         stage.name = "COROS sync"
-        creds = user_credentials(database, secrets, user_id)
+        creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         sync_calendar(database, creds, user_id, datetime.now(MELBOURNE).date(), dry_run=args.dry_run)
 
 

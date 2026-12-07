@@ -4,7 +4,7 @@ They're one-offs: the planner never sees upcoming ones, a missed one changes not
 one back. Once done, it counts like any run she did. The calendar sync puts a planned one on the watch like a plan
 run, paused plan or not.
 
-Imports only the database and step helpers, so the app server's cold start stays free of COROS and Claude.
+Imports only the database, plan and step helpers, so the app server's cold start stays free of COROS and Claude.
 """
 
 import json
@@ -13,8 +13,9 @@ from datetime import date, datetime, timedelta
 
 from backend.db import Database
 from backend.iso_dates import parse_iso_date
+from backend.plan_overview import last_plan_day
 from backend.plan_pause import earliest_change_day
-from backend.planned_workouts import planned_minutes
+from backend.planned_workouts import planned_minutes, read_current_plan
 from backend.workout_steps import coros_steps, easy_distance_steps
 
 ADHOC_TITLE = "Added run"  # not "Easy run": a plan run's watch name could match it on the same day
@@ -72,7 +73,8 @@ def _reply(row: dict) -> dict:
 
 def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, now_utc: datetime) -> tuple[int, dict]:
     """Save `{"id": uuid, "date": ISO, "minutes": n}` or `{..., "distanceKm": n}` as a planned easy run: (status
-    code, reply). A distance run is measured on `planned_distance_km`, with no minutes.
+    code, reply). A distance run is measured on `planned_distance_km`, with no minutes. With a plan, the day is no
+    later than its last day (`last_plan_day`).
 
     The app makes the id, so a retry with the same id is a safe repeat with the same reply; the same id with another
     day or length (a changed retry after a lost reply) is 409, since the first one is already saved.
@@ -85,6 +87,10 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
         return 400, _BAD_RUN
     run_id = body["id"]
     if not earliest_change_day(now_utc, today) <= day <= today + timedelta(days=LATEST_DAYS_AHEAD):
+        return 409, _CANT_ADD
+    # Past the plan's last week, the Plan screen wouldn't show it, and it would hold a finished plan open.
+    plan = read_current_plan(database, user_id)
+    if plan and day > last_plan_day(database, plan):
         return 409, _CANT_ADD
     # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
     if database.execute(_LIVE_ADDED_SQL, (user_id, day.isoformat(), run_id)):

@@ -413,6 +413,19 @@ def test_cli_failures_exit_1_with_a_fixed_message(backend_db, monkeypatch, capsy
         assert coros.login_calls == []  # stopped before reading COROS
 
 
+def test_cli_without_her_stored_coros_login_stops_before_coros_with_credentials_missing(backend_db, monkeypatch, capsys):
+    # e.g. a local database by mistake (no Turso keys): it has no stored login, so nothing on the watch changes.
+    database, _, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=_steps(30))])
+    calendar_sync = _install_cli(monkeypatch, database, [])
+    database.batch([("DELETE FROM account_logins", ())])
+
+    with pytest.raises(SystemExit) as exit_info:
+        calendar_sync.main()
+
+    assert (exit_info.value.code, capsys.readouterr().err.strip()) == (1, "error: COROS credentials missing")
+    assert coros.login_calls == []
+
+
 def test_cli_unreadable_secret_exits_1_with_a_fixed_message(backend_db, monkeypatch, capsys):
     database, _, _, coros = _setup(backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=_steps(30))])
     calendar_sync = _install_cli(monkeypatch, database, [])

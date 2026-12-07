@@ -2319,6 +2319,30 @@ def test_she_can_add_a_timed_run_from_the_watchs_first_day_to_a_week_ahead_see_i
         "status": "planned", "adHoc": True}
 
 
+def test_she_can_add_a_run_up_to_the_plans_last_day_which_moves_with_runs_a_resume_pushed_later(
+    backend_db, monkeypatch
+):
+    # Tue 8 Dec, noon Melbourne. A 2-week plan from Mon 30 Nov ends Sun 13 Dec: a run added past it would be
+    # hidden on Plan and hold the plan open after it's over.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
+                    workout_row(sub, plan_id, day="2026-12-10", title="Easy run", planned_duration_s=1800)])
+    assert _plan(database, sub)["lastPlanDay"] == "2026-12-13"
+    assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-14", "minutes": 30}).body == {
+        "error": "can't add a run that day"}
+    assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-13", "minutes": 30}).status == 200
+
+    # A resume (or a check-in's restart weeks) moved a run into a third week: the plan now ends Sun 20 Dec.
+    database.batch([workout_row(sub, plan_id, day="2026-12-15", title="Easy run", planned_duration_s=1800)])
+    plan = _plan(database, sub)
+    assert (plan["lastPlanDay"], plan["weeks"][-1]["days"][-1]["date"]) == ("2026-12-20", "2026-12-20")
+    late_run = new_id()
+    assert _add_run(database, sub, {"id": late_run, "date": "2026-12-14", "minutes": 30}).status == 200
+    assert [e["id"] for e in _plan_day(_plan(database, sub), "2026-12-14")["extras"]] == [late_run]
+
+
 def test_a_changed_retry_of_an_added_run_after_a_lost_reply_is_refused_and_keeps_the_first_run(backend_db, monkeypatch):
     # The first add saved but its reply was lost; the app retries the same id with another day or length. A 200 with
     # the first run would tell her the changed one was saved.

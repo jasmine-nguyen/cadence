@@ -320,6 +320,9 @@ def check_adjustment(reply, situation: dict) -> list[str]:
             problems.append(f"{where}: a remove's date must be its from_date")
 
         applied.append(change)
+    # An added or changed run with no watch steps would be saved, never reach the watch, then be called missed.
+    problems += _watch_steps_problems([c["workout"] for c in applied
+                                       if c["action"] in ("add", "modify") and c["workout"] is not None])
     after, moved_from_today = _week_after(applied, upcoming, movable_today)
 
     # Only problems the changes cause: a coming week that already broke a rule doesn't block every night.
