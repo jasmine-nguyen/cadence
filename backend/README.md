@@ -139,8 +139,10 @@ tomorrow's. Any other failure (exit 1, a timeout, an unreadable reply) may
 have created the workout, so it stays `failed` and is never sent again automatically: a later night prints
 `strength: not sent again: earlier push failed` (or `sending`, if a night stopped mid-send). To recover,
 check the Speediance app first: if the workout is there, leave it.
-Only if it isn't, delete that day's `strength_pushes` row (by `scheduled_date`), then rerun the nightly
-check before midnight Melbourne, as below. A practice run passes it through the tool's dry run and prints
+Only if it isn't, delete that person's unfinished record for that day in the Turso shell (`turso db shell cadence`;
+`<user id>` as in step 1 below, `<date>` the workout's date; an earlier `sent` version is kept):
+`DELETE FROM strength_pushes WHERE user_id = '<user id>' AND scheduled_date = '<date>' AND status IN ('failed', 'sending');`
+then rerun the nightly check before midnight Melbourne, as below. A practice run passes it through the tool's dry run and prints
 `would send …`.
 
 #### Failed strength send: rerun that evening
@@ -389,8 +391,6 @@ nightly job checks the current (active or paused) plan, prints
 `weekly split: 4 run, 0 strength, 3 rest` (or `weekly split: no active plan`), and stops
 with `run_nightly: weekly split: …` on a bad one, before COROS is read.
 
-Until the app saves plans, set Jas's numbers by hand:
-`UPDATE plans SET days_per_week = 4, strength_days_per_week = 0 WHERE status = 'active';`
 The app's picker rules (`src/state/weeklySplit.ts`) must change with `weekly_split.py`.
 
 ## Nightly check (`nightly.py`)
@@ -591,8 +591,9 @@ the same database, and `app_api.handle_request` runs the route.
   refuses anyone else before a code is sent) and the server (a login not on the saved list makes it
   read the secret once more). `aws cognito-idp admin-create-user` runs the trigger too, so the email
   must be invited first. **Removing someone** reaches the server only when it next reads the secret
-  (a cold start, or after an outage), so also delete or disable their Cognito user
-  (`admin-delete-user` / `admin-disable-user`) to lock them out. Full steps: Removing someone, below.
+  (a cold start, a login not on its saved list, or after an outage), and an ID token already issued stays
+  valid up to an hour, so also sign out and disable their Cognito user
+  (`admin-user-global-sign-out` / `admin-disable-user`) to lock them out. Full steps: Removing someone, below.
 
 #### Removing someone
 
@@ -600,9 +601,20 @@ Their rows stay (runs, plans, period starts); this only stops everything that ru
 
 1. Take their email off `CADENCE_INVITED_EMAILS` in `cadence/prod` (no new sign-up; the server drops them on
    its next secret read).
+1b. Sign them out everywhere and disable their Cognito user, so the app can't get new tokens:
+
+   ```sh
+   POOL_ID=$(terraform -chdir=infra/main output -raw user_pool_id)
+   aws cognito-idp admin-user-global-sign-out --region ap-southeast-2 --user-pool-id "$POOL_ID" --username '<their email>'
+   aws cognito-idp admin-disable-user --region ap-southeast-2 --user-pool-id "$POOL_ID" --username '<their email>'
+   ```
+
+   An ID token already issued stays valid up to an hour, and a warm server keeps the old invite list until it
+   next reads the secret, so for up to an hour their app can still save (reconnect COROS, build a plan). Wait an
+   hour before step 2, or do steps 2 and 3 now and step 3 again after an hour (redo step 2 if it prints `True`).
 2. Stop their nights and reminders. `list_users_for_nightly` lists anyone with an active or paused plan **or** a
    stored COROS login, so both must go. In the Turso shell (`turso db shell cadence`), with their `users.id`
-   (`SELECT id FROM users WHERE email = '<their email>';`):
+   (`SELECT id FROM users WHERE lower(email) = lower('<their email>');`):
 
    ```sql
    UPDATE plans SET status = 'replaced' WHERE user_id = '<their user id>' AND status IN ('active', 'paused');
@@ -611,14 +623,14 @@ Their rows stay (runs, plans, period starts); this only stops everything that ru
    ```
 
    Their watch keeps the `Cadence · ` entries already synced (up to 7 days); nothing removes them now.
-3. Check the nightly starter skips them (from the repo root, Turso keys as in Releasing by hand in
-   `infra/main/README.md`; must print `turso False`):
+3. Check the nightly starter skips them, reading prod's secret (from the repo root, with AWS credentials; your
+   `.env` isn't read; must print `turso False`):
 
    ```sh
-   .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
+   CADENCE_AWS_SECRET_ID=cadence/prod AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
    ```
 
-4. Optional: delete their Cognito user (`POOL_ID` as in First time below):
+4. Optional: delete their Cognito user (`POOL_ID` as in step 1b):
    `aws cognito-idp admin-delete-user --region ap-southeast-2 --user-pool-id "$POOL_ID" --username '<their email>'`.
 
 **Adding an address:** write one function `def get_thing(database, request) -> Response`
