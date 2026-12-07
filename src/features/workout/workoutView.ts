@@ -11,8 +11,9 @@ export const REASONS: { value: SkipReason; label: string }[] = [
   { value: 'injury', label: 'Injury / not recovered' },
 ];
 
-/** The skip sheet's line when today's run is already on the watch: a skip can't take it off. */
-export const SKIP_WATCH_NOTE = "Today's run stays on your watch. Just ignore it.";
+/** The skip sheet's line when the run is already on the watch (today's, or tomorrow's from 10pm): a skip can't take
+ * it off. */
+export const SKIP_WATCH_NOTE = 'This run stays on your watch. Just ignore it.';
 
 /** What Workout Detail shows, from the server's reply or from the seed (dev preview). */
 export interface WorkoutView {

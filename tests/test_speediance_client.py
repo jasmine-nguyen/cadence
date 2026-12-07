@@ -264,7 +264,17 @@ def test_each_speediance_account_gets_its_own_token_cache_so_a_shared_gm2_never_
     assert cache("jas@example.com") == "/tmp/speediance/968ac4d06aa62022/token.json"
     assert cache(" Jas@Example.com") == cache("jas@example.com")  # one account, one cache
     assert cache("partner@example.com") == "/tmp/speediance/594c99fe9fa5b19d/token.json"
-    assert "SPEEDIANCE_TOKEN_CACHE" not in speediance_client.cli_environment(SECRET, {"HOME": "/home/sbx_user"})
+
+
+def test_without_a_token_cache_setting_each_speediance_account_still_gets_its_own_cache_in_the_temp_folder():
+    # On the Mac SPEEDIANCE_TOKEN_CACHE is unset: one shared cache would push one person's night into another's GM2.
+    def cache(email):
+        return speediance_client.cli_environment({"SPEEDIANCE_EMAIL": email}, {"HOME": "/home/sbx_user"})[
+            "SPEEDIANCE_TOKEN_CACHE"]
+
+    base = Path(tempfile.gettempdir()) / "cadence-speediance"
+    assert cache("jas@example.com") == str(base / "968ac4d06aa62022" / "token.json")
+    assert cache("partner@example.com") == str(base / "594c99fe9fa5b19d" / "token.json")
 
 
 def test_unreadable_output_raises_a_fixed_error_with_nothing_chained(tool):

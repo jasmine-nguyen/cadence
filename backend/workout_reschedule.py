@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 
 from backend.db import Database, TursoError, TursoSqlError
 from backend.iso_dates import parse_iso_date
-from backend.plan_pause import earliest_change_day
+from backend.plan_pause import earliest_change_day, still_on_watch
 from backend.plan_validation import check_reschedule
 from backend.planned_workouts import (
     guarded_copy_insert,
@@ -128,5 +128,5 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
             raise
     if not _saved(database, moves, adjustment_id):
         return 409, _RUN_CHANGED
-    still_on_watch = origin.isoformat() if source["coros_name"] and origin < earliest else None
-    return 200, {"stillOnWatch": still_on_watch}
+    watch_day = origin.isoformat() if still_on_watch(origin, source["coros_name"], now, today) else None
+    return 200, {"stillOnWatch": watch_day}

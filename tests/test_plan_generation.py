@@ -153,6 +153,11 @@ TODAY = date(2026, 11, 25)
 HEALTH = {"age": 47, "health_conditions": ["asthma"]}
 
 
+def _midday(day: date) -> datetime:
+    """Noon in Melbourne on `day`: well clear of the nightly check's 22:00."""
+    return datetime(day.year, day.month, day.day, 12, tzinfo=plan_generation.MELBOURNE)
+
+
 # Boundaries: the start is always the next Monday (a Monday moves a full week on), the target may be the start day
 # itself or exactly 26 weeks on, age 10 and 100 are allowed, and yes/no or fractional numbers are refused. Rows with a
 # (start_date, weeks_total) pair check only those two fields.
@@ -203,18 +208,35 @@ def test_goal_from_inputs_builds_the_planner_goal_from_settings_or_refuses_witho
     inputs = {**SETTINGS, **changes}
 
     if isinstance(expected, dict):
-        assert plan_generation.goal_from_inputs(inputs, today) == expected
+        assert plan_generation.goal_from_inputs(inputs, today, _midday(today)) == expected
         return
     if isinstance(expected, tuple):
-        goal = plan_generation.goal_from_inputs(inputs, today)
+        goal = plan_generation.goal_from_inputs(inputs, today, _midday(today))
         assert (goal["start_date"], goal["weeks_total"]) == expected
         return
     with pytest.raises(plan_generation.PlanInputsError) as refused:
-        plan_generation.goal_from_inputs(inputs, today)
+        plan_generation.goal_from_inputs(inputs, today, _midday(today))
     message = str(refused.value)
     assert expected in message
     for health_value in ("asthma", "140", "47"):
         assert health_value not in message
+
+
+# A build that may finish after the 22:00 nightly check (from 21:00 Melbourne) can't start tomorrow: that night
+# already sent tomorrow's GM2 workout, before the build wrote it. Times are Melbourne (AEDT, UTC+11).
+@pytest.mark.parametrize("now, start", [
+    (datetime(2026, 11, 29, 9, 59, tzinfo=timezone.utc), "2026-11-30"),  # Sun 20:59: tomorrow
+    (datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc), "2026-12-07"),  # Sun 21:00: the Monday after next
+    (datetime(2026, 11, 29, 11, 30, tzinfo=timezone.utc), "2026-12-07"),  # Sun 22:30
+    (datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc), "2026-11-30"),  # Wed: next Monday
+], ids=["sunday_20_59", "sunday_21_00", "sunday_22_30", "wednesday"])
+def test_a_plan_built_from_21_00_on_sunday_starts_the_monday_after_next(now, start):
+    today = now.astimezone(plan_generation.MELBOURNE).date()
+
+    goal = plan_generation.goal_from_inputs(SETTINGS, today, now)
+
+    assert (goal["start_date"], goal["weeks_total"]) == (start, 10)
+    assert goal["target_date"] == (date.fromisoformat(start) + timedelta(weeks=10, days=-1)).isoformat()
 
 
 # [A4] The printout groups workouts under their week and flags deloads.
@@ -339,7 +361,7 @@ def test_main_unreadable_secret_exits_1_with_a_fixed_message(tmp_path, monkeypat
 def test_the_settings_template_builds_a_goal_as_copied():
     template = plan_generation.CONFIG_PATH.with_name("config.example.yaml")
 
-    goal = plan_generation.goal_from_inputs(plan_generation.load_plan_inputs(template), TODAY)
+    goal = plan_generation.goal_from_inputs(plan_generation.load_plan_inputs(template), TODAY, _midday(TODAY))
 
     assert goal == sample_goal(start_date="2026-11-30", target_date="2027-02-07", age=None, health_conditions=[])
 
@@ -723,7 +745,7 @@ def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
     background = {"ability": "new", "runsPerWeekNow": 0, **({} if injuries is None else {"injuries": injuries})}
     body = {"profile": {}, "background": background, "goal": {"type": goal_type, "runDays": 3, **extra_goal}}
 
-    goal = plan_generation.goal_from_onboarding(body, date(2026, 11, 18))
+    goal = plan_generation.goal_from_onboarding(body, date(2026, 11, 18), _midday(date(2026, 11, 18)))
 
     assert goal == {
         "goal_type": goal_type, "start_date": "2026-11-23",

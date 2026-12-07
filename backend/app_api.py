@@ -209,7 +209,8 @@ def get_insights(database: Database, request: Request) -> Response:
 def get_workout(database: Database, request: Request) -> Response:
     """Workout Detail for one of her plan's runs. A replaced, unplanned, unknown or other user's run is 404."""
     user_id = request.user_id
-    workout = build_workout(database, user_id, request.path_params["id"], _user_today(database, user_id))
+    workout = build_workout(database, user_id, request.path_params["id"], _user_today(database, user_id),
+                            datetime.now(timezone.utc))
     return Response(200, workout) if workout else Response(404, {"error": "not found"})
 
 
@@ -237,9 +238,8 @@ def post_workout_skip(database: Database, request: Request) -> Response:
     if not isinstance(request.body, dict):
         return Response(400, {"error": "expected a JSON object"})
     user_id = request.user_id
-    status, body = skip_workout(
-        database, user_id, request.path_params["id"], request.body.get("reason"), _user_today(database, user_id)
-    )
+    status, body = skip_workout(database, user_id, request.path_params["id"], request.body.get("reason"),
+                                _user_today(database, user_id), datetime.now(timezone.utc))
     return Response(status, body)
 
 
@@ -382,7 +382,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
 
     user_id, now = request.user_id, datetime.now(timezone.utc)
     try:
-        goal = plan_generation.goal_from_onboarding(request.body, _user_today(database, user_id))
+        goal = plan_generation.goal_from_onboarding(request.body, _user_today(database, user_id), now)
     except plan_generation.PlanInputsError:
         return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
     profile = request.body["profile"]

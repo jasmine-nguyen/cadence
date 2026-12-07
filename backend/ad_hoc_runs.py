@@ -27,6 +27,7 @@ LATEST_DAYS_AHEAD = 7  # the calendar sync's window ends at today + 7
 
 _BAD_RUN = {"error": "bad run"}  # fixed texts: never echo the input
 _CANT_ADD = {"error": "can't add a run that day"}
+_ID_USED = {"error": "id already used for another run"}
 
 # A day's live added run: planned, or done from its watch entry. Done one-offs the nightly check saved for stray
 # runs have no coros_name, and skipped or missed ones don't count.
@@ -73,7 +74,8 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     """Save `{"id": uuid, "date": ISO, "minutes": n}` or `{..., "distanceKm": n}` as a planned easy run: (status
     code, reply). A distance run is measured on `planned_distance_km`, with no minutes.
 
-    The app makes the id, so a retry with the same id is a safe repeat with the same reply.
+    The app makes the id, so a retry with the same id is a safe repeat with the same reply; the same id with another
+    day or length (a changed retry after a lost reply) is 409, since the first one is already saved.
     """
     length = _length(body) if isinstance(body, dict) else None
     if length is None or not _valid_uuid(body.get("id")):
@@ -107,4 +109,8 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     )
     if not rows:  # the id is another user's (or a plan run's)
         return 409, _CANT_ADD
-    return 200, _reply(rows[0])
+    saved = rows[0]
+    if (saved["scheduled_date"], saved["planned_duration_s"], saved["planned_distance_km"]) != (day.isoformat(),
+                                                                                                 seconds, km):
+        return 409, _ID_USED
+    return 200, _reply(saved)
