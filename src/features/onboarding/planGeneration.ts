@@ -33,15 +33,17 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
 
 /** The ages the server takes (`backend/plan_generation.py`'s `goal_from_inputs`); change both together. */
 export const AGE_RANGE = { min: 10, max: 100 };
+/** The largest weight (kg) and height (cm) the server takes (`backend/app_api.py`'s `_valid_profile`); change both together. */
+export const PROFILE_NUMBER_MAX = 1000;
 
 /**
  * A step 1 box's text as the number to send, or undefined to leave it out: blank, unreadable, not positive,
- * or an age outside AGE_RANGE. Age is rounded to whole years.
+ * a weight or height over PROFILE_NUMBER_MAX, or an age outside AGE_RANGE. Age is rounded to whole years.
  */
 export function profileNumber(field: 'age' | 'weight' | 'height', text: string): number | undefined {
   const n = Number(text.trim().replace(',', '.'));
   if (!text.trim() || !Number.isFinite(n) || n <= 0) return undefined;
-  if (field !== 'age') return n;
+  if (field !== 'age') return n <= PROFILE_NUMBER_MAX ? n : undefined;
   const age = Math.round(n);
   return age >= AGE_RANGE.min && age <= AGE_RANGE.max ? age : undefined;
 }

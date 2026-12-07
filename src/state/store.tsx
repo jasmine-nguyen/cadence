@@ -18,7 +18,7 @@ import {
   planGoalTitle,
 } from './data';
 import { buildJourneySummary } from './journey';
-import { signIn } from '@/auth/cognito';
+import { isOffline, signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, fetchToday, loginRefused, Me, TodayReply, updateMe } from '@/api/server';
 import { forgetPushToken, registerForReminders } from '@/notifications/pushRegistration';
@@ -38,6 +38,9 @@ async function registerQuietly(ask: boolean): Promise<void> {
     // No push token (e.g. a simulator) or offline: the reminder stays saved; the next load tries again.
   }
 }
+
+/** How long an account check made offline waits before trying `/me` again. */
+const ACCOUNT_RETRY_MS = 5000;
 
 // Blank profile and no target date (no picker yet); the background and goal keep the design's defaults.
 const initialOnboarding: OnboardingState = {
@@ -93,11 +96,15 @@ interface Store {
   setAuth: React.Dispatch<React.SetStateAction<AuthState>>;
   /** Forget the stored login on this phone. */
   signOut: () => Promise<void>;
-  /** Fetch `/me` to refresh the email; a refused account or login signs out. */
-  checkAccount: () => Promise<void>;
+  /**
+   * Fetch `/me` to refresh the email; a refused account or login signs out. `untilOnline` tries again every
+   * few seconds while offline, until it reaches the server or she signs out.
+   */
+  checkAccount: (options?: { untilOnline?: boolean }) => Promise<void>;
   /**
    * Log in, keep the login and check the account with `/me`. Throws the error
-   * to show; a refused login (`loginRefused`) is signed out again first.
+   * to show; any `/me` failure but offline signs out again. Offline keeps the stored login with auth still
+   * signed out, for the caller to decide (the code screen goes on signed in).
    */
   logIn: (email: string, password: string) => Promise<void>;
 
@@ -106,7 +113,7 @@ interface Store {
   /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
   beginNextPlan: (goal: GoalType) => void;
   /** A newly generated plan becomes the active one (seeded until CAD-48). */
-  activateNewPlan: (goal: GoalType, runDaysPerWeek: number, strengthDaysPerWeek: number) => void;
+  activateNewPlan: (goal: GoalType) => void;
 
   /**
    * Show the change straight away and save it to the server. A failed save puts the
@@ -136,6 +143,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const latestSave = useRef<Partial<Record<keyof SettingsState, number>>>({});
   // Bumped by sign out, so a /me reply that arrives afterwards doesn't fill her settings back in.
   const signOuts = useRef(0);
+  // Every sign-out still clearing a login: a log-in waits for them, so they can't clear or revoke the new one.
+  const signingOut = useRef<Promise<unknown>>(Promise.resolve());
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
@@ -174,27 +183,46 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setTodayState('planned');
     setCelebrationSeen(false);
     // Before the login is cleared, while the call can still be made; a failure mustn't stop the sign out.
-    await forgetPushToken().catch(() => {});
-    await clearSession();
+    const cleared = forgetPushToken()
+      .catch(() => {})
+      .then(clearSession);
+    signingOut.current = Promise.all([signingOut.current, cleared.catch(() => {})]);
+    await cleared;
   }, [putSettings]);
 
-  // Lives here, not in a screen, so it finishes after the start screen redirects away.
-  const checkAccount = useCallback(async () => {
-    try {
-      const started = signOuts.current;
-      const me = await fetchMe();
-      // Signed out while waiting: keep the email and settings cleared.
+  /** After a successful `/me`: her email, settings and saved answers, and this phone's push token on her account. */
+  const applyMe = useCallback(
+    (me: Me) => {
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
-      if (signOuts.current === started) {
-        putSettings((s) => settingsFromMe(me, s));
-        setOnboarding((o) => onboardingFromMe(me, o));
-        if (me.dailyReminder) void registerQuietly(false);
+      putSettings((s) => settingsFromMe(me, s));
+      setOnboarding((o) => onboardingFromMe(me, o));
+      // Reminder on or off: the server then takes the token off whoever used this phone before (never prompts).
+      void registerQuietly(false);
+    },
+    [putSettings],
+  );
+
+  // Lives here, not in a screen, so it finishes after the start screen redirects away.
+  const checkAccount = useCallback(
+    async ({ untilOnline = false }: { untilOnline?: boolean } = {}) => {
+      const started = signOuts.current;
+      for (;;) {
+        try {
+          const me = await fetchMe();
+          // Signed out while waiting: keep the email and settings cleared, even once someone else has logged in.
+          if (signOuts.current === started) applyMe(me);
+          return;
+        } catch (e) {
+          // Offline or a server hiccup keeps her logged in.
+          if (loginRefused(e)) await signOut();
+          if (!untilOnline || !isOffline(e)) return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, ACCOUNT_RETRY_MS));
+        if (signOuts.current !== started) return;
       }
-    } catch (e) {
-      // Offline or a server hiccup keeps her logged in.
-      if (loginRefused(e)) await signOut();
-    }
-  }, [signOut, putSettings]);
+    },
+    [signOut, applyMe],
+  );
 
   const saveSettings = useCallback(
     async (change: Partial<SettingsState>) => {
@@ -258,20 +286,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const logIn = useCallback(
     async (email: string, password: string) => {
-      await saveSession(email, await signIn(email, password));
+      const tokens = await signIn(email, password);
+      await signingOut.current;
+      await saveSession(email, tokens);
       try {
         const me = await fetchMe();
         setAuth({ status: 'signedIn', email: me.email });
-        putSettings((s) => settingsFromMe(me, s));
-        setOnboarding((o) => onboardingFromMe(me, o));
-        if (me.dailyReminder) void registerQuietly(false);
+        applyMe(me);
       } catch (e) {
-        // A refused account (not Jas's, or her email on another login): don't keep the login.
-        if (loginRefused(e)) await signOut();
+        // A refused account (not Jas's, or her email on another login) or a server error: don't keep the
+        // login, or the next start would open her account on a phone showing Login. Offline keeps it (verify.tsx).
+        if (!isOffline(e)) await signOut();
         throw e;
       }
     },
-    [signOut, putSettings],
+    [signOut, applyMe],
   );
 
   const markCelebrationSeen = useCallback(() => setCelebrationSeen(true), []);
@@ -285,14 +314,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const activateNewPlan = useCallback(
-    (goal: GoalType, runDaysPerWeek: number, strengthDaysPerWeek: number) => {
-      setPlan({ ...seedPlan, goalType: goal, runDaysPerWeek, strengthDaysPerWeek });
-      setTodayState('planned');
-      setCelebrationSeen(false);
-    },
-    [],
-  );
+  const activateNewPlan = useCallback((goal: GoalType) => {
+    setPlan({ ...seedPlan, goalType: goal });
+    setTodayState('planned');
+    setCelebrationSeen(false);
+  }, []);
 
   const value = useMemo<Store>(
     () => ({

@@ -33,9 +33,23 @@ export async function registerForReminders({ ask }: { ask: boolean }): Promise<'
   return 'registered';
 }
 
-/** Stop reminders to this phone (sign out). */
-export function forgetPushToken(): Promise<void> {
-  return savePushToken(null);
+/** How long sign out waits for the server to forget this phone: the login is cleared after it, and a log-in waits too. */
+const FORGET_WAIT_MS = 5000;
+
+/**
+ * Stop reminders to this phone (sign out). Settles after FORGET_WAIT_MS at most; a slower call carries on in the
+ * background, and the next person's sign-in moves the token to their account anyway.
+ */
+export async function forgetPushToken(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, FORGET_WAIT_MS);
+  });
+  try {
+    await Promise.race([savePushToken(null), waited]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

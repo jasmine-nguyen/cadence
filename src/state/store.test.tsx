@@ -2,7 +2,7 @@ import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { Alert } from "react-native";
 import { AuthError, OFFLINE_MESSAGE } from "@/auth/cognito";
-import { clearSession } from "@/auth/session";
+import { clearSession, saveSession } from "@/auth/session";
 import {
   fetchMe,
   Me,
@@ -306,13 +306,124 @@ test("a 409 profile conflict on the app-start account check signs her out", asyn
   expect(store.auth.status).toBe("signedOut");
 });
 
-test("an unrelated 409 on logging in keeps the login", async () => {
+// A server error must not leave her login saved behind Login (the next start would open her account);
+// offline keeps it, so the code screen can go on to onboarding.
+test.each([
+  ["a server error clears the login", () => new ServerError(503), 1],
+  ["being offline keeps the login", offline, 0],
+])("a failed /me on logging in: %s", async (_case, error, cleared) => {
   await readyToLogIn();
-  mockFetchMe.mockRejectedValueOnce(new ServerError(409, "plan exists"));
+  mockFetchMe.mockRejectedValueOnce(error());
+  let thrown: unknown;
   await act(async () => {
-    await store.logIn("jas@example.test", "secret-pass").catch(() => {});
+    await store.logIn("jas@example.test", "secret-pass").catch((e) => {
+      thrown = e;
+    });
   });
-  expect(clearSession).not.toHaveBeenCalled();
+  expect(thrown).toBeInstanceOf(Error);
+  expect(clearSession).toHaveBeenCalledTimes(cleared);
+  expect(store.auth.status).not.toBe("signedIn");
+});
+
+test("a sign-out still clearing when the next person logs in can't clear or revoke their login", async () => {
+  await signedInWith({});
+  const forget = pending<void>();
+  mockSavePushToken.mockReturnValueOnce(forget.promise);
+  const order: string[] = [];
+  jest.mocked(clearSession).mockImplementationOnce(async () => {
+    order.push("A cleared");
+  });
+  jest.mocked(saveSession).mockImplementationOnce(async (email) => {
+    order.push(`${email} saved`);
+  });
+  let signingOut!: Promise<void>;
+  act(() => {
+    signingOut = store.signOut();
+  });
+
+  replyWith(200, {
+    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
+  });
+  mockFetchMe.mockResolvedValueOnce(meReply({ id: "sub-2", email: "b@example.test" }));
+  let loggingIn!: Promise<void>;
+  act(() => {
+    loggingIn = store.logIn("b@example.test", "secret-pass");
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(saveSession).not.toHaveBeenCalled();
+
+  await act(async () => {
+    forget.resolve();
+    await Promise.all([signingOut, loggingIn]);
+  });
+  expect(order).toEqual(["A cleared", "b@example.test saved"]);
+  expect(store.auth).toMatchObject({ status: "signedIn", email: "b@example.test" });
+});
+
+test("the first person's /me arriving after the next person logged in keeps the next person's email", async () => {
+  await renderStore();
+  const late = pending<Me>();
+  mockFetchMe.mockReturnValueOnce(late.promise);
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "a@example.test" }),
+  );
+  let check!: Promise<void>;
+  act(() => {
+    check = store.checkAccount();
+  });
+  await act(async () => store.signOut());
+  replyWith(200, {
+    AuthenticationResult: { IdToken: "id", RefreshToken: "r", ExpiresIn: 3600 },
+  });
+  mockFetchMe.mockResolvedValueOnce(meReply({ id: "sub-2", email: "b@example.test" }));
+  await act(async () => store.logIn("b@example.test", "secret-pass"));
+
+  await act(async () => {
+    late.resolve(meReply({ email: "a@example.test", units: "mi" }));
+    await check;
+  });
+  expect(store.auth.email).toBe("b@example.test");
+  expect(store.settings.units).toBe("km");
+});
+
+test("an account check made offline tries /me again until it reaches the server", async () => {
+  jest.useFakeTimers();
+  try {
+    await renderStore();
+    mockFetchMe
+      .mockRejectedValueOnce(offline())
+      .mockResolvedValueOnce(meReply({ units: "mi" }));
+    await act(async () =>
+      store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+    );
+    let check!: Promise<void>;
+    await act(async () => {
+      check = store.checkAccount({ untilOnline: true });
+    });
+    expect(mockFetchMe).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+      await check;
+    });
+    expect(mockFetchMe).toHaveBeenCalledTimes(2);
+    expect(store.settings.units).toBe("mi");
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("an account check without untilOnline gives up offline", async () => {
+  await renderStore();
+  mockFetchMe.mockRejectedValueOnce(offline());
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
+  await act(async () => store.checkAccount());
+  expect(mockFetchMe).toHaveBeenCalledTimes(1);
+  expect(store.auth.status).toBe("signedIn");
 });
 
 test("[A1] a change shows straight away, saves as the server change, and keeps the saved value", async () => {
@@ -494,17 +605,25 @@ test.each([
   },
 );
 
+// Reminder off too: saving the token takes it off whoever used this phone before (an offline sign-out leaves it there).
 test.each([
   [
-    "already allowed: refreshes the token",
+    "on, already allowed: refreshes the token",
+    true,
     permission("granted"),
     [[PUSH_TOKEN]],
   ],
-  ["not asked yet: no prompt at start-up", permission("undetermined"), []],
-])("a restart with the reminder on %s", async (_case, now, saved) => {
+  [
+    "off, already allowed: still moves the token to her account",
+    false,
+    permission("granted"),
+    [[PUSH_TOKEN]],
+  ],
+  ["on, not asked yet: no prompt at start-up", true, permission("undetermined"), []],
+])("a restart with the reminder %s", async (_case, dailyReminder, now, saved) => {
   notifications.getPermissionsAsync.mockResolvedValueOnce(now);
 
-  await signedInWith({ dailyReminder: true, reminderTime: "18:00" });
+  await signedInWith({ dailyReminder, reminderTime: "18:00" });
 
   expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
   expect(mockSavePushToken.mock.calls).toEqual(saved);
@@ -527,14 +646,12 @@ test("sign out stops reminders to this phone before the login is cleared, even w
   expect(store.auth.status).toBe("signedOut");
 });
 
-test("[A8] a fresh sign-in with the reminder on refreshes an allowed phone token without prompting", async () => {
+test("[A8] a fresh sign-in with the reminder off still saves an allowed phone token without prompting", async () => {
   await readyToLogIn();
   notifications.getPermissionsAsync.mockResolvedValueOnce(
     permission("granted"),
   );
-  mockFetchMe.mockResolvedValueOnce(
-    meReply({ dailyReminder: true, reminderTime: "18:00" }),
-  );
+  mockFetchMe.mockResolvedValueOnce(meReply({ dailyReminder: false }));
 
   await act(async () => store.logIn("jas@example.test", "secret-pass"));
 
@@ -563,6 +680,7 @@ test.each([
   "[A9] no iOS prompt and no phone registered when %s",
   async (_case, change, reply) => {
     await signedInWith({});
+    jest.clearAllMocks(); // the sign-in's own quiet registration
     reply();
 
     await act(async () => store.saveSettings(change));
