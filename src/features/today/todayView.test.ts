@@ -22,6 +22,11 @@ describe('todayViewFromReply', () => {
       targetDate: null,
     };
     expect(todayViewFromReply(reply, 'km').workout).toMatchObject({ id: 'run-42', title: 'Easy run' });
+
+    // From 22:00 the nightly check may have saved it missed: it reads missed, as on Plan, not as a run to start.
+    const missed = { ...reply, workout: { ...reply.workout!, status: 'missed' as const } };
+    expect(todayViewFromReply(reply, 'km').workout).toMatchObject({ metaLabel: '~30 min', missed: false });
+    expect(todayViewFromReply(missed, 'km').workout).toMatchObject({ metaLabel: 'missed', missed: true });
   });
 
   it('badges the bell only while the missed-runs check-in is due', () => {

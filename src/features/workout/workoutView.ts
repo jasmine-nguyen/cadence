@@ -26,8 +26,10 @@ export interface WorkoutView {
   /** Distance in her units, e.g. "Easy run · 2.0 km · ~15 min". */
   meta: string;
   canSkip: boolean;
-  /** "Skipped · Too busy today"; null unless she skipped it. */
-  skippedNote: string | null;
+  /** "Skipped · Too busy today", or "Missed"; null unless she skipped it or the nightly check saved it missed. */
+  statusNote: string | null;
+  /** "Start this on your watch": only for a run still planned. */
+  watchHint: boolean;
   /** Shown in the skip sheet; null unless today's run is already on the watch. */
   skipWatchNote: string | null;
   blocks: WorkoutBlock[];
@@ -77,7 +79,9 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
       .filter(Boolean)
       .join(' · '),
     canSkip: reply.canSkip,
-    skippedNote: reply.status === 'skipped' ? `Skipped${reason ? ` · ${reason.label}` : ''}` : null,
+    statusNote:
+      reply.status === 'skipped' ? `Skipped${reason ? ` · ${reason.label}` : ''}` : reply.status === 'missed' ? 'Missed' : null,
+    watchHint: reply.status === 'planned',
     skipWatchNote: reply.canSkip && reply.onWatchToday ? SKIP_WATCH_NOTE : null,
     blocks: reply.blocks.map((block, i) => blockFromReply(block, i, units)),
   };
@@ -93,7 +97,8 @@ export function workoutViewFromSeed(): WorkoutView {
     title: w.title,
     meta: `${w.title} · ${w.distanceLabel} · ${w.durationLabel}`,
     canSkip: true,
-    skippedNote: null,
+    statusNote: null,
+    watchHint: true,
     skipWatchNote: null,
     blocks: w.blocks,
     weather: w.weather,

@@ -135,9 +135,9 @@ function WorkoutScreen({
           <Text variant="body" color="textSecondary">
             {view.meta}
           </Text>
-          {view.skippedNote ? (
-            <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.skippedNote}>
-              {view.skippedNote}
+          {view.statusNote ? (
+            <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.statusNote}>
+              {view.statusNote}
             </Text>
           ) : null}
         </View>
@@ -158,7 +158,7 @@ function WorkoutScreen({
           </View>
         ) : null}
 
-        <WatchGuidance style={styles.watchHint} />
+        {view.watchHint ? <WatchGuidance style={styles.watchHint} /> : null}
 
         {view.canSkip ? (
           <View style={styles.actionWrap}>
@@ -212,7 +212,7 @@ const styles = StyleSheet.create({
   dateRow: { flexDirection: 'row', alignItems: 'center' },
   dateText: { letterSpacing: 0.4 },
   title: { marginTop: 8, marginBottom: 2 },
-  skippedNote: { marginTop: 6 },
+  statusNote: { marginTop: 6 },
   weatherCard: {
     flexDirection: 'row',
     alignItems: 'center',

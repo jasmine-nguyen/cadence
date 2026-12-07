@@ -25,7 +25,7 @@ function metaLine(workout: TodayCard): string {
   return workout.metaLabel ? `${workout.dateLabel} · ${workout.metaLabel}` : workout.dateLabel;
 }
 
-/** Today · Planned — workout card with the "why today" briefing (hidden when there's none). */
+/** Today · Planned — workout card with the "why today" briefing (hidden when there's none); dimmed once missed. */
 export function PlannedWorkoutCard({
   workout,
   onOpen,
@@ -34,7 +34,7 @@ export function PlannedWorkoutCard({
   onOpen: () => void;
 }) {
   return (
-    <View style={styles.cardRow}>
+    <View style={[styles.cardRow, workout.missed && styles.dimmed]}>
       <AccentRail />
       <View style={styles.cardBody}>
         <View style={styles.checkbox} />

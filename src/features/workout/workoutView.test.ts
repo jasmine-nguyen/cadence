@@ -36,7 +36,8 @@ describe('workoutViewFromReply', () => {
       title: 'Easy run',
       meta: 'Easy run · 2.0 km · ~15 min',
       canSkip: true,
-      skippedNote: null,
+      statusNote: null,
+      watchHint: true,
       skipWatchNote: null,
       blocks: [
         {
@@ -69,10 +70,10 @@ describe('workoutViewFromReply', () => {
   });
 
   it.each([
-    // [what changes, reply overrides, units, expected meta, expected skipped note, can skip]
-    ['units set to miles', {}, 'mi', 'Easy run · 1.2 mi · ~15 min', null, true],
-    ['no distance', { distanceKm: null }, 'km', 'Easy run · ~15 min', null, true],
-    ['no distance or minutes', { distanceKm: null, minutes: null }, 'km', 'Easy run', null, true],
+    // [what changes, reply overrides, units, expected meta, expected status note, can skip, watch hint]
+    ['units set to miles', {}, 'mi', 'Easy run · 1.2 mi · ~15 min', null, true, true],
+    ['no distance', { distanceKm: null }, 'km', 'Easy run · ~15 min', null, true, true],
+    ['no distance or minutes', { distanceKm: null, minutes: null }, 'km', 'Easy run', null, true, true],
     [
       'skipped because too busy',
       { status: 'skipped', skipReason: 'too-busy', canSkip: false },
@@ -80,15 +81,22 @@ describe('workoutViewFromReply', () => {
       'Easy run · 2.0 km · ~15 min',
       'Skipped · Too busy today',
       false,
+      false,
     ],
-  ] as const)('with %s, the meta and skipped note follow the reply', (_case, overrides, units, meta, skippedNote, canSkip) => {
-    const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply, units);
-    expect({ meta: view.meta, skippedNote: view.skippedNote, canSkip: view.canSkip }).toEqual({
-      meta,
-      skippedNote,
-      canSkip,
-    });
-  });
+    // The nightly check saved it missed: it's over, so no "Start this on your watch".
+    ['missed', { status: 'missed', canSkip: false }, 'km', 'Easy run · 2.0 km · ~15 min', 'Missed', false, false],
+  ] as const)(
+    'with %s, the meta, status note and watch hint follow the reply',
+    (_case, overrides, units, meta, statusNote, canSkip, watchHint) => {
+      const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply, units);
+      expect({ meta: view.meta, statusNote: view.statusNote, canSkip: view.canSkip, watchHint: view.watchHint }).toEqual({
+        meta,
+        statusNote,
+        canSkip,
+        watchHint,
+      });
+    },
+  );
 
   it.each([
     // [can skip, on the watch (today's run, or tomorrow's from 10pm), expected skip-sheet note]
@@ -125,6 +133,6 @@ describe('workoutViewFromReply step rows', () => {
   });
 
   it('a skip with no saved reason still says it was skipped', () => {
-    expect(workoutViewFromReply({ ...reply, status: 'skipped', skipReason: null }, 'km').skippedNote).toBe('Skipped');
+    expect(workoutViewFromReply({ ...reply, status: 'skipped', skipReason: null }, 'km').statusNote).toBe('Skipped');
   });
 });

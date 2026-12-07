@@ -9,6 +9,7 @@ import {
   addRunBody,
   DISTANCE_CHOICES,
   MINUTE_CHOICES,
+  noDayNote,
   retryOrNewRun,
   RunLength,
   TODAY_NOTE,
@@ -23,6 +24,7 @@ interface AddRunSheetProps {
   /** ISO dates from the Plan reply. */
   earliestChangeDate: string;
   today: string;
+  firstPlanDay: string;
   lastPlanDay: string;
   /** Her Units setting: distance choices are in it, and sent as km. */
   units: Units;
@@ -44,11 +46,12 @@ export function AddRunSheet({
   onDismiss,
   earliestChangeDate,
   today,
+  firstPlanDay,
   lastPlanDay,
   units,
   onChanged,
 }: AddRunSheetProps) {
-  const days = addableDays(earliestChangeDate, today, lastPlanDay);
+  const days = addableDays(earliestChangeDate, today, firstPlanDay, lastPlanDay);
   const [date, setDate] = useState<string | null>(null);
   const [length, setLength] = useState<RunLength>('time');
   const [minutes, setMinutes] = useState(30);
@@ -88,35 +91,43 @@ export function AddRunSheet({
         copy="An easy run, on your watch after the 10pm check. It doesn't change your plan."
       />
 
-      <Text variant="overline" color="textMuted" style={styles.label}>
-        Which day?
-      </Text>
-      <View style={styles.chips}>
-        {days.map((d) => (
-          <Chip key={d.date} label={d.label} selected={chosen === d.date} onPress={() => setDate(d.date)} />
-        ))}
-      </View>
-      <Text variant="meta" color="textSecondary" style={styles.note}>
-        {TODAY_NOTE}
-      </Text>
-
-      <Text variant="overline" color="textMuted" style={styles.label}>
-        How long?
-      </Text>
-      <View style={styles.toggle}>
-        <SegmentedControl options={LENGTHS} value={length} onChange={setLength} />
-      </View>
-      <View style={styles.chips}>
-        {length === 'time'
-          ? MINUTE_CHOICES.map((m) => (
-              <Chip key={m} label={`${m} min`} equal selected={minutes === m} onPress={() => setMinutes(m)} />
-            ))
-          : DISTANCE_CHOICES.map((n) => (
-              <Chip key={n} label={`${n} ${units}`} equal selected={distance === n} onPress={() => setDistance(n)} />
+      {days.length === 0 ? (
+        <Text variant="body" color="textSecondary" style={styles.note}>
+          {noDayNote(earliestChangeDate, firstPlanDay)}
+        </Text>
+      ) : (
+        <>
+          <Text variant="overline" color="textMuted" style={styles.label}>
+            Which day?
+          </Text>
+          <View style={styles.chips}>
+            {days.map((d) => (
+              <Chip key={d.date} label={d.label} selected={chosen === d.date} onPress={() => setDate(d.date)} />
             ))}
-      </View>
+          </View>
+          <Text variant="meta" color="textSecondary" style={styles.note}>
+            {TODAY_NOTE}
+          </Text>
 
-      <Button label="Add run" onPress={add} loading={busy} disabled={!chosen} style={styles.cta} />
+          <Text variant="overline" color="textMuted" style={styles.label}>
+            How long?
+          </Text>
+          <View style={styles.toggle}>
+            <SegmentedControl options={LENGTHS} value={length} onChange={setLength} />
+          </View>
+          <View style={styles.chips}>
+            {length === 'time'
+              ? MINUTE_CHOICES.map((m) => (
+                  <Chip key={m} label={`${m} min`} equal selected={minutes === m} onPress={() => setMinutes(m)} />
+                ))
+              : DISTANCE_CHOICES.map((n) => (
+                  <Chip key={n} label={`${n} ${units}`} equal selected={distance === n} onPress={() => setDistance(n)} />
+                ))}
+          </View>
+
+          <Button label="Add run" onPress={add} loading={busy} disabled={!chosen} style={styles.cta} />
+        </>
+      )}
       <SheetDismiss onPress={onDismiss} />
     </BottomSheet>
   );

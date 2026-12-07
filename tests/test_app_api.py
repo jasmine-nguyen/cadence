@@ -2343,6 +2343,32 @@ def test_she_can_add_a_run_up_to_the_plans_last_day_which_moves_with_runs_a_resu
     assert [e["id"] for e in _plan_day(_plan(database, sub), "2026-12-14")["extras"]] == [late_run]
 
 
+def test_she_cant_add_a_run_before_a_new_plans_first_day_and_one_added_earlier_still_shows_on_today(
+    backend_db, monkeypatch
+):
+    # Tue 8 Dec, noon Melbourne. A plan from Mon 14 Dec: Plan's weeks start then, so a run added on Thu 10 Dec
+    # would be hidden there.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    plan_id, early_run = new_id(), new_id()
+    database.batch([
+        plan_row(plan_id, sub, start_date="2026-12-14", weeks_total=2),
+        workout_row(sub, plan_id, day="2026-12-15", title="Easy run", planned_duration_s=1800),
+        # Added before this rule, on a day before the plan's start.
+        workout_row(sub, None, day="2026-12-08", workout_id=early_run, title="Added run", planned_duration_s=1800),
+    ])
+    assert _plan(database, sub)["firstPlanDay"] == "2026-12-14"
+    assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-10", "minutes": 30}).body == {
+        "error": "can't add a run that day"}
+    first_day_run = new_id()
+    assert _add_run(database, sub, {"id": first_day_run, "date": "2026-12-14", "minutes": 30}).status == 200
+    assert [e["id"] for e in _plan_day(_plan(database, sub), "2026-12-14")["extras"]] == [first_day_run]
+
+    # The earlier one still shows on Today on its day, and can be skipped from its page.
+    assert (_today(database, sub)["workout"]["id"], _workout(database, sub, early_run).body["canSkip"]) == (
+        early_run, True)
+
+
 def test_a_changed_retry_of_an_added_run_after_a_lost_reply_is_refused_and_keeps_the_first_run(backend_db, monkeypatch):
     # The first add saved but its reply was lost; the app retries the same id with another day or length. A 200 with
     # the first run would tell her the changed one was saved.

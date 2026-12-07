@@ -44,8 +44,10 @@ export interface TodayCard {
   id?: string;
   title: string;
   dateLabel: string;
-  /** "~40 min", else the planned distance in her units; empty when the run has neither. */
+  /** "~40 min", else the planned distance in her units; empty when the run has neither; "missed" once missed. */
   metaLabel: string;
+  /** The nightly check saved it missed (Today shows it from 22:00): no watch hint, it's over. */
+  missed: boolean;
   /** The WHY TODAY briefing; null hides the panel. */
   why: string | null;
 }
@@ -104,13 +106,15 @@ function pausedFromReply(paused: TodayPaused): NonNullable<TodayView['paused']> 
 
 function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
   let metaLabel = '';
-  if (workout.minutes) metaLabel = `~${workout.minutes} min`;
+  if (workout.status === 'missed') metaLabel = 'missed'; // Plan's word for it
+  else if (workout.minutes) metaLabel = `~${workout.minutes} min`;
   else if (workout.distanceKm) metaLabel = formatDistance(workout.distanceKm, units); // a run she added by distance
   return {
     id: workout.id,
     title: workout.title,
     dateLabel: dateLabel(workout.date),
     metaLabel,
+    missed: workout.status === 'missed',
     why: workout.why,
   };
 }
@@ -167,6 +171,7 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       title: seedWorkout.title,
       dateLabel: seedWorkout.dateLabel,
       metaLabel: seedWorkout.durationLabel,
+      missed: false,
       why: seedWorkout.why,
     },
     strength: null,

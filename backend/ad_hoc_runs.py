@@ -73,8 +73,8 @@ def _reply(row: dict) -> dict:
 
 def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, now_utc: datetime) -> tuple[int, dict]:
     """Save `{"id": uuid, "date": ISO, "minutes": n}` or `{..., "distanceKm": n}` as a planned easy run: (status
-    code, reply). A distance run is measured on `planned_distance_km`, with no minutes. With a plan, the day is no
-    later than its last day (`last_plan_day`).
+    code, reply). A distance run is measured on `planned_distance_km`, with no minutes. With a plan, the day is within
+    its weeks: from its start day to its last day (`last_plan_day`).
 
     The app makes the id, so a retry with the same id is a safe repeat with the same reply; the same id with another
     day or length (a changed retry after a lost reply) is 409, since the first one is already saved.
@@ -88,9 +88,9 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     run_id = body["id"]
     if not earliest_change_day(now_utc, today) <= day <= today + timedelta(days=LATEST_DAYS_AHEAD):
         return 409, _CANT_ADD
-    # Past the plan's last week, the Plan screen wouldn't show it, and it would hold a finished plan open.
+    # Outside the plan's weeks the Plan screen wouldn't show it, and past them it would hold a finished plan open.
     plan = read_current_plan(database, user_id)
-    if plan and day > last_plan_day(database, plan):
+    if plan and not date.fromisoformat(plan["start_date"]) <= day <= last_plan_day(database, plan):
         return 409, _CANT_ADD
     # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
     if database.execute(_LIVE_ADDED_SQL, (user_id, day.isoformat(), run_id)):
