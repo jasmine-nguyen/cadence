@@ -38,6 +38,7 @@ import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } f
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
+import { useTransientNote } from '@/features/useTransientNote';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
@@ -369,7 +370,7 @@ function ReschedulableWeek({
 }) {
   const insets = useSafeAreaInsets();
   const [days, setDays] = useState<PlanDay[]>(serverDays);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useTransientNote();
 
   // Re-seed when a new reply arrives (after a move, or a reload).
   const seededFrom = useRef(serverDays);
