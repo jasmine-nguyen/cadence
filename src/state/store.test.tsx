@@ -2,7 +2,7 @@ import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
 import { Alert } from "react-native";
 import { AuthError, OFFLINE_MESSAGE } from "@/auth/cognito";
-import { clearSession, saveSession } from "@/auth/session";
+import { clearSession, restoreSession, saveSession } from "@/auth/session";
 import {
   fetchMe,
   Me,
@@ -20,6 +20,8 @@ import { StoreProvider, useStore } from "@/state/store";
 import { replyWith, restoreFetch } from "@/test-support/cognito";
 import { meReply } from "@/test-support/server";
 import { planGenerationRequest } from "@/features/onboarding/planGeneration";
+// The start screen (Expo Router owns app/, so its test lives here with the store it starts).
+import Index from "../../app/index";
 
 jest.mock("@/config", () => require("@/test-support/cognito").testConfigModule);
 jest.mock("@/auth/session", () => ({
@@ -34,6 +36,8 @@ jest.mock("@/api/server", () => ({
   updateMe: jest.fn(),
   savePushToken: jest.fn(async () => {}),
 }));
+jest.mock("expo-router", () => ({ Redirect: () => null }));
+jest.mock("@/components", () => ({ Screen: () => null }));
 jest.mock(
   "expo-notifications",
   () => require("@/test-support/notifications").notificationsModule,
@@ -413,6 +417,71 @@ test("an account check made offline tries /me again until it reaches the server"
   } finally {
     jest.useRealTimers();
   }
+});
+
+test("an app start made offline loads her settings once it's back online", async () => {
+  jest.useFakeTimers();
+  try {
+    jest.mocked(restoreSession).mockResolvedValueOnce({ email: "jas@example.test" });
+    mockFetchMe
+      .mockRejectedValueOnce(offline())
+      .mockResolvedValueOnce(meReply({ units: "mi", reminderTime: "07:15" }));
+    await act(async () => {
+      TestRenderer.create(
+        <StoreProvider>
+          <Index />
+          <Probe />
+        </StoreProvider>,
+      );
+    });
+    expect(store.settings.units).toBe("km");
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+    });
+    expect(store.settings).toMatchObject({ units: "mi", reminderTime: "7:15 AM" });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a /me that failed with a server error at start is tried again once Today loads", async () => {
+  await renderStore();
+  mockFetchMe
+    .mockRejectedValueOnce(new ServerError(503))
+    .mockResolvedValueOnce(meReply({ units: "mi" }));
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
+  await act(async () => store.checkAccount({ untilOnline: true }));
+  expect(store.settings.units).toBe("km");
+
+  replyWith(200, { state: "planned", workout: null, corosSyncedAt: null });
+  await act(async () => store.loadToday());
+
+  expect(mockFetchMe).toHaveBeenCalledTimes(2);
+  expect(store.settings.units).toBe("mi");
+  replyWith(200, { state: "planned", workout: null, corosSyncedAt: null });
+  await act(async () => store.loadToday());
+  expect(mockFetchMe).toHaveBeenCalledTimes(2);
+});
+
+test("a settings save before /me has loaded sends nothing and fetches /me again", async () => {
+  await renderStore();
+  mockFetchMe
+    .mockRejectedValueOnce(new ServerError(503))
+    .mockResolvedValueOnce(meReply({ dailyReminder: false, reminderTime: "07:15" }));
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
+  await act(async () => store.checkAccount());
+
+  await act(async () => store.saveSettings({ dailyReminder: true }));
+
+  expect(mockUpdateMe).not.toHaveBeenCalled();
+  expect(alert).toHaveBeenCalledWith("Couldn't save", "Check your connection and try again.");
+  expect(mockFetchMe).toHaveBeenCalledTimes(2);
+  expect(store.settings).toMatchObject({ dailyReminder: false, reminderTime: "7:15 AM" });
 });
 
 test("an account check without untilOnline gives up offline", async () => {

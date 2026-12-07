@@ -15,6 +15,7 @@ import {
 import { X, MessageCircle, Check, Trophy } from '@/components/icons';
 import {
   CheckInRefusal,
+  CheckInRun,
   CheckInWeek,
   dismissCheckIn,
   fetchCheckIn,
@@ -91,6 +92,20 @@ function weekRuns({ runs, easyRuns }: CheckInWeek): string {
   return `${runs}${easyRuns === runs ? ' easy' : ''} run${runs === 1 ? '' : 's'}`;
 }
 
+/** A finished re-plan's screen: its before/after, or the plain "updated" / "failed" one. */
+function finishedPhase(latest: CheckInRun): Phase {
+  if (latest.status === 'done' && latest.before && latest.after) {
+    return {
+      name: 'done',
+      before: latest.before,
+      after: latest.after,
+      goalShiftDays: latest.goalShiftDays ?? 0,
+      newTargetDate: latest.newTargetDate,
+    };
+  }
+  return { name: latest.status === 'done' ? 'updated' : 'failed' };
+}
+
 /** Missed-session check-in — prompt (reasons) → the coach reshapes the week → adjusted (before vs after). */
 export default function Checkin() {
   const router = useRouter();
@@ -102,6 +117,8 @@ export default function Checkin() {
   // "Adjust my plan" is waiting for the server to start the check-in.
   const [starting, setStarting] = useState(false);
   const mounted = useRef(true);
+  // This screen started or followed a re-plan: a reload then shows how it ended, not "on track".
+  const followed = useRef(false);
 
   const failed = useCallback(
     async (e: unknown, fallback: Phase) => {
@@ -116,7 +133,12 @@ export default function Checkin() {
     try {
       const { checkIn, latest } = await fetchCheckIn();
       if (!mounted.current) return;
-      if (latest?.status === 'running') setPhase({ name: 'running' });
+      if (latest?.status === 'running') {
+        followed.current = true;
+        setPhase({ name: 'running' });
+      }
+      // Still due means hers never started (or failed): the prompt again, never an older check-in's result.
+      else if (followed.current && latest?.status === 'done' && !checkIn?.due) setPhase(finishedPhase(latest));
       else if (checkIn?.due) setPhase({ name: 'prompt', missed: checkIn.missedInARow });
       else setPhase({ name: 'notDue' });
     } catch (e) {
@@ -137,18 +159,10 @@ export default function Checkin() {
     phase.name === 'running',
     fetchCheckIn,
     ({ latest }) => {
-      if (!latest || latest.status === 'running') return;
-      if (latest.status === 'done' && latest.before && latest.after) {
-        setPhase({
-          name: 'done',
-          before: latest.before,
-          after: latest.after,
-          goalShiftDays: latest.goalShiftDays ?? 0,
-          newTargetDate: latest.newTargetDate,
-        });
-      } else setPhase({ name: latest.status === 'done' ? 'updated' : 'failed' });
+      if (latest && latest.status !== 'running') setPhase(finishedPhase(latest));
     },
-    (e) => failed(e, { name: 'failed' }),
+    // Offline or a server error says nothing about the re-plan: Try again reloads and follows it.
+    (e) => failed(e, { name: 'error' }),
   );
 
   useEffect(() => {
@@ -160,6 +174,7 @@ export default function Checkin() {
   // Follow the check-in only once the server has saved it: polling sooner could show the previous one as this result.
   const adjust = async () => {
     setStarting(true);
+    followed.current = true;
     try {
       await startCheckIn(reason);
       if (mounted.current) setPhase({ name: 'running' });
@@ -169,7 +184,8 @@ export default function Checkin() {
       if (code === 'running') setPhase({ name: 'running' }); // already reshaping: follow it
       else if (code === 'not_due') setPhase({ name: 'notDue' });
       else if (code && REFUSALS[code]) setPhase({ name: 'refused', refusal: code });
-      else await failed(e, { name: 'failed' });
+      // The reply may be lost after the server started it: Try again reloads and picks it up.
+      else await failed(e, { name: 'error' });
     } finally {
       if (mounted.current) setStarting(false);
     }

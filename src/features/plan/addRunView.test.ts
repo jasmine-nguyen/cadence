@@ -1,4 +1,4 @@
-import { addableDays, addRunBody } from '@/features/plan/addRunView';
+import { addableDays, addRunBody, retryOrNewRun } from '@/features/plan/addRunView';
 
 describe('addRunBody', () => {
   it.each([
@@ -12,6 +12,23 @@ describe('addRunBody', () => {
       date: '2026-12-03',
       ...expected,
     });
+  });
+});
+
+describe('retryOrNewRun', () => {
+  const failed = addRunBody('id-1', '2026-12-03', 'time', 30, 'km');
+  it.each([
+    // [case, the next try (made with a new id), the id sent]
+    ['an identical retry keeps the failed id', addRunBody('id-2', '2026-12-03', 'time', 30, 'km'), 'id-1'],
+    ['another day gets the new id', addRunBody('id-2', '2026-12-04', 'time', 30, 'km'), 'id-2'],
+    ['other minutes get the new id', addRunBody('id-2', '2026-12-03', 'time', 45, 'km'), 'id-2'],
+    ['a distance instead gets the new id', addRunBody('id-2', '2026-12-03', 'distance', 30, 'km'), 'id-2'],
+  ] as const)('%s', (_case, next, id) => {
+    expect(retryOrNewRun(failed, next)).toEqual({ ...next, id });
+  });
+
+  it('a first try sends the new id', () => {
+    expect(retryOrNewRun(null, failed)).toBe(failed);
   });
 });
 

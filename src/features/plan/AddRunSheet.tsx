@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { BottomSheet, Button, Chip, SegmentedControl, SheetDismiss, SheetHeader, Text } from '@/components';
 import { Plus } from '@/components/icons';
-import { addRun } from '@/api/server';
+import { addRun, AddRunBody } from '@/api/server';
 import {
   addableDays,
   addRunBody,
   DISTANCE_CHOICES,
   MINUTE_CHOICES,
+  retryOrNewRun,
   RunLength,
   TODAY_NOTE,
 } from '@/features/plan/addRunView';
@@ -43,22 +44,27 @@ export function AddRunSheet({ visible, onDismiss, earliestChangeDate, today, uni
   const [length, setLength] = useState<RunLength>('time');
   const [minutes, setMinutes] = useState(30);
   const [distance, setDistance] = useState(3);
-  // Made once per run she adds and kept across retries, so a retry after a lost reply never saves a second run.
-  const [runId, setRunId] = useState(() => randomUUID());
+  // The last attempt that didn't save: an identical retry sends it again, with its id.
+  const failedTry = useRef<AddRunBody | null>(null);
   const { run, busy } = useServerChange(onChanged);
   const chosen = date && days.some((d) => d.date === date) ? date : days[0]?.date;
 
   const add = async () => {
     if (!chosen) return;
+    const body = retryOrNewRun(
+      failedTry.current,
+      addRunBody(randomUUID(), chosen, length, length === 'time' ? minutes : distance, units),
+    );
+    failedTry.current = body;
     const ok = await run(
       async () => {
-        await addRun(addRunBody(runId, chosen, length, length === 'time' ? minutes : distance, units));
+        await addRun(body);
       },
       "That day can't take another run. Pick another day.",
       "Couldn't add your run. Try again.",
     );
     if (ok) {
-      setRunId(randomUUID());
+      failedTry.current = null;
       setDate(null);
       onDismiss();
     }
