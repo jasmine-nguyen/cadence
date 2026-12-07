@@ -1156,3 +1156,50 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
         assert (run["status"], len(client.calls)) == ("failed", 2), backend_name
         assert problem in json.dumps(client.calls[1]["messages"])
         assert database.execute("SELECT id FROM plans WHERE status = 'active'") == []
+
+
+# Her run today isn't saved until the 22:00 check, so a build whose held days include today reads today's COROS runs
+# (any run, Cadence entry or not) with the session the sync then reuses. A walk isn't a run day; a failed read
+# builds with her saved days only; a build further out doesn't read COROS at all.
+@pytest.mark.parametrize("built_on, today_activity, problem", [
+    (date(2026, 11, 22), 100, "2026-11-21: three run days in a row"),  # Sat saved, Sun on COROS, Mon in the plan
+    (date(2026, 11, 22), 900, None),
+    (date(2026, 11, 22), "read fails", None),
+    (date(2026, 11, 18), 100, None),
+], ids=["run_the_day_before", "walk_the_day_before", "coros_read_fails", "days_before_the_reach"])
+def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
+        backend_db, monkeypatch, capsys, built_on, today_activity, problem):
+    from backend import plan_generation_runs
+    from backend.coros_client import CorosSession
+    from tests.support.fake_coros_api import FakeCorosCalendar, melbourne_today
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    store_login(database, user_id, "coros", STORED_COROS)
+    database.batch([workout_row(user_id, None, day="2026-11-21", status="done")])
+    coros_fake = FakeCorosCalendar()
+    coros_fake.install(monkeypatch)
+    if today_activity == "read fails":
+        def coros_down(self, day):
+            raise ConnectionError("COROS is down")
+
+        monkeypatch.setattr(CorosSession, "list_activities", coros_down)
+    else:
+        coros_fake.add_activity((built_on - melbourne_today()).days, sport_type=today_activity)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    client = FakeClient(text=json.dumps(sample_plan()))
+
+    plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), run_id, built_on, client=client)
+
+    [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
+    if problem is None:
+        assert (run["status"], len(client.calls)) == ("done", 1), backend_name
+        assert len(coros_fake.login_calls) == 1  # today's read and the sync share one sign-in
+    else:  # refused, retried once with the problem, then nothing saved
+        assert (run["status"], len(client.calls)) == ("failed", 2), backend_name
+        assert problem in json.dumps(client.calls[1]["messages"])
+    if built_on == date(2026, 11, 18):
+        assert coros_fake.activity_calls == []
+    err = capsys.readouterr().err
+    assert ("today's COROS runs unread (ConnectionError)" in err) == (today_activity == "read fails")
+    assert "COROS is down" not in err

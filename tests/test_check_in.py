@@ -15,7 +15,7 @@ from backend.planned_workouts import plan_week
 from tests.support.core_rows import new_id, plan_week_row, save_adjustment, seed_user_with_plan, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
-from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
+from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
 
 CREDS = dict(SECRET_WITH_OLD_LOGINS, CLAUDE_API_KEY="sk-test-not-real")
@@ -239,6 +239,44 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
     assert _status(database, check_in_id) == "failed"
     assert "the plan was paused while the coach answered; nothing was saved" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("today_activity, saved", [
+    (100, False),  # a run from Runna's entry this morning: Wed, Thu, Fri would be three run days in a row
+    (900, True),  # a walk isn't a run day
+    ("read fails", True),  # a COROS blip doesn't fail the check-in: asked with her saved days only
+], ids=["run_today", "walk_today", "coros_read_fails"])
+def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_run_day(
+        backend_db, monkeypatch, capsys, today_activity, saved):
+    # The 22:00 check hasn't saved today's run yet, so the check-in reads it from COROS.
+    from backend.coros_client import CorosSession
+
+    database, user_id, _, ids = _seeded(backend_db)
+    coros_fake = FakeCorosCalendar()
+    coros_fake.install(monkeypatch)
+    if today_activity == "read fails":
+        def coros_down(self, day):
+            raise ConnectionError("COROS is down")
+
+        monkeypatch.setattr(CorosSession, "list_activities", coros_down)
+    else:
+        coros_fake.add_activity((WEDNESDAY - melbourne_today()).days, sport_type=today_activity)
+    # The coach moves Saturday's run to Friday, next to Thursday's.
+    reply = {"no_change": False, "summary": "Moved Saturday's run.", "goal_shift_days": 0, "restart_workouts": [],
+             "changes": [change("move", ids["sat"], "2026-11-28", "2026-11-27")]}
+    client = FakeClient(text=json.dumps(reply))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert _status(database, check_in_id) == ("done" if saved else "failed")
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'check_in'")) == int(saved)
+    if not saved:  # refused, retried once with the problem
+        assert "2026-11-25: three run days in a row" in json.dumps(client.calls[1]["messages"])
+    err = capsys.readouterr().err
+    assert ("today's COROS runs unread (ConnectionError); asked without them" in err) == (
+        today_activity == "read fails")
+    assert "COROS is down" not in err
 
 
 def test_a_check_in_delivered_twice_asks_the_coach_once_and_a_late_failure_never_overwrites_done(

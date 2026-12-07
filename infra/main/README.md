@@ -52,7 +52,7 @@ The Lambda deploys `backend/build/cadence-lambda.zip`. Build it before
 `terraform plan` (see `backend/README.md`):
 
 ```sh
-python -m backend.lambda_package   # from the repo root
+.venv/bin/python -m backend.lambda_package   # from the repo root
 ```
 
 The Lambda resource points at it with
@@ -123,8 +123,14 @@ the newer release. Otherwise revert, or merge a fix.
 
 ## Releasing by hand (fallback)
 
-Only when GitHub can't release, and never while a GitHub release is running:
-build the zip (above), then apply pending migrations to Turso as the release
+Only when GitHub can't release, and never while a GitHub release is running.
+Start from `main` as GitHub has it, and release only that commit:
+
+```sh
+git switch main && git pull --ff-only
+```
+
+Then build the zip (above), then apply pending migrations to Turso as the release
 does, from the repo root (Turso keys in your `.env` win over these, so check
 they're prod's or absent):
 
@@ -231,7 +237,9 @@ Manager). A VPC would need a NAT gateway, about US$45/month.
 
 ## Cost
 
-Pennies a month: one Lambda run a night, one schedule, 30 days of logs.
+Pennies a month: six Lambdas (each person's night and its starter at 22:00, the
+reminder every 15 minutes, the app's server, plan builds and check-ins, the
+sign-up guard), two schedules, 30 days of logs.
 The secret is about US$0.40/month; the alarm about US$0.10/month. SNS email
 and the first two budgets are free.
 

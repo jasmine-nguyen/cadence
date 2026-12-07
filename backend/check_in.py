@@ -22,8 +22,8 @@ from backend import plan_generation_runs
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
 from backend.planned_workouts import (
-    adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts,
-    shift_planned_workouts_statements,
+    adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_day_workouts,
+    read_plan_workouts, shift_planned_workouts_statements,
 )
 
 CHECK_IN_THRESHOLD = 2
@@ -176,6 +176,21 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
     return statements
 
 
+def _todays_unplanned_runs(database: Database, coros, user_id: str, today: date, label: str):
+    """Today's runs from outside a Cadence entry (Runna, the bare watch), as a comparison with no outcomes: tonight's
+    22:00 check saves them, so until then only COROS knows them, and they count as run days. Today's own planned or
+    done runs are held already (`week_so_far` runs through today). A failed read gives none and prints one line:
+    a COROS blip mustn't fail the check-in she asked for (her saved days still hold the rules)."""
+    from backend.workout_comparison import DayComparison, compare_day_with_coros
+
+    try:
+        extras = compare_day_with_coros(coros, read_day_workouts(database, user_id, today.isoformat()), today).extras
+    except Exception as error:  # the type only: a message could hold account details
+        print(f"{label}: today's COROS runs unread ({type(error).__name__}); asked without them", file=sys.stderr)
+        extras = []
+    return DayComparison([], extras)
+
+
 def run_check_in(database: Database, secrets: dict, check_in_id: str, today: date, client=None) -> None:
     """The worker: ask the coach with her reason, save its checked change and update the watch.
 
@@ -190,7 +205,6 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
     from backend.plan_adjustment import (
         adjusted_tonight, adjustment_statements, build_situation, not_adjusted_tonight_guard,
     )
-    from backend.workout_comparison import DayComparison
     from backend.workout_planners.claude import ask_claude
 
     def now() -> datetime:
@@ -218,7 +232,8 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
                               now(), exclude_id=check_in_id)
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         coros = CorosSession(secrets)
-        situation = build_situation(database, user_id, today, DayComparison([], []), check_in={
+        today_runs = _todays_unplanned_runs(database, coros, user_id, today, label)
+        situation = build_situation(database, user_id, today, today_runs, check_in={
             "reason": row["reason"],
             "missed_in_a_row": len(missed),
             "missed_runs": [{"date": run["scheduled_date"], "week": plan_week(start, date.fromisoformat(run["scheduled_date"])),

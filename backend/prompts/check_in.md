@@ -16,7 +16,7 @@ The `<check_in_data>` block holds the same fields as `<nightly_data>`, plus `che
 - `skipped_dates_in_restart`: dates she already skipped from `restart_from` on.
 - `runs_before_restart` and `runs_from_restart`: the runs either side of `restart_from`, for the three-in-a-row rule.
 
-`today_outcomes` is usually empty: today's own run stays as it is. It's in `week_so_far` (planned or done), which here runs through today, and counts for the weekly rules and for run days in a row.
+`today_outcomes` is usually empty: today's own run stays as it is. It's in `week_so_far` (planned or done), which here runs through today, and counts for the weekly rules and for run days in a row. A run she did today outside a Cadence entry is in `unplanned_runs` and counts the same way, also next to `restart_from`.
 
 ## By reason
 

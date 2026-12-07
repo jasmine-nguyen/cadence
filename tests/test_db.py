@@ -100,7 +100,7 @@ def _run_cli(monkeypatch, capsys, secrets, argv=None):
     monkeypatch.setattr(db, "get_secrets", fake_get_secrets, raising=False)
     code = 0
     try:
-        db.main() if argv is None else db.main(argv)
+        db.main([] if argv is None else argv)  # never pytest's own arguments
     except SystemExit as exc:
         code = exc.code or 0
     out = capsys.readouterr()
@@ -190,6 +190,23 @@ def test_main_require_turso_error_never_contains_the_token(monkeypatch, capsys, 
     for text in (out, err):
         assert TOKEN not in text
         assert url not in text and "127.0.0.1" not in text
+
+
+@pytest.mark.parametrize("argv, code", [(["--help"], 0), (["--requre-turso"], 2)], ids=["help", "typo"])
+def test_main_help_or_an_unknown_flag_exits_before_reading_secrets_or_connecting(monkeypatch, capsys, argv, code):
+    # In the main checkout .env is prod: `--help` or a typo must never run the migrations.
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("reached the database")
+
+    monkeypatch.setattr(db, "get_secrets", must_not_run)
+    monkeypatch.setattr(db, "connect", must_not_run)
+
+    with pytest.raises(SystemExit) as exited:
+        db.main(argv)
+
+    assert exited.value.code == code
+    out = capsys.readouterr()
+    assert ("--require-turso" in out.out) if code == 0 else ("unrecognized arguments" in out.err)
 
 
 @pytest.mark.parametrize(
