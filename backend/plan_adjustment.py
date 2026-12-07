@@ -23,6 +23,7 @@ from backend.coros_client import MELBOURNE
 from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
+from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
     adjustment_insert, copied_workout_insert, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
@@ -155,7 +156,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
     check-in, absent with no summary). Period life events stay out: their dates are cycle data.
     Carries the plan's weekly split, the rest of the plan week past the coming 7 days and her saved strength days
-    (`strength_days`, this plan week so far to the day after that week ends), which changes are held to,
+    (`strength_days`, this plan week so far to the day after that week ends, or on a check-in to the day after the
+    longest goal shift's restart weeks), which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
     is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
     `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
@@ -228,9 +230,15 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                    for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
                    if row["plan_id"] in (plan["id"], None)]
     # Her saved strength days over the same span plus the day after, which the planner can't change: a run never goes
-    # next to a leg day, even one the day after the last day a run can move to.
+    # next to a leg day, even one the day after the last day a run can move to. On a check-in, through the day after
+    # the longest goal shift's restart weeks too: a shift doesn't move strength days.
+    restart = _restart_facts(database, user_id, plan, today, split.run_days) if check_in is not None else None
+    strength_until = week_end + timedelta(days=1)
+    if restart is not None:
+        strength_until = max(strength_until,
+                             date.fromisoformat(restart["restart_from"]) + timedelta(days=max(GOAL_SHIFT_DAYS)))
     strength_days = strength_rule_items(database, user_id, plan["id"], start, week_start.isoformat(),
-                                        (week_end + timedelta(days=1)).isoformat())
+                                        strength_until.isoformat())
     life_events = database.execute(
         "SELECT kind, start_date, end_date FROM life_events WHERE user_id = ? AND start_date <= ?"
         " AND (end_date IS NULL OR end_date >= ?) AND kind != 'period' ORDER BY start_date",
@@ -262,7 +270,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     if cycle is not None:
         situation["cycle"] = cycle
     if check_in is not None:
-        situation["check_in"] = dict(check_in, **_restart_facts(database, user_id, plan, today, split.run_days))
+        situation["check_in"] = dict(check_in, **restart)
     if back is not None:
         situation["return_from_break"] = back
     return situation
@@ -340,7 +348,7 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
     else its `guarded_adjustment_insert` fails the whole batch (she skipped or moved it in the app meanwhile)."""
     if adjustment["no_change"]:
         return []
-    created_at = now.astimezone(timezone.utc).isoformat(timespec="seconds")
+    created_at = utc_stamp(now)
     guarded, inserts = [], []
     for change in adjustment["changes"]:
         adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
@@ -377,7 +385,7 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
 def _adjustment_saved_since(database: Database, user_id: str, since: datetime, sources: tuple[str, ...]) -> bool:
     """Whether an adjustment from one of `sources` was saved at or after `since` (compared as UTC ISO text, like
     `created_at`)."""
-    stamp = since.astimezone(timezone.utc).isoformat(timespec="seconds")
+    stamp = utc_stamp(since)
     return bool(database.execute(
         f"SELECT id FROM adjustments WHERE user_id = ? AND source IN ({', '.join('?' * len(sources))})"
         " AND created_at >= ? LIMIT 1", (user_id, *sources, stamp)))
@@ -390,7 +398,7 @@ def _fails_if_adjusted_since(user_id: str, since_by_source: dict[str, datetime])
     one-writer lock, so a check-in and the nightly check can't both pass it, as they can a read before the save."""
     clauses = " OR ".join("(source = ? AND created_at >= ?)" for _ in since_by_source)
     params = [value for source, since in since_by_source.items()
-              for value in (source, since.astimezone(timezone.utc).isoformat(timespec="seconds"))]
+              for value in (source, utc_stamp(since))]
     return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
             " SELECT id, user_id, plan_id, source, NULL, reason, used_ai, created_at FROM adjustments"
             f" WHERE user_id = ? AND ({clauses}) LIMIT 1", (user_id, *params))

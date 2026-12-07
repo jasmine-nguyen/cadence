@@ -2,8 +2,8 @@
 strip and totals, today's result once it's done (with the coach's post-run line), where she left off while paused,
 whether a missed-runs check-in is due, or 'empty'.
 
-Read-only, and imports only the database, planned-workout, strength-day, feedback and post-run-line helpers so the
-app server's cold start stays free of COROS and Claude.
+Read-only, and imports only the database, planned-workout, plan-week, strength-day, feedback and post-run-line
+helpers so the app server's cold start stays free of COROS and Claude.
 """
 
 from datetime import date, datetime, timedelta
@@ -12,12 +12,12 @@ from backend.check_in import check_in_state
 from backend.db import Database
 from backend.planned_workouts import (
     pick_day_workout,
-    plan_week_number,
     planned_minutes,
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
 )
+from backend.plan_overview import plan_week_and_count
 from backend.post_run_message import post_run_message
 from backend.strength_days import read_strength_days, strength_reply
 from backend.workout_feedback import next_planned_workout
@@ -85,10 +85,11 @@ def _paused(database: Database, user_id: str, plan: dict, today: date) -> dict:
     as the pause command counts it)."""
     rows = read_plan_workouts(database, user_id, plan["id"], "0001-01-01", "9999-12-31")  # every date
     paused_on = date.fromisoformat(plan["paused_on"]) if plan["paused_on"] else today
+    week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], paused_on)
     return {
         "pausedOn": plan["paused_on"],
-        "week": plan_week_number(plan["start_date"], plan["weeks_total"], paused_on),
-        "weeksTotal": plan["weeks_total"],
+        "week": week,
+        "weeksTotal": weeks,
         "planWorkoutsDone": sum(row["status"] == "done" for row in rows),
         "planWorkoutsTotal": len(rows),
         "streak": _streak(rows, today),
@@ -115,11 +116,12 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     done = [row for row in rows if row["status"] == "done"]
     workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today])
     completed = workout is not None and workout["status"] == "done"
+    week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], today)
     reply = {
         "state": "paused" if paused else "completed" if completed else "planned",
         "week": {
-            "number": plan_week_number(plan["start_date"], plan["weeks_total"], today),
-            "total": plan["weeks_total"],
+            "number": week,
+            "total": weeks,
             "workoutsDone": len(done),
             "workoutsTotal": len(rows),
             "minutesDone": _minutes(sum((row["actual_duration_s"] or 0) for row in done) / 60),

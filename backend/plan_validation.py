@@ -408,8 +408,8 @@ _EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
 def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     """A goal shift of `shift` days: changes stay in this plan week (the rest moves away), and the restart workouts
     fill exactly the inserted weeks from `restart_from`: each week at least one run and at most her run days, easy
-    runs no longer than this week's longest, never on a date she skipped, never three run days in a row with the
-    runs held either side."""
+    runs no longer than this week's longest, never on a date she skipped or on or next to her saved leg days (a goal
+    shift doesn't move strength days), never three run days in a row with the runs held either side."""
     check_in, workouts = situation["check_in"], reply["restart_workouts"]
     first = _date(check_in["restart_from"])
     last = first + timedelta(days=shift - 1)
@@ -436,7 +436,9 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         cap = rules["longest_run_min"]
         if total_s > cap * 60:
             problems.append(f"{where}: {round(total_s / 60)} min; at most {cap}, this week's longest run")
-    problems += _one_per_date_problems(workouts) + _watch_steps_problems(workouts)
+    with_strength = workouts + situation.get("strength_days", [])
+    problems += (_one_per_date_problems(with_strength) + _strength_next_to_run_problems(with_strength)
+                 + _watch_steps_problems(workouts))
     for offset in range(0, shift, 7):
         week_start = first + timedelta(days=offset)
         days = [w for w in workouts if week_start <= (_date(w["date"]) or date.min) <= week_start + timedelta(days=6)]

@@ -12,6 +12,7 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
+from backend.iso_dates import parse_iso_date
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import planned_minutes
 from backend.workout_steps import coros_steps, easy_distance_steps
@@ -77,9 +78,8 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     length = _length(body) if isinstance(body, dict) else None
     if length is None or not _valid_uuid(body.get("id")):
         return 400, _BAD_RUN
-    try:
-        day = date.fromisoformat(body["date"])
-    except (KeyError, TypeError, ValueError):
+    day = parse_iso_date(body["date"]) if isinstance(body.get("date"), str) else None
+    if day is None:
         return 400, _BAD_RUN
     run_id = body["id"]
     if not earliest_change_day(now_utc, today) <= day <= today + timedelta(days=LATEST_DAYS_AHEAD):

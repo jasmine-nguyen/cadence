@@ -510,11 +510,12 @@ def _check_in_reply(*changes, goal_shift_days=0, restart_workouts=()):
                 restart_workouts=list(restart_workouts))
 
 
-def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30):
+def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30, strength_days=()):
     """A check-in in plan week 1 (the plan starts Mon 23 Nov) that may add restart weeks from Mon 30 Nov, for a
-    4-run plan whose longest run this week is `longest` minutes."""
+    4-run plan whose longest run this week is `longest` minutes, with her saved `strength_days`."""
     situation = _check_in_night(reason, upcoming, allowed=(0, 7, 14))
     situation["plan_start_date"] = "2026-11-23"
+    situation["strength_days"] = list(strength_days)
     situation["check_in"].update(
         restart_from="2026-11-30", restart_rules={"run_days": 4, "longest_run_min": longest},
         skipped_dates_in_restart=list(skipped),
@@ -523,8 +524,9 @@ def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30
 
 
 def _restart_runs(*days, session_type="easy_run"):
-    """Restart runs on the given days of Dec (30 = Mon 30 Nov), each 25 min in all."""
-    return [dict(easy_run_workout(date(2026, 11 if day == 30 else 12, day), 2, 15), session_type=session_type)
+    """Restart runs on the given days of Dec (30 = Mon 30 Nov), each 25 min in all, in plan week 2 to Sun 6 Dec."""
+    return [dict(easy_run_workout(date(2026, 11 if day == 30 else 12, day), 2 if day in (30, *range(1, 7)) else 3,
+                                  15), session_type=session_type)
             for day in days]
 
 
@@ -581,6 +583,19 @@ CHECK_IN_CASES = {
     "three_runs_in_a_row_across_the_restart": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 1)),
         _restart_night(before=["2026-11-29"]), "three run days in a row"),
+    # A goal shift doesn't move her saved strength days: a restart run never lands on one or next to a leg day,
+    # in the second restart week too.
+    "restart_run_on_a_saved_strength_day": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+        _restart_night(strength_days=[_strength_day("2026-12-03", "Upper body and core")]),
+        "2026-12-03: more than one workout on one date"),
+    "restart_run_next_to_a_saved_leg_day_in_the_second_restart_week": (
+        _check_in_reply(goal_shift_days=14, restart_workouts=_restart_runs(30, 3, 8)),
+        _restart_night(strength_days=[_strength_day("2026-12-09", "Legs and glutes")]),
+        "2026-12-09: leg strength next to a run day"),
+    "restart_runs_clear_of_a_saved_leg_day_pass": (
+        _check_in_reply(goal_shift_days=14, restart_workouts=_restart_runs(30, 3, 8)),
+        _restart_night(strength_days=[_strength_day("2026-12-05", "Legs and glutes")]), None),
     "a_shift_leaves_the_moving_runs_alone": (
         _check_in_reply(change("remove", "w-4", "2026-11-30", "2026-11-30"), goal_shift_days=7,
                         restart_workouts=_restart_runs(1, 3)),

@@ -27,8 +27,10 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from backend.db import Database, TursoSqlError, backend_name, connect
+from backend.plan_generation_runs import utc_stamp
+from backend.plan_overview import plan_week_and_count
 from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
-from backend.planned_workouts import plan_week_number, read_active_plan
+from backend.planned_workouts import read_active_plan
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
 
@@ -58,7 +60,7 @@ class PauseState:
 @dataclass
 class LeftOff:
     week: int  # counted from the plan's start date, so earlier pauses count too
-    weeks_total: int
+    weeks_total: int  # the plan's weeks as Plan counts them: past its planned length once a resume moved runs
     done: int
 
 
@@ -97,9 +99,9 @@ def _plan(database: Database, user_id: str, status: str) -> dict:
 
 
 def _left_off(database: Database, plan: dict, day: date) -> LeftOff:
-    week = plan_week_number(plan["start_date"], plan["weeks_total"], day)
+    week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], day)
     [row] = database.execute("SELECT COUNT(*) AS done FROM workouts WHERE plan_id = ? AND status = 'done'", (plan["id"],))
-    return LeftOff(week, plan["weeks_total"], row["done"])
+    return LeftOff(week, weeks, row["done"])
 
 
 def pause_plan(database: Database, user_id: str, today: date, back_on: date | None = None) -> PauseSummary:
@@ -133,7 +135,7 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
         raise PlanPauseError("resume from tomorrow or later")
     paused_on = date.fromisoformat(plan["paused_on"])
     shift = (first_day - paused_on).days  # at least 1: paused_on <= today < first_day
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    now = utc_stamp(datetime.now(timezone.utc))
     adjustment_id = str(uuid.uuid4())
     shifted, new_days = shift_planned_workouts_statements(
         database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now)
@@ -245,7 +247,7 @@ def mark_break_coach_asked(database: Database, user_id: str, now: datetime) -> N
     resume = plan and _latest_resume(database, plan["id"])
     if resume:
         database.execute("UPDATE adjustments SET coach_asked_at = ? WHERE id = ?",
-                         (now.astimezone(timezone.utc).isoformat(timespec="seconds"), resume["id"]))
+                         (utc_stamp(now), resume["id"]))
 
 
 def _latest_resume(database: Database, plan_id: str) -> dict | None:

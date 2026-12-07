@@ -7,7 +7,8 @@ Imports only the database and the workout readers, so the app server's cold star
 from datetime import date
 
 from backend.db import Database
-from backend.planned_workouts import NO_ONE_OFFS_SQL, parse_steps, plan_week_number, planned_minutes
+from backend.plan_overview import plan_week_and_count
+from backend.planned_workouts import NO_ONE_OFFS_SQL, parse_steps, planned_minutes
 from backend.strength_days import mark_strength_done, skip_strength_day
 from backend.workout_steps import step_blocks
 
@@ -40,10 +41,11 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
     row = rows[0]
     minutes = planned_minutes(row)
     parsed = parse_steps(row["steps_json"])
-    week = None if row["plan_id"] is None else {
-        "number": plan_week_number(row["start_date"], row["weeks_total"], date.fromisoformat(row["scheduled_date"])),
-        "total": row["weeks_total"],
-    }
+    week = None
+    if row["plan_id"] is not None:
+        number, total = plan_week_and_count(database, row["plan_id"], row["start_date"], row["weeks_total"],
+                                            date.fromisoformat(row["scheduled_date"]))
+        week = {"number": number, "total": total}
     return {
         "id": row["id"],
         "title": row["title"],
