@@ -34,13 +34,16 @@ import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { useRunMove } from '@/features/plan/useRunMove';
+import { useStrengthDays } from '@/features/plan/useStrengthDays';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
+import { PickListSheet } from '@/features/PickListSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
 import { useTransientNote } from '@/features/useTransientNote';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
+import { strengthDayChoices } from '@/state/weeklySplit';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
 
 const CARD_HEIGHT = 58;
@@ -65,11 +68,14 @@ export default function Plan() {
   const view = useMemo(() => (data && !('state' in data) ? toPlanView(data, settings.units) : null), [data, settings.units]);
   const paused = !!view && view.paused;
   const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
+  const plan = data && !('state' in data) ? data : null;
+  const strengthDays = useStrengthDays(result.reload);
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [strengthOpen, setStrengthOpen] = useState(false);
   const router = useRouter();
   const openAdded = (id: string) => router.push({ pathname: '/workout', params: { id } });
 
@@ -119,6 +125,11 @@ export default function Plan() {
           <View style={styles.pageColumn}>
             <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
           </View>
+        ) : null}
+        {strengthDays.note ? (
+          <Text variant="meta" color="textSecondary" style={[styles.body, styles.pageColumn, styles.watchNote]}>
+            {strengthDays.note}
+          </Text>
         ) : null}
         <View style={styles.tabsRow}>
           <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
@@ -180,7 +191,21 @@ export default function Plan() {
               </Text>
             ) : null}
           </View>
-          {view ? <PausePill paused={paused} onPress={() => setPauseOpen(true)} /> : null}
+          <View style={styles.pills}>
+            {view ? <PausePill paused={paused} onPress={() => setPauseOpen(true)} /> : null}
+            {plan && !paused ? (
+              <Pressable
+                disabled={strengthDays.busy}
+                onPress={() => setStrengthOpen(true)}
+                accessibilityRole="button"
+                style={[styles.pausePill, styles.pausePillOff]}
+              >
+                <Text variant="meta" weight="600" color="gold">
+                  Strength days · {plan.strengthDaysPerWeek}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
         </View>
 
         {view && !paused && (
@@ -214,6 +239,20 @@ export default function Plan() {
           lastPlanDay={data.lastPlanDay}
           units={settings.units}
           onChanged={result.reload}
+        />
+      ) : null}
+
+      {plan ? (
+        <PickListSheet
+          visible={strengthOpen}
+          title="Strength days a week"
+          options={strengthDayChoices(plan.runDaysPerWeek)}
+          selected={String(plan.strengthDaysPerWeek)}
+          onDismiss={() => setStrengthOpen(false)}
+          onPick={(value) => {
+            setStrengthOpen(false);
+            if (Number(value) !== plan.strengthDaysPerWeek) void strengthDays.change(Number(value));
+          }}
         />
       ) : null}
 
@@ -720,6 +759,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 14,
   },
+  pills: { alignItems: 'flex-end', gap: 8 },
   pausePillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
   pausePillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },

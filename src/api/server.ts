@@ -466,6 +466,8 @@ export interface PlanReply {
   lastPlanDay: string;
   /** 1-based, into `weeks`. */
   currentWeek: number;
+  runDaysPerWeek: number;
+  strengthDaysPerWeek: number;
   totals: {
     weeksDone: number;
     weeksTotal: number;
@@ -524,6 +526,30 @@ export function pausePlan(duration: PauseDuration): Promise<PlanReply> {
 export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
   return serverFetch<PlanReply & { resumedFrom: string }>("/plan/resume", {
     method: "POST",
+  });
+}
+
+/** What `POST /plan/strength-days` changed. `firstDay`: ISO, the first day it could change. */
+export interface StrengthChange {
+  added: number;
+  removed: number;
+  /** Plan weeks with too few free days for every strength day. */
+  weeksShort: number;
+  firstDay: string;
+  /** The new days' exercises are being written now. */
+  exercisesPending: boolean;
+}
+
+/**
+ * `POST /plan/strength-days`: sets the active plan's strength days a week; replies with the refreshed plan. A 409's
+ * `code` says why it was refused (nothing saved).
+ */
+export function setStrengthDays(
+  strengthDays: number,
+): Promise<PlanReply & { strengthChange: StrengthChange }> {
+  return serverFetch<PlanReply & { strengthChange: StrengthChange }>("/plan/strength-days", {
+    method: "POST",
+    body: JSON.stringify({ strengthDays }),
   });
 }
 
