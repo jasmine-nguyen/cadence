@@ -231,17 +231,17 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 ## Strength days in new plans (CAD-30)
 
 1. [ ] **Setup step 3.** Strength days / week offers 0–2 with 4 run days and 0–5 with 1; raising run days lowers a strength choice that would leave no rest day.
-2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, focus, title, plan_json IS NOT NULL FROM strength_workouts` lists each strength day with its focus, and every day has its workout.
+2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, focus, title, plan_json IS NOT NULL FROM strength_workouts WHERE user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
 5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping it the day before or after a leg day says "That would put leg strength next to a run".
 
 ## Tomorrow's strength workout on the GM2 (CAD-31)
 
-Needs a plan with a strength day tomorrow whose exercises are saved, and the Speediance keys in the secret.
+Needs a plan with a strength day tomorrow whose exercises are saved, and her Speediance login stored (`account_logins`: connect or reconnect it in the app, Settings → Connected accounts → Speediance).
 
 1. [ ] **Practice.** The `{"practice_run": true, "user_id": "<her user id>"}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
-2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes` shows it `sent`.
+2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes WHERE user_id = '<her user id>'` shows it `sent`.
 3. [ ] **A rerun** of the nightly event prints `strength: already sent …` and adds no second workout.
 4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it dims both rows while it saves, then leaves the card with neither row, and Plan shows that day done. On Plan, a past strength day from the last 7 days shows Mark done; tapping that day asks first, then shows it done. An older strength day not marked stays greyed out, with no Mark done.
 5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
