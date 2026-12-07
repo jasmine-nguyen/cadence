@@ -4,4 +4,4 @@
 anthropic==1.11.0
 PyYAML==6.0.3
 coros-mcp @ git+https://github.com/cygnusb/coros-mcp@2964e23be7425e7d8092271c677b09f2ccc530cd
-cryptography==50.0.2  # stored logins (backend/account_logins.py); same pin as lambda-requirements.txt
+cryptography==50.0.2  # stored logins (backend/account_logins.py); lambda-requirements.txt relies on this pin too

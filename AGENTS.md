@@ -36,7 +36,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **AI: Claude API behind a swappable planner interface** so another provider can be added later.
 - **When Claude is called (ADR-009):** only for a new plan (new goal or block) and for adjustments. The nightly check is plain code; most nights change nothing. Jas's edits (sick, period, skip, pause) come from the app; skip and pause need no AI. The coach hearing about a skip (with its reason) on the skipped day's night is an adjustment, which this allows. Claude Code Routines only for optional jobs, never the nightly check.
 - **Strength content: ADR-007 (decided 2026-12-04):** Cadence generates strength workouts and pushes them to the GM2 through `speediance-cli`; Fitbod is out.
-- **Weekly split is per plan,** chosen in the app (run days + strength days, at least one rest day). Jas: 4 run; strength days can be chosen again (saved with the plan, not yet on Plan/Today or the GM2). Which weekday gets what is up to the planner.
+- **Weekly split is per plan,** chosen in the app (run days + strength days, at least one rest day). Jas: 4 run; strength days can be chosen again. Which weekday gets what is up to the planner.
 
 ## Repo layout
 
@@ -51,7 +51,7 @@ cadence/
 │   ├── nightly.py            # run_nightly() — all logic, no AWS knowledge
 │   ├── activity_details_backfill.py  # one-off: fills older runs' start times and splits from COROS
 │   ├── benchmark_results.py  # the 5-min benchmark's distance from its laps (nightly), + a day's lap layout command
-│   ├── handler.py            # thin Lambda handlers: handler (nightly), api_handler (app's server), plan_generation_handler (app's plan build), reminder_handler (daily reminder), pre_sign_up_handler (sign-up invite check)
+│   ├── handler.py            # thin Lambda handlers: handler (nightly), nightly_starter_handler (starts each person's night), api_handler (app's server), plan_generation_handler (app's plan build), reminder_handler (daily reminder), pre_sign_up_handler (sign-up invite check)
 │   ├── app_api.py            # the app's server addresses: one function + one ROUTES line each
 │   ├── today_summary.py      # the Today screen's reply (GET /today), read-only
 │   ├── check_in.py           # missed-runs check-in: count, dismiss, start, the coach re-plan worker
@@ -96,9 +96,8 @@ The build runs these after every implementation round and once more before it
 pushes, from the repo root, one per line. Any non-zero exit sends the work back
 to the implementer. The build won't start without this block. They mirror
 `client-tests.yml` and `python-tests.yml`. The backend tests run with the root
-`.venv` Python, where setup (CLAUDE.md) installs pytest. `npm run lint` isn't here yet: it fails on existing errors
-in `app/(tabs)/`, and without an ESLint config `expo lint` installs one and
-edits `package.json`.
+`.venv` Python, where setup (CLAUDE.md) installs pytest. There's no lint check:
+the repo has no ESLint config.
 
 The typecheck clears `.expo/types` first. That cache of route types is only
 refreshed by the dev server, so it goes stale whenever a build adds a screen;
