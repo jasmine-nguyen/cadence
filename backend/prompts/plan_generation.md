@@ -81,7 +81,7 @@ Reply with one JSON object with these fields:
   - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`.
   - `title`: a short name, e.g. "Walk/run 6 × 1 min".
   - `duration_min`: total minutes, including the warm-up and cool-down walks.
-  - `hr_target`: a heart-rate target from `heart_rate`, e.g. "below 140 bpm"; for hard pieces, give the range for the hard steps too. With `heart_rate` null, an effort target instead, e.g. "easy, conversational". Never a pace.
+  - `hr_target`: a heart-rate target from `heart_rate`, e.g. "below <a bpm figure worked out from `heart_rate`> bpm"; for hard pieces, give the range for the hard steps too. With `heart_rate` null, an effort target instead, e.g. "easy, conversational". Never a pace.
   - `blocks`: the workout's steps, in order. Each block has `repeat` (how many times to do it, 1 for once) and `steps`, each with:
     - `kind`: `walk` or `run`.
     - `effort`: `easy`, `steady` or `hard`.

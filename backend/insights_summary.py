@@ -73,16 +73,16 @@ def _weekly_volume(database: Database, user_id: str, today: date, monday: date) 
 
 def _easy_effort(database: Database, user_id: str, today: date, monday: date) -> dict:
     """Share of this week's easy-intent running time whose average heart rate is within her easy band. Hard
-    sessions, benchmarks and runs without a heart rate or duration are left out; locked without her heart-rate
-    values."""
+    sessions, benchmarks and runs without a heart rate or duration are left out. Locked with a `reason`:
+    `no_heart_rate` without her heart-rate values (checked first), else `no_runs` with no such run this week."""
     bands = heart_rate_bands(read_heart_rate(database, user_id))
     if bands is None:
-        return _LOCKED
+        return {**_LOCKED, "reason": "no_heart_rate"}
     runs = [row for row in read_done_runs(database, user_id, monday.isoformat(), today.isoformat())
             if row["session_type"] not in _NOT_EASY_INTENT
             and row["actual_avg_hr"] is not None and row["actual_duration_s"]]
     if not runs:
-        return _LOCKED
+        return {**_LOCKED, "reason": "no_runs"}
     total = sum(row["actual_duration_s"] for row in runs)
     easy = sum(row["actual_duration_s"] for row in runs if row["actual_avg_hr"] <= bands["easy"][1])
     return {"dataReady": True, "pct": round(100 * easy / total)}

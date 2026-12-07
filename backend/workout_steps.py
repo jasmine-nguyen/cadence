@@ -9,6 +9,9 @@ from backend.workout_planner import STEP_EFFORTS
 # a steady step) and hard 148–162. Walks get one band whatever the effort.
 _LTHR_SHARES = {"walk": (0.59, 0.785), "easy": (0.655, 0.88), "steady": (0.88, 0.97)}
 _HARD_LOW_LTHR_SHARE, _HARD_HIGH_MAX_HR_SHARE = 0.97, 0.96
+# A max HR barely above LTHR (the database allows max = LTHR + 1) would put 96% of it at or under hard's low; hard's top
+# is then its low + this, which stays at or under LTHR (so under her max) for every LTHR the database allows.
+_HARD_MIN_WIDTH_BPM = 3
 
 
 def read_heart_rate(database: Database, user_id: str) -> dict | None:
@@ -25,7 +28,9 @@ def heart_rate_bands(heart_rate: dict | None) -> dict | None:
         return None
     lthr = heart_rate["lthr_bpm"]
     bands = {name: (round(lthr * low), round(lthr * high)) for name, (low, high) in _LTHR_SHARES.items()}
-    bands["hard"] = (round(lthr * _HARD_LOW_LTHR_SHARE), round(heart_rate["max_hr_bpm"] * _HARD_HIGH_MAX_HR_SHARE))
+    hard_low = round(lthr * _HARD_LOW_LTHR_SHARE)
+    bands["hard"] = (hard_low, max(round(heart_rate["max_hr_bpm"] * _HARD_HIGH_MAX_HR_SHARE),
+                                   hard_low + _HARD_MIN_WIDTH_BPM))
     return bands
 
 
