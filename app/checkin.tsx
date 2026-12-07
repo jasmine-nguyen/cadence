@@ -106,16 +106,29 @@ function finishedPhase(latest: CheckInRun): Phase {
   return { name: latest.status === 'done' ? 'updated' : 'failed' };
 }
 
+/** The ✕ at the top right: a full-screen modal has no other way out. */
+function CloseRow({ onPress, disabled, label }: { onPress: () => void; disabled?: boolean; label: string }) {
+  const clearance = useTopRightClearance();
+  return (
+    <View style={[styles.closeRow, clearance]}>
+      <Pressable hitSlop={12} onPress={onPress} disabled={disabled} accessibilityLabel={label}>
+        <X size={24} color={colors.textSecondary} strokeWidth={2} />
+      </Pressable>
+    </View>
+  );
+}
+
 /** Missed-session check-in — prompt (reasons) → the coach reshapes the week → adjusted (before vs after). */
 export default function Checkin() {
   const router = useRouter();
-  const clearance = useTopRightClearance();
   const { signOut } = useStore();
   const [reason, setReason] = useState<CheckinReason>('low-energy');
   const [phase, setPhase] = useState<Phase>({ name: 'loading' });
   const [dismissFailed, setDismissFailed] = useState(false);
   // "Adjust my plan" is waiting for the server to start the check-in.
   const [starting, setStarting] = useState(false);
+  // ✕ or "I'm fine" is waiting for the dismissal to save: a second tap mustn't send it again.
+  const [dismissing, setDismissing] = useState(false);
   const mounted = useRef(true);
   // This screen started or followed a re-plan: a reload then shows how it ended, not "on track".
   const followed = useRef(false);
@@ -193,10 +206,13 @@ export default function Checkin() {
 
   // ✕ and "I'm fine" both keep the plan: these misses stop bringing the check-in up.
   const dismiss = async () => {
+    if (dismissing) return;
+    setDismissing(true);
     setDismissFailed(false);
     try {
       await dismissCheckIn();
     } catch (e) {
+      if (mounted.current) setDismissing(false);
       if (loginRefused(e)) await signOut();
       else if (mounted.current) setDismissFailed(true); // not saved: stay, so the badge coming back isn't a surprise
       return;
@@ -204,9 +220,13 @@ export default function Checkin() {
     router.back();
   };
 
+  // Leaving saves nothing: the check-in comes back with the bell, and a running re-plan carries on.
+  const closeRow = <CloseRow label="Close" onPress={() => router.back()} />;
+
   if (phase.name === 'loading' || phase.name === 'error') {
     return (
       <Screen>
+        {closeRow}
         <ServerLoadState state={phase.name} onRetry={() => void load()} />
       </Screen>
     );
@@ -237,6 +257,7 @@ export default function Checkin() {
   if (phase.name === 'running') {
     return (
       <Screen>
+        {closeRow}
         <View style={styles.reshaping}>
           <ActivityIndicator color={colors.accentCyan} />
           <Text variant="body" color="textSecondary" center>
@@ -322,17 +343,11 @@ export default function Checkin() {
   return (
     <Screen>
       <FooterScreen
-        header={
-          <View style={[styles.closeRow, clearance]}>
-            <Pressable hitSlop={12} onPress={() => void dismiss()} disabled={starting} accessibilityLabel="Dismiss">
-              <X size={24} color={colors.textSecondary} strokeWidth={2} />
-            </Pressable>
-          </View>
-        }
+        header={<CloseRow label="Dismiss" onPress={() => void dismiss()} disabled={starting || dismissing} />}
         footer={
           <View style={styles.footer}>
-            <Button label="Adjust my plan" onPress={() => void adjust()} loading={starting} />
-            <Pressable style={styles.keep} onPress={() => void dismiss()} disabled={starting} hitSlop={6}>
+            <Button label="Adjust my plan" onPress={() => void adjust()} loading={starting} disabled={dismissing} />
+            <Pressable style={styles.keep} onPress={() => void dismiss()} disabled={starting || dismissing} hitSlop={6}>
               <Text variant="body" weight="600" color="textSecondary">
                 I'm fine — keep it as is
               </Text>

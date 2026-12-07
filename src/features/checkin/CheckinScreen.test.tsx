@@ -11,7 +11,9 @@ jest.mock('react-native-safe-area-context', () => ({
   ...require('@/test-support/nativeMocks').safeAreaMock,
   SafeAreaView: require('react-native').View,
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ back: jest.fn(), replace: jest.fn() }) }));
+// One router for every render, so a test can see its back() calls.
+const mockRouter = { back: jest.fn(), replace: jest.fn() };
+jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
 // One store value for every render: a new signOut each time would reload the check-in forever.
 const mockStore = { signOut: jest.fn() };
 jest.mock('@/state/store', () => ({ useStore: () => mockStore }));
@@ -99,4 +101,31 @@ test('a failed poll says Couldn’t reach Cadence, and Try again shows the re-pl
   } finally {
     jest.useRealTimers();
   }
+});
+
+const pressable = (root: TestRenderer.ReactTestInstance, label: string) =>
+  root.findAll((n) => n.props.accessibilityLabel === label && typeof n.props.onPress === 'function')[0];
+
+// A full-screen modal: offline or on a server error, the ✕ is her only way out.
+test("Couldn't reach Cadence has a close that goes back", async () => {
+  mockFetchCheckIn.mockReset().mockRejectedValue(new ServerError(503));
+  mockRouter.back.mockClear();
+  const root = await renderCheckin();
+  expect(textIn(root)).toContain("Couldn't reach Cadence");
+  await act(async () => pressable(root, 'Close').props.onPress());
+  expect(mockRouter.back).toHaveBeenCalledTimes(1);
+});
+
+test("a double tap on I'm fine sends one dismissal and goes back once", async () => {
+  mockFetchCheckIn.mockReset().mockResolvedValue(due);
+  let saved!: () => void;
+  mockDismissCheckIn.mockReset().mockReturnValue(new Promise<void>((resolve) => (saved = resolve)));
+  mockRouter.back.mockClear();
+  const root = await renderCheckin();
+  const imFine = () => root.find((n) => n.props.onPress && textIn(n).includes("I'm fine")).props.onPress;
+  await act(async () => imFine()());
+  await act(async () => imFine()());
+  await act(async () => saved());
+  expect(mockDismissCheckIn).toHaveBeenCalledTimes(1);
+  expect(mockRouter.back).toHaveBeenCalledTimes(1);
 });
