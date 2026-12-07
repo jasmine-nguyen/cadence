@@ -116,7 +116,7 @@ Reply with one JSON object with these fields:
     - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`. A `benchmark` is the plan's 5-min progress check: move or drop it like an easy run, and never turn another run into one.
     - `title`: a short name, e.g. "Easy run 30 min".
     - `duration_min`: total minutes, including the warm-up and cool-down walks.
-    - `hr_target`: a heart-rate target from `heart_rate`, e.g. "below 140 bpm"; with `heart_rate` null, an effort target instead, e.g. "easy, conversational". Never a pace.
+    - `hr_target`: a heart-rate target from `heart_rate`, e.g. "below <a bpm figure worked out from `heart_rate`> bpm"; with `heart_rate` null, an effort target instead, e.g. "easy, conversational". Never a pace.
     - `blocks`: the steps, in order. Each block has `repeat` (1 for once) and `steps`, each with `kind` (`walk` or `run`), `effort` (`easy`, `steady` or `hard`) and `duration_s` (seconds). A run starts and ends with a 5-minute easy walk.
   - `reason`: the WHY TODAY line.
 - `summary`: one or two sentences on tonight's decision, including why nothing changed on a no-change night.

@@ -3,6 +3,7 @@ strength request each go to Claude in one delimited data block that untrusted te
 coaching rules."""
 
 import json
+import re
 
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
@@ -236,3 +237,11 @@ def test_real_sdk_sends_a_timed_out_coach_call_once_with_the_four_minute_limit(m
     limits, body = sent[0]
     assert limits["read"] == 240
     assert "timeout" not in body
+
+
+def test_no_prompt_hard_codes_a_heart_rate_figure_or_names_a_person():
+    # Each person's bpm figures come from the request's `heart_rate`; a fixed one would be someone else's.
+    for path in claude.PROMPTS_DIR.glob("*.md"):
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"\d\s*bpm", text, re.IGNORECASE), path.name
+        assert "Jas" not in text, path.name

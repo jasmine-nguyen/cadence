@@ -191,7 +191,7 @@ def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_he
 
     # Without her heart-rate values there's no easy band to judge by: locked. Another person's values set her own.
     database.execute("UPDATE users SET lthr_bpm = NULL, max_hr_bpm = NULL WHERE id = ?", (user_id,))
-    assert build_insights(database, user_id, TODAY)["easyEffort"] == {"dataReady": False}
+    assert build_insights(database, user_id, TODAY)["easyEffort"] == {"dataReady": False, "reason": "no_heart_rate"}
     set_heart_rate(database, user_id, {"lthr_bpm": 155, "max_hr_bpm": 175})  # easy band up to 136 bpm
     assert build_insights(database, user_id, TODAY)["easyEffort"]["pct"] == 100
 
@@ -202,7 +202,7 @@ def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_he
         dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=130, actual_duration_s=1800),
     )
     set_heart_rate(database, hard_only)
-    assert build_insights(database, hard_only, TODAY)["easyEffort"]["dataReady"] is False
+    assert build_insights(database, hard_only, TODAY)["easyEffort"] == {"dataReady": False, "reason": "no_runs"}
 
 
 def _night(day, sleep_hrv=31.6, rhr=57):
