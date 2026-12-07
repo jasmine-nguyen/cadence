@@ -339,8 +339,10 @@ README). **Releases apply them to Turso** before the new code goes live
 (`.github/workflows/deploy.yml`, `python -m backend.db --require-turso`); a failed
 migration stops the release and the old code keeps running. To apply them
 locally, or check the connection, run from the repo root (with prod's Turso keys in the main checkout's `.env`:
-only on an up-to-date `main` whose `git status --porcelain` prints nothing, as a branch's or uncommitted migration
-would land in prod):
+only on `main` after `git pull --ff-only`, when
+`git fetch origin && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"` passes (else stop: an unpushed
+commit) and `git status --porcelain` prints nothing, as a branch's, unpushed or uncommitted migration would land in
+prod):
 
 ```sh
 .venv/bin/python -m backend.db
@@ -471,6 +473,7 @@ and the night still reports the earlier one.
   The coach's save is all or nothing: a run she skipped or moved in the app while it answered (or moved onto a day it uses) wins,
   nothing is saved (`run_nightly: the plan changed while the coach answered; nothing saved`, or
   `run_nightly: the plan was paused while the coach answered; nothing saved`) and the watch still syncs.
+  A save its own reply broke (a run onto a day it already saw holding one) isn't her edit: it fails the night like any failed save.
   When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude
   today's outcomes, this plan week so far (and yesterday), the coming 7 days, the rest of that plan
   week plus at least the 2 days after them (`later_in_plan_week`), her strength days, the recovery summary of the saved
@@ -1010,7 +1013,11 @@ from today, no strength adds,
 and the week after the changes (counting this plan week so far, today's
 moved run, and the planned runs past the changes' last day through the end of
 that day's plan week) causes no new break of one workout a date, the interval/fartlek
-limit, three runs in a row or leg strength next to a run. Every cross-day rule
+limit, three runs in a row or leg strength next to a run. Each problem names its break (a
+leg day and the run beside it, a date and its count, a week and its count of hard
+sessions, three run dates), so a break the week already had never hides another of the
+same kind (common after a resume: runs shift, strength days don't); the app's run move
+(`check_reschedule`) compares them the same way. Every cross-day rule
 sees `RULE_REACH_DAYS` (2, for three runs in a row; a leg day needs 1) either side
 of the days a reply may change, on both edges: the 2 days before tomorrow (today
 and yesterday; on a check-in, which runs during the day, today's planned or done
@@ -1171,7 +1178,9 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
   a return date.
 - **Resume** (`--from` defaults to tomorrow; today or earlier is refused, as the run would
   be missed tonight without being on the watch): every `planned` run of the plan dated on
-  or after `paused_on` moves later by the exact days paused (resume day − `paused_on`).
+  or after `paused_on` moves later by the plan days paused (resume day − the later of `paused_on`
+  and `start_date`): days off before the plan starts don't count, and a pause that ends before
+  it starts moves nothing (the plan is active again with its `pause` row).
   Replace, don't edit: old rows become `replaced`, new rows carry one `pause` adjustment
   (`used_ai` 0). Weekdays shift with the move; rounding up to whole weeks would keep them
   but could start on a rest day. The plan is `active` again, and COROS is synced. All or

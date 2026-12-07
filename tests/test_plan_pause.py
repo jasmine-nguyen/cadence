@@ -399,6 +399,32 @@ def test_an_app_resume_starts_tomorrow_in_melbourne_until_22_00_then_the_day_aft
         assert resume_first_day(now) == first_day, now
 
 
+@pytest.mark.parametrize("resume, first_day, shift, planned", [
+    ("by_hand", date(2026, 11, 29), 0, ["2026-11-30", "2026-12-02"]),  # paused and back before Mon 30 Nov
+    ("by_hand", date(2026, 12, 2), 2, ["2026-12-02", "2026-12-04"]),  # back on Wed: only Mon and Tue were missed
+    ("one_week", date(2026, 12, 3), 3, ["2026-12-03", "2026-12-05"]),  # the app's 1 week, resumed by the nightly
+], ids=["back_before_the_start", "back_in_week_1", "one_week_pause_back_in_week_1"])
+def test_a_pause_before_the_plan_starts_moves_runs_only_by_the_plan_days_she_was_off(
+        backend_db, resume, first_day, shift, planned):
+    database = backend_db[0]
+    from backend.plan_pause import pause_plan, read_pause_state, resume_if_due, resume_plan
+
+    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-11-30"), dict(day="2026-12-02"),
+                                           start_date="2026-11-30")
+    paused_on = date(2026, 11, 26)
+    if resume == "one_week":
+        pause_plan(database, user_id, paused_on, paused_on + timedelta(days=7))
+        resumed = resume_if_due(database, user_id, first_day - timedelta(days=1), read_pause_state(database, user_id))
+    else:
+        pause_plan(database, user_id, paused_on)
+        resumed = resume_plan(database, user_id, first_day - timedelta(days=1), first_day)
+
+    assert (resumed.shift_days, resumed.moved) == (shift, 2 if shift else 0)
+    assert planned_dates(database, plan_id) == planned
+    assert _plan(database, plan_id) == ("active", None)
+    assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 1
+
+
 def test_resume_moves_every_run_even_onto_a_day_she_skipped(backend_db):
     # Shift is 7 days. She skipped Fri 11 Dec ahead of the pause: resume still moves Fri 4 Dec's run there (only a
     # check-in keeps skipped days free), so it counts as moved and lands past the goal date.

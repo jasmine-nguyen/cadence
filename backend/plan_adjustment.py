@@ -336,15 +336,18 @@ def _must_still_be_planned(change: dict, today: str) -> bool:
     return change["action"] != "add" and change.get("from_date") != today
 
 
-def _plan_changed_meanwhile(database: Database, user_id: str, changes: list[dict], today: str) -> bool:
+def _plan_changed_meanwhile(database: Database, user_id: str, changes: list[dict], today: str,
+                            seen_ids: list[str]) -> bool:
     """Whether her edits since the coach read the week explain a rolled-back save: a run it changes isn't planned
-    any more, or a day it puts a run on now holds a live plan run it didn't know about (one-live-workout-per-day)."""
+    any more, or a day it puts a run on now holds a live plan run it didn't know about (one-live-workout-per-day).
+    A run in `seen_ids` (the coming week the coach read) doesn't count: a reply that lands on it caused the refusal
+    itself, so the save's error is raised rather than skipped as her edit."""
     guarded = [c["workout_id"] for c in changes if _must_still_be_planned(c, today)]
     if guarded and database.execute(
             f"SELECT id FROM workouts WHERE id IN ({', '.join('?' * len(guarded))}) AND status != 'planned' LIMIT 1",
             tuple(guarded)):
         return True
-    known = [c["workout_id"] for c in changes if c["workout_id"]]
+    known = [c["workout_id"] for c in changes if c["workout_id"]] + list(seen_ids)
     days = sorted({c["date"] for c in changes if c["action"] != "remove"})
     known_sql = f" AND id NOT IN ({', '.join('?' * len(known))})" if known else ""
     return bool(days and database.execute(
@@ -508,7 +511,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
             if asked_on_break:
                 mark_break_coach_asked(database, user_id, now)
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
-        if _plan_changed_meanwhile(database, user_id, result["adjustment"]["changes"], today.isoformat()):
+        if _plan_changed_meanwhile(database, user_id, result["adjustment"]["changes"], today.isoformat(),
+                                   [item["workout_id"] for item in situation["upcoming"]]):
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise
     if asked_on_break:

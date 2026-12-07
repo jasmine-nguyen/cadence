@@ -8,11 +8,12 @@ boundaries are faked: the Claude client and Turso.
 """
 
 import json
+import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import db, plan_adjustment
+from backend import db, plan_adjustment, plan_validation
 from backend.plan_validation import check_adjustment
 from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, save_daily_signals
 from backend.workout_comparison import DayComparison, WorkoutOutcome
@@ -789,6 +790,18 @@ def test_adjust_tonight_saves_nothing_when_she_moved_a_run_onto_the_day_the_coac
     assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
     assert _workouts(database, user_id) == [
         ("2026-11-24", "missed"), ("2026-11-25", "replaced"), ("2026-11-26", "planned"), ("2026-11-27", "planned")]
+
+
+def test_adjust_tonight_raises_when_its_own_reply_lands_on_a_run_the_coach_saw(backend_db, monkeypatch):
+    # A refusal the reply caused itself (a check that let it through) is a real failure, never "she changed it".
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                        ("wed", "2026-11-25", "planned"), ("thu", "2026-11-26", "planned"))
+    monkeypatch.setattr(plan_validation, "check_adjustment", lambda reply, situation: [])
+    reply = json.dumps(sample_adjustment(change("move", ids["thu"], "2026-11-26", "2026-11-25")))
+
+    with pytest.raises((sqlite3.IntegrityError, db.TursoSqlError)):
+        _adjust(database, user_id, _missed(ids["today"]), FakeClient(text=reply))
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
 
 
 def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(backend_db):
