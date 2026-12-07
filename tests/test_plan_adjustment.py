@@ -882,6 +882,27 @@ def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_i
     assert _workouts(database, user_id) == [("2026-11-22", "done"), ("2026-11-23", "done"), ("2026-11-26", "planned")]
 
 
+def test_a_sunday_move_onto_the_windows_last_day_next_to_next_weeks_monday_run_is_refused(backend_db):
+    # Sunday 6 Dec, the last day of plan week 1 (from Mon 30 Nov): the coming 7 days are all of week 2, so its rest is
+    # empty, yet Monday 14 Dec's run still counts. Moving Tuesday's run to Sunday 13 Dec makes Sat, Sun, Mon: three
+    # run days in a row. Nothing may be saved.
+    database, user_id, plan_id, ids = _seeded(
+        backend_db, ("mon", "2026-12-07", "planned"), ("tue", "2026-12-08", "planned"),
+        ("thu", "2026-12-10", "planned"), ("sat", "2026-12-12", "planned"), ("next_mon", "2026-12-14", "planned"))
+    database.execute("UPDATE plans SET start_date = '2026-11-30' WHERE id = ?", (plan_id,))
+    before = _workouts(database, user_id)
+    client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["tue"], "2026-12-08", "2026-12-13"))))
+
+    outcome = _adjust(database, user_id, DayComparison(outcomes=[], extras=[]), client, today=date(2026, 12, 6),
+                      now=datetime(2026, 12, 6, 11, 0, tzinfo=timezone.utc))
+
+    assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
+    assert "2026-12-12: three run days in a row" in json.dumps(client.calls[1]["messages"])  # the retry's problems
+    assert _nightly_data(client.calls[0])["later_in_plan_week"] == [
+        {"date": "2026-12-14", "week": 3, "session_type": "easy_run"}]
+    assert _workouts(database, user_id) == before
+
+
 def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_cap(backend_db):
     # [A11] Monday 23 Nov is day 1 of plan week 2; Sunday's intervals were week 1. Swapping Friday's easy run for
     # intervals is this week's first hard session, so it's saved.
@@ -943,15 +964,19 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
     ]
 
 
+NEXT_MONDAY = {"date": "2026-12-07", "week": 4, "session_type": "easy_run"}
+
+
 @pytest.mark.parametrize("today, later", [
     # The coming 7 days end Tue 1 Dec, mid plan week 3 (Mon 30 Nov to Sun 6 Dec): Wednesday's run is past them.
-    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run"}]),
-    # They end Sun 6 Dec, the last day of plan week 3: nothing is past them.
-    (date(2026, 11, 29), []),
+    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run"}, NEXT_MONDAY]),
+    # They end Sun 6 Dec, the last day of plan week 3: only the day after it is past them.
+    (date(2026, 11, 29), [NEXT_MONDAY]),
 ], ids=["window_ends_mid_week", "window_ends_on_the_last_day"])
 def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_past_the_coming_7_days(
         backend_db, today, later):
-    # Ad-hoc runs and next plan week's runs stay out. Strength days run one day past the plan week (a leg day on
+    # Ad-hoc runs stay out; of next plan week's runs only Monday's counts (in its own week 4), for three run days in a
+    # row. Strength days run one day past the plan week (a leg day on
     # Mon 7 Dec rules out a run on Sun 6, the last day a run can move to when the window ends there); a skipped one
     # and one two days past stay out.
     database, user_id, plan_id, _ = _seeded(

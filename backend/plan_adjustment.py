@@ -155,7 +155,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     summary of the saved last 7 days (`recovery`), never the raw days; her cycle likewise (`cycle`, from her logged
     period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
     check-in, absent with no summary). Period life events stay out: their dates are cycle data.
-    Carries the plan's weekly split, the rest of the plan week past the coming 7 days and her saved strength days
+    Carries the plan's weekly split, the rest of the plan week past the coming 7 days (plus the day after that week:
+    `later_in_plan_week`) and her saved strength days
     (`strength_days`, this plan week so far to the day after that week ends, or on a check-in to the day after the
     longest goal shift's restart weeks), which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
@@ -213,14 +214,15 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     upcoming = [item(row) for row in read_planned_workouts(
         database, user_id, tomorrow.isoformat(), window_end.isoformat()) if row["plan_id"] == plan["id"]]
     # The rest of the plan week the coming 7 days end in, for the weekly split: a run moved into next week counts
-    # against all of that week, not just the days the planner can change.
+    # against all of that week, not just the days the planner can change. Plus the day after that week (in its own
+    # week, so it never counts in this one's split): a run moved onto the last day can't make three run days in a row.
     week_end = start + timedelta(weeks=week(window_end.isoformat()), days=-1)
     later_in_plan_week = [
         held_item(row)
         for row in read_planned_workouts(database, user_id, (window_end + timedelta(days=1)).isoformat(),
-                                         week_end.isoformat())
+                                         (week_end + timedelta(days=1)).isoformat())
         if row["plan_id"] == plan["id"]
-    ] if week_end > window_end else []
+    ]
     # This plan week so far for the hard-session cap, and always yesterday (whatever its plan week) for three runs
     # in a row: changes land from tomorrow, so yesterday-today-tomorrow is the only run of three reaching back.
     # Each item carries its own week, so last week's run doesn't count in this week's cap. Runs she did without a
