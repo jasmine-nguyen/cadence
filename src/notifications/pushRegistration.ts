@@ -33,7 +33,7 @@ export async function registerForReminders({ ask }: { ask: boolean }): Promise<'
   return 'registered';
 }
 
-/** How long sign out waits for the server to forget this phone: the login is cleared after it, and a log-in waits too. */
+/** How long sign out waits for the server to forget this phone: the login is revoked after it, and a log-in waits too. */
 const FORGET_WAIT_MS = 5000;
 
 /**

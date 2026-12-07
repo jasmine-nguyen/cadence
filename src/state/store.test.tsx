@@ -25,7 +25,10 @@ import Index from "../../app/index";
 
 jest.mock("@/config", () => require("@/test-support/cognito").testConfigModule);
 jest.mock("@/auth/session", () => ({
-  clearSession: jest.fn(async () => {}),
+  // As the real one: its last calls (stopping reminders) run inside the clear, and can't fail it.
+  clearSession: jest.fn(async (lastCalls?: () => Promise<void>) => {
+    await lastCalls?.().catch(() => {});
+  }),
   saveSession: jest.fn(async () => {}),
   getIdToken: jest.fn(async () => "id-token"),
   restoreSession: jest.fn(async () => null),
@@ -36,6 +39,10 @@ jest.mock("@/api/server", () => ({
   updateMe: jest.fn(),
   savePushToken: jest.fn(async () => {}),
 }));
+jest.mock(
+  "expo-secure-store",
+  () => require("@/test-support/secureStore").secureStoreModule,
+);
 jest.mock("expo-router", () => ({ Redirect: () => null }));
 jest.mock("@/components", () => ({ Screen: () => null }));
 jest.mock(
@@ -335,7 +342,8 @@ test("a sign-out still clearing when the next person logs in can't clear or revo
   const forget = pending<void>();
   mockSavePushToken.mockReturnValueOnce(forget.promise);
   const order: string[] = [];
-  jest.mocked(clearSession).mockImplementationOnce(async () => {
+  jest.mocked(clearSession).mockImplementationOnce(async (lastCalls) => {
+    await lastCalls?.();
     order.push("A cleared");
   });
   jest.mocked(saveSession).mockImplementationOnce(async (email) => {
@@ -550,15 +558,15 @@ test("[A2] a failed save puts back only the setting it changed, and tells her", 
 
 test.each([
   [
-    "the older reply succeeds last",
+    "the older save succeeds",
     (a: ReturnType<typeof pending<Me>>) => a.resolve(meReply({ units: "mi" })),
   ],
   [
-    "the older save fails last",
+    "the older save fails",
     (a: ReturnType<typeof pending<Me>>) => a.reject(offline()),
   ],
 ])(
-  "[A3] km→mi then mi→km: %s, and the screen still ends on km",
+  "[A3] km→mi then mi→km: %s, the second save is sent only after it, and server and screen end on km",
   async (_case, settleOld) => {
     await signedInWith({ units: "km" });
     const a = pending<Me>();
@@ -573,17 +581,42 @@ test.each([
       saves.push(store.saveSettings({ units: "km" }));
     });
     await act(async () => {
-      b.resolve(meReply({ units: "km" }));
-      await saves[1];
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(mockUpdateMe.mock.calls).toEqual([[{ units: "mi" }]]);
+
     await act(async () => {
       settleOld(a);
       await saves[0];
     });
+    expect(store.settings.units).toBe("km");
+    expect(mockUpdateMe).toHaveBeenLastCalledWith({ units: "km" });
 
+    await act(async () => {
+      b.resolve(meReply({ units: "km" }));
+      await saves[1];
+    });
+    expect(mockUpdateMe).toHaveBeenCalledTimes(2);
     expect(store.settings.units).toBe("km");
   },
 );
+
+test("a save still waiting its turn when she signs out is never sent", async () => {
+  await signedInWith({ units: "km" });
+  const a = pending<Me>();
+  mockUpdateMe.mockReturnValueOnce(a.promise);
+  let saves!: Promise<void>[];
+  act(() => {
+    saves = [store.saveSettings({ units: "mi" }), store.saveSettings({ shoeThresholdKm: 650 })];
+  });
+  await act(async () => store.signOut());
+  await act(async () => {
+    a.resolve(meReply({ units: "mi" }));
+    await Promise.all(saves);
+  });
+  expect(mockUpdateMe).toHaveBeenCalledTimes(1);
+  expect(store.settings).toEqual(seedSettings);
+});
 
 test.each([
   ["the login is refused", () => new ServerError(403)],
@@ -699,21 +732,42 @@ test.each([
   expect(mockSavePushToken.mock.calls).toEqual(saved);
 });
 
-test("sign out stops reminders to this phone before the login is cleared, even when that call fails", async () => {
+test("sign out empties the keychain before reminders stop, and a login meanwhile keeps the new login", async () => {
+  const realSession: typeof import("@/auth/session") = jest.requireActual("@/auth/session");
+  jest.mocked(clearSession).mockImplementationOnce(realSession.clearSession);
+  jest.mocked(saveSession).mockImplementationOnce(realSession.saveSession);
   await signedInWith({});
-  const order: string[] = [];
-  mockSavePushToken.mockImplementationOnce(async (token) => {
-    order.push(`token ${token}`);
-    throw offline();
+  await realSession.saveSession("a@example.test", { idToken: "id-a", refreshToken: "refresh-a", expiresIn: 3600 });
+  const forget = pending<void>();
+  mockSavePushToken.mockReturnValueOnce(forget.promise);
+
+  let signingOut!: Promise<void>;
+  act(() => {
+    signingOut = store.signOut();
   });
-  jest.mocked(clearSession).mockImplementationOnce(async () => {
-    order.push("login cleared");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  // Killed now, the next start opens Login, not her account.
+  expect(mockSavePushToken).toHaveBeenCalledWith(null);
+  await expect(realSession.restoreSession()).resolves.toBeNull();
+
+  replyWith(200, {
+    AuthenticationResult: { IdToken: "id-b", RefreshToken: "refresh-b", ExpiresIn: 3600 },
+  });
+  mockFetchMe.mockResolvedValueOnce(meReply({ id: "sub-2", email: "b@example.test" }));
+  let loggingIn!: Promise<void>;
+  act(() => {
+    loggingIn = store.logIn("b@example.test", "secret-pass");
+  });
+  await act(async () => {
+    forget.reject(offline());
+    await Promise.all([signingOut, loggingIn]);
   });
 
-  await act(async () => store.signOut());
-
-  expect(order).toEqual(["token null", "login cleared"]);
-  expect(store.auth.status).toBe("signedOut");
+  await expect(realSession.restoreSession()).resolves.toEqual({ email: "b@example.test" });
+  await expect(realSession.getIdToken()).resolves.toBe("id-b");
+  expect(store.auth).toMatchObject({ status: "signedIn", email: "b@example.test" });
 });
 
 test("[A8] a fresh sign-in with the reminder off still saves an allowed phone token without prompting", async () => {
