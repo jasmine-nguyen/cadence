@@ -107,15 +107,21 @@ def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
         if workout["session_type"] != "strength" or strength_focus(workout["title"]) == "upper_core":
             continue
         day = _date(workout["date"])
-        if day and {day - timedelta(days=1), day + timedelta(days=1)} & run_dates:
-            problems.append(f"{workout['date']}: leg strength next to a run day; make it upper-body/core "
-                            "(say so in its title) or move it")
+        if day is None:
+            continue
+        # One problem per run beside it, so a second run beside a leg day that already had one is a new problem.
+        problems += [f"{workout['date']}: leg strength next to a run day ({run}); make it upper-body/core "
+                     "(say so in its title) or move it"
+                     for run in sorted({day - timedelta(days=1), day + timedelta(days=1)} & run_dates)]
     return problems
 
 
 def _one_per_date_problems(workouts: list[dict]) -> list[str]:
+    # One problem per workout past the first, so another workout on a date that already had two is a new problem
+    # and taking one away never is.
     dates = Counter(w["date"] for w in workouts if _date(w["date"]))
-    return [f"{day}: more than one workout on one date" for day, count in dates.items() if count > 1]
+    return [f"{day}: more than one workout on one date (at least {n}); at most one"
+            for day, count in dates.items() for n in range(2, count + 1)]
 
 
 def _week_finder(items: list[dict], plan_start: str | None = None):
@@ -154,14 +160,17 @@ def _watch_steps_problems(workouts: list[dict]) -> list[str]:
 
 
 def _hard_session_problems(workouts: list[dict]) -> list[str]:
+    # One problem per session past the first, so a hard session added to a week that already had two is a new problem
+    # (moving one inside that week isn't, and taking one away never is).
     hard = Counter(w["week"] for w in workouts if w["session_type"] in HARD_SESSION_TYPES)
-    return [f"week {week}: {count} interval/fartlek sessions; at most one a week" for week, count in
-            sorted(hard.items()) if count > 1]
+    return [f"week {week}: more than one interval/fartlek session (at least {n}); at most one a week"
+            for week, count in sorted(hard.items()) for n in range(2, count + 1)]
 
 
 def _three_runs_in_a_row_problems(workouts: list[dict]) -> list[str]:
     run_dates = _run_dates(workouts)
-    return [f"{day}: three run days in a row from here; at most two" for day in sorted(run_dates)
+    return [f"{day}: three run days in a row ({day}, {day + timedelta(days=1)}, {day + timedelta(days=2)}); at most two"
+            for day in sorted(run_dates)
             if {day + timedelta(days=n) for n in range(1, RULE_REACH_DAYS + 1)} <= run_dates]
 
 

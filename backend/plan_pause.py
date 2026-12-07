@@ -2,7 +2,8 @@
 
 Pause sets the plan to 'paused' from today (Melbourne). Its runs stop being live, so the calendar
 sync takes them off COROS from tomorrow and the nightly check never asks the planner. Resume moves
-every planned run dated on or after the pause day by (resume day - pause day) days: the old rows
+every planned run dated on or after the pause day by (resume day - the later of the pause day and the plan's
+start) days, so days paused before the plan starts don't count (none left: nothing moves): the old rows
 become 'replaced' and new rows carry a 'pause' adjustment (no AI). Weekdays shift with them. Then
 the plan is active again and the sync puts the runs back on COROS. The command re-syncs COROS straight away.
 
@@ -134,18 +135,20 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     if first_day <= today:
         raise PlanPauseError("resume from tomorrow or later")
     paused_on = date.fromisoformat(plan["paused_on"])
-    shift = (first_day - paused_on).days  # at least 1: paused_on <= today < first_day
+    # Only plan days she was off count: a pause before the plan starts, ended before it starts, moves nothing.
+    shift = max((first_day - max(paused_on, date.fromisoformat(plan["start_date"]))).days, 0)
     now = utc_stamp(datetime.now(timezone.utc))
     adjustment_id = str(uuid.uuid4())
     shifted, new_days = shift_planned_workouts_statements(
-        database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now)
+        database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now) if shift else ([], [])
+    reason = (f"Back after {shift} days off: the rest of the plan moved {shift} days later." if shift
+              else "Back before the plan started: nothing moved.")
     # The guarded update first: `changes()` in the adjustment insert reads only the statement just before it.
     statements = [
         ("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL"
          " WHERE id = ? AND status = 'paused' AND paused_on = ?", (plan["id"], plan["paused_on"])),
         guarded_adjustment_insert(  # app_edit: this command stands in for the app's button
-            adjustment_id, user_id, plan["id"], "app_edit", "pause",
-            f"Back after {shift} days off: the rest of the plan moved {shift} days later.", False, now, 1),
+            adjustment_id, user_id, plan["id"], "app_edit", "pause", reason, False, now, 1),
         *shifted,
     ]
     try:

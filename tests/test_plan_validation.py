@@ -701,6 +701,70 @@ def test_a_moved_run_is_refused_only_for_a_week_rule_the_move_newly_breaks(week,
     assert [code for code, _ in check_reschedule(before, after, WeeklySplit(run_days=4, strength_days=1))] == codes
 
 
+LEGS = ("strength", "Legs and glutes")
+UPPER = ("strength", "Upper body and core")
+FARTLEK = ("fartlek", "Fartlek")
+# (rule code, the days before, the days after): each "before" already breaks the rule, each "after" breaks it again.
+REPEATED_BREAK_RESCHEDULES = {
+    "a_run_on_the_other_side_of_a_flanked_leg_day": (
+        "strength_next_to_run", [(8, EASY), (9, LEGS), (12, EASY)], [(8, EASY), (9, LEGS), (10, EASY)]),
+    "a_third_workout_on_a_date_holding_two": (
+        "one_per_date", [(7, EASY), (7, UPPER), (10, EASY)], [(7, EASY), (7, UPPER), (7, EASY)]),
+    "a_third_hard_session_in_a_week_holding_two": (
+        "hard_sessions", [(7, INTERVALS), (9, FARTLEK), (12, EASY)], [(7, INTERVALS), (9, FARTLEK), (12, INTERVALS)]),
+    "a_second_three_in_a_row": (
+        "three_in_a_row", [(7, EASY), (8, EASY), (9, EASY), (12, EASY)], [(7, EASY), (8, EASY), (9, EASY), (10, EASY)]),
+}
+
+
+@pytest.mark.parametrize("code, before, after", REPEATED_BREAK_RESCHEDULES.values(), ids=REPEATED_BREAK_RESCHEDULES)
+def test_a_move_that_breaks_a_rule_again_is_refused_even_when_the_week_already_broke_it(code, before, after):
+    # After a resume runs shift and strength days don't, so a week often starts with a break: a second one of the
+    # same kind must still count as new.
+    broken = check_reschedule(_december_items(before), _december_items(after), WeeklySplit(run_days=4, strength_days=1))
+
+    assert code in [found for found, _ in broken], broken
+
+
+# WEEK_EDGE (Sat 28 Nov: intervals Sun 29, easy Mon 30, intervals Tue 1 Dec) with more of the coming week, each
+# already breaking one rule, and a reply breaking it again.
+REPEATED_BREAK_ADJUSTMENTS = {
+    # Thursday's leg day already has Friday's run beside it; Monday's run moved to Wednesday puts one on its other side.
+    "a_run_on_the_other_side_of_a_flanked_leg_day": (
+        [_upcoming("w-f", "2026-12-04", 2, "easy_run")], [_strength_day("2026-12-03", "Legs and glutes")],
+        change("move", "w-e", "2026-11-30", "2026-12-02"), "leg strength next to a run day (2026-12-02)"),
+    # A run a resume shifted onto Thursday's strength day; Monday's run moved there makes three.
+    "a_third_workout_on_a_date_holding_two": (
+        [_upcoming("w-t", "2026-12-03", 2, "easy_run")], [_strength_day("2026-12-03", "Upper body and core")],
+        change("move", "w-e", "2026-11-30", "2026-12-03"), "at least 3"),
+    "a_third_hard_session_in_a_week_holding_two": (
+        [_upcoming("w-c", "2026-12-03", 2, "fartlek")], [],
+        change("move", "w-a", "2026-11-29", "2026-12-05"), "interval/fartlek session (at least 3)"),
+    # Sun 29 to Tue 1 is already three in a row; Saturday's run moved to Wednesday makes Mon 30 to Wed 2 another.
+    "a_second_three_in_a_row": (
+        [_upcoming("w-t", "2026-12-03", 2, "easy_run"), _upcoming("w-s", "2026-12-05", 2, "easy_run")], [],
+        change("move", "w-s", "2026-12-05", "2026-12-02"), "2026-11-30: three run days in a row"),
+}
+
+
+@pytest.mark.parametrize("check", ["nightly", "check_in"])
+@pytest.mark.parametrize("upcoming, strength_days, one_change, problem", REPEATED_BREAK_ADJUSTMENTS.values(),
+                         ids=REPEATED_BREAK_ADJUSTMENTS)
+def test_an_adjustment_that_breaks_a_rule_again_is_refused_even_when_the_week_already_broke_it(
+        upcoming, strength_days, one_change, problem, check):
+    situation = dict(WEEK_EDGE, upcoming=WEEK_EDGE["upcoming"] + upcoming, strength_days=strength_days,
+                     weekly_split={"run_days": 5, "strength_days": 1})
+    reply = sample_adjustment(one_change)
+    if check == "check_in":
+        situation["check_in"] = {"reason": "busy", "missed_in_a_row": 2, "missed_runs": [],
+                                 "allowed_goal_shift_days": [0]}
+        reply = dict(reply, goal_shift_days=0, restart_workouts=[])
+
+    problems = (check_check_in if check == "check_in" else check_adjustment)(reply, situation)
+
+    assert any(problem in found for found in problems), problems
+
+
 def _poor_recovery_night(poor=True):
     """sample_situation() (Tue 24 Nov) with intervals tomorrow (Wed 25), an easy 30 min run on Thu 26 and
     intervals on Mon 30 (6 days ahead, past the 3 days to keep easy), on a night with poor recovery or not."""
