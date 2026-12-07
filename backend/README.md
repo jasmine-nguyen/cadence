@@ -790,7 +790,9 @@ timeout). The app hides the weather on any non-200.
 NULL, title `Added run`, one easy heart-rate step). The app makes the id (a UUID), so a retry is a safe 200
 with the same reply `{id, date, title, minutes, distanceKm}`. Minutes 10–120 in steps of 5, else 400. The day
 runs from `earliestChangeDate` (on `GET /plan`: tomorrow, or the day after from 22:00 Melbourne) to today + 7, and
-with a plan (active or paused) no later than its `lastPlanDay`, one live added run a day, else 409. Another user's id is 409.
+with a plan (active or paused) within its weeks (`firstPlanDay` to `lastPlanDay`), one live added run a day, else 409.
+Another user's id is 409. A run added before a plan's first day (before this rule) isn't on Plan, but Today
+still shows it on its day and it can still be skipped.
 
 **`POST /workouts/{id}/skip`** with `{"reason": "not-up-to-it" | "too-busy" | "injury"}` marks a run `canSkip`
 allows as `skipped` with that `skip_reason` and replies with the refreshed `GET /workouts/{id}` body. The same
@@ -826,8 +828,9 @@ writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
 
 - No active or paused plan: `{"state": "none"}`.
 - Otherwise `{goalType, status, pausedOn, today, earliestChangeDate, targetDate, pastTarget, currentWeek,
-  lastPlanDay, totals, weeks}` (`earliestChangeDate`: the first day a run can be moved to or added on,
-  `earliest_change_day`; pause and resume replies carry it too; `lastPlanDay`: the last week's Sunday,
+  firstPlanDay, lastPlanDay, totals, weeks}` (`earliestChangeDate`: the first day a run can be moved to or added on,
+  `earliest_change_day`; pause and resume replies carry it too; `firstPlanDay`: the start date, the first day she
+  can add a run; `lastPlanDay`: the last week's Sunday,
   `last_plan_day`, the last day she can add a run). `targetDate` is the goal date (null without one); `pastTarget` is true when
   a run that isn't skipped falls after it (e.g. after a resume, which leaves the date alone). `weeks` are
   Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can

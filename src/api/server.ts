@@ -444,6 +444,8 @@ export interface PlanReply {
   pastTarget: boolean;
   /** ISO: the first day a run she moves or adds can still reach the watch (tomorrow, or the day after from 10pm). */
   earliestChangeDate: string;
+  /** ISO: the plan's first day; an added run can't go before it. */
+  firstPlanDay: string;
   /** ISO: the plan's last day; an added run can't go after it. */
   lastPlanDay: string;
   /** 1-based, into `weeks`. */

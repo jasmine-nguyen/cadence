@@ -252,7 +252,7 @@ def post_workout_done(database: Database, request: Request) -> Response:
 
 def post_workout(database: Database, request: Request) -> Response:
     """Add her own easy run (`{"id": uuid, "date": ISO, "minutes": n}`) from the watch's first day to a week ahead,
-    within the plan's weeks (`lastPlanDay`)."""
+    within the plan's weeks (`firstPlanDay` to `lastPlanDay`)."""
     user_id = request.user_id
     status, body = add_ad_hoc_run(
         database, user_id, request.body, _user_today(database, user_id), datetime.now(timezone.utc))

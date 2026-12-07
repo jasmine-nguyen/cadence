@@ -200,6 +200,7 @@ export default function Plan() {
           onDismiss={() => setAddOpen(false)}
           earliestChangeDate={data.earliestChangeDate}
           today={data.today}
+          firstPlanDay={data.firstPlanDay}
           lastPlanDay={data.lastPlanDay}
           units={settings.units}
           onChanged={result.reload}

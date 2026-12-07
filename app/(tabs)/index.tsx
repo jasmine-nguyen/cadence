@@ -182,7 +182,7 @@ export default function Today() {
                   {view.workout ? (
                     <>
                       <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />
-                      <WatchGuidance style={styles.watchHint} />
+                      {view.workout.missed ? null : <WatchGuidance style={styles.watchHint} />}
                     </>
                   ) : view.strength ? null : (
                     <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
