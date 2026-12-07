@@ -16,7 +16,7 @@ from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, plan_row, strength_workout_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
@@ -536,12 +536,15 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     user_id = _seed_user(database)
     old_plan = new_id()
     database.batch([plan_row(old_plan, user_id, status="finished"),
-                    workout_row(user_id, old_plan, day="2026-11-22")])  # the Sunday before the start
+                    workout_row(user_id, old_plan, day="2026-11-22"),  # the Sunday before the start
+                    workout_row(user_id, None, day="2026-11-21", status="done")])  # a run she did, two days before
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
     assert _exit_code(["--config", str(config)]) == 0, backend_name
 
     assert len(asked) == 1 and len(synced) == 1
+    # Her run days just before the start go to the planner (the leftover planned run was never on the watch).
+    assert asked[0]["held_before_start"] == [{"date": "2026-11-21", "session_type": "run"}]
     assert len(database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))) == 1
 
 
@@ -1109,3 +1112,47 @@ def test_main_writes_the_strength_workouts_after_the_coros_sync(
     assert _exit_code(["--config", str(config)]) == code, backend_name
 
     assert order == [("strength", 1)]  # after the one sync
+
+
+# The new plan's first day (Mon 23 Nov) is its only edge with days before it (nothing follows a plan's last day): its
+# three-run-days and leg-day rules count her days in the RULE_REACH_DAYS before it, read at build time. Done runs
+# from any plan or none and runs she added count, and a done leg day the day before. A missed or skipped run, an old
+# plan's leftover planned run (never on the watch) and anything further back don't, so the plan saves.
+@pytest.mark.parametrize("held, plan, problem", [
+    ([("run", "2026-11-21", "done", "old"), ("run", "2026-11-22", "planned", None)], sample_plan(),
+     "2026-11-21: three run days in a row"),
+    ([("strength", "2026-11-22", "done", "old")], sample_plan(), "2026-11-22: leg strength next to a run day"),
+    ([("run", "2026-11-22", "done", None)],
+     plan_with_workout(0, session_type="strength", title="Legs and glutes", blocks=[]),
+     "2026-11-23: leg strength next to a run day"),
+    ([("run", "2026-11-20", "done", None), ("run", "2026-11-21", "missed", "old"),
+      ("run", "2026-11-22", "skipped", "old"), ("run", "2026-11-22", "planned", "old"),
+      ("strength", "2026-11-22", "skipped", "old")], sample_plan(), None),
+], ids=["three_in_a_row", "next_to_her_leg_day", "leg_day_next_to_her_run", "not_counted"])
+def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_the_start(
+        backend_db, monkeypatch, held, plan, problem):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    old_plan = new_id()
+    rows = [plan_row(old_plan, user_id, status="finished")]
+    for kind, day, status, plan_id in held:
+        plan_id = old_plan if plan_id == "old" else None
+        rows.append(strength_workout_row(user_id, old_plan, day=day, status=status) if kind == "strength"
+                    else workout_row(user_id, plan_id, day=day, status=status))
+    database.batch(rows)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+    client = FakeClient(text=json.dumps(plan))
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
+    if problem is None:
+        assert (run["status"], len(client.calls)) == ("done", 1), backend_name
+        assert '"held_before_start": []' in client.calls[0]["messages"][0]["content"]
+    else:  # refused, retried once with the problem, then nothing saved
+        assert (run["status"], len(client.calls)) == ("failed", 2), backend_name
+        assert problem in json.dumps(client.calls[1]["messages"])
+        assert database.execute("SELECT id FROM plans WHERE status = 'active'") == []

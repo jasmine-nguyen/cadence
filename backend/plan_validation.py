@@ -21,6 +21,9 @@ HARD_SESSION_TYPES = ("intervals", "fartlek")
 _CYCLE_WORDS = re.compile(r"\b(?:cycles?|periods?|pms)\b|\b(?:menstru|ovulat|luteal|follicular)", re.IGNORECASE)
 # Every other session type is a run, including the database's own types (`run`, `walk`, `long`) in an adjustment.
 NON_RUN_SESSION_TYPES = ("strength", "rest", "cross_training")
+# The furthest any cross-day rule looks from a day: three run days in a row reaches 2 days either side (a leg day,
+# 1). Whatever a planner may change, its data holds this many days either side, for both edges of what it changes.
+RULE_REACH_DAYS = 2
 
 # A GM2 strength workout's limits. Starting weights (each attachment's ceiling) come in the request.
 STRENGTH_EXERCISES = (3, 10)  # exercises in a session, warm-ups included
@@ -159,7 +162,7 @@ def _hard_session_problems(workouts: list[dict]) -> list[str]:
 def _three_runs_in_a_row_problems(workouts: list[dict]) -> list[str]:
     run_dates = _run_dates(workouts)
     return [f"{day}: three run days in a row from here; at most two" for day in sorted(run_dates)
-            if {day + timedelta(days=1), day + timedelta(days=2)} <= run_dates]
+            if {day + timedelta(days=n) for n in range(1, RULE_REACH_DAYS + 1)} <= run_dates]
 
 
 def _weekly_split_problems(week: str, workouts: list[dict], run_days: int, strength_days: int,
@@ -182,7 +185,8 @@ def _weekly_split_problems(week: str, workouts: list[dict], run_days: int, stren
 
 def check_new_plan(reply, goal: dict) -> list[str]:
     """Problems with a new plan for `goal`: its shape, then dates, weeks, the weekly split, hard sessions,
-    leg strength and the 10% rule."""
+    leg strength and the 10% rule. Her runs and strength days just before the start (`goal.held_before_start`,
+    when given) count for three run days in a row and leg strength next to a run."""
     problems = check_shape(reply, NEW_PLAN_JSON_SCHEMA)
     if problems:
         return problems
@@ -210,10 +214,16 @@ def check_new_plan(reply, goal: dict) -> list[str]:
         full = start + timedelta(weeks=week, days=-1) <= target
         problems += _weekly_split_problems(f"week {week}", [w for w in workouts if w["week"] == week],
                                            goal["run_days"], goal["strength_days"], full)
-    problems += _three_runs_in_a_row_problems(workouts)
+    # Held days pair only with the plan's days: a held leg day next to a held run is no problem of this plan.
+    held = goal.get("held_before_start", [])
+    held_runs = [w for w in held if w["session_type"] != "strength"]
+    held_strength = [w for w in held if w["session_type"] == "strength"]
+    plan_runs = [w for w in workouts if w["session_type"] != "strength"]
+    problems += _three_runs_in_a_row_problems(workouts + held_runs)
     problems += _watch_steps_problems(workouts)
     problems += _hard_session_problems(workouts)
-    problems += _strength_next_to_run_problems(workouts)
+    problems += _strength_next_to_run_problems(workouts + held_runs)
+    problems += _strength_next_to_run_problems(plan_runs + held_strength)
 
     run_s = defaultdict(int)
     for workout in workouts:

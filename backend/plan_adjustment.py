@@ -30,7 +30,7 @@ from backend.planned_workouts import (
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
     read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
-from backend.plan_validation import NON_RUN_SESSION_TYPES
+from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison
@@ -155,8 +155,9 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     summary of the saved last 7 days (`recovery`), never the raw days; her cycle likewise (`cycle`, from her logged
     period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
     check-in, absent with no summary). Period life events stay out: their dates are cycle data.
-    Carries the plan's weekly split, the rest of the plan week past the coming 7 days (plus the day after that week:
-    `later_in_plan_week`) and her saved strength days
+    Carries the plan's weekly split, the rest of the plan week past the coming 7 days (and at least the
+    RULE_REACH_DAYS after them: `later_in_plan_week`; on a check-in `week_so_far` runs through today) and her saved
+    strength days
     (`strength_days`, this plan week so far to the day after that week ends, or on a check-in to the day after the
     longest goal shift's restart weeks), which changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
@@ -214,22 +215,26 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     upcoming = [item(row) for row in read_planned_workouts(
         database, user_id, tomorrow.isoformat(), window_end.isoformat()) if row["plan_id"] == plan["id"]]
     # The rest of the plan week the coming 7 days end in, for the weekly split: a run moved into next week counts
-    # against all of that week, not just the days the planner can change. Plus the day after that week (in its own
-    # week, so it never counts in this one's split): a run moved onto the last day can't make three run days in a row.
+    # against all of that week, not just the days the planner can change. And always the RULE_REACH_DAYS after the
+    # last day it can change (each in its own week, so never in this one's split), even when that day ends a plan
+    # week: a run moved onto it can't make three run days in a row with the next week's first two.
     week_end = start + timedelta(weeks=week(window_end.isoformat()), days=-1)
+    later_until = max(week_end, window_end + timedelta(days=RULE_REACH_DAYS))
     later_in_plan_week = [
         held_item(row)
         for row in read_planned_workouts(database, user_id, (window_end + timedelta(days=1)).isoformat(),
-                                         (week_end + timedelta(days=1)).isoformat())
+                                         later_until.isoformat())
         if row["plan_id"] == plan["id"]
     ]
-    # This plan week so far for the hard-session cap, and always yesterday (whatever its plan week) for three runs
-    # in a row: changes land from tomorrow, so yesterday-today-tomorrow is the only run of three reaching back.
+    # This plan week so far for the hard-session cap, and always the RULE_REACH_DAYS before tomorrow (whatever their
+    # plan week) for three runs in a row: changes land from tomorrow. Today comes from today's outcomes at night; a
+    # check-in runs during the day with none, so today's planned or done runs are held here instead.
     # Each item carries its own week, so last week's run doesn't count in this week's cap. Runs she did without a
     # Cadence entry (done one-offs, no plan) count too: a run from Runna's entry is still a run day.
-    week_start = min(plan_week_start(start, today), yesterday)
+    week_start = min(plan_week_start(start, today), tomorrow - timedelta(days=RULE_REACH_DAYS))
+    held_until = today if check_in is not None else yesterday
     week_so_far = [held_item(row)
-                   for row in read_held_workouts(database, user_id, week_start.isoformat(), yesterday.isoformat())
+                   for row in read_held_workouts(database, user_id, week_start.isoformat(), held_until.isoformat())
                    if row["plan_id"] in (plan["id"], None)]
     # Her saved strength days over the same span plus the day after, which the planner can't change: a run never goes
     # next to a leg day, even one the day after the last day a run can move to. On a check-in, through the day after
@@ -297,10 +302,10 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
         longest = min((minutes for minutes in plan_minutes if minutes), default=RESTART_RUN_FALLBACK_MIN)
     skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
                                     (restart_from + timedelta(days=13)).isoformat())
-    before = read_held_workouts(database, user_id, (restart_from - timedelta(days=2)).isoformat(),
+    before = read_held_workouts(database, user_id, (restart_from - timedelta(days=RULE_REACH_DAYS)).isoformat(),
                                 (restart_from - timedelta(days=1)).isoformat())
     moving = read_planned_workouts(database, user_id, restart_from.isoformat(),
-                                   (restart_from + timedelta(days=1)).isoformat())
+                                   (restart_from + timedelta(days=RULE_REACH_DAYS - 1)).isoformat())
     return {
         "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
         "restart_from": restart_from.isoformat(),

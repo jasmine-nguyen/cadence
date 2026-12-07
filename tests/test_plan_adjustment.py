@@ -903,6 +903,112 @@ def test_a_sunday_move_onto_the_windows_last_day_next_to_next_weeks_monday_run_i
     assert _workouts(database, user_id) == before
 
 
+# Every cross-day rule at both edges of the days each path's coach may change, with the neighbours the rule needs just
+# outside them (three run days in a row: RULE_REACH_DAYS = 2; a leg day: 1). A run moved onto the edge must be refused.
+# Plan weeks run Mon to Sun from Mon 16 Nov. Per path: (today, a check-in?, first run back after a long break).
+_EDGE_PATHS = {
+    "nightly": (date(2026, 11, 24), False, None),  # Tue: Wed 25 Nov to Tue 1 Dec
+    "nightly_sunday": (date(2026, 11, 29), False, None),  # the Sunday review: Mon 30 Nov to Sun 6 Dec, one plan week
+    "check_in": (date(2026, 11, 24), True, None),  # during the day: today's run isn't a result yet
+    "check_in_sunday": (date(2026, 11, 29), True, None),
+    "return_from_break": (date(2026, 11, 26), False, date(2026, 11, 30)),  # Thu, back Mon 30: Fri 27 to Sun 6 Dec
+}
+_EDGE_CASES = [(path, rule, edge) for path in _EDGE_PATHS for rule in ("three_in_a_row", "leg_day")
+               for edge in ("first", "last")
+               # A run in the 2 days before tomorrow would end the long break: there's nothing to hold there.
+               if (path, rule, edge) != ("return_from_break", "three_in_a_row", "first")]
+
+
+@pytest.mark.parametrize("path, rule, edge", _EDGE_CASES, ids=["-".join(case) for case in _EDGE_CASES])
+def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_just_outside_them(
+        backend_db, path, rule, edge):
+    from backend.plan_validation import check_check_in
+
+    today, is_check_in, back = _EDGE_PATHS[path]
+    first = today + timedelta(days=1)
+    last = max(today + timedelta(days=7), back + timedelta(days=6)) if back else today + timedelta(days=7)
+    day, mover = (first, first + timedelta(days=3)) if edge == "first" else (last, last - timedelta(days=3))
+    if rule == "three_in_a_row":
+        outside = [today - timedelta(days=1), today] if edge == "first" else [last + timedelta(days=1),
+                                                                             last + timedelta(days=2)]
+        problem = f"{min(outside[0], day)}: three run days in a row"
+    else:
+        outside = [today if edge == "first" else last + timedelta(days=1)]
+        problem = f"{outside[0]}: leg strength next to a run day"
+
+    def status(run_day):  # today's run is a result at night, still planned during a check-in
+        return "done" if run_day < today or (run_day == today and not is_check_in) else "planned"
+
+    runs = [("mover", mover.isoformat(), "planned")]
+    if back and mover != back:
+        runs.append(("back", back.isoformat(), "planned"))
+    if rule == "three_in_a_row":
+        runs += [(f"outside-{index}", run_day.isoformat(), status(run_day)) for index, run_day in enumerate(outside)]
+    database, user_id, plan_id, ids = _seeded(backend_db, *runs)
+    if rule == "leg_day":
+        database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat())])
+    if back:  # resumed after the plan's first 14 days without a run: every run from the first one back moved
+        resume_id = new_id()
+        database.execute("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+                         " VALUES (?, ?, ?, 'app_edit', 'pause', 'x', 0, '2026-11-25T00:00:00+00:00')",
+                         (resume_id, user_id, plan_id))
+        database.execute("UPDATE workouts SET adjustment_id = ? WHERE scheduled_date >= ?", (resume_id, back.isoformat()))
+    done_today = [WorkoutOutcome(ids[key], "Easy run", "completed", "a", 30.0, 30, None)
+                  for key, run_day, run_status in runs if run_day == today.isoformat() and run_status == "done"]
+    move = change("move", ids["mover"], mover.isoformat(), day.isoformat())
+
+    if is_check_in:  # check_in.py passes no results: it runs during the day
+        situation = plan_adjustment.build_situation(database, user_id, today, DayComparison([], []), check_in={
+            "reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
+        problems = check_check_in(dict(sample_adjustment(move), goal_shift_days=0, restart_workouts=[]), situation)
+    else:
+        situation = plan_adjustment.build_situation(database, user_id, today, DayComparison(done_today, []))
+        assert ("return_from_break" in situation) is bool(back)
+        problems = check_adjustment(sample_adjustment(move), situation)
+
+    assert any(problem in found for found in problems), problems
+
+
+# The same for a check-in's restart weeks (from Mon 30 Nov, for a 7- or 14-day goal shift): a restart run on their first
+# or last day is held to the runs and leg days either side; the runs from Mon 30 move behind them.
+@pytest.mark.parametrize("rule, edge, shift", [
+    ("three_in_a_row", "first", 7), ("leg_day", "first", 7),
+    ("three_in_a_row", "last", 7), ("leg_day", "last", 7), ("three_in_a_row", "last", 14), ("leg_day", "last", 14),
+], ids=lambda value: str(value))
+def test_a_restart_run_on_either_edge_of_the_restart_weeks_is_held_to_the_days_just_outside_them(
+        backend_db, rule, edge, shift):
+    from backend.plan_validation import check_check_in
+
+    restart_from = date(2026, 11, 30)
+    last = restart_from + timedelta(days=shift - 1)
+    day = restart_from if edge == "first" else last
+    # Wed 25 Nov sets this week's longest run (30 min); runs on Mon 30 and Tue 1 move `shift` days later.
+    runs = [("wed", "2026-11-25", "planned")]
+    if rule == "three_in_a_row":
+        runs += ([("sat", "2026-11-28", "planned"), ("sun", "2026-11-29", "planned")] if edge == "first"
+                 else [("mon", "2026-11-30", "planned"), ("tue", "2026-12-01", "planned")])
+        problem = f"{'2026-11-28' if edge == 'first' else last}: three run days in a row"
+    else:
+        leg_day = restart_from - timedelta(days=1) if edge == "first" else last + timedelta(days=1)
+        problem = f"{leg_day}: leg strength next to a run day"
+    database, user_id, plan_id, _ = _seeded(backend_db, *runs)
+    database.execute("UPDATE plans SET target_date = '2027-01-10' WHERE id = ?", (plan_id,))
+    if rule == "leg_day":
+        database.batch([strength_workout_row(user_id, plan_id, day=leg_day.isoformat())])
+    start = date(2026, 11, 16)
+    # The edge run, plus a Wednesday run in any other restart week (each needs one).
+    restart_days = [day] + [restart_from + timedelta(days=offset + 2) for offset in range(0, shift, 7)
+                            if not restart_from + timedelta(days=offset) <= day < restart_from + timedelta(days=offset + 7)]
+    restart = [easy_run_workout(run_day, (run_day - start).days // 7 + 1, 15) for run_day in restart_days]
+    situation = plan_adjustment.build_situation(database, user_id, date(2026, 11, 24), DayComparison([], []),
+                                                check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
+
+    problems = check_check_in(dict(sample_adjustment(no_change=True), goal_shift_days=shift,
+                                   restart_workouts=restart), situation)
+
+    assert any(problem in found for found in problems), problems
+
+
 def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_cap(backend_db):
     # [A11] Monday 23 Nov is day 1 of plan week 2; Sunday's intervals were week 1. Swapping Friday's easy run for
     # intervals is this week's first hard session, so it's saved.
@@ -965,23 +1071,26 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
 
 
 NEXT_MONDAY = {"date": "2026-12-07", "week": 4, "session_type": "easy_run"}
+NEXT_TUESDAY = {"date": "2026-12-08", "week": 4, "session_type": "easy_run"}
 
 
 @pytest.mark.parametrize("today, later", [
-    # The coming 7 days end Tue 1 Dec, mid plan week 3 (Mon 30 Nov to Sun 6 Dec): Wednesday's run is past them.
-    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run"}, NEXT_MONDAY]),
-    # They end Sun 6 Dec, the last day of plan week 3: only the day after it is past them.
-    (date(2026, 11, 29), [NEXT_MONDAY]),
+    # The coming 7 days end Tue 1 Dec, mid plan week 3 (Mon 30 Nov to Sun 6 Dec): Wednesday's run is past them, and
+    # the rest of the week already holds the 2 days three run days in a row reach.
+    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run"}]),
+    # They end Sun 6 Dec, the last day of plan week 3: the 2 days after it are past them.
+    (date(2026, 11, 29), [NEXT_MONDAY, NEXT_TUESDAY]),
 ], ids=["window_ends_mid_week", "window_ends_on_the_last_day"])
 def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_past_the_coming_7_days(
         backend_db, today, later):
-    # Ad-hoc runs stay out; of next plan week's runs only Monday's counts (in its own week 4), for three run days in a
-    # row. Strength days run one day past the plan week (a leg day on
+    # Ad-hoc runs stay out; next plan week's runs count (in their own week 4) only within 2 days of the last day a run
+    # can move to, for three run days in a row. Strength days run one day past the plan week (a leg day on
     # Mon 7 Dec rules out a run on Sun 6, the last day a run can move to when the window ends there); a skipped one
     # and one two days past stay out.
     database, user_id, plan_id, _ = _seeded(
         backend_db, ("wed", "2026-12-02", "planned"), ("adhoc", "2026-12-03", "planned", "easy_run", False),
-        ("next_week", "2026-12-07", "planned"))
+        ("next_mon", "2026-12-07", "planned"), ("next_tue", "2026-12-08", "planned"),
+        ("next_wed", "2026-12-09", "planned"))
     database.execute("UPDATE plans SET days_per_week = 3, strength_days_per_week = 1 WHERE id = ?", (plan_id,))
     database.batch([strength_workout_row(user_id, plan_id, day="2026-12-04"),
                     strength_workout_row(user_id, plan_id, day="2026-12-05", status="skipped"),

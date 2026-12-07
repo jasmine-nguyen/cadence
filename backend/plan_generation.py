@@ -40,7 +40,7 @@ from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.plan_pause import earliest_change_day
-from backend.plan_validation import strength_focus
+from backend.plan_validation import RULE_REACH_DAYS, strength_focus
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
@@ -188,6 +188,23 @@ def check_no_current_plan(database: Database, user_id: str, start_date: str, tod
         raise PlanGenerationError("an old plan still has planned strength days; nothing was asked or saved")
 
 
+def read_held_before_start(database: Database, user_id: str, start_date: str) -> list[dict]:
+    """Her run days in the RULE_REACH_DAYS before `start_date` (done runs from any plan or none, and runs she added)
+    and her done strength day the day before, as `{date, session_type[, title]}`: a new plan's first days can't make
+    three run days in a row with them or put a run next to that leg day. Read at build time: no plan is current."""
+    start = date.fromisoformat(start_date)
+    runs = database.execute(
+        "SELECT scheduled_date AS date, COALESCE(session_type, type) AS session_type FROM workouts"
+        " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?"
+        " AND (status = 'done' OR (status = 'planned' AND plan_id IS NULL)) ORDER BY scheduled_date",
+        (user_id, (start - timedelta(days=RULE_REACH_DAYS)).isoformat(), (start - timedelta(days=1)).isoformat()))
+    strength = database.execute(
+        "SELECT scheduled_date AS date, 'strength' AS session_type, title FROM strength_workouts"
+        " WHERE user_id = ? AND scheduled_date = ? AND status = 'done'",
+        (user_id, (start - timedelta(days=1)).isoformat()))
+    return runs + strength
+
+
 def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
     """Save a checked plan, its weeks, its runs and its strength days in one transaction.
     Returns (plan id, runs saved, strength days saved).
@@ -287,6 +304,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     user_id, goal = found
     try:
         check_no_current_plan(database, user_id, goal["start_date"], today)
+        goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"]))
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
@@ -372,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"database: {backend_name(database)}")
             user_id = resolve_user_id(database, args.user_id)
             check_no_current_plan(database, user_id, goal["start_date"], today)
+            goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"]))
             secrets = user_credentials(database, secrets, user_id)
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)
