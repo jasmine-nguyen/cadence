@@ -802,6 +802,27 @@ test.each([
   },
 );
 
+test.each([
+  // (what happens to the save, iOS asked and the phone registered)
+  ["saved with its reply lost: the re-read shows it on", new ServerError(504), true],
+  ["refused login: signed out, nothing asked", new AuthError("signedOut", "Log in again."), false],
+])("turning the reminder on when the save fails: %s", async (_case, error, asked) => {
+  await signedInWith({ dailyReminder: false });
+  jest.clearAllMocks(); // the sign-in's own quiet registration
+  notifications.getPermissionsAsync.mockResolvedValueOnce(permission("undetermined"));
+  notifications.requestPermissionsAsync.mockResolvedValueOnce(permission("granted"));
+  mockUpdateMe.mockRejectedValueOnce(error);
+  mockFetchMe.mockResolvedValueOnce(meReply({ dailyReminder: true, reminderTime: "18:00" }));
+
+  await act(async () => store.saveSettings({ dailyReminder: true }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(asked ? 1 : 0);
+  expect(mockSavePushToken.mock.calls).toEqual(asked ? [[PUSH_TOKEN]] : []);
+});
+
 // Reminder off too: saving the token takes it off whoever used this phone before (an offline sign-out leaves it there).
 test.each([
   [
@@ -881,11 +902,6 @@ test("[A8] a fresh sign-in with the reminder off still saves an allowed phone to
 
 test.each([
   // (what happens, the change, how the save goes)
-  [
-    "the reminder save fails offline",
-    { dailyReminder: true },
-    () => mockUpdateMe.mockRejectedValueOnce(offline()),
-  ],
   [
     "only units change",
     { units: "mi" as const },

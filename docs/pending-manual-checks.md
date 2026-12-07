@@ -433,3 +433,12 @@ On Jas's iPhone Duo, closed (the outer screen). The Simulator's outer screen may
 
 1. [ ] **Jas's values landed.** After the release, in the Turso shell: `SELECT lthr_bpm, max_hr_bpm FROM users WHERE id = 'd95e34e8-9031-707a-8147-2f934cfad0f0';` → `153 | 169`. Her next synced run on the watch shows the same heart-rate bands as before (easy run 100–135).
 2. [ ] **A run with no heart-rate target.** For someone with no values saved, add a run in the app; after the nightly sync the watch shows it with a time (or distance) and no heart-rate target or alerts (sent as COROS intensity type 0, built only from coros-mcp's code: never tried on a real watch).
+
+## Settings says when this phone can't show the reminder
+
+Test on a new TestFlight build, with the reminder on and two phones signed in to the same account.
+
+1. [ ] **Reinstall.** On phone 2, delete Cadence and install it again from TestFlight: it opens signed in, with no iOS prompt. Settings shows "Notifications are off on this phone. Tap to turn them on." under Daily reminder.
+2. [ ] **Tap asks iOS.** Tap the note: iOS asks to allow notifications. Allow: the note goes, and the next run day's reminder reaches both phones.
+3. [ ] **Refused.** On phone 2, turn Cadence's notifications off in iPhone Settings, come back: the note says to open Settings, and a tap opens iPhone Settings on Cadence. Turn them on, come back: the note goes and the reminder reaches phone 2 again.
+4. [ ] **Reminder off.** Switch the reminder off: no note, whatever iOS allows.
