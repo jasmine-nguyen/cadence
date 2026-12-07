@@ -279,9 +279,9 @@ def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None 
 def check_adjustment(reply, situation: dict) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, saved strength days included; hard sessions,
-    the weekly split per plan week, three runs in a row, leg strength, minutes; easy-only after a long break; with
-    poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window checked unless poor
-    recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
+    the weekly split per plan week, three runs in a row, leg strength, no added minutes; easy-only after a long
+    break; with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
+    checked unless poor recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
     in the next `easy_days`; no new title naming her cycle). Today's
     done workouts, this plan week so far and the rest of a plan week past the coming 7 days count too."""
     problems = check_shape(reply, ADJUSTMENT_JSON_SCHEMA)
@@ -391,10 +391,11 @@ def check_adjustment(reply, situation: dict) -> list[str]:
     # their saved length (`_week_after`). A workout moved from today is left out: its minutes were already planned.
     before_min = sum(item["duration_min"] for item in before_items)
     after_min = sum(item["duration_min"] for workout_id, item in after.items() if workout_id not in moved_from_today)
-    if after_min * 60 > _volume_limit(before_min * 60):
+    # The plan already rises up to 10% a week, so a change adds nothing on top (a minute allowed for rounding).
+    if after_min > before_min + 1:
         window = "coming week" if last == _date(today) + timedelta(days=7) else f"tomorrow to {last.isoformat()}"
-        problems.append(f"{window}: {after_min} min after {before_min}; over the 10% rule "
-                        "(20% while under 60 min a week)")
+        problems.append(f"{window}: {after_min} min after {before_min} planned; a change never adds running time "
+                        "(the plan already rises up to 10% a week)")
     if situation.get("return_from_break"):
         problems += _easy_only_problems(applied, upcoming, after, "after a long break")
     recovery = situation.get("recovery") or {}
@@ -423,8 +424,9 @@ _EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
 def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     """A goal shift of `shift` days: changes stay in this plan week (the rest moves away), and the restart workouts
     fill exactly the inserted weeks from `restart_from`: each week at least one run and at most her run days, easy
-    runs no longer than this week's longest, never on a date she skipped or on or next to her saved leg days (a goal
-    shift doesn't move strength days), never three run days in a row with the runs held either side."""
+    runs no longer than this week's longest, each week's total within the 10% rule of this week's, never on a date
+    she skipped or on or next to her saved leg days, never three run days in a row with the runs held either side.
+    A goal shift doesn't move strength days, so no run it moves may land on one or next to a leg day either."""
     check_in, workouts = situation["check_in"], reply["restart_workouts"]
     first = _date(check_in["restart_from"])
     last = first + timedelta(days=shift - 1)
@@ -451,15 +453,23 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         cap = rules["longest_run_min"]
         if total_s > cap * 60:
             problems.append(f"{where}: {round(total_s / 60)} min; at most {cap}, this week's longest run")
-    with_strength = workouts + situation.get("strength_days", [])
+    moved = [{"date": (_date(day) + timedelta(days=shift)).isoformat(), "session_type": "run"}
+             for day in check_in["runs_from_restart"]]
+    with_strength = workouts + moved + situation.get("strength_days", [])
     problems += (_one_per_date_problems(with_strength) + _strength_next_to_run_problems(with_strength)
                  + _watch_steps_problems(workouts))
+    # Restart weeks are eased weeks after this one, like a deload: each is held to this week's planned total.
+    baseline_min = rules["week_total_min"]
     for offset in range(0, shift, 7):
         week_start = first + timedelta(days=offset)
         days = [w for w in workouts if week_start <= (_date(w["date"]) or date.min) <= week_start + timedelta(days=6)]
         name = f"restart week {offset // 7 + 1}"
         if not _run_dates(days):
             problems.append(f"{name}: no runs; a restart week needs at least one")
+        week_s = sum(block_seconds(w["blocks"]) for w in days if w["session_type"] not in NON_RUN_SESSION_TYPES)
+        if week_s > _volume_limit(baseline_min * 60):
+            problems.append(f"{name}: {round(week_s / 60)} min after {baseline_min} this week; over the 10% rule "
+                            "(20% while under 60 min a week)")
         problems += _weekly_split_problems(name, days, rules["run_days"], situation["weekly_split"]["strength_days"],
                                            full=False)
         problems += _strength_next_to_run_problems(days)
@@ -471,8 +481,8 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     edge += [{"date": run["date"], "session_type": "run"} for run in situation.get("unplanned_runs", [])]
     edge += [{"date": c["date"], "session_type": "run"} for c in reply["changes"] if c["action"] != "remove"
              and first - timedelta(days=2) <= (_date(c["date"]) or date.min) < first]
-    edge += [{"date": (_date(day) + timedelta(days=shift)).isoformat(), "session_type": "run"}
-             for day in check_in["runs_from_restart"]]
+    edge += [run for run, day in zip(moved, check_in["runs_from_restart"])
+             if _date(day) < first + timedelta(days=RULE_REACH_DAYS)]
     return problems + _three_runs_in_a_row_problems(workouts + edge)
 
 

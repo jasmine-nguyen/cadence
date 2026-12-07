@@ -1138,6 +1138,19 @@ def test_a_check_ins_data_carries_her_strength_days_through_the_day_after_the_lo
     assert [day["date"] for day in situation["strength_days"]] == ["2026-12-13", "2026-12-14"]
 
 
+def test_a_check_ins_data_carries_her_strength_days_through_the_day_after_a_shift_moves_her_last_run(backend_db):
+    # Tue 24 Nov: Sun 6 Dec's run would move to Sun 20 Dec with a 14-day shift, and strength days don't move, so
+    # the coach and checks see them to Mon 21 Dec; one on Tue 22 Dec stays out.
+    database, user_id, plan_id, _ = _seeded(backend_db, ("sun", "2026-12-06", "planned"))
+    database.batch([strength_workout_row(user_id, plan_id, day=day) for day in ("2026-12-21", "2026-12-22")])
+
+    situation = plan_adjustment.build_situation(database, user_id, TUESDAY, DayComparison(outcomes=[], extras=[]),
+                                                check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
+
+    assert situation["check_in"]["runs_from_restart"] == ["2026-12-06"]
+    assert [day["date"] for day in situation["strength_days"]] == ["2026-12-21"]
+
+
 def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_with_nothing_saved(
         backend_db):
     # Plan week 2 holds Mon (done), Thu, Sat and Sun: the plan's 4 run days. Today's missed run moved to

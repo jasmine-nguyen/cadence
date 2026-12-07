@@ -124,7 +124,7 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
 4. [ ] **A good run logs a clean summary.** Run `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"practice_run": true, "user_id": "<her user id>"}' /tmp/out.json && cat /tmp/out.json` (a practice night: any time, writes nothing; the flags stop the CLI starting a second one), then `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`. Not a real night (`{"user_id": …}` alone): during the day it saves today's run as missed if it isn't done yet and can make a paid coach call that stops the 22:00 night asking the coach.
    - The last line is `nightly practice run [xxxxxxxx]: ok · N completed, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
-5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the practice night as in check 4 (with `"user_id": "<her user id>"`; it fails with `run_nightly: logins key missing` like a real night would), then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
+5. [ ] **A real failure emails you.** Not near 22:00 Melbourne, and only briefly: the other person's saves, builds and check-ins fail while the key is out. Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the practice night as in check 4 (with `"user_id": "<her user id>"`; it fails with `run_nightly: logins key missing` like a real night would), then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
    - The log ends with `error: …` then `nightly run [xxxxxxxx]: failed` (`xxxxxxxx`: the first 8 characters of her user id).
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
@@ -150,7 +150,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 4. [ ] **5-minute walks.** Every run starts and ends with a 5-minute walk.
 5. [ ] **At most one interval or fartlek session a week.**
 6. [ ] **4 runs a week**, never more than two days in a row.
-7. [ ] **No pace targets**: time and heart rate only.
+7. [ ] **No pace targets**: time and effort only. `--dry-run` reads no database, so the coach has no heart-rate values and writes effort targets (e.g. "easy: you can talk in full sentences"), never a bpm figure.
 8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
 9. [ ] **5-min benchmarks** (marked ★): ≥2 weeks apart, none in deload/goal weeks, none the day after a hard session; one steady 5-minute step, best comfortable effort.
 10. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
@@ -269,7 +269,7 @@ https://github.com/jasmine-nguyen/cadence/pull/101
 
 https://github.com/jasmine-nguyen/cadence/pull/104
 
-1. [ ] **Next coach night.** On the next night the coach changes the plan, read the run log → the night isn't failed by a new "over the 10% rule" refusal for a run with walk recoveries. If it is, check that run really would have pushed the coming week over 10%.
+1. [ ] **Next coach night.** On the next night the coach changes the plan, read the run log → the night isn't failed by a new "a change never adds running time" refusal (before round 14: "over the 10% rule") for a run with walk recoveries. If it is, check that run really would have added minutes to the coming week.
 
 ## Coach calls capped at 5 minutes (CAD-91)
 

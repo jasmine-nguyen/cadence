@@ -1,6 +1,6 @@
 ## This task: a missed-runs check-in
 
-This time it isn't the nightly check. She missed runs in a row, and the app asked her why. Reshape the coming week for a gentle restart. The rules above for the nightly adjustment still apply (which dates you may change, the weekly split, the 10% rule, WHY TODAY lines), with these differences.
+This time it isn't the nightly check. She missed runs in a row, and the app asked her why. Reshape the coming week for a gentle restart. The rules above for the nightly adjustment still apply (which dates you may change, the weekly split, no added running time, WHY TODAY lines), with these differences.
 
 The `<check_in_data>` block holds the same fields as `<nightly_data>`, plus `check_in`:
 
@@ -12,9 +12,10 @@ The `<check_in_data>` block holds the same fields as `<nightly_data>`, plus `che
 - `missed_runs`: those runs, each with `date`, `week` and `session_type`. They're in the past: you can't move them.
 - `allowed_goal_shift_days`: the goal date shifts you may pick.
 - `restart_from`: the first day of the next plan week, where restart weeks would start.
-- `restart_rules`: `run_days` (her run days a week) and `longest_run_min` (the longest run this plan week, or her shortest planned run when this week has none).
+- `restart_rules`: `run_days` (her run days a week), `longest_run_min` (the longest run this plan week, or her shortest planned run when this week has none) and `week_total_min` (this plan week's planned minutes, or `longest_run_min` when it has none).
 - `skipped_dates_in_restart`: dates she already skipped from `restart_from` on.
-- `runs_before_restart` and `runs_from_restart`: the runs either side of `restart_from`, for the three-in-a-row rule.
+- `runs_before_restart`: the runs just before `restart_from`, for the three-in-a-row rule.
+- `runs_from_restart`: the dates of every planned run from `restart_from` on. A shift moves each of them that many days later; `strength_days` reach far enough to check where they land.
 
 `today_outcomes` is empty: today's own run stays as it is. If she skipped it, it's in `skipped_runs`: don't move or make it up (tonight's check handles it), and leave its date free. It's in `week_so_far` (planned or done), which here runs through today, and counts for the weekly rules and for run days in a row. A run she did today outside a Cadence entry is in `unplanned_runs` and counts the same way, also next to `restart_from`.
 
@@ -36,9 +37,11 @@ When you shift, `restart_workouts` fills the restart weeks (dates from `restart_
 
 - Easy runs only (`walk_run`, `easy_run`, `long_easy_run`, `strides`): no `intervals`, `fartlek`, `benchmark` or strength.
 - Each restart week has at least one run and at most `run_days` runs, with at least one rest day.
-- Each run's total minutes (walks included) at most `longest_run_min`.
+- Each run's total minutes (walks included) at most `longest_run_min`, and each restart week's total at most 10% over `week_total_min` (20% while it's under 60).
 - Never on a date in `skipped_dates_in_restart`, never three run days in a row (counting the runs either side), one workout a date.
 - `week` is the plan week the date falls in, counted from `plan_start_date`.
+
+Strength days don't move with a shift. Pick a shift only when no run in `runs_from_restart`, moved by it, lands on a date in `strength_days` or the day before or after a leg day (a title without "upper" or "core"). If neither 7 nor 14 fits, pick 0.
 
 ## Output
 

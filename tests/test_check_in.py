@@ -484,7 +484,8 @@ def _check_in_data(request):
 def test_a_check_in_on_a_plan_with_a_goal_date_offers_restart_weeks_from_the_next_plan_week(
         backend_db, monkeypatch, today):
     # [A5] Wednesday or Sunday of week 2, the restart weeks start next Monday (on Sunday, that's tomorrow); the coach
-    # hears the goal shifts allowed, the cap (this week's longest run) and the dates she already skipped there.
+    # hears the goal shifts allowed, the caps (this week's longest run and its total) and the dates she already
+    # skipped there.
     database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
     database.batch([workout_row(user_id, plan_id, day="2026-12-02", status="skipped", skip_reason="too-busy")])
     FakeCorosCalendar().install(monkeypatch)
@@ -496,14 +497,15 @@ def test_a_check_in_on_a_plan_with_a_goal_date_offers_restart_weeks_from_the_nex
     data = _check_in_data(client.calls[0])
     assert data["allowed_goal_shift_days"] == [0, 7, 14]
     assert data["restart_from"] == "2026-11-30"
-    assert data["restart_rules"] == {"run_days": 4, "longest_run_min": 30}
+    assert data["restart_rules"] == {"run_days": 4, "longest_run_min": 30, "week_total_min": 120}
     assert data["skipped_dates_in_restart"] == ["2026-12-02"]
     assert "too-busy" not in json.dumps(data)  # a skip's reason never reaches the restart facts
 
 
 def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_no_planned_minutes(
         backend_db, monkeypatch):
-    # This week's two misses carry no minutes: the cap falls back to her shortest run in the plan, never to none.
+    # This week's two misses carry no minutes: the caps fall back to her shortest run in the plan, never to none,
+    # so a restart week holds about one such run.
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, target_date="2026-12-20")
     database.batch([
@@ -520,7 +522,8 @@ def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
-    assert _check_in_data(client.calls[0])["restart_rules"]["longest_run_min"] == 25
+    assert _check_in_data(client.calls[0])["restart_rules"] == {"run_days": 4, "longest_run_min": 25,
+                                                               "week_total_min": 25}
 
 
 def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_name_two_weeks_on(

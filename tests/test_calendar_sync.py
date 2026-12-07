@@ -462,6 +462,21 @@ def test_a_walk_run_with_repeated_intervals_is_added_with_its_total_minutes(back
     assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
 
 
+def test_a_run_of_part_minutes_goes_on_the_watch_in_whole_minutes_and_a_synced_name_stays(backend_db, monkeypatch):
+    # 30.75 min of steps reads "31 min", as the app shows it; an entry synced before under its part-minute name keeps
+    # that saved name, so nothing on the watch is removed and added again.
+    database, user_id, _, coros = _setup(
+        backend_db, monkeypatch,
+        [dict(day=melbourne_day(1), steps_json=_steps(30.75)),
+         dict(day=melbourne_day(2), steps_json=_steps(30.75), coros_name="Cadence · Easy run · 30.75 min")],
+        existing=[(2, "Cadence · Easy run · 30.75 min", 1845)])
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert (changes.add, changes.remove) == ([(melbourne_day(1), "Cadence · Easy run · 31 min")], [])
+
+
 @pytest.mark.parametrize("steps", [
     [{"repeat": 3, "steps": []}],
     [{"repeat": 0, "steps": [{"name": "Run", "duration_minutes": 1}]}],
