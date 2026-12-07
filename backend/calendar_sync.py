@@ -178,6 +178,18 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
             print(f"would add {day} {name}")
         return changes
 
+    def save_names(pairs: list[Pair]) -> None:
+        # Saved as each entry is known on the watch: a later failed write mustn't leave the next night unable to
+        # match her run to it (saved missed).
+        updates = [
+            ("UPDATE workouts SET coros_name = ? WHERE id = ? AND coros_name IS NULL", (pair[1], row_id))
+            for pair in pairs
+            for row_id in desired.row_ids.get(pair, [])
+        ]
+        if updates:
+            database.batch(updates)
+
+    save_names(changes.keep)
     for day, name in changes.remove:
         keep_lock()
         coros.remove_scheduled_workout(date.fromisoformat(day), name)
@@ -185,18 +197,11 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
     for day, name in changes.add:
         keep_lock()
         coros.schedule_run(date.fromisoformat(day), name, desired.steps[(day, name)])
+        save_names([(day, name)])
         print(f"added {day} {name}")
 
-    updates = [
-        ("UPDATE workouts SET coros_name = ? WHERE id = ? AND coros_name IS NULL", (pair[1], row_id))
-        for pair in changes.add + changes.keep
-        for row_id in desired.row_ids.get(pair, [])
-    ]
-    updates.append((
-        "UPDATE users SET coros_synced_at = ? WHERE id = ?",
-        ((now or datetime.now(timezone.utc)).isoformat(), user_id),
-    ))
-    database.batch(updates)
+    database.execute("UPDATE users SET coros_synced_at = ? WHERE id = ?",
+                     ((now or datetime.now(timezone.utc)).isoformat(), user_id))
     return changes
 
 
