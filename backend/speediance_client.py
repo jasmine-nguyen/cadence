@@ -150,10 +150,14 @@ def _run_json(
     files: dict[str, str] | None = None,
 ) -> Any:
     """Run in a fresh temp folder (`files` written there first); return stdout parsed as JSON."""
-    with tempfile.TemporaryDirectory(prefix="speediance-") as tmp:
-        folder = Path(tmp)
+    try:
+        temp_folder = tempfile.TemporaryDirectory(prefix="speediance-")
         for name, text in (files or {}).items():
-            (folder / name).write_text(text)
+            (Path(temp_folder.name) / name).write_text(text)
+    except OSError:  # no temp folder or file (e.g. /tmp full): like not found, the tool never ran
+        raise SpeedianceCliError("speediance-cli could not start (temp folder)", exit_code=127) from None
+    with temp_folder as tmp:
+        folder = Path(tmp)
         args = build_args(folder)
         result = _run(creds, args, run, timeout, cwd=tmp)
     command = args[0]  # only the subcommand reaches errors: the other args hold the temp path

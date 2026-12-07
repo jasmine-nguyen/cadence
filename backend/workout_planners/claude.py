@@ -21,15 +21,17 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # What the strength coach sees of a strength request; the rest (her shortlist's ids, muscles and accessories) is
 # for the checks only.
 STRENGTH_PROMPT_KEYS = ("focus", "catalog", "starting_weights_kg", "recovery", "cycle", "ease_off")
-# How long one call may wait: the client default (new plan, suggested week, strength). A new plan's two calls (one
-# reply retry) share it too, so the build's COROS sync (up to a 240 s lock wait, plus its calls) fits the 900 s Lambda.
+# How long one call may wait: the client default (new plan, suggested week, strength). A plan build's calls (the plan
+# and its reply retry, then the strength calls) share it too, so the build's COROS sync (up to a 240 s lock wait, plus
+# its calls) fits the 900 s Lambda.
 CLIENT_TIMEOUT_S = 540
 # Nightly adjustment and check-in calls: one waits at most COACH_CALL_TIMEOUT_S and both share COACH_CALLS_BUDGET_S.
 # A night's worst case: GM2 read 45 + coach 300 + sync lock wait 240 + GM2 push 120 = 705 s, leaving 135 s for the
 # COROS calls under 840 s (the Lambda stops at 900 s).
 COACH_CALL_TIMEOUT_S = 240
 COACH_CALLS_BUDGET_S = 300
-# The reply retry gets what's left of its budget, and is skipped (the bad reply fails) with less than this left.
+# The reply retry gets what's left of its budget, and is skipped (the bad reply fails) with less than this left; a plan
+# build's strength call likewise isn't started.
 MIN_RETRY_S = 90
 
 
@@ -215,12 +217,13 @@ class ClaudePlanner:
         return self._ask_json(self.build_check_in_request(situation), "adjustment",
                               lambda reply: plan_validation.check_check_in(reply, situation), COACH_CALLS_BUDGET_S)
 
-    def generate_strength_workout(self, request: dict) -> dict:
-        """Ask for one GM2 strength session. Returns {ok, status, workout?, error_type?, problems?, usage}.
+    def generate_strength_workout(self, request: dict, budget_s: float = CLIENT_TIMEOUT_S) -> dict:
+        """Ask for one GM2 strength session; the call and its retry share `budget_s`.
+        Returns {ok, status, workout?, error_type?, problems?, usage}.
 
         The workout has passed `plan_validation.check_strength_workout`, after at most one retry."""
-        return self._ask_json(self.build_strength_request(request), "workout",
-                              lambda reply: plan_validation.check_strength_workout(reply, request), CLIENT_TIMEOUT_S)
+        return self._ask_json({**self.build_strength_request(request), "timeout": budget_s}, "workout",
+                              lambda reply: plan_validation.check_strength_workout(reply, request), budget_s)
 
 
 def _retry_request(request: dict, bad_text: str, problems: list[str]) -> dict:

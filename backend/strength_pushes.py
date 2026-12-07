@@ -48,10 +48,11 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     """Send tomorrow's planned strength workout (active plan) to the GM2 unless already sent; the status lines.
 
     `dry_run`: pass it through the tool's dry run and write nothing; a failure there is only a line.
-    Raises StrengthPushError on a failed send. When the tool certainly created nothing (`NOTHING_CREATED_EXITS`)
-    the record is deleted, so a rerun the same night (before midnight Melbourne) sends it; the next night only
-    looks at the day after, so the failed night's alarm is the cue to rerun. Otherwise it's kept as `failed`
-    and never re-sent automatically (it may have been created anyway).
+    Raises StrengthPushError on a failed send, and when tomorrow's day has no exercises or one off her shortlist
+    (nothing sent; `python -m backend.plan_generation --strength-only` fills missing exercises). When the tool
+    certainly created nothing (`NOTHING_CREATED_EXITS`) the record is deleted, so a rerun the same night (before
+    midnight Melbourne) sends it; the next night only looks at the day after, so the failed night's alarm is the
+    cue to rerun. Otherwise it's kept as `failed` and never re-sent automatically (it may have been created anyway).
     """
     tomorrow = today + timedelta(days=1)
     rows = database.execute(
@@ -61,13 +62,19 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     if not rows:
         return []
     row = rows[0]  # at most one: the one_live_strength_workout_per_day index
+    unsendable = None
     if not row["plan_json"]:
-        return ["strength: no exercises yet for tomorrow, nothing sent"]
-    plan = json.loads(row["plan_json"])
-    shortlist = {r["exercise_id"] for r in database.execute(
-        "SELECT exercise_id FROM exercise_catalog WHERE user_id = ?", (user_id,))}
-    if any(exercise["id"] not in shortlist for exercise in plan["exercises"]):
-        return ["strength: not sent: an exercise isn't on the shortlist"]
+        unsendable = "no exercises for tomorrow"
+    else:
+        plan = json.loads(row["plan_json"])
+        shortlist = {r["exercise_id"] for r in database.execute(
+            "SELECT exercise_id FROM exercise_catalog WHERE user_id = ?", (user_id,))}
+        if any(exercise["id"] not in shortlist for exercise in plan["exercises"]):
+            unsendable = "an exercise isn't on the shortlist"
+    if unsendable and dry_run:
+        return [f"strength: not sent: {unsendable}"]
+    if unsendable:  # fails the night like a failed send, so the alarm emails
+        raise StrengthPushError(f"strength push failed ({unsendable})")
 
     workout_hash = plan_hash(row["plan_json"])
     earlier = database.execute(

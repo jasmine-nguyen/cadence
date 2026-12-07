@@ -43,7 +43,7 @@ resource "aws_lambda_function" "plan_generation" {
   architectures    = ["arm64"]
   runtime          = "python3.12"
   handler          = "backend.handler.plan_generation_handler"
-  timeout          = 900 # Lambda max: a plan call and its retry share 540 s (a check-in's share 300 s), the COROS sync, then one strength call per focus (with its retry)
+  timeout          = 900 # Lambda max: a plan call, its retry and then the strength calls share 540 s (a check-in's share 300 s), plus the COROS sync
   memory_size      = 512
   filename         = local.lambda_zip
   source_code_hash = fileexists(local.lambda_zip) ? filebase64sha256(local.lambda_zip) : null

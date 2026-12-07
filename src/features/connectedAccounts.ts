@@ -16,6 +16,9 @@ export function accountErrorMessage(service: AccountService, error: unknown): st
     if (error.code === 'login timed out') return `${name} took too long. Try again.`;
     if (error.code === 'service unavailable') return `${name} seems to be down. Try again later.`;
   }
+  if (error instanceof ServerError && error.status === 409 && error.code === 'account in use') {
+    return `This ${name} account is already used by another Cadence login.`;
+  }
   return error instanceof Error ? error.message : `Couldn't save your ${name} login. Try again.`;
 }
 

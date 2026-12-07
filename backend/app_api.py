@@ -574,7 +574,7 @@ def get_accounts(database: Database, request: Request) -> Response:
 def put_account(database: Database, request: Request) -> Response:
     """Replace her COROS or Speediance login: tried live first, saved only when the sign-in works.
 
-    A COROS account another person already uses is refused with 409 `account in use`.
+    A COROS or Speediance account another person already uses is refused with 409 `account in use`.
     """
     service = request.path_params["service"]
     if service not in account_logins.SERVICES:
@@ -598,9 +598,9 @@ def put_account(database: Database, request: Request) -> Response:
         kind = kind if kind in _LOGIN_FAILURES else "unavailable"
         print(f"accounts: {service} login check failed ({kind})", file=sys.stderr)
         return Response(422, {"error": _LOGIN_FAILURES[kind]})
-    # Each person's watch sync removes every `Cadence · ` entry, so one COROS account can't serve two people.
-    # Speediance stays shareable (a shared GM2). Checked after the sign-in, so only the password's owner learns it.
-    if service == "coros" and account_logins.email_used_by_someone_else(
+    # Each person's watch sync removes every `Cadence · ` entry, and GM2 pushes are named by date only, so one account
+    # can't serve two people. Checked after the sign-in, so only the password's owner learns it.
+    if account_logins.email_used_by_someone_else(
             database, key_secrets, request.user_id, service, email):
         return Response(409, {"error": "account in use"})
     account_logins.save_login(database, key_secrets, request.user_id, service,

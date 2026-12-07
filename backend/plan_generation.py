@@ -9,6 +9,9 @@ GM2 workout per focus the plan uses (legs, upper body/core), stored on each stre
 strength call leaves those days without exercises and doesn't fail the plan. It refuses before asking Claude when a plan
 already exists (active or paused) or an old plan still has planned runs.
 
+`--strength-only` asks the strength coach again only for the current plan's planned strength days still without
+exercises (exit 1 while any focus still fails); it never touches the plan, its runs or COROS.
+
 The app starts the same steps from its onboarding answers (`goal_from_onboarding`), run in a background Lambda by
 `run_generation`, which records each step on a `plan_generation_runs` row.
 
@@ -23,6 +26,7 @@ import argparse
 import json
 import math
 import sys
+import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -40,7 +44,7 @@ from backend.planned_workouts import planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_planner import format_failure
-from backend.workout_planners.claude import ask_claude
+from backend.workout_planners.claude import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_claude
 
 
 def weeks_between(start: date, target: date) -> int:
@@ -200,29 +204,41 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
 
 
 def write_strength_workouts(database: Database, secrets: dict, user_id: str, plan_id: str, today: date,
-                            label: str, client=None) -> None:
-    """Ask the strength coach once per focus the plan's strength days use and store the GM2 workout on each day of
-    that focus. Never raises: a failed focus leaves its days without exercises. Prints fixed text only."""
+                            label: str, client=None, budget_s: float = CLIENT_TIMEOUT_S) -> bool:
+    """Ask the strength coach once per focus the plan's planned strength days without exercises use, and store the
+    GM2 workout on each of those days of that focus. Every call shares `budget_s`; none starts with under
+    MIN_RETRY_S left. Never raises: a failed focus leaves its days without exercises. Returns whether every focus
+    got its workout. Prints fixed text only."""
     # Imported here: strength_generation → exercise_catalog reads this module's settings file at import.
     from backend.strength_generation import build_strength_request, generate_strength_workout, to_speediance_plan
 
+    ends = time.monotonic() + budget_s
     rows = database.execute(
-        "SELECT DISTINCT focus FROM strength_workouts WHERE plan_id = ? AND status = 'planned' ORDER BY focus",
-        (plan_id,))
+        "SELECT DISTINCT focus FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND plan_json IS NULL"
+        " ORDER BY focus", (plan_id,))
+    all_written = True
     for focus in (row["focus"] for row in rows):
+        left_s = ends - time.monotonic()
         try:
-            result = generate_strength_workout(
-                secrets, build_strength_request(database, user_id, focus, today, for_whole_plan=True), client)
-            if result["ok"]:
-                database.execute(
-                    "UPDATE strength_workouts SET plan_json = ? WHERE plan_id = ? AND focus = ? AND status = 'planned'",
-                    (json.dumps(to_speediance_plan(result["workout"])), plan_id, focus))
-                continue
-            reason = f"planner {result['status']}"
+            if left_s < MIN_RETRY_S:
+                reason = "no time left"
+            else:
+                result = generate_strength_workout(
+                    secrets, build_strength_request(database, user_id, focus, today, for_whole_plan=True), client,
+                    left_s)
+                if result["ok"]:
+                    database.execute(
+                        "UPDATE strength_workouts SET plan_json = ? WHERE plan_id = ? AND focus = ?"
+                        " AND status = 'planned' AND plan_json IS NULL",
+                        (json.dumps(to_speediance_plan(result["workout"])), plan_id, focus))
+                    continue
+                reason = f"planner {result['status']}"
         except Exception as error:  # the type only: a message could quote her data
             reason = type(error).__name__
+        all_written = False
         print(f"{label}: {focus} strength workout failed ({reason}); its days are saved without exercises",
               file=sys.stderr)
+    return all_written
 
 
 def generate_plan(creds: dict, goal: dict, client=None) -> dict:
@@ -237,10 +253,12 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     """The app's background build: the command's steps, each recorded on the run row so the app can follow it.
 
     analysing → paces (claimed, so a second delivery of the event asks nothing; refuse a clash; Claude) → scheduling
-    (save) → syncing (COROS) → done, then the strength workouts (the command's order). A saved plan never shows
-    failed: a COROS failure still ends done with the watch not synced (the nightly check adds the week), and a
-    strength failure or timeout after done only leaves those days without exercises. Anything before the save ends
-    failed. A run no longer running (or stale, or already claimed) asks nothing.
+    (save) → syncing (COROS) → done, then the strength workouts (the command's order) in what's left of the plan
+    call's CLIENT_TIMEOUT_S. A saved plan never shows failed: a COROS failure still ends done with the watch not
+    synced (the nightly check adds the week), and a strength failure or timeout after done only leaves those days
+    without exercises. Anything before the save ends failed. A run no longer running (or stale, or already claimed)
+    asks nothing. The start date was set when the app asked, so a build that ran past midnight still syncs from the
+    plan's first day.
     Output is fixed text plus the run id, never the goal.
     """
     def now() -> datetime:
@@ -255,7 +273,9 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     try:
         check_no_current_plan(database, user_id, goal["start_date"])
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
+        asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
+        strength_budget_s = CLIENT_TIMEOUT_S - (time.monotonic() - asked_at)  # the plan call's 540 s, shared
         if not result["ok"]:
             plan_generation_runs.finish_run(database, run_id, "failed", now())
             print(f"{label}: failed (planner {result['status']}); nothing was saved", file=sys.stderr)
@@ -267,8 +287,10 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
         return
     plan_generation_runs.set_step(database, run_id, "syncing", now())
+    # sync_calendar starts the day after the one it's given: never after the plan's first day.
+    sync_from = min(today, date.fromisoformat(goal["start_date"]) - timedelta(days=1))
     try:
-        sync_calendar(database, secrets, user_id, today)
+        sync_calendar(database, secrets, user_id, sync_from)
         watch_synced = True
     except Exception as error:
         watch_synced = False
@@ -277,7 +299,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     plan_generation_runs.finish_run(database, run_id, "done", now(), plan_id=plan_id, watch_synced=watch_synced)
     print(f"{label}: done, {saved} runs and {strength_saved} strength days saved")
     # After done: a Lambda timeout during these calls only leaves the strength days without exercises.
-    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client)
+    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client, strength_budget_s)
 
 
 def format_workout_lines(workout: dict) -> list[str]:
@@ -317,8 +339,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print the plan; write nothing")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="the settings file (default: %(default)s)")
     parser.add_argument("--user-id", help="whose plan (default: the only user)")
+    parser.add_argument("--strength-only", action="store_true",
+                        help="only ask the strength coach for the current plan's strength days without exercises")
     args = parser.parse_args(argv)
+    if args.strength_only and args.dry_run:
+        parser.error("--strength-only can't be a dry run")
     with cli_failures((PlanInputsError, PlanGenerationError)) as stage:
+        if args.strength_only:
+            return _fill_strength_workouts(args.user_id)
         today = datetime.now(MELBOURNE).date()
         goal = goal_from_inputs(load_plan_inputs(args.config), today)
         print(f"Goal: {goal['goal_type']}, {goal['start_date']} to {goal['target_date']} ({goal['weeks_total']} weeks)")
@@ -347,6 +375,21 @@ def main(argv: list[str] | None = None) -> int:
         finally:  # the app build's order: sync, then strength, which runs (and never raises) even if the sync failed
             write_strength_workouts(database, secrets, user_id, plan_id, today, "strength")
         return 0
+
+
+def _fill_strength_workouts(user_id_arg: str | None) -> int:
+    """`--strength-only`: the current plan's strength days without exercises get their workout. Exit 1 if any fails."""
+    secrets = fill_from_env(get_secrets(), ("CLAUDE_API_KEY",))
+    database = connect(secrets)
+    print(f"database: {backend_name(database)}")
+    user_id = resolve_user_id(database, user_id_arg)
+    plan = read_current_plan(database, user_id)
+    if plan is None:
+        raise PlanGenerationError("no active or paused plan; nothing was asked")
+    if not write_strength_workouts(database, secrets, user_id, plan["id"], datetime.now(MELBOURNE).date(), "strength"):
+        return 1
+    print("strength: every planned strength day has its exercises")
+    return 0
 
 
 if __name__ == "__main__":

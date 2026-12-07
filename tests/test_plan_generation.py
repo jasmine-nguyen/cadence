@@ -6,6 +6,7 @@ faked: the Claude client (or `generate_plan` itself in `main`), COROS (`sync_cal
 
 import json
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,6 +14,7 @@ from backend import calendar_sync, db, plan_generation
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
+from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.core_rows import new_id, plan_row, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall
@@ -814,13 +816,20 @@ def _strength_rows(database, user_id):
         "SELECT scheduled_date, focus, plan_json FROM strength_workouts WHERE user_id = ?", (user_id,))}
 
 
-def _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id) -> str:
-    """Saves the sample plan plus a leg day (Tue 24 Nov) and an upper-body/core day (Thu 26 Nov). Returns its id."""
+def _plan_with_a_leg_and_an_upper_core_day() -> dict:
+    """The sample plan plus a leg day (Tue 24 Nov) and an upper-body/core day (Thu 26 Nov)."""
     plan = plan_with_strength("2026-11-24", "Legs and glutes")
     plan["workouts"] += [w for w in plan_with_strength("2026-11-26", "Upper body and core")["workouts"]
                          if w["session_type"] == "strength"]
+    plan["workouts"].sort(key=lambda workout: workout["date"])
+    return plan
+
+
+def _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id) -> str:
+    """Saves `_plan_with_a_leg_and_an_upper_core_day`. Returns its id."""
     plan_id, _, strength_saved = plan_generation.save_plan(
-        database, user_id, sample_goal(strength_days=2), plan, datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+        database, user_id, sample_goal(strength_days=2), _plan_with_a_leg_and_an_upper_core_day(),
+        datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
     assert strength_saved == 2
     return plan_id
 
@@ -931,10 +940,7 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
     _seed_shortlist(database, user_id)
-    plan = plan_with_strength("2026-11-24", "Legs and glutes")
-    plan["workouts"] += [w for w in plan_with_strength("2026-11-26", "Upper body and core")["workouts"]
-                         if w["session_type"] == "strength"]
-    plan["workouts"].sort(key=lambda workout: workout["date"])
+    plan = _plan_with_a_leg_and_an_upper_core_day()
     # The plan reply itself is tested above; here it's taken as checked so both foci reach the strength coach.
     monkeypatch.setattr(plan_generation, "generate_plan", lambda *args, **kwargs: {"ok": True, "plan": plan})
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
@@ -962,6 +968,85 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
     assert status_at_strength == ["done"]
     names = {day: json.loads(row["plan_json"])["name"] for day, row in _strength_rows(database, user_id).items()}
     assert names == {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}
+
+
+# The app build's strength calls share what's left of the plan call's 540 s: each waits at most what's left, and none
+# starts with under 90 s left, so the build (plus its COROS sync) can't run past its 900 s Lambda.
+@pytest.mark.parametrize("plan_call_s, strength_timeouts", [
+    (100, [claude.CLIENT_TIMEOUT_S - 100] * 2),
+    (claude.CLIENT_TIMEOUT_S - claude.MIN_RETRY_S + 1, []),
+], ids=["time_left", "too_little_left"])
+def test_run_generation_gives_the_strength_calls_only_what_is_left_of_the_plan_calls_budget(
+        backend_db, monkeypatch, capsys, plan_call_s, strength_timeouts):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    clock = [0.0]
+    monkeypatch.setattr(plan_generation, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    def slow_plan_call(*args, **kwargs):
+        clock[0] += plan_call_s
+        return {"ok": True, "plan": _plan_with_a_leg_and_an_upper_core_day()}
+
+    monkeypatch.setattr(plan_generation, "generate_plan", slow_plan_call)
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
+    client = FakeClient(texts=[json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())])
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert [call.get("timeout") for call in client.calls] == strength_timeouts, backend_name
+    filled = [row["plan_json"] is not None for row in _strength_rows(database, user_id).values()]
+    assert filled == [bool(strength_timeouts)] * 2
+    assert ("strength workout failed (no time left)" in capsys.readouterr().err) is not strength_timeouts
+
+
+# The app asked late on Sunday 22 Nov (the plan starts Monday 23 Nov) and the build finished after midnight: the watch
+# still gets the plan's first day, not just Tuesday on.
+@pytest.mark.parametrize("built_on, synced_from", [
+    (date(2026, 11, 18), date(2026, 11, 18)),
+    (date(2026, 11, 23), date(2026, 11, 22)),
+], ids=["built_before_the_start", "built_past_midnight_on_the_first_day"])
+def test_run_generation_syncs_the_watch_from_the_plans_first_day_when_built_past_midnight(
+        backend_db, monkeypatch, built_on, synced_from):
+    from backend import plan_generation_runs
+
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    synced = []
+    monkeypatch.setattr(plan_generation, "sync_calendar",
+                        lambda database, creds, sync_user, today, *args, **kwargs: synced.append(today))
+
+    plan_generation.run_generation(database, CREDS, run_id, built_on, client=FakeClient(text=json.dumps(sample_plan())))
+
+    assert synced == [synced_from], backend_name
+
+
+# A plan build whose strength call failed left a focus without exercises (the nightly check fails before such a day):
+# `--strength-only` asks again for that focus only, leaves a focus that has its workout alone, and a rerun asks nothing.
+def test_main_strength_only_fills_only_the_strength_days_still_without_exercises(
+        backend_db, env_claude_key, monkeypatch, capsys):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+    kept = json.dumps({"name": "Cadence · Upper body and core", "exercises": []})
+    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE focus = 'upper_core'", (kept,))
+    monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
+    client = FakeClient(texts=[json.dumps(sample_strength_reply())])
+    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+
+    assert plan_generation.main(["--strength-only"]) == 0, backend_name
+    assert plan_generation.main(["--strength-only"]) == 0
+
+    assert len(client.calls) == 1  # legs, once
+    rows = _strength_rows(database, user_id)
+    assert json.loads(rows["2026-11-24"]["plan_json"])["name"] == "Cadence · Legs and glutes"
+    assert rows["2026-11-26"]["plan_json"] == kept
+    assert capsys.readouterr().out.count("every planned strength day has its exercises") == 2
 
 
 # The command keeps the app build's order: save, COROS sync, then the strength coach. A failed sync still writes the
