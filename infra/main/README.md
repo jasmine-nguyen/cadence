@@ -128,7 +128,19 @@ Start from `main` as GitHub has it, and release only that commit:
 
 ```sh
 git switch main && git pull --ff-only
+git status --porcelain
 ```
+
+`git status --porcelain` must print nothing: a local change or untracked file
+would go out in the zip or the plan. Then run the backend tests as the release
+does, and stop if any fail:
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m pytest -q -p no:cacheprovider
+```
+
+Red tests on GitHub don't count as "GitHub can't release": GitHub stopped the
+release on purpose, so fix the tests and merge instead.
 
 Then build the zip (above), then apply pending migrations to Turso as the release
 does, from the repo root (Turso keys in your `.env` win over these, so check

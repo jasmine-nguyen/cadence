@@ -13,7 +13,7 @@ import pytest
 from backend import check_in
 from backend.planned_workouts import plan_week
 from tests.support.core_rows import new_id, plan_week_row, save_adjustment, seed_user_with_plan, workout_row
-from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
@@ -564,3 +564,46 @@ def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend
     assert database.execute(
         "SELECT id FROM workouts WHERE plan_id = ? AND scheduled_date = '2026-12-07' AND status = 'planned'",
         (plan_id,)) == []
+
+
+def test_a_run_she_skipped_today_is_made_up_once_by_that_nights_coach_never_by_the_check_in_too(
+        backend_db, monkeypatch):
+    # Mon and Tue missed; on Wed she skips today's run (too busy) and answers the check-in. A move leaves today's
+    # skipped row skipped, so if the check-in could move it too, that night's coach (flagged by the skip) would be
+    # offered the same row again and she'd get two make-up runs.
+    from backend import plan_adjustment
+    from backend.workout_comparison import DayComparison
+    from tests.support.frozen_clock import frozen_datetime
+
+    database, user_id, plan_id, _ = _seeded(backend_db)
+    skipped_today = new_id()
+    database.batch([workout_row(user_id, plan_id, day="2026-11-25", status="skipped", skip_reason="too-busy",
+                                workout_id=skipped_today, steps_json=EASY_STEPS, planned_duration_s=1800,
+                                session_type="easy_run")])
+    FakeCorosCalendar().install(monkeypatch)
+    monkeypatch.setattr(check_in, "datetime", frozen_datetime(WEDNESDAY_NOON))
+
+    def move_to(day, **check_in_fields):
+        return json.dumps({"no_change": False, "summary": "Made up the skipped run.", **check_in_fields,
+                           "changes": [change("move", skipped_today, "2026-11-25", day, kind="skip")]})
+
+    check_in_client = FakeClient(text=move_to("2026-11-29", goal_shift_days=0, restart_workouts=[]))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=check_in_client)
+
+    # The check-in hears today's skip as background it can't change, and a move of it is refused.
+    data = json.loads(tagged_block(check_in_client.calls[0]["messages"][0]["content"], "check_in_data"))
+    assert data["today_outcomes"] == []
+    assert ("2026-11-25", "too-busy") in [(run["date"], run["reason"]) for run in data["skipped_runs"]]
+    assert "not a workout in the coming week" in json.dumps(check_in_client.calls[1]["messages"])
+    assert _status(database, check_in_id) == "failed"
+
+    # That night's coach makes it up, once.
+    outcome = plan_adjustment.adjust_tonight(
+        database, CREDS, user_id, WEDNESDAY, DayComparison([], []), client=FakeClient(text=move_to("2026-12-01")),
+        now=datetime(2026, 11, 25, 11, 0, tzinfo=timezone.utc))
+    assert (outcome.ok, outcome.status) == (True, "ok"), outcome
+    made_up = database.execute(
+        "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND adjustment_id IS NOT NULL AND status = 'planned'",
+        (plan_id,))
+    assert [row["scheduled_date"] for row in made_up] == ["2026-12-01"]

@@ -116,7 +116,7 @@ https://github.com/jasmine-nguyen/cadence/pull/37
 These run in AWS, not against the database, so they don't need a saved plan. Run from `infra/main`.
 
 1. [ ] **The alert pieces are already there.** With `TF_VAR_alert_email` set, run `terraform plan`.
-   - It shows no changes: the email topic (`cadence-nightly-alerts`), its email subscription, the alarm (`cadence-nightly-errors`) and the budget (`cadence-monthly-cost`, US$5) were applied by earlier releases.
+   - It shows no changes other than the Lambdas' code (a zip built on the Mac always differs from CI's Linux one): the email topic (`cadence-nightly-alerts`), its email subscription, the alarm (`cadence-nightly-errors`) and the budget (`cadence-monthly-cost`, US$5) were applied by earlier releases.
    - `git grep` finds your email address in no committed file.
    - With `alert_email = "notanemail"` it fails with `alert_email must be an email address.`
 2. [ ] **Confirm the email.** After `terraform apply`, click the link in the AWS "Subscription Confirmation" email. In the SNS console the subscription shows Confirmed. No alerts arrive until you do this.

@@ -26,7 +26,7 @@ resource "aws_cloudwatch_metric_alarm" "errors" {
     (local.reminder_name)        = { description = "The daily reminder failed to send", period = 86400, logs_since = "24h" }
   }
   alarm_name          = "${each.key}-errors"
-  alarm_description   = "${each.value.description}. Check: aws logs tail /aws/lambda/${each.key} --since ${each.value.logs_since}"
+  alarm_description   = "${each.value.description}. Check: aws logs tail /aws/lambda/${each.key} --region ap-southeast-2 --since ${each.value.logs_since}"
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = each.key }

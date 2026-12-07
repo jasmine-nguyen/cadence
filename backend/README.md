@@ -338,7 +338,9 @@ Schema changes are numbered SQL files in `backend/migrations/` (rules in its
 README). **Releases apply them to Turso** before the new code goes live
 (`.github/workflows/deploy.yml`, `python -m backend.db --require-turso`); a failed
 migration stops the release and the old code keeps running. To apply them
-locally, or check the connection, run from the repo root:
+locally, or check the connection, run from the repo root (with prod's Turso keys in the main checkout's `.env`:
+only on an up-to-date `main` whose `git status --porcelain` prints nothing, as a branch's or uncommitted migration
+would land in prod):
 
 ```sh
 .venv/bin/python -m backend.db
@@ -476,7 +478,8 @@ and the night still reports the earlier one.
   nothing added or made longer, kind `fatigue`),
   today's life events, today's unplanned runs (date, sport, minutes only) and her skips with
   their reasons: today's as a movable outcome, the last 6 days' and coming week's as
-  `skipped_runs`. Each reason gets its own prompt rule (too busy: move it; not up to it: go
+  `skipped_runs`. Only this nightly coach may move today's skipped or missed run (a check-in gets today's skip in
+  `skipped_runs`): a move leaves that row skipped or missed, and the night saves once, so it's never made up twice. Each reason gets its own prompt rule (too busy: move it; not up to it: go
   easier; injury: hold back), and no change may land on a skipped date. A missed run with
   an unplanned run of about the same length counts as done ("ran anyway": a prompt rule, so a
   run started from Runna's entry isn't reshuffled). The checked changes are saved in one
@@ -760,7 +763,8 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
 - The worker (`run_check_in`) re-checks that the plan wasn't changed tonight and is still the same plan, asks
   Claude once (`backend/prompts/check_in.md` after the nightly rules; one retry), checks the reply
   (`check_check_in`: after an injury no added run, no longer run, no `intervals`, `fartlek` or `benchmark`
-  left), saves it as `check_in` adjustments (kind `missed`) and syncs COROS. A failed check-in saves nothing and
+  left), saves it as `check_in` adjustments (kind `missed`) and syncs COROS. Today's own run is never movable
+  here: a skip of it is in `skipped_runs`, left for that night's coach. A failed check-in saves nothing and
   doesn't use up the misses, so she can try again.
 - **Goal date shift.** On a plan with a `target_date` the coach may pick `goal_shift_days` 7 or 14: one or two
   restart weeks from the next plan week's Monday (`restart_from`), filled with its `restart_workouts` (easy runs,

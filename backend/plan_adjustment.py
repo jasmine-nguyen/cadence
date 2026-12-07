@@ -160,9 +160,9 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     strength days
     (`strength_days`, this plan week so far to the day after that week ends, or on a check-in to the day after the
     longest goal shift's restart weeks), which changes are held to,
-    and her ratings (and notes) of done runs in the last 7 days, one-offs included. A run she skipped today (in the app)
-    is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week are
-    `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
+    and her ratings (and notes) of done runs in the last 7 days, one-offs included. At night, a run she skipped today
+    (in the app) is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week,
+    and on a check-in today's too, are `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
     `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is. Otherwise, on a night
     before her first run back after a long break, `return_from_break` (`days_off`, `first_run_back`) asks for it eased,
     and `upcoming` runs through the first week back (`first_run_back` + 6) when that ends after the coming 7 days."""
@@ -207,7 +207,9 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                                      window_end.isoformat()):
         if row["plan_id"] != plan["id"]:
             continue
-        if row["scheduled_date"] == today.isoformat():
+        # Only the nightly coach may move today's skip: a move leaves this row skipped, so a check-in moving it too
+        # would make that night's coach (flagged by the skip) offer it again and make it up twice.
+        if row["scheduled_date"] == today.isoformat() and check_in is None:
             today_outcomes.append(dict(item(row), status="skipped", actual_min=None, skip_reason=row["skip_reason"]))
         else:
             skipped_runs.append({"date": row["scheduled_date"], "week": week(row["scheduled_date"]),
@@ -325,7 +327,9 @@ PAUSED_MEANWHILE_REASON = "the plan was paused while the coach answered"
 
 def _must_still_be_planned(change: dict, today: str) -> bool:
     """Whether saving `change` needs its run still planned: not an add, and not today's missed or skipped run (the
-    only change dated today check_adjustment lets through, its replace a no-op by design)."""
+    only change dated today check_adjustment lets through, its replace a no-op by design). That row stays live after
+    its move, so only the nightly coach is offered it (`build_situation`), and it saves once a night: never moved
+    twice."""
     return change["action"] != "add" and change.get("from_date") != today
 
 
