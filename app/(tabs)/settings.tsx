@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { View, Pressable, Alert, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, ScreenScroll, Toggle, Slider, GradientTile, ErrorBanner, SERVER_ERROR } from '@/components';
@@ -17,7 +17,6 @@ import {
 } from '@/components/icons';
 import {
   addPeriodStart,
-  changePeriodStart,
   deletePeriodStart,
   fetchAccounts,
   fetchCurrentShoe,
@@ -32,11 +31,12 @@ import { ConnectedAccountSheet } from '@/features/ConnectedAccountSheet';
 import { connectionLabel } from '@/features/connectedAccounts';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
-import { lastStartLabel, loggedToday, startToMove } from '@/features/periodStarts';
+import { lastStartLabel, loggedToday, savePeriodPick, startToMove } from '@/features/periodStarts';
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
 import { ShoeSheet } from '@/features/ShoeSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
+import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { isoDate } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { formatShoeDistance } from '@/state/units';
@@ -46,7 +46,9 @@ import { centredColumn, colors, contentWidth, radius as radii, screenPadding } f
 /** Settings — reminders · shoe threshold · pause · connections. */
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
-  const { auth, settings, saveSettings, signOut: endSession } = useStore();
+  const { auth, settings, saveSettings, rereadSettingsIfOwed, signOut: endSession } = useStore();
+  // A failed save's re-read that didn't reach the server: try again, so the switches show what the server holds.
+  useFocusOrForegroundEffect(useCallback(() => rereadSettingsIfOwed(), [rereadSettingsIfOwed]));
   const { pause, busy: pausing } = usePlanPause();
   const [pauseOpen, setPauseOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
@@ -284,9 +286,7 @@ export default function SettingsScreen() {
         today={today}
         editing={editingStart?.date ?? null}
         onDismiss={() => setPeriodOpen(false)}
-        onPick={(date) =>
-          saveStart(() => (editingStart ? changePeriodStart(editingStart.id, date) : addPeriodStart(date)))
-        }
+        onPick={(date) => saveStart(() => savePeriodPick(date, today))}
         onDelete={() => editingStart && saveStart(() => deletePeriodStart(editingStart.id))}
       />
       <ShoeSheet

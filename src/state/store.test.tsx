@@ -579,6 +579,29 @@ test.each([
   expect(alert).toHaveBeenCalledWith("Couldn't save", "Check your connection and try again.");
 });
 
+test("a failed save whose re-read fails offline re-reads /me on the next Today load", async () => {
+  await signedInWith({ units: "km" });
+  mockUpdateMe.mockRejectedValueOnce(offline());
+
+  await act(async () => store.saveSettings({ units: "mi" }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(mockFetchMe).toHaveBeenCalledTimes(2);
+  expect(store.settings.units).toBe("km");
+
+  // The save had landed with its reply lost.
+  mockFetchMe.mockResolvedValueOnce(meReply({ units: "mi" }));
+  replyWith(200, { state: "planned", workout: null, corosSyncedAt: null });
+  await act(async () => store.loadToday());
+  expect(mockFetchMe).toHaveBeenCalledTimes(3);
+  expect(store.settings.units).toBe("mi");
+
+  replyWith(200, { state: "planned", workout: null, corosSyncedAt: null });
+  await act(async () => store.loadToday());
+  expect(mockFetchMe).toHaveBeenCalledTimes(3);
+});
+
 test.each([
   [
     "the older save succeeds",

@@ -79,7 +79,7 @@ export function AddRunSheet({
           throw e;
         }
       },
-      addRunRefusedMessage,
+      (refusal) => addRunRefusedMessage(refusal.code),
       "Couldn't add your run. Try again.",
     );
     if (ok) {

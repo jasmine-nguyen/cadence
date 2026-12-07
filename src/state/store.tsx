@@ -121,6 +121,8 @@ interface Store {
    * old value back, says so and re-reads `/me` (it may have saved); a refused login signs out.
    */
   saveSettings: (change: Partial<SettingsState>) => Promise<void>;
+  /** A failed save's `/me` re-read that hasn't worked yet: try it again (Settings coming into focus). */
+  rereadSettingsIfOwed: () => void;
 }
 
 const StoreContext = createContext<Store | null>(null);
@@ -161,6 +163,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const meApplied = useRef(false);
   // The last PATCH /me still on its way: the next save waits for it to settle, so the server applies them in order.
   const patchQueue = useRef<Promise<void> | null>(null);
+  // A failed save's /me re-read hasn't reached the server yet: the next Today load or Settings focus tries again.
+  const rereadOwed = useRef(false);
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
@@ -191,6 +195,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAuth({ status: 'signedOut', email: '' });
     signOuts.current += 1;
     meApplied.current = false;
+    rereadOwed.current = false;
     serverSettings.current = seedSettings;
     pendingSaves.current = {};
     putSettings(() => seedSettings);
@@ -213,6 +218,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       serverSettings.current = settingsFromMe(me, serverSettings.current);
       putSettings((s) => showServerSettings({ ...s, corosSyncedAt: me.corosSyncedAt }));
       meApplied.current = true;
+      rereadOwed.current = false;
       setOnboarding((o) => onboardingFromMe(me, o));
       // Reminder on or off: the server then takes the token off whoever used this phone before (never prompts).
       void registerQuietly(false);
@@ -241,6 +247,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     [signOut, applyMe],
   );
+
+  /** Re-read /me, with later saves waiting for it (their replies are the newer). */
+  const queueReread = useCallback(() => {
+    rereadOwed.current = true;
+    const reread = checkAccount().catch(() => {});
+    patchQueue.current = reread;
+    void reread.then(() => {
+      if (patchQueue.current === reread) patchQueue.current = null;
+    });
+  }, [checkAccount]);
+
+  // A save on its way settles it instead: its reply holds the whole profile, and its failure re-reads.
+  const rereadSettingsIfOwed = useCallback(() => {
+    if (rereadOwed.current && !patchQueue.current) queueReread();
+  }, [queueReread]);
 
   const saveSettings = useCallback(
     async (change: Partial<SettingsState>) => {
@@ -279,6 +300,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // Signed out meanwhile: her settings and the counts are already cleared.
         if (!reply || signOuts.current !== started) return;
         serverSettings.current = settingsFromMe(reply, serverSettings.current);
+        rereadOwed.current = false;
         done();
         if (change.dailyReminder === true) await registerQuietly(true);
       } catch (e) {
@@ -291,16 +313,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         Alert.alert("Couldn't save", 'Check your connection and try again.');
         // The reply may be lost after the server saved it: show what it holds. A save made meanwhile goes after this
         // read (its reply is the newer); one already queued replies with the whole profile itself.
-        if (!patchQueue.current || patchQueue.current === settled) {
-          const reread = checkAccount().catch(() => {});
-          patchQueue.current = reread;
-          void reread.then(() => {
-            if (patchQueue.current === reread) patchQueue.current = null;
-          });
-        }
+        if (!patchQueue.current || patchQueue.current === settled) queueReread();
       }
     },
-    [putSettings, showServerSettings, signOut, checkAccount],
+    [putSettings, showServerSettings, signOut, checkAccount, queueReread],
   );
 
   const loadToday = useCallback(async () => {
@@ -314,8 +330,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTodayState(reply.state);
       // Settings' COROS row follows the newest sync time, not the one /me had at app start.
       if (reply.state !== 'empty') putSettings((s) => ({ ...s, corosSyncedAt: reply.corosSyncedAt ?? null }));
-      // The server is back after a /me that failed (e.g. a 5xx at start): try it once more.
+      // The server is back after a /me that failed (e.g. a 5xx at start, or a failed save's re-read): try it once more.
       if (!meApplied.current) void checkAccount();
+      else rereadSettingsIfOwed();
     } catch (e) {
       if (loginRefused(e)) {
         await signOut();
@@ -325,7 +342,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setTodayLoadFailed(true);
       setTodayState('error');
     }
-  }, [signOut, putSettings, checkAccount]);
+  }, [signOut, putSettings, checkAccount, rereadSettingsIfOwed]);
 
   const logIn = useCallback(
     async (email: string, password: string, { keepLoginOffline = false }: { keepLoginOffline?: boolean } = {}) => {
@@ -388,6 +405,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       beginNextPlan,
       activateNewPlan,
       saveSettings,
+      rereadSettingsIfOwed,
     }),
     [
       onboarding,
@@ -408,6 +426,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       beginNextPlan,
       activateNewPlan,
       saveSettings,
+      rereadSettingsIfOwed,
     ],
   );
 
