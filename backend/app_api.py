@@ -251,7 +251,8 @@ def post_workout_done(database: Database, request: Request) -> Response:
 
 
 def post_workout(database: Database, request: Request) -> Response:
-    """Add her own easy run (`{"id": uuid, "date": ISO, "minutes": n}`) from the watch's first day to a week ahead."""
+    """Add her own easy run (`{"id": uuid, "date": ISO, "minutes": n}`) from the watch's first day to a week ahead,
+    within the plan's weeks (`lastPlanDay`)."""
     user_id = request.user_id
     status, body = add_ad_hoc_run(
         database, user_id, request.body, _user_today(database, user_id), datetime.now(timezone.utc))
@@ -259,8 +260,8 @@ def post_workout(database: Database, request: Request) -> Response:
 
 
 def _plan_reply(database: Database, user_id: str, today: date) -> dict[str, Any]:
-    """The Plan reply, plus `earliestChangeDate` when there's a plan: the first day a run she moves or adds can
-    still reach the watch."""
+    """The Plan reply (its `lastPlanDay` the last day she can add a run), plus `earliestChangeDate` when there's a
+    plan: the first day a run she moves or adds can still reach the watch."""
     plan = build_plan_overview(database, user_id, today)
     if plan.get("state") == "none":
         return plan

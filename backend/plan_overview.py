@@ -38,6 +38,14 @@ def plan_week_and_count(database: Database, plan_id: str, start_date: str, weeks
     return plan_week_number(start_date, weeks, day), weeks
 
 
+def last_plan_day(database: Database, plan: dict) -> date:
+    """The last day of the plan's last week (`plan_week_and_count`'s, so it moves with a resume or a check-in's
+    restart weeks): the Plan screen's last day (`lastPlanDay`), so the last day she can add a run."""
+    start = date.fromisoformat(plan["start_date"])
+    _, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], start)
+    return start + timedelta(weeks=weeks, days=-1)
+
+
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     """A run's or strength day's status on the Plan screen."""
     if row["status"] == "done":
@@ -107,7 +115,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
 
     rows = read_plan_workouts(database, user_id, plan["id"], start.isoformat(), "9999-12-31")
     current_week, weeks_count = plan_week_and_count(database, plan["id"], plan["start_date"], weeks_total, today)
-    last_day = start + timedelta(days=7 * weeks_count - 1)
+    last_day = last_plan_day(database, plan)
     week_rows = database.execute("SELECT week, title, phase, deload FROM plan_weeks WHERE plan_id = ?", (plan["id"],))
     # Weeks past the plan's end (after a resume) have no name.
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
@@ -150,6 +158,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         "pastTarget": bool(plan["target_date"]) and any(
             row["scheduled_date"] > plan["target_date"] for row in rows if row["status"] != "skipped"),
         "currentWeek": current_week,
+        "lastPlanDay": last_day.isoformat(),
         "totals": {
             "weeksDone": min(max(elapsed_weeks, 0), weeks_count),  # weeks whose Sunday is before today
             "weeksTotal": weeks_total,

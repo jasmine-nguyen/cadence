@@ -789,8 +789,8 @@ timeout). The app hides the weather on any non-200.
 **`POST /workouts`** (`backend/ad_hoc_runs.py`) adds her own easy run `{"id", "date", "minutes"}` (`plan_id`
 NULL, title `Added run`, one easy heart-rate step). The app makes the id (a UUID), so a retry is a safe 200
 with the same reply `{id, date, title, minutes, distanceKm}`. Minutes 10–120 in steps of 5, else 400. The day
-runs from `earliestChangeDate` (on `GET /plan`: tomorrow, or the day after from 22:00 Melbourne) to today + 7, one live
-added run a day, else 409. Another user's id is 409.
+runs from `earliestChangeDate` (on `GET /plan`: tomorrow, or the day after from 22:00 Melbourne) to today + 7, and
+with a plan (active or paused) no later than its `lastPlanDay`, one live added run a day, else 409. Another user's id is 409.
 
 **`POST /workouts/{id}/skip`** with `{"reason": "not-up-to-it" | "too-busy" | "injury"}` marks a run `canSkip`
 allows as `skipped` with that `skip_reason` and replies with the refreshed `GET /workouts/{id}` body. The same
@@ -825,9 +825,10 @@ writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
 **`GET /plan`** (`backend/plan_overview.py`) reads only, for today in her time zone like `GET /today`.
 
 - No active or paused plan: `{"state": "none"}`.
-- Otherwise `{goalType, status, pausedOn, today, earliestChangeDate, targetDate, pastTarget, currentWeek, totals,
-  weeks}` (`earliestChangeDate`: the first day a run can be moved to or added on, `earliest_change_day`; pause
-  and resume replies carry it too). `targetDate` is the goal date (null without one); `pastTarget` is true when
+- Otherwise `{goalType, status, pausedOn, today, earliestChangeDate, targetDate, pastTarget, currentWeek,
+  lastPlanDay, totals, weeks}` (`earliestChangeDate`: the first day a run can be moved to or added on,
+  `earliest_change_day`; pause and resume replies carry it too; `lastPlanDay`: the last week's Sunday,
+  `last_plan_day`, the last day she can add a run). `targetDate` is the goal date (null without one); `pastTarget` is true when
   a run that isn't skipped falls after it (e.g. after a resume, which leaves the date alone). `weeks` are
   Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
   have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
@@ -973,7 +974,8 @@ at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
-week, only today's missed workouts can be moved from today, no strength adds,
+week, every added or changed run has watch steps (as a new plan), only today's missed workouts can be moved
+from today, no strength adds,
 and the week after the changes (counting this plan week so far and today's
 moved run) causes no new break of one workout a date, the interval/fartlek
 limit, three runs in a row or leg strength next to a run. Run days per week
@@ -1068,8 +1070,8 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 `--user-id` picks the user (default: the only one; needed with more than one). The first line says which
 database it used (`local` or `turso`). **Check it in the dry run:** if it's `local`
-while you meant Turso (Turso keys missing), the database has no planned runs and the
-sync removes every Cadence entry in the window.
+while you meant Turso (Turso keys missing), it stops with `COROS credentials missing` (the local
+database holds no stored login) before reading COROS.
 
 **Manual check:** done once (CAD-15) with a made-up user and run; don't repeat it: a real sync for a test user
 would remove that person's real Cadence entries from the watch (each sync owns every `Cadence · ` entry). To check a

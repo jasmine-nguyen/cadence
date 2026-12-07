@@ -40,7 +40,7 @@ tests/       Python tests
 ## Getting started
 
 ```bash
-npm install && npx expo start        # phone app (press i for the iOS simulator)
+npm ci && npx expo start             # phone app (press i for the iOS simulator)
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m pytest  # backend tests (setup: see CLAUDE.md)
 npm test                             # app tests
 ```

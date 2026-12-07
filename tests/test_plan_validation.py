@@ -841,6 +841,18 @@ def test_a_check_in_reply_whose_title_names_her_cycle_is_refused():
     assert any("title must not mention her cycle" in problem for problem in problems), problems
 
 
+@pytest.mark.parametrize("check, situation", [(check_adjustment, sample_situation()),
+                                              (check_check_in, _check_in_night("busy"))], ids=["nightly", "check-in"])
+def test_an_added_or_changed_run_with_no_watch_steps_is_refused(check, situation):
+    # `blocks: []` passes the shape but makes no COROS steps: saved, never on the watch, then saved missed.
+    stepless = dict(SHORTER_EASY_RUN, blocks=[])
+    reply = sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", workout=stepless))
+    if check is check_check_in:
+        reply = _check_in_reply(*reply["changes"])
+
+    assert any("a run needs blocks" in problem for problem in check(reply, situation))
+
+
 def _strength_reply(change_reply):
     reply = sample_strength_reply()
     change_reply(reply)
