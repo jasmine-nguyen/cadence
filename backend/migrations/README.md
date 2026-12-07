@@ -3,7 +3,7 @@
 Numbered SQL files that build the database layout. Each release (merge to `main`)
 applies pending ones to Turso before the new code goes live; locally, run
 `python -m backend.db` from the repo root. With Turso keys in `.env` (the main
-checkout) that's prod: run it there only on `main` after `git pull --ff-only`, when
+checkout) that's prod: run it there only on `main` after `git pull --ff-only`, only once main's tests are green, when
 `git fetch origin && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"`
 passes (else stop) and `git status --porcelain` prints nothing, or a branch's
 unmerged (or an unpushed or uncommitted) migration lands in prod and the release

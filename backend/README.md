@@ -339,7 +339,7 @@ README). **Releases apply them to Turso** before the new code goes live
 (`.github/workflows/deploy.yml`, `python -m backend.db --require-turso`); a failed
 migration stops the release and the old code keeps running. To apply them
 locally, or check the connection, run from the repo root (with prod's Turso keys in the main checkout's `.env`:
-only on `main` after `git pull --ff-only`, when
+only on `main` after `git pull --ff-only`, only once main's tests are green, when
 `git fetch origin && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"` passes (else stop: an unpushed
 commit) and `git status --porcelain` prints nothing, as a branch's, unpushed or uncommitted migration would land in
 prod):
@@ -830,7 +830,8 @@ zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe}
 week's plan runs with skipped ones left out, planned runs done in a row (skipped and still-planned passed over, a
 missed run ends it), and plan runs done so far (1 = her first). `weeklyVolume` (needs a done run before this Monday): `{km, lastWeekKm, deltaPct, weeks}` in km
 over every done run, one-offs included; `deltaPct` is null when either week has none. `easyEffort` (needs a run
-this week and her heart-rate values): `{pct}`, the share of this week's running time with an average heart rate at
+this week and her heart-rate values; locked, it says why: `{"dataReady": false, "reason": "no_heart_rate"}` without
+her values, checked first, else `"no_runs"`): `{pct}`, the share of this week's running time with an average heart rate at
 or under her easy band's top (`heart_rate_bands`), over easy-intent runs only (intervals, fartlek, benchmark and runs without a heart rate left
 out). `recovery` (needs 3 days with resting HR or HRV in the last 7 of `daily_signals`): `{restHr, hrv, readiness}`,
 the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-010) and `good_to_go` /
@@ -941,7 +942,8 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 Each person's watch bands and the coach's bpm targets come from her own `users.lthr_bpm` and `users.max_hr_bpm`
 (migration 0023 saved Jas's: 153 and 169). Bands (`heart_rate_bands`): walk 59–78.5% of LTHR, easy run
-65.5–88%, steady 88–97%, hard 97% of LTHR to 96% of max HR; Jas's are walk 90–120, easy run 100–135, steady
+65.5–88%, steady 88–97%, hard 97% of LTHR to 96% of max HR (at least 3 bpm above its low, for a max HR barely
+above LTHR; every band's low stays under its high, and under her max HR); Jas's are walk 90–120, easy run 100–135, steady
 135–148, hard 148–162. The coach gets them as `heart_rate` (plan build, nightly, check-in). Without both values
 her watch steps carry no heart-rate target (time or distance only, COROS intensity type 0), the coach writes
 effort targets ("easy, conversational") and Insights' Easy effort card stays locked. Runs already saved keep their
@@ -1110,7 +1112,8 @@ after it's resumed). Runna's and her own entries are never listed or removed.
   one is added back. A second run right after writes nothing.
 - **`steps_json`** holds the coros-mcp step list
   `[{"name", "duration_minutes", "intensity_low", "intensity_high"}]` (heart rate,
-  bpm), plus repeat groups `{"repeat": n, "steps": [...]}` for walk-runs and
+  bpm, from her own values; with no heart-rate values saved, steps have neither `intensity_low` nor
+  `intensity_high`), plus repeat groups `{"repeat": n, "steps": [...]}` for walk-runs and
   intervals (counted n times in the name's minutes). The planner card must write it. A planned run with no usable steps is
   skipped, and its entry (if already synced) stays.
 - **Errors** stop the run; the writes already done are correct, and a rerun finishes.

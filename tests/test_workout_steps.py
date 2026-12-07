@@ -24,6 +24,25 @@ def test_heart_rate_bands_follow_another_persons_own_values():
         "walk": (97, 130), "easy": (108, 145), "steady": (145, 160), "hard": (160, 178)}
 
 
+@pytest.mark.parametrize("lthr, max_hr, hard", [
+    (200, 201, (194, 197)),  # 96% of max (193) would sit under hard's low
+    (100, 120, (97, 115)),
+    (119, 120, (115, 118)),
+    (220, 221, (213, 216)),
+    (219, 230, (212, 221)),
+])
+def test_heart_rate_bands_hard_top_stays_above_its_low_at_the_allowed_range_edges(lthr, max_hr, hard):
+    assert heart_rate_bands({"lthr_bpm": lthr, "max_hr_bpm": max_hr})["hard"] == hard
+
+
+def test_every_band_has_low_under_high_and_under_max_hr_for_every_pair_migration_0023_allows():
+    # 0023's CHECKs: LTHR 100–220, max HR 120–230 and above LTHR.
+    for lthr in range(100, 221):
+        for max_hr in range(max(120, lthr + 1), 231):
+            for low, high in heart_rate_bands({"lthr_bpm": lthr, "max_hr_bpm": max_hr}).values():
+                assert low < high < max_hr, (lthr, max_hr)
+
+
 def test_no_heart_rate_values_means_no_bands():
     assert heart_rate_bands(None) is None
 
