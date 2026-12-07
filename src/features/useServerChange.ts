@@ -5,7 +5,7 @@ import { useStore } from '@/state/store';
 
 /**
  * One change sent to the server (pause, resume, add a run), with the shared error handling: a refused login signs
- * out, a refusal (409) shows `refusedMessage` (or its text for the reply's code), anything else `failedMessage`.
+ * out, a refusal (409) shows `refusedMessage` (or its text for the refusal), anything else `failedMessage`.
  * After any outcome but a refused login it reloads Today, then calls `onChanged`: a failed change's reply may be
  * lost after the server saved it, so the screen shows what the server holds. `run` resolves true only when the
  * change went through; a second call while one is saving is ignored (resolves false).
@@ -17,7 +17,7 @@ export function useServerChange(onChanged?: () => void) {
 
   const run = async (
     call: () => Promise<void>,
-    refusedMessage: string | ((code?: string) => string),
+    refusedMessage: string | ((refusal: ServerError) => string),
     failedMessage: string,
   ): Promise<boolean> => {
     if (saving.current) return false;
@@ -32,7 +32,7 @@ export function useServerChange(onChanged?: () => void) {
         return false;
       }
       if (!(e instanceof ServerError && e.status === 409)) Alert.alert(failedMessage);
-      else Alert.alert(typeof refusedMessage === 'string' ? refusedMessage : refusedMessage(e.code));
+      else Alert.alert(typeof refusedMessage === 'string' ? refusedMessage : refusedMessage(e));
       ok = false;
     } finally {
       saving.current = false;

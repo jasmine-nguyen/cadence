@@ -27,17 +27,17 @@ import {
   useWideScreen,
 } from '@/components';
 import { Pause } from '@/components/icons';
-import { fetchPlan, loginRefused, markStrengthDone, rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
+import { fetchPlan, markStrengthDone } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { useRunMove } from '@/features/plan/useRunMove';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
-import { weekdayName } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
@@ -340,23 +340,6 @@ function PausedRow({ weekday, date, text, onPress }: { weekday: string; date: nu
   );
 }
 
-// The server's week-rule codes, in her words.
-const RULE_MESSAGES: Record<string, string> = {
-  three_in_a_row: 'That would make three run days in a row. Try another day.',
-  hard_sessions: 'That would put two hard sessions in one week. Try another day.',
-  strength_next_to_run: 'That would put leg strength next to a run. Try another day.',
-  one_per_date: 'That day already has a session. Try another day.',
-  split: "That would change your week's run days. Try another day.",
-};
-
-/** The note after a saved move: when the watch catches up, and a day it still shows the old run on. */
-function watchNote(reply: RescheduleReply): string {
-  const note = `Your watch updates ${reply.watchUpdate === 'tonight' ? 'tonight' : 'tomorrow night'} at 10pm.`;
-  if (!reply.stillOnWatch) return note;
-  const weekday = weekdayName(reply.stillOnWatch);
-  return `${note} Your watch still shows this run on ${weekday}: ignore it.`;
-}
-
 /** The days with the cards in rows `a` and `b` traded; each row keeps its date. */
 function swapCards(days: PlanDay[], a: number, b: number): PlanDay[] {
   const card = (from: PlanDay, row: PlanDay) => ({ ...from, weekday: row.weekday, date: row.date, isoDate: row.isoDate });
@@ -385,7 +368,6 @@ function ReschedulableWeek({
   footer: React.ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const { loadToday, signOut } = useStore();
   const [days, setDays] = useState<PlanDay[]>(serverDays);
   const [note, setNote] = useState<string | null>(null);
 
@@ -427,29 +409,14 @@ function ReschedulableWeek({
   askMarkDoneRef.current = askMarkDone;
   const busyRef = useRef(false); // a move is saving: ignore new drags
 
+  const moveRun = useRunMove(onChanged);
   const saveMove = async (from: number, to: number, move: { workoutId: string; date: string }) => {
     busyRef.current = true;
     const before = daysRef.current;
     setDays(swapCards(before, from, to));
     try {
-      const reply = await rescheduleWorkout(move.workoutId, move.date);
-      setNote(watchNote(reply));
-      onChanged();
-      await loadToday();
-    } catch (e) {
-      setDays(before);
-      if (loginRefused(e)) {
-        await signOut();
-      } else if (e instanceof ServerError && (e.status === 409 || e.status === 404)) {
-        if (e.rule) {
-          Alert.alert(RULE_MESSAGES[e.rule] ?? "That move breaks your week's rules. Try another day.");
-        } else {
-          Alert.alert('This run has just changed.');
-          onChanged();
-        }
-      } else {
-        Alert.alert("Couldn't move your run. Try again.");
-      }
+      const note = await moveRun(move.workoutId, move.date, () => setDays(before));
+      if (note) setNote(note);
     } finally {
       busyRef.current = false;
     }

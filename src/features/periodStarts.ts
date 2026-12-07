@@ -1,4 +1,4 @@
-import type { PeriodStart } from '@/api/server';
+import { addPeriodStart, changePeriodStart, fetchPeriodStarts, type PeriodStart } from '@/api/server';
 import { calendarDay, dayMonth, isoDate, weekdayName } from '@/state/dates';
 
 /** How far back the fix-date sheet goes: today and the 14 days before it. */
@@ -46,4 +46,13 @@ export function lastStartLabel(starts: PeriodStart[], today: string): string | n
 export function startToMove(starts: PeriodStart[], today: string): PeriodStart | null {
   const latest = starts[0];
   return latest && periodDayOptions(today).some((o) => o.date === latest.date) ? latest : null;
+}
+
+/**
+ * Saves a pick in the fix-date sheet, moving or adding by a fresh read of her starts: the list on screen can be out
+ * of date (a save whose reply was lost, then a reload that failed), and a pick must move that start, not add another.
+ */
+export async function savePeriodPick(date: string, today: string): Promise<void> {
+  const latest = startToMove((await fetchPeriodStarts()).starts, today);
+  await (latest ? changePeriodStart(latest.id, date) : addPeriodStart(date));
 }

@@ -1,4 +1,13 @@
-import { lastStartLabel, loggedToday, periodDayOptions, startToMove } from '@/features/periodStarts';
+import { addPeriodStart, changePeriodStart, fetchPeriodStarts } from '@/api/server';
+import { lastStartLabel, loggedToday, periodDayOptions, savePeriodPick, startToMove } from '@/features/periodStarts';
+
+jest.mock('@/api/server', () => ({
+  ...jest.requireActual('@/api/server'),
+  fetchPeriodStarts: jest.fn(),
+  addPeriodStart: jest.fn(async () => {}),
+  changePeriodStart: jest.fn(async () => {}),
+}));
+const mockFetchStarts = fetchPeriodStarts as jest.MockedFunction<typeof fetchPeriodStarts>;
 
 // Thu 3 Dec 2026 is her today in these tests. Starts come from GET /period-starts, newest first.
 const TODAY = '2026-12-03';
@@ -46,4 +55,19 @@ test.each([
   ['her latest start is older than the sheet', [{ id: 'b', date: '2026-11-05' }], null],
 ])('with %s, a picked day moves that start or adds a new one', (_case, starts, movedId) => {
   expect(startToMove(starts, TODAY)?.id ?? null).toBe(movedId);
+});
+
+// The screen's list can be out of date (a start saved with its reply lost, then a failed reload): a pick reads again.
+test.each([
+  ['the server has a start in the sheet the screen missed', [{ id: 'a', date: '2026-12-01' }], 'moved'],
+  ['the server has none in the sheet', [{ id: 'b', date: '2026-11-05' }], 'added'],
+])('a picked day when %s is %s', async (_case, starts, outcome) => {
+  jest.clearAllMocks();
+  mockFetchStarts.mockResolvedValueOnce({ starts });
+
+  await savePeriodPick('2026-12-02', TODAY);
+
+  if (outcome === 'moved') expect(changePeriodStart).toHaveBeenCalledWith('a', '2026-12-02');
+  else expect(addPeriodStart).toHaveBeenCalledWith('2026-12-02');
+  expect(outcome === 'moved' ? addPeriodStart : changePeriodStart).not.toHaveBeenCalled();
 });

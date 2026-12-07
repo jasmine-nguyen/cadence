@@ -95,12 +95,13 @@ export default function Today() {
     settings,
   } = useStore();
   const { resume, busy: resuming } = usePlanPause();
-  // Saved as skipped → Today reloads and the strength card goes.
+  // Saved as skipped → Today reloads and the strength card goes; closed after a failed try too (it may have saved).
   const strengthId = today && today.state !== 'empty' ? today.strength?.id : undefined;
   const strengthSkip = useSkip(
     strengthId ? (reason: SkipReason) => skipStrengthDay(strengthId, reason) : undefined,
     () => void loadToday(),
     "This strength day can't be skipped any more",
+    () => void loadToday(),
   );
   // Saved as done → Today reloads and the strength card shows it done.
   const { run: runStrengthChange, busy: markingDone } = useServerChange();
