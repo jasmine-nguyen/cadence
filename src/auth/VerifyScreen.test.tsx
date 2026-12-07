@@ -44,4 +44,5 @@ test.each([
   expect(mockSetAuth).toHaveBeenCalledTimes(signedIn ? 1 : 0);
   expect(mockReplace).toHaveBeenCalledTimes(signedIn ? 1 : 0);
   if (signedIn) expect(mockReplace).toHaveBeenCalledWith('/onboarding');
+  act(() => tree.unmount());
 });
