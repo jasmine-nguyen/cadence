@@ -128,9 +128,12 @@ Start from `main` as GitHub has it, and release only that commit:
 
 ```sh
 git switch main && git pull --ff-only
+git fetch origin && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" && echo "same as origin/main"
 git status --porcelain
 ```
 
+The second line must print `same as origin/main`: otherwise local `main` holds a
+commit GitHub doesn't have (the pull keeps unpushed commits), so stop.
 `git status --porcelain` must print nothing: a local change or untracked file
 would go out in the zip or the plan. Then run the backend tests as the release
 does, and stop if any fail:
