@@ -39,15 +39,17 @@ def _dot(rows: list[dict], day: date, today: date) -> str | None:
 
 
 def _workout(rows: list[dict], ad_hoc_rows: list[dict]) -> dict | None:
-    """Today's run: the plan's (a done one first, then planned, then missed), else a run outside the plan
-    (`adHoc`); None on a rest day."""
-    row = pick_day_workout(rows)
-    if row is None:
-        row = pick_day_workout(ad_hoc_rows)
-        if row is None:
-            return None
-        return {**_workout([row], []), "adHoc": True}
-    return {
+    """Today's run: the plan's done or planned one, then a done run outside the plan (`adHoc`: a run she ran
+    without starting the plan's watch entry beats that entry saved missed), then the plan's missed one, then
+    an added run still planned; None on a rest day."""
+    for day_rows, statuses, ad_hoc in ((rows, ("done", "planned"), False), (ad_hoc_rows, ("done",), True),
+                                       (rows, ("missed",), False), (ad_hoc_rows, ("planned",), True)):
+        row = pick_day_workout(day_rows, statuses)
+        if row is not None:
+            break
+    else:
+        return None
+    workout = {
         "id": row["id"],
         "title": row["title"],
         "sessionType": row["session_type"],
@@ -57,6 +59,7 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict]) -> dict | None:
         "why": row["why_today"] or row["adjustment_reason"],
         "status": row["status"],
     }
+    return {**workout, "adHoc": True} if ad_hoc else workout
 
 
 def _result(row: dict) -> dict:

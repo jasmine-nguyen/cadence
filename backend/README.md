@@ -717,10 +717,11 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   aren't replaced (missed and skipped count in the totals). Done minutes are the actuals.
 - `strip`: 7 × `{date, isToday, dot}`; `dot` is `done`, `today`, `scheduled` (a planned
   run after today) or null. A run done today shows `done`, so mark today by `isToday`.
-- `workout`: today's run (done, else planned, else missed) as `{id, title, sessionType,
-  date, minutes, why, status}`; `why` is `why_today`, else the linked adjustment's
-  reason. With no plan run today, a run outside the plan (added, or a stray run saved done) with
-  `adHoc: true`. Null on a rest day. Strip dots count runs outside the plan; `week`'s totals don't.
+- `workout`: today's run as `{id, title, sessionType, date, minutes, why, status}`: the plan's
+  done or planned one, else a done run outside the plan (added, or a stray run saved done) with
+  `adHoc: true` (so a run she did without starting the plan's watch entry shows done, not that
+  entry saved missed), else the plan's missed one, else an added run still planned (`adHoc`).
+  `why` is `why_today`, else the linked adjustment's reason. Null on a rest day. Strip dots count runs outside the plan; `week`'s totals don't.
 - Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
   avgPaceSPerKm, coachMessage}` from what COROS recorded (no pace without a distance).
   `coachMessage` is the "Nice work" line (`backend/post_run_message.py`): two plain-code
@@ -979,8 +980,9 @@ to a run day (its title must say upper or core), and weekly run minutes within
 dates from tomorrow to today + 7, each change fits its action and the coming
 week, every added or changed run has watch steps (as a new plan), only today's missed workouts can be moved
 from today, no strength adds,
-and the week after the changes (counting this plan week so far and today's
-moved run) causes no new break of one workout a date, the interval/fartlek
+and the week after the changes (counting this plan week so far, today's
+moved run, and the planned runs past the changes' last day through the day after
+that day's plan week ends) causes no new break of one workout a date, the interval/fartlek
 limit, three runs in a row or leg strength next to a run. Run days per week
 aren't held for adjustments yet (CAD-76). A failing reply is
 sent back to Claude once with its problems; if it fails again the result is
