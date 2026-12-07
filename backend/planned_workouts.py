@@ -12,7 +12,7 @@ import uuid
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.workout_steps import block_seconds, coros_steps
+from backend.workout_steps import block_seconds, coros_steps, run_step_minutes
 
 # The share of its planned minutes that makes a run count as done in full: the nightly check's
 # "completed" vs "partial", and the Today line's "as planned" vs "shorter".
@@ -302,6 +302,15 @@ def planned_minutes(row: dict) -> float | None:
         return parsed[1]
     seconds = row.get("planned_duration_s")
     return seconds / 60 if seconds else None
+
+
+def planned_run_minutes(row: dict) -> float | None:
+    """A planned workout's running minutes: its saved steps' run steps only (walks left out, `run_step_minutes`).
+    Without timed steps, `planned_minutes`: no step detail, so all of it counts as running."""
+    parsed = parse_steps(row.get("steps_json"))
+    if parsed is not None and parsed[1] > 0:
+        return run_step_minutes(parsed[0])
+    return planned_minutes(row)
 
 
 def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str, plan_id: str, kind: str,

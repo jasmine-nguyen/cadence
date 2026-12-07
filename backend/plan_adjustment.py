@@ -26,7 +26,8 @@ from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
-    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes, planner_workout_insert,
+    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes,
+    planned_run_minutes, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
     read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )
@@ -69,6 +70,7 @@ _FRIDAY_WEEK = [
     (5, "intervals", "Intervals 5 × 1 min", 35),
     (7, "easy_run", "Easy run 30 min", 30),
 ]
+_EXAMPLE_WALK_MIN = 10  # an example run's warm-up and cool-down walks: its running minutes are the rest
 
 
 def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = None,
@@ -82,6 +84,7 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
     session_type, title, minutes = today_session
     today_outcome = {"workout_id": "w-today", "date": today.isoformat(), "title": title,
                      "status": outcome, "session_type": session_type, "duration_min": minutes,
+                     "run_min": minutes - _EXAMPLE_WALK_MIN,
                      "actual_min": minutes if outcome == "done" else None}
     if skip_reason is not None:
         today_outcome["skip_reason"] = skip_reason
@@ -92,7 +95,8 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "upcoming": [
             {"workout_id": f"w-{offset}", "date": (today + timedelta(days=offset)).isoformat(),
              "week": 3 if week is None else 3 + (today.weekday() + offset) // 7,
-             "session_type": session_type, "title": title, "duration_min": minutes}
+             "session_type": session_type, "title": title, "duration_min": minutes,
+             "run_min": minutes - _EXAMPLE_WALK_MIN}
             for offset, session_type, title, minutes in (_WEEK if week is None else week)
         ],
         "recovery": summarise_recovery([dict(day, date=(today - timedelta(days=back)).isoformat())
@@ -179,10 +183,11 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         return plan_week(start, date.fromisoformat(day))
 
     def item(row: dict) -> dict:
-        minutes = planned_minutes(row)
+        minutes, run_minutes = planned_minutes(row), planned_run_minutes(row)
         return {"workout_id": row["id"], "date": row["scheduled_date"], "week": week(row["scheduled_date"]),
                 "session_type": row["session_type"] or row["type"], "title": row["title"],
-                "duration_min": round(minutes) if minutes is not None else 0}
+                "duration_min": round(minutes) if minutes is not None else 0,
+                "run_min": round(run_minutes) if run_minutes is not None else 0}
 
     def held_item(row: dict) -> dict:
         # A workout the planner can't change: only what the weekly rules need.
@@ -297,22 +302,30 @@ RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned m
 def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
     day of the next plan week they'd start on, her run days, the longest run of this plan week (each restart
-    run's cap) and its total (each restart week's 10% baseline), the dates she skipped in the 14 days from there,
-    the runs just before that day (for three run days in a row) and every planned run from it with its minutes (they
+    run's cap) and its total (each restart week's 10% baseline), each in total and running minutes, the dates she
+    skipped in the 14 days from there, the runs just before that day (for three run days in a row) and every planned
+    run from it with its total and running minutes (they
     move with a shift: three run days in a row, her strength days, which don't move, and each window's planned
     minutes)."""
     start = date.fromisoformat(plan["start_date"])
     restart_from = plan_week_start(start, today) + timedelta(weeks=1)
     week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
                                    (restart_from - timedelta(days=1)).isoformat())
-    week_minutes = [planned_minutes(row) or 0 for row in week_rows]
-    longest = max(week_minutes, default=0)
+
+    def minutes(row: dict) -> tuple[float, float]:  # (total, running): the longest run's ties take the fewer running
+        return planned_minutes(row) or 0, planned_run_minutes(row) or 0
+
+    week_minutes = [minutes(row) for row in week_rows]
+    longest, longest_run = max(week_minutes, key=lambda run: (run[0], -run[1]), default=(0, 0))
     if not longest:  # nothing planned this week: hold restart runs to her shortest run in the plan
-        plan_minutes = [planned_minutes(row) or 0 for row in read_plan_workouts(
+        plan_minutes = [minutes(row) for row in read_plan_workouts(
             database, user_id, plan["id"], plan["start_date"], "9999-12-31")]
-        longest = min((minutes for minutes in plan_minutes if minutes), default=RESTART_RUN_FALLBACK_MIN)
+        longest, longest_run = min((run for run in plan_minutes if run[0]),
+                                   default=(RESTART_RUN_FALLBACK_MIN, RESTART_RUN_FALLBACK_MIN))
     # Without a planned minute this week, one such run is the week's baseline: when unsure, hold back.
-    week_total = sum(week_minutes) or longest
+    week_total = sum(total for total, _ in week_minutes)
+    week_total, week_run_total = ((week_total, sum(run for _, run in week_minutes)) if week_total
+                                  else (longest, longest_run))
     skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
                                     (restart_from + timedelta(days=13)).isoformat())
     before = read_held_workouts(database, user_id, (restart_from - timedelta(days=RULE_REACH_DAYS)).isoformat(),
@@ -322,12 +335,14 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
         "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
         "restart_from": restart_from.isoformat(),
         "restart_rules": {"run_days": run_days, "longest_run_min": max(round(longest), 1),
-                          "week_total_min": max(round(week_total), 1)},
+                          "week_total_min": max(round(week_total), 1), "longest_run_run_min": round(longest_run),
+                          "week_total_run_min": round(week_run_total)},
         "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
         "runs_before_restart": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
                                 if row["plan_id"] in (plan["id"], None)
                                 and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
-        "runs_from_restart": [{"date": row["scheduled_date"], "duration_min": round(planned_minutes(row) or 0)}
+        "runs_from_restart": [{"date": row["scheduled_date"], "duration_min": round(planned_minutes(row) or 0),
+                               "run_min": round(planned_run_minutes(row) or 0)}
                               for row in moving if row["plan_id"] == plan["id"]
                               and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
     }

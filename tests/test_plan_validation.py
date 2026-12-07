@@ -21,7 +21,7 @@ from tests.support.strength_replies import (
 )
 from tests.support.plan_replies import (
     RUN_MINUTES, change, plan_with, plan_with_strength, plan_with_workout, plan_without, plan_without_week_field,
-    easy_run_workout, sample_adjustment, sample_plan, sample_situation,
+    easy_run_workout, sample_adjustment, sample_plan, sample_situation, walk_run_workout,
 )
 
 LAST = len(sample_plan()["workouts"]) - 1
@@ -98,10 +98,11 @@ def test_replies_that_break_the_shape_or_a_coaching_rule_get_problems_and_good_o
         assert problems, "a broken reply must be reported"
 
 
-def _upcoming(workout_id, day, week, session_type, minutes=30):
+def _upcoming(workout_id, day, week, session_type, minutes=30, run_min=None):
+    """A coming-week item of `minutes`, `run_min` of them running (all of them unless given)."""
     title = {"intervals": "Intervals", "fartlek": "Fartlek"}.get(session_type, "Easy run")
     return {"workout_id": workout_id, "date": day, "week": week, "session_type": session_type, "title": title,
-            "duration_min": minutes}
+            "duration_min": minutes, "run_min": minutes if run_min is None else run_min}
 
 
 # Saturday 28 Nov: plan week 1 ends Sunday 29 Nov, week 2 starts Monday 30 Nov.
@@ -280,7 +281,7 @@ def test_a_moved_hard_session_is_capped_in_every_week_it_could_fall_in_without_f
 def _today(workout_id, status, session_type="easy_run", day="2026-11-24"):
     """One of today's outcomes, shaped like the nightly data: status done or missed, with its session and minutes."""
     return {"workout_id": workout_id, "date": day, "title": "Intervals" if session_type == "intervals" else "Easy run",
-            "status": status, "session_type": session_type, "duration_min": 30,
+            "status": status, "session_type": session_type, "duration_min": 30, "run_min": 30,
             "actual_min": 30 if status == "done" else None}
 
 
@@ -394,7 +395,7 @@ def test_todays_skipped_run_can_move_but_no_change_lands_on_a_skipped_date_and_n
 
 
 def _missed_today(day, minutes, status="missed", session_type="easy_run"):
-    return dict(_today("w-1", status, session_type, day=day), duration_min=minutes)
+    return dict(_today("w-1", status, session_type, day=day), duration_min=minutes, run_min=minutes)
 
 
 # Per plan week, a coach change never makes the week's planned running time larger than it was planned, except that
@@ -575,19 +576,24 @@ PLANNED_FROM_RESTART = {f"2026-{day}": 30 for day in ("11-30", "12-02", "12-04",
 
 
 def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30, strength_days=(), week_total=120,
-                   moving=PLANNED_FROM_RESTART):
+                   moving=PLANNED_FROM_RESTART, longest_running=None, week_running=None, moving_running=None):
     """A check-in in plan week 1 (the plan starts Mon 23 Nov) that may add restart weeks from Mon 30 Nov, for a
     4-run plan whose longest run this week is `longest` minutes of `week_total`, with her saved `strength_days` and
-    her planned runs from Mon 30 Nov on (`moving`, date to minutes, which a shift moves)."""
+    her planned runs from Mon 30 Nov on (`moving`, date to minutes, which a shift moves). Running minutes
+    (`longest_running`, `week_running`, each moving run's `moving_running`) are all of the minutes unless given."""
     situation = _check_in_night(reason, upcoming, allowed=(0, 7, 14))
     situation["plan_start_date"] = "2026-11-23"
     situation["strength_days"] = list(strength_days)
     situation["check_in"].update(
         restart_from="2026-11-30",
-        restart_rules={"run_days": 4, "longest_run_min": longest, "week_total_min": week_total},
+        restart_rules={"run_days": 4, "longest_run_min": longest, "week_total_min": week_total,
+                       "longest_run_run_min": longest if longest_running is None else longest_running,
+                       "week_total_run_min": week_total if week_running is None else week_running},
         skipped_dates_in_restart=list(skipped),
         runs_before_restart=[{"workout_id": f"w-{day}", "date": day} for day in before],
-        runs_from_restart=[{"date": day, "duration_min": minutes} for day, minutes in moving.items()])
+        runs_from_restart=[{"date": day, "duration_min": minutes,
+                            "run_min": minutes if moving_running is None else moving_running}
+                           for day, minutes in moving.items()])
     return situation
 
 
@@ -1029,6 +1035,108 @@ def test_poor_recovery_stands_in_for_the_period_check_only_when_it_holds_as_many
     problems = check_adjustment(sample_adjustment(no_change=True), situation)
 
     assert any("in the eased days" in problem for problem in problems) == cycle_checked, problems
+
+def _walk_run(situation, workout_id="w-2"):
+    """`situation` with its coming `workout_id` a 30-min walk/run: 6 of its minutes running."""
+    return dict(situation, upcoming=[dict(item, run_min=6) if item["workout_id"] == workout_id else item
+                                     for item in situation["upcoming"]])
+
+
+_EASY_30 = easy_run_workout(date(2026, 11, 26), 1, 20)  # Thursday's walk/run made an easy run: 30 min, 20 running
+_WALK_RUN_30 = walk_run_workout(date(2026, 11, 26), 1, 30, 6)  # the same 30 min, 6 running
+
+
+def _thursday(workout, kind="missed"):
+    return change("modify", "w-2", "2026-11-26", "2026-11-26", workout=workout, kind=kind)
+
+
+def _restart_weeks(*runs):
+    """A 7-day shift's reply with `runs` as (day of Nov/Dec 2026, workout maker): 30 = Mon 30 Nov, plan week 2."""
+    return _check_in_reply(goal_shift_days=7, restart_workouts=[
+        make(date(2026, 11 if day == 30 else 12, day), 2) for day, make in runs])
+
+
+def _easy(run_min):
+    return lambda day, week: easy_run_workout(day, week, run_min)
+
+
+def _walk_run_of(run_min):
+    return lambda day, week: walk_run_workout(day, week, 30, run_min)
+
+
+_MON_WED_FRI_SUN = (30, 2, 4, 6)
+# Running minutes = minutes of run steps only (walks excluded): planned runs' from their saved steps (`run_min`), the
+# coach's from its blocks. A 30-min walk/run turned into a 30-min easy run keeps its total but more than triples its
+# running, so every coach-change rule that limits time refuses it; one keeping the running minutes passes.
+RUNNING_MINUTES_CASES = {
+    # (check, reply, situation, the problem it must report, or None when it passes)
+    "poor_recovery_walk_run_made_easy_run": (
+        check_adjustment, sample_adjustment(_EASED_FOR_FATIGUE, _thursday(_EASY_30, "fatigue")),
+        _walk_run(_poor_recovery_night()), "with poor recovery, keep running minutes the same or lower (20 after 6"),
+    "poor_recovery_walk_run_kept_passes": (
+        check_adjustment, sample_adjustment(_EASED_FOR_FATIGUE, _thursday(_WALK_RUN_30, "fatigue")),
+        _walk_run(_poor_recovery_night()), None),
+    "period_walk_run_made_easy_run": (
+        check_adjustment, sample_adjustment(_EASED_FOR_PERIOD, _thursday(_EASY_30, "period")),
+        dict(_walk_run(_poor_recovery_night(poor=False)), cycle=_CYCLE_EASED),
+        "in the eased days, keep running minutes the same or lower (20 after 6"),
+    "period_walk_run_kept_passes": (
+        check_adjustment, sample_adjustment(_EASED_FOR_PERIOD, _thursday(_WALK_RUN_30, "period")),
+        dict(_walk_run(_poor_recovery_night(poor=False)), cycle=_CYCLE_EASED), None),
+    "back_from_break_first_run_made_easy_run": (
+        check_adjustment, sample_adjustment(_thursday(_EASY_30, "pause"), _EASED[1]), _walk_run(_back_after_break()),
+        "after a long break, keep running minutes the same or lower (20 after 6"),
+    "back_from_break_first_run_kept_walk_run_passes": (
+        check_adjustment, sample_adjustment(_thursday(_WALK_RUN_30, "pause"), _EASED[1]),
+        _walk_run(_back_after_break()), None),
+    "injury_check_in_walk_run_made_easy_run": (
+        check_check_in, _check_in_reply(_thursday(_EASY_30)), _walk_run(_check_in_night()),
+        "after an injury, keep running minutes the same or lower (20 after 6"),
+    "injury_check_in_walk_run_kept_passes": (
+        check_check_in, _check_in_reply(_thursday(_WALK_RUN_30)), _walk_run(_check_in_night()), None),
+    # Any night: the plan week's running minutes, as its total minutes, never go over what it planned.
+    "plan_week_walk_run_made_easy_run": (
+        check_adjustment, sample_adjustment(_thursday(_EASY_30)), _walk_run(sample_situation()),
+        "plan week 1: 20 running min after 6 planned; a change never adds running time"),
+    "plan_week_walk_run_kept_passes": (
+        check_adjustment, sample_adjustment(_thursday(_WALK_RUN_30)), _walk_run(sample_situation()), None),
+    # This week's longest run is a 30-min walk/run (6 running): so is each restart run's cap.
+    "restart_run_over_the_longest_runs_running_minutes": (
+        check_check_in, _restart_weeks((30, _easy(20)), (3, _easy(20))),
+        _restart_night(longest_running=6, week_running=24, moving_running=6),
+        "restart workout 2026-11-30: 20 running min; at most 6"),
+    "restart_runs_walk_run_like_the_longest_pass": (
+        check_check_in, _restart_weeks((30, _walk_run_of(6)), (3, _walk_run_of(6))),
+        _restart_night(longest_running=6, week_running=24, moving_running=6), None),
+    # This week ran 20 of its 120 minutes: four 30-min walk/runs of 10 running put 40 in a restart week.
+    "restart_week_over_this_weeks_running_minutes": (
+        check_check_in, _restart_weeks(*((day, _walk_run_of(10)) for day in _MON_WED_FRI_SUN)),
+        _restart_night(longest_running=10, week_running=20, moving_running=10),
+        "restart week 1: 40 running min after 20 this week; over the 10% rule"),
+    "restart_week_within_this_weeks_running_minutes_passes": (
+        check_check_in, _restart_weeks((30, _walk_run_of(10)), (4, _walk_run_of(10))),
+        _restart_night(longest_running=10, week_running=20, moving_running=10), None),
+    # Restart week 1 had planned four 30-min walk/runs (24 running): four 30-min easy runs put 80 there.
+    "restart_week_over_its_planned_running_minutes": (
+        check_check_in, _restart_weeks(*((day, _easy(20)) for day in _MON_WED_FRI_SUN)),
+        _restart_night(moving_running=6),
+        "restart week 1 (2026-11-30 to 2026-12-06): 80 running min after 24 planned"),
+    "restart_week_within_its_planned_running_minutes_passes": (
+        check_check_in, _restart_weeks(*((day, _walk_run_of(6)) for day in _MON_WED_FRI_SUN)),
+        _restart_night(moving_running=6), None),
+}
+
+
+@pytest.mark.parametrize("check, reply, situation, problem", RUNNING_MINUTES_CASES.values(),
+                         ids=RUNNING_MINUTES_CASES)
+def test_a_coach_change_never_adds_running_minutes_even_at_the_same_total(check, reply, situation, problem):
+    problems = check(reply, situation)
+
+    if problem is None:
+        assert problems == []
+    else:
+        assert any(problem in found for found in problems), problems
+
 
 CYCLE_TITLES = {
     # [A4] (new title, the night's cycle summary or None for none): every adjustment, in the eased days or not.

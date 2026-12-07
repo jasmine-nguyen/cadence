@@ -44,6 +44,17 @@ def easy_run_workout(day: date, week: int, run_min: int) -> dict:
     return _run_workout(day, week, "easy_run", run_min)
 
 
+def walk_run_workout(day: date, week: int, total_min: int, run_min: int) -> dict:
+    """A planner walk/run of `total_min` with `run_min` running: a 5-min walk either side and `run_min` × (1 min run,
+    an even walk), so the running minutes are `run_min` and the rest are walks."""
+    walk_s = (total_min - 10 - run_min) * 60 // run_min
+    blocks = [_walk(300), {"repeat": run_min, "steps": [{"kind": "run", "effort": "easy", "duration_s": 60},
+                                                        {"kind": "walk", "effort": "easy", "duration_s": walk_s}]},
+              _walk(300)]
+    return dict(_workout(day, week, "walk_run", f"Walk/run {total_min} min", run_min * 60, blocks),
+                duration_min=total_min)
+
+
 def sample_plan(run_minutes=RUN_MINUTES) -> dict:
     """A valid 10-week plan: 4 runs a week, a deload in week 4, one interval session in week 8."""
     weeks, workouts = [], []
@@ -96,13 +107,13 @@ def plan_without(field: str) -> dict:
 
 
 def sample_situation() -> dict:
-    """Tuesday 24 Nov: today's easy run was missed, one easy run left in the coming week."""
+    """Tuesday 24 Nov: today's easy run was missed, one easy run left in the coming week (30 min, all running)."""
     return {
         "today": "2026-11-24", "is_sunday": False,
         "today_outcomes": [{"workout_id": "w-1", "date": "2026-11-24", "status": "missed", "title": "Easy run",
-                            "session_type": "easy_run", "duration_min": 30, "actual_min": None}],
+                            "session_type": "easy_run", "duration_min": 30, "run_min": 30, "actual_min": None}],
         "upcoming": [{"workout_id": "w-2", "date": "2026-11-26", "week": 1, "session_type": "easy",
-                      "title": "Easy run", "duration_min": 30}],
+                      "title": "Easy run", "duration_min": 30, "run_min": 30}],
         "recovery": {"poor": False, "signs": [], "easy_days": 3}, "life_events": [], "unplanned_runs": [],
         "weekly_split": {"run_days": 4, "strength_days": 0}, "later_in_plan_week": [], "skipped_runs": [],
     }
