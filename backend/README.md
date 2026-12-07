@@ -43,6 +43,8 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 It needs the person's COROS login stored (see Stored COROS and Speediance logins), and
 `--user-id ID` when there's more than one user; otherwise it exits 1 with a fixed message. See "Nightly check" below.
+It's a real night: it saves today's results (a run not yet done counts as missed) and can call the coach, so
+run it only after 22:00 Melbourne; at any other time add `--practice` (see Practice run).
 
 ## Lambda package
 
@@ -106,7 +108,7 @@ Not `@latest`: the module path has no major-version suffix, so that gives the ol
 under the temp dir), always moved into a folder per Speediance email so two accounts sharing the GM2
 never share a token. Device type `1` is the GM2's catalogue.
 Never log its output: it holds her user id. Check the login on AWS with the manual
-`{"speediance_login_check": true}` event (see `infra/main/README.md`).
+`{"speediance_login_check": true, "user_id": "<user id>"}` event (see `infra/main/README.md`).
 
 `get_library(creds)` (the exercise catalogue), `push_plan(creds, plan, dry_run=False)` and
 `get_workouts(creds, days)` run the tool with `--json` in a fresh temp folder (`/tmp` on
@@ -142,7 +144,7 @@ check the Speediance app first: if the workout is there, leave it.
 Only if it isn't, delete that person's unfinished record for that day in the Turso shell (`turso db shell cadence`;
 `<user id>` as in step 1 below, `<date>` the workout's date; an earlier `sent` version is kept):
 `DELETE FROM strength_pushes WHERE user_id = '<user id>' AND scheduled_date = '<date>' AND status IN ('failed', 'sending');`
-then rerun the nightly check before midnight Melbourne, as below. A practice run passes it through the tool's dry run and prints
+then rerun the nightly check after 22:00 and before midnight Melbourne, as below. A practice run passes it through the tool's dry run and prints
 `would send …`.
 
 #### Failed strength send: rerun that evening
@@ -155,14 +157,14 @@ then rerun the nightly check before midnight Melbourne, as below. A practice run
 2. What the exit code means:
    - `2`: login refused. That person reconnects Speediance in the app (Settings → Connected accounts → Speediance):
      it signs in live and saves only a login that works and no one else uses. Then check the stored login:
-     `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
+     `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
      Only if the app can't be used, see the last resort under Stored COROS and Speediance logins.
-   - `78`: config error, e.g. no stored Speediance login. Connect it in the app as for `2`, run the login
-     check above, then rerun.
+   - `78`: config error, e.g. no stored Speediance login (Cadence then passes the tool an empty login).
+     Connect it in the app as for `2`, run the login check above, then rerun.
    - `64`/`65`/`127`: a usage error, a refused workout or a missing tool. A rerun fails the same way: it
      needs a code fix and a release. Do the day's workout from Today.
    - Any other code: follow the `failed` advice above (check the Speediance app first).
-3. **Before midnight Melbourne**, rerun the real night:
+3. **Only after 22:00 and before midnight Melbourne** (the failed night ran at 22:00), rerun the real night:
    `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`
    (`<user id>` from step 1). Expect `{"status": "ok"}`. The night can take up to 15
    minutes: `--cli-read-timeout 0` waits for it and `AWS_MAX_ATTEMPTS=1` stops the CLI retrying, which

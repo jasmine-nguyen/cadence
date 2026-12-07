@@ -89,7 +89,10 @@ The first CI preview shows a code update to the Lambda even with no backend
 change: the zip built on Linux differs from the one built on the Mac.
 
 To check a release worked: the "Release to AWS" job in the Actions run is green,
-then run the job by hand and read its logs (below).
+then run a practice night by hand (payload `{"practice_run": true, "user_id": "<id>"}`, below) and
+read its logs: it ends `nightly practice run [ab12cd34]: ok · …`. Never a real night for this: during
+the day it saves today's run as missed if it isn't done yet, and can make a paid coach call that stops the 22:00 night
+asking the coach.
 
 Migrations: every release applies them to Turso with the keys in `cadence/prod`
 (step 2 above); the Lambdas themselves never migrate. First time only, on a new
@@ -140,27 +143,34 @@ or `export TF_VAR_alert_email=…`.
 ## Run it by hand and read the logs
 
 ```sh
+# Practice night: any time, prints what it would change and writes nothing
+AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly \
+  --cli-binary-format raw-in-base64-out --payload '{"practice_run": true, "user_id": "<id>"}' /tmp/out.json && cat /tmp/out.json
+# Real night: only after 22:00 Melbourne
 AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly \
   --cli-binary-format raw-in-base64-out --payload '{"user_id": "<id>"}' /tmp/out.json && cat /tmp/out.json
 aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m
 ```
 
-It runs that person's real night (`<id>` from the `users` table; without `user_id` it runs only when
-there's exactly one user). A night can take up to 15 minutes: `--cli-read-timeout 0` waits for it and
-`AWS_MAX_ATTEMPTS=1` stops the CLI retrying, which would start a second night. A practice run (prints
-what it would change, writes nothing; see `backend/README.md`) adds `"practice_run": true` to the payload.
+`<id>` is the person's id from the `users` table (without `user_id` it runs only when there's exactly
+one user). A practice run is explained in `backend/README.md`. A real night saves today's results and
+can call the coach, so run one only after 22:00 Melbourne (e.g. the failed strength send rerun in
+`backend/README.md`); at any other time use a practice run. A night can take up to 15 minutes:
+`--cli-read-timeout 0` waits for it and `AWS_MAX_ATTEMPTS=1` stops the CLI retrying, which would start
+a second night.
 Logs name a person only by the first 8 characters of their id, e.g. `nightly run [ab12cd34]: ok · …`;
 the starter's log (`cadence-nightly-starter`) has `nightly starter: started [ab12cd34]` per person.
 
 To check a person's stored Speediance login on Lambda (runs only `speediance-cli login`, no night):
 
 ```sh
-aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly \
+  --cli-binary-format raw-in-base64-out \
   --payload '{"speediance_login_check": true, "user_id": "<id>"}' /tmp/out.json && cat /tmp/out.json
 ```
 
 The log says `speediance login check: ok`, or `speediance login check: failed (exit N)`
-(2 = Speediance refused the login, 78 = settings missing) and the invoke shows a function
+(2 = Speediance refused the login, 78 = settings missing, e.g. no stored Speediance login) and the invoke shows a function
 error, so the alarm may email. The schedule's event never runs it.
 
 A good run returns `{"status": "ok"}` and its log ends with one summary line,
@@ -172,8 +182,10 @@ Logs are kept 30 days.
 
 ## Alerts
 
-- One email per 5-minute window with a failure, timeouts included (alarm `cadence-nightly-errors`):
-  everyone's night starts at 22:00, so several people failing together send one email. The logs name each
+- An email when a 5-minute window has a failure, timeouts included (alarm `cadence-nightly-errors`).
+  The email goes only when the alarm goes into ALARM: failures in back-to-back windows keep it in
+  ALARM and send one email, until a window with no failure puts it back to OK. Everyone's night
+  starts at 22:00, so several people failing together send one email. The logs name each
   person by short id (`nightly run [ab12cd34]: failed`). No "OK" email follows.
 - The daily reminder (`cadence-reminder-errors`) emails at most about once a day: an
   outage that keeps failing sends one email, and the next one comes only after a full

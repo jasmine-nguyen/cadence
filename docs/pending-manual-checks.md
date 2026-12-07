@@ -14,6 +14,8 @@ Command for every check (`<her user id>` is her id from the `users` table; every
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --user-id <her user id>
 ```
 
+It's a real night: it saves today's results (a run not yet done counts as missed) and can call the coach. Run it, and every `backend.nightly` command below without `--practice`, only after 22:00 Melbourne.
+
 ## Save each night's results (CAD-58, PR #36)
 
 https://github.com/jasmine-nguyen/cadence/pull/36
@@ -65,7 +67,7 @@ Needs a saved plan with upcoming runs. Commands from the main checkout:
 1. [ ] **Pause.** Run `.venv/bin/python -m backend.plan_pause --user-id <her user id> pause`.
    - It prints `database: turso`, then `paused from <today>: week N of M, K runs done`.
    - In COROS every `Cadence · ` entry from tomorrow on is gone; today's is still there.
-2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `.venv/bin/python -m backend.nightly --user-id <her user id>`. It ends with `run_nightly: plan paused since <date>, no planner call`.
+2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, after 22:00 Melbourne, run `.venv/bin/python -m backend.nightly --user-id <her user id>`. It ends with `run_nightly: plan paused since <date>, no planner call`.
 3. [ ] **Resume.** The next day run `.venv/bin/python -m backend.plan_pause --user-id <her user id> resume`.
    - It prints `resumed from <tomorrow>: N runs moved D days later`.
    - The watch calendar shows the moved `Cadence · …` entries on the new dates, no duplicates.
@@ -77,7 +79,7 @@ Needs a saved plan with upcoming runs. Commands from the main checkout:
 
 1. [ ] **Pause with a return date.** Run `.venv/bin/python -m backend.plan_pause --user-id <her user id> pause --back <the day after tomorrow>`.
    - It prints `paused from <today>: week N of M, K runs done, back on <date>`.
-2. [ ] **Not yet.** That night the 22:00 nightly run (or `.venv/bin/python -m backend.nightly --user-id <her user id>`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
+2. [ ] **Not yet.** That night the 22:00 nightly run (or, after 22:00 Melbourne, `.venv/bin/python -m backend.nightly --user-id <her user id>`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
 3. [ ] **Resumed the night before.** The next night (the night before the return date) the log shows `run_nightly: plan resumed from <tomorrow>: N runs moved D days later`.
    - The watch calendar shows the moved `Cadence · …` entries from the return date, no duplicates.
    - `.venv/bin/python -m backend.calendar_sync --user-id <her user id>` straight after prints `nothing to change`.
@@ -86,8 +88,8 @@ Needs a saved plan with upcoming runs. Commands from the main checkout:
 
 Needs a saved plan with upcoming runs. Commands from the main checkout:
 
-1. [ ] **Synced after the check.** After a nightly run (22:00, or `.venv/bin/python -m backend.nightly --user-id <her user id>`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
-2. [ ] **A rerun writes nothing.** Run `.venv/bin/python -m backend.nightly --user-id <her user id>` again. Its sync prints `nothing to change`.
+1. [ ] **Synced after the check.** After a nightly run (22:00, or after 22:00 Melbourne `.venv/bin/python -m backend.nightly --user-id <her user id>`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
+2. [ ] **A rerun writes nothing.** Run `.venv/bin/python -m backend.nightly --user-id <her user id>` again (still after 22:00 Melbourne). Its sync prints `nothing to change`.
 
 ## Unplanned runs saved as one-off workouts (CAD-65)
 
@@ -119,10 +121,10 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
    - With `alert_email = "notanemail"` it fails with `alert_email must be an email address.`
 2. [ ] **Confirm the email.** After `terraform apply`, click the link in the AWS "Subscription Confirmation" email. In the SNS console the subscription shows Confirmed. No alerts arrive until you do this.
 3. [ ] **A test alarm emails you.** Run `aws cloudwatch set-alarm-state --region ap-southeast-2 --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test`. An alarm email arrives within a few minutes, naming the `aws logs tail` command.
-4. [ ] **A good run logs a clean summary.** Run `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"user_id": "<her user id>"}' /tmp/out.json && cat /tmp/out.json` (a real night; the flags stop the CLI starting a second one), then `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`.
-   - The last line is `nightly run [xxxxxxxx]: ok · N completed, N partial, N missed, N extra; planner …`.
+4. [ ] **A good run logs a clean summary.** Run `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"practice_run": true, "user_id": "<her user id>"}' /tmp/out.json && cat /tmp/out.json` (a practice night: any time, writes nothing; the flags stop the CLI starting a second one), then `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`. Not a real night (`{"user_id": …}` alone): during the day it saves today's run as missed if it isn't done yet and can make a paid coach call that stops the 22:00 night asking the coach.
+   - The last line is `nightly practice run [xxxxxxxx]: ok · N completed, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
-5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the run as in check 4 (with `"user_id": "<her user id>"`), then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
+5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the practice night as in check 4 (with `"user_id": "<her user id>"`; it fails with `run_nightly: logins key missing` like a real night would), then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
    - The log ends with `error: …` then `nightly run [xxxxxxxx]: failed` (`xxxxxxxx`: the first 8 characters of her user id).
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
@@ -242,7 +244,7 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and her Spe
 
 1. [ ] **Practice.** The `{"practice_run": true, "user_id": "<her user id>"}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
 2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes WHERE user_id = '<her user id>'` shows it `sent`.
-3. [ ] **A rerun** of the nightly event prints `strength: already sent …` and adds no second workout.
+3. [ ] **A rerun** of the nightly event (`{"user_id": "<her user id>"}`, only after 22:00 Melbourne) prints `strength: already sent …` and adds no second workout.
 4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it dims both rows while it saves, then leaves the card with neither row, and Plan shows that day done. On Plan, a past strength day from the last 7 days shows Mark done; tapping that day asks first, then shows it done. An older strength day not marked stays greyed out, with no Mark done.
 5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
 
@@ -288,8 +290,8 @@ https://github.com/jasmine-nguyen/cadence/pull/108
 
 https://github.com/jasmine-nguyen/cadence/pull/110
 
-1. [ ] **Next failed send.** When the alarm reports `strength push failed (exit 2)` or `78`, follow backend/README.md "Failed strength send: rerun that evening" before midnight Melbourne → the rerun returns `{"status": "ok"}`, the log shows `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
-2. [ ] **Console rerun.** Lambda (Sydney) → cadence-nightly → Test → event `{"user_id": "<her user id>"}` → a real night; a second rerun prints `strength: already sent …`.
+1. [ ] **Next failed send.** When the alarm reports `strength push failed (exit 2)` or `78`, follow backend/README.md "Failed strength send: rerun that evening" after 22:00 and before midnight Melbourne → the rerun returns `{"status": "ok"}`, the log shows `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
+2. [ ] **Console rerun.** Only after 22:00 and before midnight Melbourne: Lambda (Sydney) → cadence-nightly → Test → event `{"user_id": "<her user id>"}` → a real night; a second rerun prints `strength: already sent …`.
 
 ## Skipping an added run doesn't call the coach (CAD-94)
 
