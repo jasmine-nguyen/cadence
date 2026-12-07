@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Alert } from 'react-native';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
+import * as SecureStore from 'expo-secure-store';
 import { forgetPhonePushToken, savePushToken } from '@/api/server';
 
 /**
@@ -20,6 +21,12 @@ Notifications.setNotificationHandler({
 });
 
 /**
+ * The token this phone last saved on the server, so sign out can forget it even once notifications are off (iOS then
+ * gives no token). Its own key: sign out empties the login's keys first, and this one only after the forget.
+ */
+const REGISTERED_PUSH_TOKEN_KEY = 'cadence.registeredPushToken';
+
+/**
  * Save this phone's push token on the server. `ask` shows iOS's permission prompt when she hasn't answered it yet
  * (only when she turns the reminder on); without it, a phone not already allowed is left alone.
  * 'denied' when notifications are off for Cadence.
@@ -28,7 +35,9 @@ export async function registerForReminders({ ask }: { ask: boolean }): Promise<'
   let { granted, canAskAgain } = await Notifications.getPermissionsAsync();
   if (!granted && ask && canAskAgain) ({ granted } = await Notifications.requestPermissionsAsync());
   if (!granted) return 'denied';
-  await savePushToken(await phonePushToken());
+  const token = await phonePushToken();
+  await savePushToken(token);
+  await SecureStore.setItemAsync(REGISTERED_PUSH_TOKEN_KEY, token);
   return 'registered';
 }
 
@@ -65,9 +74,10 @@ async function phonePushToken(): Promise<string> {
 const FORGET_WAIT_MS = 5000;
 
 /**
- * Stop reminders to this phone (sign out): the server forgets only this phone's token, never prompting; with no
- * permission or no token there's nothing to forget. Settles after FORGET_WAIT_MS at most; a server call already sent
- * carries on in the background, and the next person's sign-in moves the token to their account anyway.
+ * Stop reminders to this phone (sign out): the server forgets only this phone's token, never prompting. That's the
+ * token it last registered; with none remembered, the phone's own token, and with no permission or no token there's
+ * nothing to forget. Settles after FORGET_WAIT_MS at most; a server call already sent carries on in the background,
+ * and the next person's sign-in moves the token to their account anyway.
  */
 export async function forgetPushToken(): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +96,17 @@ export async function forgetPushToken(): Promise<void> {
 }
 
 async function forgetThisPhone(gaveUp: () => boolean): Promise<void> {
+  const registered = await SecureStore.getItemAsync(REGISTERED_PUSH_TOKEN_KEY);
+  if (registered) {
+    if (gaveUp()) return;
+    try {
+      await forgetPhonePushToken(registered);
+    } finally {
+      // Past the wait, the next person may have registered this phone since: keep what they saved.
+      if (!gaveUp()) await SecureStore.deleteItemAsync(REGISTERED_PUSH_TOKEN_KEY);
+    }
+    return;
+  }
   if (!(await Notifications.getPermissionsAsync()).granted) return;
   const token = await phonePushToken();
   // Past the wait, sign out has moved on and the next person may be logged in: the call could go as their login.

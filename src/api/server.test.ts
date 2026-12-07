@@ -20,6 +20,7 @@ import {
   updateMe,
 } from '@/api/server';
 import { SOMETHING_WENT_WRONG } from '@/auth/cognito';
+import { getIdToken } from '@/auth/session';
 import { replyWith, replyWithoutJson, restoreFetch } from '@/test-support/cognito';
 
 jest.mock('@/config', () => ({
@@ -27,6 +28,7 @@ jest.mock('@/config', () => ({
 }));
 jest.mock('@/auth/session', () => ({ getIdToken: jest.fn(async () => 'id-token') }));
 
+beforeEach(() => jest.mocked(getIdToken).mockClear());
 afterEach(restoreFetch);
 
 // [A4] The skip the Workout screen sends: a POST of her reason, with her ID token, to the run's own address.
@@ -101,6 +103,24 @@ test.each([
     expect(JSON.parse(init.body)).toEqual({ token });
   },
 );
+
+test('a refused forget is never retried with a refreshed login: after sign out\'s wait it could be the next person\'s', async () => {
+  const fake = replyWith(401, {});
+
+  await expect(forgetPhonePushToken('ExponentPushToken[phone]')).rejects.toMatchObject({ status: 401 });
+
+  expect(fake).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(getIdToken).mock.calls).toEqual([[false]]);
+});
+
+test('other calls refresh the login once and retry a 401', async () => {
+  const fake = replyWith(401, {});
+
+  await expect(savePushToken('ExponentPushToken[phone]')).rejects.toMatchObject({ status: 401 });
+
+  expect(fake).toHaveBeenCalledTimes(2);
+  expect(jest.mocked(getIdToken).mock.calls).toEqual([[false], [true]]);
+});
 
 const planGenerationBody = {
   profile: { age: 34, sex: 'female' as const },

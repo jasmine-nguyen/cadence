@@ -89,13 +89,14 @@ async function send(
   }
 }
 
-/** An authorised call. A 401 refreshes the login once and retries once. */
+/** An authorised call. A 401 refreshes the login once and retries once, unless `retryOn401` is false. */
 async function serverFetch<T>(
   path: string,
   init: RequestInit = {},
+  retryOn401 = true,
 ): Promise<T> {
   let res = await send(path, init, false);
-  if (res.status === 401) res = await send(path, init, true);
+  if (res.status === 401 && retryOn401) res = await send(path, init, true);
   if (!res.ok) {
     const { error, rule } = await errorFields(res);
     throw new ServerError(res.status, error, rule);
@@ -171,12 +172,16 @@ export function savePushToken(token: string): Promise<void> {
   });
 }
 
-/** Stop reminders to this phone only (sign out): her other phones keep theirs. */
+/**
+ * Stop reminders to this phone only (sign out): her other phones keep theirs. No 401 retry: its refresh could run
+ * after sign out's wait, as the next person's login.
+ */
 export function forgetPhonePushToken(token: string): Promise<void> {
-  return serverFetch<void>("/me/push-token/forget", {
-    method: "POST",
-    body: JSON.stringify({ token }),
-  });
+  return serverFetch<void>(
+    "/me/push-token/forget",
+    { method: "POST", body: JSON.stringify({ token }) },
+    false,
+  );
 }
 
 export function fetchActivities(): Promise<ActivityHistory> {

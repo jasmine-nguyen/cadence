@@ -10,3 +10,8 @@ export const secureStoreModule = {
   getItemAsync: async (key: string) => items.get(key) ?? null,
   deleteItemAsync: async (key: string) => void items.delete(key),
 };
+
+/** Empty the keychain, so each test starts with a phone that has stored nothing. */
+export function clearSecureStore(): void {
+  items.clear();
+}

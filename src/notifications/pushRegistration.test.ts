@@ -3,11 +3,25 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { forgetPhonePushToken, savePushToken } from '@/api/server';
 import { forgetPushToken, registerForReminders, useReminderTap } from '@/notifications/pushRegistration';
 import { notificationsModule as notifications, permission, PUSH_TOKEN, tappedNotification } from '@/test-support/notifications';
+import { clearSecureStore } from '@/test-support/secureStore';
 
 jest.mock('expo-notifications', () => require('@/test-support/notifications').notificationsModule);
 jest.mock('@/api/server', () => ({ savePushToken: jest.fn(async () => {}), forgetPhonePushToken: jest.fn(async () => {}) }));
+jest.mock('expo-secure-store', () => require('@/test-support/secureStore').secureStoreModule);
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  notifications.getPermissionsAsync.mockReset(); // drops an answer a test set for good
+  clearSecureStore(); // nothing registered on this phone yet
+});
+
+/** She registered this phone, then turned Cadence's notifications off in iPhone Settings. */
+async function registeredThenTurnedOff() {
+  notifications.getPermissionsAsync.mockResolvedValueOnce(permission('granted'));
+  await expect(registerForReminders({ ask: false })).resolves.toBe('registered');
+  jest.clearAllMocks();
+  notifications.getPermissionsAsync.mockResolvedValue(permission('denied'));
+}
 
 test.each([
   // (when, ask, iOS's answer now, its answer to the prompt, result, prompt shown)
@@ -64,7 +78,47 @@ test('a token lookup that outlasts the 5 s wait never sends the forget, so it ca
 });
 
 test.each([
-  // (when, iOS's answer, this phone's token)
+  ['the server forgets it', () => {}],
+  ['the call fails', () => jest.mocked(forgetPhonePushToken).mockRejectedValueOnce(new Error('offline'))],
+])(
+  'sign out after notifications were turned off forgets the token this phone registered, never asking iOS, and clears it when %s',
+  async (_when, reply) => {
+    await registeredThenTurnedOff();
+    reply();
+
+    await forgetPushToken().catch(() => {}); // sign out's clear swallows a failure
+
+    expect(jest.mocked(forgetPhonePushToken).mock.calls).toEqual([[PUSH_TOKEN]]);
+    expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
+    expect(notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+    // Cleared: the next sign out has nothing remembered and, with notifications off, nothing to forget.
+    await forgetPushToken();
+    expect(forgetPhonePushToken).toHaveBeenCalledTimes(1);
+    expect(notifications.getPermissionsAsync).toHaveBeenCalledTimes(1);
+  },
+);
+
+test('a remembered-token forget that outlasts the 5 s wait keeps the token, as the next person may have registered since', async () => {
+  jest.useFakeTimers();
+  try {
+    await registeredThenTurnedOff();
+    let answer!: () => void;
+    jest.mocked(forgetPhonePushToken).mockReturnValueOnce(new Promise<void>((resolve) => (answer = resolve)));
+    const forgetting = forgetPushToken();
+    await jest.advanceTimersByTimeAsync(5000);
+    await forgetting;
+    answer();
+    await jest.advanceTimersByTimeAsync(0);
+
+    await forgetPushToken();
+    expect(jest.mocked(forgetPhonePushToken).mock.calls).toEqual([[PUSH_TOKEN], [PUSH_TOKEN]]);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test.each([
+  // (nothing remembered: when, iOS's answer, this phone's token)
   ['notifications allowed: forgets this phone only', permission('granted'), true, [[PUSH_TOKEN]]],
   ['notifications off: nothing to forget, never prompts', permission('denied'), true, []],
   ['no push token (e.g. a simulator): nothing to forget', permission('granted'), false, []],
