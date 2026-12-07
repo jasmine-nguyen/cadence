@@ -310,17 +310,18 @@ test("a 409 profile conflict on the app-start account check signs her out", asyn
   expect(store.auth.status).toBe("signedOut");
 });
 
-// A server error must not leave her login saved behind Login (the next start would open her account);
-// offline keeps it, so the code screen can go on to onboarding.
+// A failed /me must not leave her login saved behind Login (the next start would open her account for whoever
+// opens the app); only the sign-up's code screen keeps it offline, to go on to onboarding.
 test.each([
-  ["a server error clears the login", () => new ServerError(503), 1],
-  ["being offline keeps the login", offline, 0],
-])("a failed /me on logging in: %s", async (_case, error, cleared) => {
+  ["a server error clears the login", () => new ServerError(503), {}, 1],
+  ["being offline on Login clears the login", offline, {}, 1],
+  ["being offline on the sign-up's code screen keeps the login", offline, { keepLoginOffline: true }, 0],
+])("a failed /me on logging in: %s", async (_case, error, options, cleared) => {
   await readyToLogIn();
   mockFetchMe.mockRejectedValueOnce(error());
   let thrown: unknown;
   await act(async () => {
-    await store.logIn("jas@example.test", "secret-pass").catch((e) => {
+    await store.logIn("jas@example.test", "secret-pass", options).catch((e) => {
       thrown = e;
     });
   });

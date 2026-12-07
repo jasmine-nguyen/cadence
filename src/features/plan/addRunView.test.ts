@@ -34,24 +34,27 @@ describe('retryOrNewRun', () => {
 
 describe('addableDays', () => {
   it.each([
-    // [case, addFrom, today, expected days]
+    // [case, addFrom, today, lastPlanDay, expected days]
     [
       'before 10pm: tomorrow to a week ahead, across a month end',
       '2026-12-01',
       '2026-11-30',
+      '2027-03-01',
       ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07'],
     ],
     [
       'from 10pm: the day after tomorrow to a week ahead',
       '2026-12-03',
       '2026-12-01',
+      '2027-03-01',
       ['2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06', '2026-12-07', '2026-12-08'],
     ],
-  ])('%s', (_case, addFrom, today, expected) => {
-    expect(addableDays(addFrom, today).map((d) => d.date)).toEqual(expected);
+    ['a plan ending in 2 days: stops at its last day', '2026-12-01', '2026-11-30', '2026-12-02', ['2026-12-01', '2026-12-02']],
+  ])('%s', (_case, addFrom, today, lastPlanDay, expected) => {
+    expect(addableDays(addFrom, today, lastPlanDay).map((d) => d.date)).toEqual(expected);
   });
 
   it('labels each day with its weekday and date', () => {
-    expect(addableDays('2026-12-03', '2026-12-01')[0]).toEqual({ date: '2026-12-03', label: 'Thu 3' });
+    expect(addableDays('2026-12-03', '2026-12-01', '2027-03-01')[0]).toEqual({ date: '2026-12-03', label: 'Thu 3' });
   });
 });

@@ -64,10 +64,11 @@ export default function Verify() {
         return;
       }
       try {
-        await logIn(email, pendingPassword);
+        await logIn(email, pendingPassword, { keepLoginOffline: true });
       } catch (e) {
-        // Logged in but offline for the account check: onboarding doesn't need the server yet.
-        if (!isOffline(e) || !(await restoreSession())) throw e;
+        // Logged in but offline for the account check: onboarding doesn't need the server yet. Only her own
+        // login counts: one left by someone else on this phone must not open their account.
+        if (!isOffline(e) || (await restoreSession())?.email !== email) throw e;
         setAuth({ status: 'signedIn', email });
         // Her first /me creates her account on the server, which saving her logins in step 4 needs.
         void checkAccount({ untilOnline: true });

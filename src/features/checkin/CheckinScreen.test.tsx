@@ -7,10 +7,7 @@ import { Button, ServerLoadState } from '@/components';
 import Checkin from '../../../app/checkin';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
-jest.mock('react-native-safe-area-context', () => ({
-  ...require('@/test-support/nativeMocks').safeAreaMock,
-  SafeAreaView: require('react-native').View,
-}));
+jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 // One router for every render, so a test can see its back() calls.
 const mockRouter = { back: jest.fn(), replace: jest.fn() };
 jest.mock('expo-router', () => ({ useRouter: () => mockRouter }));
