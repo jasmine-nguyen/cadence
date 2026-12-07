@@ -458,6 +458,8 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     removed = {c["workout_id"] for c in reply["changes"] if c["action"] in ("remove", "move")}
     edge = [{"date": run["date"], "session_type": "run"} for run in check_in["runs_before_restart"]
             if run["workout_id"] not in removed]
+    # Today's runs from outside a Cadence entry (saved only at 22:00) too: on a weekend they're right before it.
+    edge += [{"date": run["date"], "session_type": "run"} for run in situation.get("unplanned_runs", [])]
     edge += [{"date": c["date"], "session_type": "run"} for c in reply["changes"] if c["action"] != "remove"
              and first - timedelta(days=2) <= (_date(c["date"]) or date.min) < first]
     edge += [{"date": (_date(day) + timedelta(days=shift)).isoformat(), "session_type": "run"}

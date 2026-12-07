@@ -37,13 +37,14 @@ from backend import plan_generation_runs
 from backend.account_logins import user_credentials
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
-from backend.coros_client import MELBOURNE
+from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, backend_name, connect
 from backend.plan_pause import earliest_change_day
 from backend.plan_validation import RULE_REACH_DAYS, strength_focus
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.weekly_split import WeeklySplitError, check_weekly_split
+from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
 from backend.workout_planners.claude import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_claude
 
@@ -188,10 +189,15 @@ def check_no_current_plan(database: Database, user_id: str, start_date: str, tod
         raise PlanGenerationError("an old plan still has planned strength days; nothing was asked or saved")
 
 
-def read_held_before_start(database: Database, user_id: str, start_date: str) -> list[dict]:
+def read_held_before_start(database: Database, user_id: str, start_date: str, today: date,
+                           coros: CorosSession) -> list[dict]:
     """Her run days in the RULE_REACH_DAYS before `start_date` (done runs from any plan or none, and runs she added)
     and her done strength day the day before, as `{date, session_type[, title]}`: a new plan's first days can't make
-    three run days in a row with them or put a run next to that leg day. Read at build time: no plan is current."""
+    three run days in a row with them or put a run next to that leg day. Read at build time: no plan is current.
+
+    When today is one of those days, today's COROS runs count too (any run, Cadence entry or not): tonight's 22:00
+    check saves them, so until then only COROS knows them. A failed read adds none and prints one line: a COROS blip
+    mustn't fail the build (her saved days still hold the rules)."""
     start = date.fromisoformat(start_date)
     runs = database.execute(
         "SELECT scheduled_date AS date, COALESCE(session_type, type) AS session_type FROM workouts"
@@ -202,6 +208,15 @@ def read_held_before_start(database: Database, user_id: str, start_date: str) ->
         "SELECT scheduled_date AS date, 'strength' AS session_type, title FROM strength_workouts"
         " WHERE user_id = ? AND scheduled_date = ? AND status = 'done'",
         (user_id, (start - timedelta(days=1)).isoformat()))
+    if start - timedelta(days=RULE_REACH_DAYS) <= today < start:
+        try:
+            ran_today = bool(DayComparison([], coros.list_activities(today)).unplanned_runs)  # run sport types only
+        except Exception as error:  # the type only: a message could hold account details
+            print(f"today's COROS runs unread ({type(error).__name__}); the plan is held to her saved days only",
+                  file=sys.stderr)
+            ran_today = False
+        if ran_today and today.isoformat() not in {run["date"] for run in runs}:
+            runs.append({"date": today.isoformat(), "session_type": "run"})
     return runs + strength
 
 
@@ -304,8 +319,9 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     user_id, goal = found
     try:
         check_no_current_plan(database, user_id, goal["start_date"], today)
-        goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"]))
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
+        coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
+        goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"], today, coros))
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
         strength_budget_s = CLIENT_TIMEOUT_S - (time.monotonic() - asked_at)  # the plan call's 540 s, shared
@@ -323,7 +339,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     # sync_calendar starts the day after the one it's given: never after the plan's first day.
     sync_from = min(today, date.fromisoformat(goal["start_date"]) - timedelta(days=1))
     try:
-        sync_calendar(database, secrets, user_id, sync_from)
+        sync_calendar(database, secrets, user_id, sync_from, coros=coros)
         watch_synced = True
     except Exception as error:
         watch_synced = False
@@ -390,8 +406,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"database: {backend_name(database)}")
             user_id = resolve_user_id(database, args.user_id)
             check_no_current_plan(database, user_id, goal["start_date"], today)
-            goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"]))
             secrets = user_credentials(database, secrets, user_id)
+            coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
+            goal = dict(goal, held_before_start=read_held_before_start(
+                database, user_id, goal["start_date"], today, coros))
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)
         print(format_plan(result))
@@ -406,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         print("saved; if the COROS sync fails, the nightly check (or python -m backend.calendar_sync) adds the week")
         stage.name = "COROS sync"
         try:
-            sync_calendar(database, secrets, user_id, today)
+            sync_calendar(database, secrets, user_id, today, coros=coros)
         finally:  # the app build's order: sync, then strength, which runs (and never raises) even if the sync failed
             write_strength_workouts(database, secrets, user_id, plan_id, today, "strength")
         return 0

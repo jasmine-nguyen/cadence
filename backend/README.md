@@ -995,11 +995,14 @@ limit, three runs in a row or leg strength next to a run. Every cross-day rule
 sees `RULE_REACH_DAYS` (2, for three runs in a row; a leg day needs 1) either side
 of the days a reply may change, on both edges: the 2 days before tomorrow (today
 and yesterday; on a check-in, which runs during the day, today's planned or done
-runs), the 2 days after the last changeable day even when it ends a plan week (a
+runs and today's COROS runs from outside a Cadence entry, which the 22:00 check
+hasn't saved yet), the 2 days after the last changeable day even when it ends a plan week (a
 Sunday review, a Sunday check-in, a long break's first week back), the runs and
 leg days either side of a check-in's restart weeks, and for a new plan her done
 runs, added runs and done leg day just before its first Monday
-(`held_before_start`, read at build time). Run days per week
+(`held_before_start`, read at build time, plus today's COROS runs when today is
+one of those days). A failed read of today's COROS runs goes on without them and
+prints one line: a COROS blip doesn't block a check-in or a build. Run days per week
 aren't held for adjustments yet (CAD-76). A failing reply is
 sent back to Claude once with its problems; if it fails again the result is
 `ok: False` with `problems` and no plan: the preview prints them, and the
@@ -1019,7 +1022,8 @@ Asks Claude whether tonight's plan needs changing for twelve fixed example night
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
 check asks the same prompt with real data (see Nightly check). The example
-nights' cycle data is made up: the real nightly check sends none yet.
+nights' cycle data is made up: the real nightly check sends her summary from
+logged period starts (`cycle`, never dates).
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all

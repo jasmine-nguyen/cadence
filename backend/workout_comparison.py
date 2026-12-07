@@ -102,6 +102,12 @@ def compare_day(
     return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used])
 
 
+def compare_day_with_coros(coros, planned: list[dict], day: date) -> DayComparison:
+    """`compare_day` for `day` with its COROS activities and the Cadence entries COROS linked to them (one sign-in
+    for both reads, on the `CorosSession` given)."""
+    return compare_day(planned, coros.list_activities(day), coros.list_linked_activity_ids(day))
+
+
 def needs_planner(comparison: DayComparison, today: date, skipped_today: bool = False,
                   poor_recovery: bool = False, period_ease: bool = False) -> bool:
     """True on Sundays (the weekly review), whenever the day didn't go to plan, when she skipped today's run,

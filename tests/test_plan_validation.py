@@ -560,6 +560,11 @@ CHECK_IN_CASES = {
     "three_runs_in_a_row_across_the_restart": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 1)),
         _restart_night(before=["2026-11-29"]), "three run days in a row"),
+    # On Sunday's check-in, today's run from outside a Cadence entry isn't saved until 22:00: it's held too.
+    "three_runs_in_a_row_across_the_restart_with_todays_unplanned_run": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 1)),
+        dict(_restart_night(), unplanned_runs=[{"date": "2026-11-29", "sport_name": "Running", "minutes": 30}]),
+        "three run days in a row"),
     # A goal shift doesn't move her saved strength days: a restart run never lands on one or next to a leg day,
     # in the second restart week too.
     "restart_run_on_a_saved_strength_day": (

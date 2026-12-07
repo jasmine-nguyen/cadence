@@ -54,7 +54,7 @@ from backend.recovery_signals import (
 from backend.secrets import get_secrets
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
-from backend.workout_comparison import DayComparison, compare_day, needs_planner
+from backend.workout_comparison import DayComparison, compare_day_with_coros, needs_planner
 from backend.workout_results import save_day_results
 
 
@@ -111,7 +111,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     first_failure = None  # a COROS read, planner or save error: raised after the GM2 push
     try:
         coros = CorosSession(creds)  # one sign-in for both reads
-        comparison = compare_day(planned, coros.list_activities(today), coros.list_linked_activity_ids(today))
+        comparison = compare_day_with_coros(coros, planned, today)
         for o in comparison.outcomes:
             print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
         for a in comparison.extras:

@@ -14,11 +14,13 @@ Migrations are numbered SQL files (`0001_create_runs.sql`) in `backend/migration
 applied in order, once each, each file all-or-nothing, recorded in `schema_migrations`.
 
 Releases apply pending migrations before the new code goes live (`.github/workflows/deploy.yml`).
-Run `python -m backend.db` from the repo root to apply them and check the connection by hand.
+Run `python -m backend.db` from the repo root to apply them and check the connection by hand (with the main
+checkout's `.env`, that's prod; `--help` and an unknown flag exit before anything connects).
 Turso keys missing from `.env` are taken from the environment. `--require-turso` (the release's
 flag) exits 1 instead of falling back to the local file when no Turso URL is set.
 """
 
+import argparse
 import base64
 import json
 import re
@@ -298,11 +300,16 @@ def apply_migrations(db: Database, migrations_dir: Path = MIGRATIONS_DIR) -> lis
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = argv if argv is not None else sys.argv[1:]
+    # Parsed before anything connects: --help or a typo exits here instead of migrating (in the main checkout,
+    # .env points at prod).
+    parser = argparse.ArgumentParser(prog="python -m backend.db", description=__doc__.splitlines()[0])
+    parser.add_argument("--require-turso", action="store_true",
+                        help="exit 1 instead of using the local file when no Turso URL is set (the release)")
+    args = parser.parse_args(argv)
     try:
         secrets = fill_from_env(get_secrets(), ("TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN"))
         # Checked before connect(): the local fallback would create its file.
-        if "--require-turso" in args and not (secrets.get("TURSO_DATABASE_URL") or "").strip():
+        if args.require_turso and not (secrets.get("TURSO_DATABASE_URL") or "").strip():
             raise MigrationError("Turso is not configured")
         db = connect(secrets)
         backend = backend_name(db)
