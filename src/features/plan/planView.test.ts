@@ -1,5 +1,5 @@
 import type { PlanReply, StrengthDay } from '@/api/server';
-import { draggable, dropMove, toPlanView, weekTabIndex } from '@/features/plan/planView';
+import { draggable, dropMove, onHoldDays, toPlanView, weekTabIndex } from '@/features/plan/planView';
 
 type ReplyDay = PlanReply['weeks'][number]['days'][number];
 
@@ -244,6 +244,38 @@ describe('toPlanView', () => {
     // The plan run still moves off the strength day.
     const days = view.weeks[2].days;
     expect(dropMove(days, 0, 1, '2026-11-30')).toEqual({ workoutId: 'mon', date: '2026-12-01' });
+  });
+
+  it('paused: lists her added runs still to do from today on, and puts only plan runs on hold', () => {
+    // Paused from Wed 25 Nov (today). Added runs: Tue (yesterday, still planned), Wed (today, on a plan day),
+    // Thu (a rest day), Fri (done: a stray run) and next Mon (week 3).
+    const extra = (id: string, status: 'done' | 'today' | 'upcoming', minutes = 20) =>
+      ({ id, title: 'Added run', minutes, distanceKm: null, status });
+    const withExtra = (day: ReplyDay, ...extras: ReturnType<typeof extra>[]) => ({ ...day, extras }) as ReplyDay;
+    const planRun = (date: string, id: string, status: string) => ({ ...run(date, 'run', 'Easy run', 30, status), id }) as ReplyDay;
+    const base = reply();
+    const week2 = {
+      ...base.weeks[1],
+      days: [
+        planRun('2026-11-23', 'mon', 'done'), withExtra(rest('2026-11-24'), extra('tue', 'upcoming')),
+        withExtra(planRun('2026-11-25', 'wed', 'onhold'), extra('wed-added', 'today')),
+        withExtra(rest('2026-11-26'), extra('thu', 'upcoming', 25)),
+        withExtra(rest('2026-11-27'), extra('fri', 'done')), planRun('2026-11-28', 'sat', 'onhold'), rest('2026-11-29'),
+      ],
+    };
+    const week3 = { ...base.weeks[2], days: [withExtra(base.weeks[2].days[0], extra('next-mon', 'upcoming')), ...base.weeks[2].days.slice(1)] };
+    const view = toPlanView(
+      reply({ status: 'paused', pausedOn: '2026-11-25', weeks: [base.weeks[0], week2, week3] }),
+      'km',
+    );
+
+    expect(view.addedRunsAhead).toEqual([
+      { id: 'wed-added', weekday: 'WED', date: 25, title: 'Added run', meta: 'added · 20 min' },
+      { id: 'thu', weekday: 'THU', date: 26, title: 'Added run', meta: 'added · 25 min' },
+      { id: 'next-mon', weekday: 'MON', date: 30, title: 'Added run', meta: 'added · 20 min' },
+    ]);
+    // Thursday's added run is listed above, not on hold: a pause leaves it on the watch.
+    expect(onHoldDays(view.weeks[1].days).map((d) => d.id)).toEqual(['wed', 'sat']);
   });
 
   it('shows a server pause with the day it started', () => {
