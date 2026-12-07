@@ -62,32 +62,32 @@ https://github.com/jasmine-nguyen/cadence/pull/43
 
 Needs a saved plan with upcoming runs. Commands from the main checkout:
 
-1. [ ] **Pause.** Run `python -m backend.plan_pause --user-id <her user id> pause`.
+1. [ ] **Pause.** Run `.venv/bin/python -m backend.plan_pause --user-id <her user id> pause`.
    - It prints `database: turso`, then `paused from <today>: week N of M, K runs done`.
    - In COROS every `Cadence · ` entry from tomorrow on is gone; today's is still there.
-2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `python -m backend.nightly --user-id <her user id>`. It ends with `run_nightly: plan paused since <date>, no planner call`.
-3. [ ] **Resume.** The next day run `python -m backend.plan_pause --user-id <her user id> resume`.
+2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `.venv/bin/python -m backend.nightly --user-id <her user id>`. It ends with `run_nightly: plan paused since <date>, no planner call`.
+3. [ ] **Resume.** The next day run `.venv/bin/python -m backend.plan_pause --user-id <her user id> resume`.
    - It prints `resumed from <tomorrow>: N runs moved D days later`.
    - The watch calendar shows the moved `Cadence · …` entries on the new dates, no duplicates.
-4. [ ] **Nothing left to sync.** Run `python -m backend.calendar_sync --user-id <her user id>` straight after. It prints `nothing to change`.
+4. [ ] **Nothing left to sync.** Run `.venv/bin/python -m backend.calendar_sync --user-id <her user id>` straight after. It prints `nothing to change`.
 
 ## Resume a pause automatically on a set date (CAD-68)
 
 Needs a saved plan with upcoming runs. Commands from the main checkout:
 
-1. [ ] **Pause with a return date.** Run `python -m backend.plan_pause --user-id <her user id> pause --back <the day after tomorrow>`.
+1. [ ] **Pause with a return date.** Run `.venv/bin/python -m backend.plan_pause --user-id <her user id> pause --back <the day after tomorrow>`.
    - It prints `paused from <today>: week N of M, K runs done, back on <date>`.
-2. [ ] **Not yet.** That night the 22:00 nightly run (or `python -m backend.nightly --user-id <her user id>`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
+2. [ ] **Not yet.** That night the 22:00 nightly run (or `.venv/bin/python -m backend.nightly --user-id <her user id>`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
 3. [ ] **Resumed the night before.** The next night (the night before the return date) the log shows `run_nightly: plan resumed from <tomorrow>: N runs moved D days later`.
    - The watch calendar shows the moved `Cadence · …` entries from the return date, no duplicates.
-   - `python -m backend.calendar_sync --user-id <her user id>` straight after prints `nothing to change`.
+   - `.venv/bin/python -m backend.calendar_sync --user-id <her user id>` straight after prints `nothing to change`.
 
 ## The coming week on the watch every night (CAD-71)
 
 Needs a saved plan with upcoming runs. Commands from the main checkout:
 
-1. [ ] **Synced after the check.** After a nightly run (22:00, or `python -m backend.nightly --user-id <her user id>`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
-2. [ ] **A rerun writes nothing.** Run `python -m backend.nightly --user-id <her user id>` again. Its sync prints `nothing to change`.
+1. [ ] **Synced after the check.** After a nightly run (22:00, or `.venv/bin/python -m backend.nightly --user-id <her user id>`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
+2. [ ] **A rerun writes nothing.** Run `.venv/bin/python -m backend.nightly --user-id <her user id>` again. Its sync prints `nothing to change`.
 
 ## Unplanned runs saved as one-off workouts (CAD-65)
 
@@ -118,12 +118,12 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
    - `git grep` finds your email address in no committed file.
    - With `alert_email = "notanemail"` it fails with `alert_email must be an email address.`
 2. [ ] **Confirm the email.** After `terraform apply`, click the link in the AWS "Subscription Confirmation" email. In the SNS console the subscription shows Confirmed. No alerts arrive until you do this.
-3. [ ] **A test alarm emails you.** Run `aws cloudwatch set-alarm-state --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test`. An alarm email arrives within a few minutes, naming the `aws logs tail` command.
+3. [ ] **A test alarm emails you.** Run `aws cloudwatch set-alarm-state --region ap-southeast-2 --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test`. An alarm email arrives within a few minutes, naming the `aws logs tail` command.
 4. [ ] **A good run logs a clean summary.** Run `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"user_id": "<her user id>"}' /tmp/out.json && cat /tmp/out.json` (a real night; the flags stop the CLI starting a second one), then `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`.
-   - The last line is `nightly run: ok · N completed, N partial, N missed, N extra; planner …`.
+   - The last line is `nightly run [xxxxxxxx]: ok · N completed, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
-5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the run, then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
-   - The log ends with `error: run_nightly: …` then `nightly run: failed`.
+5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the run as in check 4 (with `"user_id": "<her user id>"`), then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
+   - The log ends with `error: …` then `nightly run [xxxxxxxx]: failed` (`xxxxxxxx`: the first 8 characters of her user id).
    - One alarm email arrives.
 6. [ ] **The budget is set.** In Billing → Budgets, `cadence-monthly-cost` shows a US$5 monthly limit that emails you when actual spend goes over 100%.
 
@@ -152,7 +152,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
 9. [ ] **5-min benchmarks** (marked ★): ≥2 weeks apart, none in deload/goal weeks, none the day after a hard session; one steady 5-minute step, best comfortable effort.
 10. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
-11. [ ] **Saved and on the watch.** Once the dry run looks right, run it again without `--dry-run` and with `--user-id <her user id>` against the local database (a second paid call). It prints `saved: N weeks, M runs`, then the COROS sync adds tomorrow plus 6 days. Check the `Cadence · …` entries on the COROS calendar have walk and run steps with heart-rate targets, and that `python -m backend.calendar_sync --user-id <her user id> --dry-run` right after says `nothing to change`.
+11. [x] **Saved and on the watch.** Done with her first plan (CAD-15). Don't rerun the real build: with a live plan it's refused (`a plan already exists`), and against another database or user its sync would rewrite that person's watch week. To recheck the watch, run `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.calendar_sync --user-id <her user id> --dry-run` against Turso: it says `nothing to change` (or lists only what tonight's sync will fix), and the `Cadence · …` entries on the COROS calendar have walk and run steps with heart-rate targets.
 
 ## Review nightly adjustments (CAD-39)
 
@@ -222,7 +222,7 @@ On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and
 
 ## Strength coach sample (CAD-30)
 
-Each command is one paid Claude call (two on a retry). Needs her shortlist saved (`python -m backend.exercise_catalog --user-id <her user id>`).
+Each command is one paid Claude call (two on a retry). Needs her shortlist saved (`.venv/bin/python -m backend.exercise_catalog --user-id <her user id>`).
 
 1. [ ] **A leg day.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_generation --user-id <her user id> --focus legs`. Review the exercises, sets, weights and rest: would you do this session? Only the workout prints: no reason line.
 2. [ ] **An upper-body/core day.** The same with `--focus upper_core`: no leg or full-body exercises, warm-ups included.
@@ -352,7 +352,7 @@ https://github.com/jasmine-nguyen/cadence/pull/126
 
 https://github.com/jasmine-nguyen/cadence/pull/106
 
-1. [ ] **Practice night.** On a flagged night after release, `python -m backend.nightly --user-id <her user id> --practice` prints `would ask the planner…` and writes nothing.
+1. [ ] **Practice night.** On a flagged night after release, `.venv/bin/python -m backend.nightly --user-id <her user id> --practice` prints `would ask the planner…` and writes nothing.
 2. [ ] **Pause during the coach.** Pause the plan in the app around 22:00:30 on a coach night → the log says the plan was paused while the coach answered and nothing was saved; the sync and GM2 push lines still follow and the night ends ok.
 
 ## Dead code removed (CAD-107)
@@ -368,7 +368,7 @@ https://github.com/jasmine-nguyen/cadence/pull/130
 https://github.com/jasmine-nguyen/cadence/pull/131
 
 1. [ ] **Check-in day.** On a night after a morning check-in that changed the plan, the nightly log shows the normal planner line (or no flag), never `already adjusted tonight, no planner call`.
-2. [ ] **Practice.** `python -m backend.nightly --user-id <her user id> --practice` on a day with a morning check-in change and today's run missed → prints `would ask the planner …`, no Claude call.
+2. [ ] **Practice.** `.venv/bin/python -m backend.nightly --user-id <her user id> --practice` on a day with a morning check-in change and today's run missed → prints `would ask the planner …`, no Claude call.
 
 ## Two resumes can't double the plan (CAD-100)
 

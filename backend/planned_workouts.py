@@ -63,6 +63,26 @@ def list_users_for_nightly(database: Database) -> list[str]:
     return [row["user_id"] for row in rows]
 
 
+# An active plan is over once its target date has passed and nothing of it is planned from today on (runs or strength
+# days): a resume can push runs past the target date, so the date alone isn't enough. No target date: never over.
+_OVER_PLAN_WHERE = (
+    " WHERE user_id = ? AND status = 'active' AND target_date < ?"
+    " AND NOT EXISTS (SELECT 1 FROM workouts w WHERE w.plan_id = plans.id AND w.status = 'planned'"
+    " AND w.scheduled_date >= ?)"
+    " AND NOT EXISTS (SELECT 1 FROM strength_workouts s WHERE s.plan_id = plans.id AND s.status = 'planned'"
+    " AND s.scheduled_date >= ?)"
+)
+
+
+def finish_past_plan(database: Database, user_id: str, today: date, dry_run: bool = False) -> bool:
+    """Mark her active plan 'finished' once it's over (`_OVER_PLAN_WHERE`), so a new plan can be built and the screens
+    show no plan. A paused plan is left alone. Returns whether it was finished (with `dry_run`: would be)."""
+    params = (user_id, *[today.isoformat()] * 3)
+    if dry_run:
+        return bool(database.execute("SELECT id FROM plans" + _OVER_PLAN_WHERE, params))
+    return bool(database.execute("UPDATE plans SET status = 'finished'" + _OVER_PLAN_WHERE + " RETURNING id", params))
+
+
 def read_current_plan(database: Database, user_id: str) -> dict | None:
     """The user's active or paused plan (id, goal_type, status, start_date, weeks_total, paused_on, target_date,
     days_per_week, strength_days_per_week), or None. Use it where a paused plan still counts (screens, a new plan's

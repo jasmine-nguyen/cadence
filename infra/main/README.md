@@ -110,7 +110,7 @@ running at 22:00 unless the Lambda update itself went through. Check which code
 is live and compare it with the `source_code_hash` in the run's output:
 
 ```sh
-aws lambda get-function --function-name cadence-nightly --query Configuration.CodeSha256
+aws lambda get-function --region ap-southeast-2 --function-name cadence-nightly --query Configuration.CodeSha256
 ```
 
 Fix it by re-running the failed job from the Actions run, or by reverting the
@@ -126,7 +126,7 @@ does, from the repo root (Turso keys in your `.env` win over these, so check
 they're prod's or absent):
 
 ```sh
-secret=$(aws secretsmanager get-secret-value --secret-id cadence/prod --query SecretString --output text)
+secret=$(aws secretsmanager get-secret-value --region ap-southeast-2 --secret-id cadence/prod --query SecretString --output text)
 TURSO_DATABASE_URL=$(jq -r '.TURSO_DATABASE_URL // empty' <<<"$secret") \
 TURSO_AUTH_TOKEN=$(jq -r '.TURSO_AUTH_TOKEN // empty' <<<"$secret") \
   .venv/bin/python -m backend.db --require-turso
@@ -164,16 +164,17 @@ The log says `speediance login check: ok`, or `speediance login check: failed (e
 error, so the alarm may email. The schedule's event never runs it.
 
 A good run returns `{"status": "ok"}` and its log ends with one summary line,
-counts only, e.g. `nightly run: ok · 1 completed, 0 partial, 1 missed, 0 extra;
+counts only, e.g. `nightly run [ab12cd34]: ok · 1 completed, 0 partial, 1 missed, 0 extra;
 planner not needed`. A failed run shows as a function error, and the log has
-one fixed `error: run_nightly: …` line (never secret values) followed by
-`nightly run: failed`.
+one fixed `error: …` line (never secret values) followed by
+`nightly run [ab12cd34]: failed`.
 Logs are kept 30 days.
 
 ## Alerts
 
-- One email per failed nightly run, timeouts included (alarm `cadence-nightly-errors`).
-  No "OK" email follows.
+- One email per 5-minute window with a failure, timeouts included (alarm `cadence-nightly-errors`):
+  everyone's night starts at 22:00, so several people failing together send one email. The logs name each
+  person by short id (`nightly run [ab12cd34]: failed`). No "OK" email follows.
 - The daily reminder (`cadence-reminder-errors`) emails at most about once a day: an
   outage that keeps failing sends one email, and the next one comes only after a full
   day with no failures. Its email may arrive later than the nightly alarm's.
@@ -192,7 +193,7 @@ Logs are kept 30 days.
 - To test the alarm email:
 
   ```sh
-  aws cloudwatch set-alarm-state --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test
+  aws cloudwatch set-alarm-state --region ap-southeast-2 --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test
   ```
 
 ## Schedule and daylight saving
