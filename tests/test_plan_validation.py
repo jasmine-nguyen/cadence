@@ -516,11 +516,16 @@ def _check_in_reply(*changes, goal_shift_days=0, restart_workouts=()):
                 restart_workouts=list(restart_workouts))
 
 
+# Her planned runs from Mon 30 Nov: 30 min on Mon, Wed, Fri and Sun of plan weeks 2 and 3 (120 min a week).
+PLANNED_FROM_RESTART = {f"2026-{day}": 30 for day in ("11-30", "12-02", "12-04", "12-06",
+                                                      "12-07", "12-09", "12-11", "12-13")}
+
+
 def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30, strength_days=(), week_total=120,
-                   moving=()):
+                   moving=PLANNED_FROM_RESTART):
     """A check-in in plan week 1 (the plan starts Mon 23 Nov) that may add restart weeks from Mon 30 Nov, for a
     4-run plan whose longest run this week is `longest` minutes of `week_total`, with her saved `strength_days` and
-    her planned runs from Mon 30 Nov on (`moving`, which a shift moves)."""
+    her planned runs from Mon 30 Nov on (`moving`, date to minutes, which a shift moves)."""
     situation = _check_in_night(reason, upcoming, allowed=(0, 7, 14))
     situation["plan_start_date"] = "2026-11-23"
     situation["strength_days"] = list(strength_days)
@@ -529,7 +534,7 @@ def _restart_night(reason="busy", upcoming=(), skipped=(), before=(), longest=30
         restart_rules={"run_days": 4, "longest_run_min": longest, "week_total_min": week_total},
         skipped_dates_in_restart=list(skipped),
         runs_before_restart=[{"workout_id": f"w-{day}", "date": day} for day in before],
-        runs_from_restart=list(moving))
+        runs_from_restart=[{"date": day, "duration_min": minutes} for day, minutes in moving.items()])
     return situation
 
 
@@ -588,29 +593,64 @@ CHECK_IN_CASES = {
                                                              easy_run_workout(date(2026, 12, 4), 2, 35),
                                                              easy_run_workout(date(2026, 12, 6), 2, 35)]),
         _restart_night(longest=45), "restart week 1: 180 min after 120 this week; over the 10% rule"),
-    "restart_week_within_this_weeks_total_passes": (  # three 40-min runs: 120 min
-        _check_in_reply(goal_shift_days=7, restart_workouts=[easy_run_workout(date(2026, 11, 30), 2, 30),
-                                                             easy_run_workout(date(2026, 12, 2), 2, 30),
-                                                             easy_run_workout(date(2026, 12, 4), 2, 30)]),
+    # Three 40-min runs: 120 min, within this week's total and the 120 planned for restart week 1. None falls in
+    # the coming 7 days (to Tue 1 Dec), which keep Thursday's 30 and lose Monday's 30 to the shift.
+    "restart_week_within_this_weeks_total_passes": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=[easy_run_workout(date(2026, 12, 2), 2, 30),
+                                                             easy_run_workout(date(2026, 12, 4), 2, 30),
+                                                             easy_run_workout(date(2026, 12, 6), 2, 30)]),
         _restart_night(longest=45), None),
     # A shift moves Tue 1 Dec's run to Tue 8 Dec, but not her strength days: next to Wednesday's leg day it's refused,
     # and onto Wednesday's upper-body day (from Wed 2 Dec) too. A 14-day shift lands it clear of the leg day.
     "a_shift_moves_a_run_next_to_a_leg_day": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
-        _restart_night(strength_days=[_strength_day("2026-12-09", "Legs and glutes")], moving=["2026-12-01"]),
+        _restart_night(strength_days=[_strength_day("2026-12-09", "Legs and glutes")], moving={"2026-12-01": 30}),
         "2026-12-09: leg strength next to a run day (2026-12-08)"),
     "a_shift_moves_a_run_onto_a_strength_day": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
-        _restart_night(strength_days=[_strength_day("2026-12-09", "Upper body and core")], moving=["2026-12-02"]),
+        _restart_night(strength_days=[_strength_day("2026-12-09", "Upper body and core")], moving={"2026-12-02": 30}),
         "2026-12-09: more than one workout on one date"),
     "a_longer_shift_clear_of_the_leg_day_passes": (
         _check_in_reply(goal_shift_days=14, restart_workouts=_restart_runs(30, 3, 7, 11)),
-        _restart_night(strength_days=[_strength_day("2026-12-09", "Legs and glutes")], moving=["2026-12-01"]), None),
+        _restart_night(strength_days=[_strength_day("2026-12-09", "Legs and glutes")],
+                       moving={**PLANNED_FROM_RESTART, "2026-12-01": 30}), None),
     # Busy: Thursday's 30-min run made 34 is within the old 10% of the coming week, but a change adds no time.
     "check_in_run_made_longer": (
         _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26",
                                workout=dict(SHORTER_EASY_RUN, duration_min=34))),
         _check_in_night("busy"), "coming week: 34 min after 30 planned; a change never adds running time"),
+    # A check-in never adds running time to a planned week: each window it touches (the coming 7 days, each
+    # restart week) holds no more after the shift than it had planned, restart runs in and moved runs out.
+    # Tuesday's busy check-in: the coming 7 days plan Thu 30 + next Mon 20 + Tue 20 = 70. A 7-day shift moves Mon
+    # and Tue away, and 30-min restart runs on Mon, Tue, Thu and Sat (120, within this week's 120 +10% and restart
+    # week 1's 120 planned) put 90 in the coming 7 days.
+    "restart_runs_put_more_in_the_coming_7_days_than_planned": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=[easy_run_workout(date(2026, 11, 30), 2, 20),
+                                                             easy_run_workout(date(2026, 12, 1), 2, 20),
+                                                             easy_run_workout(date(2026, 12, 3), 2, 20),
+                                                             easy_run_workout(date(2026, 12, 5), 2, 20)]),
+        _restart_night(moving={"2026-11-30": 20, "2026-12-01": 20, "2026-12-03": 40, "2026-12-05": 40}),
+        "coming 7 days (2026-11-25 to 2026-12-01): 90 min after 70 planned; a check-in never adds running time"),
+    # Restart week 1 within this week's 120 +10% but over the 90 it had planned.
+    "restart_week_over_its_planned_total": (
+        _check_in_reply(goal_shift_days=7, restart_workouts=[easy_run_workout(date(2026, 12, 2), 2, 30),
+                                                             easy_run_workout(date(2026, 12, 4), 2, 30),
+                                                             easy_run_workout(date(2026, 12, 6), 2, 30)]),
+        _restart_night(longest=45, moving={"2026-11-30": 30, "2026-12-02": 30, "2026-12-04": 30}),
+        "restart week 1 (2026-11-30 to 2026-12-06): 120 min after 90 planned"),
+    "restart_weeks_under_both_caps_pass": (  # 25-min runs: 50 a week, under 120 planned and this week's 120
+        _check_in_reply(goal_shift_days=14, restart_workouts=_restart_runs(30, 3, 9, 11)), _restart_night(), None),
+    # A 14-day shift: restart week 2 (Mon 7 to Sun 13 Dec) planned 60, and three 25-min runs put 75 there.
+    "second_restart_week_over_its_planned_total": (
+        _check_in_reply(goal_shift_days=14, restart_workouts=_restart_runs(30, 3, 8, 10, 12)),
+        _restart_night(moving={**{day: 30 for day in ("2026-11-30", "2026-12-02", "2026-12-04", "2026-12-06")},
+                               "2026-12-07": 30, "2026-12-10": 30}),
+        "restart week 2 (2026-12-07 to 2026-12-13): 75 min after 60 planned"),
+    # Without a shift the coming week keeps its own check, unchanged.
+    "no_shift_keeps_the_coming_week_check": (
+        _check_in_reply(change("modify", "w-2", "2026-11-26", "2026-11-26",
+                               workout=dict(SHORTER_EASY_RUN, duration_min=34))),
+        _restart_night(), "coming week: 34 min after 30 planned; a change never adds running time"),
     "restart_run_longer_than_this_weeks_longest": (
         _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
         _restart_night(longest=20), "at most 20"),

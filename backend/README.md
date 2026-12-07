@@ -772,7 +772,10 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
 - **Goal date shift.** On a plan with a `target_date` the coach may pick `goal_shift_days` 7 or 14: one or two
   restart weeks from the next plan week's Monday (`restart_from`), filled with its `restart_workouts` (easy runs,
   1 to her run days a week, none longer than this week's longest, each week's total within 10% of this week's
-  planned total (20% under 60 min), never on a skipped date). A shift doesn't move strength days, so one whose
+  planned total (20% under 60 min), never on a skipped date). A check-in never adds running time to a planned
+  week: the coming 7 days and each restart week hold no more after the shift (restart runs in, the runs from
+  `restart_from` moved out, changes applied) than that same window had planned before, a minute allowed for
+  rounding (`runs_from_restart` carries each moved run's minutes). A shift doesn't move strength days, so one whose
   moved runs would land on a strength day or next to a leg day is refused (the coach retries with another shift,
   or 0). Its `changes` then
   stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later
@@ -1013,7 +1016,7 @@ at most one interval or fartlek a week, no leg strength next
 to a run day (its title must say upper or core), and weekly run minutes within
 10% (20% under 60 min; the week after a deload may climb back). Adjustment:
 dates from tomorrow to today + 7, each change fits its action and the coming
-week, every added or changed run has watch steps (as a new plan), only today's missed workouts can be moved
+week, every added or changed run has watch steps (as a new plan), only today's missed or skipped workouts can be moved
 from today, no strength adds,
 and the week after the changes (counting this plan week so far, today's
 moved run, and the planned runs past the changes' last day through the end of
@@ -1108,7 +1111,7 @@ after it's resumed). Runna's and her own entries are never listed or removed.
   UTC time) in `users.coros_synced_at`, stamped last. Each entry's `coros_name` is saved as soon as it's on the watch
   (kept ones before any write, added ones right after each add), so a sync that fails part-way keeps the names it
   already wrote. A dry run or a failed COROS write leaves `coros_synced_at` alone. The app warns once it's over 26 hours old.
-- **Names:** `Cadence · <title> · <N> min`, N = total step minutes, e.g.
+- **Names:** `Cadence · <title> · <N> min`, N = total step minutes rounded to whole minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
   matched by (date, name). A run whose title and minutes stay the same but whose
   heart-rate targets change isn't spotted.
