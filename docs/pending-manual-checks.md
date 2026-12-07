@@ -49,7 +49,7 @@ The login uses secure storage (a native add-on), so test on a new TestFlight bui
 3. [ ] **Stay logged in.** Close the app fully and reopen it: it opens on Today, not Login.
 4. [ ] **Offline start.** Turn on airplane mode, close and reopen the app: still on Today, not Login.
 5. [ ] **Sign out.** Settings → Sign out: back on Login. Close and reopen: still on Login.
-6. [ ] **A stranger.** Log in with a second test account made with `admin-create-user` (README step 3): "This account can't use Cadence." under the password field, and reopening the app stays on Login. `users` still holds one row. Delete that account afterwards (`aws cognito-idp admin-delete-user`).
+6. ~~**A stranger.**~~ Covered by Invite-only sign-up (CAD-110) check 2: the sign-up trigger now refuses an uninvited email.
 7. ~~**Create account.**~~ Covered by Invite-only sign-up (CAD-110) check 3.
 8. [ ] **Wrong code.** On Login type your email, tap "Forgot password?", enter six wrong digits and a new password and tap Verify: "That code isn't right. Check the email and try again." in red under the boxes. "Resend now" can't be tapped until the countdown reaches 0:00.
 9. ~~**A stranger signs up.**~~ Covered by Invite-only sign-up (CAD-110) check 2.
@@ -189,10 +189,10 @@ Notifications are a native add-on: test on a new TestFlight build. Before buildi
 
 ## Speediance reads and dry-run push (CAD-28)
 
-On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_SECRET_ID=cadence/prod`, as in CAD-111's copy), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. The commands use the only user's stored Speediance login; with more than one user, put her id in place of `db.only_user_id(d)`.
+On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_SECRET_ID=cadence/prod`, as in CAD-111's copy), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. Put her Cognito user id (`sub`) in place of `<her user id>`: there's more than one user now.
 
-1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, db.only_user_id(d)); print(len(s.get_library(k))); print(len(s.get_workouts(k, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
-2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, db.only_user_id(d)); p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(k, p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
+1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); print(len(s.get_library(k))); print(len(s.get_workouts(k, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
+2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(k, p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
 3. [ ] **Real push (only if you want one).** The same without `dry_run=True` adds one workout to the machine. Run it once only: a repeat adds a second.
 
 ## The 5-min benchmark's result (CAD-73)
