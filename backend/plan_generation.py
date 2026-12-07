@@ -1,6 +1,7 @@
 """Make a new multi-week plan from Claude for the goal in `backend/config.yaml` (copy `config.example.yaml`).
 
-Run from the repo root (`--dry-run` prints the plan and writes nothing: no database, no COROS):
+Run from the repo root (`--dry-run` prints the plan and writes nothing: no database, no COROS, so no person's
+heart-rate values either: the coach writes effort targets):
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
 
 Without `--dry-run` the checked plan, its runs and its strength days are saved in one go. Then the calendar sync puts
@@ -47,6 +48,7 @@ from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
 from backend.workout_planners.claude import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_claude
+from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 
 def weeks_between(start: date, target: date) -> int:
@@ -234,7 +236,8 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
          goal["start_date"], goal["weeks_total"], plan["rationale"], created_at),
     )]
     runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
-    statements += [planner_workout_insert(workout, user_id, plan_id, None, created_at) for workout in runs]
+    bands = heart_rate_bands(read_heart_rate(database, user_id))
+    statements += [planner_workout_insert(workout, user_id, plan_id, None, created_at, bands) for workout in runs]
     statements += [(
         "INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)",
         (plan_id, week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]),
@@ -321,7 +324,8 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         check_no_current_plan(database, user_id, goal["start_date"], today)
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
-        goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"], today, coros))
+        goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"], today, coros),
+                    heart_rate=read_heart_rate(database, user_id))
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
         strength_budget_s = CLIENT_TIMEOUT_S - (time.monotonic() - asked_at)  # the plan call's 540 s, shared
@@ -409,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
             secrets = user_credentials(database, secrets, user_id)
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
             goal = dict(goal, held_before_start=read_held_before_start(
-                database, user_id, goal["start_date"], today, coros))
+                database, user_id, goal["start_date"], today, coros), heart_rate=read_heart_rate(database, user_id))
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)
         print(format_plan(result))

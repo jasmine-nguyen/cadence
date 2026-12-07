@@ -428,3 +428,8 @@ On Jas's iPhone Duo, closed (the outer screen). The Simulator's outer screen may
 2. [ ] **Sheets.** Shoes, Connected accounts, Add run (Plan screen; not screenshotted, needs a plan), Skip, Pause and How did it feel: with the keyboard open the save button shows (scroll the sheet if needed). Also on an iPhone SE if one is handy: the SE and 17 Pro Max Simulators use the Mac's keyboard, so their keyboard-open shots are missing.
 3. [ ] **Check-in.** Both the questions and the "Plan reshaped" result scroll, and their buttons never cover a reason or card. With the "Couldn't save that" banner showing on the questions, Adjust my plan still shows below it. (The Simulator's test login has no missed runs, so these weren't screenshotted.)
 4. [ ] **Top-right buttons work.** In the Simulator a tap on the badge (top right, about 85 pt wide and down to ~155 pt) opens Control Center, so headers, titles and close buttons now keep left of it. Tap the check-in's ✕, the ✕ on "You did it" and Plan's Pause: each works and Control Center stays shut. If the real badge is smaller, the 84 pt gap on the right of those headers can be trimmed.
+
+## Per-person heart rate
+
+1. [ ] **Jas's values landed.** After the release, in the Turso shell: `SELECT lthr_bpm, max_hr_bpm FROM users WHERE id = 'd95e34e8-9031-707a-8147-2f934cfad0f0';` → `153 | 169`. Her next synced run on the watch shows the same heart-rate bands as before (easy run 100–135).
+2. [ ] **A run with no heart-rate target.** For someone with no values saved, add a run in the app; after the nightly sync the watch shows it with a time (or distance) and no heart-rate target or alerts (sent as COROS intensity type 0, built only from coros-mcp's code: never tried on a real watch).

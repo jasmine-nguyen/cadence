@@ -16,7 +16,8 @@ from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
-from tests.support.core_rows import new_id, plan_row, strength_workout_row, user_row, workout_row
+from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
+from tests.support.core_rows import workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
@@ -410,10 +411,12 @@ def _exit_code(argv):
 
 
 # A checked plan is saved in one go: one active plan with its split and rationale, and one planned row per run with
-# heart-rate watch steps the calendar sync can read. Strength days are saved apart, never as runs.
+# heart-rate watch steps the calendar sync can read (from Jas's values: the bands she always had). Strength days are
+# saved apart, never as runs.
 def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_and_strength_days_apart(backend_db):
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
+    set_heart_rate(database, user_id)
     plan = plan_with_strength("2026-11-24", "Upper body/core")
 
     plan_id, saved, strength_saved = plan_generation.save_plan(
@@ -453,6 +456,25 @@ def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_and_strength
         {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 90, "intensity_high": 120}]}
     assert intervals["planned_duration_s"] == 2220
     assert parse_steps(intervals["steps_json"])[1] == 37
+
+
+# Each person's watch steps follow her own values: none saved means time-only steps, other values their own bands.
+@pytest.mark.parametrize("heart_rate, easy_run_target", [
+    (None, {}),
+    ({"lthr_bpm": 165, "max_hr_bpm": 185}, {"intensity_low": 108, "intensity_high": 145}),
+])
+def test_save_plan_builds_each_persons_watch_steps_from_her_own_heart_rate_values(backend_db, heart_rate,
+                                                                                  easy_run_target):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    if heart_rate:
+        set_heart_rate(database, user_id, heart_rate)
+
+    plan_generation.save_plan(database, user_id, sample_goal(), sample_plan(),
+                              datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+
+    first = {w["scheduled_date"]: w for w in _saved_workouts(database, user_id)}["2026-11-23"]
+    assert json.loads(first["steps_json"])[1] == {"name": "Easy run", "duration_minutes": 10, **easy_run_target}
 
 
 # Every week of the plan is saved with it, name and details as the coach sent them, so the Plan screen can show
@@ -538,6 +560,7 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     database.batch([plan_row(old_plan, user_id, status="finished"),
                     workout_row(user_id, old_plan, day="2026-11-22"),  # the Sunday before the start
                     workout_row(user_id, None, day="2026-11-21", status="done")])  # a run she did, two days before
+    set_heart_rate(database, user_id)
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
     assert _exit_code(["--config", str(config)]) == 0, backend_name
@@ -545,6 +568,7 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     assert len(asked) == 1 and len(synced) == 1
     # Her run days just before the start go to the planner (the leftover planned run was never on the watch).
     assert asked[0]["held_before_start"] == [{"date": "2026-11-21", "session_type": "run"}]
+    assert asked[0]["heart_rate"] == JAS_HEART_RATE  # her own values, for the coach's targets
     assert len(database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))) == 1
 
 
@@ -1152,6 +1176,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
     if problem is None:
         assert (run["status"], len(client.calls)) == ("done", 1), backend_name
         assert '"held_before_start": []' in client.calls[0]["messages"][0]["content"]
+        assert '"heart_rate": null' in client.calls[0]["messages"][0]["content"]  # no values saved: effort targets
     else:  # refused, retried once with the problem, then nothing saved
         assert (run["status"], len(client.calls)) == ("failed", 2), backend_name
         assert problem in json.dumps(client.calls[1]["messages"])

@@ -20,7 +20,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
 from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, strength_workout_row
-from tests.support.core_rows import save_adjustment, user_row, workout_row
+from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, save_adjustment, set_heart_rate, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -422,6 +422,7 @@ def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editi
         change("modify", ids["sat"], "2026-11-28", "2026-11-28", workout=long_run),
         change("add", date="2026-11-25", workout=_new_run("2026-11-25")))
     client = FakeClient(text=json.dumps(reply))
+    set_heart_rate(database, user_id)
 
     outcome = _adjust(database, user_id, _missed(ids["today"]), client)
 
@@ -433,9 +434,11 @@ def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editi
         "SELECT scheduled_date, type, title, steps_json, planned_duration_s, session_type, why_today, adjustment_id"
         " FROM workouts WHERE user_id = ? AND adjustment_id IS NOT NULL", (user_id,))}
     saturday = new["2026-11-28"]
-    # The modified run's watch steps and length come from its blocks; its type from the session.
+    # The modified run's watch steps and length come from its blocks (bands from her values, which the coach got
+    # too); its type from the session.
+    assert _nightly_data(client.calls[0])["heart_rate"] == JAS_HEART_RATE
     assert (saturday["type"], saturday["session_type"], saturday["title"]) == ("long", "long_easy_run", "Long easy run")
-    assert json.loads(saturday["steps_json"]) == coros_steps(long_run["blocks"])
+    assert json.loads(saturday["steps_json"]) == coros_steps(long_run["blocks"], JAS_BANDS)
     assert saturday["planned_duration_s"] == block_seconds(long_run["blocks"]) == 1200
     assert (new["2026-11-25"]["type"], new["2026-11-25"]["why_today"]) == ("run", change("add")["reason"])
     adjustments = database.execute("SELECT id, kind, source, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
@@ -1115,6 +1118,7 @@ def test_tonights_data_carries_the_plans_split_and_the_rest_of_the_plan_week_pas
     data = _nightly_data(client.calls[0])
 
     assert (data["weekly_split"], data["later_in_plan_week"]) == ({"run_days": 3, "strength_days": 1}, later)
+    assert data["heart_rate"] is None  # no values saved: the coach writes effort targets
     assert data["strength_days"] == [
         {"date": "2026-12-04", "week": 3, "session_type": "strength", "title": "Legs and glutes"},
         {"date": "2026-12-07", "week": 4, "session_type": "strength", "title": "Legs and glutes"}]

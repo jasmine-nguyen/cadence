@@ -25,6 +25,7 @@ from backend.planned_workouts import (
     adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_day_workouts,
     read_plan_workouts, shift_planned_workouts_statements,
 )
+from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 CHECK_IN_THRESHOLD = 2
 REASONS = ("busy", "low-energy", "injury")
@@ -161,7 +162,8 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
     shifted, _ = shift_planned_workouts_statements(database, user_id, plan["id"], restart_from.isoformat(), shift,
                                                    adjustment_id, stamp, keep_off_skipped_days=True)
     statements += shifted  # old rows replaced before the restart runs land on their dates
-    statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp)
+    bands = heart_rate_bands(read_heart_rate(database, user_id))
+    statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp, bands)
                    for workout in restart_workouts]
     first_week = plan_week(date.fromisoformat(plan["start_date"]), restart_from)
     # One week at a time, highest first: a single UPDATE could hit the (plan_id, week) key partway through.

@@ -830,8 +830,8 @@ zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe}
 week's plan runs with skipped ones left out, planned runs done in a row (skipped and still-planned passed over, a
 missed run ends it), and plan runs done so far (1 = her first). `weeklyVolume` (needs a done run before this Monday): `{km, lastWeekKm, deltaPct, weeks}` in km
 over every done run, one-offs included; `deltaPct` is null when either week has none. `easyEffort` (needs a run
-this week): `{pct}`, the share of this week's running time with an average heart rate at or under the easy band's
-top (`RUN_HR_BPM`), over easy-intent runs only (intervals, fartlek, benchmark and runs without a heart rate left
+this week and her heart-rate values): `{pct}`, the share of this week's running time with an average heart rate at
+or under her easy band's top (`heart_rate_bands`), over easy-intent runs only (intervals, fartlek, benchmark and runs without a heart rate left
 out). `recovery` (needs 3 days with resting HR or HRV in the last 7 of `daily_signals`): `{restHr, hrv, readiness}`,
 the latest saved values (HRV is COROS sleep-HRV, rounded; no sleep figure, ADR-010) and `good_to_go` /
 `take_it_easy` from `summarise_recovery`, the coach's own rule; `readiness` is null with no data today or
@@ -909,8 +909,8 @@ with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
 `CLAUDE_API_KEY`.
 
 Without `--dry-run` it saves the checked plan and its runs in one transaction
-(`plans.rationale`; each run's `why_today`, `session_type` and heart-rate watch
-steps from `workout_steps.py`), then the calendar sync puts tomorrow plus 6 days
+(`plans.rationale`; each run's `why_today`, `session_type` and watch steps from
+`workout_steps.py`, with her own heart-rate bands: see "Heart-rate values"), then the calendar sync puts tomorrow plus 6 days
 on COROS; the nightly check adds the rest night by night. Strength days are saved
 in the same transaction in `strength_workouts` (migration 0019), each with its
 focus (`plan_validation.strength_focus`: `upper_core` when the title says upper or
@@ -937,8 +937,23 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only --user-id <user id>
 ```
 
-Watch heart-rate bands (LTHR 153, max 169): walk 90–120, easy run 100–135,
-steady 135–148, hard 148–162.
+### Heart-rate values (`workout_steps.py`)
+
+Each person's watch bands and the coach's bpm targets come from her own `users.lthr_bpm` and `users.max_hr_bpm`
+(migration 0023 saved Jas's: 153 and 169). Bands (`heart_rate_bands`): walk 59–78.5% of LTHR, easy run
+65.5–88%, steady 88–97%, hard 97% of LTHR to 96% of max HR; Jas's are walk 90–120, easy run 100–135, steady
+135–148, hard 148–162. The coach gets them as `heart_rate` (plan build, nightly, check-in). Without both values
+her watch steps carry no heart-rate target (time or distance only, COROS intensity type 0), the coach writes
+effort targets ("easy, conversational") and Insights' Easy effort card stays locked. Runs already saved keep their
+steps: new values reach runs built after (a new plan, the coach's changes, added runs).
+
+To set or change someone's values (no app screen yet), in the Turso shell (`turso db shell cadence`), with their
+`users.id` (`SELECT id FROM users WHERE lower(email) = lower('<their email>');`). One row only, never without the
+`WHERE`; the database refuses an LTHR outside 100–220, a max HR outside 120–230, or a max HR not above LTHR:
+
+```sql
+UPDATE users SET lthr_bpm = <lthr>, max_hr_bpm = <max hr> WHERE id = '<their user id>';
+```
 
 **Cost:** one paid Claude Opus call per run, likely under US$1; two if the
 first reply fails the checks below.
@@ -1060,15 +1075,15 @@ Writes go through coros-mcp's web login (never the mobile one). `CorosSession(cr
 (her stored login, from `user_credentials`) signs in once for all its calls; the calendar
 sync uses one per run (the nightly check passes it its own, so both share one sign-in):
 
-- `schedule_run(day, name, steps)` adds a heart-rate run named
-  `Cadence · <name>` on `day` and returns `{date, name, planned_min}`. If that
+- `schedule_run(day, name, steps)` adds a run (a heart-rate run when its steps carry heart-rate targets,
+  else one with no target) named `Cadence · <name>` on `day` and returns `{date, name, planned_min}`. If that
   name is already on that day, it returns it without writing, so a rerun never
   adds a second copy. Two copies after one add raise `CorosWriteError`.
 - `remove_scheduled_workout(day, name)` removes every `Cadence · <name>` on
   `day` and returns how many; `list_cadence_workouts(first_day, last_day)` lists
   Cadence's entries. Both match by name whatever the entry's type, so strength
   workouts put on COROS before strength moved to the GM2 are still found and
-  removed. Workouts without the `Cadence · ` prefix (Runna's, Jas's own) are
+  removed. Workouts without the `Cadence · ` prefix (Runna's, her own) are
   never matched.
 
 On Lambda, coros-mcp keeps its tokens under `/tmp`.
@@ -1081,7 +1096,7 @@ COROS shows one entry, remove it, and check the calendar is clean.
 `sync_calendar(database, creds, user_id, today, dry_run=False, *, coros=None, now=None)` makes COROS's
 `Cadence · ` entries for tomorrow plus 6 days (Melbourne) match the `workouts` rows
 with status `planned` (of an active plan, or ad-hoc runs; a paused plan's runs only
-after it's resumed). Runna's and Jas's own entries are never listed or removed.
+after it's resumed). Runna's and her own entries are never listed or removed.
 
 - **Last sync:** a finished real sync, even one with nothing to change, saves `now` (default: the current
   UTC time) in `users.coros_synced_at`, stamped last. Each entry's `coros_name` is saved as soon as it's on the watch

@@ -10,7 +10,7 @@ import pytest
 
 from backend.insights_summary import build_insights
 from backend.recovery_signals import save_daily_signals
-from tests.support.core_rows import new_id, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import new_id, seed_user_with_plan, set_heart_rate, user_row, workout_row
 
 TODAY = date(2026, 12, 3)  # a Thursday: this week is Mon 30 Nov to Sun 6 Dec
 
@@ -182,11 +182,18 @@ def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_he
         # Last week: not counted.
         dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=170, actual_duration_s=5000),
     )
+    set_heart_rate(database, user_id)  # Jas's values: an easy band up to 135 bpm
 
     easy = build_insights(database, user_id, TODAY)["easyEffort"]
 
     assert easy["dataReady"] is True
     assert easy["pct"] == 75  # 3000 of 4000 s
+
+    # Without her heart-rate values there's no easy band to judge by: locked. Another person's values set her own.
+    database.execute("UPDATE users SET lthr_bpm = NULL, max_hr_bpm = NULL WHERE id = ?", (user_id,))
+    assert build_insights(database, user_id, TODAY)["easyEffort"] == {"dataReady": False}
+    set_heart_rate(database, user_id, {"lthr_bpm": 155, "max_hr_bpm": 175})  # easy band up to 136 bpm
+    assert build_insights(database, user_id, TODAY)["easyEffort"]["pct"] == 100
 
     # Only a hard session this week and an easy run last week: nothing easy-intent this week to judge yet.
     hard_only, _ = seed_user_with_plan(
@@ -194,6 +201,7 @@ def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_he
         dict(day="2026-12-01", status="done", session_type="intervals", actual_avg_hr=150, actual_duration_s=2000),
         dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=130, actual_duration_s=1800),
     )
+    set_heart_rate(database, hard_only)
     assert build_insights(database, hard_only, TODAY)["easyEffort"]["dataReady"] is False
 
 
@@ -240,6 +248,7 @@ def test_easy_effort_counts_only_easy_intent_runs_with_a_heart_rate_and_a_durati
     days = ["2026-11-30", "2026-12-01", "2026-12-02"]
     user_id, _ = seed_user_with_plan(
         database, *[dict(run, day=day, status="done") for run, day in zip(runs, days)])
+    set_heart_rate(database, user_id)
 
     assert build_insights(database, user_id, TODAY)["easyEffort"] == expected
 

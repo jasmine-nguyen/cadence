@@ -418,7 +418,8 @@ def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_
                                   easy_run_workout(date(2026, 12, 3), 3, 15)]}
     check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
 
-    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=json.dumps(reply)))
+    client = FakeClient(text=json.dumps(reply))
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
     assert _status(database, check_in_id) == "done"
     # Every run from next Monday moved exactly 7 days (old rows replaced); the restart week holds the coach's runs.
@@ -449,6 +450,13 @@ def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_
 
     # The watch gets the coming week (Saturday, and Monday's restart run); the screen gets the real new date.
     assert [str(call["happen_day"]) for call in coros_fake.add_calls] == ["20261128", "20261130"]
+    # She has no heart-rate values saved: the coach heard so, and the restart run goes on the watch time-only (the
+    # moved Saturday run keeps the heart-rate steps it was saved with).
+    assert json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "check_in_data"))["heart_rate"] is None
+    assert [call["intensity_type"] for call in coros_fake.add_calls] == [2, 0]
+    assert coros_fake.add_calls[1]["steps"] == [
+        {"name": "Easy walk", "duration_minutes": 5}, {"name": "Easy run", "duration_minutes": 15},
+        {"name": "Easy walk", "duration_minutes": 5}]
     latest = check_in.latest_check_in(database, user_id, WEDNESDAY_NOON)
     assert (latest["goalShiftDays"], latest["newTargetDate"]) == (7, "2026-12-20")
 

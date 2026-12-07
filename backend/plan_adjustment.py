@@ -39,6 +39,7 @@ from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import strength_rule_items
 from backend.workout_planners.claude import ask_claude
+from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 # Example nights' last 3 days (oldest first), summarised the same way as a real night's (`summarise_recovery`).
 _NORMAL_DAILY = [{"sleep_hrv": 56, "hrv_baseline": 55, "rhr": 58, "training_load": 35, "load_ratio": 1.0}] * 3
@@ -99,6 +100,7 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "life_events": [],
         "unplanned_runs": [],
         "weekly_split": {"run_days": 4, "strength_days": 0},  # Jas's split
+        "heart_rate": None,  # no saved values: the coach writes effort targets
         "later_in_plan_week": [],
         "recent_feedback": [],
         "skipped_runs": [],
@@ -155,11 +157,11 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     summary of the saved last 7 days (`recovery`), never the raw days; her cycle likewise (`cycle`, from her logged
     period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
     check-in, absent with no summary). Period life events stay out: their dates are cycle data.
-    Carries the plan's weekly split, the rest of the plan week past the coming 7 days (and at least the
-    RULE_REACH_DAYS after them: `later_in_plan_week`; on a check-in `week_so_far` runs through today) and her saved
-    strength days
-    (`strength_days`, this plan week so far to the day after that week ends, or on a check-in to the day after the
-    longest goal shift's restart weeks), which changes are held to,
+    Carries her `heart_rate` values (`read_heart_rate`; None when unset), the plan's weekly split, the rest of the
+    plan week past the coming 7 days (and at least the RULE_REACH_DAYS after them: `later_in_plan_week`; on a
+    check-in `week_so_far` runs through today) and her saved strength days (`strength_days`, this plan week so far
+    to the day after that week ends, or on a check-in to the day after the longest goal shift's restart weeks), which
+    changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. At night, a run she skipped today
     (in the app) is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week,
     and on a check-in today's too, are `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
@@ -265,6 +267,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "unplanned_runs": [{"date": run["date"], "sport_name": run["sport_name"], "minutes": run["minutes"]}
                            for run in comparison.unplanned_runs],
         "weekly_split": {"run_days": split.run_days, "strength_days": split.strength_days},
+        "heart_rate": read_heart_rate(database, user_id),
         "later_in_plan_week": later_in_plan_week,
         "strength_days": strength_days,
         "recent_feedback": [
@@ -362,7 +365,7 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
     else its `guarded_adjustment_insert` fails the whole batch (she skipped or moved it in the app meanwhile)."""
     if adjustment["no_change"]:
         return []
-    created_at = utc_stamp(now)
+    created_at, bands = utc_stamp(now), heart_rate_bands(read_heart_rate(database, user_id))
     guarded, inserts = [], []
     for change in adjustment["changes"]:
         adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
@@ -380,7 +383,8 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
             inserts.append(copied_workout_insert(row, user_id, plan_id, adjustment_id, change["date"],
                                                  change["reason"], created_at))
         elif action in ("add", "modify"):
-            inserts.append(planner_workout_insert(change["workout"], user_id, plan_id, adjustment_id, created_at))
+            inserts.append(planner_workout_insert(change["workout"], user_id, plan_id, adjustment_id, created_at,
+                                                  bands))
     return guarded + inserts  # old rows first: the one-live-workout-per-day index
 
 

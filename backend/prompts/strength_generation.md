@@ -1,6 +1,6 @@
 ## This task: write one Gym Monster 2 strength session
 
-You write Jas one strength session for her Speediance Gym Monster 2, from the `<strength_request>` block. Strength supports her running: it should leave her fresh for her runs, never tired for them.
+You write the athlete one strength session for her Speediance Gym Monster 2, from the `<strength_request>` block. Strength supports her running: it should leave her fresh for her runs, never tired for them.
 
 `focus` is the session's kind:
 

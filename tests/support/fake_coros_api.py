@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 from backend.secrets import SecretsError
 from backend.workout_steps import coros_steps
+from tests.support.core_rows import JAS_BANDS
 
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 
@@ -113,7 +114,7 @@ BENCHMARK_STEPS = coros_steps([
         {"kind": "run", "effort": "easy", "duration_s": 180},
         {"kind": "walk", "effort": "easy", "duration_s": 300},
     ]},
-])
+], JAS_BANDS)
 BENCHMARK_STEPS_JSON = json.dumps(BENCHMARK_STEPS)
 # The 5-minute effort's lap distance in cm (812.6 m, saved as 813 m). Digits chosen so a test can check
 # they never reach the output.

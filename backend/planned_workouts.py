@@ -148,10 +148,12 @@ def copied_workout_insert(row: dict, user_id: str, plan_id: str, adjustment_id: 
 
 
 def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment_id: str | None,
-                           now: str) -> tuple[str, tuple]:
-    """A new planned run from a checked planner workout: its blocks become coros-mcp steps."""
+                           now: str, bands: dict | None) -> tuple[str, tuple]:
+    """A new planned run from a checked planner workout: its blocks become coros-mcp steps with her
+    `heart_rate_bands` (None: no heart-rate targets)."""
     row = {"type": RUN_TYPES.get(workout["session_type"], "run"), "title": workout["title"],
-           "steps_json": json.dumps(coros_steps(workout["blocks"])), "planned_duration_s": block_seconds(workout["blocks"]),
+           "steps_json": json.dumps(coros_steps(workout["blocks"], bands)),
+           "planned_duration_s": block_seconds(workout["blocks"]),
            "planned_distance_km": None, "session_type": workout["session_type"]}
     return copied_workout_insert(row, user_id, plan_id, adjustment_id, workout["date"], workout["why_today"], now)
 
