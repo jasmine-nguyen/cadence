@@ -45,6 +45,24 @@ test('forgetting the token gives up waiting after 5 s, so a stalled server never
   }
 });
 
+test('a token lookup that outlasts the 5 s wait never sends the forget, so it can\'t go as the next login', async () => {
+  jest.useFakeTimers();
+  try {
+    notifications.getPermissionsAsync.mockResolvedValueOnce(permission('granted'));
+    notifications.getExpoPushTokenAsync.mockReturnValueOnce(
+      new Promise((resolve) => setTimeout(() => resolve({ type: 'expo', data: PUSH_TOKEN }), 6000)),
+    );
+    const forgetting = forgetPushToken();
+    await jest.advanceTimersByTimeAsync(5000);
+    await forgetting;
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(forgetPhonePushToken).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test.each([
   // (when, iOS's answer, this phone's token)
   ['notifications allowed: forgets this phone only', permission('granted'), true, [[PUSH_TOKEN]]],

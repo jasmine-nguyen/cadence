@@ -21,23 +21,8 @@ import { buildJourneySummary } from './journey';
 import { isOffline, signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, fetchToday, loginRefused, Me, TodayReply, updateMe } from '@/api/server';
-import { forgetPushToken, registerForReminders } from '@/notifications/pushRegistration';
+import { forgetPushToken, registerQuietly } from '@/notifications/pushRegistration';
 import { SAVED_SETTINGS, SavedSetting, settingsFromMe, settingsPatch } from './settings';
-
-/**
- * Register this phone for the daily reminder. `ask` (turning the switch on) may show iOS's prompt, and says so
- * when notifications are off; on load it only refreshes an allowed phone's token. Failures never block anything.
- */
-async function registerQuietly(ask: boolean): Promise<void> {
-  try {
-    const result = await registerForReminders({ ask });
-    if (result === 'denied' && ask) {
-      Alert.alert('Notifications are off', 'Turn on notifications for Cadence in iPhone Settings.');
-    }
-  } catch {
-    // No push token (e.g. a simulator) or offline: the reminder stays saved; the next load tries again.
-  }
-}
 
 /** How long an account check made offline waits before trying `/me` again. */
 const ACCOUNT_RETRY_MS = 5000;
@@ -324,6 +309,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // The reply may be lost after the server saved it: show what it holds. A save made meanwhile goes after this
         // read (its reply is the newer); one already queued replies with the whole profile itself.
         if (!patchQueue.current || patchQueue.current === settled) queueReread();
+        // It may have saved the reminder on: ask iOS now, or this phone is never registered (start-up never asks).
+        if (change.dailyReminder === true) await registerQuietly(true);
       }
     },
     [putSettings, showServerSettings, signOut, checkAccount, queueReread],

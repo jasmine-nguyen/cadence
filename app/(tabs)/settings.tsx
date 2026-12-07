@@ -35,6 +35,7 @@ import { lastStartLabel, loggedToday, savePeriodPick, startToMove } from '@/feat
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
 import { ShoeSheet } from '@/features/ShoeSheet';
 import { usePlanPause } from '@/features/usePlanPause';
+import { useReminderPermissionNote } from '@/features/useReminderPermissionNote';
 import { useServerChange } from '@/features/useServerChange';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { isoDate } from '@/state/dates';
@@ -49,6 +50,7 @@ export default function SettingsScreen() {
   const { auth, settings, saveSettings, rereadSettingsIfOwed, signOut: endSession } = useStore();
   // A failed save's re-read that didn't reach the server: try again, so the switches show what the server holds.
   useFocusOrForegroundEffect(useCallback(() => rereadSettingsIfOwed(), [rereadSettingsIfOwed]));
+  const { note: reminderNote, recheck: recheckReminderPermission } = useReminderPermissionNote(settings.dailyReminder);
   const { pause, busy: pausing } = usePlanPause();
   const [pauseOpen, setPauseOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
@@ -129,9 +131,21 @@ export default function SettingsScreen() {
           <Row icon={<Bell size={20} color={colors.textSecondary} strokeWidth={1.8} />} label="Daily reminder" divider>
             <Toggle
               value={settings.dailyReminder}
-              onValueChange={(v) => void saveSettings({ dailyReminder: v })}
+              // Turning it on may have asked iOS: the note follows the answer.
+              onValueChange={(v) => void saveSettings({ dailyReminder: v }).then(recheckReminderPermission)}
             />
           </Row>
+          {reminderNote && (
+            <Pressable
+              style={[styles.row, styles.divider]}
+              onPress={() => void reminderNote.onPress()}
+              accessibilityRole="button"
+            >
+              <Text variant="bodySmall" weight="500" color="gold">
+                {reminderNote.text}
+              </Text>
+            </Pressable>
+          )}
           <Row
             icon={<Clock size={20} color={colors.textSecondary} strokeWidth={1.8} />}
             label="Reminder time"
