@@ -529,9 +529,11 @@ def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_
 def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_name_two_weeks_on(
         backend_db, monkeypatch):
     # [A6] Shift 14 with names saved for every later week: each name moves 2 weeks (a clash-prone renumber), two
-    # "Restart week" rows go in, and the goal date and plan length move by 2 weeks.
+    # "Restart week" rows go in, and the goal date and plan length move by 2 weeks. Each restart week's 50 min is
+    # within the 60 those weeks had planned.
     database, user_id, plan_id, _ = _seeded(backend_db, weeks_total=5, target_date="2026-12-20")
-    moved = _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07", "2026-12-14")
+    moved = _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07", "2026-12-09",
+                        "2026-12-14")
     database.batch([plan_week_row(plan_id, week, title=title)
                     for week, title in ((2, "Build"), (3, "Steady"), (4, "Peak"), (5, "Race week"))])
     FakeCorosCalendar().install(monkeypatch)
@@ -546,7 +548,7 @@ def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_n
         "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
         " ORDER BY scheduled_date", (plan_id, "2026-11-30"))]
     assert live == ["2026-11-30", "2026-12-03", "2026-12-08", "2026-12-10",
-                    "2026-12-14", "2026-12-16", "2026-12-21", "2026-12-28"]
+                    "2026-12-14", "2026-12-16", "2026-12-21", "2026-12-23", "2026-12-28"]
     assert all(database.execute("SELECT status FROM workouts WHERE id = ?", (workout_id,))[0]["status"] == "replaced"
                for workout_id in moved.values())
     weeks = database.execute("SELECT week, title FROM plan_weeks WHERE plan_id = ? ORDER BY week", (plan_id,))
@@ -560,9 +562,10 @@ def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_n
 
 def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend_db, monkeypatch):
     # [A7] She skipped Mon 7 Dec ahead of time. A 1-week shift moves Mon 30 Nov's run 7 days on: it must not land
-    # on the day she said she can't run (the skip sheet told her it's off the watch).
+    # on the day she said she can't run (the skip sheet told her it's off the watch). Thu 3 Dec's run moves to
+    # Thu 10, so the restart week holds the 60 min it had planned.
     database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
-    _later_runs(database, user_id, plan_id, "2026-11-30")
+    _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-03")
     database.batch([workout_row(user_id, plan_id, day="2026-12-07", status="skipped", skip_reason="too-busy",
                                 steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run")])
     FakeCorosCalendar().install(monkeypatch)

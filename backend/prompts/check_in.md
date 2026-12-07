@@ -15,7 +15,7 @@ The `<check_in_data>` block holds the same fields as `<nightly_data>`, plus `che
 - `restart_rules`: `run_days` (her run days a week), `longest_run_min` (the longest run this plan week, or her shortest planned run when this week has none) and `week_total_min` (this plan week's planned minutes, or `longest_run_min` when it has none).
 - `skipped_dates_in_restart`: dates she already skipped from `restart_from` on.
 - `runs_before_restart`: the runs just before `restart_from`, for the three-in-a-row rule.
-- `runs_from_restart`: the dates of every planned run from `restart_from` on. A shift moves each of them that many days later; `strength_days` reach far enough to check where they land.
+- `runs_from_restart`: every planned run from `restart_from` on, each with its `date` and `duration_min`. A shift moves each of them that many days later; `strength_days` reach far enough to check where they land.
 
 `today_outcomes` is empty: today's own run stays as it is. If she skipped it, it's in `skipped_runs`: don't move or make it up (tonight's check handles it), and leave its date free. It's in `week_so_far` (planned or done), which here runs through today, and counts for the weekly rules and for run days in a row. A run she did today outside a Cadence entry is in `unplanned_runs` and counts the same way, also next to `restart_from`.
 
@@ -38,6 +38,7 @@ When you shift, `restart_workouts` fills the restart weeks (dates from `restart_
 - Easy runs only (`walk_run`, `easy_run`, `long_easy_run`, `strides`): no `intervals`, `fartlek`, `benchmark` or strength.
 - Each restart week has at least one run and at most `run_days` runs, with at least one rest day.
 - Each run's total minutes (walks included) at most `longest_run_min`, and each restart week's total at most 10% over `week_total_min` (20% while it's under 60).
+- A check-in never adds running time to a planned week. The coming 7 days (tomorrow to a week from today) and each restart week hold no more minutes after the shift than they had planned: count the restart runs, the runs before `restart_from` after your changes, and none of the runs the shift moves later. Their planned totals are the minutes in `upcoming` and `runs_from_restart` that fall in that window. Restart runs in the coming 7 days replace the runs that move away, so keep them within those runs' minutes.
 - Never on a date in `skipped_dates_in_restart`, never three run days in a row (counting the runs either side), one workout a date.
 - `week` is the plan week the date falls in, counted from `plan_start_date`.
 

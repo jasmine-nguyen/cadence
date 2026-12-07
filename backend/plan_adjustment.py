@@ -249,8 +249,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     if restart is not None:
         longest_shift = timedelta(days=max(GOAL_SHIFT_DAYS))
         strength_until = max(strength_until, date.fromisoformat(restart["restart_from"]) + longest_shift,
-                             *(date.fromisoformat(day) + longest_shift + timedelta(days=1)
-                               for day in restart["runs_from_restart"]))
+                             *(date.fromisoformat(run["date"]) + longest_shift + timedelta(days=1)
+                               for run in restart["runs_from_restart"]))
     strength_days = strength_rule_items(database, user_id, plan["id"], start, week_start.isoformat(),
                                         strength_until.isoformat())
     life_events = database.execute(
@@ -298,8 +298,9 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
     day of the next plan week they'd start on, her run days, the longest run of this plan week (each restart
     run's cap) and its total (each restart week's 10% baseline), the dates she skipped in the 14 days from there,
-    the runs just before that day (for three run days in a row) and every planned run from it (they move with a
-    shift: three run days in a row, and her strength days, which don't move)."""
+    the runs just before that day (for three run days in a row) and every planned run from it with its minutes (they
+    move with a shift: three run days in a row, her strength days, which don't move, and each window's planned
+    minutes)."""
     start = date.fromisoformat(plan["start_date"])
     restart_from = plan_week_start(start, today) + timedelta(weeks=1)
     week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
@@ -326,7 +327,8 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
         "runs_before_restart": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
                                 if row["plan_id"] in (plan["id"], None)
                                 and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
-        "runs_from_restart": [row["scheduled_date"] for row in moving if row["plan_id"] == plan["id"]
+        "runs_from_restart": [{"date": row["scheduled_date"], "duration_min": round(planned_minutes(row) or 0)}
+                              for row in moving if row["plan_id"] == plan["id"]
                               and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
     }
 
