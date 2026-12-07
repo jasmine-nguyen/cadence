@@ -6,12 +6,12 @@ Checks to try by hand on the real data once the app has a saved plan. Tick each 
 
 - [ ] A plan is saved in the real (Turso) database, with a workout planned for the day you test.
 - [ ] Your watch has synced in the COROS app. A run doesn't show up for Cadence until COROS has it (on 22 Nov, yesterday's run was missing until a sync).
-- [ ] Run commands from the main checkout (`~/src/cadence`), where the `.env` with the Turso and COROS keys lives. A worktree has no `.env`, so it quietly uses an empty local database.
+- [ ] Run commands from the main checkout (`~/src/cadence`), where the `.env` with the Turso keys and `CADENCE_CREDS_KEY` lives (COROS and Speediance logins are stored per person, not in `.env`). A worktree has no `.env`, so it quietly uses an empty local database.
 
-Command for every check:
+Command for every check (`<her user id>` is her id from the `users` table; every command needs it now there's more than one user):
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --user-id <her user id>
 ```
 
 ## Save each night's results (CAD-58, PR #36)
@@ -62,32 +62,32 @@ https://github.com/jasmine-nguyen/cadence/pull/43
 
 Needs a saved plan with upcoming runs. Commands from the main checkout:
 
-1. [ ] **Pause.** Run `python -m backend.plan_pause pause`.
+1. [ ] **Pause.** Run `python -m backend.plan_pause --user-id <her user id> pause`.
    - It prints `database: turso`, then `paused from <today>: week N of M, K runs done`.
    - In COROS every `Cadence · ` entry from tomorrow on is gone; today's is still there.
-2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `python -m backend.nightly`. It ends with `run_nightly: plan paused since <date>, no planner call`.
-3. [ ] **Resume.** The next day run `python -m backend.plan_pause resume`.
+2. [ ] **The nightly check stays quiet while paused.** On a paused day with a holiday run, run `python -m backend.nightly --user-id <her user id>`. It ends with `run_nightly: plan paused since <date>, no planner call`.
+3. [ ] **Resume.** The next day run `python -m backend.plan_pause --user-id <her user id> resume`.
    - It prints `resumed from <tomorrow>: N runs moved D days later`.
    - The watch calendar shows the moved `Cadence · …` entries on the new dates, no duplicates.
-4. [ ] **Nothing left to sync.** Run `python -m backend.calendar_sync` straight after. It prints `nothing to change`.
+4. [ ] **Nothing left to sync.** Run `python -m backend.calendar_sync --user-id <her user id>` straight after. It prints `nothing to change`.
 
 ## Resume a pause automatically on a set date (CAD-68)
 
 Needs a saved plan with upcoming runs. Commands from the main checkout:
 
-1. [ ] **Pause with a return date.** Run `python -m backend.plan_pause pause --back <the day after tomorrow>`.
+1. [ ] **Pause with a return date.** Run `python -m backend.plan_pause --user-id <her user id> pause --back <the day after tomorrow>`.
    - It prints `paused from <today>: week N of M, K runs done, back on <date>`.
-2. [ ] **Not yet.** That night the 22:00 nightly run (or `python -m backend.nightly`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
+2. [ ] **Not yet.** That night the 22:00 nightly run (or `python -m backend.nightly --user-id <her user id>`) ends with `run_nightly: plan paused since <date>, no planner call` and nothing else changes on the watch.
 3. [ ] **Resumed the night before.** The next night (the night before the return date) the log shows `run_nightly: plan resumed from <tomorrow>: N runs moved D days later`.
    - The watch calendar shows the moved `Cadence · …` entries from the return date, no duplicates.
-   - `python -m backend.calendar_sync` straight after prints `nothing to change`.
+   - `python -m backend.calendar_sync --user-id <her user id>` straight after prints `nothing to change`.
 
 ## The coming week on the watch every night (CAD-71)
 
 Needs a saved plan with upcoming runs. Commands from the main checkout:
 
-1. [ ] **Synced after the check.** After a nightly run (22:00, or `python -m backend.nightly`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
-2. [ ] **A rerun writes nothing.** Run `python -m backend.nightly` again. Its sync prints `nothing to change`.
+1. [ ] **Synced after the check.** After a nightly run (22:00, or `python -m backend.nightly --user-id <her user id>`), the COROS calendar has Cadence's runs for tomorrow plus 6 days, no duplicates.
+2. [ ] **A rerun writes nothing.** Run `python -m backend.nightly --user-id <her user id>` again. Its sync prints `nothing to change`.
 
 ## Unplanned runs saved as one-off workouts (CAD-65)
 
@@ -119,7 +119,7 @@ These run in AWS, not against the database, so they don't need a saved plan. Run
    - With `alert_email = "notanemail"` it fails with `alert_email must be an email address.`
 2. [ ] **Confirm the email.** After `terraform apply`, click the link in the AWS "Subscription Confirmation" email. In the SNS console the subscription shows Confirmed. No alerts arrive until you do this.
 3. [ ] **A test alarm emails you.** Run `aws cloudwatch set-alarm-state --alarm-name cadence-nightly-errors --state-value ALARM --state-reason test`. An alarm email arrives within a few minutes, naming the `aws logs tail` command.
-4. [ ] **A good run logs a clean summary.** Run `aws lambda invoke --function-name cadence-nightly /tmp/out.json`, then `aws logs tail /aws/lambda/cadence-nightly --since 10m`.
+4. [ ] **A good run logs a clean summary.** Run `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"user_id": "<her user id>"}' /tmp/out.json && cat /tmp/out.json` (a real night; the flags stop the CLI starting a second one), then `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 10m`.
    - The last line is `nightly run: ok · N completed, N partial, N missed, N extra; planner …`.
    - No workout titles, minutes or passwords anywhere in the log.
 5. [ ] **A real failure emails you.** Break the run on purpose: copy `CADENCE_CREDS_KEY` somewhere safe, remove it from the secret, invoke the run, then put it back exactly as it was (a new key makes every stored login unreadable). The COROS password in the secret no longer affects the night: logins come from `account_logins`.
@@ -152,7 +152,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 8. [ ] **WHY TODAY tone.** Each line is 1–2 sentences, supportive but honest, no generic praise.
 9. [ ] **5-min benchmarks** (marked ★): ≥2 weeks apart, none in deload/goal weeks, none the day after a hard session; one steady 5-minute step, best comfortable effort.
 10. [ ] **Feels right to you.** Not too aggressive for where you are now. If anything is off, note it so the prompt can be tuned and run again.
-11. [ ] **Saved and on the watch.** Once the dry run looks right, run it again without `--dry-run` against the local database (a second paid call). It prints `saved: N weeks, M runs`, then the COROS sync adds tomorrow plus 6 days. Check the `Cadence · …` entries on the COROS calendar have walk and run steps with heart-rate targets, and that `python -m backend.calendar_sync --dry-run` right after says `nothing to change`.
+11. [ ] **Saved and on the watch.** Once the dry run looks right, run it again without `--dry-run` and with `--user-id <her user id>` against the local database (a second paid call). It prints `saved: N weeks, M runs`, then the COROS sync adds tomorrow plus 6 days. Check the `Cadence · …` entries on the COROS calendar have walk and run steps with heart-rate targets, and that `python -m backend.calendar_sync --user-id <her user id> --dry-run` right after says `nothing to change`.
 
 ## Review nightly adjustments (CAD-39)
 
@@ -193,14 +193,14 @@ On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` 
 
 1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); print(len(s.get_library(k))); print(len(s.get_workouts(k, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
 2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(k, p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
-3. [ ] **Real push (only if you want one).** The same without `dry_run=True` adds one workout to the machine. Run it once only: a repeat adds a second.
+3. [ ] **Real push (only if you want one).** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; s.push_plan(k, p); print('sent')"` prints `sent` and adds one workout to the machine (the reply isn't read, so nothing can fail after it's created). Run it once only: a repeat adds a second.
 
 ## The 5-min benchmark's result (CAD-73)
 
 From the main checkout, with the web login (never the mobile login). The command only reads COROS. Card CAD-73's first acceptance check (one real benchmark's lap data confirmed) stays open until check 2 passes.
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD --dry-run
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD --user-id <her user id> --dry-run
 ```
 
 1. [ ] **A recent ordinary run (before merging).** Use the date of a recent run. The output lists each lap group as `type=… lapDistance=… laps=… keys=…` with a `5 min: yes/no` line, ends with `not a benchmark: nothing saved`, and holds no distances, heart rates or paces. Paste it into the PR.
@@ -210,9 +210,9 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and `owned_accessories: [barbell, dual_handles, single_handle, tricep_rope, bench]` in `backend/config.yaml`. No cost.
 
-1. [ ] **Dry run.** `.venv/bin/python -m backend.exercise_catalog --dry-run` prints counts per accessory and tab, then what it left out. Nothing is saved.
+1. [ ] **Dry run.** `.venv/bin/python -m backend.exercise_catalog --user-id <her user id> --dry-run` prints counts per accessory and tab, then what it left out. Nothing is saved.
 2. [ ] **Review what was left out.** Each `no equipment word` line (and any other tab) is something you might be able to do: add its equipment word to `NAME_WORD_ACCESSORY`, or a misleading exercise's id to `EXCLUDED_IDS`, in `backend/exercise_catalog.py`, and run the dry run again until the list looks right.
-3. [ ] **Save it.** Run it without `--dry-run`: it prints `database: turso` and `saved <n> exercises`.
+3. [ ] **Save it.** Run it without `--dry-run` (keep `--user-id <her user id>`): it prints `database: turso` and `saved <n> exercises`.
 
 ## Known gaps (not bugs, so don't fail a check on these)
 
@@ -222,9 +222,9 @@ On the Mac, from the main checkout, with the pinned `speediance-cli` on PATH and
 
 ## Strength coach sample (CAD-30)
 
-Each command is one paid Claude call (two on a retry). Needs her shortlist saved (`python -m backend.exercise_catalog`).
+Each command is one paid Claude call (two on a retry). Needs her shortlist saved (`python -m backend.exercise_catalog --user-id <her user id>`).
 
-1. [ ] **A leg day.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_generation --focus legs`. Review the exercises, sets, weights and rest: would you do this session? Only the workout prints: no reason line.
+1. [ ] **A leg day.** `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_generation --user-id <her user id> --focus legs`. Review the exercises, sets, weights and rest: would you do this session? Only the workout prints: no reason line.
 2. [ ] **An upper-body/core day.** The same with `--focus upper_core`: no leg or full-body exercises, warm-ups included.
 3. [ ] **The Speediance format.** One run with `--speediance-dry-run` ends with `accepted by speediance-cli dry run`, so bodyweight exercises at weight 0 are accepted, and nothing new shows in the Speediance app. If it's refused (exit 65), leave bodyweight items out of the coach's shortlist until fixed.
 
@@ -240,7 +240,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 
 Needs a plan with a strength day tomorrow whose exercises are saved, and the Speediance keys in the secret.
 
-1. [ ] **Practice.** The `{"practice_run": true}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
+1. [ ] **Practice.** The `{"practice_run": true, "user_id": "<her user id>"}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
 2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes` shows it `sent`.
 3. [ ] **A rerun** of the nightly event prints `strength: already sent …` and adds no second workout.
 4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it dims both rows while it saves, then leaves the card with neither row, and Plan shows that day done. On Plan, a past strength day from the last 7 days shows Mark done; tapping that day asks first, then shows it done. An older strength day not marked stays greyed out, with no Mark done.
@@ -289,7 +289,7 @@ https://github.com/jasmine-nguyen/cadence/pull/108
 https://github.com/jasmine-nguyen/cadence/pull/110
 
 1. [ ] **Next failed send.** When the alarm reports `strength push failed (exit 2)` or `78`, follow backend/README.md "Failed strength send: rerun that evening" before midnight Melbourne → the rerun returns `{"status": "ok"}`, the log shows `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
-2. [ ] **Console rerun.** Lambda (Sydney) → cadence-nightly → Test → event `{}` → a real night; a second rerun prints `strength: already sent …`.
+2. [ ] **Console rerun.** Lambda (Sydney) → cadence-nightly → Test → event `{"user_id": "<her user id>"}` → a real night; a second rerun prints `strength: already sent …`.
 
 ## Skipping an added run doesn't call the coach (CAD-94)
 
@@ -352,7 +352,7 @@ https://github.com/jasmine-nguyen/cadence/pull/126
 
 https://github.com/jasmine-nguyen/cadence/pull/106
 
-1. [ ] **Practice night.** On a flagged night after release, `python -m backend.nightly --practice` prints `would ask the planner…` and writes nothing.
+1. [ ] **Practice night.** On a flagged night after release, `python -m backend.nightly --user-id <her user id> --practice` prints `would ask the planner…` and writes nothing.
 2. [ ] **Pause during the coach.** Pause the plan in the app around 22:00:30 on a coach night → the log says the plan was paused while the coach answered and nothing was saved; the sync and GM2 push lines still follow and the night ends ok.
 
 ## Dead code removed (CAD-107)
@@ -368,7 +368,7 @@ https://github.com/jasmine-nguyen/cadence/pull/130
 https://github.com/jasmine-nguyen/cadence/pull/131
 
 1. [ ] **Check-in day.** On a night after a morning check-in that changed the plan, the nightly log shows the normal planner line (or no flag), never `already adjusted tonight, no planner call`.
-2. [ ] **Practice.** `python -m backend.nightly --practice` on a day with a morning check-in change and today's run missed → prints `would ask the planner …`, no Claude call.
+2. [ ] **Practice.** `python -m backend.nightly --user-id <her user id> --practice` on a day with a morning check-in change and today's run missed → prints `would ask the planner …`, no Claude call.
 
 ## Two resumes can't double the plan (CAD-100)
 
@@ -379,9 +379,9 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 ## Each person's COROS and Speediance logins (CAD-111)
 
 1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
-2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret` → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
+2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (only while the secret holds only her logins; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
 3. [ ] **Next morning.** The night ran normally (log ends `nightly run: ok`), runs on the watch and tomorrow's strength workout on the GM2 as usual.
-4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true}` event signs in once (her own token cache, so expect a fresh login).
+4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
 5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.
 7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 3 says Continue and opens "Step 4 of 4 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
@@ -409,7 +409,7 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 
 1. [ ] **Before merging:** add `CADENCE_INVITED_EMAILS` (Jas's email) to the `cadence/prod` secret. Without it every server call gets 403 after the release.
 2. [ ] **A stranger is refused.** After the release, sign up with an uninvited email → refused with `not invited`, and no email arrives.
-3. [ ] **An invited throwaway gets in.** Add a throwaway email to `CADENCE_INVITED_EMAILS`, sign up → the code arrives; after the code and a login, `/me` returns an empty profile. Stop at onboarding; don't build a plan (it would sync onto Jas's COROS). While the throwaway `users` row exists, by-hand commands need `--user-id`.
+3. [ ] **An invited throwaway gets in.** Add a throwaway email to `CADENCE_INVITED_EMAILS`, sign up → the code arrives; after the code and a login, `/me` returns an empty profile. Stop at onboarding: don't connect accounts or build a plan (a build needs the throwaway's own COROS and Speediance logins, and Jas's are refused as `account in use`). While the throwaway `users` row exists, by-hand commands need `--user-id`.
 4. [ ] **Cold sign-up is fast.** Time a sign-up after the trigger has been idle a while (a cold start): well under 5 s (Cognito's limit). The `cadence-sign-up` logs show only `sign-up: allowed` or `sign-up: refused`.
 5. [ ] **Already registered.** Sign up with Jas's email → Cognito answers `UsernameExistsException` (not a pretend success).
 6. [ ] **Password rules.** `aws cognito-idp describe-user-pool --user-pool-id <user_pool_id>` → the password policy is at least 10 characters with no other required character types (or note what else it demands, for the app's rules line).

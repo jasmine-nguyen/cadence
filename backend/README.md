@@ -38,7 +38,7 @@ Use the root `.venv`: `CLAUDE.md` says how to create it.
 From the repo root, with the venv's interpreter:
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly [--user-id ID]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --user-id <user id>
 ```
 
 It needs the person's COROS login stored (see Stored COROS and Speediance logins), and
@@ -101,10 +101,10 @@ go install github.com/stozo04/speediance-cli/cmd/speediance-cli@v1.1.1-0.2026091
 ```
 
 Not `@latest`: the module path has no major-version suffix, so that gives the old v1.1.0.
-Locally the tool reads `.env` from the working directory; on Lambda `speediance_client`
-passes it only her stored Speediance login, `PATH`/`HOME`/`TMPDIR` and `SPEEDIANCE_TOKEN_CACHE`
-(`/tmp/speediance/token.json`, set by Terraform, moved into a folder per Speediance email so two
-accounts sharing the GM2 never share a token). Device type `1` is the GM2's catalogue.
+`speediance_client` passes it only her stored Speediance login, `PATH`/`HOME`/`TMPDIR` and
+`SPEEDIANCE_TOKEN_CACHE` (on Lambda `/tmp/speediance/token.json`, set by Terraform; unset, a default
+under the temp dir), always moved into a folder per Speediance email so two accounts sharing the GM2
+never share a token. Device type `1` is the GM2's catalogue.
 Never log its output: it holds her user id. Check the login on AWS with the manual
 `{"speediance_login_check": true}` event (see `infra/main/README.md`).
 
@@ -148,12 +148,11 @@ check before midnight Melbourne, as below. A practice run passes it through the 
 1. From the alarm email, run its command: `aws logs tail /aws/lambda/cadence-nightly --since 1h`. Look
    for `run_nightly: strength push failed (exit N)`.
 2. What the exit code means:
-   - `2`: login refused. Fix her stored Speediance login first: put the right `SPEEDIANCE_EMAIL`/
-     `SPEEDIANCE_PASSWORD` in a secret or `.env` that also holds the Turso keys and `CADENCE_CREDS_KEY`, run
-     `python -m backend.account_logins copy-from-secret` (see Stored COROS and Speediance logins), then
-     check the login:
+   - `2`: login refused. She reconnects Speediance in the app (Settings → Connected accounts → Speediance):
+     it signs in live and saves only a login that works and no one else uses. Then check the stored login:
      `aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
-   - `78`: config error. Check that her Speediance login is stored (store it as for `2`), run the login
+     Only if the app can't be used, see the last resort under Stored COROS and Speediance logins.
+   - `78`: config error, e.g. no stored Speediance login. Connect it in the app as for `2`, run the login
      check above, then rerun.
    - `64`/`65`/`127`: a usage error, a refused workout or a missing tool. A rerun fails the same way: it
      needs a code fix and a release. Do the day's workout from Today.
@@ -177,7 +176,7 @@ day still without exercises (one paid call per focus; days that have exercises a
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only --user-id <user id>
 ```
 
-It exits 1 if a focus still fails (`EmptyShortlistError`: run `python -m backend.exercise_catalog` first). Then
+It exits 1 if a focus still fails (`EmptyShortlistError`: run `python -m backend.exercise_catalog --user-id <user id>` first). Then
 rerun that evening's night as above (step 3) to send tomorrow's. `(an exercise isn't on the shortlist)` means the
 shortlist changed after the plan was built: a code fix, not a rerun; do the day's workout from Today.
 
@@ -192,7 +191,7 @@ session's title equals the sent name exactly (the tool's session date is ignored
 prints a count only (`strength: 1 marked done from the machine`, never titles); a failed read prints its type
 and never fails the night. Nights with nothing sent skip the Speediance login.
 
-A local `python -m backend.nightly` now runs the tool too, so her Speediance login must be stored on any
+A local `python -m backend.nightly --user-id <user id>` now runs the tool too, so her Speediance login must be stored on any
 night with a strength day tomorrow; without it the night fails after the sync.
 
 ### Exercise catalogue (`exercise_catalog.py`)
@@ -210,8 +209,8 @@ Refresh it on the Mac (config.yaml isn't in the Lambda zip) when the catalogue o
 accessories change, not nightly:
 
 ```sh
-.venv/bin/python -m backend.exercise_catalog --dry-run   # counts only, saves nothing
-.venv/bin/python -m backend.exercise_catalog             # replaces her saved list
+.venv/bin/python -m backend.exercise_catalog --user-id <user id> --dry-run   # counts only, saves nothing
+.venv/bin/python -m backend.exercise_catalog --user-id <user id>             # replaces her saved list
 ```
 
 It prints counts per accessory and tab, then what it left out: other tabs, bad ids and
@@ -231,8 +230,8 @@ on those days (`strength_workouts.plan_json`, see plan generation); the nightly 
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
 
 ```sh
-.venv/bin/python -m backend.strength_generation --focus legs
-.venv/bin/python -m backend.strength_generation --focus upper_core --speediance-dry-run
+.venv/bin/python -m backend.strength_generation --user-id <user id> --focus legs
+.venv/bin/python -m backend.strength_generation --user-id <user id> --focus upper_core --speediance-dry-run
 ```
 
 `--ease-off` forces an eased session. `--speediance-dry-run` passes it through
@@ -279,17 +278,29 @@ secret inside `with cli_failures(...)`, which turns any `SecretsError` into `err
 Sign-ins never use the secret's `COROS_*`/`SPEEDIANCE_*` login keys: each person's logins are stored
 encrypted in `account_logins` (`backend/account_logins.py`), and `user_credentials(database, secrets,
 user_id)` builds the creds dict every sign-in uses. With no stored login there's no fallback: the night
-fails with `COROS credentials missing`. Set up once:
+fails with `COROS credentials missing`.
 
-1. Make the key and add it to `cadence/prod` and `.env` as `CADENCE_CREDS_KEY`:
+1. Once: make the key and add it to `cadence/prod` and `.env` as `CADENCE_CREDS_KEY`:
    `.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
    Losing it makes every stored login unreadable (connect them again).
-2. With the logins still in the secret, copy them into the only user's row (prints
-   `coros: copied` / `speediance: copied` only; safe to rerun):
-   `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret`
-   (`--dry-run` says what it would copy, `--user-id` picks the person).
-3. After a night has run from the stored logins, remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`,
-   `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and `SPEEDIANCE_REGION` from the secret.
+2. Each person connects (or fixes) their logins in the app: Settings → Connected accounts, or onboarding
+   step 4. The save signs in live and refuses a login that doesn't work or that another person uses.
+3. Keep `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
+   `SPEEDIANCE_REGION` out of the secret and `.env`.
+
+**Last resort (the app can't be used):** `copy-from-secret` stores every login the secret (or, without
+`CADENCE_AWS_SECRET_ID`, `.env`) holds into one person's row, overwriting it, with no live sign-in and no
+"account in use" check. So first make sure the source holds only that person's logins for the service you
+mean to fix (remove any `COROS_*` keys when fixing Speediance, and the other way round), always pass
+`--user-id`, and dry-run first (`would copy` lines only):
+
+```sh
+.venv/bin/python -m backend.account_logins copy-from-secret --user-id <user id> --dry-run
+.venv/bin/python -m backend.account_logins copy-from-secret --user-id <user id>
+```
+
+It prints `coros: copied` / `speediance: copied` / `<service>: not in secret` only. Remove the login keys from
+the source again afterwards.
 
 ## Database (`db.py`)
 
@@ -388,7 +399,7 @@ Every night ends with the calendar sync (`calendar_sync.py`), paused nights incl
 tomorrow plus 6 days, sharing the check's sign-in. A rerun prints `nothing to change`.
 Every finished real sync (not `--dry-run`, not a failed write) stamps `users.coros_synced_at` (UTC).
 A sync failure exits 1 with `COROS write failed` or `COROS sync failed (…)`; today's results
-are already saved, so rerun `python -m backend.calendar_sync`.
+are already saved, so rerun `python -m backend.calendar_sync --user-id <user id>`.
 Tomorrow's strength workout then goes to the GM2 (see "Nightly push to the GM2"); a failed send
 fails the night after the sync. An error reading COROS, asking the coach or saving its change skips the sync
 but still sends the strength workout, then fails the night with that error. When several things fail, the
@@ -497,7 +508,7 @@ removed from COROS. Its first line is `PRACTICE RUN: nothing is saved and COROS 
 
 ```sh
 # On the Mac
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --practice
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --user-id <user id> --practice
 # On AWS (an on-demand run; the 10pm schedule's event can't turn it on)
 aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
   --payload '{"practice_run": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json
@@ -526,8 +537,8 @@ the same database, and `app_api.handle_request` runs the route.
   the request is ignored.
 - **Invited only.** Only a verified login whose email is in `CADENCE_INVITED_EMAILS`
   (any case) is served. Anyone else gets 403 and nothing is written. A missing key refuses
-  everyone. The nightly check, reminders and the command-line tools still expect exactly one
-  user, so keep the list to Jas until per-person COROS and nightly checks ship.
+  everyone. Each invited person gets their own nightly check and reminders; the command-line
+  tools need `--user-id` once there's more than one user.
 - **First `GET /me`** creates the `users` row from the login, for each invited person. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
 - **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM' turns the reminder on; null turns it off and keeps the time, shown as `dailyReminder: false`) and
@@ -601,7 +612,8 @@ The API has one `$default` route, so there's no Terraform change.
    DELETE FROM users WHERE id = 'jas';
    ```
 
-3. Create the account (self sign-up is closed: only an admin makes logins), log in
+3. Create the account (self sign-up is open to invited emails only: sign up in the app, or as an
+   admin as below; `admin-create-user` runs the same invite check, so invite the email first), log in
    and call the server:
 
    ```sh
@@ -826,7 +838,8 @@ Asks Claude for a new multi-week plan for the goal in `backend/config.yaml`
 and prints it week by week. Copy `config.example.yaml` to `config.yaml` first:
 it's gitignored and never ships in the Lambda zip, because it holds age and
 health conditions. Those go to Claude only, and are never printed. Bad settings
-are refused before the paid call. The plan starts next Monday (Melbourne date);
+are refused before the paid call. The plan starts next Monday (Melbourne date), or the Monday
+after when built from 21:00 on a Sunday;
 with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
 `--dry-run` writes nothing (no database, no COROS) and needs only
 `CLAUDE_API_KEY`.
@@ -845,17 +858,17 @@ starts with under 90 s left), so the build stays inside its 900 s Lambda. A fail
 strength call leaves those days with `plan_json` NULL and doesn't fail the plan (the
 nightly check fails the night before such a day; refill with `--strength-only`, see
 "Strength day without exercises"); it needs her exercise shortlist
-(`python -m backend.exercise_catalog`). They aren't shown in the
-app or sent to the GM2 yet. It refuses before the paid call when a plan already
+(`python -m backend.exercise_catalog --user-id <user id>`). Plan and Today show them, and the nightly
+check sends tomorrow's to the GM2 (see "Nightly push to the GM2"). It refuses before the paid call when a plan already
 exists (active or paused) or an old plan still has planned runs or strength days
 from the start date on. The plan's strength workouts ignore that day's recovery and
-cycle, so a build on a bad day doesn't ease every strength day. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
+cycle, so a build on a bad day doesn't ease every strength day. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync --user-id <user id>`.
 The app's build syncs from the plan's first day when it finished past it (asked late Sunday, built after midnight).
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation [--user-id ID]
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only [--user-id ID]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --user-id <user id>
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only --user-id <user id>
 ```
 
 Watch heart-rate bands (LTHR 153, max 169): walk 90–120, easy run 100–135,
@@ -1003,10 +1016,10 @@ after it's resumed). Runna's and Jas's own entries are never listed or removed.
 - **Errors** stop the run; the writes already done are correct, and a rerun finishes.
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.calendar_sync --dry-run
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.calendar_sync --user-id <user id> --dry-run
 ```
 
-`--user-id ID` picks the user (default: the only one). The first line says which
+`--user-id` picks the user (default: the only one; needed with more than one). The first line says which
 database it used (`local` or `turso`). **Check it in the dry run:** if it's `local`
 while you meant Turso (Turso keys missing), the database has no planned runs and the
 sync removes every Cadence entry in the window.
@@ -1030,7 +1043,7 @@ and check the entry is gone.
 ## Fill in older runs' start times and splits (`activity_details_backfill.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.activity_details_backfill [--user-id ID] [--dry-run]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.activity_details_backfill --user-id <user id> [--dry-run]
 ```
 
 A one-off for runs saved before the nightly check saved start times and splits. For every `done`
@@ -1042,7 +1055,7 @@ saved date stays empty and is counted. It prints counts only; `--dry-run` prints
 ## The 5-min benchmark's result (`benchmark_results.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD [--user-id ID] [--dry-run]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD --user-id <user id> [--dry-run]
 ```
 
 The nightly check saves a done benchmark's 5-minute distance in `workouts.benchmark_distance_m`
@@ -1057,8 +1070,8 @@ after the rule is fixed.
 ## Pause and resume (`plan_pause.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_pause pause [--back YYYY-MM-DD]
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_pause resume [--from YYYY-MM-DD]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_pause --user-id <user id> pause [--back YYYY-MM-DD]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_pause --user-id <user id> resume [--from YYYY-MM-DD]
 ```
 
 `--user-id ID` goes before `pause`/`resume` (default: the only user). No AI is called.
@@ -1085,5 +1098,5 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
   skipped and missed rows never move. If the last run now falls after the plan's
   `target_date`, it prints `warning: the plan now ends after its target date`.
 - **COROS write failed** after a pause or resume: the database is already right; rerun
-  `python -m backend.calendar_sync`.
+  `python -m backend.calendar_sync --user-id <user id>`.
 - The streak isn't stored here: completed runs stay as `done` rows for the app to count.
