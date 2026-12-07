@@ -931,6 +931,26 @@ def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_da
     assert ("legs strength workout failed" in err) == (expected_names["2026-11-24"] is None)
 
 
+# Strength days added from the app reuse the workout their focus already has (no paid call); only a focus with no
+# workout yet asks the coach.
+def test_fill_strength_days_copies_a_focus_existing_workout_and_asks_only_for_a_focus_without_one(backend_db):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+    leg_workout = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})
+    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE focus = 'legs'", (leg_workout,))
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")])  # a leg day added in the app
+    client = FakeClient(texts=[json.dumps(sample_upper_core_reply())])
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 18), client)
+
+    assert len(client.calls) == 1, backend_name  # upper/core only
+    rows = _strength_rows(database, user_id)
+    assert rows["2026-11-28"]["plan_json"] == leg_workout
+    assert json.loads(rows["2026-11-26"]["plan_json"])["name"] == "Cadence · Upper body and core"
+
+
 # [A2] Without her shortlist saved, a plan with strength days still builds and syncs; the strength coach isn't paid
 # for (refused before the call) and the strength days are saved without exercises.
 def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_the_strength_coach(

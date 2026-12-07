@@ -612,6 +612,25 @@ def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answ
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
 
 
+def test_adjust_tonight_saves_nothing_when_she_adds_a_strength_day_next_to_its_run_while_the_coach_answered(
+        backend_db):
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+
+    def strength_day_added():
+        database.batch([strength_workout_row(user_id, plan_id, day="2026-11-26", strength_id="added")])
+        database.execute("UPDATE strength_workouts SET created_at = ? WHERE id = 'added'",
+                         ((TUESDAY_NIGHT + timedelta(minutes=2)).isoformat(),))
+
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), RunsDuringCall(strength_day_added, move))
+
+    assert (outcome.ok, outcome.status, outcome.skipped_reason) == (
+        True, "skipped", plan_adjustment.SAVE_CONFLICT_REASON)
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
 def test_adjust_tonight_saves_nothing_when_a_check_in_saves_between_its_last_check_and_its_save(
         backend_db, monkeypatch):
     # The race the re-check can't close: a check-in saves just after it, so the guard inside the save refuses.

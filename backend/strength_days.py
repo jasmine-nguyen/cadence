@@ -11,7 +11,7 @@ from backend.db import Database
 from backend.planned_workouts import plan_week
 
 _STRENGTH_SQL = (
-    "SELECT id, scheduled_date, title, plan_json, status FROM strength_workouts"
+    "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
     " WHERE user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({statuses})"
     " ORDER BY scheduled_date, created_at, id"
 )

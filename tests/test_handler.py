@@ -888,6 +888,34 @@ def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_la
     assert runs == [(check_in_id, date.fromisoformat(melbourne_day(0)))]
 
 
+def test_new_strength_days_start_their_exercises_on_the_plan_build_lambda_with_only_the_plan_id(
+        backend_db, monkeypatch):
+    from backend import plan_generation
+    from backend.handler import api_handler, plan_generation_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
+    invokes = _install_fake_lambda(monkeypatch)
+    monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, claims["sub"], start_date=melbourne_day(0), weeks_total=4)])
+
+    changed = api_handler(_api_event(claims, "POST", "/plan/strength-days", json.dumps({"strengthDays": 1})), None)
+
+    assert changed["statusCode"] == 200
+    assert invokes == [{"FunctionName": "cadence-plan-generation", "InvocationType": "Event",
+                        "Payload": json.dumps({"strength_fill_plan_id": plan_id})}]
+    fills = []
+    monkeypatch.setattr(plan_generation, "fill_strength_days",
+                        lambda database_, creds, id_, today: fills.append((id_, today)))
+    plan_generation_handler(json.loads(invokes[0]["Payload"]), None)
+    assert fills == [(plan_id, date.fromisoformat(melbourne_day(0)))]
+
+
 def _seed_due_reminder(database, token):
     """A person with an easy run on 2026-12-03 and an 18:00 reminder on, to `token`; returns their user id."""
     from tests.support.core_rows import seed_user_with_plan

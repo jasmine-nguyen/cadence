@@ -146,6 +146,12 @@ def _start_check_in(check_in_id: str) -> None:
     _start_worker({"check_in_id": check_in_id})
 
 
+def _start_strength_fill(plan_id: str) -> None:
+    """Start writing a plan's missing strength exercises on the plan build Lambda: the payload holds the plan id
+    only."""
+    _start_worker({"strength_fill_plan_id": plan_id})
+
+
 def _invited_emails(email: str) -> frozenset[str]:
     """The secret's invite list. On a miss the saved secret is dropped and read again once, so an email just added
     to the secret gets in on a warm instance."""
@@ -231,6 +237,7 @@ def api_handler(event, context):
             start_check_in=_start_check_in,
             check_login=_check_login,
             creds_key=secrets_.get("CADENCE_CREDS_KEY", ""),
+            start_strength_fill=_start_strength_fill,
         )
     except (TursoError, SecretsError, sqlite3.Error, AccountLoginsError) as error:
         # the type only: the error's text may hold SQL or response details
@@ -283,8 +290,9 @@ def reminder_handler(event, context):
 
 
 def plan_generation_handler(event, context):
-    """One plan build the app started (`{"run_id": ...}`), or one missed-runs check-in re-plan (`{"check_in_id": ...}`).
-    Progress and outcome go on the run's or check-in's row; logs are fixed text."""
+    """One plan build the app started (`{"run_id": ...}`), one missed-runs check-in re-plan (`{"check_in_id": ...}`),
+    or the exercises for strength days she added (`{"strength_fill_plan_id": ...}`). Progress and outcome go on the
+    run's or check-in's row; logs are fixed text."""
     from backend import plan_generation  # here, so the API's cold start skips COROS and Claude
     from backend.coros_client import MELBOURNE
 
@@ -299,6 +307,9 @@ def plan_generation_handler(event, context):
         from backend import check_in
 
         return run_worker(check_in.run_check_in, check_in_id)
+    fill_plan_id = event.get("strength_fill_plan_id") if isinstance(event, dict) else None
+    if isinstance(fill_plan_id, str) and fill_plan_id:
+        return run_worker(plan_generation.fill_strength_days, fill_plan_id)
     run_id = event.get("run_id") if isinstance(event, dict) else None
     if not isinstance(run_id, str) or not run_id:
         print("plan generation: no run id; nothing was asked", file=sys.stderr)

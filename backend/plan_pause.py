@@ -37,6 +37,8 @@ from backend.secrets import get_secrets
 
 _MELBOURNE = ZoneInfo("Australia/Melbourne")  # not coros_client's: the app server mustn't load COROS code
 NIGHTLY_CHECK_HOUR = 22  # the nightly Scheduler's Melbourne hour (infra/main); change both together
+# A plan build (or a strength-days change) started now may finish its GM2 workouts after tonight's 22:00 nightly check.
+BUILD_ALLOWANCE = timedelta(hours=1)
 LONG_BREAK_DAYS = 14  # days without a run, up to the first run back, that make the coach ease it
 
 

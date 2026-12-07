@@ -144,6 +144,16 @@ def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs an
     )
 
 
+def running_check_in_row(user_id, plan_id, created_at):
+    """A check_ins row still running (a check-in re-plan in progress), started at `created_at` (a datetime)."""
+    stamp = created_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+    return (
+        "INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count, created_at,"
+        " updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)",
+        (new_id(), user_id, plan_id, stamp, stamp),
+    )
+
+
 def feedback_row(user_id, workout_id, felt, note=None):
     return (
         "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
