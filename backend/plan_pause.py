@@ -180,6 +180,12 @@ def earliest_change_day(now: datetime, today: date) -> date:
     return max(resume_first_day(now), today + timedelta(days=1))
 
 
+def still_on_watch(day: date, coros_name: str | None, now: datetime, today: date) -> bool:
+    """Whether a run on `day` the sync put on the watch (`coros_name`) stays there after an app change at `now`: only
+    the nightly sync updates the watch, and it can't reach a day before `earliest_change_day`."""
+    return bool(coros_name) and day < earliest_change_day(now, today)
+
+
 def resume_due(today: date, state: PauseState) -> bool:
     """Whether today is the pause's last day off (or later: a missed night), so tonight resumes the plan."""
     return bool(state.paused and state.paused_on and state.paused_until and today.isoformat() >= state.paused_until)

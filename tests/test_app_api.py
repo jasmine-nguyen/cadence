@@ -944,9 +944,9 @@ def _skip(database, workout_id, body, claims):
     return handle_request(database, "POST", f"/workouts/{workout_id}/skip", claims, body, INVITED)
 
 
-def test_workout_detail_says_todays_run_is_on_the_watch_only_once_synced(backend_db, monkeypatch):
-    # A skip can't take today's entry off the watch (the app server has no COROS login), so the detail says
-    # when today's planned run is already there: dated her local today and synced (coros_name set).
+def test_workout_detail_says_a_synced_run_stays_on_the_watch_today_and_tomorrow_from_22_00(backend_db, monkeypatch):
+    # A skip can't take a synced run off the watch (the app server has no COROS login), so the detail says when the
+    # planned run is already there and before the nightly sync's first day: today, or tomorrow from 22:00.
     database = backend_db[0]
     # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
@@ -975,6 +975,13 @@ def test_workout_detail_says_todays_run_is_on_the_watch_only_once_synced(backend
     skipped = _skip(database, "today", {"reason": "too-busy"}, _claims(sub))
     assert (skipped.status, skipped.body["status"], skipped.body["onWatchToday"]) == (200, "skipped", False)
     assert on_watch_today("today") is False
+
+    # From 22:00 (Wed 22:30 Melbourne) tonight's sync has run: tomorrow's synced run, planned or added, stays too.
+    database.execute(
+        *workout_row(sub, None, day="2026-11-26", workout_id="added-tomorrow", title="Added run",
+                     planned_duration_s=1800, coros_name="Cadence · Added run · 30 min"))
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 25, 11, 30, tzinfo=timezone.utc)))
+    assert (on_watch_today("tomorrow"), on_watch_today("added-tomorrow")) == (True, True)
 
 
 def _status_and_reason(database, workout_id):
@@ -2310,6 +2317,25 @@ def test_she_can_add_a_timed_run_from_the_watchs_first_day_to_a_week_ahead_see_i
     assert {k: today["workout"].get(k) for k in ("id", "title", "date", "minutes", "why", "status", "adHoc")} == {
         "id": last_day_run, "title": "Added run", "date": "2026-12-08", "minutes": 30, "why": None,
         "status": "planned", "adHoc": True}
+
+
+def test_a_changed_retry_of_an_added_run_after_a_lost_reply_is_refused_and_keeps_the_first_run(backend_db, monkeypatch):
+    # The first add saved but its reply was lost; the app retries the same id with another day or length. A 200 with
+    # the first run would tell her the changed one was saved.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc))  # Tue noon
+    run_id = new_id()
+    first = _add_run(database, sub, {"id": run_id, "date": "2026-12-03", "minutes": 30})
+    assert first.status == 200
+
+    for case, changed in [("another day", {"date": "2026-12-04", "minutes": 30}),
+                          ("other minutes", {"date": "2026-12-03", "minutes": 45}),
+                          ("a distance", {"date": "2026-12-03", "distanceKm": 5.0})]:
+        response = _add_run(database, sub, {"id": run_id, **changed})
+        assert (response.status, response.body) == (409, {"error": "id already used for another run"}), case
+    assert _add_run(database, sub, {"id": run_id, "date": "2026-12-03", "minutes": 30}).body == first.body
+    assert database.execute("SELECT scheduled_date, planned_duration_s FROM workouts WHERE id = ?", (run_id,)) == [
+        {"scheduled_date": "2026-12-03", "planned_duration_s": 1800}]
 
 
 def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_plan_today_and_the_run_page(

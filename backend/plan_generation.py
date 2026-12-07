@@ -39,6 +39,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE
 from backend.db import Database, backend_name, connect
+from backend.plan_pause import earliest_change_day
 from backend.plan_validation import strength_focus
 from backend.planned_workouts import planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
@@ -95,8 +96,20 @@ def _target_date(value, start: date, goal_type: str) -> date:
     return target
 
 
-def goal_from_inputs(inputs: dict, today: date) -> dict:
-    """The planner's goal from the settings: next Monday to the target date (or the goal's default length)."""
+BUILD_ALLOWANCE = timedelta(hours=1)  # a build started now may finish after tonight's 22:00 nightly check
+
+
+def plan_start_monday(today: date, now: datetime) -> date:
+    """The first Monday on or after `earliest_change_day` an hour from `now`: so a build from 21:00 Sunday Melbourne
+    starts the Monday after next, since the 22:00 nightly check sends only tomorrow's GM2 workout and tonight's ran
+    before the build wrote it."""
+    first_day = earliest_change_day(now + BUILD_ALLOWANCE, today)
+    return first_day + timedelta(days=-first_day.weekday() % 7)
+
+
+def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
+    """The planner's goal from the settings: `plan_start_monday` to the target date (or the goal's default length).
+    `today` is her local date and `now` the aware time."""
     goal_type = inputs.get("goal")
     if goal_type not in DEFAULT_WEEKS:
         raise PlanInputsError(f"goal must be one of {', '.join(DEFAULT_WEEKS)}")
@@ -115,7 +128,7 @@ def goal_from_inputs(inputs: dict, today: date) -> dict:
     if age is not None and not _is_whole(age, 10, 100):
         raise PlanInputsError("age must be blank or a whole number from 10 to 100")
 
-    start = today + timedelta(days=7 - today.weekday())
+    start = plan_start_monday(today, now)
     target = _target_date(inputs.get("target_date"), start, goal_type)
     return {
         "goal_type": goal_type, "start_date": start.isoformat(), "target_date": target.isoformat(),
@@ -129,7 +142,7 @@ def goal_from_inputs(inputs: dict, today: date) -> dict:
 ONBOARDING_INJURIES = ("knee", "shin", "ankle", "hip")  # the app's choices; its "none" means []
 
 
-def goal_from_onboarding(body, today: date) -> dict:
+def goal_from_onboarding(body, today: date, now: datetime) -> dict:
     """The planner's goal from the app's onboarding answers. Raises PlanInputsError (fixed text) when they can't.
 
     The app sends no target date (the goal's default length) and no health conditions.
@@ -147,7 +160,7 @@ def goal_from_onboarding(body, today: date) -> dict:
         "runs_per_week_now": background.get("runsPerWeekNow"),
         "injuries": [injury for injury in injuries if injury in ONBOARDING_INJURIES],
         "age": profile.get("age"), "health_conditions": [],
-    }, today)
+    }, today, now)
 
 
 class PlanGenerationError(ValueError):
@@ -347,8 +360,9 @@ def main(argv: list[str] | None = None) -> int:
     with cli_failures((PlanInputsError, PlanGenerationError)) as stage:
         if args.strength_only:
             return _fill_strength_workouts(args.user_id)
-        today = datetime.now(MELBOURNE).date()
-        goal = goal_from_inputs(load_plan_inputs(args.config), today)
+        now = datetime.now(timezone.utc)
+        today = now.astimezone(MELBOURNE).date()
+        goal = goal_from_inputs(load_plan_inputs(args.config), today, now)
         print(f"Goal: {goal['goal_type']}, {goal['start_date']} to {goal['target_date']} ({goal['weeks_total']} weeks)")
         secrets = fill_from_env(get_secrets(), ("CLAUDE_API_KEY",))
         if not args.dry_run:  # every refusal comes before the paid call

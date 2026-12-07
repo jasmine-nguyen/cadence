@@ -69,14 +69,14 @@ def cli_path() -> Path:
 def cli_environment(creds: dict[str, str], base_env=os.environ) -> dict[str, str]:
     """The tool's whole environment: basic paths and the token cache, plus her stored Speediance login.
 
-    The token cache moves into a folder named from a hash of the email, so each Speediance account (two people
-    sharing one GM2) signs in with its own cached token and never another's.
+    The token cache (`SPEEDIANCE_TOKEN_CACHE`, else `cadence-speediance/token.json` in the temp folder) moves into a
+    folder named from a hash of the email, so each Speediance account (two people sharing one GM2) signs in with its
+    own cached token and never another's, on the Mac too.
     """
     env = {key: base_env[key] for key in _PASSED_FROM_ENV if key in base_env}
-    if env.get("SPEEDIANCE_TOKEN_CACHE"):
-        cache = Path(env["SPEEDIANCE_TOKEN_CACHE"])
-        account = hashlib.sha256(creds.get("SPEEDIANCE_EMAIL", "").strip().lower().encode()).hexdigest()[:16]
-        env["SPEEDIANCE_TOKEN_CACHE"] = str(cache.parent / account / cache.name)
+    cache = Path(env.get("SPEEDIANCE_TOKEN_CACHE") or Path(tempfile.gettempdir()) / "cadence-speediance" / "token.json")
+    account = hashlib.sha256(creds.get("SPEEDIANCE_EMAIL", "").strip().lower().encode()).hexdigest()[:16]
+    env["SPEEDIANCE_TOKEN_CACHE"] = str(cache.parent / account / cache.name)
     env["SPEEDIANCE_EMAIL"] = creds.get("SPEEDIANCE_EMAIL", "")
     env["SPEEDIANCE_PASSWORD"] = creds.get("SPEEDIANCE_PASSWORD", "")
     env["SPEEDIANCE_REGION"] = creds.get("SPEEDIANCE_REGION") or DEFAULT_REGION
