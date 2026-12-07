@@ -1,11 +1,10 @@
 """The COROS client (`backend/coros_client.py`): one place for COROS reads and writes.
 
-The seam is the `CorosSession` methods and `CorosReader.read`.
+The seam is the `CorosSession` methods.
 Only the system boundary is faked: coros-mcp, as an in-memory calendar put in
 `sys.modules` by the shared fake in `tests/support/`.
 """
 
-import json
 import sys
 from datetime import datetime, timedelta
 
@@ -384,109 +383,47 @@ def test_linked_activity_ids_come_from_todays_cadence_entries_only(monkeypatch):
     assert linked == {"Cadence · Easy run · 30 min": "476193820551"}
 
 
-# --- Reading for the planner (CorosReader) ---------------------------------------------
-
-
-def _ymd(offset):
-    return (melbourne_today() + timedelta(days=offset)).strftime("%Y%m%d")
-
-
-def _read(coros, monkeypatch):
-    from backend.coros_client import CorosReader
-
-    coros.install(monkeypatch)
-    return CorosReader(CREDS["COROS_EMAIL"], CREDS["COROS_PASSWORD"], "us").read(melbourne_today())
-
-
-def test_reader_reads_28_days_and_next_7_without_mobile_login(monkeypatch):
-    coros = FakeCorosCalendar()
-    coros.add_activity(-3, minutes=30, distance_km=2.4, name="Morning run")
-    coros.daily_records = [daily_record(melbourne_today() - timedelta(days=1), sleep_hrv=48.0, baseline=52.0,
-                                        interval_list=None, rhr=58, training_load=31, training_load_ratio=0.9)]
-    coros.add_existing(2, "Easy 30", 1800)
-    coros.add_existing(20, "Later", 1800)  # outside the plan week
-
-    data = _read(coros, monkeypatch)
-
-    assert [(c["region"], c["skip_mobile"]) for c in coros.login_calls] == [("us", True)]
-    assert coros.activity_calls == [(_ymd(-28), _ymd(-1), 1)]
-    assert coros.daily_calls == [(_ymd(-28), _ymd(-1))]
-    assert coros.raw_calls == [(_ymd(1), _ymd(7))]
-    assert data == {
-        "activities": [
-            {"date": melbourne_day(-3),"sport_name": "Running", "minutes": 30, "distance_km": 2.4, "avg_hr": 135,
-             "max_hr": 150, "training_load": 30, "name": "Morning run"}
-        ],
-        "daily": [{"date": melbourne_day(-1),"sleep_hrv": 48.0, "hrv_baseline": 52.0, "hrv_range": None, "rhr": 58,
-                   "training_load": 31, "load_ratio": 0.9}],
-        "planned": [{"date": melbourne_day(2),"name": "Easy 30", "planned_min": 30}],
-        "sleep_available": False,
-    }
-    json.dumps(data)  # JSON-safe
-
-
-def test_reader_names_indoor_runs_and_falls_back_to_workout_for_unnamed_sports(monkeypatch):
-    coros = FakeCorosCalendar()
-    for offset, (sport_type, _) in enumerate(UNNAMED_SPORTS, start=-len(UNNAMED_SPORTS)):
-        coros.add_activity(offset, sport_type=sport_type, name=f"activity {sport_type}")
-
-    data = _read(coros, monkeypatch)
-
-    assert {a["name"]: a["sport_name"] for a in data["activities"]} == {
-        f"activity {sport_type}": name for sport_type, name in UNNAMED_SPORTS
-    }
-
-
-def test_reader_follows_pages_until_total(monkeypatch):
-    coros = FakeCorosCalendar()
-    for _ in range(45):
-        coros.add_activity(-3)
-    data = _read(coros, monkeypatch)
-    assert len(data["activities"]) == 45
-    assert [page for _, _, page in coros.activity_calls] == [1, 2]
-
-
-def test_reader_page_cap_stops_a_runaway_total(monkeypatch):
+def test_listing_activities_stops_at_the_page_cap_on_a_runaway_total(monkeypatch):
     coros = FakeCorosCalendar()
     for _ in range(400):
-        coros.add_activity(-3)
+        coros.add_activity(0)
     coros.reported_total = 10_000
-    data = _read(coros, monkeypatch)
-    assert len(data["activities"]) == 300
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosSession
+
+    activities = CorosSession(CREDS).list_activities(datetime.now(MELBOURNE).date())
+
+    assert len(activities) == 300
     assert len(coros.activity_calls) == 10
 
 
-def test_reader_tolerates_missing_fields_and_sorts_by_date(monkeypatch):
-    coros = FakeCorosCalendar()
-    coros.add_activity(-2, name="run 1")
-    coros.add_activity(-5, name="run 3")
-    coros.add_activity(-1, name="run 2")
-    coros.activities[-1].start_time = None
-    data = _read(coros, monkeypatch)
-    assert [a["name"] for a in data["activities"]] == ["run 2", "run 3", "run 1"]
-    assert data["activities"][0]["date"] is None and data["activities"][0]["distance_km"] is None
-    json.dumps(data)
+def test_listing_joins_entries_to_programs_by_text_or_number_and_falls_back_to_estimated_time(monkeypatch):
+    # Only entries in the window are kept; str and int idInPlan join; estimatedTime is the fallback.
+    def ymd(offset):
+        return (melbourne_today() + timedelta(days=offset)).strftime("%Y%m%d")
 
-
-def test_reader_calendar_window_join_and_estimated_time(monkeypatch):
-    # Only entries in tomorrow..+6 are kept; str and int idInPlan join; estimatedTime is the fallback.
     coros = FakeCorosCalendar()
     coros.raw_schedule = {
         "entities": [
-            {"happenDay": _ymd(7), "idInPlan": "7"},
-            {"happenDay": int(_ymd(1)), "idInPlan": 5},
-            {"happenDay": int(_ymd(0)), "idInPlan": 5},  # today: outside the plan week
-            {"happenDay": int(_ymd(8)), "idInPlan": 5},  # +8: outside
-            {"happenDay": int(_ymd(3)), "idInPlan": 99},  # no program
+            {"happenDay": ymd(7), "idInPlan": "7"},
+            {"happenDay": int(ymd(1)), "idInPlan": 5},
+            {"happenDay": int(ymd(0)), "idInPlan": 5},  # before the window
+            {"happenDay": int(ymd(8)), "idInPlan": 5},  # after it
         ],
-        "programs": [{"idInPlan": "5", "name": "Easy", "duration": 1500},
-                     {"idInPlan": 7, "name": "Long", "estimatedTime": 2700}],
+        "programs": [{"idInPlan": "5", "name": "Cadence · Easy", "duration": 1500},
+                     {"idInPlan": 7, "name": "Cadence · Long", "estimatedTime": 2700}],
     }
-    data = _read(coros, monkeypatch)
-    assert data["planned"] == [
-        {"date": melbourne_day(1), "name": "Easy", "planned_min": 25},
-        {"date": melbourne_day(3), "name": None, "planned_min": None},
-        {"date": melbourne_day(7), "name": "Long", "planned_min": 45},
+    coros.install(monkeypatch)
+
+    from backend.coros_client import CorosSession
+
+    entries = CorosSession(CREDS).list_cadence_workouts(melbourne_today() + timedelta(days=1),
+                                                        melbourne_today() + timedelta(days=7))
+
+    assert entries == [
+        {"date": melbourne_day(1), "name": "Cadence · Easy", "planned_min": 25},
+        {"date": melbourne_day(7), "name": "Cadence · Long", "planned_min": 45},
     ]
 
 

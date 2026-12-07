@@ -180,13 +180,6 @@ def _weekly_split_problems(week: str, workouts: list[dict], run_days: int, stren
     return problems
 
 
-def check_suggested_week(days: list[dict], split) -> list[str]:
-    """Problems with a suggested 7 days for `split` (a WeeklySplit): its run and strength days, never three
-    runs in a row, and no leg strength next to a run."""
-    return (_weekly_split_problems("the week", days, split.run_days, split.strength_days, full=True)
-            + _three_runs_in_a_row_problems(days) + _strength_next_to_run_problems(days))
-
-
 def check_new_plan(reply, goal: dict) -> list[str]:
     """Problems with a new plan for `goal`: its shape, then dates, weeks, the weekly split, hard sessions,
     leg strength and the 10% rule."""

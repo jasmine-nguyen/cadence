@@ -3,9 +3,6 @@
 Uses the community library coros-mcp (as a library), always through its web
 login: the mobile login may log Jas's COROS phone app out.
 
-- `CorosReader.read(today)`: the last 28 days of activities, the daily records
-  (nightly sleep-HRV, its baseline and normal range, resting HR, training load) and the calendar
-  plan for the coming 7 days. Never reads sleep.
 - `CorosSession(creds)`: the calls below, sharing one sign-in (the calendar sync and
   the nightly check use one per run).
 - `CorosSession.list_activities(day)`: the activities completed on a Melbourne date,
@@ -41,8 +38,6 @@ CADENCE_WORKOUT_PREFIX = "Cadence · "
 COROS_RUN_SPORT_TYPE = 100  # coros-mcp rejects wire id 1 for runs
 COROS_HEART_RATE_TARGET = 2  # heart rate, not pace: threshold pace isn't calibrated yet
 LAMBDA_HOME = "/tmp"  # the only writable folder on Lambda
-HISTORY_DAYS = 28
-PLAN_DAYS = 7
 PAGE_SIZE = 30
 MAX_PAGES = 10
 # Sport types coros-mcp doesn't name; add more here as they turn up.
@@ -430,33 +425,3 @@ class CorosSession:
             return len(entities)
 
         return asyncio.run(run())
-
-
-class CorosReader:
-    def __init__(self, email: str, password: str, region: str = "us"):
-        self.email = email
-        self.password = password
-        self.region = region
-
-    def read(self, today: date) -> dict:
-        """Everything the planner needs, as JSON-safe dicts. `today` is Melbourne's date."""
-        return asyncio.run(self._read(_import_coros_api(), today))
-
-    async def _read(self, coros_api, today: date) -> dict:
-        creds = {"COROS_EMAIL": self.email, "COROS_PASSWORD": self.password, "COROS_REGION": self.region}
-        auth = await _web_login(coros_api, creds)
-
-        start, end = _ymd(today - timedelta(days=HISTORY_DAYS)), _ymd(today - timedelta(days=1))
-        activities = await _fetch_activities(coros_api, auth, start, end)
-
-        records = await coros_api.fetch_daily_records(auth, start, end)
-
-        first, last = _ymd(today + timedelta(days=1)), _ymd(today + timedelta(days=PLAN_DAYS))
-        schedule = await coros_api.fetch_schedule_raw(auth, first, last)
-
-        return {
-            "activities": sorted((_activity(a) for a in activities), key=lambda a: a["date"] or ""),
-            "daily": [_daily(r) for r in records],
-            "planned": _planned(schedule, first, last),
-            "sleep_available": False,
-        }

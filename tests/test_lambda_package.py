@@ -116,7 +116,7 @@ def test_build_zips_backend_source_and_linux_arm64_deps_reproducibly_without_loc
         "backend/db.py",
         "backend/nightly.py",
         "backend/workout_planners/claude.py",
-        "backend/prompts/coach_system.md",
+        "backend/prompts/coaching_rules.md",
         "backend/migrations/0001_create_core_tables.sql",
         "backend/config.example.yaml",
         "coros_mcp/__init__.py",
@@ -292,7 +292,7 @@ def test_cli_builds_the_zip_and_reports_both_sizes(tmp_path, monkeypatch, capsys
     out = capsys.readouterr().out
     assert f"Built {output}" in out and "MB zipped" in out and "MB unzipped" in out
     with zipfile.ZipFile(output) as zf:
-        assert "backend/prompts/coach_system.md" in zf.namelist()
+        assert "backend/prompts/coaching_rules.md" in zf.namelist()
 
 
 def test_cli_returns_1_and_explains_when_the_package_is_too_large(tmp_path, monkeypatch, capsys):
