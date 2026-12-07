@@ -390,7 +390,7 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 
 1. [ ] **After release, the next morning.** CloudWatch logs for `cadence-nightly-starter` show one `nightly starter: started [xxxxxxxx]` per person, and `cadence-nightly`'s one `nightly run [xxxxxxxx]: ok · …` per person, with the same codes.
 2. [ ] **Manual runs with two people.** A manual nightly invoke needs `"user_id": "<id>"` in the payload (practice runs and `{"speediance_login_check": true}` too); without it the log says `expected exactly one user`.
-3. [ ] **Commands with two people.** Every command in this file (`backend.nightly`, `backend.week_suggestion`, `backend.calendar_sync`, `backend.plan_pause`, `backend.benchmark_results`, `backend.activity_details_backfill`, `backend.account_logins`, …) needs `--user-id <id>` once there's more than one user (for `plan_pause`, before `pause`/`resume`); without it they exit with `expected exactly one user`.
+3. [ ] **Commands with two people.** Every command in this file (`backend.nightly`, `backend.calendar_sync`, `backend.plan_pause`, `backend.benchmark_results`, `backend.activity_details_backfill`, `backend.account_logins`, …) needs `--user-id <id>` once there's more than one user (for `plan_pause`, before `pause`/`resume`); without it they exit with `expected exactly one user`.
 4. [ ] **Reminders for two people.** With two people's reminders on at different times on a run day, each phone gets its own run's reminder at its own time, once; the `cadence-reminder` log shows `reminder: sent 1` at each.
 
 ## The keyboard never hides a field or the main button (CAD-113)

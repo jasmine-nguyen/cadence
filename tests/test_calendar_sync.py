@@ -6,7 +6,7 @@ in-memory calendar) and Turso (the `backend_db` fixture runs each test on both b
 
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -688,3 +688,11 @@ def test_a_sync_whose_lock_was_taken_over_stops_writing(backend_db, monkeypatch)
 
     assert len(session.list_cadence_workouts(melbourne_today(), melbourne_today() + timedelta(days=7))) == 1
     assert [row["token"] for row in database.execute("SELECT token FROM calendar_sync_locks")] == ["the-other-sync"]
+
+
+def test_plan_dates_cross_month_and_dst_boundaries():
+    # tomorrow plus 6, plain calendar days across the 4 Oct DST change and month end
+    from backend.calendar_sync import plan_dates
+
+    assert plan_dates(date(2026, 9, 28)) == [
+        "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05"]

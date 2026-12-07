@@ -820,40 +820,6 @@ her planned runs to another day of its Mon–Sun plan week; a planned run alread
 - The nightly coach's input carries the last 7 days of ratings and notes (`recent_feedback`, one-offs
   included). Hard is a reason to hold back; Easy alone never makes the plan harder.
 
-## Suggest a week
-
-Reads your COROS data (last 28 days of activities, nightly sleep-HRV, resting
-HR, training load, and what's already on the calendar for the next 7 days),
-asks Claude for a suggested week (tomorrow plus 6 days) and prints it.
-**Nothing is written to COROS.** Sleep isn't used yet.
-
-It asks for the current plan's weekly split (read from the database like the
-nightly check, so it needs a plan: no plan stops with `error: no active plan`).
-Claude picks the weekdays; code then checks the week holds exactly the plan's
-run days, at most its strength days (cross training counts as one, so rest days
-never drop below the split's), never three runs in a row, and no leg strength
-next to a run. A week that fails gets status `invalid` with its problems (no retry).
-
-1. Copy `.env.example` (repo root) to `.env` and fill in `CADENCE_CREDS_KEY` and
-   `CLAUDE_API_KEY`. It signs in to COROS only with her stored login (see Stored COROS
-   and Speediance logins); without it, it exits 1 with a fixed message. Name the
-   Claude key `CLAUDE_API_KEY`, never `ANTHROPIC_API_KEY`. `.env` is gitignored.
-2. From the repo root:
-
-```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.week_suggestion [--user-id ID]
-```
-
-`--user-id ID` picks the person (needed with more than one user).
-
-The keyring setting stops the COROS login trying to use the system keyring.
-It exits 0 with the week, or 1 with the stage (`read` or `plan`) and status
-(`refusal`, `api_error`, `malformed`, `invalid`, `max_tokens`) if something failed.
-
-**Cost:** roughly US$0.13 per suggested week on Claude Opus 5.5 (an estimate).
-
-It runs on the Mac only until the nightly Lambda exists.
-
 ## Plan generation
 
 Asks Claude for a new multi-week plan for the goal in `backend/config.yaml`
@@ -899,7 +865,7 @@ steady 135–148, hard 148–162.
 first reply fails the checks below.
 
 Code counts the weeks (`weeks_between`); Claude follows
-`prompts/coaching_rules.md` (shared with the suggested week) plus
+`prompts/coaching_rules.md` (shared by every Claude call) plus
 `prompts/plan_generation.md`, and replies in the shape `NEW_PLAN_JSON_SCHEMA`
 (`workout_planner.py`) sets. Days not listed are rest days. Every second week
 one run is a `benchmark` ("5-min benchmark": one steady 5-minute step), marked ★ in the preview.

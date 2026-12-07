@@ -6,7 +6,7 @@ How Python in `backend/` and `tests/` is named. Code outlives its card, so every
 
 Name a module with a noun phrase for what it owns, so the name alone says what's inside:
 
-- `week_suggestion.py` (the suggested week), `coros_client.py` (talks to COROS), `secrets.py` (loads credentials).
+- `plan_generation.py` (a new plan), `coros_client.py` (talks to COROS), `secrets.py` (loads credentials).
 - A bare verb (`suggest.py`, `run.py`) or a catch-all (`utils.py`, `helpers.py`) names no owner: pick the thing it produces or wraps instead.
 
 Functions are verb phrases (`get_secrets`, `plan_dates`), constants are `UPPER_SNAKE`, module-private names start with `_`.
@@ -21,7 +21,7 @@ One exception: a comment may name the card that will finish pending work, e.g. `
 
 - One file per module under test, and only one: `tests/test_<module>.py`, e.g. `tests/test_secrets.py` for `backend/secrets.py`. A module in a package takes what it is: `test_claude_planner.py` for `workout_planners/claude.py`.
 - Acceptance, edge-case and adversarial tests all go in that one file. Never add a second file for the same module (`_qa`, `_adversarial`, `_edge_cases`, `_acceptance`).
-- A test lives with the function it calls: a `suggest_week` test goes in `test_week_suggestion.py` even when it checks the Claude request.
+- A test lives with the function it calls: a `generate_plan` test goes in `test_plan_generation.py` even when it checks the Claude request.
 - Fakes and sample data used by more than one file live in `tests/support/`.
 - Test names say what happens and when: `test_local_mode_returns_env_file_credentials_without_aws`.
 

@@ -5,20 +5,17 @@ Seam: `check_new_plan(reply, goal)` and `check_adjustment(reply, situation)`, wh
 problems (empty when the reply passes).
 """
 
-import itertools
 from datetime import date
 
 import pytest
 
 from backend.plan_validation import (
-    check_adjustment, check_check_in, check_new_plan, check_reschedule, check_strength_workout, check_suggested_week,
-    strength_focus,
+    check_adjustment, check_check_in, check_new_plan, check_reschedule, check_strength_workout, strength_focus,
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.workout_detail import SKIP_REASONS
-from backend.weekly_split import MAX_TRAINING_DAYS, WeeklySplit, WeeklySplitError, check_weekly_split
+from backend.weekly_split import WeeklySplit
 from tests.support.plan_goals import sample_goal
-from tests.support.week_plans import PLAN_DATES
 from tests.support.strength_replies import (
     LUTEAL_CYCLE, POOR_RECOVERY, sample_strength_reply, sample_upper_core_reply, strength_request,
 )
@@ -394,26 +391,6 @@ def test_a_new_plan_must_follow_the_goals_weekly_split_and_never_run_three_days_
     problems = check_new_plan(reply, goal)
 
     assert (problems == []) is passes, problems
-
-
-def _splits_the_app_offers():
-    for run_days, strength_days in itertools.product(range(1, MAX_TRAINING_DAYS + 1), range(MAX_TRAINING_DAYS)):
-        try:
-            yield check_weekly_split(run_days, strength_days)
-        except WeeklySplitError:
-            continue
-
-
-# [A1] Every split the app lets Jas save must have at least one suggested week the checks accept; otherwise every
-# paid suggestion for that plan comes back invalid.
-@pytest.mark.parametrize("split", list(_splits_the_app_offers()), ids=lambda split: split.describe())
-def test_every_weekly_split_the_app_offers_has_a_suggested_week_that_passes(split):
-    kinds = [("easy_run", "Easy run"), ("strength", "Upper body and core"), ("rest", "Rest")]
-    for pattern in itertools.product(kinds, repeat=7):
-        days = [{"date": d, "session_type": kind, "title": title} for d, (kind, title) in zip(PLAN_DATES, pattern)]
-        if not check_suggested_week(days, split):
-            return
-    pytest.fail(f"no 7-day week passes for {split.describe()}")
 
 
 def _held(day, session_type="easy_run", week=1):
