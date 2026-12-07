@@ -107,6 +107,8 @@ async function readyToLogIn() {
 let alert: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
+  // Unless a test sets a reply, /me is out of reach (e.g. the re-read after a failed save).
+  mockFetchMe.mockReset().mockRejectedValue(offline());
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
 });
 afterEach(restoreFetch);
@@ -560,6 +562,24 @@ test("[A2] a failed save puts back only the setting it changed, and tells her", 
 });
 
 test.each([
+  ["saved, its reply lost", "mi"],
+  ["not saved", "km"],
+])("a failed save re-reads /me so Settings shows what the server holds: %s", async (_case, held) => {
+  await signedInWith({ units: "km" });
+  mockUpdateMe.mockRejectedValueOnce(new ServerError(504));
+  mockFetchMe.mockResolvedValueOnce(meReply({ units: held }));
+
+  await act(async () => store.saveSettings({ units: "mi" }));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+  expect(mockFetchMe).toHaveBeenCalledTimes(2);
+  expect(store.settings.units).toBe(held);
+  expect(alert).toHaveBeenCalledWith("Couldn't save", "Check your connection and try again.");
+});
+
+test.each([
   [
     "the older save succeeds",
     (a: ReturnType<typeof pending<Me>>) => a.resolve(meReply({ units: "mi" })),
@@ -927,6 +947,8 @@ test.each(
 )("two settings saves (%s; %s) end with the screen showing what the server saved", async (_pair, _order, first, second, firstOk, secondOk) => {
   let server = meReply({ dailyReminder: false, reminderTime: "18:00", shoeThresholdKm: 500 });
   await signedInWith(server);
+  // A failed save's re-read sees what the server holds.
+  mockFetchMe.mockImplementation(async () => server);
   const calls: { patch: SettingsChange; reply: ReturnType<typeof pending<Me>> }[] = [];
   mockUpdateMe.mockImplementation((patch) => {
     const reply = pending<Me>();

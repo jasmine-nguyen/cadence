@@ -52,10 +52,17 @@ export function addRunBody(id: string, date: string, length: RunLength, amount: 
 }
 
 /**
- * What to send: the failed attempt again when nothing changed (a retry after a lost reply never saves a second run),
- * else `next` with its new id (the server refuses a reused id with another day or length).
+ * What to send: `next` with the failed attempt's id when there is one, even with another day or length. That
+ * attempt may have saved with its reply lost: the server then answers a changed retry with 409 'id already used for
+ * another run' instead of saving a second run.
  */
 export function retryOrNewRun(failed: AddRunBody | null, next: AddRunBody): AddRunBody {
-  const sameRun = failed && JSON.stringify({ ...failed, id: '' }) === JSON.stringify({ ...next, id: '' });
-  return sameRun ? failed : next;
+  return failed ? { ...next, id: failed.id } : next;
+}
+
+/** The refusal (409) to show: the earlier try already saved (a retry after a lost reply), or the day can't take it. */
+export function addRunRefusedMessage(code?: string): string {
+  return code === 'id already used for another run'
+    ? "Your earlier try was saved, so this one wasn't. It's on your plan now."
+    : "That day can't take another run. Pick another day.";
 }

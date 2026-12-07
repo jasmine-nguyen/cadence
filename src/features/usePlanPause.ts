@@ -19,7 +19,7 @@ export function resumedMessage(resumedFrom: string, today: string): string {
 
 /**
  * Pause and Resume of the real plan, shared by Settings, Plan and Today. After a change
- * (or a refused one, to show the truth) it reloads Today, then calls `onChanged`.
+ * (or a failed one, to show the truth) it reloads Today, then calls `onChanged`.
  */
 export function usePlanPause(onChanged?: () => void) {
   const { run, busy } = useServerChange(onChanged);

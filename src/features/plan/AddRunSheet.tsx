@@ -3,10 +3,11 @@ import { View, StyleSheet } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { BottomSheet, Button, Chip, SegmentedControl, SheetDismiss, SheetHeader, Text } from '@/components';
 import { Plus } from '@/components/icons';
-import { addRun, AddRunBody } from '@/api/server';
+import { addRun, AddRunBody, ServerError } from '@/api/server';
 import {
   addableDays,
   addRunBody,
+  addRunRefusedMessage,
   DISTANCE_CHOICES,
   MINUTE_CHOICES,
   noDayNote,
@@ -28,7 +29,7 @@ interface AddRunSheetProps {
   lastPlanDay: string;
   /** Her Units setting: distance choices are in it, and sent as km. */
   units: Units;
-  /** After an add (or a refused one), to reload the plan. */
+  /** After an add (or a refused or failed one), to reload the plan. */
   onChanged: () => void;
 }
 
@@ -56,7 +57,7 @@ export function AddRunSheet({
   const [length, setLength] = useState<RunLength>('time');
   const [minutes, setMinutes] = useState(30);
   const [distance, setDistance] = useState(3);
-  // The last attempt that didn't save: an identical retry sends it again, with its id.
+  // The last attempt with no answer (it may have saved): the next one reuses its id, so it can't save twice.
   const failedTry = useRef<AddRunBody | null>(null);
   const { run, busy } = useServerChange(onChanged);
   const chosen = date && days.some((d) => d.date === date) ? date : days[0]?.date;
@@ -70,9 +71,15 @@ export function AddRunSheet({
     failedTry.current = body;
     const ok = await run(
       async () => {
-        await addRun(body);
+        try {
+          await addRun(body);
+        } catch (e) {
+          // The server answered: nothing saved with this id, or the earlier try did. Either way the next add is new.
+          if (e instanceof ServerError && e.status === 409) failedTry.current = null;
+          throw e;
+        }
       },
-      "That day can't take another run. Pick another day.",
+      addRunRefusedMessage,
       "Couldn't add your run. Try again.",
     );
     if (ok) {

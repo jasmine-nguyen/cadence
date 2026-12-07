@@ -118,7 +118,7 @@ interface Store {
 
   /**
    * Show the change straight away and save it to the server. A failed save puts the
-   * old value back and says so; a refused login signs out.
+   * old value back, says so and re-reads `/me` (it may have saved); a refused login signs out.
    */
   saveSettings: (change: Partial<SettingsState>) => Promise<void>;
 }
@@ -289,6 +289,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         done();
         Alert.alert("Couldn't save", 'Check your connection and try again.');
+        // The reply may be lost after the server saved it: show what it holds. A save made meanwhile goes after this
+        // read (its reply is the newer); one already queued replies with the whole profile itself.
+        if (!patchQueue.current || patchQueue.current === settled) {
+          const reread = checkAccount().catch(() => {});
+          patchQueue.current = reread;
+          void reread.then(() => {
+            if (patchQueue.current === reread) patchQueue.current = null;
+          });
+        }
       }
     },
     [putSettings, showServerSettings, signOut, checkAccount],
