@@ -69,7 +69,7 @@ jobs:
       # no native toolchain, no EAS credits or token.
       # iOS only: the app is iPhone-first and has no .ios/.android divergent files. Web is
       # not set up (react-native-web isn't installed), so there is no web export.
-      # expo export refuses an output dir outside the project; dist/ is gitignored.
+      # dist/ is gitignored.
       - name: Build the phone bundle
         run: npx expo export -p ios --output-dir dist
 

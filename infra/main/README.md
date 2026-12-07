@@ -69,7 +69,9 @@ GitHub releases this stack (`.github/workflows/deploy.yml`):
 1. A PR that touches `infra/` or `backend/` (not just `*.md` files, though the
    coach prompts in `backend/prompts/` count) gets a comment, "AWS changes this PR would release". Nothing changes in AWS.
 2. Merging it to `main` releases it: GitHub runs the backend tests, builds the
-   zip fresh on Linux and runs `terraform apply`. No click needed, and that
+   zip fresh on Linux, applies pending database migrations to Turso
+   (`python -m backend.db --require-turso`; a failed one stops the release) and
+   runs `terraform apply`. No click needed, and that
    night's 22:00 run uses it. Red tests release nothing (the PR's preview stops too).
    App-only and docs-only merges release nothing.
 
@@ -117,9 +119,20 @@ the newer release. Otherwise revert, or merge a fix.
 ## Releasing by hand (fallback)
 
 Only when GitHub can't release, and never while a GitHub release is running:
-build the zip (above), then `terraform plan` and `terraform apply` from
-`infra/main`, with the same checks as the preview comment. Set the alert email
-in `infra/main/terraform.tfvars` (gitignored), `alert_email = "you@example.com"`,
+build the zip (above), then apply pending migrations to Turso as the release
+does, from the repo root (Turso keys in your `.env` win over these, so check
+they're prod's or absent):
+
+```sh
+secret=$(aws secretsmanager get-secret-value --secret-id cadence/prod --query SecretString --output text)
+TURSO_DATABASE_URL=$(jq -r '.TURSO_DATABASE_URL // empty' <<<"$secret") \
+TURSO_AUTH_TOKEN=$(jq -r '.TURSO_AUTH_TOKEN // empty' <<<"$secret") \
+  .venv/bin/python -m backend.db --require-turso
+```
+
+It prints `database: turso` then `applied: …` or `up to date`; on an error, stop.
+Then `terraform plan` and `terraform apply` from `infra/main`, with the same
+checks as the preview comment. Set the alert email in `infra/main/terraform.tfvars` (gitignored), `alert_email = "you@example.com"`,
 or `export TF_VAR_alert_email=…`.
 
 ## Run it by hand and read the logs

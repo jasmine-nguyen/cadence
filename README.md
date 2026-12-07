@@ -3,7 +3,7 @@
 A personal running coach that adjusts the plan when life happens. Runna can't do this.
 
 - **Makes a plan** when you set a goal, such as building up to a 5k.
-- **Checks every night** whether yesterday went to plan, and how you've recovered (HRV and resting heart rate).
+- **Checks every night** at 22:00 whether today went to plan, and how you've recovered (HRV and resting heart rate).
 - **Adjusts the next few days** only when something calls for it: a missed run, poor recovery, being sick, or your period coming up (you tell the app).
 - **Sends workouts to your COROS watch**, so you just press start.
 

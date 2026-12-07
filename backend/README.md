@@ -28,16 +28,7 @@ only the daily reminder follows each person's time zone.
 
 ## Setup
 
-`backend/.python-version` pins Python 3.12 (a Lambda-supported runtime), but
-tools like pyenv only pick it up when your shell is inside `backend/`. So create
-the venv with `python3.12` explicitly, from the repo root:
-
-```sh
-python3.12 -m venv backend/.venv
-backend/.venv/bin/pip install -r backend/requirements.txt
-```
-
-To run the tests from this venv too, also install `backend/requirements-dev.txt`.
+Use the root `.venv`: `CLAUDE.md` says how to create it.
 
 `backend/requirements.txt` holds the backend's dependencies only. The root
 `requirements.txt` is for the build-graph tooling; don't mix them.
@@ -47,7 +38,7 @@ To run the tests from this venv too, also install `backend/requirements-dev.txt`
 From the repo root, with the venv's interpreter:
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.nightly [--user-id ID]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly [--user-id ID]
 ```
 
 It needs the person's COROS login stored (see Stored COROS and Speediance logins), and
@@ -58,7 +49,7 @@ It needs the person's COROS login stored (see Stored COROS and Speediance logins
 From the repo root (needs network, pip and Go: `brew install go`):
 
 ```sh
-backend/.venv/bin/python -m backend.lambda_package
+.venv/bin/python -m backend.lambda_package
 ```
 
 It writes `backend/build/cadence-lambda.zip` (gitignored), the file Terraform
@@ -332,7 +323,7 @@ migration stops the release and the old code keeps running. To apply them
 locally, or check the connection, run from the repo root:
 
 ```sh
-backend/.venv/bin/python -m backend.db
+.venv/bin/python -m backend.db
 ```
 
 It prints `database: turso` or `database: local`, then the files it applied or
@@ -508,8 +499,8 @@ removed from COROS. Its first line is `PRACTICE RUN: nothing is saved and COROS 
 # On the Mac
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.nightly --practice
 # On AWS (an on-demand run; the 10pm schedule's event can't turn it on)
-aws lambda invoke --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
-  --payload '{"practice_run": true}' /tmp/out.json && cat /tmp/out.json
+aws lambda invoke --region ap-southeast-2 --function-name cadence-nightly --cli-binary-format raw-in-base64-out \
+  --payload '{"practice_run": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json
 ```
 
 - `would save: N done, M missed, K unplanned run(s)` replaces `saved: …` (no splits are read).
@@ -850,7 +841,7 @@ next to a run. A week that fails gets status `invalid` with its problems (no ret
 2. From the repo root:
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.week_suggestion [--user-id ID]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.week_suggestion [--user-id ID]
 ```
 
 `--user-id ID` picks the person (needed with more than one user).
@@ -1046,7 +1037,7 @@ after it's resumed). Runna's and Jas's own entries are never listed or removed.
 - **Errors** stop the run; the writes already done are correct, and a rerun finishes.
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.calendar_sync --dry-run
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.calendar_sync --dry-run
 ```
 
 `--user-id ID` picks the user (default: the only one). The first line says which
@@ -1073,7 +1064,7 @@ and check the entry is gone.
 ## Fill in older runs' start times and splits (`activity_details_backfill.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.activity_details_backfill [--user-id ID] [--dry-run]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.activity_details_backfill [--user-id ID] [--dry-run]
 ```
 
 A one-off for runs saved before the nightly check saved start times and splits. For every `done`
@@ -1085,7 +1076,7 @@ saved date stays empty and is counted. It prints counts only; `--dry-run` prints
 ## The 5-min benchmark's result (`benchmark_results.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD [--user-id ID] [--dry-run]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD [--user-id ID] [--dry-run]
 ```
 
 The nightly check saves a done benchmark's 5-minute distance in `workouts.benchmark_distance_m`
@@ -1100,8 +1091,8 @@ after the rule is fixed.
 ## Pause and resume (`plan_pause.py`)
 
 ```sh
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause pause [--back YYYY-MM-DD]
-PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring backend/.venv/bin/python -m backend.plan_pause resume [--from YYYY-MM-DD]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_pause pause [--back YYYY-MM-DD]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_pause resume [--from YYYY-MM-DD]
 ```
 
 `--user-id ID` goes before `pause`/`resume` (default: the only user). No AI is called.
