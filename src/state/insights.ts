@@ -45,6 +45,15 @@ export function easyNote(pct: number): { label: string; tone: Tone } {
     : { label: 'A bit hard — ease off', tone: 'caution' };
 }
 
+export type EasyEffort = InsightsReply['easyEffort'];
+
+/** Easy effort's text with no share: no heart-rate values can't fill on the next run; no reason (an older server) is no runs. */
+export function easyLockedNote(easyEffort: EasyEffort): string {
+  return !easyEffort.dataReady && easyEffort.reason === 'no_heart_rate'
+    ? 'Needs your heart-rate values to show easy effort'
+    : 'No easy runs yet this week';
+}
+
 export type Recovery = Extract<InsightsReply['recovery'], { dataReady: true }>;
 
 /** The recovery pill; null readiness (no watch data today or yesterday) gets a muted "No recent data". */

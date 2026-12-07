@@ -36,7 +36,12 @@ test.each([
     "Your runs start again on Mon 5 Oct. Tonight's 10pm watch update has already run, so they start a day later.",
   ],
 ])('resumedMessage %s', (_when, resumedFrom, today, expected) => {
-  expect(resumedMessage(resumedFrom, today)).toBe(expected);
+  expect(resumedMessage(resumedFrom, today, '2026-09-28')).toBe(expected);
+});
+
+// Paused before its first day, nothing moved: the plan starts on its first day, not on the resume day.
+test('resumedMessage for a plan not started yet names its first day', () => {
+  expect(resumedMessage('2026-12-03', '2026-12-01', '2026-12-07')).toBe('Your plan starts on Mon 7 Dec.');
 });
 
 let result: { current: ReturnType<typeof usePlanPause> };
@@ -69,12 +74,17 @@ test('a pause sends the chosen duration, then reloads Today and the screen, with
 });
 
 test('a resume tells her the day her runs start again, then reloads', async () => {
-  mockResume.mockResolvedValueOnce({ ...planReply, today: '2026-12-01', resumedFrom: '2026-12-03' });
+  mockResume.mockResolvedValueOnce({
+    ...planReply,
+    today: '2026-12-01',
+    resumedFrom: '2026-12-03',
+    firstPlanDay: '2026-11-02',
+  });
   const onChanged = await renderPause();
 
   await act(() => result.current.resume());
 
-  expect(alert).toHaveBeenCalledWith('Plan resumed', resumedMessage('2026-12-03', '2026-12-01'));
+  expect(alert).toHaveBeenCalledWith('Plan resumed', resumedMessage('2026-12-03', '2026-12-01', '2026-11-02'));
   expect(mockLoadToday).toHaveBeenCalledTimes(1);
   expect(onChanged).toHaveBeenCalledTimes(1);
 });

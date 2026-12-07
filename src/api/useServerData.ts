@@ -20,13 +20,16 @@ export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const active = useRef(true);
+  // Numbers each load: only the newest one's reply shows, so a slow reload started before a change can't put the old data back.
+  const latest = useRef(0);
   const { signOut } = useStore();
 
   const reload = useCallback(() => {
+    const n = ++latest.current;
     setError(null);
     loadRef.current().then(
       (result) => {
-        if (!active.current) return;
+        if (!active.current || n !== latest.current) return;
         setData(result);
       },
       (e: unknown) => {
@@ -35,7 +38,7 @@ export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
           void signOut();
           return;
         }
-        if (!active.current) return;
+        if (!active.current || n !== latest.current) return;
         setError(e instanceof Error ? e : new Error(String(e)));
       },
     );

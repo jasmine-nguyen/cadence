@@ -6,8 +6,12 @@ import { PauseDuration } from '@/state/types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** "Your runs start again on Thu 3 Dec.", plus the 10pm note when the server started them a day later. */
-export function resumedMessage(resumedFrom: string, today: string): string {
+/**
+ * "Your runs start again on Thu 3 Dec.", plus the 10pm note when the server started them a day later. A plan that
+ * hasn't started yet (paused before its first day: nothing moved) starts on its first day instead.
+ */
+export function resumedMessage(resumedFrom: string, today: string, firstPlanDay: string): string {
+  if (firstPlanDay > resumedFrom) return `Your plan starts on ${weekdayName(firstPlanDay)} ${dayMonth(firstPlanDay)}.`;
   const weekday = weekdayName(resumedFrom);
   const message = `Your runs start again on ${weekday} ${dayMonth(resumedFrom)}.`;
   // Rounded: a daylight-saving change makes a calendar day 23 or 25 hours long.
@@ -38,7 +42,7 @@ export function usePlanPause(onChanged?: () => void) {
     await run(
       async () => {
         const reply = await resumePlan();
-        Alert.alert('Plan resumed', resumedMessage(reply.resumedFrom, reply.today));
+        Alert.alert('Plan resumed', resumedMessage(reply.resumedFrom, reply.today, reply.firstPlanDay));
       },
       "Can't resume this plan from the app.",
       "Couldn't resume your plan. Try again.",

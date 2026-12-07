@@ -62,13 +62,21 @@ export const WATCH_NOT_SYNCED_NOTE = 'Your runs reach your watch at the 10pm syn
 export function planChecklist(runDays: number, watchSynced: boolean | undefined): string[] {
   return [
     'Analysing your running background',
-    'Setting your heart-rate zones',
+    // Not "heart-rate zones": without her heart-rate values the coach writes effort targets instead.
+    'Setting your effort targets',
     `Scheduling around your ${runDays} days`,
     watchSynced === false ? WATCH_NOT_SYNCED_NOTE : 'Syncing to your COROS watch',
   ];
 }
 
-export type PlanGenerationState = 'starting' | 'running' | 'done' | 'failed' | 'planExists' | 'accountsMissing';
+export type PlanGenerationState =
+  | 'starting'
+  | 'running'
+  | 'done'
+  | 'failed'
+  | 'planExists'
+  | 'accountsMissing'
+  | 'checkInRunning';
 
 /**
  * Starts building her plan once, then follows the build every 2s until it's done or failed.
@@ -110,6 +118,7 @@ export function usePlanGeneration() {
       if (e instanceof ServerError && e.code === 'already building') setState('running');
       else if (e instanceof ServerError && e.code === 'plan exists') setState('planExists');
       else if (e instanceof ServerError && e.code === 'accounts not connected') setState('accountsMissing');
+      else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
       else await refused(e);
     }
   }, [onboarding, refused]);

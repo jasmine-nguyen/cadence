@@ -191,8 +191,11 @@ export interface InsightsReply {
   weeklyVolume:
     | Locked
     | { dataReady: true; km: number; lastWeekKm: number; deltaPct: number | null; weeks: [number, number, number] };
-  /** Share of this week's easy-intent running time with an average heart rate in the easy band. */
-  easyEffort: Locked | { dataReady: true; pct: number };
+  /**
+   * Share of this week's easy-intent running time with an average heart rate in the easy band. Locked says why:
+   * no easy run with a heart rate yet this week, or no heart-rate values saved (an older server sends no reason).
+   */
+  easyEffort: (Locked & { reason?: "no_runs" | "no_heart_rate" }) | { dataReady: true; pct: number };
   /** Latest resting HR and HRV of the last 7 days; readiness is null without data today or yesterday. */
   recovery:
     | Locked

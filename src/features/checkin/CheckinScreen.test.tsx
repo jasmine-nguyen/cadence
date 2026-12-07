@@ -3,6 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
 import { ServerError } from '@/api/server';
 import { Button, ServerLoadState } from '@/components';
+import { pending } from '@/test-support/pending';
 // The check-in screen (Expo Router owns app/, so its test lives here).
 import Checkin from '../../../app/checkin';
 
@@ -98,6 +99,27 @@ test('a failed poll says Couldn’t reach Cadence, and Try again shows the re-pl
   } finally {
     jest.useRealTimers();
   }
+});
+
+// Try again tapped twice: the first load's slow reply mustn't replace the newer one's.
+test('an older check-in load that lands after the newer one is ignored', async () => {
+  const older = pending<typeof due>();
+  const newer = pending<typeof running>();
+  mockFetchCheckIn
+    .mockReset()
+    .mockRejectedValueOnce(new ServerError(503))
+    .mockReturnValueOnce(older.promise)
+    .mockReturnValueOnce(newer.promise);
+  const root = await renderCheckin();
+  const retry = root.findByType(ServerLoadState).props.onRetry;
+  act(() => {
+    retry();
+    retry();
+  });
+  await act(async () => newer.resolve(running));
+  await act(async () => older.resolve(due));
+  expect(textIn(root)).toContain('Reshaping your week');
+  expect(textIn(root)).not.toContain('Adjust my plan');
 });
 
 const pressable = (root: TestRenderer.ReactTestInstance, label: string) =>
