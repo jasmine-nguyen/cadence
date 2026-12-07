@@ -25,6 +25,20 @@ export interface PlanView {
   weeks: PlanWeek[];
   /** ISO date: the first day a run can be moved to. */
   earliestChangeDate: string;
+  /**
+   * Runs she added, still to do, from today on. Paused Plan lists them: a pause leaves them on the watch, and a tap
+   * opens one to skip it.
+   */
+  addedRunsAhead: AddedRunRow[];
+}
+
+/** A run she added, as a paused Plan row. */
+export interface AddedRunRow {
+  id: string;
+  weekday: string;
+  date: number;
+  title: string;
+  meta: string;
 }
 
 /** A done run's line, plan or added: "2.0 km · done", else its minutes, else "run". */
@@ -135,7 +149,23 @@ export function toPlanView(reply: PlanReply, units: Units): PlanView {
       days: week.days.map((day) => planDay(day, units)),
     })),
     earliestChangeDate: reply.earliestChangeDate,
+    addedRunsAhead: reply.weeks.flatMap((week) =>
+      week.days.flatMap((day) =>
+        day.extras
+          // Done extras are on Activities; an earlier one still planned can't be skipped any more.
+          .filter((extra) => extra.status !== 'done' && day.date >= reply.today)
+          .map((extra) => {
+            const d = calendarDay(day.date);
+            return { id: extra.id, weekday: WEEKDAYS[d.getDay()], date: d.getDate(), title: extra.title, meta: extraMeta(extra, units) };
+          }),
+      ),
+    ),
   };
+}
+
+/** Paused Plan's on-hold rows: the week's plan runs not yet over (a run she added on a rest day isn't on hold). */
+export function onHoldDays(days: PlanDay[]): PlanDay[] {
+  return days.filter((d) => d.type !== 'rest' && d.id !== null && !isClosed(d.status));
 }
 
 /** Which of Plan's week tabs shows plan week `weekNumber` (Today's "Week N"); null when there's none. */

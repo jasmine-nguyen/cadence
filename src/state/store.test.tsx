@@ -8,6 +8,7 @@ import {
   Me,
   savePushToken,
   ServerError,
+  SettingsChange,
   updateMe,
 } from "@/api/server";
 import {
@@ -16,6 +17,8 @@ import {
   PUSH_TOKEN,
 } from "@/test-support/notifications";
 import { seedSettings } from "@/state/data";
+import { settingsFromMe } from "@/state/settings";
+import type { SettingsState } from "@/state/types";
 import { StoreProvider, useStore } from "@/state/store";
 import { replyWith, restoreFetch } from "@/test-support/cognito";
 import { meReply } from "@/test-support/server";
@@ -886,4 +889,91 @@ test("after a restart with the reminder off, turning it on keeps the time she pi
     dailyReminder: true,
     reminderTime: "7:15 AM",
   });
+});
+
+/** PATCH /me as the server applies it: a null time turns the reminder off and keeps the time. */
+function applyPatch(server: Me, patch: SettingsChange): Me {
+  const next = { ...server, ...patch };
+  if (patch.reminderTime === null) return { ...next, dailyReminder: false, reminderTime: server.reminderTime };
+  if (patch.reminderTime !== undefined) next.dailyReminder = true;
+  return next;
+}
+
+const saved = (s: SettingsState) => ({
+  units: s.units,
+  dailyReminder: s.dailyReminder,
+  reminderTime: s.reminderTime,
+  shoeThresholdKm: s.shoeThresholdKm,
+});
+
+const settingsPairs: [string, Partial<SettingsState>, Partial<SettingsState>][] = [
+  ["reminder on, then a time picked", { dailyReminder: true }, { reminderTime: "7:00 AM" }],
+  ["reminder on, then off", { dailyReminder: true }, { dailyReminder: false }],
+  ["reminder on, then units", { dailyReminder: true }, { units: "mi" }],
+  ["units km→mi, then mi→km", { units: "mi" }, { units: "km" }],
+  ["shoe 650, then 700", { shoeThresholdKm: 650 }, { shoeThresholdKm: 700 }],
+  ["units, then shoe", { units: "mi" }, { shoeThresholdKm: 650 }],
+];
+const outcomes: [string, boolean, boolean][] = [
+  ["the first fails, the second saves", false, true],
+  ["the first saves, the second fails", true, false],
+  ["both save", true, true],
+  ["both fail", false, false],
+];
+test.each(
+  settingsPairs.flatMap(([pair, first, second]) =>
+    outcomes.map(([order, firstOk, secondOk]) => [pair, order, first, second, firstOk, secondOk] as const),
+  ),
+)("two settings saves (%s; %s) end with the screen showing what the server saved", async (_pair, _order, first, second, firstOk, secondOk) => {
+  let server = meReply({ dailyReminder: false, reminderTime: "18:00", shoeThresholdKm: 500 });
+  await signedInWith(server);
+  const calls: { patch: SettingsChange; reply: ReturnType<typeof pending<Me>> }[] = [];
+  mockUpdateMe.mockImplementation((patch) => {
+    const reply = pending<Me>();
+    calls.push({ patch, reply });
+    return reply.promise;
+  });
+
+  let saves!: Promise<void>[];
+  act(() => {
+    saves = [store.saveSettings(first)];
+  });
+  act(() => {
+    saves.push(store.saveSettings(second));
+  });
+  for (const [i, ok] of [firstOk, secondOk].entries()) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const { patch, reply } = calls[i];
+      if (ok) {
+        server = applyPatch(server, patch);
+        reply.resolve(server);
+      } else {
+        reply.reject(offline());
+      }
+      await saves[i];
+    });
+  }
+
+  expect(calls).toHaveLength(2);
+  expect(saved(store.settings)).toEqual(saved(settingsFromMe(server, seedSettings)));
+});
+
+test("a reminder turned on whose reply arrives after sign out doesn't register the phone", async () => {
+  await signedInWith({});
+  jest.clearAllMocks(); // the sign-in's own quiet registration
+  const reply = pending<Me>();
+  mockUpdateMe.mockReturnValueOnce(reply.promise);
+  let save!: Promise<void>;
+  act(() => {
+    save = store.saveSettings({ dailyReminder: true });
+  });
+  await act(async () => store.signOut());
+  jest.clearAllMocks(); // sign out's own token removal
+  await act(async () => {
+    reply.resolve(meReply({ dailyReminder: true, reminderTime: "18:00" }));
+    await save;
+  });
+  expect(notifications.getPermissionsAsync).not.toHaveBeenCalled();
+  expect(mockSavePushToken).not.toHaveBeenCalled();
 });

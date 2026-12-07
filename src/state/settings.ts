@@ -7,6 +7,9 @@ import type { SettingsState } from './types';
 export const DEFAULT_REMINDER_TIME = '18:00';
 /** Shoe replacement threshold when none is saved. */
 export const DEFAULT_SHOE_THRESHOLD_KM = 500;
+/** The settings `PATCH /me` saves. */
+export const SAVED_SETTINGS = ['units', 'dailyReminder', 'reminderTime', 'shoeThresholdKm'] as const;
+export type SavedSetting = (typeof SAVED_SETTINGS)[number];
 
 /** '18:00' → '6:00 PM'. */
 export function displayTime(hhmm: string): string {

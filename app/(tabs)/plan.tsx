@@ -33,7 +33,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
-import { draggable, dropMove, isClosed, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
+import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
@@ -70,6 +70,7 @@ export default function Plan() {
   const [pauseOpen, setPauseOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const router = useRouter();
+  const openAdded = (id: string) => router.push({ pathname: '/workout', params: { id } });
 
   // Today's week card opens Plan on its week (`week` = the plan week number). The param is
   // cleared once used, so tapping it again works and a week chosen here isn't overridden.
@@ -101,7 +102,15 @@ export default function Plan() {
       />
     );
   } else if (paused) {
-    body = <PausedPlan view={view} onResume={resume} busy={busy} onReloadFailed={onReloadFailed} />;
+    body = (
+      <PausedPlan
+        view={view}
+        onResume={resume}
+        busy={busy}
+        onReloadFailed={onReloadFailed}
+        onOpenAdded={openAdded}
+      />
+    );
   } else {
     body = (
       <>
@@ -141,7 +150,7 @@ export default function Plan() {
             days={view.weeks[selected].days}
             earliestChangeDate={view.earliestChangeDate}
             onChanged={result.reload}
-            onOpenAdded={(id) => router.push({ pathname: '/workout', params: { id } })}
+            onOpenAdded={openAdded}
             footer={<Button label="Add a run" variant="outline" onPress={() => setAddOpen(true)} style={styles.addBtn} />}
           />
         )}
@@ -241,17 +250,18 @@ function PausedPlan({
   onResume,
   busy,
   onReloadFailed,
+  onOpenAdded,
 }: {
   view: PlanView;
   onResume: () => void;
   busy: boolean;
+  /** A tap on a run she added opens it (its page can skip it). */
+  onOpenAdded: (id: string) => void;
   /** Set when the latest reload failed: shows the server warning with Try again above the stale plan. */
   onReloadFailed?: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const onHold = view.weeks[view.currentWeekIndex].days.filter(
-    (d) => d.type !== 'rest' && !isClosed(d.status),
-  );
+  const onHold = onHoldDays(view.weeks[view.currentWeekIndex].days);
   return (
     <ScreenScroll contentContainerStyle={[styles.body, styles.pageColumn, { paddingBottom: 100 + insets.bottom }]}>
       {onReloadFailed ? (
@@ -285,24 +295,48 @@ function PausedPlan({
 
       <View style={styles.onHold}>
         {onHold.map((d) => (
-          <View key={d.date} style={styles.onHoldRow}>
-            <View style={styles.dayCol}>
-              <Text variant="overline" weight="700" color="textMuted" style={styles.onHoldWeekday}>
-                {d.weekday}
-              </Text>
-              <Text variant="cardTitle" weight="700" color="textSecondary">
-                {d.date}
-              </Text>
-            </View>
-            <View style={styles.onHoldCard}>
-              <Text variant="bodySmall" weight="600" color="textSecondary">
-                {d.title} · on hold
-              </Text>
-            </View>
-          </View>
+          <PausedRow key={d.date} weekday={d.weekday} date={d.date} text={`${d.title} · on hold`} />
         ))}
       </View>
+
+      {view.addedRunsAhead.length ? (
+        <View style={styles.addedRuns}>
+          <Text variant="overline" color="textMuted">
+            Runs you added · still on your watch
+          </Text>
+          {view.addedRunsAhead.map((r) => (
+            <PausedRow
+              key={r.id}
+              weekday={r.weekday}
+              date={r.date}
+              text={`${r.title} · ${r.meta}`}
+              onPress={() => onOpenAdded(r.id)}
+            />
+          ))}
+        </View>
+      ) : null}
     </ScreenScroll>
+  );
+}
+
+/** A paused Plan row: the day, then its run; `onPress` opens it. */
+function PausedRow({ weekday, date, text, onPress }: { weekday: string; date: number; text: string; onPress?: () => void }) {
+  return (
+    <Pressable style={styles.onHoldRow} onPress={onPress} disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined}>
+      <View style={styles.dayCol}>
+        <Text variant="overline" weight="700" color="textMuted" style={styles.onHoldWeekday}>
+          {weekday}
+        </Text>
+        <Text variant="cardTitle" weight="700" color="textSecondary">
+          {date}
+        </Text>
+      </View>
+      <View style={styles.onHoldCard}>
+        <Text variant="bodySmall" weight="600" color="textSecondary">
+          {text}
+        </Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -750,6 +784,7 @@ const styles = StyleSheet.create({
   resumeBtn: { paddingVertical: 15, borderRadius: radii.input },
   pausedTabs: { flexDirection: 'row', gap: 8, marginTop: 18, opacity: 0.4 },
   onHold: { marginTop: 16, gap: 9, opacity: 0.35 },
+  addedRuns: { marginTop: 22, gap: 9 },
   onHoldRow: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   dayCol: { width: 34, alignItems: 'center' },
   onHoldWeekday: { fontSize: 10, marginBottom: 1 },

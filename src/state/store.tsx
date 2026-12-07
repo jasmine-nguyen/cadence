@@ -22,7 +22,7 @@ import { isOffline, signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, fetchToday, loginRefused, Me, TodayReply, updateMe } from '@/api/server';
 import { forgetPushToken, registerForReminders } from '@/notifications/pushRegistration';
-import { settingsFromMe, settingsPatch } from './settings';
+import { SAVED_SETTINGS, SavedSetting, settingsFromMe, settingsPatch } from './settings';
 
 /**
  * Register this phone for the daily reminder. `ask` (turning the switch on) may show iOS's prompt, and says so
@@ -139,9 +139,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     settingsNow.current = update(settingsNow.current);
     setSettings(settingsNow.current);
   }, []);
-  // Per setting, the newest save's number: only that save may change it when its reply comes back.
-  const saveSeq = useRef(0);
-  const latestSave = useRef<Partial<Record<keyof SettingsState, number>>>({});
+  // The settings as the server last replied (/me or a save), and per setting how many saves are still on their way.
+  const serverSettings = useRef(seedSettings);
+  const pendingSaves = useRef<Partial<Record<SavedSetting, number>>>({});
+  // The server's settings on screen, except those a save still on its way will change (its value stays shown).
+  const showServerSettings = useCallback(
+    (s: SettingsState) => {
+      const next = { ...s };
+      for (const key of SAVED_SETTINGS) {
+        if (!pendingSaves.current[key]) Object.assign(next, { [key]: serverSettings.current[key] });
+      }
+      return next;
+    },
+    [],
+  );
   // Bumped by sign out, so a /me reply that arrives afterwards doesn't fill her settings back in.
   const signOuts = useRef(0);
   // Every sign-out still clearing a login: a log-in waits for them, so they can't clear or revoke the new one.
@@ -180,7 +191,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAuth({ status: 'signedOut', email: '' });
     signOuts.current += 1;
     meApplied.current = false;
-    latestSave.current = {};
+    serverSettings.current = seedSettings;
+    pendingSaves.current = {};
     putSettings(() => seedSettings);
     // The next login on this phone mustn't see her answers or her day.
     setOnboarding(initialOnboarding);
@@ -198,13 +210,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const applyMe = useCallback(
     (me: Me) => {
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
-      putSettings((s) => settingsFromMe(me, s));
+      serverSettings.current = settingsFromMe(me, serverSettings.current);
+      putSettings((s) => showServerSettings({ ...s, corosSyncedAt: me.corosSyncedAt }));
       meApplied.current = true;
       setOnboarding((o) => onboardingFromMe(me, o));
       // Reminder on or off: the server then takes the token off whoever used this phone before (never prompts).
       void registerQuietly(false);
     },
-    [putSettings],
+    [putSettings, showServerSettings],
   );
 
   // Lives here, not in a screen, so it finishes after the start screen redirects away.
@@ -237,27 +250,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         Alert.alert("Couldn't save", 'Check your connection and try again.');
         return;
       }
-      const keys = Object.keys(change) as (keyof SettingsState)[];
-      const previous = settingsNow.current;
-      const mine: Partial<Record<keyof SettingsState, number>> = {};
-      for (const key of keys) {
-        saveSeq.current += 1;
-        mine[key] = saveSeq.current;
-        latestSave.current[key] = saveSeq.current;
-      }
-      // Copy `from`'s value only for the keys this save is still the newest for, so a
-      // slow old reply can't undo a newer change: km→mi (save A) then mi→km (save B),
-      // with A's reply arriving after B's, still ends on km.
-      const ifStillLatest = (from: SettingsState) => (s: SettingsState) => {
-        const next = { ...s };
-        for (const key of keys) {
-          if (latestSave.current[key] === mine[key]) Object.assign(next, { [key]: from[key] });
-        }
-        return next;
-      };
+      // A picked time also turns reminders on (the server's rule), so it's on its way for the switch too.
+      const keys = SAVED_SETTINGS.filter(
+        (key) => key in change || (key === 'dailyReminder' && 'reminderTime' in change),
+      );
+      for (const key of keys) pendingSaves.current[key] = (pendingSaves.current[key] ?? 0) + 1;
 
+      const patch = settingsPatch(change, settingsNow.current.reminderTime);
       putSettings((s) => ({ ...s, ...change }));
-      const patch = settingsPatch(change, previous.reminderTime);
       const started = signOuts.current;
       // Signed out while waiting its turn: send nothing, or it could land on the next person's account.
       const send = () => (signOuts.current === started ? updateMe(patch) : null);
@@ -267,21 +267,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       void settled.then(() => {
         if (patchQueue.current === settled) patchQueue.current = null;
       });
+      // Saves reach the server in order, so once this one settles every setting with no save still on its way
+      // shows the server's value: from this reply, or put back after a failure. km→mi (A) failing while mi→km
+      // (B) is on its way keeps km; a reminder turned on (A, failed) then a time picked (B, saved) ends on.
+      const done = () => {
+        for (const key of keys) pendingSaves.current[key] = (pendingSaves.current[key] ?? 1) - 1;
+        putSettings(showServerSettings);
+      };
       try {
         const reply = await sent;
-        if (!reply) return;
-        putSettings((s) => ifStillLatest(settingsFromMe(reply, s))(s));
+        // Signed out meanwhile: her settings and the counts are already cleared.
+        if (!reply || signOuts.current !== started) return;
+        serverSettings.current = settingsFromMe(reply, serverSettings.current);
+        done();
         if (change.dailyReminder === true) await registerQuietly(true);
       } catch (e) {
+        if (signOuts.current !== started) return;
         if (loginRefused(e)) {
           await signOut();
           return;
         }
-        putSettings(ifStillLatest(previous));
+        done();
         Alert.alert("Couldn't save", 'Check your connection and try again.');
       }
     },
-    [putSettings, signOut, checkAccount],
+    [putSettings, showServerSettings, signOut, checkAccount],
   );
 
   const loadToday = useCallback(async () => {
