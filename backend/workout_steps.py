@@ -71,6 +71,18 @@ def _step_kind_effort(name: str) -> tuple[str, str | None]:
     return words[-1], words[0]
 
 
+def run_step_minutes(steps: list[dict]) -> float:
+    """Running minutes of saved coros-mcp steps: run steps only (walks left out), counting each repeat; a distance
+    step counts 0. What a coach change's running-minutes rules measure a planned run by."""
+    total = 0.0
+    for step in steps:
+        if "repeat" in step:
+            total += step["repeat"] * run_step_minutes(step["steps"])
+        elif _step_kind_effort(str(step.get("name") or ""))[0] == "run":
+            total += step.get("duration_minutes", 0)
+    return total
+
+
 def _display_step(step: dict) -> dict:
     kind, effort = _step_kind_effort(str(step.get("name") or ""))
     if "duration_meters" in step:  # a distance step: metres, no time

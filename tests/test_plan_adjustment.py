@@ -24,7 +24,9 @@ from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, save_adjustment, 
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
-from tests.support.plan_replies import change, easy_run_workout, sample_adjustment, sample_plan, sample_situation
+from tests.support.plan_replies import (
+    change, easy_run_workout, sample_adjustment, sample_plan, sample_situation, walk_run_workout,
+)
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
 
@@ -1147,8 +1149,27 @@ def test_a_check_ins_data_carries_her_strength_days_through_the_day_after_a_shif
     situation = plan_adjustment.build_situation(database, user_id, TUESDAY, DayComparison(outcomes=[], extras=[]),
                                                 check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
 
-    assert situation["check_in"]["runs_from_restart"] == [{"date": "2026-12-06", "duration_min": 30}]
+    assert situation["check_in"]["runs_from_restart"] == [{"date": "2026-12-06", "duration_min": 30, "run_min": 30}]
     assert [day["date"] for day in situation["strength_days"]] == ["2026-12-21"]
+
+
+def test_the_coach_gets_each_planned_runs_running_minutes_from_its_saved_steps_walks_left_out(backend_db):
+    # Tue 24 Nov, plan week 2: this week's Wed 25 and next week's Wed 2 Dec are 30-min walk/runs saved as Cadence
+    # writes them (5 min walk, 6 × (1 min run, 140 s walk), 5 min walk): 6 running minutes each. Every coach-change
+    # time rule counts them, so the coach sees them in `upcoming`, `runs_from_restart` and the restart caps.
+    database, user_id, plan_id, _ = _seeded(backend_db)
+    steps = json.dumps(coros_steps(walk_run_workout(date(2026, 11, 25), 2, 30, 6)["blocks"], None))
+    database.batch([workout_row(user_id, plan_id, day=day, steps_json=steps, planned_duration_s=1800,
+                                session_type="walk_run") for day in ("2026-11-25", "2026-12-02")])
+
+    situation = plan_adjustment.build_situation(database, user_id, TUESDAY, DayComparison(outcomes=[], extras=[]),
+                                                check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
+
+    assert [(item["date"], item["duration_min"], item["run_min"]) for item in situation["upcoming"]] == [
+        ("2026-11-25", 30, 6)]
+    assert situation["check_in"]["runs_from_restart"] == [{"date": "2026-12-02", "duration_min": 30, "run_min": 6}]
+    assert situation["check_in"]["restart_rules"] == {"run_days": 4, "longest_run_min": 30, "week_total_min": 30,
+                                                      "longest_run_run_min": 6, "week_total_run_min": 6}
 
 
 def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_with_nothing_saved(

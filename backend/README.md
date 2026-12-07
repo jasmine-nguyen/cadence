@@ -775,7 +775,8 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   planned total (20% under 60 min), never on a skipped date). A check-in never adds running time, the nightly
   coach's rule: the plan weeks a shift touches (the rest of this one, each restart week) hold no more after it
   (restart runs in, the runs from `restart_from` moved out, changes applied) than those same dates had planned
-  before, a minute allowed for rounding (`runs_from_restart` carries each moved run's minutes). A shift doesn't move strength days, so one whose
+  before, a minute allowed for rounding (`runs_from_restart` carries each moved run's `duration_min` and `run_min`;
+  each cap above holds in running minutes too: `restart_rules` `longest_run_run_min`, `week_total_run_min`). A shift doesn't move strength days, so one whose
   moved runs would land on a strength day or next to a leg day is refused (the coach retries with another shift,
   or 0). Its `changes` then
   stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later
@@ -1023,7 +1024,7 @@ moved run, and the planned runs past the changes' last day through the end of
 that day's plan week) causes no new break of one workout a date, the interval/fartlek
 limit, the weekly split, three runs in a row or leg strength next to a run, and never adds running
 time (a minute allowed for rounding: the plan already rises up to 10% a week, so a change on top could take a
-week past it): Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Each problem names its break (a
+week past it): Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Running minutes = minutes of run steps only (walks excluded), measured from saved steps for planned runs (`run_min`) and from blocks for the coach's runs, exactly as the new-plan 10% rule does. Every coach-change rule that limits time limits running minutes as well as total minutes. Each problem names its break (a
 leg day and the run beside it, a date and its count, a week and its count of hard
 sessions, three run dates), so a break the week already had never hides another of the
 same kind (common after a resume: runs shift, strength days don't); the app's run move

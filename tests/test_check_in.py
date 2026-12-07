@@ -497,7 +497,8 @@ def test_a_check_in_on_a_plan_with_a_goal_date_offers_restart_weeks_from_the_nex
     data = _check_in_data(client.calls[0])
     assert data["allowed_goal_shift_days"] == [0, 7, 14]
     assert data["restart_from"] == "2026-11-30"
-    assert data["restart_rules"] == {"run_days": 4, "longest_run_min": 30, "week_total_min": 120}
+    assert data["restart_rules"] == {"run_days": 4, "longest_run_min": 30, "week_total_min": 120,
+                                     "longest_run_run_min": 30, "week_total_run_min": 120}
     assert data["skipped_dates_in_restart"] == ["2026-12-02"]
     assert "too-busy" not in json.dumps(data)  # a skip's reason never reaches the restart facts
 
@@ -523,7 +524,8 @@ def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
     assert _check_in_data(client.calls[0])["restart_rules"] == {"run_days": 4, "longest_run_min": 25,
-                                                               "week_total_min": 25}
+                                                               "week_total_min": 25, "longest_run_run_min": 25,
+                                                               "week_total_run_min": 25}
 
 
 def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_name_two_weeks_on(
