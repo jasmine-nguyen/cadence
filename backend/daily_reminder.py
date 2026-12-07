@@ -43,13 +43,15 @@ def user_zone(timezone_name: str | None) -> ZoneInfo:
 
 
 def read_due_reminder(database: Database, user_id: str, now: datetime) -> dict | None:
-    """{token, title, body, local_date} when her reminder is due at `now` (aware), else None.
+    """{tokens, title, body, local_date} when her reminder is due at `now` (aware), else None.
 
     Due: the reminder is on, a phone is registered, her local time is in [reminder time, + 15 min), it hasn't gone
     out today, the plan is active (not paused) and today has a planned run (a skipped day has none)."""
     rows = database.execute(
-        "SELECT timezone, reminder_on, reminder_time, push_token, reminder_sent_on FROM users WHERE id = ?", (user_id,))
-    if not rows or not rows[0]["reminder_on"] or not rows[0]["reminder_time"] or not rows[0]["push_token"]:
+        "SELECT timezone, reminder_on, reminder_time, reminder_sent_on FROM users WHERE id = ?", (user_id,))
+    tokens = [row["token"] for row in database.execute(
+        "SELECT token FROM push_tokens WHERE user_id = ? ORDER BY token", (user_id,))]
+    if not rows or not rows[0]["reminder_on"] or not rows[0]["reminder_time"] or not tokens:
         return None
     user = rows[0]
     local_now = now.astimezone(user_zone(user["timezone"]))
@@ -66,14 +68,15 @@ def read_due_reminder(database: Database, user_id: str, now: datetime) -> dict |
         return None
     minutes = planned_minutes(workout)
     title = f"{workout['title']} · {round(minutes)} min" if minutes else workout["title"]
-    return {"token": user["push_token"], "title": title, "body": REMINDER_BODY, "local_date": local_date}
+    return {"tokens": tokens, "title": title, "body": REMINDER_BODY, "local_date": local_date}
 
 
 def send_due_reminder(database: Database, user_id: str, now: datetime, send: Send) -> bool:
-    """Send her reminder through `send` if it's due at `now`; whether it went.
+    """Send her reminder through `send` to each of her phones if it's due at `now`; whether it went.
 
     Claimed before sending, so two runs never both send: a failed send loses that day's reminder rather than
-    doubling it."""
+    doubling it. A failed phone doesn't stop her others; a dead one is forgotten, and the first failure is raised
+    once all were tried."""
     due = read_due_reminder(database, user_id, now)
     if due is None:
         return False
@@ -84,7 +87,16 @@ def send_due_reminder(database: Database, user_id: str, now: datetime, send: Sen
     )
     if not claimed:
         return False
-    send(due["token"], due["title"], due["body"])
+    failure = None
+    for token in due["tokens"]:
+        try:
+            send(token, due["title"], due["body"])
+        except PushError as error:
+            if isinstance(error, DeviceNotRegistered):
+                database.execute("DELETE FROM push_tokens WHERE token = ? AND user_id = ?", (token, user_id))
+            failure = failure or error
+    if failure:
+        raise failure
     return True
 
 
@@ -140,19 +152,16 @@ class ReminderTick:
 
 def send_reminders_now(secrets: dict[str, str], now: datetime | None = None, send: Send = send_expo_push) -> ReminderTick:
     """Send every person's reminder that's due at `now` (default: the current time), each at their own time.
-    One person's failure is recorded and the others still go; a dead token is forgotten."""
+    One person's failure is recorded and the others still go; a dead token is forgotten (`send_due_reminder`)."""
     database = db.connect(secrets)
     now = now or datetime.now(timezone.utc)
-    rows = database.execute("SELECT id FROM users WHERE reminder_on = 1 AND push_token IS NOT NULL"
-                            " AND reminder_time IS NOT NULL ORDER BY id")
+    rows = database.execute("SELECT id FROM users WHERE reminder_on = 1 AND reminder_time IS NOT NULL"
+                            " AND EXISTS (SELECT 1 FROM push_tokens WHERE user_id = users.id) ORDER BY id")
     tick = ReminderTick(sent=0, failed=[])
     for user_id in (row["id"] for row in rows):
         try:
             if send_due_reminder(database, user_id, now, send):
                 tick.sent += 1
-        except DeviceNotRegistered as error:
-            database.execute("UPDATE users SET push_token = NULL WHERE id = ?", (user_id,))
-            tick.failed.append((user_id, type(error).__name__))
         except Exception as error:  # one person's failure never stops the others; the handler reports it
             tick.failed.append((user_id, type(error).__name__))
     return tick
