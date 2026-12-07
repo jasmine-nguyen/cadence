@@ -149,7 +149,7 @@ then rerun the nightly check after 22:00 and before midnight Melbourne, as below
 
 #### Failed strength send: rerun that evening
 
-1. Read the logs: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 1h`. Look
+1. Read the logs: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 3h`. Look
    for `run_nightly: strength push failed (exit N)`, then the `nightly run [xxxxxxxx]: failed` line in the same
    log stream (each person's night is its own invocation): `xxxxxxxx` is the first 8 characters of whose night
    failed. `<user id>` below is the `users.id` starting with it
@@ -349,6 +349,11 @@ It prints `database: turso` or `database: local`, then the files it applied or
 `.env` are taken from the environment; `--require-turso` exits 1 instead of
 falling back to the local file.
 
+With Turso keys in `.env` (the main checkout has them) this applies to **prod**:
+run it there only on `main`. A branch's unmerged migration would land in prod,
+and the release would then skip the reviewed version. Try a new migration in a
+worktree (no `.env`, no `TURSO_*` in the shell), where it goes to the local file.
+
 On Lambda: the package must include `backend/migrations/*.sql`, and the Turso URL
 must be in the secret, or the local fallback fails on Lambda's read-only disk.
 
@@ -465,7 +470,8 @@ and the night still reports the earlier one.
   nothing is saved (`run_nightly: the plan changed while the coach answered; nothing saved`, or
   `run_nightly: the plan was paused while the coach answered; nothing saved`) and the watch still syncs.
   When it's needed and a plan is active, `adjust_tonight` (`plan_adjustment.py`) sends Claude
-  today's outcomes, this plan week so far, the coming 7 days, the recovery summary of the saved
+  today's outcomes, this plan week so far (and yesterday), the coming 7 days, the rest of that plan
+  week plus at least the 2 days after them (`later_in_plan_week`), her strength days, the recovery summary of the saved
   last 7 days (never the raw days; with poor recovery the checks keep the next 3 days easy or rest,
   nothing added or made longer, kind `fatigue`),
   today's life events, today's unplanned runs (date, sport, minutes only) and her skips with
@@ -983,14 +989,22 @@ dates from tomorrow to today + 7, each change fits its action and the coming
 week, every added or changed run has watch steps (as a new plan), only today's missed workouts can be moved
 from today, no strength adds,
 and the week after the changes (counting this plan week so far, today's
-moved run, and the planned runs past the changes' last day through the day after
-that day's plan week ends) causes no new break of one workout a date, the interval/fartlek
-limit, three runs in a row or leg strength next to a run. Run days per week
+moved run, and the planned runs past the changes' last day through the end of
+that day's plan week) causes no new break of one workout a date, the interval/fartlek
+limit, three runs in a row or leg strength next to a run. Every cross-day rule
+sees `RULE_REACH_DAYS` (2, for three runs in a row; a leg day needs 1) either side
+of the days a reply may change, on both edges: the 2 days before tomorrow (today
+and yesterday; on a check-in, which runs during the day, today's planned or done
+runs), the 2 days after the last changeable day even when it ends a plan week (a
+Sunday review, a Sunday check-in, a long break's first week back), the runs and
+leg days either side of a check-in's restart weeks, and for a new plan her done
+runs, added runs and done leg day just before its first Monday
+(`held_before_start`, read at build time). Run days per week
 aren't held for adjustments yet (CAD-76). A failing reply is
 sent back to Claude once with its problems; if it fails again the result is
 `ok: False` with `problems` and no plan: the preview prints them, and the
 nightly check fails the night (see Nightly check). The nightly adjustment and
-check-in calls wait at most 300s each and the SDK never retries, so two calls
+check-in calls wait at most 240 s each, a call and its retry share 300 s, and the SDK never retries, so the calls
 plus the COROS sync and GM2 push fit in the 900s Lambda. A timeout, 429, 5xx or
 connection error is an `api_error` (no retry): the night still syncs the
 unchanged week and fails, so the alarm emails.

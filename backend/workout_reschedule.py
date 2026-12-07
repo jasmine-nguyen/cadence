@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 from backend.db import Database, TursoError, TursoSqlError
 from backend.iso_dates import parse_iso_date
 from backend.plan_pause import earliest_change_day, still_on_watch
-from backend.plan_validation import check_reschedule
+from backend.plan_validation import RULE_REACH_DAYS, check_reschedule
 from backend.planned_workouts import (
     guarded_copy_insert,
     plan_week,
@@ -48,7 +48,8 @@ def _breaks_rules(database: Database, user_id: str, plan_id: str, start: date, o
     """The code of the first week rule the moves newly break, or None. The week's planned and done runs and the
     plan's strength days count, plus two days either side (three runs in a row and leg days across the edges)."""
     monday = plan_week_start(start, origin)
-    first, last = (monday - timedelta(days=2)).isoformat(), (monday + timedelta(days=8)).isoformat()
+    first = (monday - timedelta(days=RULE_REACH_DAYS)).isoformat()
+    last = (monday + timedelta(days=6 + RULE_REACH_DAYS)).isoformat()
     held = read_held_workouts(database, user_id, first, last)
     strength = strength_rule_items(database, user_id, plan_id, start, first, last)
 
