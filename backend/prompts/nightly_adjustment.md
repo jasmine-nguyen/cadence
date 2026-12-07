@@ -14,6 +14,7 @@ The `<nightly_data>` block holds:
 - `later_in_plan_week`: planned workouts after `upcoming` up to the end of that plan week, and always the 2 days after `upcoming` ends even when they're in the next plan week (for run days in a row), which you can't change. Each has `date`, `week` and `session_type`.
 - `strength_days`: her gym strength days from this plan week to the day after the plan week `upcoming` ends in, which you can't change. Each has `date`, `week`, `session_type` (`strength`) and `title`. A title without "upper" or "core" is a leg day: never put a run the day before or after it, and never on a strength day's date.
 - `weekly_split`: the plan's `run_days` and `strength_days` per plan week.
+- `heart_rate`: her `lthr_bpm` and `max_hr_bpm`, or null when they aren't known (see the coaching rules).
 - `recovery`: a summary of her last 7 days of watch signals, already judged in code: `poor` (true when any sign shows), `signs` (any of `hrv_low`: sleep HRV well under her own baseline on 2 of the last 3 nights; `rhr_up`: resting heart rate clearly above her recent average; `load_ratio_high`: a high training load ratio), the counts behind them (`hrv_low_nights` of `hrv_nights_with_data`, `rhr_above_average_bpm`, `load_ratio`; empty when the watch had no data) and `easy_days`, the days from tomorrow to keep easy when `poor`.
 - `cycle` (optional): her menstrual cycle, worked out in code from the period starts she logged: `phase` (`period`, `follicular` or `luteal`), `period_expected_in_days` (0 when it's due or a little late) and, only when her period is expected within 3 days or is in its first 2 days, `easy_days`: the days from tomorrow to keep easy.
 - `life_events`: anything she told the app (e.g. sick, travel).
@@ -96,7 +97,7 @@ Each plan week has at most `weekly_split.run_days` run days and `weekly_split.st
 
 ## WHY TODAY
 
-Every change gets a `reason` of 1–2 sentences, shown to Jas as the WHY TODAY line, e.g. "Shifted from yesterday — no stress, the week still works." Be supportive but honest. Never use generic praise ("Great job!"), and make no medical claims.
+Every change gets a `reason` of 1–2 sentences, shown to her as the WHY TODAY line, e.g. "Shifted from yesterday — no stress, the week still works." Be supportive but honest. Never use generic praise ("Great job!"), and make no medical claims.
 
 If unsure, hold back: no change, or the easier option.
 
@@ -115,7 +116,7 @@ Reply with one JSON object with these fields:
     - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`. A `benchmark` is the plan's 5-min progress check: move or drop it like an easy run, and never turn another run into one.
     - `title`: a short name, e.g. "Easy run 30 min".
     - `duration_min`: total minutes, including the warm-up and cool-down walks.
-    - `hr_target`: a heart-rate target, e.g. "below 140 bpm". Never a pace.
+    - `hr_target`: a heart-rate target from `heart_rate`, e.g. "below 140 bpm"; with `heart_rate` null, an effort target instead, e.g. "easy, conversational". Never a pace.
     - `blocks`: the steps, in order. Each block has `repeat` (1 for once) and `steps`, each with `kind` (`walk` or `run`), `effort` (`easy`, `steady` or `hard`) and `duration_s` (seconds). A run starts and ends with a 5-minute easy walk.
   - `reason`: the WHY TODAY line.
 - `summary`: one or two sentences on tonight's decision, including why nothing changed on a no-change night.

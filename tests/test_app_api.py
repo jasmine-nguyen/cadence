@@ -23,7 +23,7 @@ from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
 from tests.support.core_rows import plan_week_row
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
-from tests.support.core_rows import user_row, workout_row
+from tests.support.core_rows import JAS_BANDS, set_heart_rate, user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
@@ -390,11 +390,13 @@ def test_a_mile_split_near_a_whole_mile_never_reads_dot_zero_zero_or_one_point_z
 
 
 def _jas_with_a_profile(database, monkeypatch, instant):
-    """Freeze the server's clock at `instant` and create Jas's user row through GET /me; returns her sub."""
+    """Freeze the server's clock at `instant` and create Jas's user row through GET /me, with her heart-rate
+    values; returns her sub."""
     db.apply_migrations(database)
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(instant))
     sub = new_id()
     assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
+    set_heart_rate(database, sub)
     return sub
 
 
@@ -849,7 +851,7 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         plan_row(stranger_plan, "someone-else"),
         plan_row(plan_id, sub),
         workout_row(sub, plan_id, day="2026-12-02", workout_id="run-to-open", title="Easy run",
-                    session_type="easy_run", steps_json=json.dumps(coros_steps(planner_blocks)),
+                    session_type="easy_run", steps_json=json.dumps(coros_steps(planner_blocks, JAS_BANDS)),
                     planned_distance_km=2.0),
         workout_row(sub, plan_id, day="2026-11-25", workout_id="done-today", status="done", planned_duration_s=1800),
         workout_row(sub, plan_id, day="2026-11-24", workout_id="past-planned", planned_duration_s=1800),

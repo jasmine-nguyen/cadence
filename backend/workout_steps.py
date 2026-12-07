@@ -1,29 +1,58 @@
-"""Planner blocks (kind, effort, seconds) as coros-mcp watch steps with heart-rate targets."""
+"""Planner blocks (kind, effort, seconds) as coros-mcp watch steps, with heart-rate targets from the person's
+own LTHR and max HR when both are saved."""
 
-# Heart-rate bands (bpm) per effort, from LTHR 153 and max HR 169, kept on the cautious side: walk and easy match
-# Jas's test runs, and steady stays below LTHR (the 5-min benchmark is a steady step). Walks get one band whatever
-# the effort.
-WALK_HR_BPM = (90, 120)
-RUN_HR_BPM = {"easy": (100, 135), "steady": (135, 148), "hard": (148, 162)}
+from backend.db import Database
+from backend.workout_planner import STEP_EFFORTS
+
+# Heart-rate bands as shares of her LTHR (hard's top: of her max HR), kept on the cautious side. LTHR 153 and max 169
+# give walk 90–120, easy 100–135 (both matching Jas's test runs), steady 135–148 (below LTHR: the 5-min benchmark is
+# a steady step) and hard 148–162. Walks get one band whatever the effort.
+_LTHR_SHARES = {"walk": (0.59, 0.785), "easy": (0.655, 0.88), "steady": (0.88, 0.97)}
+_HARD_LOW_LTHR_SHARE, _HARD_HIGH_MAX_HR_SHARE = 0.97, 0.96
 
 
-def _coros_step(step: dict) -> dict:
-    low, high = WALK_HR_BPM if step["kind"] == "walk" else RUN_HR_BPM[step["effort"]]
+def read_heart_rate(database: Database, user_id: str) -> dict | None:
+    """Her saved {"lthr_bpm", "max_hr_bpm"}, or None unless both are set: what the coach gets as `heart_rate`."""
+    rows = database.execute("SELECT lthr_bpm, max_hr_bpm FROM users WHERE id = ?", (user_id,))
+    if not rows or rows[0]["lthr_bpm"] is None or rows[0]["max_hr_bpm"] is None:
+        return None
+    return {"lthr_bpm": rows[0]["lthr_bpm"], "max_hr_bpm": rows[0]["max_hr_bpm"]}
+
+
+def heart_rate_bands(heart_rate: dict | None) -> dict | None:
+    """Watch bands (bpm) for "walk" and each effort from `read_heart_rate`'s values; None without them."""
+    if heart_rate is None:
+        return None
+    lthr = heart_rate["lthr_bpm"]
+    bands = {name: (round(lthr * low), round(lthr * high)) for name, (low, high) in _LTHR_SHARES.items()}
+    bands["hard"] = (round(lthr * _HARD_LOW_LTHR_SHARE), round(heart_rate["max_hr_bpm"] * _HARD_HIGH_MAX_HR_SHARE))
+    return bands
+
+
+def _heart_rate_target(bands: dict | None, band: str) -> dict:
+    """The step's heart-rate keys, or none: without bands COROS gets a time- or distance-only step."""
+    if bands is None:
+        return {}
+    low, high = bands[band]
+    return {"intensity_low": low, "intensity_high": high}
+
+
+def _coros_step(step: dict, bands: dict | None) -> dict:
     return {"name": f"{step['effort'].capitalize()} {step['kind']}", "duration_minutes": step["duration_s"] / 60,
-            "intensity_low": low, "intensity_high": high}
+            **_heart_rate_target(bands, "walk" if step["kind"] == "walk" else step["effort"])}
 
 
-def easy_distance_steps(km: float) -> list[dict]:
+def easy_distance_steps(km: float, bands: dict | None) -> list[dict]:
     """One easy run step over `km`, measured in metres on the watch: the run she adds by distance."""
-    low, high = RUN_HR_BPM["easy"]
-    return [{"name": "Easy run", "duration_meters": round(km * 1000), "intensity_low": low, "intensity_high": high}]
+    return [{"name": "Easy run", "duration_meters": round(km * 1000), **_heart_rate_target(bands, "easy")}]
 
 
-def coros_steps(blocks: list[dict]) -> list[dict]:
-    """coros-mcp steps: a block done once is flattened, a repeated one becomes {"repeat": n, "steps": [...]}."""
+def coros_steps(blocks: list[dict], bands: dict | None) -> list[dict]:
+    """coros-mcp steps with `heart_rate_bands` targets: a block done once is flattened, a repeated one becomes
+    {"repeat": n, "steps": [...]}."""
     steps = []
     for block in blocks:
-        inner = [_coros_step(step) for step in block["steps"]]
+        inner = [_coros_step(step, bands) for step in block["steps"]]
         steps += inner if block["repeat"] == 1 else [{"repeat": block["repeat"], "steps": inner}]
     return steps
 
@@ -32,7 +61,7 @@ def _step_kind_effort(name: str) -> tuple[str, str | None]:
     """The (kind, effort) behind `_coros_step`'s name, e.g. "Easy walk" → ("walk", "easy"). A name it didn't write
     reads as a run with no effort."""
     words = name.lower().split()
-    if len(words) < 2 or words[-1] not in ("run", "walk") or words[0] not in RUN_HR_BPM:
+    if len(words) < 2 or words[-1] not in ("run", "walk") or words[0] not in STEP_EFFORTS:
         return "run", None
     return words[-1], words[0]
 

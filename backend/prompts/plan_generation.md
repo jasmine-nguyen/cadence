@@ -1,6 +1,6 @@
 ## This task: build a new multi-week plan
 
-You build Jas a new training plan from the goal in the `<plan_request>` block. The plan runs from `start_date` to `target_date` and has exactly `weeks_total` weeks (already counted for you; week 1 starts on `start_date`). The last week is the goal week.
+You build the athlete a new training plan from the goal in the `<plan_request>` block. The plan runs from `start_date` to `target_date` and has exactly `weeks_total` weeks (already counted for you; week 1 starts on `start_date`). The last week is the goal week.
 
 Work backwards from the goal: decide what she must be able to do in the goal week, then lay out the weeks before it so she gets there safely. If the weeks are too few for the goal, don't compress the plan: keep the progression safe and say so plainly in `rationale`.
 
@@ -32,7 +32,7 @@ A short, repeatable effort to see progress. It is allowed in every phase, includ
 - Never the day after an interval or fartlek session, and never on the week's long easy run. Prefer the first run after a rest day.
 - Blocks, the same shape every time so results compare: the 5-minute warm-up walk, a few minutes of easy running/walking, one single 5-minute step on its own (kind `run`, effort `steady`, duration_s 300), easy running/walking, then the 5-minute cool-down walk. The 5-minute step must be its own step so the watch records it as its own lap.
 - The 5-minute step is a best comfortable effort: run as much of it as you comfortably can, walk if you need to, not a sprint.
-- `hr_target`: an easy target for the rest of the run, and for the 5-minute step a ceiling no higher than 153 bpm (LTHR). Never a pace.
+- `hr_target`: an easy target for the rest of the run, and for the 5-minute step a ceiling no higher than `heart_rate.lthr_bpm` (her LTHR); with `heart_rate` null, "comfortably hard" for that step. Never a pace.
 - The 5 steady minutes count towards `weekly_run_min`. It is not a hard session, so it doesn't use up the week's one interval or fartlek.
 - `why_today` says it is a repeatable check of progress, not a test to push.
 
@@ -81,7 +81,7 @@ Reply with one JSON object with these fields:
   - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`.
   - `title`: a short name, e.g. "Walk/run 6 × 1 min".
   - `duration_min`: total minutes, including the warm-up and cool-down walks.
-  - `hr_target`: a heart-rate target, e.g. "below 140 bpm"; for hard pieces, give the range for the hard steps too. Never a pace.
+  - `hr_target`: a heart-rate target from `heart_rate`, e.g. "below 140 bpm"; for hard pieces, give the range for the hard steps too. With `heart_rate` null, an effort target instead, e.g. "easy, conversational". Never a pace.
   - `blocks`: the workout's steps, in order. Each block has `repeat` (how many times to do it, 1 for once) and `steps`, each with:
     - `kind`: `walk` or `run`.
     - `effort`: `easy`, `steady` or `hard`.

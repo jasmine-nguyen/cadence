@@ -1,4 +1,4 @@
-"""Runs `speediance-cli`, the Speediance tool (Go) that talks to Jas's Gym Monster 2.
+"""Runs `speediance-cli`, the Speediance tool (Go) that talks to her Gym Monster 2.
 
 On Lambda the tool ships at `bin/speediance-cli` in the zip (`backend/lambda_package.py`); on the
 Mac it's the one on PATH. Locally the tool reads `.env` from the working directory; here it gets

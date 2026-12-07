@@ -16,7 +16,7 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import last_plan_day
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import planned_minutes, read_current_plan
-from backend.workout_steps import coros_steps, easy_distance_steps
+from backend.workout_steps import coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate
 
 ADHOC_TITLE = "Added run"  # not "Easy run": a plan run's watch name could match it on the same day
 ADHOC_SESSION_TYPE = "easy_run"
@@ -96,11 +96,13 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     if database.execute(_LIVE_ADDED_SQL, (user_id, day.isoformat(), run_id)):
         return 409, _CANT_ADD
     unit, amount = length
+    bands = heart_rate_bands(read_heart_rate(database, user_id))
     if unit == "minutes":
-        steps = coros_steps([{"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": amount * 60}]}])
+        steps = coros_steps([{"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": amount * 60}]}],
+                            bands)
         seconds, km = amount * 60, None
     else:
-        steps, seconds, km = easy_distance_steps(amount), None, amount
+        steps, seconds, km = easy_distance_steps(amount, bands), None, amount
     database.execute(
         "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
         " planned_duration_s, planned_distance_km, session_type, status, created_at)"

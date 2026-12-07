@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import db
-from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
+from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, set_heart_rate, user_row, workout_row
 from tests.support.database import TOKEN
 from tests.support.login_claims import login_claims
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
@@ -477,9 +477,10 @@ def test_a_run_whose_repeats_add_up_to_nothing_or_are_malformed_is_skipped(backe
     assert changes.add == [] and coros.add_calls == []
 
 
-def _jas_through_the_app_server(backend_db, monkeypatch):
-    """Jas logged in to the app's server (profile made by GET /me) and a fake COROS calendar: (database, user_id,
-    coros, app), where app(method, path, body) calls the server as her."""
+def _jas_through_the_app_server(backend_db, monkeypatch, heart_rate=True):
+    """Jas logged in to the app's server (profile made by GET /me, her heart-rate values saved unless `heart_rate`
+    is False) and a fake COROS calendar: (database, user_id, coros, app), where app(method, path, body) calls the
+    server as her."""
     from backend.app_api import handle_request
 
     email = "jas@example.test"
@@ -491,6 +492,8 @@ def _jas_through_the_app_server(backend_db, monkeypatch):
         return handle_request(database, method, path, claims, body, frozenset({email}))
 
     assert app("GET", "/me").status == 200
+    if heart_rate:
+        set_heart_rate(database, claims["sub"])
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     return database, claims["sub"], coros, app
@@ -549,8 +552,27 @@ def test_a_run_she_adds_by_distance_goes_on_the_watch_as_an_easy_distance_run_na
     assert sorted(steps_by_name) == sorted(name for _, name in expected)
     assert steps_by_name[five_km_name] == [
         {"name": "Easy run", "duration_meters": 5000, "intensity_low": 100, "intensity_high": 135}]
+    assert {call["intensity_type"] for call in coros.add_calls} == {2}  # a heart-rate run
     assert _coros_names(database, five_km, from_miles) == [name for _, name in expected]
     assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
+
+
+def test_a_run_added_by_someone_without_heart_rate_values_goes_on_the_watch_with_no_heart_rate_target(
+    backend_db, monkeypatch
+):
+    # No LTHR or max HR saved for her: the watch gets time- or distance-only steps, never someone else's bands.
+    from backend.calendar_sync import sync_calendar
+
+    database, user_id, coros, app = _jas_through_the_app_server(backend_db, monkeypatch, heart_rate=False)
+    assert app("POST", "/workouts", {"id": new_id(), "date": melbourne_day(2), "minutes": 30}).status == 200
+    assert app("POST", "/workouts", {"id": new_id(), "date": melbourne_day(3), "distanceKm": 5.0}).status == 200
+
+    sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert sorted((str(call["happen_day"]), call["intensity_type"], json.dumps(call["steps"]))
+                  for call in coros.add_calls) == [
+        (melbourne_day(2).replace("-", ""), 0, json.dumps([{"name": "Easy run", "duration_minutes": 30.0}])),
+        (melbourne_day(3).replace("-", ""), 0, json.dumps([{"name": "Easy run", "duration_meters": 5000}]))]
 
 
 def test_a_distance_run_already_on_the_watch_keeps_its_entry_when_she_switches_units(backend_db, monkeypatch):

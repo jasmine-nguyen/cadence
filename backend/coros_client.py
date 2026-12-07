@@ -1,7 +1,7 @@
 """The COROS client: one place for COROS reads and writes.
 
 Uses the community library coros-mcp (as a library), always through its web
-login: the mobile login may log Jas's COROS phone app out.
+login: the mobile login may log her COROS phone app out.
 
 - `CorosSession(creds)`: the calls below, sharing one sign-in (the calendar sync and
   the nightly check use one per run).
@@ -15,10 +15,10 @@ login: the mobile login may log Jas's COROS phone app out.
   COROS tied to a finished activity (entry name → activity id), so the nightly
   check pairs runs with workouts the way COROS did.
 - `CorosSession.list_cadence_workouts`: Cadence's own calendar entries in a date range.
-- `CorosSession.schedule_run` / `remove_scheduled_workout`: add a heart-rate run on a
-  day, or remove an entry. Listing and removal only match workouts named with
+- `CorosSession.schedule_run` / `remove_scheduled_workout`: add a run on a day (heart-rate
+  targets when its steps carry them, else none), or remove an entry. Listing and removal only match workouts named with
   CADENCE_WORKOUT_PREFIX, by name whatever their type (strength workouts added
-  before strength moved to the GM2 included), so Runna's or Jas's own entries are
+  before strength moved to the GM2 included), so Runna's or her own entries are
   never touched, and a rerun never adds a copy.
 
 Activity names fill coros-mcp's gaps (sport type 101 is "Indoor run") and fall back
@@ -37,6 +37,7 @@ MELBOURNE = ZoneInfo("Australia/Melbourne")
 CADENCE_WORKOUT_PREFIX = "Cadence · "
 COROS_RUN_SPORT_TYPE = 100  # coros-mcp rejects wire id 1 for runs
 COROS_HEART_RATE_TARGET = 2  # heart rate, not pace: threshold pace isn't calibrated yet
+COROS_NO_TARGET = 0  # steps without heart-rate values (a person with no LTHR saved): time or distance only
 LAMBDA_HOME = "/tmp"  # the only writable folder on Lambda
 PAGE_SIZE = 30
 MAX_PAGES = 10
@@ -262,7 +263,7 @@ async def _web_login(coros_api, creds: dict):
         creds["COROS_EMAIL"],
         creds["COROS_PASSWORD"],
         creds.get("COROS_REGION") or "us",
-        skip_mobile=True,  # the mobile login would log Jas's phone app out
+        skip_mobile=True,  # the mobile login would log her phone app out
     )
 
 
@@ -388,13 +389,16 @@ class CorosSession:
         return [entry for entry in asyncio.run(run()) if (entry["name"] or "").startswith(CADENCE_WORKOUT_PREFIX)]
 
     def schedule_run(self, day: date, name: str, steps: list[dict]) -> ScheduledEntry:
-        """Add a heart-rate run on `day` under Cadence's name for it, unless it's already there.
+        """Add a run on `day` under Cadence's name for it, unless it's already there: a heart-rate run when its
+        steps carry heart-rate targets, else one with no target.
 
         Same name on the same day counts as the same run, even if the steps differ:
         to change a run, remove it first.
         """
         coros_api = self._coros_api
         full_name, ymd = cadence_name(name), _ymd(day)
+        flat = [step for item in steps for step in item.get("steps", [item])]
+        intensity_type = COROS_HEART_RATE_TARGET if any("intensity_low" in step for step in flat) else COROS_NO_TARGET
 
         async def run():
             auth = await self._signed_in()
@@ -404,7 +408,7 @@ class CorosSession:
                 ymd,
                 full_name,
                 lambda: coros_api.schedule_workout(
-                    auth, full_name, steps, ymd, sport_type=COROS_RUN_SPORT_TYPE, intensity_type=COROS_HEART_RATE_TARGET
+                    auth, full_name, steps, ymd, sport_type=COROS_RUN_SPORT_TYPE, intensity_type=intensity_type
                 ),
                 "schedule_run",
             )

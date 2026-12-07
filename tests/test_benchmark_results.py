@@ -43,7 +43,7 @@ _REPEAT_STEPS = coros_steps([
                             {"kind": "walk", "effort": "easy", "duration_s": 120}]},
     {"repeat": 1, "steps": [{"kind": "run", "effort": "steady", "duration_s": 300},
                             {"kind": "walk", "effort": "easy", "duration_s": 300}]},
-])
+], None)  # time-only steps (no heart-rate values): the benchmark is found by name and length alone
 _REPEAT_LAPS = [
     {"lapDistance": 0, "type": 1, "lapItemList": [
         {"lapIndex": i + 1, "distance": cm, "time": t}
@@ -61,7 +61,7 @@ _REPEAT_LAPS = [
         (_laps(_set_effort(time=29800)), BENCHMARK_STEPS_JSON, BENCHMARK_EFFORT_M),  # 298 s: within 2 s
         (_REPEAT_LAPS, json.dumps(_REPEAT_STEPS), 904),  # effort counted after the repeat is expanded
         (_laps(), json.dumps(coros_steps([{"repeat": 1, "steps": [
-            {"kind": "run", "effort": "easy", "duration_s": 1260}]}])), None),  # no steady step
+            {"kind": "run", "effort": "easy", "duration_s": 1260}]}], None)), None),  # no steady step
         (_laps(), _TWO_STEADY_STEPS, None),  # two steady steps
         (_laps(lambda laps: laps.pop()), BENCHMARK_STEPS_JSON, None),  # stopped before the cool-down
         (_laps(lambda laps: laps.insert(2, {"lapIndex": 9, "distance": 1000, "time": 600})),

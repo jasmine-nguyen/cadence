@@ -1,12 +1,43 @@
 """Planner blocks as watch steps (`backend/workout_steps.py`).
 
 Flattening, repeat groups, the easy and hard bands and fractional minutes are checked through `save_plan` in
-`tests/test_plan_generation.py`; this covers the bands that sample plan never uses, and saved steps read back as display blocks.
+`tests/test_plan_generation.py`; this covers the bands from a person's own values, the bands that sample plan never
+uses, steps with no heart-rate values, and saved steps read back as display blocks.
 """
 
 import pytest
 
-from backend.workout_steps import block_seconds, coros_steps, step_blocks
+from backend.workout_steps import (
+    block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate, step_blocks,
+)
+from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, new_user, set_heart_rate
+
+
+def test_heart_rate_bands_from_jas_values_are_the_bands_her_watch_always_had():
+    # The fixed bands every saved run was built with before the values were per person.
+    assert heart_rate_bands(JAS_HEART_RATE) == {
+        "walk": (90, 120), "easy": (100, 135), "steady": (135, 148), "hard": (148, 162)}
+
+
+def test_heart_rate_bands_follow_another_persons_own_values():
+    assert heart_rate_bands({"lthr_bpm": 165, "max_hr_bpm": 185}) == {
+        "walk": (97, 130), "easy": (108, 145), "steady": (145, 160), "hard": (160, 178)}
+
+
+def test_no_heart_rate_values_means_no_bands():
+    assert heart_rate_bands(None) is None
+
+
+def test_read_heart_rate_needs_both_values_and_reads_only_that_persons_row(backend_db):
+    database = backend_db[0]
+    jas, partner = new_user(database), new_user(database)
+    set_heart_rate(database, jas)
+
+    assert read_heart_rate(database, jas) == JAS_HEART_RATE
+    assert read_heart_rate(database, partner) is None
+    database.execute("UPDATE users SET lthr_bpm = 160 WHERE id = ?", (partner,))
+    assert read_heart_rate(database, partner) is None  # LTHR alone isn't enough for the hard band
+    assert read_heart_rate(database, "no-such-user") is None
 
 
 # Steady runs (the 5-min benchmark) stay below LTHR 153; a walk keeps the walking band whatever its effort.
@@ -17,8 +48,21 @@ from backend.workout_steps import block_seconds, coros_steps, step_blocks
 def test_coros_steps_gives_each_effort_its_heart_rate_band(kind, effort, name, low, high):
     blocks = [{"repeat": 1, "steps": [{"kind": kind, "effort": effort, "duration_s": 300}]}]
 
-    assert coros_steps(blocks) == [{"name": name, "duration_minutes": 5, "intensity_low": low, "intensity_high": high}]
+    assert coros_steps(blocks, JAS_BANDS) == [
+        {"name": name, "duration_minutes": 5, "intensity_low": low, "intensity_high": high}]
     assert block_seconds(blocks) == 300
+
+
+def test_steps_without_heart_rate_values_carry_only_their_name_and_length():
+    blocks = [{"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
+              {"repeat": 2, "steps": [{"kind": "run", "effort": "hard", "duration_s": 60}]}]
+
+    assert coros_steps(blocks, None) == [
+        {"name": "Easy walk", "duration_minutes": 5},
+        {"repeat": 2, "steps": [{"name": "Hard run", "duration_minutes": 1}]}]
+    assert easy_distance_steps(2.5, None) == [{"name": "Easy run", "duration_meters": 2500}]
+    assert easy_distance_steps(2.5, JAS_BANDS) == [
+        {"name": "Easy run", "duration_meters": 2500, "intensity_low": 100, "intensity_high": 135}]
 
 
 def _block(*steps, repeat=1):
@@ -29,17 +73,22 @@ def _block(*steps, repeat=1):
 # tests/test_app_api.py; these are the shapes it doesn't use.
 @pytest.mark.parametrize("steps, expected", [
     # A single easy run is plain: warm-up and cool-down need 2+ items.
-    (coros_steps([_block(("run", "easy", 1800))]),
+    (coros_steps([_block(("run", "easy", 1800))], JAS_BANDS),
      [{"header": "plain", "repeat": 1,
        "steps": [{"kind": "run", "effort": "easy", "durationS": 1800, "hrLow": 100, "hrHigh": 135}]}]),
     # Benchmark-shaped: walk, steady run, walk. The middle run stays plain.
-    (coros_steps([_block(("walk", "easy", 300)), _block(("run", "steady", 300)), _block(("walk", "easy", 300))]),
+    (coros_steps([_block(("walk", "easy", 300)), _block(("run", "steady", 300)), _block(("walk", "easy", 300))],
+                 JAS_BANDS),
      [{"header": "warmup", "repeat": 1,
        "steps": [{"kind": "walk", "effort": "easy", "durationS": 300, "hrLow": 90, "hrHigh": 120}]},
       {"header": "plain", "repeat": 1,
        "steps": [{"kind": "run", "effort": "steady", "durationS": 300, "hrLow": 135, "hrHigh": 148}]},
       {"header": "cooldown", "repeat": 1,
        "steps": [{"kind": "walk", "effort": "easy", "durationS": 300, "hrLow": 90, "hrHigh": 120}]}]),
+    # A step with no heart-rate values reads back with no band.
+    (coros_steps([_block(("run", "easy", 600))], None),
+     [{"header": "plain", "repeat": 1,
+       "steps": [{"kind": "run", "effort": "easy", "durationS": 600, "hrLow": None, "hrHigh": None}]}]),
     # A step name Cadence didn't write reads as a run with no effort.
     ([{"name": "Tempo", "duration_minutes": 1.5, "intensity_low": 140, "intensity_high": 150}],
      [{"header": "plain", "repeat": 1,

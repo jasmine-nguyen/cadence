@@ -2,7 +2,7 @@
 
 For tomorrow plus 6 days (Melbourne), the `workouts` rows with status 'planned' (of an active
 plan, or ad-hoc) are the desired calendar. Only entries named `Cadence · …` are listed or
-removed, so Runna's and Jas's own entries are never touched. Removals go first, then adds,
+removed, so Runna's and her own entries are never touched. Removals go first, then adds,
 and a second run right after writes nothing.
 
 An entry's name is `Cadence · <title> · <N> min` (N = total step minutes), or `· <N> km` (or `mi`, her

@@ -12,7 +12,7 @@ from backend.plan_validation import HARD_SESSION_TYPES
 from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts
 from backend.recovery_signals import read_daily_signals, summarise_recovery
 from backend.running_shoes import read_current_shoe, shoe_km
-from backend.workout_steps import RUN_HR_BPM
+from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 RECOVERY_MIN_NIGHTS = 3  # saved days with resting HR or HRV before the recovery card unlocks
 _NOT_EASY_INTENT = (*HARD_SESSION_TYPES, "benchmark")  # meant to be hard: left out of the easy share
@@ -72,15 +72,19 @@ def _weekly_volume(database: Database, user_id: str, today: date, monday: date) 
 
 
 def _easy_effort(database: Database, user_id: str, today: date, monday: date) -> dict:
-    """Share of this week's easy-intent running time whose average heart rate is within the easy band. Hard
-    sessions, benchmarks and runs without a heart rate or duration are left out."""
+    """Share of this week's easy-intent running time whose average heart rate is within her easy band. Hard
+    sessions, benchmarks and runs without a heart rate or duration are left out; locked without her heart-rate
+    values."""
+    bands = heart_rate_bands(read_heart_rate(database, user_id))
+    if bands is None:
+        return _LOCKED
     runs = [row for row in read_done_runs(database, user_id, monday.isoformat(), today.isoformat())
             if row["session_type"] not in _NOT_EASY_INTENT
             and row["actual_avg_hr"] is not None and row["actual_duration_s"]]
     if not runs:
         return _LOCKED
     total = sum(row["actual_duration_s"] for row in runs)
-    easy = sum(row["actual_duration_s"] for row in runs if row["actual_avg_hr"] <= RUN_HR_BPM["easy"][1])
+    easy = sum(row["actual_duration_s"] for row in runs if row["actual_avg_hr"] <= bands["easy"][1])
     return {"dataReady": True, "pct": round(100 * easy / total)}
 
 

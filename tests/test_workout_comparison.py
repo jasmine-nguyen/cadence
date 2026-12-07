@@ -93,7 +93,7 @@ CASES = [
      [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, [], True),
     # A run she added by distance: watch steps in metres, no minutes, so it's scored on distance.
     ("added distance run, 60% of it done",
-     [_planned("w1", steps=easy_distance_steps(5.0), distance_km=5.0, plan_id=None, coros_name=EASY)],
+     [_planned("w1", steps=easy_distance_steps(5.0, None), distance_km=5.0, plan_id=None, coros_name=EASY)],
      [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, [], False),
     # Walk-run: 5 + 6 × (1 + 2) + 5 = 28 planned minutes; 20 is under 80% of that.
     ("walk-run minutes include repeat groups", [_planned("w1", steps=walk_run_steps(6))],

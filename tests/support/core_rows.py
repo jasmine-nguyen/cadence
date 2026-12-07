@@ -6,6 +6,7 @@ import uuid
 from datetime import timezone
 
 from backend import db
+from backend.workout_steps import heart_rate_bands
 
 CREATED_AT = "2026-11-19T10:00:00+00:00"
 DAY = "2026-11-20"
@@ -20,6 +21,17 @@ def user_row(user_id):
         "INSERT INTO users (id, email, created_at) VALUES (?, ?, ?)",
         (user_id, f"{user_id}@example.test", CREATED_AT),
     )
+
+
+# The heart-rate values her bands were first built from (`backend/workout_steps.py`), saved on Jas's row.
+JAS_HEART_RATE = {"lthr_bpm": 153, "max_hr_bpm": 169}
+JAS_BANDS = heart_rate_bands(JAS_HEART_RATE)
+
+
+def set_heart_rate(database, user_id, heart_rate=JAS_HEART_RATE):
+    """Save `heart_rate` ({lthr_bpm, max_hr_bpm}) on the user's row, as the README's runbook does."""
+    database.execute("UPDATE users SET lthr_bpm = ?, max_hr_bpm = ? WHERE id = ?",
+                     (heart_rate["lthr_bpm"], heart_rate["max_hr_bpm"], user_id))
 
 
 def plan_row(plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16", weeks_total=8, **columns):

@@ -30,8 +30,8 @@ def test_new_plan_request_carries_the_coaching_rules_and_the_plan_shape_and_fenc
     request = ClaudePlanner(client=None).build_plan_request(PLAN_GOAL)
     system = request["system"]
 
-    # Shared athlete rules, the same ones the nightly coach follows.
-    assert "LTHR" in system and "153" in system and "169" in system
+    # Shared athlete rules, the same ones the nightly coach follows: her heart rate comes from the request.
+    assert "LTHR" in system and "`heart_rate`" in system and "`lthr_bpm`" in system and "`max_hr_bpm`" in system
     assert "Never give pace targets" in system
     # Plan-making rules.
     assert "10%" in system
@@ -72,7 +72,7 @@ def test_adjustment_request_carries_the_coaching_rules_and_the_reply_shape_and_f
     system = request["system"]
 
     # Shared athlete rules.
-    assert "LTHR" in system and "153" in system
+    assert "LTHR" in system and "`heart_rate`" in system
     assert "Never give pace targets" in system
     assert "Sleep data is not available" in system
     # Nightly rules: default no change, cycle, recovery, Sunday review; the data block is named as untrusted.
@@ -109,7 +109,18 @@ def test_new_plan_request_allows_a_benchmark_session_and_carries_the_benchmark_r
     assert "allowed in every phase" in system
     # Beginner effort: one steady 5-minute step, best comfortable effort, capped at LTHR.
     assert "best comfortable effort" in system and "not a sprint" in system
-    assert "no higher than 153 bpm" in system
+    assert "no higher than `heart_rate.lthr_bpm`" in system
+
+
+def test_no_prompt_names_one_person_or_her_heart_rate_and_unknown_values_ask_for_effort_targets():
+    planner = ClaudePlanner(client=None)
+    systems = [planner.build_plan_request(PLAN_GOAL)["system"], planner.build_adjustment_request(NIGHT)["system"],
+               planner.build_check_in_request(dict(NIGHT, check_in={}))["system"],
+               claude._system_prompt("strength_generation")]
+
+    for system in systems:
+        assert "Jas" not in system and "153" not in system and "169" not in system
+        assert "When `heart_rate` is null or missing" in system and "never write a bpm figure" in system
 
 
 def test_check_in_request_adds_the_check_in_rules_and_shape_to_the_nightly_ones_and_fences_her_reason():
