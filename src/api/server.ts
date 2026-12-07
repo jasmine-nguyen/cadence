@@ -163,10 +163,18 @@ export function updateMe(change: SettingsChange): Promise<Me> {
   });
 }
 
-/** Register this phone for the daily reminder (an Expo push token), or null to stop them (sign out). */
-export function savePushToken(token: string | null): Promise<void> {
+/** Register this phone for the daily reminder (its Expo push token). */
+export function savePushToken(token: string): Promise<void> {
   return serverFetch<void>("/me/push-token", {
     method: "PUT",
+    body: JSON.stringify({ token }),
+  });
+}
+
+/** Stop reminders to this phone only (sign out): her other phones keep theirs. */
+export function forgetPhonePushToken(token: string): Promise<void> {
+  return serverFetch<void>("/me/push-token/forget", {
+    method: "POST",
     body: JSON.stringify({ token }),
   });
 }

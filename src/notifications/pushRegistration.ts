@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
-import { savePushToken } from '@/api/server';
+import { forgetPhonePushToken, savePushToken } from '@/api/server';
 
 /**
  * The daily reminder on this phone: the server sends it through Expo's push service to the token saved here.
@@ -27,18 +27,22 @@ export async function registerForReminders({ ask }: { ask: boolean }): Promise<'
   let { granted, canAskAgain } = await Notifications.getPermissionsAsync();
   if (!granted && ask && canAskAgain) ({ granted } = await Notifications.requestPermissionsAsync());
   if (!granted) return 'denied';
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
-  const { data } = await Notifications.getExpoPushTokenAsync({ projectId });
-  await savePushToken(data);
+  await savePushToken(await phonePushToken());
   return 'registered';
+}
+
+async function phonePushToken(): Promise<string> {
+  const projectId = Constants.expoConfig?.extra?.eas?.projectId as string | undefined;
+  return (await Notifications.getExpoPushTokenAsync({ projectId })).data;
 }
 
 /** How long sign out waits for the server to forget this phone: the login is revoked after it, and a log-in waits too. */
 const FORGET_WAIT_MS = 5000;
 
 /**
- * Stop reminders to this phone (sign out). Settles after FORGET_WAIT_MS at most; a slower call carries on in the
- * background, and the next person's sign-in moves the token to their account anyway.
+ * Stop reminders to this phone (sign out): the server forgets only this phone's token, never prompting; with no
+ * permission or no token there's nothing to forget. Settles after FORGET_WAIT_MS at most; a slower call carries on
+ * in the background, and the next person's sign-in moves the token to their account anyway.
  */
 export async function forgetPushToken(): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,10 +50,15 @@ export async function forgetPushToken(): Promise<void> {
     timer = setTimeout(resolve, FORGET_WAIT_MS);
   });
   try {
-    await Promise.race([savePushToken(null), waited]);
+    await Promise.race([forgetThisPhone(), waited]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function forgetThisPhone(): Promise<void> {
+  if (!(await Notifications.getPermissionsAsync()).granted) return;
+  await forgetPhonePushToken(await phonePushToken());
 }
 
 /**

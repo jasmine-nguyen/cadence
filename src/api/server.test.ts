@@ -3,6 +3,7 @@ import {
   fetchCheckIn,
   fetchMe,
   fetchPlanGeneration,
+  forgetPhonePushToken,
   loginRefused,
   NOT_ALLOWED_MESSAGE,
   PROFILE_CONFLICT_MESSAGE,
@@ -75,9 +76,13 @@ test('[A8] a settings save is a JSON PATCH to /me with her login, and returns th
   expect(JSON.parse(init.body)).toEqual({ units: 'mi', reminderTime: null });
 });
 
-test.each([['ExponentPushToken[phone]'], [null]])(
-  'savePushToken PUTs %s as JSON with her login and takes the empty 204 reply',
-  async (token) => {
+test.each([
+  ['savePushToken', savePushToken, '/me/push-token', 'PUT'],
+  ['forgetPhonePushToken', forgetPhonePushToken, '/me/push-token/forget', 'POST'],
+] as const)(
+  '%s sends this phone\'s token as JSON with her login and takes the empty 204 reply',
+  async (_name, call, path, method) => {
+    const token = 'ExponentPushToken[phone]';
     const fake = jest.fn().mockResolvedValue({
       ok: true,
       status: 204,
@@ -87,11 +92,11 @@ test.each([['ExponentPushToken[phone]'], [null]])(
     });
     globalThis.fetch = fake as unknown as typeof fetch;
 
-    await expect(savePushToken(token)).resolves.toBeUndefined();
+    await expect(call(token)).resolves.toBeUndefined();
 
     const [url, init] = fake.mock.calls[0];
-    expect(url).toBe('https://api.test/me/push-token');
-    expect(init.method).toBe('PUT');
+    expect(url).toBe(`https://api.test${path}`);
+    expect(init.method).toBe(method);
     expect(init.headers).toMatchObject({ Authorization: 'Bearer id-token' });
     expect(JSON.parse(init.body)).toEqual({ token });
   },
