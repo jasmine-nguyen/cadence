@@ -46,7 +46,7 @@ A short, repeatable effort to see progress. It is allowed in every phase, includ
 Code checks the run and strength counts, two-in-a-row and leg-strength rules below.
 
 - Exactly `run_days` runs and `strength_days` strength days each week, with at least one rest day.
-- `held_before_start` lists her runs (today's too) and done strength day in the days just before `start_date` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day). You can't change them, but they count for the two rules below.
+- `held_before_start` lists her runs (today's too, only when today is within 2 days before `start_date`) and done strength day in the days just before `start_date` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day). You can't change them, but they count for the two rules below.
 - Never more than two run days in a row.
 - No leg-focused strength the day before or after a run day. A strength day next to a run day must be upper-body/core only (say so in its title).
 - If no arrangement of rest days and upper-body/core strength fits, keep the runs, drop the strength days, and say so in `rationale`.

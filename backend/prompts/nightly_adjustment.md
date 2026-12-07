@@ -17,7 +17,7 @@ The `<nightly_data>` block holds:
 - `recovery`: a summary of her last 7 days of watch signals, already judged in code: `poor` (true when any sign shows), `signs` (any of `hrv_low`: sleep HRV well under her own baseline on 2 of the last 3 nights; `rhr_up`: resting heart rate clearly above her recent average; `load_ratio_high`: a high training load ratio), the counts behind them (`hrv_low_nights` of `hrv_nights_with_data`, `rhr_above_average_bpm`, `load_ratio`; empty when the watch had no data) and `easy_days`, the days from tomorrow to keep easy when `poor`.
 - `cycle` (optional): her menstrual cycle, worked out in code from the period starts she logged: `phase` (`period`, `follicular` or `luteal`), `period_expected_in_days` (0 when it's due or a little late) and, only when her period is expected within 3 days or is in its first 2 days, `easy_days`: the days from tomorrow to keep easy.
 - `life_events`: anything she told the app (e.g. sick, travel).
-- `skipped_runs`: other runs she skipped in the app, in the last 6 days and the coming week, which you can't change. Each has `date`, `week`, `session_type` and `reason` (`too-busy`, `not-up-to-it` or `injury`).
+- `skipped_runs`: other runs she skipped in the app, in the last 6 days and the coming week (on a check-in, today's too), which you can't change. Each has `date`, `week`, `session_type` and `reason` (`too-busy`, `not-up-to-it` or `injury`).
 - `recent_feedback`: how she said her recent done runs felt, one per run: `date`, `session_type`, `felt` (`easy`, `just_right` or `hard`) and an optional `note` in her words.
 - `return_from_break` (optional): she's coming back after a long break. `days_off` is the days without a run up to `first_run_back` (YYYY-MM-DD), her first planned run back.
 

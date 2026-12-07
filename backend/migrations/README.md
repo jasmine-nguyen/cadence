@@ -3,7 +3,8 @@
 Numbered SQL files that build the database layout. Each release (merge to `main`)
 applies pending ones to Turso before the new code goes live; locally, run
 `python -m backend.db` from the repo root. With Turso keys in `.env` (the main
-checkout) that's prod: run it there only on `main`, or a branch's unmerged
+checkout) that's prod: run it there only on an up-to-date `main` where
+`git status --porcelain` prints nothing, or a branch's unmerged (or an uncommitted)
 migration lands in prod and the release skips the reviewed version. Try a new
 migration in a worktree (no `.env`, no `TURSO_*` in the shell), where it goes to
 the local file.
