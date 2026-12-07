@@ -21,10 +21,11 @@ date resumes the plan asks only after a long break. A failed planner call still
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
 one; skipped after an error reading COROS, asking the planner or saving its change, which then fails the
 night) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
-`strength_pushes`); a failed send fails the night after the sync (`StrengthPushError`), ranked below a sync or
-planner failure. Before that, a sent strength day (today or yesterday) is marked done when the GM2 has a session
-with its exact name (`mark_done_from_machine`; a failed read never fails the night). Today only: a run finished
-after the 22:00 check stays missed unless the check is rerun for that day.
+`strength_pushes`); a failed send, or tomorrow's strength day without exercises or with one off her shortlist,
+fails the night after the sync (`StrengthPushError`), ranked below a sync or planner failure. Before that, a sent
+strength day (today or yesterday) is marked done when the GM2 has a session with its exact name
+(`mark_done_from_machine`; a failed read never fails the night). Today only: a run finished after the 22:00 check
+stays missed unless the check is rerun for that day.
 
 A practice run (`--practice`) reads and decides the same way, then prints what a real run would save,
 resume, ask, change on COROS and send to the GM2 ("would …" lines, the GM2 through the tool's dry run) and writes
@@ -231,7 +232,8 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
     """Ask the planner and print what it changed (no reasons; a cycle change prints as `ease`, so nothing about her
     cycle reaches the logs). Returns the failure status, or None."""
     outcome = adjust_tonight(database, creds, user_id, today, comparison, client)
-    if not outcome.ok:
+    if not outcome.ok:  # printed now: a sync or push failure raised later would hide it
+        print(f"run_nightly: planner failed (status={outcome.status})")
         return outcome.status
     if outcome.skipped_reason in (SAVE_CONFLICT_REASON, PAUSED_MEANWHILE_REASON):  # the coach was asked
         print(f"run_nightly: {outcome.skipped_reason}; nothing saved")

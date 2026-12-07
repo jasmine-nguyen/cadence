@@ -26,7 +26,7 @@ from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, s
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
 from backend.workout_planner import STRENGTH_FOCUSES, format_failure
-from backend.workout_planners.claude import ask_claude
+from backend.workout_planners.claude import CLIENT_TIMEOUT_S, ask_claude
 
 # shortcut: each attachment's cautious default is also its ceiling until a later card reads what she lifted.
 STARTING_WEIGHTS_KG = {"barbell": 10, "dual_handles": 5, "single_handle": 3, "tricep_rope": 5, "bodyweight": 0}
@@ -60,9 +60,10 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
     }
 
 
-def generate_strength_workout(creds: dict, request: dict, client=None) -> dict:
-    """Ask the coach. Returns {ok, status, workout?, error_type?, problems?, usage, duration_ms}; never raises."""
-    return ask_claude(creds, lambda planner: planner.generate_strength_workout(request), client)
+def generate_strength_workout(creds: dict, request: dict, client=None, budget_s: float = CLIENT_TIMEOUT_S) -> dict:
+    """Ask the coach, waiting at most `budget_s` for the call and its retry.
+    Returns {ok, status, workout?, error_type?, problems?, usage, duration_ms}; never raises."""
+    return ask_claude(creds, lambda planner: planner.generate_strength_workout(request, budget_s), client)
 
 
 def to_speediance_plan(workout: dict) -> dict:

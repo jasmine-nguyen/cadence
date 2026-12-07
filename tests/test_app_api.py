@@ -3144,29 +3144,26 @@ def test_a_login_save_refuses_malformed_input_before_signing_in_and_reads_only_a
     assert checked == [longest]
 
 
-def test_a_coros_account_another_person_uses_is_refused_but_a_shared_speediance_login_is_fine(backend_db):
-    # Each person's watch sync removes every `Cadence · ` entry, so two people on one COROS account would wipe
-    # each other's runs. The GM2 is shared by design.
+@pytest.mark.parametrize("service, stored", [("coros", STORED_COROS), ("speediance", STORED_SPEEDIANCE)])
+def test_a_coros_or_speediance_account_another_person_uses_is_refused(backend_db, service, stored):
+    # Each person's watch sync removes every `Cadence · ` entry, and GM2 pushes are named by date only (a shared GM2
+    # account would get two people's workouts under one name), so neither account can serve two people.
     database = backend_db[0]
     db.apply_migrations(database)
     sub, partner = new_id(), new_id()
     handle_request(database, "GET", "/me", _claims(sub), None, INVITED)
     database.execute(*user_row(partner))
-    store_login(database, partner, "coros", STORED_COROS)
-    store_login(database, partner, "speediance", STORED_SPEEDIANCE)
+    store_login(database, partner, service, stored)
     accepted = lambda service, login: None  # noqa: E731
 
-    same_coros = {**STORED_COROS, "email": STORED_COROS["email"].upper(), "password": "Her-0wn-Pass!"}
-    refused = _accounts_request(database, sub, "PUT", "/me/accounts/coros", same_coros, accepted)
+    same_account = {**stored, "email": stored["email"].upper(), "password": "Her-0wn-Pass!"}
+    refused = _accounts_request(database, sub, "PUT", f"/me/accounts/{service}", same_account, accepted)
     assert (refused.status, refused.body) == (409, {"error": "account in use"})
     assert database.execute("SELECT service FROM account_logins WHERE user_id = ?", (sub,)) == []
+    prefix = service.upper()
     partner_creds = user_credentials(database, KEY_SECRETS, partner)
-    assert (partner_creds["COROS_EMAIL"], partner_creds["COROS_PASSWORD"]) == (
-        STORED_COROS["email"], STORED_COROS["password"])
-
-    shared_gm2 = _accounts_request(database, sub, "PUT", "/me/accounts/speediance", dict(STORED_SPEEDIANCE),
-                                   accepted)
-    assert shared_gm2.status == 200 and shared_gm2.body["speediance"]["connected"] is True
+    assert (partner_creds[f"{prefix}_EMAIL"], partner_creds[f"{prefix}_PASSWORD"]) == (
+        stored["email"], stored["password"])
 
 
 def test_a_refused_plan_build_leaves_her_saved_profile_as_it_was(backend_db):

@@ -135,7 +135,9 @@ failed), the nightly check sends **tomorrow's** planned strength
 day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper/Core`), once. Each send is
 recorded in `strength_pushes` (name, date, sha256 of the workout, version, `sending`/`sent`/`failed`)
 before the tool runs. A rerun prints `strength: already sent …`; a day without exercises or with an id
-off her shortlist sends nothing. Only the latest send counts: if the coach's workout for that day changed
+off her shortlist sends nothing and fails the night after the sync like a failed send
+(`run_nightly: strength push failed (no exercises for tomorrow)` or `(an exercise isn't on the shortlist)`; see
+"Strength day without exercises" below). Only the latest send counts: if the coach's workout for that day changed
 after it was sent (even back to an earlier one), the new one goes as the next version (`… · v2`, `… · v3`)
 and the night prints `strength: <old name> needs removing in the Speediance app` (there's no delete
 command), or `may need removing` when that old send didn't finish as `sent`. A failed send fails the night
@@ -173,6 +175,20 @@ check before midnight Melbourne, as below. A practice run passes it through the 
    `cadence-nightly` → Test → event JSON `{"user_id": "<user id>"}` → Test.
 4. Confirm with `aws logs tail /aws/lambda/cadence-nightly --since 10m`: the log shows
    `sent Cadence · <tomorrow> · <focus>`, and the workout is in the Speediance app.
+
+#### Strength day without exercises
+
+`run_nightly: strength push failed (no exercises for tomorrow)` means the plan build's strength call failed or ran
+out of time. From the Mac (with the Turso keys and `CLAUDE_API_KEY`), ask the coach again for every planned strength
+day still without exercises (one paid call per focus; days that have exercises are left alone):
+
+```sh
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only --user-id <user id>
+```
+
+It exits 1 if a focus still fails (`EmptyShortlistError`: run `python -m backend.exercise_catalog` first). Then
+rerun that evening's night as above (step 3) to send tomorrow's. `(an exercise isn't on the shortlist)` means the
+shortlist changed after the plan was built: a code fix, not a rerun; do the day's workout from Today.
 
 A rerun is safe: rerunning the same day writes the same values, the sync prints `nothing to change`, a
 sent day prints `strength: already sent …`, and the planner isn't asked again once it changed the plan that
@@ -457,8 +473,8 @@ and the night still reports the earlier one.
   reasons never go to the logs. Once a night: after a saved nightly adjustment the same
   (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
   (a no-change night asks again). A failed planner call saves
-  nothing, still syncs the unchanged week, then exits 1 with
-  `run_nightly: planner failed (status=…)` so the failure alarm emails.
+  nothing, prints `run_nightly: planner failed (status=…)` at once (so a later sync or push failure can't
+  hide it), still syncs the unchanged week, then exits 1 with it so the failure alarm emails.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
   the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
   Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
@@ -548,7 +564,8 @@ the same database, and `app_api.handle_request` runs the route.
   `Global|EU` for Speediance, else 400 `bad login`) signs in with it first, through the checker
   `handler.api_handler` passes (`_check_login`, 12 s; Speediance with an empty token cache). It saves and replies
   like `GET` only when that works; otherwise 422 `login refused`, `login timed out` or `service unavailable`, and
-  nothing is saved. Logs carry the service and the failure kind only.
+  nothing is saved. An account another person already stored (either service) is 409 `account in use`, nothing
+  saved. Logs carry the service and the failure kind only.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
   `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
@@ -865,17 +882,23 @@ in the same transaction in `strength_workouts` (migration 0019), each with its
 focus (`plan_validation.strength_focus`: `upper_core` when the title says upper or
 core, else `legs`). Then the strength coach is asked once per focus the plan uses
 (one paid call each, two on a retry) and its GM2 workout, in speediance-cli's plan
-format, goes in `plan_json` on every day of that focus. A failed strength call
-leaves those days with `plan_json` NULL and doesn't fail the plan; it needs her
-exercise shortlist (`python -m backend.exercise_catalog`). They aren't shown in the
+format, goes in `plan_json` on every day of that focus. In the app's build the
+strength calls get what's left of the plan call's 540 s (`CLIENT_TIMEOUT_S`; none
+starts with under 90 s left), so the build stays inside its 900 s Lambda. A failed
+strength call leaves those days with `plan_json` NULL and doesn't fail the plan (the
+nightly check fails the night before such a day; refill with `--strength-only`, see
+"Strength day without exercises"); it needs her exercise shortlist
+(`python -m backend.exercise_catalog`). They aren't shown in the
 app or sent to the GM2 yet. It refuses before the paid call when a plan already
 exists (active or paused) or an old plan still has planned runs or strength days
 from the start date on. The plan's strength workouts ignore that day's recovery and
 cycle, so a build on a bad day doesn't ease every strength day. If the sync fails the plan stays saved: rerun `python -m backend.calendar_sync`.
+The app's build syncs from the plan's first day when it finished past it (asked late Sunday, built after midnight).
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --dry-run
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation [--user-id ID]
+PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only [--user-id ID]
 ```
 
 Watch heart-rate bands (LTHR 153, max 169): walk 90–120, easy run 100–135,

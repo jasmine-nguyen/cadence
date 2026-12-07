@@ -81,25 +81,42 @@ def _off_shortlist_workout():
     return json.dumps(workout)
 
 
-@pytest.mark.parametrize("plan_json, earlier_push, line", [
-    (None, None, "strength: no exercises yet for tomorrow, nothing sent"),
-    (_off_shortlist_workout(), None, "strength: not sent: an exercise isn't on the shortlist"),
-    (json.dumps(sample_strength_workout()), "failed", "strength: not sent again: earlier push failed"),
-], ids=["no exercises yet", "an exercise off her shortlist", "an earlier send of it failed"])
-def test_tomorrows_workout_is_not_sent_with_no_exercises_one_off_her_shortlist_or_after_its_send_failed(
-    backend_db, monkeypatch, tmp_path, plan_json, earlier_push, line
+def test_tomorrows_workout_is_not_sent_again_after_its_send_failed(backend_db, monkeypatch, tmp_path):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30")
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06")
+    # Speediance refused it last night: it may exist anyway, so it's never sent blindly again
+    with pytest.raises(StrengthPushError, match=r"^strength push failed \(exit 1\)$"):
+        push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(returncode=1))
+
+    cli = FakeSpeedianceCli(stdout="null")
+    assert push_strength_workouts(database, CREDS, user_id, TODAY, run=cli) == [
+        "strength: not sent again: earlier push failed"]
+    assert cli.calls == []
+
+
+# A gym day the plan build left without exercises (or with one off her shortlist) can't be sent: the night fails like
+# a failed send, so the alarm emails and the days can be refilled. A practice run only says so.
+@pytest.mark.parametrize("plan_json, reason", [
+    (None, "no exercises for tomorrow"),
+    (_off_shortlist_workout(), "an exercise isn't on the shortlist"),
+], ids=["no exercises", "an exercise off her shortlist"])
+def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_send_and_sends_nothing(
+    backend_db, monkeypatch, tmp_path, plan_json, reason
 ):
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30")
     save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06", plan_json=plan_json)
-    if earlier_push:  # Speediance refused it last night: it may exist anyway, so it's never sent blindly again
-        with pytest.raises(StrengthPushError, match=r"^strength push failed \(exit 1\)$"):
-            push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(returncode=1))
-
     cli = FakeSpeedianceCli(stdout="null")
-    assert push_strength_workouts(database, CREDS, user_id, TODAY, run=cli) == [line]
+
+    assert push_strength_workouts(database, CREDS, user_id, TODAY, dry_run=True, run=cli) == [
+        f"strength: not sent: {reason}"]
+    with pytest.raises(StrengthPushError, match=rf"^strength push failed \({reason}\)$"):
+        push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
     assert cli.calls == []
+    assert _pushes(database, user_id) == []
 
 
 def _her_plan_with_a_strength_day(database, day="2026-12-06", status="planned", plan_status="active", focus="legs"):
@@ -313,6 +330,26 @@ def test_a_tool_that_cannot_start_is_forgotten_like_one_not_found_so_a_rerun_sen
 
     with pytest.raises(StrengthPushError, match=r"^strength push failed \(exit 127\)$"):
         push_strength_workouts(database, CREDS, user_id, TODAY, run=cannot_start)
+    assert _pushes(database, user_id) == []
+
+
+def test_a_temp_folder_that_cannot_be_made_is_forgotten_like_a_tool_that_cannot_start(
+    backend_db, monkeypatch, tmp_path
+):
+    # /tmp full or unwritable: the plan file never reached the tool, so the record mustn't stay `sending`.
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+
+    def no_space(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(speediance_client.tempfile, "TemporaryDirectory", no_space)
+    cli = FakeSpeedianceCli(stdout="null")
+
+    with pytest.raises(StrengthPushError, match=r"^strength push failed \(exit 127\)$"):
+        push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+    assert cli.calls == []
     assert _pushes(database, user_id) == []
 
 

@@ -740,6 +740,52 @@ def test_cli_a_practice_run_passes_tomorrows_strength_workout_through_the_tools_
     assert _strength_pushes(database, user_id) == []
 
 
+def test_cli_a_strength_day_tomorrow_without_exercises_still_updates_the_watch_then_fails_the_night(
+    backend_db, monkeypatch, capsys
+):
+    # The plan build's strength call failed: nothing can go to the GM2, so the alarm must email (refill, then rerun).
+    from tests.support.fake_coros_api import melbourne_day
+    from tests.support.strength_replies import save_shortlist_and_strength_day
+
+    database = backend_db[0]
+    user_id, plan_id = _a_run_in_two_days(database)
+    save_shortlist_and_strength_day(database, user_id, plan_id, melbourne_day(1), plan_json=None)
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    nightly = _install_cli(monkeypatch, database)
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main([])
+
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err.strip() == "error: run_nightly: strength push failed (no exercises for tomorrow)"
+    assert (melbourne_happen_day(2), "Cadence · Easy run · 30 min") in [
+        (e["happenDay"], e["name"]) for e in coros.entries]
+    assert _strength_pushes(database, user_id) == []
+
+
+def test_cli_a_failed_planner_is_logged_even_when_the_watch_sync_fails_too(backend_db, monkeypatch, capsys):
+    # The sync failure is the one reported; the coach's failure must still reach the logs.
+    import anthropic
+
+    database = backend_db[0]
+    _, _, coros = _missed_today_and_a_run_in_three_days(database)
+    coros.install(monkeypatch)
+    _fail_the_calendar_week_read(monkeypatch)
+    client = FakeClient(text=json.dumps(dict(sample_adjustment(), no_change=True)))  # breaks the rules twice
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
+    nightly = _install_cli(monkeypatch, database)
+    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
+
+    with pytest.raises(SystemExit) as exit_info:
+        nightly.main([])
+
+    out, err = capsys.readouterr()
+    assert exit_info.value.code == 1
+    assert err.strip() == "error: run_nightly: COROS sync failed (RuntimeError)"
+    assert "run_nightly: planner failed (status=invalid)" in out.splitlines()
+
+
 def test_cli_a_failed_planner_outranks_a_failed_strength_push_and_the_push_is_still_recorded_failed(
     backend_db, monkeypatch, capsys, tmp_path
 ):
