@@ -160,7 +160,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     Carries her `heart_rate` values (`read_heart_rate`; None when unset), the plan's weekly split, the rest of the
     plan week past the coming 7 days (and at least the RULE_REACH_DAYS after them: `later_in_plan_week`; on a
     check-in `week_so_far` runs through today) and her saved strength days (`strength_days`, this plan week so far
-    to the day after that week ends, or on a check-in to the day after the longest goal shift's restart weeks), which
+    to the day after that week ends, or on a check-in to the day after the longest goal shift moves its last run), which
     changes are held to,
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. At night, a run she skipped today
     (in the app) is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week,
@@ -242,12 +242,15 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                    if row["plan_id"] in (plan["id"], None)]
     # Her saved strength days over the same span plus the day after, which the planner can't change: a run never goes
     # next to a leg day, even one the day after the last day a run can move to. On a check-in, through the day after
-    # the longest goal shift's restart weeks too: a shift doesn't move strength days.
+    # the longest goal shift's restart weeks and the day after its last moved run too: a shift doesn't move strength
+    # days, so a run it moves must not land on or next to one.
     restart = _restart_facts(database, user_id, plan, today, split.run_days) if check_in is not None else None
     strength_until = week_end + timedelta(days=1)
     if restart is not None:
-        strength_until = max(strength_until,
-                             date.fromisoformat(restart["restart_from"]) + timedelta(days=max(GOAL_SHIFT_DAYS)))
+        longest_shift = timedelta(days=max(GOAL_SHIFT_DAYS))
+        strength_until = max(strength_until, date.fromisoformat(restart["restart_from"]) + longest_shift,
+                             *(date.fromisoformat(day) + longest_shift + timedelta(days=1)
+                               for day in restart["runs_from_restart"]))
     strength_days = strength_rule_items(database, user_id, plan["id"], start, week_start.isoformat(),
                                         strength_until.isoformat())
     life_events = database.execute(
@@ -293,28 +296,32 @@ RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned m
 
 def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
-    day of the next plan week they'd start on, her run days and the longest run of this plan week (each restart
-    run's cap), the dates she skipped in the 14 days from there, and the runs either side of that day (for three
-    run days in a row)."""
+    day of the next plan week they'd start on, her run days, the longest run of this plan week (each restart
+    run's cap) and its total (each restart week's 10% baseline), the dates she skipped in the 14 days from there,
+    the runs just before that day (for three run days in a row) and every planned run from it (they move with a
+    shift: three run days in a row, and her strength days, which don't move)."""
     start = date.fromisoformat(plan["start_date"])
     restart_from = plan_week_start(start, today) + timedelta(weeks=1)
     week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
                                    (restart_from - timedelta(days=1)).isoformat())
-    longest = max((planned_minutes(row) or 0 for row in week_rows), default=0)
+    week_minutes = [planned_minutes(row) or 0 for row in week_rows]
+    longest = max(week_minutes, default=0)
     if not longest:  # nothing planned this week: hold restart runs to her shortest run in the plan
         plan_minutes = [planned_minutes(row) or 0 for row in read_plan_workouts(
             database, user_id, plan["id"], plan["start_date"], "9999-12-31")]
         longest = min((minutes for minutes in plan_minutes if minutes), default=RESTART_RUN_FALLBACK_MIN)
+    # Without a planned minute this week, one such run is the week's baseline: when unsure, hold back.
+    week_total = sum(week_minutes) or longest
     skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
                                     (restart_from + timedelta(days=13)).isoformat())
     before = read_held_workouts(database, user_id, (restart_from - timedelta(days=RULE_REACH_DAYS)).isoformat(),
                                 (restart_from - timedelta(days=1)).isoformat())
-    moving = read_planned_workouts(database, user_id, restart_from.isoformat(),
-                                   (restart_from + timedelta(days=RULE_REACH_DAYS - 1)).isoformat())
+    moving = read_planned_workouts(database, user_id, restart_from.isoformat(), "9999-12-31")
     return {
         "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
         "restart_from": restart_from.isoformat(),
-        "restart_rules": {"run_days": run_days, "longest_run_min": max(round(longest), 1)},
+        "restart_rules": {"run_days": run_days, "longest_run_min": max(round(longest), 1),
+                          "week_total_min": max(round(week_total), 1)},
         "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
         "runs_before_restart": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
                                 if row["plan_id"] in (plan["id"], None)

@@ -771,7 +771,10 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   doesn't use up the misses, so she can try again.
 - **Goal date shift.** On a plan with a `target_date` the coach may pick `goal_shift_days` 7 or 14: one or two
   restart weeks from the next plan week's Monday (`restart_from`), filled with its `restart_workouts` (easy runs,
-  1 to her run days a week, none longer than this week's longest, never on a skipped date). Its `changes` then
+  1 to her run days a week, none longer than this week's longest, each week's total within 10% of this week's
+  planned total (20% under 60 min), never on a skipped date). A shift doesn't move strength days, so one whose
+  moved runs would land on a strength day or next to a leg day is refused (the coach retries with another shift,
+  or 0). Its `changes` then
   stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later
   (replace + copy, the shared `shift_planned_workouts_statements` resume uses), a `check_in`/`reschedule`
   adjustment, later `plan_weeks` renumbered (names stay with their weeks), "Restart week" rows inserted, and
@@ -1015,7 +1018,9 @@ from today, no strength adds,
 and the week after the changes (counting this plan week so far, today's
 moved run, and the planned runs past the changes' last day through the end of
 that day's plan week) causes no new break of one workout a date, the interval/fartlek
-limit, three runs in a row or leg strength next to a run. Each problem names its break (a
+limit, the weekly split, three runs in a row or leg strength next to a run, and never adds running
+time to the planned coming week (a minute allowed for rounding: the plan already rises up to 10% a week,
+so a change on top could take a week past it). Each problem names its break (a
 leg day and the run beside it, a date and its count, a week and its count of hard
 sessions, three run dates), so a break the week already had never hides another of the
 same kind (common after a resume: runs shift, strength days don't); the app's run move
@@ -1030,8 +1035,7 @@ leg days either side of a check-in's restart weeks, and for a new plan her done
 runs, added runs and done leg day just before its first Monday
 (`held_before_start`, read at build time, plus today's COROS runs when today is
 one of those days). A failed read of today's COROS runs goes on without them and
-prints one line: a COROS blip doesn't block a check-in or a build. Run days per week
-aren't held for adjustments yet (CAD-76). A failing reply is
+prints one line: a COROS blip doesn't block a check-in or a build. A failing reply is
 sent back to Claude once with its problems; if it fails again the result is
 `ok: False` with `problems` and no plan: the preview prints them, and the
 nightly check fails the night (see Nightly check). The nightly adjustment and

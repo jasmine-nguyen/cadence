@@ -5,7 +5,8 @@ plan, or ad-hoc) are the desired calendar. Only entries named `Cadence · …` a
 removed, so Runna's and her own entries are never touched. Removals go first, then adds,
 and a second run right after writes nothing.
 
-An entry's name is `Cadence · <title> · <N> min` (N = total step minutes), or `· <N> km` (or `mi`, her
+An entry's name is `Cadence · <title> · <N> min` (N = total step minutes, rounded as the app shows them), or
+`· <N> km` (or `mi`, her
 Units setting, 2 dp) for a distance-only run (`planned_distance_km`), saved in
 `workouts.coros_name` once synced and reused after that. Heart-rate-only changes with the
 same title and minutes aren't spotted.
@@ -67,7 +68,7 @@ def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
             continue
         steps, minutes = parsed
         if minutes > 0:
-            length = f"{minutes:g} min"
+            length = f"{round(minutes)} min"  # whole minutes, as the app shows them
         else:  # a distance-only run: in her units, e.g. 3.22 km reads "2 mi"
             length = f"{round(in_units(row['planned_distance_km'], units), 2):g} {units}"
         pair = (day, row["coros_name"] or cadence_name(f"{row['title']} · {length}"))

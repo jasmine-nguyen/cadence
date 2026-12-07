@@ -36,7 +36,7 @@ Otherwise choose the one option that keeps the week sensible:
 - **Drop** it (`remove`) if the rest of the week still works without it.
 - **Swap** it (`modify` a later session) for something shorter or easier.
 
-Never move every later workout along by a day. Never add volume to "make up" for a missed run, and keep the 10% rule.
+Never move every later workout along by a day. Never add volume to "make up" for a missed run: the plan already rises up to 10% a week, so a change never adds running time to the coming week.
 
 ## Skipped run
 
