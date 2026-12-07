@@ -34,6 +34,19 @@ def set_heart_rate(database, user_id, heart_rate=JAS_HEART_RATE):
                      (heart_rate["lthr_bpm"], heart_rate["max_hr_bpm"], user_id))
 
 
+def push_tokens(database, user_id):
+    """The user's registered phones (push tokens), sorted."""
+    return [row["token"] for row in database.execute(
+        "SELECT token FROM push_tokens WHERE user_id = ? ORDER BY token", (user_id,))]
+
+
+def register_push_tokens(database, user_id, *tokens):
+    """Register each token as one of the user's phones, as `PUT /me/push-token` does (a token moves accounts)."""
+    for token in tokens:
+        database.execute("INSERT INTO push_tokens (token, user_id, created_at) VALUES (?, ?, ?)"
+                         " ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id", (token, user_id, CREATED_AT))
+
+
 def plan_row(plan_id, user_id, status="active", days_per_week=4, start_date="2026-11-16", weeks_total=8, **columns):
     """A plans row. Extra `columns` (e.g. paused_on, target_date) are only written when given:
     some tests insert before later migrations add them."""

@@ -1127,6 +1127,49 @@ RUNNING_MINUTES_CASES = {
 }
 
 
+def _run_of(total_s, run_s, session_type="walk_run"):
+    """A restart run maker: 5-min walks either side, `run_s` running and the rest of `total_s` walking."""
+    walk = {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]}
+    middle = [{"kind": "run", "effort": "easy", "duration_s": run_s},
+              {"kind": "walk", "effort": "easy", "duration_s": total_s - 600 - run_s}]
+    blocks = [walk, {"repeat": 1, "steps": [step for step in middle if step["duration_s"]]}, walk]
+    return lambda day, week: dict(easy_run_workout(day, week, 10), session_type=session_type, blocks=blocks,
+                                  duration_min=round(total_s / 60))
+
+
+def _restart_caps_from(total_s, run_s):
+    """A check-in whose longest run this week (and each of its 4 planned runs, from restart week 1 on) is
+    `total_s` with `run_s` running: every minute rounded as plan_adjustment's `_restart_facts` rounds it."""
+    return _restart_night(longest=round(total_s / 60), longest_running=round(run_s / 60),
+                          week_total=round(4 * total_s / 60), week_running=round(4 * run_s / 60),
+                          moving={day: round(total_s / 60) for day in PLANNED_FROM_RESTART},
+                          moving_running=round(run_s / 60))
+
+
+# Each restart run's cap is this week's longest run in whole minutes (round(10.5) = 10, round(32.5) = 32): a
+# restart run copying that run is held to it in the same whole minutes, never in raw seconds, so it always passes.
+RESTART_CAP_PRECISION_CASES = {
+    # (this week's longest run as (total s, running s), the restart runs' (total s, running s), the problem or None)
+    "walk_run_copy_of_10_5_running_27_5_total_passes": ((1650, 630), (1650, 630), None),
+    "easy_run_copy_of_32_5_total_passes": ((1950, 1350), (1950, 1350), None),
+    "whole_minutes_copy_passes": ((1800, 1200), (1800, 1200), None),
+    "a_minute_more_running_is_refused": ((1650, 630), (1650, 690), "running min; at most 10"),
+    "a_minute_more_in_all_is_refused": ((1950, 1350), (1980, 1350), "33 min; at most 32"),
+}
+
+
+@pytest.mark.parametrize("longest, restart, problem", RESTART_CAP_PRECISION_CASES.values(),
+                         ids=RESTART_CAP_PRECISION_CASES)
+def test_a_restart_run_copying_this_weeks_longest_passes_its_whole_minute_caps(longest, restart, problem):
+    problems = check_check_in(_restart_weeks((30, _run_of(*restart)), (3, _run_of(*restart))),
+                              _restart_caps_from(*longest))
+
+    if problem is None:
+        assert problems == []
+    else:
+        assert any(problem in found for found in problems), problems
+
+
 @pytest.mark.parametrize("check, reply, situation, problem", RUNNING_MINUTES_CASES.values(),
                          ids=RUNNING_MINUTES_CASES)
 def test_a_coach_change_never_adds_running_minutes_even_at_the_same_total(check, reply, situation, problem):

@@ -15,8 +15,8 @@ GitHub builds the package and releases it on every merge to `main` that touches
 `backend/` (see `infra/main/README.md`).
 
 `reminder_handler` (every 15 minutes) checks every person's daily reminder at their own
-time (`users.timezone`): one failed push is logged by short id and fails the tick, after the
-others are sent.
+time (`users.timezone`), on each of their phones (`push_tokens`): one failed push is logged by short id and
+fails the tick, after the others are sent.
 
 **Cost:** Claude cost roughly scales with the number of people: each person's flagged night
 is one or two Opus calls, and each plan build or check-in is its own call.
@@ -391,6 +391,8 @@ both back ends.
   row per user per Speediance `exercise_id`. See "Exercise catalogue".
 - `strength_pushes` (`0020_create_strength_pushes.sql`): every strength workout sent to the GM2,
   recorded before it's sent; one per day per version. See "Nightly push to the GM2".
+- `push_tokens` (`0024_create_push_tokens.sql`): each phone the daily reminder goes to (Expo push token, the key;
+  its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -563,9 +565,12 @@ the same database, and `app_api.handle_request` runs the route.
 - **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM' turns the reminder on; null turns it off and keeps the time, shown as `dailyReminder: false`) and
   `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
   value gets 400 `{"error": "bad settings"}` and nothing changes; no row yet gets 404.
-- **`PUT /me/push-token`** (`{"token": "ExponentPushToken[...]"}`, or `{"token": null}` on
-  sign-out) saves the phone the daily reminder goes to, and replies 204. Anything else gets a
-  fixed 400. The token is never echoed, returned by `GET /me` or logged.
+- **`PUT /me/push-token`** (`{"token": "ExponentPushToken[...]"}`) registers this phone for her daily
+  reminder (table `push_tokens`, one row per phone, so two phones each get it). The token is the key, so
+  registering a phone takes it off any other account. `{"token": null}` (older apps' sign-out) forgets all
+  her phones. **`POST /me/push-token/forget`** (`{"token": "ExponentPushToken[...]"}`) forgets that phone only,
+  and only if it's hers. Both reply 204; anything else gets a fixed 400. The token is never echoed,
+  returned by `GET /me` or logged.
 - **Period starts** (`menstrual_cycle.py`, table `period_starts`: one row per user per day,
   nothing else about the cycle): `GET /period-starts` returns her latest 12 `{id, date}`,
   newest first; `POST` (`{"date"?}`, her today by default) logs one; `PUT /period-starts/{id}`
@@ -632,7 +637,8 @@ Their rows stay (runs, plans, period starts); this only stops everything that ru
 
    ```sql
    UPDATE plans SET status = 'replaced' WHERE user_id = '<their user id>' AND status IN ('active', 'paused');
-   UPDATE users SET push_token = NULL, reminder_on = 0 WHERE id = '<their user id>';
+   UPDATE users SET reminder_on = 0 WHERE id = '<their user id>';
+   DELETE FROM push_tokens WHERE user_id = '<their user id>';
    DELETE FROM account_logins WHERE user_id = '<their user id>';
    ```
 
@@ -713,7 +719,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
-| `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
+| `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204), `POST /me/push-token/forget` (`{"token": "ExponentPushToken[...]"}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
 | `GET /weather/{date}` | `WeatherReply` (`src/api/server.ts`) | CAD-12 (built) |
 | `GET /shoes/current`, `POST /shoes` (`{"name", "startingKm"?}`) | `ShoeReply` (`src/api/server.ts`) | CAD-45 (built) |

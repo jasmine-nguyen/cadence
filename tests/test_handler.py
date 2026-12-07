@@ -18,7 +18,7 @@ from backend.app_api import Response
 from backend.db import TursoError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
-from tests.support.core_rows import new_id, plan_row, user_row, workout_row
+from tests.support.core_rows import new_id, plan_row, push_tokens, register_push_tokens, user_row, workout_row
 from tests.support.account_logins import KEY_SECRETS, SECRET_WITH_OLD_LOGINS as SECRET, STORED_SPEEDIANCE
 from tests.support.account_logins import STORED_LOGIN_KEYS
 from tests.support.account_logins import store_login, store_logins_from
@@ -893,8 +893,8 @@ def _seed_due_reminder(database, token):
     from tests.support.core_rows import seed_user_with_plan
 
     user_id, _ = seed_user_with_plan(database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
-    database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00', push_token = ? WHERE id = ?",
-                     (token, user_id))
+    database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00' WHERE id = ?", (user_id,))
+    register_push_tokens(database, user_id, token)
     return user_id
 
 
@@ -954,15 +954,17 @@ def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_l
         (urllib.error.URLError("down"), "PushError", False),
     ]
     for reply, logged, forgotten in failures:
-        database.execute("UPDATE users SET reminder_sent_on = NULL, push_token = ? WHERE id = ?", (token, user_id))
+        database.execute("UPDATE users SET reminder_sent_on = NULL WHERE id = ?", (user_id,))
+        register_push_tokens(database, user_id, token)
         replies.append(reply)
         with pytest.raises(RuntimeError) as error_info:
             reminder_handler({"source": "schedule"}, None)
         out, err = capsys.readouterr()
         assert (out, err.splitlines(), str(error_info.value)) == ("", [f"reminder: failed [{user_id[:8]}] ({logged})"],
                                                                    "reminder failed"), logged
-        [row] = database.execute("SELECT push_token, reminder_sent_on FROM users WHERE id = ?", (user_id,))
-        assert row == {"push_token": None if forgotten else token, "reminder_sent_on": "2026-12-03"}, logged
+        [row] = database.execute("SELECT reminder_sent_on FROM users WHERE id = ?", (user_id,))
+        assert (push_tokens(database, user_id), row["reminder_sent_on"]) == ([] if forgotten else [token],
+                                                                             "2026-12-03"), logged
 
 
 def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id_and_fails_after(

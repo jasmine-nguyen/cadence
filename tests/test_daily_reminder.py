@@ -13,7 +13,7 @@ import pytest
 
 from backend import daily_reminder
 from backend.daily_reminder import send_due_reminder
-from tests.support.core_rows import seed_user_with_plan
+from tests.support.core_rows import push_tokens, register_push_tokens, seed_user_with_plan
 
 TOKEN = "ExponentPushToken[abcDEF123_-xyz]"
 HEALTH_LINE = "Period started yesterday, so keep it gentle"  # a why-today line that must never leave Cadence
@@ -34,12 +34,11 @@ def _easy_run(**columns):
     return {"day": TODAY, "title": "Easy run", "planned_duration_s": 1800, "why_today": HEALTH_LINE, **columns}
 
 
-def _seed(database, workouts, reminder_time="18:00", push_token=TOKEN, reminder_on=1, **plan_overrides):
+def _seed(database, workouts, reminder_time="18:00", tokens=(TOKEN,), reminder_on=1, **plan_overrides):
     user_id, _ = seed_user_with_plan(database, *workouts, **plan_overrides)
-    database.execute(
-        "UPDATE users SET reminder_on = ?, reminder_time = ?, push_token = ? WHERE id = ?",
-        (reminder_on, reminder_time, push_token, user_id),
-    )
+    database.execute("UPDATE users SET reminder_on = ?, reminder_time = ? WHERE id = ?",
+                     (reminder_on, reminder_time, user_id))
+    register_push_tokens(database, user_id, *tokens)
     return user_id
 
 
@@ -77,7 +76,7 @@ def test_a_reminder_naming_only_the_run_goes_once_at_her_time_on_run_days_and_ne
         ("skipped day", [_easy_run(status="skipped", skip_reason="too-busy")], {}, AT_6PM),
         ("plan paused", [_easy_run()], {"status": "paused", "paused_on": "2026-12-01"}, AT_6PM),
         ("reminder switched off, time kept", [_easy_run()], {"reminder_on": 0}, AT_6PM),
-        ("no phone registered", [_easy_run()], {"push_token": None}, AT_6PM),
+        ("no phone registered", [_easy_run()], {"tokens": ()}, AT_6PM),
     ]
     for case, workouts, settings, now in not_due:
         user_id = _seed(database, workouts, **settings)
@@ -198,9 +197,9 @@ def test_each_tick_reminds_every_person_at_their_own_time_and_one_failed_push_do
     database = backend_db[0]
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     morning_token, evening_token = "ExponentPushToken[morning]", "ExponentPushToken[evening]"
-    morning = _seed(database, [_easy_run()], reminder_time="07:00", push_token=morning_token)
+    morning = _seed(database, [_easy_run()], reminder_time="07:00", tokens=(morning_token,))
     evening = _seed(database, [_easy_run(title="Tempo run", planned_duration_s=2400)], reminder_time="18:00",
-                    push_token=evening_token)
+                    tokens=(evening_token,))
     at_7_05am = datetime(2026, 12, 2, 20, 5, tzinfo=timezone.utc)  # 07:05 Thu 3 Dec in Melbourne
 
     # Each person is reminded only inside their own window.
@@ -220,8 +219,9 @@ def test_each_tick_reminds_every_person_at_their_own_time_and_one_failed_push_do
         (morning_token, morning, evening_token, evening),
         (evening_token, evening, morning_token, morning),
     ]:
-        database.execute("UPDATE users SET reminder_sent_on = NULL, push_token = CASE id WHEN ? THEN ? ELSE ? END"
-                         " WHERE id IN (?, ?)", (morning, morning_token, evening_token, morning, evening))
+        database.execute("UPDATE users SET reminder_sent_on = NULL WHERE id IN (?, ?)", (morning, evening))
+        register_push_tokens(database, morning, morning_token)
+        register_push_tokens(database, evening, evening_token)
         sent = []
 
         def send(token, title, body, dead_token=dead_token, sent=sent):
@@ -232,6 +232,33 @@ def test_each_tick_reminds_every_person_at_their_own_time_and_one_failed_push_do
         tick = daily_reminder.send_reminders_now({}, now=AT_6_05PM, send=send)
         assert sent == [live_token], dead_user
         assert (tick.sent, tick.failed) == (1, [(dead_user, "DeviceNotRegistered")]), dead_user
-        tokens = {row["id"]: row["push_token"] for row in database.execute(
-            "SELECT id, push_token FROM users WHERE id IN (?, ?)", (morning, evening))}
-        assert tokens == {dead_user: None, live_user: live_token}, dead_user
+        tokens = {user_id: push_tokens(database, user_id) for user_id in (morning, evening)}
+        assert tokens == {dead_user: [], live_user: [live_token]}, dead_user
+
+
+def test_her_reminder_goes_once_to_each_of_her_phones_and_a_dead_phone_is_forgotten_without_stopping_the_other(
+    backend_db,
+):
+    database = backend_db[0]
+    phone, tablet = "ExponentPushToken[phone]", "ExponentPushToken[tablet]"
+    user_id = _seed(database, [_easy_run()], tokens=(phone, tablet))
+    sent = []
+    assert send_due_reminder(database, user_id, AT_6PM, lambda *message: sent.append(message)) is True
+    assert sent == [(phone, "Easy run · 30 min", "Tap for why today"), (tablet, "Easy run · 30 min", "Tap for why today")]
+    # Claimed once for the person, not per phone: a later tick sends neither again.
+    assert send_due_reminder(database, user_id, AT_6_05PM, lambda *message: sent.append(message)) is False
+    assert len(sent) == 2
+
+    # Tomorrow the phone is dead: the tablet still gets it, only the phone is forgotten, and the failure is raised.
+    database.execute("UPDATE users SET reminder_sent_on = '2026-12-02' WHERE id = ?", (user_id,))
+    delivered = []
+
+    def send(token, title, body):
+        if token == phone:
+            raise daily_reminder.DeviceNotRegistered("Expo push: device not registered")
+        delivered.append(token)
+
+    with pytest.raises(daily_reminder.DeviceNotRegistered):
+        send_due_reminder(database, user_id, AT_6PM, send)
+    assert delivered == [tablet]
+    assert push_tokens(database, user_id) == [tablet]

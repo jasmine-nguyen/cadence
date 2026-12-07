@@ -148,23 +148,42 @@ def update_me(database: Database, request: Request) -> Response:
 _PUSH_TOKEN = re.compile(r"ExponentPushToken\[[A-Za-z0-9_-]+\]")
 
 
-def put_push_token(database: Database, request: Request) -> Response:
-    """Register her phone for the daily reminder (`{"token": "ExponentPushToken[...]"}`), or forget it
-    (`{"token": null}`, on sign-out). Replies 204: the token is never echoed or returned."""
-    body = request.body
+def _push_token_body(body: Any, allow_null: bool) -> tuple[bool, str | None]:
+    """(valid, token) for a `{"token": ...}` body: an Expo token, or null only when `allow_null`."""
     if not isinstance(body, dict) or "token" not in body:
-        return Response(400, {"error": "bad push token"})  # fixed text: never echo the input
+        return False, None
     token = body["token"]
-    if token is not None and not (isinstance(token, str) and _PUSH_TOKEN.fullmatch(token)):
-        return Response(400, {"error": "bad push token"})
-    save = ("UPDATE users SET push_token = ? WHERE id = ?", (token, request.user_id))
     if token is None:
-        database.execute(*save)
+        return allow_null, None
+    return isinstance(token, str) and _PUSH_TOKEN.fullmatch(token) is not None, token
+
+
+def put_push_token(database: Database, request: Request) -> Response:
+    """Register this phone for her daily reminder (`{"token": "ExponentPushToken[...]"}`; each phone has its own),
+    or forget all her phones (`{"token": null}`, older apps' sign-out). Replies 204: the token is never echoed."""
+    valid, token = _push_token_body(request.body, allow_null=True)
+    if not valid:
+        return Response(400, {"error": "bad push token"})  # fixed text: never echo the input
+    if token is None:
+        database.execute("DELETE FROM push_tokens WHERE user_id = ?", (request.user_id,))
     else:
-        # One phone, one account: a token left on another login (sign-out's clear is best-effort)
-        # would send that person's reminders to this phone.
-        others = ("UPDATE users SET push_token = NULL WHERE push_token = ? AND id != ?", (token, request.user_id))
-        database.batch([others, save])
+        # The token is the key, so a phone left on another login (sign-out's forget is best-effort) moves to this
+        # one: one phone never gets two people's reminders. No row yet saves nothing, as before.
+        database.execute(
+            "INSERT INTO push_tokens (token, user_id, created_at) SELECT ?, id, ? FROM users WHERE id = ?"
+            " ON CONFLICT (token) DO UPDATE SET user_id = excluded.user_id, created_at = excluded.created_at",
+            (token, datetime.now(timezone.utc).isoformat(), request.user_id),
+        )
+    return Response(204)
+
+
+def forget_push_token(database: Database, request: Request) -> Response:
+    """Stop reminders to this phone only (`{"token": "ExponentPushToken[...]"}`, on sign-out). 204 whether or not
+    it was hers: another person's token is left alone, and the reply never says whose it is."""
+    valid, token = _push_token_body(request.body, allow_null=False)
+    if not valid:
+        return Response(400, {"error": "bad push token"})
+    database.execute("DELETE FROM push_tokens WHERE token = ? AND user_id = ?", (token, request.user_id))
     return Response(204)
 
 
@@ -615,6 +634,7 @@ ROUTES: dict[str, Handler] = {
     "GET /me": get_me,
     "PATCH /me": update_me,
     "PUT /me/push-token": put_push_token,
+    "POST /me/push-token/forget": forget_push_token,
     "GET /activities": get_activities,
     "GET /activities/{id}": get_activity,
     "GET /today": get_today,
