@@ -136,16 +136,14 @@ def test_every_coach_prompt_asks_for_second_person_text():
 
 
 def test_new_plan_request_carries_the_middle_week_run_length_starting_points():
-    system = ClaudePlanner(client=None).build_plan_request(PLAN_GOAL)["system"]
+    new_plan, *other_tasks = _every_coach_system_prompt()
 
     # Whole-run minutes (warm-up and cool-down walks included), and the 10% rise still comes first.
-    bullet = next((line for line in system.splitlines() if "25 minutes" in line), "")
+    bullet = next((line for line in new_plan.splitlines() if "25 minutes" in line), "")
     assert "40 minutes" in bullet and "`duration_min`" in bullet and "10%" in bullet
 
     # [A1] New plans only: a nightly change or check-in never adds running time, so it mustn't aim runs at them.
-    planner = ClaudePlanner(client=None)
-    for system in (planner.build_adjustment_request(NIGHT)["system"], planner.build_check_in_request(CHECK_IN)["system"],
-                   claude._system_prompt("strength_generation")):
+    for system in other_tasks:
         assert bullet not in system
 
 
