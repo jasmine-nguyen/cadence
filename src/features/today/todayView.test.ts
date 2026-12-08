@@ -205,4 +205,10 @@ describe('todayViewFromSeed', () => {
     const v = todayViewFromSeed('completed');
     expect(v.progress).toBe(v.overview.workoutsDone / v.overview.workoutsTotal);
   });
+
+  it("builds the dev preview's target line and tips from its sample steps, as a real run's are", () => {
+    const v = todayViewFromSeed('planned');
+    expect(v.workout?.target).toMatch(/^Run .* at 122–137 bpm · walk 1 min · Run .* at 122–137 bpm · walk 1 min 30 s$/);
+    expect(v.workout?.guidance).toEqual({ tips: RUN_FEEL_TIPS, note: null });
+  });
 });

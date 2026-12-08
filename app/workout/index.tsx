@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -45,13 +45,14 @@ function ServerWorkout({ id }: { id: string }) {
   const { data, error, reload } = useServerData(() => fetchWorkout(id));
   // Only a still-planned run gets a forecast; it hides on any failure.
   const weather = useWeather(data?.status === 'planned' ? data.date : null);
+  const replyView = useMemo(() => (data ? workoutViewFromReply(data, settings.units) : null), [data, settings.units]);
 
   // A run replaced or removed since Today loaded is gone for good: no Try again, even over stale data.
   const gone = error instanceof ServerError && error.status === 404;
-  if (data && !gone) {
+  if (replyView && !gone) {
     return (
       <WorkoutScreen
-        view={{ ...workoutViewFromReply(data, settings.units), weather: weather ? weatherCard(weather) : undefined }}
+        view={{ ...replyView, weather: weather ? weatherCard(weather) : undefined }}
         id={id}
         onReloadFailed={reloadFailed({ data, error }) ? reload : undefined}
       />

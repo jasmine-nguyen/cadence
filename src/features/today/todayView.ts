@@ -1,9 +1,9 @@
 import type { StrengthDay, StrengthExercise, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
-import { seedPlan, seedResult, seedWorkout } from '@/state/data';
+import { seedPlan, seedResult, seedWorkout, seedWorkoutSteps } from '@/state/data';
 import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
-import { RUN_FEEL_TIPS, RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
+import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -180,9 +180,8 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       metaLabel: seedWorkout.durationLabel,
       missed: false,
       why: seedWorkout.why,
-      // The seed's blocks are in the screen's shape, not the server's: a fixed sample line.
-      target: 'Run 1 min at 122–137 bpm · walk 2 min',
-      guidance: { tips: RUN_FEEL_TIPS, note: null },
+      target: runTargetLine(seedWorkoutSteps, 'km'),
+      guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
     },
     strength: null,
     result: { distance: seedResult.distance, time: seedResult.time, pace: seedResult.pace },

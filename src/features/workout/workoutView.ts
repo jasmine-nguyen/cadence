@@ -1,9 +1,9 @@
 import type { WeatherCondition, WorkoutDetailReply, WorkoutStepBlock } from '@/api/server';
-import { seedWorkout } from '@/state/data';
+import { seedWorkout, seedWorkoutSteps } from '@/state/data';
 import { calendarDay, MONTHS, WEEKDAYS } from '@/state/dates';
 import { IntervalStep, SkipReason, Units, WorkoutBlock } from '@/state/types';
 import { formatDistance } from '@/state/units';
-import { RUN_FEEL_TIPS, RunGuidance, runGuidance } from './runTarget';
+import { RunGuidance, runGuidance } from './runTarget';
 import { heartRateBand, stepLength } from './stepFormat';
 
 /** The skip sheet's reasons, also shown in the "Skipped · …" note. Values match the database's skip_reason. */
@@ -95,8 +95,7 @@ export function workoutViewFromSeed(): WorkoutView {
     watchHint: true,
     skipWatchNote: null,
     blocks: w.blocks,
-    // The seed is a walk/run with bands.
-    guidance: { tips: RUN_FEEL_TIPS, note: null },
+    guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
     weather: w.weather,
   };
 }

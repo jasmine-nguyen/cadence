@@ -294,9 +294,9 @@ def parse_steps(steps_json) -> tuple[list[dict], float] | None:
     return (steps, minutes) if minutes > 0 or meters > 0 else None
 
 
-def display_blocks(steps_json) -> list[dict]:
-    """A workout's watch steps as the app shows them (`step_blocks`); [] when they can't be read."""
-    parsed = parse_steps(steps_json)
+def display_blocks(parsed) -> list[dict]:
+    """A workout's watch steps (its `parse_steps` result) as the app shows them (`step_blocks`); [] when they
+    couldn't be read."""
     return step_blocks(parsed[0]) if parsed else []
 
 
@@ -304,10 +304,14 @@ def display_blocks(steps_json) -> list[dict]:
 EASY_SESSION_TYPES = ("easy_run", "walk_run", "long_easy_run")
 
 
-def planned_minutes(row: dict) -> float | None:
+_NOT_PARSED = object()
+
+
+def planned_minutes(row: dict, parsed=_NOT_PARSED) -> float | None:
     """A planned workout's minutes: its steps' total, else `planned_duration_s`, else None (a distance-only run, so
-    it's measured on `planned_distance_km`)."""
-    parsed = parse_steps(row.get("steps_json"))
+    it's measured on `planned_distance_km`). `parsed`: its `parse_steps` result, when the caller already has it."""
+    if parsed is _NOT_PARSED:
+        parsed = parse_steps(row.get("steps_json"))
     if parsed is not None and parsed[1] > 0:
         return parsed[1]
     seconds = row.get("planned_duration_s")

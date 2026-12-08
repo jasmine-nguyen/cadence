@@ -13,6 +13,7 @@ from backend.db import Database
 from backend.planned_workouts import (
     EASY_SESSION_TYPES,
     display_blocks,
+    parse_steps,
     pick_day_workout,
     planned_minutes,
     read_ad_hoc_workouts,
@@ -40,10 +41,11 @@ def _dot(rows: list[dict], day: date, today: date) -> str | None:
     return None
 
 
-def _workout(rows: list[dict], ad_hoc_rows: list[dict]) -> dict | None:
+def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | None:
     """Today's run: the plan's done or planned one, then a done run outside the plan (`adHoc`: a run she ran
     without starting the plan's watch entry beats that entry saved missed), then the plan's missed one, then
-    an added run still planned; None on a rest day."""
+    an added run still planned; None on a rest day. `steps`: each row's `parse_steps` result by id. Its watch
+    steps (`blocks`) only while it's still to run: the app shows them on a planned run only."""
     for day_rows, statuses, ad_hoc in ((rows, ("done", "planned"), False), (ad_hoc_rows, ("done",), True),
                                        (rows, ("missed",), False), (ad_hoc_rows, ("planned",), True)):
         row = pick_day_workout(day_rows, statuses)
@@ -56,11 +58,11 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict]) -> dict | None:
         "title": row["title"],
         "sessionType": row["session_type"],
         "date": row["scheduled_date"],
-        "minutes": _minutes(planned_minutes(row)),
+        "minutes": _minutes(planned_minutes(row, steps[row["id"]])),
         "distanceKm": row["planned_distance_km"],
         "why": row["why_today"] or row["adjustment_reason"],
         "status": row["status"],
-        "blocks": display_blocks(row["steps_json"]),
+        "blocks": display_blocks(steps[row["id"]]) if row["status"] == "planned" else [],
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
     }
     return {**workout, "adHoc": True} if ad_hoc else workout
@@ -120,8 +122,11 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     ad_hoc_rows = read_ad_hoc_workouts(database, user_id, days[0].isoformat(), days[-1].isoformat())
     ad_hoc_by_day = {day: [row for row in ad_hoc_rows if row["scheduled_date"] == day.isoformat()] for day in days}
 
+    # Each row's saved steps, read once for its minutes and today's watch steps.
+    steps = {row["id"]: parse_steps(row["steps_json"]) for row in rows + ad_hoc_rows}
+
     done = [row for row in rows if row["status"] == "done"]
-    workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today])
+    workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today], steps)
     completed = workout is not None and workout["status"] == "done"
     week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], today)
     reply = {
@@ -132,7 +137,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
             "workoutsDone": len(done),
             "workoutsTotal": len(rows),
             "minutesDone": _minutes(sum((row["actual_duration_s"] or 0) for row in done) / 60),
-            "minutesPlanned": _minutes(sum(planned_minutes(row) or 0 for row in rows)),
+            "minutesPlanned": _minutes(sum(planned_minutes(row, steps[row["id"]]) or 0 for row in rows)),
         },
         "strip": [
             # No dots while paused: nothing is scheduled.

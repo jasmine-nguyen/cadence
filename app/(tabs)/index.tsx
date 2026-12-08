@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -140,7 +140,10 @@ export default function Today() {
   const weather = useWeather(
     real && today?.state === 'planned' && today.workout?.status === 'planned' ? today.workout.date : null,
   );
-  const view: TodayView = real && hasPlan ? todayViewFromReply(today, settings.units) : todayViewFromSeed(todayState);
+  const view: TodayView = useMemo(
+    () => (real && hasPlan ? todayViewFromReply(today, settings.units) : todayViewFromSeed(todayState)),
+    [real, hasPlan, today, settings.units, todayState],
+  );
   // The real run opens by its id; the seed preview opens the sample run.
   const workoutId = view.workout?.id;
   const openWorkout = () =>
