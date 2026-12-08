@@ -86,4 +86,16 @@ describe('runGuidance', () => {
   it.each([['strides'], ['tempo'], ['benchmark'], [null]])('gives no easy-run tips for %s', (sessionType) => {
     expect(runGuidance(sessionType, true)).toBeNull();
   });
+
+  // [A2] Every easy session type gets the tips; without bands the "over the range" tip is dropped.
+  it.each([
+    ['walk_run', true, 3],
+    ['easy_run', false, 2],
+    ['long_easy_run', true, 3],
+    ['long_easy_run', false, 2],
+  ] as const)('gives %s (bands %s) %i tips', (sessionType, hasBands, count) => {
+    const tips = runGuidance(sessionType, hasBands)!;
+    expect(tips).toHaveLength(count);
+    expect(tips.some((tip) => tip.includes('top of the range'))).toBe(hasBands);
+  });
 });

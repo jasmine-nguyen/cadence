@@ -137,6 +137,8 @@ describe('workoutViewFromReply step rows', () => {
     ['a planned easy run with bands', {}, 3, false],
     ['no heart-rate values saved', { blocks: [{ header: 'plain', repeat: 1, steps: [{ kind: 'run', effort: 'easy', durationS: 600, hrLow: null, hrHigh: null }] }] }, 2, true],
     ['a hard session', { sessionType: 'intervals' }, 0, false],
+    // [A3] The note only goes with the tips: a hard session without bands gets neither.
+    ['a hard session without heart-rate values', { sessionType: 'intervals', blocks: [{ header: 'plain', repeat: 1, steps: [{ kind: 'run', effort: 'hard', durationS: 60, hrLow: null, hrHigh: null }] }] }, 0, false],
     ['a done run', { status: 'done', canSkip: false }, 0, false],
     ['a skipped run', { status: 'skipped', skipReason: 'too-busy', canSkip: false }, 0, false],
   ] as const)('with %s, how it should feel shows %i tips', (_case, overrides, tips, note) => {
