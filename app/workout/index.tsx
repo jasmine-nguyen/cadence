@@ -168,7 +168,7 @@ function WorkoutScreen({
         ) : null}
 
         {view.guidance ? (
-          <RunFeelGuidance tips={view.guidance} note={view.noHeartRateNote} surface="card" style={styles.guidance} />
+          <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
         ) : null}
 
         <View style={styles.divider} />

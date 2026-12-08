@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Text, Button } from '@/components';
+import { BriefingHeader, BriefingPanel, Text, Button } from '@/components';
 import { Lightbulb, AlignLeft, ArrowRight, ChevronRight, Check, Clock, Dumbbell, Trophy } from '@/components/icons';
 import { Workout } from '@/state/types';
 import type { StrengthCard, TodayCard } from './todayView';
@@ -50,18 +50,12 @@ export function PlannedWorkoutCard({
         ) : null}
 
         {workout.why ? (
-          <View style={styles.whyPanel}>
-            <View style={styles.whyHeader}>
-              <Lightbulb size={16} color={colors.accentCyan} strokeWidth={1.9} />
-              <Text variant="overline" color="accentCyan" style={styles.whyLabel}>
-                Why today
-              </Text>
-            </View>
+          <BriefingPanel icon={Lightbulb} label="Why today" style={styles.whyBriefing}>
             <Text variant="bodySmall">{workout.why}</Text>
-          </View>
+          </BriefingPanel>
         ) : null}
 
-        {workout.guidance ? <RunFeelGuidance tips={workout.guidance} style={styles.guidance} /> : null}
+        {workout.guidance ? <RunFeelGuidance guidance={workout.guidance} style={styles.guidance} /> : null}
 
         <Pressable
           onPress={onOpen}
@@ -237,12 +231,7 @@ export function NiceWorkCard({
 }) {
   return (
     <View style={styles.niceCard}>
-      <View style={styles.whyHeader}>
-        <Lightbulb size={16} color={colors.accentCyan} strokeWidth={1.9} />
-        <Text variant="overline" color="accentCyan" style={styles.whyLabel}>
-          Nice work
-        </Text>
-      </View>
+      <BriefingHeader icon={Lightbulb} label="Nice work" />
       <Text variant="bodySmall" style={styles.niceCopy}>
         {briefing}
       </Text>
@@ -331,8 +320,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
   },
+  whyBriefing: { marginTop: 16 },
   guidance: { marginTop: 12 },
-  whyHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 7 },
   whyLabel: { letterSpacing: 0.4 },
   viewRow: {
     marginTop: 12,

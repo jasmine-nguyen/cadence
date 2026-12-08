@@ -1,49 +1,41 @@
 import React from 'react';
 import { View, StyleSheet, ViewStyle, StyleProp } from 'react-native';
-import { Card, Text } from '@/components';
+import { BriefingPanel, Text } from '@/components';
 import { MessageCircle } from '@/components/icons';
-import { colors } from '@/theme';
+import type { RunGuidance } from './runTarget';
 
-/** "How it should feel": the beginner tips (`runGuidance`) for an easy or walk/run session, on Today's card and
- * Workout Detail, with Workout Detail's optional no-heart-rate note under them. */
+/** "How it should feel": the beginner tips (`runGuidance`) on Today's card and Workout Detail; Workout Detail also
+ * shows the no-heart-rate note (`showNote`). */
 export function RunFeelGuidance({
-  tips,
-  note,
-  surface = 'cardInsetDeep',
+  guidance,
+  showNote = false,
+  surface,
   style,
 }: {
-  tips: string[];
-  note?: string | null;
+  guidance: RunGuidance;
+  showNote?: boolean;
   surface?: 'card' | 'cardInsetDeep';
   style?: StyleProp<ViewStyle>;
 }) {
   return (
-    <Card surface={surface} radius={14} padding={14} style={style}>
-      <View style={styles.header}>
-        <MessageCircle size={16} color={colors.accentCyan} strokeWidth={1.9} />
-        <Text variant="overline" color="accentCyan" style={styles.label}>
-          How it should feel
-        </Text>
-      </View>
+    <BriefingPanel icon={MessageCircle} label="How it should feel" surface={surface} style={style}>
       <View style={styles.tips}>
-        {tips.map((tip) => (
+        {guidance.tips.map((tip) => (
           <Text key={tip} variant="bodySmall">
             {tip}
           </Text>
         ))}
       </View>
-      {note ? (
+      {showNote && guidance.note ? (
         <Text variant="meta" color="textSecondary" style={styles.note}>
-          {note}
+          {guidance.note}
         </Text>
       ) : null}
-    </Card>
+    </BriefingPanel>
   );
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 7 },
-  label: { letterSpacing: 0.4 },
   tips: { gap: 6 },
   note: { marginTop: 10 },
 });

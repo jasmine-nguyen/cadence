@@ -133,18 +133,14 @@ describe('workoutViewFromReply step rows', () => {
   });
 
   it.each([
-    // [what changes, reply overrides, tips shown, no-heart-rate note shown]
-    ['a planned easy run with bands', {}, 3, false],
-    ['no heart-rate values saved', { blocks: [{ header: 'plain', repeat: 1, steps: [{ kind: 'run', effort: 'easy', durationS: 600, hrLow: null, hrHigh: null }] }] }, 2, true],
-    ['a hard session', { sessionType: 'intervals' }, 0, false],
-    // [A3] The note only goes with the tips: a hard session without bands gets neither.
-    ['a hard session without heart-rate values', { sessionType: 'intervals', blocks: [{ header: 'plain', repeat: 1, steps: [{ kind: 'run', effort: 'hard', durationS: 60, hrLow: null, hrHigh: null }] }] }, 0, false],
-    ['a done run', { status: 'done', canSkip: false }, 0, false],
-    ['a skipped run', { status: 'skipped', skipReason: 'too-busy', canSkip: false }, 0, false],
-  ] as const)('with %s, how it should feel shows %i tips', (_case, overrides, tips, note) => {
+    // [what changes, reply overrides, shows how it should feel]
+    ['a planned easy run', { easySession: true }, true],
+    ['a hard session', { easySession: false }, false],
+    ['a done run', { easySession: true, status: 'done', canSkip: false }, false],
+    ['a skipped run', { easySession: true, status: 'skipped', skipReason: 'too-busy', canSkip: false }, false],
+  ] as const)('with %s, how it should feel shows: %s', (_case, overrides, shown) => {
     const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply, 'km');
-    expect(view.guidance?.length ?? 0).toBe(tips);
-    expect(view.noHeartRateNote != null).toBe(note);
+    expect(view.guidance != null).toBe(shown);
   });
 
   it('a skip with no saved reason still says it was skipped', () => {

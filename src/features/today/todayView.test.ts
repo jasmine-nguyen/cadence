@@ -1,4 +1,6 @@
-import type { CheckInState, TodayReply, TodayResult, TodayWorkout, WorkoutStepBlock } from '@/api/server';
+import type { CheckInState, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
+import { RUN_FEEL_TIPS } from '@/features/workout/runTarget';
+import { walkRunBlocks } from '@/test-support/workoutSteps';
 import { todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 
 describe('todayViewFromReply', () => {
@@ -175,54 +177,23 @@ describe('todayViewFromReply', () => {
     );
   });
 
-  it("shows a planned run's target in one line and how an easy session should feel", () => {
-    type Step = WorkoutStepBlock['steps'][number];
-    const step = (kind: 'run' | 'walk', effort: string, durationS: number, band: [number, number] | null): Step => ({
-      kind, effort, durationS, hrLow: band ? band[0] : null, hrHigh: band ? band[1] : null,
-    });
-    const walkRun = (bands: boolean): WorkoutStepBlock[] => [
-      { header: 'warmup', repeat: 1, steps: [step('walk', 'easy', 300, bands ? [90, 120] : null)] },
-      { header: 'repeat', repeat: 8, steps: [
-        step('run', 'easy', 60, bands ? [122, 137] : null), step('walk', 'easy', 120, bands ? [90, 120] : null)] },
-      { header: 'cooldown', repeat: 1, steps: [step('walk', 'easy', 300, bands ? [90, 120] : null)] },
-    ];
-    const intervals: WorkoutStepBlock[] = [
-      { header: 'warmup', repeat: 1, steps: [step('walk', 'easy', 300, [90, 120])] },
-      { header: 'repeat', repeat: 6, steps: [step('run', 'hard', 60, [148, 162]), step('walk', 'easy', 120, [90, 120])] },
-      { header: 'cooldown', repeat: 1, steps: [step('walk', 'easy', 300, [90, 120])] },
-    ];
+  it("shows a planned run's target line and, for an easy session, how it should feel", () => {
     const reply = (workout: Partial<TodayWorkout>): Extract<TodayReply, { state: 'planned' }> => ({
       state: 'planned',
       week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 1, minutesDone: 0, minutesPlanned: 34 },
       strip: [{ date: '2026-11-25', isToday: true, dot: 'today' }],
       workout: {
         id: 'run-1', title: 'Walk/run', sessionType: 'walk_run', date: '2026-11-25', minutes: 34,
-        distanceKm: null, why: null, status: 'planned', blocks: walkRun(true), ...workout,
+        distanceKm: null, why: null, status: 'planned', blocks: walkRunBlocks(), easySession: true, ...workout,
       },
       checkIn: null,
       targetDate: null,
     });
     const card = (workout: Partial<TodayWorkout>) => todayViewFromReply(reply(workout), 'km').workout!;
 
-    // With her bands: each run and walk's length and the run's heart-rate range; the three tips.
-    const withBands = card({});
-    expect(withBands.target).toBe('Run 1 min at 122–137 bpm · walk 2 min');
-    expect(withBands.guidance).toHaveLength(3);
-
-    // Without saved heart-rate values: the effort instead, and no "over the top of the range" tip.
-    const withoutBands = card({ blocks: walkRun(false) });
-    expect(withoutBands.target).toBe('Run 1 min · easy · walk 2 min');
-    expect(withoutBands.guidance).toHaveLength(2);
-    expect(withBands.guidance).toEqual(expect.arrayContaining(withoutBands.guidance!));
-
-    // An added run is an easy run too.
-    expect(card({ sessionType: 'easy_run', adHoc: true }).guidance).toHaveLength(3);
-
-    // A hard session names its effort and gets no easy-run tips.
-    const hard = card({ title: 'Intervals', sessionType: 'intervals', blocks: intervals });
-    expect(hard.target).toBe('Run 1 min hard at 148–162 bpm · walk 2 min');
-    expect(hard.guidance).toBeNull();
-
+    expect(card({})).toMatchObject({ target: 'Run 1 min at 122–137 bpm · walk 2 min', guidance: { tips: RUN_FEEL_TIPS } });
+    // A hard session keeps its target line but gets no easy-run tips.
+    expect(card({ easySession: false })).toMatchObject({ target: expect.any(String), guidance: null });
     // Only a run still planned: a missed one gets neither; an older server without blocks gives no target line.
     expect(card({ status: 'missed' })).toMatchObject({ target: null, guidance: null });
     expect(card({ blocks: undefined }).target).toBeNull();

@@ -10,9 +10,8 @@ from datetime import date, datetime
 from backend.db import Database
 from backend.plan_pause import still_on_watch
 from backend.plan_overview import plan_week_and_count
-from backend.planned_workouts import NO_ONE_OFFS_SQL, parse_steps, planned_minutes
+from backend.planned_workouts import EASY_SESSION_TYPES, NO_ONE_OFFS_SQL, display_blocks, planned_minutes
 from backend.strength_days import mark_strength_done, skip_strength_day
-from backend.workout_steps import step_blocks
 
 _WORKOUT_SQL = (
     "SELECT w.id, w.plan_id, w.title, w.scheduled_date, w.session_type, w.status, w.skip_reason, w.steps_json,"
@@ -44,7 +43,6 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         return None
     row = rows[0]
     minutes = planned_minutes(row)
-    parsed = parse_steps(row["steps_json"])
     week = None
     if row["plan_id"] is not None:
         number, total = plan_week_and_count(database, row["plan_id"], row["start_date"], row["weeks_total"],
@@ -62,7 +60,8 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "week": week,
         "canSkip": _can_skip(row, today),
         "onWatchToday": _stays_on_watch(row, today, now),
-        "blocks": step_blocks(parsed[0]) if parsed else [],
+        "blocks": display_blocks(row["steps_json"]),
+        "easySession": row["session_type"] in EASY_SESSION_TYPES,
     }
 
 

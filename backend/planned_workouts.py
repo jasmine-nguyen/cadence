@@ -12,7 +12,7 @@ import uuid
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.workout_steps import block_seconds, coros_steps, run_step_minutes
+from backend.workout_steps import block_seconds, coros_steps, run_step_minutes, step_blocks
 
 # The share of its planned minutes that makes a run count as done in full: the nightly check's
 # "completed" vs "partial", and the Today line's "as planned" vs "shorter".
@@ -292,6 +292,16 @@ def parse_steps(steps_json) -> tuple[list[dict], float] | None:
     except (TypeError, ValueError, KeyError):
         return None
     return (steps, minutes) if minutes > 0 or meters > 0 else None
+
+
+def display_blocks(steps_json) -> list[dict]:
+    """A workout's watch steps as the app shows them (`step_blocks`); [] when they can't be read."""
+    parsed = parse_steps(steps_json)
+    return step_blocks(parsed[0]) if parsed else []
+
+
+# Sessions run easy all through: the check-in counts them, and the app gives them its how-it-should-feel tips.
+EASY_SESSION_TYPES = ("easy_run", "walk_run", "long_easy_run")
 
 
 def planned_minutes(row: dict) -> float | None:
