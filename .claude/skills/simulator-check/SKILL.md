@@ -61,10 +61,7 @@ note above's job.
 ## Proof for each check
 
 - Screenshot: `axe screenshot --udid <UDID> --output /tmp/<card>-<screen>.png`,
-  then shrink it before opening it:
-  `sips -Z 1000 -s format jpeg -s formatOptions 70 <file> --out <file>.jpg`, and
-  Read only the `.jpg`. A full-size screenshot is over 1 MB, which crashes a
-  build's agent. Keep the full-size PNG for the PR.
+  then Read the image.
 - Re-run `axe describe-ui --udid <UDID>` and confirm the expected text or element.
 - A check passes only when both agree.
 
@@ -79,13 +76,3 @@ note above's job.
 For each tab-bar label from `describe-ui`: tap it by label, take a screenshot
 and Read it, then `describe-ui` again to confirm the tab's title or a known
 element is on screen.
-
-## iPhone Duo (folding iPhone)
-
-The "iPhone Duo" simulator has two screens. AXe drives them:
-
-- `axe displays --udid <UDID>`: the hinge angle, the active screen and each screen's id.
-- `axe hinge set closed --udid <UDID>`: the outer screen (466×678 pt, portrait).
-- `axe hinge set 180 --udid <UDID>`: the inner screen (951×669 pt, landscape).
-- Screenshot a screen with `axe screenshot --udid <UDID> --screen-id <id> --screen-uuid <UUID> --output <file>` (both from `axe displays`).
-- If `axe displays` says the screens are still changing, close and open the hinge once.
