@@ -245,6 +245,33 @@ def test_a_check_in_saves_nothing_when_a_leg_day_lands_next_to_its_run_while_the
     assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("focus, title, status", [
+    ("legs", "Leg strength", "failed"),  # a leg day between two restart runs: nothing saved, her edit wins
+    ("upper_core", "Upper body & core strength", "done"),  # upper/core next to a run is allowed
+], ids=["legs", "upper_core"])
+def test_a_check_in_holds_its_restart_runs_off_a_leg_day_she_adds_while_the_coach_was_answering(
+        backend_db, monkeypatch, capsys, focus, title, status):
+    # [A1] The coach adds a restart week (runs Tue 1 and Thu 3 Dec) while she adds a strength day on Wed 2 Dec.
+    database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
+    _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-03")
+    FakeCorosCalendar().install(monkeypatch)
+    restart = [easy_run_workout(date(2026, 12, 1), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15)]
+    client = RunsDuringCall(lambda: database.batch([strength_workout_row(
+        user_id, plan_id, day="2026-12-02", focus=focus, title=title)]), _shift_reply(7, *restart))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert _status(database, check_in_id) == status
+    [plan] = database.execute("SELECT target_date FROM plans WHERE id = ?", (plan_id,))
+    if status == "failed":
+        assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
+        assert plan["target_date"] == "2026-12-20"
+        assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
+    else:
+        assert plan["target_date"] == "2026-12-27"
+
+
 def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(backend_db, monkeypatch, capsys):
     # A pause leaves her runs planned, so only re-reading the plan after the answer stops the save.
     database, user_id, plan_id, ids = _seeded(backend_db)

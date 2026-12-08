@@ -631,20 +631,25 @@ def test_adjust_tonight_saves_nothing_when_she_adds_a_strength_day_next_to_its_r
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
 
 
-@pytest.mark.parametrize("day, focus, title, status", [
-    ("2026-11-25", "upper_core", "Upper body & core strength", "skipped"),  # on the run's day: any focus clashes
-    ("2026-11-26", "upper_core", "Upper body & core strength", "ok"),  # next to it: the week rules allow upper/core
-    ("2026-11-26", "legs", "Leg strength", "skipped"),  # next to it: a leg day needs the gap
-], ids=["upper_core_on_its_day", "upper_core_next_to_it", "legs_next_to_it"])
+@pytest.mark.parametrize("day, focus, title, row_status, status", [
+    ("2026-11-25", "upper_core", "Upper body & core strength", "planned", "skipped"),  # on the run's day: any focus
+    ("2026-11-26", "upper_core", "Upper body & core strength", "planned", "ok"),  # next to it: upper/core allowed
+    ("2026-11-26", "legs", "Leg strength", "planned", "skipped"),  # next to it: a leg day needs the gap
+    ("2026-11-24", "legs", "Leg strength", "planned", "skipped"),  # [A3] the day before the run counts too
+    ("2026-11-27", "legs", "Leg strength", "planned", "ok"),  # [A3] two days away: the gap is one day
+    ("2026-11-26", "legs", "Leg strength", "skipped", "ok"),  # [A4] a skipped leg day isn't live
+    ("2026-11-25", "legs", "Leg strength", "replaced", "ok"),  # [A4] nor is a replaced one
+], ids=["upper_core_on_its_day", "upper_core_next_to_it", "legs_next_to_it", "legs_the_day_before",
+        "legs_two_days_after", "skipped_legs_next_to_it", "replaced_legs_on_its_day"])
 def test_adjust_tonight_holds_the_leg_gap_only_for_a_strength_day_she_adds_while_the_coach_answers(
-        backend_db, day, focus, title, status):
+        backend_db, day, focus, title, row_status, status):
     # The coach moves today's miss to Wednesday while she adds a strength day in the app.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"))
     move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
 
     def strength_day_added():  # stamped when she added it, two minutes into the coach's answer
         database.batch([strength_workout_row(user_id, plan_id, day=day, focus=focus, title=title,
-                                             strength_id="added")])
+                                             status=row_status, strength_id="added")])
         database.execute("UPDATE strength_workouts SET created_at = ? WHERE id = 'added'",
                          (utc_stamp(TUESDAY_NIGHT + timedelta(minutes=2)),))
 
