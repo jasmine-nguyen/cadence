@@ -113,15 +113,39 @@ def test_new_plan_request_allows_a_benchmark_session_and_carries_the_benchmark_r
     assert "no higher than `heart_rate.lthr_bpm`" in system
 
 
-def test_no_prompt_names_one_person_or_her_heart_rate_and_unknown_values_ask_for_effort_targets():
+def _every_coach_system_prompt():
     planner = ClaudePlanner(client=None)
-    systems = [planner.build_plan_request(PLAN_GOAL)["system"], planner.build_adjustment_request(NIGHT)["system"],
-               planner.build_check_in_request(dict(NIGHT, check_in={}))["system"],
-               claude._system_prompt("strength_generation")]
+    return [planner.build_plan_request(PLAN_GOAL)["system"], planner.build_adjustment_request(NIGHT)["system"],
+            planner.build_check_in_request(dict(NIGHT, check_in={}))["system"],
+            claude._system_prompt("strength_generation")]
 
-    for system in systems:
+
+def test_no_prompt_names_one_person_or_her_heart_rate_and_unknown_values_ask_for_effort_targets():
+    for system in _every_coach_system_prompt():
         assert "Jas" not in system and "153" not in system and "169" not in system
         assert "When `heart_rate` is null or missing" in system and "never write a bpm figure" in system
+
+
+def test_every_coach_prompt_asks_for_second_person_text():
+    for system in _every_coach_system_prompt():
+        # The sentences she reads speak to her as "you"; titles stay short names (not part of the rule).
+        [rule] = [line for line in system.splitlines() if "second person" in line]
+        for field in ("`why_today`", "`reason`", "`rationale`"):
+            assert field in rule, field
+
+
+def test_new_plan_request_carries_the_middle_week_run_length_starting_points():
+    planner = ClaudePlanner(client=None)
+    new_plan = planner.build_plan_request(PLAN_GOAL)["system"]
+
+    # Whole-run minutes (warm-up and cool-down walks included), and the 10% rise still comes first.
+    [bullet] = [line for line in new_plan.splitlines() if "25 minutes" in line]
+    assert "40 minutes" in bullet and "`duration_min`" in bullet and "10%" in bullet
+
+    # New plans only: a nightly change or check-in never adds running time, so it mustn't aim runs at them.
+    for system in (planner.build_adjustment_request(NIGHT)["system"],
+                   planner.build_check_in_request(dict(NIGHT, check_in={}))["system"]):
+        assert "25 minutes" not in system
 
 
 def test_check_in_request_adds_the_check_in_rules_and_shape_to_the_nightly_ones_and_fences_her_reason():
