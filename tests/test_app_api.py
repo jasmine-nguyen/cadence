@@ -21,7 +21,7 @@ from backend.workout_steps import coros_steps
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
-from tests.support.core_rows import plan_week_row, push_tokens
+from tests.support.core_rows import plan_week_row, push_tokens, running_check_in_row
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
@@ -3351,3 +3351,62 @@ def test_a_plan_build_refuses_an_infinite_or_absurd_weight_or_height(backend_db,
 
     assert (response.status, response.body) == (400, {"error": "bad plan settings"})
     assert database.execute("SELECT id FROM plan_generation_runs") == []
+
+
+STRENGTH_DAYS = "/plan" + "/strength-days"
+
+
+def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_after_a_save_that_needs_them(
+        backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (runs on Tuesdays): the earliest change day is Tuesday 8 Dec.
+    database = backend_db[0]
+    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
+        workout_row(sub, plan_id, day=day) for day in ("2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22")])
+    started = []
+
+    def call(body, starter=started.append):
+        return handle_request(database, "POST", STRENGTH_DAYS, _claims(sub), body, INVITED,
+                              start_strength_fill=starter)
+
+    for body in ({"strengthDays": "2-secret"}, {"strengthDays": True}, {"strengthDays": 1.5}, {}, None,
+                 {"strengthDays": 3}):  # 4 run days leave room for 2 strength days at most
+        refused = call(body)
+        assert refused.status == 400, body
+        assert "secret" not in json.dumps(refused.body)
+
+    build_id = plan_generation_runs.start_run(database, sub, {}, monday_10am)
+    building = call({"strengthDays": 1})
+    assert (building.status, building.body["code"]) == (409, "plan_building")
+    plan_generation_runs.finish_run(database, build_id, "done", monday_10am)
+    database.execute(*running_check_in_row(sub, plan_id, monday_10am))
+    checking_in = call({"strengthDays": 1})
+    assert (checking_in.status, checking_in.body["code"]) == (409, "check_in_running")
+    database.execute("UPDATE check_ins SET status = 'failed'")
+    assert started == []
+    assert database.execute("SELECT id FROM strength_workouts") == []
+
+    saved = call({"strengthDays": 1})
+
+    assert saved.status == 200
+    assert (saved.body["runDaysPerWeek"], saved.body["strengthDaysPerWeek"]) == (4, 1)
+    assert saved.body["strengthChange"] == {"added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08",
+                                            "exercisesPending": True}
+    assert started == [plan_id]
+
+    database.execute("UPDATE strength_workouts SET plan_json = ?", (json.dumps(sample_strength_workout()),))
+    unchanged = call({"strengthDays": 1})
+    assert unchanged.status == 200 and unchanged.body["strengthChange"]["exercisesPending"] is False
+    assert started == [plan_id]  # every day already has its exercises: no job
+
+    assert call({"strengthDays": 0}).body["strengthChange"]["removed"] == 3
+
+    def lambda_down(plan_id):
+        raise RuntimeError("invoke failed")
+
+    still_saved = call({"strengthDays": 1}, starter=lambda_down)  # the days are saved; --strength-only fills them
+    assert still_saved.status == 200
+    assert (still_saved.body["strengthChange"]["added"], still_saved.body["strengthChange"]["exercisesPending"]) == (
+        3, False)

@@ -379,6 +379,16 @@ def _plan_changed_meanwhile(database: Database, user_id: str, changes: list[dict
         f" AND scheduled_date IN ({', '.join('?' * len(days))}){known_sql} LIMIT 1", (user_id, *days, *known)))
 
 
+def _strength_added_meanwhile(database: Database, plan_id: str, changes: list[dict], since: datetime) -> bool:
+    """Whether she added a strength day in the app (`strength_schedule`) since the coach read the week, on or next to
+    a day the reply puts a run on: the coach couldn't hold the week's rules (a run next to a leg day) to it."""
+    days = sorted({(date.fromisoformat(c["date"]) + timedelta(days=offset)).isoformat()
+                   for c in changes if c["action"] != "remove" for offset in (-1, 0, 1)})
+    return bool(days and database.execute(
+        "SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND created_at >= ?"
+        f" AND scheduled_date IN ({', '.join('?' * len(days))}) LIMIT 1", (plan_id, utc_stamp(since), *days)))
+
+
 def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
                           today: str, source: str = "nightly") -> list[tuple[str, tuple]]:
     """A checked adjustment's statements for one `database.batch`: one `adjustments` row per change (from `source`:
@@ -528,6 +538,9 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     plan = read_active_plan(database, user_id)
     if plan is None:
         return AdjustmentOutcome(True, "skipped", skipped_reason=PAUSED_MEANWHILE_REASON)
+    if not result["adjustment"]["no_change"] and _strength_added_meanwhile(
+            database, plan["id"], result["adjustment"]["changes"], now):
+        return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
     try:
         changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat())
     except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a save meanwhile or her edit, else a real failure

@@ -1,0 +1,253 @@
+"""Seam: `change_strength_days(database, user_id, strength_days, today, now)`: her current plan's strength days
+a week, placed on free days from the earliest change day on and removed from then on, checked in the database."""
+
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from backend import plan_generation_runs
+from backend.plan_validation import strength_focus
+from backend.strength_schedule import StrengthDaysError, change_strength_days
+from tests.support.core_rows import running_check_in_row, seed_user_with_plan, strength_workout_row, workout_row
+
+TODAY = date(2026, 12, 7)  # Monday of plan week 2
+MONDAY_10AM = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)  # 10:00 Melbourne: the earliest change day is Tue 8
+FIRST_DAY, LAST_DAY = "2026-12-08", "2026-12-27"  # the plan's last week ends Sunday 27 Dec
+WEEK_STARTS = [date(2026, 11, 30) + timedelta(weeks=week) for week in range(4)]
+UPPER = "Upper body & core strength"
+
+
+def _run_days():
+    """Tuesday to Friday each week: week 1 done, the rest planned. Saturday to Monday are free."""
+    return [(start + timedelta(days=offset)).isoformat() for start in WEEK_STARTS for offset in range(1, 5)]
+
+
+def _seed(database):
+    runs = [{"day": day, "status": "done" if day < "2026-12-07" else "planned"} for day in _run_days()]
+    user_id, plan_id = seed_user_with_plan(database, *runs, start_date="2026-11-30", weeks_total=4,
+                                           strength_days_per_week=1)
+    database.batch([
+        strength_workout_row(user_id, plan_id, day="2026-12-05", focus="upper_core", title=UPPER, status="done"),
+        strength_workout_row(user_id, plan_id, day="2026-12-07", focus="upper_core", title=UPPER),  # before Tue 8
+        strength_workout_row(user_id, plan_id, day="2026-12-14", focus="upper_core", title=UPPER),
+        strength_workout_row(user_id, plan_id, day="2026-12-21", focus="upper_core", title=UPPER),
+    ])
+    return user_id, plan_id
+
+
+def _strength(database, plan_id):
+    return [dict(row) for row in database.execute(
+        "SELECT scheduled_date, focus, title, status, plan_json FROM strength_workouts WHERE plan_id = ?"
+        " ORDER BY scheduled_date, status", (plan_id,))]
+
+
+def _saved_count(database, plan_id):
+    return database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,))[0][
+        "strength_days_per_week"]
+
+
+def _assert_week_rules_hold(live, n):
+    """Each week from the earliest change day has n live days, none on a run day or past the plan's end, and no
+    leg day sits next to a run or another leg day."""
+    runs = {date.fromisoformat(day) for day in _run_days()}
+    legs = {date.fromisoformat(row["scheduled_date"]) for row in live if row["focus"] == "legs"}
+    for row in live:
+        day = date.fromisoformat(row["scheduled_date"])
+        assert day not in runs and row["scheduled_date"] <= LAST_DAY, row
+        assert strength_focus(row["title"]) == row["focus"], row
+        if row["focus"] == "legs":
+            neighbours = {day - timedelta(days=1), day + timedelta(days=1)}
+            assert not neighbours & (runs | legs), row
+    for start in WEEK_STARTS[1:]:
+        in_week = [row for row in live if start.isoformat() <= row["scheduled_date"]
+                   <= (start + timedelta(days=6)).isoformat()]
+        assert len(in_week) == n, (start, in_week)
+
+
+def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_change_day_and_refusals_save_nothing(
+        backend_db):
+    database = backend_db[0]
+    user_id, plan_id = _seed(database)
+
+    more = change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM)
+
+    assert (more["added"], more["removed"], more["fillNeeded"]) == (3, 0, True)
+    assert _saved_count(database, plan_id) == 2
+    rows = _strength(database, plan_id)
+    live = [row for row in rows if row["status"] in ("planned", "done")]
+    _assert_week_rules_hold(live, 2)
+    added = [row for row in live if row["scheduled_date"] >= FIRST_DAY and row["scheduled_date"] not in
+             ("2026-12-14", "2026-12-21")]
+    assert len(added) == 3 and all(row["plan_json"] is None and row["status"] == "planned" for row in added)
+    assert [row["scheduled_date"] for row in live if row["scheduled_date"] < FIRST_DAY] == ["2026-12-05", "2026-12-07"]
+
+    again = change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM)
+    assert (again["added"], again["removed"]) == (0, 0)
+    assert _strength(database, plan_id) == rows
+
+    fewer = change_strength_days(database, user_id, 0, TODAY, MONDAY_10AM)
+
+    assert (fewer["added"], fewer["removed"]) == (0, 5)
+    assert _saved_count(database, plan_id) == 0
+    assert [(row["scheduled_date"], row["status"]) for row in _strength(database, plan_id)
+            if row["status"] != "replaced"] == [("2026-12-05", "done"), ("2026-12-07", "planned")]
+
+    before = (_strength(database, plan_id), _saved_count(database, plan_id))
+    build_id = plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM)
+    refusals = [
+        (3, "bad_count", lambda: None),  # 4 run days leave room for 2 strength days at most
+        (1, "plan_building", lambda: None),
+        (1, "check_in_running", lambda: (
+            plan_generation_runs.finish_run(database, build_id, "done", MONDAY_10AM),
+            database.execute(*running_check_in_row(user_id, plan_id, MONDAY_10AM)))),
+        (1, "no_active_plan", lambda: database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))),
+    ]
+    for count, code, set_up in refusals:
+        set_up()
+        with pytest.raises(StrengthDaysError) as refused:
+            change_strength_days(database, user_id, count, TODAY, MONDAY_10AM)
+        assert refused.value.code == code
+        assert (_strength(database, plan_id), _saved_count(database, plan_id)) == before, code
+
+
+def test_a_run_landing_on_a_new_strength_day_while_it_saves_refuses_the_change_and_saves_nothing(
+        backend_db, monkeypatch):
+    from backend import strength_schedule
+
+    database = backend_db[0]
+    user_id, plan_id = _seed(database)
+    before = (_strength(database, plan_id), _saved_count(database, plan_id))
+    placed = strength_schedule.plan_strength_change
+
+    def run_added_meanwhile(*args):
+        change = placed(*args)
+        database.batch([workout_row(user_id, None, day=change["inserts"][0]["date"])])  # she adds a run there
+        return change
+
+    monkeypatch.setattr(strength_schedule, "plan_strength_change", run_added_meanwhile)
+    with pytest.raises(StrengthDaysError) as refused:
+        change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM)
+
+    assert refused.value.code == "plan_changed"
+    assert (_strength(database, plan_id), _saved_count(database, plan_id)) == before
+
+
+# [A1] A plan built ahead starts next Monday: a change before then never puts a strength day before its first day,
+# where Plan doesn't show it but the nightly check would still send it to the GM2.
+def test_a_plan_not_started_yet_gets_strength_days_only_from_its_first_day(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, *[{"day": day} for day in (
+        "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-22", "2026-12-23", "2026-12-24",
+        "2026-12-25")], start_date="2026-12-14", weeks_total=2)
+
+    change = change_strength_days(database, user_id, 1, TODAY, MONDAY_10AM)
+
+    days = [row["scheduled_date"] for row in _strength(database, plan_id)]
+    assert days and min(days) >= "2026-12-14", days
+    assert (change["added"], change["weeksShort"]) == (2, 0)
+
+
+# [A2] The earliest change day is tomorrow until 21:00 Melbourne (an hour before the 22:00 GM2 send), then the day
+# after: a day added later than that could miss tonight's send.
+@pytest.mark.parametrize("melbourne_time, first_day", [
+    ((20, 59), "2026-12-08"), ((21, 0), "2026-12-09"), ((22, 30), "2026-12-09"), ((23, 30), "2026-12-09")])
+def test_new_strength_days_start_from_the_day_after_tomorrow_from_21_00_melbourne(backend_db, melbourne_time,
+                                                                                  first_day):
+    from zoneinfo import ZoneInfo
+
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", weeks_total=4)
+    now = datetime(2026, 12, 7, *melbourne_time, tzinfo=ZoneInfo("Australia/Melbourne"))
+
+    change = change_strength_days(database, user_id, 1, TODAY, now)
+
+    assert change["firstDay"] == first_day
+    this_week = [row["scheduled_date"] for row in _strength(database, plan_id) if row["scheduled_date"] <= "2026-12-13"]
+    assert this_week == [first_day]  # the earliest free day, never one before it
+
+
+def _placed(run_days, rows=(), strength_days=1, first_day="2026-12-07"):
+    """`plan_strength_change` for one plan week, Mon 7 to Sun 13 Dec."""
+    from backend.strength_schedule import plan_strength_change
+
+    return plan_strength_change(date(2026, 12, 7), strength_days, date.fromisoformat(first_day),
+                                date(2026, 12, 13), {date(2026, 12, day) for day in run_days}, list(rows))
+
+
+def _row(day, focus, status="planned", row_id=None):
+    return {"id": row_id or f"s{day:02d}", "scheduled_date": f"2026-12-{day:02d}", "focus": focus, "status": status}
+
+
+# [A3] A new day is legs only with no run either side and no more leg days than upper/core in its week.
+@pytest.mark.parametrize("rows, strength_days, focus", [
+    ((), 1, "legs"),  # a single free day with no run next to it (the sign-off decision)
+    ((_row(13, "legs", "done"),), 2, "upper_core"),  # the week already has more leg days than upper/core
+    ((_row(13, "upper_core", "done"),), 2, "legs"),
+])
+def test_a_new_strength_days_focus_follows_the_leg_day_rules(rows, strength_days, focus):
+    # Runs Fri 11 and Sat 12: Monday 7 is the earliest free day, away from every run.
+    assert _placed({11, 12}, rows, strength_days)["inserts"] == [{"date": "2026-12-07", "focus": focus}]
+
+
+# [A3] A free day next to a run or a leg day is never legs.
+@pytest.mark.parametrize("run_days, rows, first_day", [
+    ({8, 9, 10, 11, 12}, (), "2026-12-07"),  # only Mon 7 and Sun 13 free; Mon is next to Tue's run
+    ({7, 8, 9, 10, 11}, (_row(12, "legs"),), "2026-12-13"),  # Sun 13: a leg day on Saturday
+])
+def test_a_new_strength_day_next_to_a_run_or_a_leg_day_is_upper_core(run_days, rows, first_day):
+    inserts = _placed(run_days, rows, 1 + len(rows), first_day)["inserts"]
+    assert inserts and all(item["focus"] == "upper_core" for item in inserts), inserts
+
+
+# [A4] Fewer days replaces the week's latest planned days from the earliest change day; done days and days before it
+# stay.
+@pytest.mark.parametrize("strength_days, replaced", [(3, ["s11"]), (2, ["s11", "s09"]), (0, ["s11", "s09"])])
+def test_fewer_strength_days_replace_the_weeks_latest_planned_days_from_the_earliest_change_day(strength_days,
+                                                                                               replaced):
+    rows = (_row(7, "upper_core"), _row(8, "legs", "done"), _row(9, "legs"), _row(11, "upper_core"))
+    change = _placed(set(), rows, strength_days, first_day="2026-12-09")
+    assert (change["replaced_ids"], change["inserts"]) == (replaced, [])
+
+
+# [A5] A week with no free day left for every strength day counts once in weeks_short; what fits is still placed.
+def test_a_week_without_enough_free_days_counts_as_short():
+    change = _placed({7, 8, 9, 10, 11, 12}, strength_days=2)
+    assert (change["inserts"], change["weeks_short"]) == ([{"date": "2026-12-13", "focus": "upper_core"}], 1)
+
+
+# [A6] Missed, skipped and added runs take their day too: none is ever a strength day.
+def test_missed_skipped_and_added_run_days_are_never_given_a_strength_day(backend_db):
+    database = backend_db[0]
+    # Mon 7 an added run, Tue 8 missed, Wed 9 skipped, Thu to Sat planned: Sunday 13 is the only free day.
+    week = {"2026-12-08": "missed", "2026-12-09": "skipped", "2026-12-10": "planned", "2026-12-11": "planned",
+            "2026-12-12": "planned"}
+    user_id, plan_id = seed_user_with_plan(
+        database, {"day": "2026-12-07", "plan_id": None},
+        *[{"day": day, "status": status} for day, status in week.items()], start_date="2026-12-07", weeks_total=1)
+    sunday_10am = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)  # Sun 6 Dec, 10:00 Melbourne
+
+    change = change_strength_days(database, user_id, 1, date(2026, 12, 6), sunday_10am)
+
+    assert (change["firstDay"], change["added"], change["weeksShort"]) == ("2026-12-07", 1, 0)
+    assert [row["scheduled_date"] for row in _strength(database, plan_id)] == ["2026-12-13"]
+
+
+def _skip_monday_14(database):
+    database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE scheduled_date = '2026-12-14'")
+
+
+# A week already holding its count changes nothing: a skipped day counts for its week (and its date stays free), and
+# a mid-week change counts the days earlier in that week.
+@pytest.mark.parametrize("set_up, days_on", [(_skip_monday_14, 0), (lambda database: None, 3)],
+                         ids=["a_skipped_day_counts_for_its_week", "a_mid_week_change_counts_earlier_days"])
+def test_a_week_already_holding_its_strength_days_is_left_as_it_is(backend_db, set_up, days_on):
+    database = backend_db[0]
+    user_id, plan_id = _seed(database)  # 1 a week: Mon 7, 14 and 21 Dec
+    set_up(database)
+    before = _strength(database, plan_id)
+
+    change = change_strength_days(database, user_id, 1, TODAY + timedelta(days=days_on),
+                                  MONDAY_10AM + timedelta(days=days_on))
+
+    assert (change["added"], change["removed"]) == (0, 0)
+    assert _strength(database, plan_id) == before

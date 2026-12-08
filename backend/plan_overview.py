@@ -160,6 +160,8 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         "currentWeek": current_week,
         "firstPlanDay": plan["start_date"],  # an added run can't go before it
         "lastPlanDay": last_day.isoformat(),
+        "runDaysPerWeek": plan["days_per_week"],
+        "strengthDaysPerWeek": plan["strength_days_per_week"],
         "totals": {
             "weeksDone": min(max(elapsed_weeks, 0), weeks_count),  # weeks whose Sunday is before today
             "weeksTotal": weeks_total,

@@ -21,7 +21,7 @@ from typing import Any
 
 from backend import account_logins
 from backend import (activity_history, check_in, menstrual_cycle, plan_generation_runs, running_shoes,
-                     weather_forecast, workout_feedback, workout_reschedule)
+                     strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
 from backend.db import Database, TursoSqlError
@@ -39,6 +39,10 @@ def _no_plan_generation_starter(run_id: str) -> None:
 
 def _no_check_in_starter(check_in_id: str) -> None:
     raise RuntimeError("no check-in starter")
+
+
+def _no_strength_fill_starter(plan_id: str) -> None:
+    raise RuntimeError("no strength fill starter")
 
 
 def _no_login_checker(service: str, login: dict) -> None:
@@ -61,6 +65,8 @@ class Request:
     # unavailable. Passed in so this file never signs in to COROS or Speediance itself.
     check_login: Callable[[str, dict], None] = _no_login_checker
     creds_key: str = ""  # the secret's CADENCE_CREDS_KEY, which encrypts saved logins
+    # Starts the background job that writes a plan's missing strength exercises, for a plan id, likewise.
+    start_strength_fill: Callable[[str], None] = _no_strength_fill_starter
 
 
 @dataclass(frozen=True)
@@ -326,6 +332,39 @@ def post_plan_resume(database: Database, request: Request) -> Response:
     except PlanPauseError:
         return Response(409, {"error": "can't resume"})
     return Response(200, {**_plan_reply(database, user_id, today), "resumedFrom": first_day.isoformat()})
+
+
+def post_plan_strength_days(database: Database, request: Request) -> Response:
+    """Set her active plan's strength days a week (`{"strengthDays": n}`) and reply with the refreshed plan plus
+    `strengthChange` {added, removed, weeksShort, firstDay, exercisesPending}.
+
+    New days get their exercises from the plan-build Lambda (`exercisesPending`); if it can't start, the days stay
+    saved without them (`--strength-only` fills them). Refused with 409 and a `code` (nothing saved); errors never
+    echo the input.
+    """
+    body = request.body
+    count = body.get("strengthDays") if isinstance(body, dict) else None
+    if not isinstance(count, int) or isinstance(count, bool):
+        return Response(400, {"error": "bad strength days"})
+    user_id, now = request.user_id, datetime.now(timezone.utc)
+    today = _user_today(database, user_id)
+    try:
+        change = strength_schedule.change_strength_days(database, user_id, count, today, now)
+    except strength_schedule.StrengthDaysError as error:
+        if error.code == "bad_count":
+            return Response(400, {"error": "bad strength days"})
+        return Response(409, {"error": "can't change strength days", "code": error.code})
+    plan_id = change.pop("planId")
+    pending = change.pop("fillNeeded")
+    if pending:
+        try:
+            request.start_strength_fill(plan_id)
+        except Exception as error:  # the type only: AWS text may hold the payload
+            print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
+                  file=sys.stderr)
+            pending = False
+    return Response(200, {**_plan_reply(database, user_id, today),
+                          "strengthChange": {**change, "exercisesPending": pending}})
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
@@ -647,6 +686,7 @@ ROUTES: dict[str, Handler] = {
     "GET /plan": get_plan,
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
+    "POST /plan/strength-days": post_plan_strength_days,
     "POST /workouts/{id}/feedback": post_workout_feedback,
     "POST /workouts/{id}/reschedule": post_workout_reschedule,
     "POST /plan/generate": post_plan_generate,
@@ -695,10 +735,12 @@ def handle_request(
     start_check_in: Callable[[str], None] = _no_check_in_starter,
     check_login: Callable[[str, dict], None] = _no_login_checker,
     creds_key: str = "",
+    start_strength_fill: Callable[[str], None] = _no_strength_fill_starter,
 ) -> Response:
     """Check the login's claims, then run the matching route. `start_plan_generation` starts a background build,
     `start_check_in` a background check-in re-plan, `check_login` tries a COROS or Speediance login live and
-    `creds_key` encrypts a saved one."""
+    `creds_key` encrypts a saved one; `start_strength_fill` starts the job writing a plan's missing strength
+    exercises."""
     user_id = str(claims.get("sub") or "")
     if not user_id:
         return Response(401, {"error": "not logged in"})
@@ -710,4 +752,4 @@ def handle_request(
         return Response(404, {"error": "not found"})
     route, params = matched
     return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation,
-                                   start_check_in, check_login, creds_key))
+                                   start_check_in, check_login, creds_key, start_strength_fill))

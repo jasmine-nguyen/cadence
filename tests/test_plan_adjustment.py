@@ -19,7 +19,8 @@ from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, sa
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
-from tests.support.core_rows import feedback_row, new_id, plan_row, seed_user_with_plan, strength_workout_row
+from tests.support.core_rows import feedback_row, new_id, plan_row, running_check_in_row, seed_user_with_plan
+from tests.support.core_rows import strength_workout_row
 from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, save_adjustment, set_heart_rate, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
@@ -612,6 +613,25 @@ def test_adjust_tonight_saves_nothing_when_a_check_in_saved_while_the_coach_answ
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
 
 
+def test_adjust_tonight_saves_nothing_when_she_adds_a_strength_day_next_to_its_run_while_the_coach_answered(
+        backend_db):
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+
+    def strength_day_added():
+        database.batch([strength_workout_row(user_id, plan_id, day="2026-11-26", strength_id="added")])
+        database.execute("UPDATE strength_workouts SET created_at = ? WHERE id = 'added'",
+                         ((TUESDAY_NIGHT + timedelta(minutes=2)).isoformat(),))
+
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), RunsDuringCall(strength_day_added, move))
+
+    assert (outcome.ok, outcome.status, outcome.skipped_reason) == (
+        True, "skipped", plan_adjustment.SAVE_CONFLICT_REASON)
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
 def test_adjust_tonight_saves_nothing_when_a_check_in_saves_between_its_last_check_and_its_save(
         backend_db, monkeypatch):
     # The race the re-check can't close: a check-in saves just after it, so the guard inside the save refuses.
@@ -810,10 +830,7 @@ def test_adjust_tonight_still_handles_the_night_while_a_check_in_is_running(back
     # The check-in may still fail: tonight's miss mustn't depend on it, so the nightly check asks and saves.
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
                                               ("thu", "2026-11-26", "planned"))
-    database.execute(
-        "INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count, created_at,"
-        " updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)",
-        (new_id(), user_id, plan_id, *[(TUESDAY_NIGHT - timedelta(minutes=2)).isoformat()] * 2))
+    database.execute(*running_check_in_row(user_id, plan_id, TUESDAY_NIGHT - timedelta(minutes=2)))
     client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25"))))
 
     outcome = _adjust(database, user_id, _missed(ids["today"]), client)

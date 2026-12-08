@@ -6,6 +6,7 @@ import uuid
 from datetime import timezone
 
 from backend import db
+from backend.plan_generation_runs import utc_stamp
 from backend.workout_steps import heart_rate_bands
 
 CREATED_AT = "2026-11-19T10:00:00+00:00"
@@ -141,6 +142,16 @@ def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs an
         " status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (strength_id or new_id(), user_id, plan_id, day, focus, title, "Keeps her legs strong for running.",
          plan_json, status, CREATED_AT),
+    )
+
+
+def running_check_in_row(user_id, plan_id, created_at):
+    """A check_ins row still running (a check-in re-plan in progress), started at `created_at` (a datetime)."""
+    stamp = utc_stamp(created_at)
+    return (
+        "INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count, created_at,"
+        " updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)",
+        (new_id(), user_id, plan_id, stamp, stamp),
     )
 
 

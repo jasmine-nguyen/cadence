@@ -103,8 +103,7 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
         return None, "not_due"
     if adjusted_tonight(database, user_id, now):
         return None, "adjusted_tonight"
-    build = plan_generation_runs.latest_run(database, user_id, now)
-    if build and build["status"] == "running":
+    if plan_generation_runs.build_running(database, user_id, now):
         return None, "plan_building"
     check_in_id = _insert(database, user_id, plan["id"], "running", reason, missed, now)
     if not database.execute("SELECT id FROM check_ins WHERE id = ?", (check_in_id,)):

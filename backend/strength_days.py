@@ -5,13 +5,14 @@ Imports only the database and the plan readers, so the app server's cold start s
 """
 
 import json
+import uuid
 from datetime import date, timedelta
 
 from backend.db import Database
 from backend.planned_workouts import plan_week
 
 _STRENGTH_SQL = (
-    "SELECT id, scheduled_date, title, plan_json, status FROM strength_workouts"
+    "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
     " WHERE user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({statuses})"
     " ORDER BY scheduled_date, created_at, id"
 )
@@ -23,6 +24,26 @@ def read_strength_days(database: Database, user_id: str, plan_id: str, first_day
     """The plan's strength days from first_day to last_day (ISO dates) in `statuses`, by date."""
     sql = _STRENGTH_SQL.format(statuses=", ".join("?" * len(statuses)))
     return database.execute(sql, (user_id, plan_id, first_day, last_day, *statuses))
+
+
+def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
+                        created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
+    """One new strength day's INSERT, without exercises. `status_sql` (with `status_args`) may be a guard expression
+    that is NULL, failing its batch, when the day can't be saved."""
+    return (
+        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
+        f" created_at) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?)",
+        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at),
+    )
+
+
+# A plan's strength days still to send that have no exercises yet: the plan-build Lambda writes them.
+WITHOUT_EXERCISES_SQL = "plan_id = ? AND status = 'planned' AND plan_json IS NULL"
+
+
+def has_days_without_exercises(database: Database, plan_id: str) -> bool:
+    return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL} LIMIT 1",
+                                 (plan_id,)))
 
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,

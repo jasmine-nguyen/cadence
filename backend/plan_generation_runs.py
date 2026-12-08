@@ -84,6 +84,12 @@ def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
     return reply
 
 
+def build_running(database: Database, user_id: str, now: datetime) -> bool:
+    """Whether her newest build is still running (a stale one is marked failed first)."""
+    build = latest_run(database, user_id, now)
+    return bool(build) and build["status"] == "running"
+
+
 def claim_run(database: Database, run_id: str, now: datetime) -> tuple[str, dict] | None:
     """Claim a running, not stale build for the worker, moving it from analysing to paces: (user id, goal). None when
     it's no longer running, stale or already claimed (AWS may deliver the worker's event twice), so nothing is asked."""
