@@ -1,7 +1,8 @@
 """Her saved strength days (`strength_workouts`) on the Plan and Today replies, skipping one from the app, and the
 items the week's rules count them as, so a run never lands next to a leg day.
 
-Imports only the database and the plan readers, so the app server's cold start stays free of COROS and Claude.
+Imports only the database, the plan readers and `plan_validation.strength_focus` (plain code), so the app server's
+cold start stays free of COROS and Claude.
 """
 
 import json
@@ -9,6 +10,7 @@ import uuid
 from datetime import date, timedelta
 
 from backend.db import Database
+from backend.plan_validation import strength_focus
 from backend.planned_workouts import plan_week
 
 _STRENGTH_SQL = (
@@ -35,6 +37,28 @@ def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title:
         f" created_at) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?)",
         (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at),
     )
+
+
+def strength_run_gap_days(focus: str) -> int:
+    """How many days a run must stay from a strength day of `focus`: off a leg day and the days either side of it
+    (`plan_validation._strength_next_to_run_problems`), only off the day itself for upper/core."""
+    return 1 if focus == "legs" else 0
+
+
+def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: list[dict]) -> tuple[str, tuple]:
+    """A WHERE condition over `strength_workouts` matching the plan's live strength days a run on `run_days` (ISO)
+    would break the week's rules with: on a run's day, or a leg day next to one. Strength days in `seen` (the week
+    rules' items the coach read) are left out: its reply was already checked against them, and only new problems
+    are refused."""
+    reach = strength_run_gap_days("legs")
+    near = sorted({(date.fromisoformat(day) + timedelta(days=offset)).isoformat()
+                   for day in run_days for offset in range(-reach, reach + 1)})
+    seen_keys = sorted({f"{item['date']}|{strength_focus(item['title'])}" for item in seen})
+    seen_sql = f" AND scheduled_date || '|' || focus NOT IN ({', '.join('?' * len(seen_keys))})" if seen_keys else ""
+    return (f"user_id = ? AND plan_id = ? AND status IN ('planned', 'done')"
+            f" AND (scheduled_date IN ({', '.join('?' * len(run_days))})"
+            f" OR (focus = 'legs' AND scheduled_date IN ({', '.join('?' * len(near))}))){seen_sql}",
+            (user_id, plan_id, *run_days, *near, *seen_keys))
 
 
 # A plan's strength days still to send that have no exercises yet: the plan-build Lambda writes them.

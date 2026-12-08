@@ -13,6 +13,7 @@ import pytest
 from backend import check_in
 from backend.planned_workouts import plan_week
 from tests.support.core_rows import new_id, plan_week_row, save_adjustment, seed_user_with_plan, workout_row
+from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
@@ -208,7 +209,7 @@ def test_a_check_in_saves_nothing_when_the_nightly_check_saves_between_its_last_
 
 
 def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_coach_was_answering(
-        backend_db, monkeypatch):
+        backend_db, monkeypatch, capsys):
     # Her skip is the newer decision: the coach's removal of that run isn't saved over it.
     database, user_id, _, ids = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
@@ -222,6 +223,26 @@ def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_
     assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "skipped"
     assert _status(database, check_in_id) == "failed"
+    assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
+
+
+def test_a_check_in_saves_nothing_when_a_leg_day_lands_next_to_its_run_while_the_coach_was_answering(
+        backend_db, monkeypatch, capsys):
+    # The coach moves Saturday's run to Friday while a leg day lands on Saturday: a run next to a leg day.
+    database, user_id, plan_id, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    reply = {"no_change": False, "summary": "A lighter restart.", "goal_shift_days": 0, "restart_workouts": [],
+             "changes": [change("move", ids["sat"], "2026-11-28", "2026-11-27")]}
+    client = RunsDuringCall(lambda: database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")]),
+                            json.dumps(reply))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["sat"],))[0]["status"] == "planned"
+    assert _status(database, check_in_id) == "failed"
+    assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
 def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(backend_db, monkeypatch, capsys):
