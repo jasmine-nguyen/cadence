@@ -2,8 +2,8 @@
 strip and totals, today's result once it's done (with the coach's post-run line), where she left off while paused,
 whether a missed-runs check-in is due, or 'empty'.
 
-Read-only, and imports only the database, planned-workout, plan-week, strength-day, feedback and post-run-line
-helpers so the app server's cold start stays free of COROS and Claude.
+Read-only, and imports only the database, planned-workout, plan-week, strength-day, feedback, post-run-line and
+watch-step helpers so the app server's cold start stays free of COROS and Claude.
 """
 
 from datetime import date, datetime, timedelta
@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from backend.check_in import check_in_state
 from backend.db import Database
 from backend.planned_workouts import (
+    parse_steps,
     pick_day_workout,
     planned_minutes,
     read_ad_hoc_workouts,
@@ -21,6 +22,7 @@ from backend.plan_overview import plan_week_and_count
 from backend.post_run_message import post_run_message
 from backend.strength_days import read_strength_days, strength_reply
 from backend.workout_feedback import next_planned_workout
+from backend.workout_steps import step_blocks
 
 
 def _minutes(value: float | None) -> int | None:
@@ -49,6 +51,7 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict]) -> dict | None:
             break
     else:
         return None
+    parsed = parse_steps(row["steps_json"])
     workout = {
         "id": row["id"],
         "title": row["title"],
@@ -58,6 +61,7 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict]) -> dict | None:
         "distanceKm": row["planned_distance_km"],
         "why": row["why_today"] or row["adjustment_reason"],
         "status": row["status"],
+        "blocks": step_blocks(parsed[0]) if parsed else [],
     }
     return {**workout, "adHoc": True} if ad_hoc else workout
 

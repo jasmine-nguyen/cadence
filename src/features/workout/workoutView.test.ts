@@ -132,6 +132,19 @@ describe('workoutViewFromReply step rows', () => {
     expect(view.blocks[0].steps).toEqual([{ label, detail: 'easy · 100–135 bpm', kind: 'run' }]);
   });
 
+  it.each([
+    // [what changes, reply overrides, tips shown, no-heart-rate note shown]
+    ['a planned easy run with bands', {}, 3, false],
+    ['no heart-rate values saved', { blocks: [{ header: 'plain', repeat: 1, steps: [{ kind: 'run', effort: 'easy', durationS: 600, hrLow: null, hrHigh: null }] }] }, 2, true],
+    ['a hard session', { sessionType: 'intervals' }, 0, false],
+    ['a done run', { status: 'done', canSkip: false }, 0, false],
+    ['a skipped run', { status: 'skipped', skipReason: 'too-busy', canSkip: false }, 0, false],
+  ] as const)('with %s, how it should feel shows %i tips', (_case, overrides, tips, note) => {
+    const view = workoutViewFromReply({ ...reply, ...overrides } as WorkoutDetailReply, 'km');
+    expect(view.guidance?.length ?? 0).toBe(tips);
+    expect(view.noHeartRateNote != null).toBe(note);
+  });
+
   it('a skip with no saved reason still says it was skipped', () => {
     expect(workoutViewFromReply({ ...reply, status: 'skipped', skipReason: null }, 'km').statusNote).toBe('Skipped');
   });

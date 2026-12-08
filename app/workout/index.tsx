@@ -19,6 +19,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
+import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { useSkip } from '@/features/workout/useSkip';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
@@ -166,6 +167,10 @@ function WorkoutScreen({
           </View>
         ) : null}
 
+        {view.guidance ? (
+          <RunFeelGuidance tips={view.guidance} note={view.noHeartRateNote} surface="card" style={styles.guidance} />
+        ) : null}
+
         <View style={styles.divider} />
 
         <View style={styles.descHead}>
@@ -235,6 +240,7 @@ const styles = StyleSheet.create({
   weatherText: { flex: 1 },
   weatherDetail: { marginTop: 2 },
   watchHint: { marginHorizontal: screenPadding.content, marginTop: 12 },
+  guidance: { marginHorizontal: screenPadding.content, marginTop: 18 },
   actionWrap: { paddingHorizontal: 14, marginTop: 18 },
   divider: { height: 1, backgroundColor: colors.stroke, marginHorizontal: screenPadding.content, marginTop: 18 },
   descHead: {

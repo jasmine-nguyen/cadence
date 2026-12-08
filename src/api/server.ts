@@ -242,6 +242,8 @@ export interface TodayWorkout {
   status: "planned" | "done" | "missed";
   /** A run outside the plan (one she added, or a stray run saved done) on a day with no plan run. */
   adHoc?: boolean;
+  /** Its watch steps, as `GET /workouts/{id}` sends them; [] when they can't be read; missing on older servers. */
+  blocks?: WorkoutStepBlock[];
 }
 
 /** What COROS recorded for today's done run. */

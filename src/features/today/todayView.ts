@@ -3,6 +3,7 @@ import { seedPlan, seedResult, seedWorkout } from '@/state/data';
 import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
+import { hasHeartRateTargets, RUN_FEEL_TIPS, runGuidance, runTargetLine } from '@/features/workout/runTarget';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -50,6 +51,10 @@ export interface TodayCard {
   missed: boolean;
   /** The WHY TODAY briefing; null hides the panel. */
   why: string | null;
+  /** "Run 1 min at 122–137 bpm · walk 2 min": a planned run's main block; null otherwise or without steps. */
+  target: string | null;
+  /** How it should feel: a planned easy or walk/run session only. */
+  guidance: string[] | null;
 }
 
 export interface StrengthCard {
@@ -109,6 +114,8 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
   if (workout.status === 'missed') metaLabel = 'missed'; // Plan's word for it
   else if (workout.minutes) metaLabel = `~${workout.minutes} min`;
   else if (workout.distanceKm) metaLabel = formatDistance(workout.distanceKm, units); // a run she added by distance
+  const planned = workout.status === 'planned';
+  const blocks = workout.blocks ?? []; // older servers send none
   return {
     id: workout.id,
     title: workout.title,
@@ -116,6 +123,8 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
     metaLabel,
     missed: workout.status === 'missed',
     why: workout.why,
+    target: planned ? runTargetLine(blocks, units) : null,
+    guidance: planned ? runGuidance(workout.sessionType, hasHeartRateTargets(blocks)) : null,
   };
 }
 
@@ -173,6 +182,9 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       metaLabel: seedWorkout.durationLabel,
       missed: false,
       why: seedWorkout.why,
+      // The seed's blocks are in the screen's shape, not the server's: a fixed sample line.
+      target: 'Run 1 min at 122–137 bpm · walk 2 min',
+      guidance: RUN_FEEL_TIPS,
     },
     strength: null,
     result: { distance: seedResult.distance, time: seedResult.time, pace: seedResult.pace },

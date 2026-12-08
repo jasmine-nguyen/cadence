@@ -5,6 +5,7 @@ import { Text, Button } from '@/components';
 import { Lightbulb, AlignLeft, ArrowRight, ChevronRight, Check, Clock, Dumbbell, Trophy } from '@/components/icons';
 import { Workout } from '@/state/types';
 import type { StrengthCard, TodayCard } from './todayView';
+import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
 import { colors, radius as radii, alpha } from '@/theme';
 
 /** Green→transparent accent rail down the left edge of the workout card. */
@@ -42,6 +43,11 @@ export function PlannedWorkoutCard({
         <Text variant="body" color="textSecondary" style={styles.meta}>
           {metaLine(workout)}
         </Text>
+        {workout.target ? (
+          <Text variant="body" color="textSecondary" style={styles.meta}>
+            {workout.target}
+          </Text>
+        ) : null}
 
         {workout.why ? (
           <View style={styles.whyPanel}>
@@ -54,6 +60,8 @@ export function PlannedWorkoutCard({
             <Text variant="bodySmall">{workout.why}</Text>
           </View>
         ) : null}
+
+        {workout.guidance ? <RunFeelGuidance tips={workout.guidance} style={styles.guidance} /> : null}
 
         <Pressable
           onPress={onOpen}
@@ -323,6 +331,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
   },
+  guidance: { marginTop: 12 },
   whyHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 7 },
   whyLabel: { letterSpacing: 0.4 },
   viewRow: {
