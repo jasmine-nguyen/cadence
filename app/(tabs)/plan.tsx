@@ -65,10 +65,10 @@ export default function Plan() {
   const { pause, resume, busy } = usePlanPause(result.reload);
   const { data } = result;
   const state = serverLoadState(result, (d) => 'state' in d);
-  const view = useMemo(() => (data && !('state' in data) ? toPlanView(data, settings.units) : null), [data, settings.units]);
+  const plan = data && !('state' in data) ? data : null;
+  const view = useMemo(() => (plan ? toPlanView(plan, settings.units) : null), [plan, settings.units]);
   const paused = !!view && view.paused;
   const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
-  const plan = data && !('state' in data) ? data : null;
   const strengthDays = useStrengthDays(result.reload);
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
@@ -192,18 +192,21 @@ export default function Plan() {
             ) : null}
           </View>
           <View style={styles.pills}>
-            {view ? <PausePill paused={paused} onPress={() => setPauseOpen(true)} /> : null}
+            {view ? (
+              <HeaderPill
+                label={paused ? 'Paused' : 'Pause'}
+                icon={<Pause size={13} color={colors.gold} fill={colors.gold} strokeWidth={0} />}
+                on={paused}
+                disabled={paused}
+                onPress={() => setPauseOpen(true)}
+              />
+            ) : null}
             {plan && !paused ? (
-              <Pressable
+              <HeaderPill
+                label={`Strength days · ${plan.strengthDaysPerWeek}`}
                 disabled={strengthDays.busy}
                 onPress={() => setStrengthOpen(true)}
-                accessibilityRole="button"
-                style={[styles.pausePill, styles.pausePillOff]}
-              >
-                <Text variant="meta" weight="600" color="gold">
-                  Strength days · {plan.strengthDaysPerWeek}
-                </Text>
-              </Pressable>
+              />
             ) : null}
           </View>
         </View>
@@ -251,7 +254,8 @@ export default function Plan() {
           onDismiss={() => setStrengthOpen(false)}
           onPick={(value) => {
             setStrengthOpen(false);
-            if (Number(value) !== plan.strengthDaysPerWeek) void strengthDays.change(Number(value));
+            const count = Number(value);
+            if (count !== plan.strengthDaysPerWeek) void strengthDays.change(count);
           }}
         />
       ) : null}
@@ -269,16 +273,31 @@ export default function Plan() {
   );
 }
 
-function PausePill({ paused, onPress }: { paused: boolean; onPress: () => void }) {
+/** A gold pill in the Plan header (Pause, Strength days): filled while `on`. */
+function HeaderPill({
+  label,
+  icon,
+  on = false,
+  disabled,
+  onPress,
+}: {
+  label: string;
+  icon?: React.ReactNode;
+  on?: boolean;
+  disabled: boolean;
+  onPress: () => void;
+}) {
   return (
     <Pressable
-      disabled={paused}
+      disabled={disabled}
       onPress={onPress}
-      style={[styles.pausePill, paused ? styles.pausePillOn : styles.pausePillOff]}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      style={[styles.pill, on ? styles.pillOn : styles.pillOff]}
     >
-      <Pause size={13} color={colors.gold} fill={colors.gold} strokeWidth={0} />
+      {icon}
       <Text variant="meta" weight="600" color="gold">
-        {paused ? 'Paused' : 'Pause'}
+        {label}
       </Text>
     </Pressable>
   );
@@ -751,7 +770,7 @@ const styles = StyleSheet.create({
   headerText: { flex: 1 },
   overline: { letterSpacing: 0.4 },
   goal: { fontSize: 23, marginTop: 3 },
-  pausePill: {
+  pill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
@@ -760,8 +779,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   pills: { alignItems: 'flex-end', gap: 8 },
-  pausePillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
-  pausePillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
+  pillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
+  pillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },
   statsWide: { marginTop: 0, width: 380 },
   tabsRow: { paddingTop: 16, ...centredColumn(contentWidth.page) },

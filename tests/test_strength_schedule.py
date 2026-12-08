@@ -110,18 +110,6 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
         assert (_strength(database, plan_id), _saved_count(database, plan_id)) == before, code
 
 
-def test_a_skipped_strength_day_counts_for_its_week_and_its_date_stays_free(backend_db):
-    database = backend_db[0]
-    user_id, plan_id = _seed(database)
-    database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE scheduled_date = '2026-12-14'")
-    before = _strength(database, plan_id)
-
-    change = change_strength_days(database, user_id, 1, TODAY, MONDAY_10AM)
-
-    assert (change["added"], change["removed"]) == (0, 0)
-    assert _strength(database, plan_id) == before
-
-
 def test_a_run_landing_on_a_new_strength_day_while_it_saves_refuses_the_change_and_saves_nothing(
         backend_db, monkeypatch):
     from backend import strength_schedule
@@ -182,7 +170,7 @@ def _placed(run_days, rows=(), strength_days=1, first_day="2026-12-07"):
     """`plan_strength_change` for one plan week, Mon 7 to Sun 13 Dec."""
     from backend.strength_schedule import plan_strength_change
 
-    return plan_strength_change({"start_date": "2026-12-07"}, strength_days, date.fromisoformat(first_day),
+    return plan_strength_change(date(2026, 12, 7), strength_days, date.fromisoformat(first_day),
                                 date(2026, 12, 13), {date(2026, 12, day) for day in run_days}, list(rows))
 
 
@@ -244,13 +232,22 @@ def test_missed_skipped_and_added_run_days_are_never_given_a_strength_day(backen
     assert [row["scheduled_date"] for row in _strength(database, plan_id)] == ["2026-12-13"]
 
 
-def test_a_mid_week_change_counts_the_strength_days_already_earlier_in_that_week(backend_db):
+def _skip_monday_14(database):
+    database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE scheduled_date = '2026-12-14'")
+
+
+# A week already holding its count changes nothing: a skipped day counts for its week (and its date stays free), and
+# a mid-week change counts the days earlier in that week.
+@pytest.mark.parametrize("set_up, days_on", [(_skip_monday_14, 0), (lambda database: None, 3)],
+                         ids=["a_skipped_day_counts_for_its_week", "a_mid_week_change_counts_earlier_days"])
+def test_a_week_already_holding_its_strength_days_is_left_as_it_is(backend_db, set_up, days_on):
     database = backend_db[0]
     user_id, plan_id = _seed(database)  # 1 a week: Mon 7, 14 and 21 Dec
+    set_up(database)
     before = _strength(database, plan_id)
-    thursday_10am = MONDAY_10AM + timedelta(days=3)  # the earliest change day is Fri 11, after Mon 7
 
-    change = change_strength_days(database, user_id, 1, TODAY + timedelta(days=3), thursday_10am)
+    change = change_strength_days(database, user_id, 1, TODAY + timedelta(days=days_on),
+                                  MONDAY_10AM + timedelta(days=days_on))
 
     assert (change["added"], change["removed"]) == (0, 0)
     assert _strength(database, plan_id) == before

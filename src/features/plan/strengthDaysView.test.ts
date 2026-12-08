@@ -26,11 +26,7 @@ describe('strengthRefusalMessage', () => {
     expect(strengthRefusalMessage(code)).toMatch(explains);
   });
 
-  it('never shows the raw code', () => {
-    for (const code of ['plan_building', 'check_in_running', 'no_active_plan', 'plan_changed', 'something_new']) {
-      const message = strengthRefusalMessage(code);
-      expect(message.length).toBeGreaterThan(0);
-      expect(message).not.toContain('_');
-    }
+  it.each(['something_new', undefined])('an unknown refusal (%s) gets the general message', (code) => {
+    expect(strengthRefusalMessage(code)).toMatch(/can't be changed right now/);
   });
 });

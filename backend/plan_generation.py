@@ -46,6 +46,7 @@ from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import RULE_REACH_DAYS, strength_focus
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
+from backend.strength_days import WITHOUT_EXERCISES_SQL, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
@@ -242,12 +243,8 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
         (plan_id, week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]),
     ) for week in plan["weeks"]]
     strength = [workout for workout in plan["workouts"] if workout["session_type"] == "strength"]
-    statements += [(
-        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
-        " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'planned', ?)",
-        (str(uuid.uuid4()), user_id, plan_id, workout["date"], strength_focus(workout["title"]), workout["title"],
-         workout["why_today"], created_at),
-    ) for workout in strength]
+    statements += [strength_day_insert(user_id, plan_id, workout["date"], strength_focus(workout["title"]),
+                                       workout["title"], workout["why_today"], created_at) for workout in strength]
     database.batch(statements)  # one transaction on both back ends: a failure saves nothing
     return plan_id, len(runs), len(strength)
 
@@ -268,10 +265,10 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
         " WHERE newest.plan_id = strength_workouts.plan_id AND newest.focus = strength_workouts.focus"
         " AND newest.plan_json IS NOT NULL AND newest.status != 'replaced'"
         " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)"
-        " WHERE plan_id = ? AND status = 'planned' AND plan_json IS NULL", (plan_id,))
+        f" WHERE {WITHOUT_EXERCISES_SQL} AND focus IN (SELECT focus FROM strength_workouts WHERE plan_id = ?"
+        " AND plan_json IS NOT NULL AND status != 'replaced')", (plan_id, plan_id))
     rows = database.execute(
-        "SELECT DISTINCT focus FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND plan_json IS NULL"
-        " ORDER BY focus", (plan_id,))
+        f"SELECT DISTINCT focus FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL} ORDER BY focus", (plan_id,))
     all_written = True
     for focus in (row["focus"] for row in rows):
         left_s = ends - time.monotonic()

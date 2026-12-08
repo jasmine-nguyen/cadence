@@ -302,16 +302,16 @@ def plan_generation_handler(event, context):
         work(db.connect(secrets_), secrets_, id_, datetime.now(MELBOURNE).date())
         return {"status": "ok"}
 
-    check_in_id = event.get("check_in_id") if isinstance(event, dict) else None
-    if isinstance(check_in_id, str) and check_in_id:
-        from backend import check_in
+    def run_check_in(*args) -> None:
+        from backend import check_in  # here: only a check-in loads it
 
-        return run_worker(check_in.run_check_in, check_in_id)
-    fill_plan_id = event.get("strength_fill_plan_id") if isinstance(event, dict) else None
-    if isinstance(fill_plan_id, str) and fill_plan_id:
-        return run_worker(plan_generation.fill_strength_days, fill_plan_id)
-    run_id = event.get("run_id") if isinstance(event, dict) else None
-    if not isinstance(run_id, str) or not run_id:
-        print("plan generation: no run id; nothing was asked", file=sys.stderr)
-        return {"status": "ignored"}
-    return run_worker(plan_generation.run_generation, run_id)
+        check_in.run_check_in(*args)
+
+    jobs = (("check_in_id", run_check_in), ("strength_fill_plan_id", plan_generation.fill_strength_days),
+            ("run_id", plan_generation.run_generation))
+    for key, work in jobs:
+        id_ = event.get(key) if isinstance(event, dict) else None
+        if isinstance(id_, str) and id_:
+            return run_worker(work, id_)
+    print("plan generation: no run id; nothing was asked", file=sys.stderr)
+    return {"status": "ignored"}

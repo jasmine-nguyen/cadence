@@ -7,7 +7,6 @@ and Claude.
 """
 
 import sqlite3
-import uuid
 from datetime import date, datetime, timedelta
 
 from backend import check_in, plan_generation_runs
@@ -16,7 +15,7 @@ from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import last_plan_day
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import plan_week_start, read_active_plan
-from backend.strength_days import read_strength_days
+from backend.strength_days import has_days_without_exercises, read_strength_days, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
@@ -32,48 +31,49 @@ class StrengthDaysError(ValueError):
         self.code = code
 
 
-def plan_strength_change(plan: dict, strength_days: int, first_day: date, last_day: date, run_days: set[date],
+def _next_to(day: date) -> set[date]:
+    return {day - timedelta(days=1), day + timedelta(days=1)}
+
+
+def plan_strength_change(first_week: date, strength_days: int, first_day: date, last_day: date, run_days: set[date],
                          strength_rows: list[dict]) -> dict:
-    """Which strength days to add and which planned ones to replace so each plan week overlapping
-    [first_day, last_day] holds `strength_days` (planned, done and skipped ones count).
+    """Which strength days to add and which planned ones to replace so each plan week from `first_week` (the Monday
+    of first_day's plan week) to last_day holds `strength_days` (planned, done and skipped ones count).
 
     New days go only on days from first_day to last_day with no run (`run_days`) and no strength day, preferring days
     not next to another strength day, then the earliest. A new day is legs only when neither neighbour is a run or a
     leg day and the week has no more leg days than upper/core days; else upper/core. Fewer: the week's latest planned
-    days from first_day on are replaced. Returns {inserts: [{date, focus}], replaced_ids, added, removed, weeks_short}.
+    days from first_day on are replaced. Returns {inserts: [{date, focus}], replaced_ids, weeks_short}.
     """
-    start = date.fromisoformat(plan["start_date"])
     taken = {date.fromisoformat(row["scheduled_date"]): row for row in strength_rows}
-    legs = {day for day, row in taken.items() if row["focus"] == "legs" and row["status"] != "skipped"}
+
+    def is_leg_day(day: date) -> bool:
+        return day in taken and taken[day]["focus"] == "legs" and taken[day]["status"] != "skipped"
+
     inserts, replaced_ids, weeks_short = [], [], 0
-    week = plan_week_start(start, first_day)
+    week = first_week
     while week <= last_day:
         days = [week + timedelta(days=offset) for offset in range(7)]
-        in_week = [taken[day] for day in days if day in taken]
-        if len(in_week) > strength_days:
-            removable = [row for row in in_week if row["status"] == "planned"
+        week_rows = [taken[day] for day in days if day in taken]
+        if len(week_rows) > strength_days:
+            removable = [row for row in week_rows if row["status"] == "planned"
                          and date.fromisoformat(row["scheduled_date"]) >= first_day]
-            for row in sorted(removable, key=lambda row: row["scheduled_date"], reverse=True)[
-                    :len(in_week) - strength_days]:
-                replaced_ids.append(row["id"])
-        for _ in range(strength_days - len(in_week)):
+            removable.sort(key=lambda row: row["scheduled_date"], reverse=True)
+            replaced_ids += [row["id"] for row in removable[:len(week_rows) - strength_days]]
+        for _ in range(strength_days - len(week_rows)):
             free = [day for day in days if first_day <= day <= last_day and day not in run_days and day not in taken]
             if not free:
                 weeks_short += 1
                 break
-            day = min(free, key=lambda d: (bool({d - timedelta(days=1), d + timedelta(days=1)} & taken.keys()), d))
-            neighbours = {day - timedelta(days=1), day + timedelta(days=1)}
-            week_rows = [taken[d] for d in days if d in taken]
+            day = min(free, key=lambda d: (bool(_next_to(d) & taken.keys()), d))
             week_legs = sum(row["focus"] == "legs" for row in week_rows)
-            focus = ("legs" if not neighbours & (run_days | legs) and week_legs <= len(week_rows) - week_legs
-                     else "upper_core")
+            next_to_run_or_legs = any(d in run_days or is_leg_day(d) for d in _next_to(day))
+            focus = "legs" if not next_to_run_or_legs and week_legs <= len(week_rows) - week_legs else "upper_core"
             taken[day] = {"scheduled_date": day.isoformat(), "focus": focus, "status": "planned"}
-            if focus == "legs":
-                legs.add(day)
+            week_rows.append(taken[day])
             inserts.append({"date": day.isoformat(), "focus": focus})
         week += timedelta(weeks=1)
-    return {"inserts": inserts, "replaced_ids": replaced_ids, "added": len(inserts), "removed": len(replaced_ids),
-            "weeks_short": weeks_short}
+    return {"inserts": inserts, "replaced_ids": replaced_ids, "weeks_short": weeks_short}
 
 
 def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_at: str) -> tuple[str, tuple]:
@@ -81,13 +81,12 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
     for a leg day: a run moved or added there since the read."""
     reach = 1 if focus == "legs" else 0
     around = date.fromisoformat(day)
-    return (
-        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
-        " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ?"
-        " AND status IN ('planned', 'done') AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END, ?)",
-        (str(uuid.uuid4()), user_id, plan_id, day, focus, STRENGTH_TITLES[focus], WHY_TODAY, user_id,
-         (around - timedelta(days=reach)).isoformat(), (around + timedelta(days=reach)).isoformat(), created_at),
-    )
+    return strength_day_insert(
+        user_id, plan_id, day, focus, STRENGTH_TITLES[focus], WHY_TODAY, created_at,
+        status_sql="CASE WHEN NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ? AND status IN ('planned', 'done')"
+                   " AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
+        status_args=(user_id, (around - timedelta(days=reach)).isoformat(),
+                     (around + timedelta(days=reach)).isoformat()))
 
 
 def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime) -> dict:
@@ -105,8 +104,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         check_weekly_split(plan["days_per_week"], strength_days)
     except WeeklySplitError:
         raise StrengthDaysError("bad_count") from None
-    build = plan_generation_runs.latest_run(database, user_id, now)
-    if build and build["status"] == "running":
+    if plan_generation_runs.build_running(database, user_id, now):
         raise StrengthDaysError("plan_building")
     if check_in.check_in_running(database, user_id, now):
         raise StrengthDaysError("check_in_running")
@@ -118,14 +116,15 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     last_day = last_plan_day(database, plan)
     reach_from, reach_to = (first_day - timedelta(days=1)).isoformat(), (last_day + timedelta(days=1)).isoformat()
     # Strength days from first_day's whole week (the days she already has count), plus the day before (a leg day).
-    strength_from = plan_week_start(start, first_day) - timedelta(days=1)
+    first_week = plan_week_start(start, first_day)
+    strength_from = first_week - timedelta(days=1)
     runs = database.execute(
         "SELECT scheduled_date FROM workouts WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
         f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?",
         (user_id, plan["id"], *_RUN_STATUSES, reach_from, reach_to))
     strength_rows = read_strength_days(database, user_id, plan["id"], strength_from.isoformat(), reach_to,
                                        statuses=("planned", "done", "skipped"))
-    change = plan_strength_change(plan, strength_days, first_day, last_day,
+    change = plan_strength_change(first_week, strength_days, first_day, last_day,
                                   {date.fromisoformat(row["scheduled_date"]) for row in runs}, strength_rows)
 
     created_at = utc_stamp(now)
@@ -138,9 +137,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         database.batch(statements)  # one transaction: a failure saves nothing
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("plan_changed") from None
-    fill_needed = bool(database.execute(
-        "SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND plan_json IS NULL LIMIT 1",
-        (plan["id"],)))
-    return {"planId": plan["id"], "added": change["added"], "removed": change["removed"],
+    fill_needed = has_days_without_exercises(database, plan["id"])
+    return {"planId": plan["id"], "added": len(change["inserts"]), "removed": len(change["replaced_ids"]),
             "weeksShort": change["weeks_short"], "firstDay": first_day.isoformat(), "fillNeeded": fill_needed}
 
