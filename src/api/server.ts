@@ -242,6 +242,10 @@ export interface TodayWorkout {
   status: "planned" | "done" | "missed";
   /** A run outside the plan (one she added, or a stray run saved done) on a day with no plan run. */
   adHoc?: boolean;
+  /** Its watch steps, as `GET /workouts/{id}` sends them; [] when they can't be read; missing on older servers. */
+  blocks?: WorkoutStepBlock[];
+  /** Run easy all through (easy, walk/run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
+  easySession?: boolean;
 }
 
 /** What COROS recorded for today's done run. */
@@ -370,6 +374,8 @@ export interface WorkoutDetailReply {
   /** Planned, today, already synced to the watch. */
   onWatchToday: boolean;
   blocks: WorkoutStepBlock[];
+  /** Run easy all through (easy, walk/run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
+  easySession?: boolean;
 }
 
 export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {

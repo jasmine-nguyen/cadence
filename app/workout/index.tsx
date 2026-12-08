@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,6 +19,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
+import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { useSkip } from '@/features/workout/useSkip';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
@@ -44,13 +45,14 @@ function ServerWorkout({ id }: { id: string }) {
   const { data, error, reload } = useServerData(() => fetchWorkout(id));
   // Only a still-planned run gets a forecast; it hides on any failure.
   const weather = useWeather(data?.status === 'planned' ? data.date : null);
+  const replyView = useMemo(() => (data ? workoutViewFromReply(data, settings.units) : null), [data, settings.units]);
 
   // A run replaced or removed since Today loaded is gone for good: no Try again, even over stale data.
   const gone = error instanceof ServerError && error.status === 404;
-  if (data && !gone) {
+  if (replyView && !gone) {
     return (
       <WorkoutScreen
-        view={{ ...workoutViewFromReply(data, settings.units), weather: weather ? weatherCard(weather) : undefined }}
+        view={{ ...replyView, weather: weather ? weatherCard(weather) : undefined }}
         id={id}
         onReloadFailed={reloadFailed({ data, error }) ? reload : undefined}
       />
@@ -166,6 +168,10 @@ function WorkoutScreen({
           </View>
         ) : null}
 
+        {view.guidance ? (
+          <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
+        ) : null}
+
         <View style={styles.divider} />
 
         <View style={styles.descHead}>
@@ -235,6 +241,7 @@ const styles = StyleSheet.create({
   weatherText: { flex: 1 },
   weatherDetail: { marginTop: 2 },
   watchHint: { marginHorizontal: screenPadding.content, marginTop: 12 },
+  guidance: { marginHorizontal: screenPadding.content, marginTop: 18 },
   actionWrap: { paddingHorizontal: 14, marginTop: 18 },
   divider: { height: 1, backgroundColor: colors.stroke, marginHorizontal: screenPadding.content, marginTop: 18 },
   descHead: {

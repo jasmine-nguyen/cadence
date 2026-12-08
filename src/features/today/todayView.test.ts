@@ -1,4 +1,6 @@
-import type { CheckInState, TodayReply, TodayResult } from '@/api/server';
+import type { CheckInState, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
+import { RUN_FEEL_TIPS } from '@/features/workout/runTarget';
+import { walkRunBlocks } from '@/test-support/workoutSteps';
 import { todayViewFromReply, todayViewFromSeed } from '@/features/today/todayView';
 
 describe('todayViewFromReply', () => {
@@ -174,11 +176,39 @@ describe('todayViewFromReply', () => {
       'Run saved from your watch. Rest up and recover well before the next one.',
     );
   });
+
+  it("shows a planned run's target line and, for an easy session, how it should feel", () => {
+    const reply = (workout: Partial<TodayWorkout>): Extract<TodayReply, { state: 'planned' }> => ({
+      state: 'planned',
+      week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 1, minutesDone: 0, minutesPlanned: 34 },
+      strip: [{ date: '2026-11-25', isToday: true, dot: 'today' }],
+      workout: {
+        id: 'run-1', title: 'Walk/run', sessionType: 'walk_run', date: '2026-11-25', minutes: 34,
+        distanceKm: null, why: null, status: 'planned', blocks: walkRunBlocks(), easySession: true, ...workout,
+      },
+      checkIn: null,
+      targetDate: null,
+    });
+    const card = (workout: Partial<TodayWorkout>) => todayViewFromReply(reply(workout), 'km').workout!;
+
+    expect(card({})).toMatchObject({ target: 'Run 1 min at 122–137 bpm · walk 2 min', guidance: { tips: RUN_FEEL_TIPS } });
+    // A hard session keeps its target line but gets no easy-run tips.
+    expect(card({ easySession: false })).toMatchObject({ target: expect.any(String), guidance: null });
+    // Only a run still planned: a missed one gets neither; an older server without blocks gives no target line.
+    expect(card({ status: 'missed' })).toMatchObject({ target: null, guidance: null });
+    expect(card({ blocks: undefined }).target).toBeNull();
+  });
 });
 
 describe('todayViewFromSeed', () => {
   it("fills the dev preview's week ring from its own sample week, not a fixed mock value", () => {
     const v = todayViewFromSeed('completed');
     expect(v.progress).toBe(v.overview.workoutsDone / v.overview.workoutsTotal);
+  });
+
+  it("builds the dev preview's target line and tips from its sample steps, as a real run's are", () => {
+    const v = todayViewFromSeed('planned');
+    expect(v.workout?.target).toMatch(/^Run .* at 122–137 bpm · walk 1 min · Run .* at 122–137 bpm · walk 1 min 30 s$/);
+    expect(v.workout?.guidance).toEqual({ tips: RUN_FEEL_TIPS, note: null });
   });
 });

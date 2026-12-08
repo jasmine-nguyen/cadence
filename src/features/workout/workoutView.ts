@@ -1,8 +1,10 @@
 import type { WeatherCondition, WorkoutDetailReply, WorkoutStepBlock } from '@/api/server';
-import { seedWorkout } from '@/state/data';
+import { seedWorkout, seedWorkoutSteps } from '@/state/data';
 import { calendarDay, MONTHS, WEEKDAYS } from '@/state/dates';
 import { IntervalStep, SkipReason, Units, WorkoutBlock } from '@/state/types';
 import { formatDistance } from '@/state/units';
+import { RunGuidance, runGuidance } from './runTarget';
+import { heartRateBand, stepLength } from './stepFormat';
 
 /** The skip sheet's reasons, also shown in the "Skipped · …" note. Values match the database's skip_reason. */
 export const REASONS: { value: SkipReason; label: string }[] = [
@@ -33,24 +35,15 @@ export interface WorkoutView {
   /** Shown in the skip sheet; null unless today's run is already on the watch. */
   skipWatchNote: string | null;
   blocks: WorkoutBlock[];
+  /** How it should feel (with its no-heart-rate note): only for a planned easy session. */
+  guidance: RunGuidance | null;
   /** From `GET /weather` for a planned run, or the seed preview's sample (no condition: a cloud). */
   weather?: { summary: string; detail: string; condition?: WeatherCondition };
 }
 
-/** Seconds as "5 min", "30 s" or "2 min 30 s". */
-function durationLabel(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  if (!minutes) return `${rest} s`;
-  return rest ? `${minutes} min ${rest} s` : `${minutes} min`;
-}
-
 function stepFromReply(step: WorkoutStepBlock['steps'][number], units: Units): IntervalStep {
-  const band = step.hrLow != null && step.hrHigh != null ? `${step.hrLow}–${step.hrHigh} bpm` : null;
-  const detail = [step.effort, band].filter(Boolean).join(' · ');
-  // A distance step (a run she added by distance) has metres and no time.
-  const label = step.durationS != null ? durationLabel(step.durationS) : formatDistance((step.distanceM ?? 0) / 1000, units);
-  return { label, detail: detail || undefined, kind: step.kind };
+  const detail = [step.effort, heartRateBand(step)].filter(Boolean).join(' · ');
+  return { label: stepLength(step, units), detail: detail || undefined, kind: step.kind };
 }
 
 function blockFromReply(block: WorkoutStepBlock, i: number, units: Units): WorkoutBlock {
@@ -84,6 +77,7 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
     watchHint: reply.status === 'planned',
     skipWatchNote: reply.canSkip && reply.onWatchToday ? SKIP_WATCH_NOTE : null,
     blocks: reply.blocks.map((block, i) => blockFromReply(block, i, units)),
+    guidance: runGuidance(reply),
   };
 }
 
@@ -101,6 +95,7 @@ export function workoutViewFromSeed(): WorkoutView {
     watchHint: true,
     skipWatchNote: null,
     blocks: w.blocks,
+    guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
     weather: w.weather,
   };
 }

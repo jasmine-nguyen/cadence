@@ -12,7 +12,7 @@ import uuid
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.workout_steps import block_seconds, coros_steps, run_step_minutes
+from backend.workout_steps import block_seconds, coros_steps, run_step_minutes, step_blocks
 
 # The share of its planned minutes that makes a run count as done in full: the nightly check's
 # "completed" vs "partial", and the Today line's "as planned" vs "shorter".
@@ -294,10 +294,24 @@ def parse_steps(steps_json) -> tuple[list[dict], float] | None:
     return (steps, minutes) if minutes > 0 or meters > 0 else None
 
 
-def planned_minutes(row: dict) -> float | None:
+def display_blocks(parsed) -> list[dict]:
+    """A workout's watch steps (its `parse_steps` result) as the app shows them (`step_blocks`); [] when they
+    couldn't be read."""
+    return step_blocks(parsed[0]) if parsed else []
+
+
+# Sessions run easy all through: the check-in counts them, and the app gives them its how-it-should-feel tips.
+EASY_SESSION_TYPES = ("easy_run", "walk_run", "long_easy_run")
+
+
+_NOT_PARSED = object()
+
+
+def planned_minutes(row: dict, parsed=_NOT_PARSED) -> float | None:
     """A planned workout's minutes: its steps' total, else `planned_duration_s`, else None (a distance-only run, so
-    it's measured on `planned_distance_km`)."""
-    parsed = parse_steps(row.get("steps_json"))
+    it's measured on `planned_distance_km`). `parsed`: its `parse_steps` result, when the caller already has it."""
+    if parsed is _NOT_PARSED:
+        parsed = parse_steps(row.get("steps_json"))
     if parsed is not None and parsed[1] > 0:
         return parsed[1]
     seconds = row.get("planned_duration_s")

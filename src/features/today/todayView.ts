@@ -1,8 +1,9 @@
 import type { StrengthDay, StrengthExercise, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
-import { seedPlan, seedResult, seedWorkout } from '@/state/data';
+import { seedPlan, seedResult, seedWorkout, seedWorkoutSteps } from '@/state/data';
 import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
+import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -50,6 +51,10 @@ export interface TodayCard {
   missed: boolean;
   /** The WHY TODAY briefing; null hides the panel. */
   why: string | null;
+  /** "Run 1 min at 122–137 bpm · walk 2 min": a planned run's main block; null otherwise or without steps. */
+  target: string | null;
+  /** How it should feel: a planned easy session only. */
+  guidance: RunGuidance | null;
 }
 
 export interface StrengthCard {
@@ -116,6 +121,8 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
     metaLabel,
     missed: workout.status === 'missed',
     why: workout.why,
+    target: workout.status === 'planned' ? runTargetLine(workout.blocks ?? [], units) : null, // older servers: none
+    guidance: runGuidance(workout),
   };
 }
 
@@ -173,6 +180,8 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       metaLabel: seedWorkout.durationLabel,
       missed: false,
       why: seedWorkout.why,
+      target: runTargetLine(seedWorkoutSteps, 'km'),
+      guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
     },
     strength: null,
     result: { distance: seedResult.distance, time: seedResult.time, pace: seedResult.pace },

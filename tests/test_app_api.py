@@ -17,7 +17,7 @@ import pytest
 from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.account_logins import user_credentials
 from backend.app_api import Response, handle_request
-from backend.workout_steps import coros_steps
+from backend.workout_steps import coros_steps, easy_distance_steps
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
@@ -477,18 +477,21 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
         # Done today: the dot says done, so today is marked by isToday, not the dot.
         ("Mon: today's run already done", datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc), "completed",
          {"id": done_id, "title": "Easy run", "sessionType": None, "date": "2026-11-23", "minutes": 30,
-          "distanceKm": None, "why": None, "status": "done"},
+          "distanceKm": None, "why": None, "status": "done", "blocks": [],
+          "easySession": False},
          ["done", None, "scheduled", None, "scheduled", None, None]),
         ("Wed: today's run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc), "planned",
          {"id": easy_id, "title": "Easy run", "sessionType": "easy_run", "date": "2026-11-25", "minutes": 40,
-          "distanceKm": None, "why": "Easy aerobic minutes to build your base.", "status": "planned"},
+          "distanceKm": None, "why": "Easy aerobic minutes to build your base.", "status": "planned", "blocks": [],
+          "easySession": True},
          ["done", None, "today", None, "scheduled", None, None]),
         ("Thu: a rest day", datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc), "planned",
          None,
          ["done", None, None, "today", "scheduled", None, None]),
         ("Fri: an adjusted run", datetime(2026, 11, 26, 14, 30, tzinfo=timezone.utc), "planned",
          {"id": tempo_id, "title": "Tempo run", "sessionType": "tempo", "date": "2026-11-27", "minutes": 25,
-          "distanceKm": None, "why": "Moved to rest after a short night.", "status": "planned"},
+          "distanceKm": None, "why": "Moved to rest after a short night.", "status": "planned", "blocks": [],
+          "easySession": False},
          ["done", None, None, None, "today", None, None]),
     ]
     for case, instant, state, workout, dots in cases:
@@ -827,6 +830,53 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
     assert body["result"] | {"coachMessage": None} == {"distanceKm": 3.0, "durationS": None, "coachMessage": None}
 
 
+# A walk/run as the planner writes it, and as the app gets it back with her bands (Today and GET /workouts/{id}).
+_WALK_RUN = [
+    {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
+    {"repeat": 2, "steps": [{"kind": "run", "effort": "easy", "duration_s": 90},
+                            {"kind": "walk", "effort": "easy", "duration_s": 60}]},
+    {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
+]
+_DISPLAY_WALK = {"kind": "walk", "effort": "easy", "hrLow": 90, "hrHigh": 120}
+_WALK_RUN_DISPLAY = [
+    {"header": "warmup", "repeat": 1, "steps": [{**_DISPLAY_WALK, "durationS": 300}]},
+    {"header": "repeat", "repeat": 2, "steps": [
+        {"kind": "run", "effort": "easy", "durationS": 90, "hrLow": 100, "hrHigh": 135},
+        {**_DISPLAY_WALK, "durationS": 60}]},
+    {"header": "cooldown", "repeat": 1, "steps": [{**_DISPLAY_WALK, "durationS": 300}]},
+]
+
+
+def test_today_gives_todays_run_its_watch_steps_as_blocks_with_heart_rate_bands(backend_db, monkeypatch):
+    # The Today card's target line ("Run 1 min 30 s at 100–135 bpm · walk 1 min") is built from these blocks, the
+    # same shape GET /workouts/{id} sends. Steps it can't read give no blocks, never an error.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub),
+        workout_row(sub, plan_id, day="2026-11-25", title="Walk/run", session_type="walk_run",
+                    steps_json=json.dumps(coros_steps(_WALK_RUN, JAS_BANDS))),
+        workout_row(sub, None, day="2026-11-26", title="Added run", session_type="easy_run",
+                    steps_json=json.dumps(easy_distance_steps(2.5, JAS_BANDS)), planned_distance_km=2.5),
+        workout_row(sub, plan_id, day="2026-11-27", session_type="easy_run", steps_json="not json",
+                    planned_duration_s=1800),
+    ])
+
+    cases = [
+        ("a planned walk/run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc), _WALK_RUN_DISPLAY),
+        ("a run she added by distance", datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc), [
+            {"header": "plain", "repeat": 1, "steps": [
+                {"kind": "run", "effort": "easy", "durationS": None, "distanceM": 2500, "hrLow": 100,
+                 "hrHigh": 135}]},
+        ]),
+        ("steps it can't read", datetime(2026, 11, 26, 14, 30, tzinfo=timezone.utc), []),
+    ]
+    for case, instant, blocks in cases:
+        monkeypatch.setattr(app_api, "datetime", frozen_datetime(instant))
+        assert _today(database, sub)["workout"]["blocks"] == blocks, case
+
+
 def _workout(database, sub, workout_id):
     return handle_request(database, "GET", f"/workouts/{workout_id}", _claims(sub), None, INVITED)
 
@@ -840,18 +890,12 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
     # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne. The plan starts Mon 16 Nov, so Wed 2 Dec is week 3 of 8.
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
     plan_id, stranger_plan = new_id(), new_id()
-    planner_blocks = [
-        {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
-        {"repeat": 2, "steps": [{"kind": "run", "effort": "easy", "duration_s": 90},
-                                {"kind": "walk", "effort": "easy", "duration_s": 60}]},
-        {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
-    ]
     database.batch([
         user_row("someone-else"),
         plan_row(stranger_plan, "someone-else"),
         plan_row(plan_id, sub),
         workout_row(sub, plan_id, day="2026-12-02", workout_id="run-to-open", title="Easy run",
-                    session_type="easy_run", steps_json=json.dumps(coros_steps(planner_blocks, JAS_BANDS)),
+                    session_type="easy_run", steps_json=json.dumps(coros_steps(_WALK_RUN, JAS_BANDS)),
                     planned_distance_km=2.0),
         workout_row(sub, plan_id, day="2026-11-25", workout_id="done-today", status="done", planned_duration_s=1800),
         workout_row(sub, plan_id, day="2026-11-24", workout_id="past-planned", planned_duration_s=1800),
@@ -861,9 +905,6 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         workout_row(sub, None, day="2026-11-23", workout_id="ad-hoc", status="done", actual_duration_s=900),
         workout_row("someone-else", stranger_plan, day="2026-11-26", workout_id="theirs", planned_duration_s=600),
     ])
-
-    def walk(seconds):
-        return {"kind": "walk", "effort": "easy", "durationS": seconds, "hrLow": 90, "hrHigh": 120}
 
     response = _workout(database, sub, "run-to-open")
 
@@ -879,12 +920,8 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         "week": {"number": 3, "total": 8},
         "canSkip": True,
         "onWatchToday": False,
-        "blocks": [
-            {"header": "warmup", "repeat": 1, "steps": [walk(300)]},
-            {"header": "repeat", "repeat": 2, "steps": [
-                {"kind": "run", "effort": "easy", "durationS": 90, "hrLow": 100, "hrHigh": 135}, walk(60)]},
-            {"header": "cooldown", "repeat": 1, "steps": [walk(300)]},
-        ],
+        "blocks": _WALK_RUN_DISPLAY,
+        "easySession": True,
     })
 
     for workout_id, status, skip_reason in [

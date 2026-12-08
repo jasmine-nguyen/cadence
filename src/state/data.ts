@@ -1,3 +1,4 @@
+import type { WorkoutStepBlock } from '@/api/server';
 import {
   PlanState,
   WeekDay,
@@ -73,6 +74,17 @@ export const seedWorkout: Workout = {
     },
   ],
 };
+
+/** The seed run's watch steps in the server's shape (`GET /today`'s `workout.blocks`), so the dev preview builds
+ * its target line and tips the way a real run does. */
+const seedRun = (distanceM: number) =>
+  ({ kind: 'run', effort: 'easy', durationS: null, distanceM, hrLow: 122, hrHigh: 137 }) as const;
+const seedWalk = (durationS: number) => ({ kind: 'walk', effort: 'easy', durationS, hrLow: null, hrHigh: null }) as const;
+export const seedWorkoutSteps: WorkoutStepBlock[] = [
+  { header: 'warmup', repeat: 1, steps: [seedWalk(300)] },
+  { header: 'repeat', repeat: 2, steps: [seedRun(250), seedWalk(60), seedRun(750), seedWalk(90)] },
+  { header: 'cooldown', repeat: 1, steps: [seedWalk(300)] },
+];
 
 /** Completed-state result stats. */
 export const seedResult = {

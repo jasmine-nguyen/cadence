@@ -22,14 +22,13 @@ from backend import plan_generation_runs
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
 from backend.planned_workouts import (
-    adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_day_workouts,
-    read_plan_workouts, shift_planned_workouts_statements,
+    EASY_SESSION_TYPES, adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts,
+    read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 CHECK_IN_THRESHOLD = 2
 REASONS = ("busy", "low-energy", "injury")
-EASY_SESSION_TYPES = ("easy_run", "walk_run", "long_easy_run")
 
 
 def _missed_runs(database: Database, user_id: str, plan_id: str, before: date, now: datetime,
