@@ -15,9 +15,8 @@ from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import last_plan_day
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import plan_week_start, read_active_plan
-from backend.strength_days import (
-    has_days_without_exercises, read_strength_days, strength_day_insert, strength_run_gap_days,
-)
+from backend.plan_validation import strength_run_gap_days
+from backend.strength_days import has_days_without_exercises, read_strength_days, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}

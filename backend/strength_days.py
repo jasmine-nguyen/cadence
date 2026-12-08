@@ -1,7 +1,7 @@
 """Her saved strength days (`strength_workouts`) on the Plan and Today replies, skipping one from the app, and the
 items the week's rules count them as, so a run never lands next to a leg day.
 
-Imports only the database, the plan readers and `plan_validation.strength_focus` (plain code), so the app server's
+Imports only the database, the plan readers and `plan_validation`'s strength rules (plain code), so the app server's
 cold start stays free of COROS and Claude.
 """
 
@@ -10,7 +10,7 @@ import uuid
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.plan_validation import strength_focus
+from backend.plan_validation import strength_focus, strength_run_gap_days
 from backend.planned_workouts import plan_week
 
 _STRENGTH_SQL = (
@@ -37,12 +37,6 @@ def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title:
         f" created_at) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?)",
         (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at),
     )
-
-
-def strength_run_gap_days(focus: str) -> int:
-    """How many days a run must stay from a strength day of `focus`: off a leg day and the days either side of it
-    (`plan_validation._strength_next_to_run_problems`), only off the day itself for upper/core."""
-    return 1 if focus == "legs" else 0
 
 
 def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: list[dict]) -> tuple[str, tuple]:

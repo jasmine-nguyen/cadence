@@ -116,9 +116,15 @@ def strength_focus(title: str) -> str:
     return "upper_core" if _UPPER_CORE_WORDS.search(title) else "legs"
 
 
+def strength_run_gap_days(focus: str) -> int:
+    """How many days a run must stay from a strength day of `focus`: off a leg day and the day either side of it,
+    only off the day itself for upper/core."""
+    return 1 if focus == "legs" else 0
+
+
 def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
     """Leg strength (a strength title without "upper" or "core") the day before or after a run."""
-    run_dates = _run_dates(workouts)
+    run_dates, gap = _run_dates(workouts), strength_run_gap_days("legs")
     problems = []
     for workout in workouts:
         if workout["session_type"] != "strength" or strength_focus(workout["title"]) == "upper_core":
@@ -129,7 +135,8 @@ def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
         # One problem per run beside it, so a second run beside a leg day that already had one is a new problem.
         problems += [f"{workout['date']}: leg strength next to a run day ({run}); make it upper-body/core "
                      "(say so in its title) or move it"
-                     for run in sorted({day - timedelta(days=1), day + timedelta(days=1)} & run_dates)]
+                     for run in sorted({day + timedelta(days=offset) for offset in range(-gap, gap + 1) if offset}
+                                       & run_dates)]
     return problems
 
 

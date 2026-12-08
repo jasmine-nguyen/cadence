@@ -251,7 +251,7 @@ def test_a_check_in_saves_nothing_when_a_leg_day_lands_next_to_its_run_while_the
 ], ids=["legs", "upper_core"])
 def test_a_check_in_holds_its_restart_runs_off_a_leg_day_she_adds_while_the_coach_was_answering(
         backend_db, monkeypatch, capsys, focus, title, status):
-    # [A1] The coach adds a restart week (runs Tue 1 and Thu 3 Dec) while she adds a strength day on Wed 2 Dec.
+    # The coach adds a restart week (runs Tue 1 and Thu 3 Dec) while she adds a strength day on Wed 2 Dec.
     database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
     _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-03")
     FakeCorosCalendar().install(monkeypatch)

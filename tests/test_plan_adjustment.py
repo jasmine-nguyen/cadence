@@ -15,7 +15,6 @@ import pytest
 
 from backend import db, plan_adjustment, plan_validation
 from backend.plan_validation import check_adjustment
-from backend.plan_generation_runs import utc_stamp
 from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, save_daily_signals
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
@@ -635,10 +634,10 @@ def test_adjust_tonight_saves_nothing_when_she_adds_a_strength_day_next_to_its_r
     ("2026-11-25", "upper_core", "Upper body & core strength", "planned", "skipped"),  # on the run's day: any focus
     ("2026-11-26", "upper_core", "Upper body & core strength", "planned", "ok"),  # next to it: upper/core allowed
     ("2026-11-26", "legs", "Leg strength", "planned", "skipped"),  # next to it: a leg day needs the gap
-    ("2026-11-24", "legs", "Leg strength", "planned", "skipped"),  # [A3] the day before the run counts too
-    ("2026-11-27", "legs", "Leg strength", "planned", "ok"),  # [A3] two days away: the gap is one day
-    ("2026-11-26", "legs", "Leg strength", "skipped", "ok"),  # [A4] a skipped leg day isn't live
-    ("2026-11-25", "legs", "Leg strength", "replaced", "ok"),  # [A4] nor is a replaced one
+    ("2026-11-24", "legs", "Leg strength", "planned", "skipped"),  # the day before the run counts too
+    ("2026-11-27", "legs", "Leg strength", "planned", "ok"),  # two days away: the gap is one day
+    ("2026-11-26", "legs", "Leg strength", "skipped", "ok"),  # a skipped leg day isn't live
+    ("2026-11-25", "legs", "Leg strength", "replaced", "ok"),  # nor is a replaced one
 ], ids=["upper_core_on_its_day", "upper_core_next_to_it", "legs_next_to_it", "legs_the_day_before",
         "legs_two_days_after", "skipped_legs_next_to_it", "replaced_legs_on_its_day"])
 def test_adjust_tonight_holds_the_leg_gap_only_for_a_strength_day_she_adds_while_the_coach_answers(
@@ -647,11 +646,9 @@ def test_adjust_tonight_holds_the_leg_gap_only_for_a_strength_day_she_adds_while
     database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"))
     move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
 
-    def strength_day_added():  # stamped when she added it, two minutes into the coach's answer
+    def strength_day_added():
         database.batch([strength_workout_row(user_id, plan_id, day=day, focus=focus, title=title,
                                              status=row_status, strength_id="added")])
-        database.execute("UPDATE strength_workouts SET created_at = ? WHERE id = 'added'",
-                         (utc_stamp(TUESDAY_NIGHT + timedelta(minutes=2)),))
 
     client = RunsDuringCall(strength_day_added, move)
 
