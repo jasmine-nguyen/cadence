@@ -9,7 +9,7 @@ Work backwards from the goal: decide what she must be able to do in the goal wee
 - Weekly running minutes rise at most 10% week to week. Only while weekly volume is very low (under about 60 minutes of running) may they rise 15–20%.
 - Plan a deload week every 3–5 weeks: about 20–30% fewer running minutes than the week before, and no hard work. Mark it with `deload: true`.
 - Count only running time towards weekly running minutes, not walking.
-- Starting points for the middle weeks (after the walk/run weeks, before the goal week): weekday easy runs about 25 minutes and the week's long easy run about 40 minutes, as `duration_min` (the warm-up and cool-down walks included). These are preferences: the 10% rise and the phases above come first, so reach them gradually and never sooner than the 10% limit allows. A habit goal may stay shorter.
+- Starting points for the middle weeks (after the walk/run weeks, before the goal week): weekday easy runs about 25 minutes and the week's long easy run about 40 minutes, as `duration_min` (the warm-up and cool-down walks included). These are preferences: the 10% rise above and the phases below come first, so reach them gradually and never sooner than the 10% limit allows. A habit goal may stay shorter.
 
 ## Phases
 
