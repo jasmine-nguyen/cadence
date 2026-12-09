@@ -81,6 +81,7 @@ class ResumeSummary:
     moved: int
     past_target: bool  # the last moved run is after the plan's target date
     left_off: LeftOff
+    plan_start: str  # the plan's first day
 
 
 def read_pause_state(database: Database, user_id: str) -> PauseState:
@@ -163,7 +164,8 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
 
     last_day = new_days[-1] if new_days else None
     past_target = bool(plan["target_date"] and last_day and last_day > plan["target_date"])
-    return ResumeSummary(first_day.isoformat(), shift, len(new_days), past_target, _left_off(database, plan, paused_on))
+    return ResumeSummary(first_day.isoformat(), shift, len(new_days), past_target, _left_off(database, plan, paused_on),
+                         plan["start_date"])
 
 
 def resume_first_day(now: datetime) -> date:

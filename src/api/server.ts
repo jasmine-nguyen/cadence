@@ -492,8 +492,8 @@ export interface PlanReply {
   }[];
 }
 
-/** `POST /workouts/{id}/reschedule`'s reply: the refreshed plan and when the watch catches up. */
-export interface RescheduleReply extends PlanReply {
+/** `POST /workouts/{id}/reschedule`'s reply: when the watch catches up (the app reloads the plan itself). */
+export interface RescheduleReply {
   watchUpdate: "tonight" | "tomorrow_night";
   /** ISO date the watch still shows a moved run on (already synced, too late to update); null when none. */
   stillOnWatch: string | null;
@@ -520,17 +520,31 @@ export function fetchPlan(): Promise<PlanReply | { state: "none" }> {
   return serverFetch<PlanReply | { state: "none" }>("/plan");
 }
 
-/** `POST /plan/pause`: pauses the active plan from today; replies with the refreshed plan. */
-export function pausePlan(duration: PauseDuration): Promise<PlanReply> {
-  return serverFetch<PlanReply>("/plan/pause", {
+/** `POST /plan/pause`'s reply. `pausedOn`: ISO, the first day off. */
+export interface PauseReply {
+  status: "paused";
+  pausedOn: string;
+}
+
+/** `POST /plan/resume`'s reply. ISO dates: the day runs start again, her today, the plan's first day. */
+export interface ResumeReply {
+  status: "active";
+  resumedFrom: string;
+  today: string;
+  firstPlanDay: string;
+}
+
+/** `POST /plan/pause`: pauses the active plan from today; replies with the pause day. */
+export function pausePlan(duration: PauseDuration): Promise<PauseReply> {
+  return serverFetch<PauseReply>("/plan/pause", {
     method: "POST",
     body: JSON.stringify({ duration }),
   });
 }
 
 /** `POST /plan/resume`: moves the remaining runs later; `resumedFrom` is the ISO day they start again. */
-export function resumePlan(): Promise<PlanReply & { resumedFrom: string }> {
-  return serverFetch<PlanReply & { resumedFrom: string }>("/plan/resume", {
+export function resumePlan(): Promise<ResumeReply> {
+  return serverFetch<ResumeReply>("/plan/resume", {
     method: "POST",
   });
 }
@@ -546,14 +560,20 @@ export interface StrengthChange {
   exercisesPending: boolean;
 }
 
+/** `POST /plan/strength-days`'s reply: the saved count and what changed. */
+export interface StrengthDaysReply {
+  strengthDaysPerWeek: number;
+  strengthChange: StrengthChange;
+}
+
 /**
- * `POST /plan/strength-days`: sets the active plan's strength days a week; replies with the refreshed plan. A 409's
+ * `POST /plan/strength-days`: sets the active plan's strength days a week; replies with what changed. A 409's
  * `code` says why it was refused (nothing saved).
  */
 export function setStrengthDays(
   strengthDays: number,
-): Promise<PlanReply & { strengthChange: StrengthChange }> {
-  return serverFetch<PlanReply & { strengthChange: StrengthChange }>("/plan/strength-days", {
+): Promise<StrengthDaysReply> {
+  return serverFetch<StrengthDaysReply>("/plan/strength-days", {
     method: "POST",
     body: JSON.stringify({ strengthDays }),
   });
