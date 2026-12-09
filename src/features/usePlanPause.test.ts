@@ -1,6 +1,6 @@
 import { act } from 'react-test-renderer';
 import { Alert } from 'react-native';
-import { pausePlan, PlanReply, resumePlan, ServerError } from '@/api/server';
+import { pausePlan, PauseReply, resumePlan, ServerError } from '@/api/server';
 import { AuthError } from '@/auth/cognito';
 import { resumedMessage, usePlanPause } from '@/features/usePlanPause';
 import { renderHook } from '@/test-support/hooks';
@@ -51,7 +51,7 @@ async function renderPause() {
   return onChanged;
 }
 
-const planReply = { status: 'paused', today: '2026-11-30' } as unknown as PlanReply;
+const pauseReply: PauseReply = { status: 'paused', pausedOn: '2026-11-30' };
 
 let alert: jest.SpyInstance;
 beforeEach(() => {
@@ -62,7 +62,7 @@ afterEach(() => alert.mockRestore());
 
 // [A1] [A2] A pause or resume reaches the server, then Today and the calling screen reload.
 test('a pause sends the chosen duration, then reloads Today and the screen, with no alert', async () => {
-  mockPause.mockResolvedValueOnce(planReply);
+  mockPause.mockResolvedValueOnce(pauseReply);
   const onChanged = await renderPause();
 
   await act(() => result.current.pause('1week'));
@@ -75,7 +75,7 @@ test('a pause sends the chosen duration, then reloads Today and the screen, with
 
 test('a resume tells her the day her runs start again, then reloads', async () => {
   mockResume.mockResolvedValueOnce({
-    ...planReply,
+    status: 'active',
     today: '2026-12-01',
     resumedFrom: '2026-12-03',
     firstPlanDay: '2026-11-02',
@@ -125,7 +125,7 @@ test.each([
 
 // [A6] Busy while the call is out, so Resume and the sheet's confirm are disabled.
 test('busy is true while the call is out and false once it settles', async () => {
-  let settle!: (r: PlanReply) => void;
+  let settle!: (r: PauseReply) => void;
   mockPause.mockReturnValueOnce(new Promise((res) => (settle = res)));
   await renderPause();
 
@@ -136,7 +136,7 @@ test('busy is true while the call is out and false once it settles', async () =>
   expect(result.current.busy).toBe(true);
 
   await act(async () => {
-    settle(planReply);
+    settle(pauseReply);
     await call;
   });
   expect(result.current.busy).toBe(false);

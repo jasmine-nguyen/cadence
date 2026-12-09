@@ -1512,13 +1512,13 @@ def test_plan_and_today_show_the_goal_date_and_the_plan_says_when_her_runs_go_pa
         workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800, status="replaced", workout_id=late_run),
     ])
 
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
+    plan = _plan(database, sub)
     assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", False)
     assert _today(database, sub)["targetDate"] == "2026-11-29"
 
     # A resume moved a run past the goal: the stored date stays, and the Plan reply says the runs now go past it.
     database.execute("UPDATE workouts SET status = 'planned' WHERE id = ?", (late_run,))
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
+    plan = _plan(database, sub)
     assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", True)
 
     # Paused, "where you left off" still carries the goal date.
@@ -1605,15 +1605,16 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
 
     # Until I resume, at 21:00: paused from today with no last day off.
     paused = _plan_change(database, sub, "pause", {"duration": "until-resume"})
-    assert (paused.status, paused.body["status"], paused.body["pausedOn"]) == (200, "paused", "2026-12-01")
+    # Each reply says only what changed: the app loads the plan itself with GET /plan.
+    assert (paused.status, paused.body) == (200, {"status": "paused", "pausedOn": "2026-12-01"})
     assert _pause_state_and_planned_days(database, plan_id)[0] == ("paused", "2026-12-01", None)
     again = _plan_change(database, sub, "pause", {"duration": "1week"})
     assert (again.status, again.body) == (409, {"error": "can't pause"})
 
     # Resume at 21:00: back tomorrow, runs move 1 day.
     resumed = _plan_change(database, sub, "resume")
-    assert (resumed.status, resumed.body["status"], resumed.body["resumedFrom"]) == (200, "active", "2026-12-02")
-    assert resumed.body["today"] == "2026-12-01"
+    assert (resumed.status, resumed.body) == (200, {
+        "status": "active", "resumedFrom": "2026-12-02", "today": "2026-12-01", "firstPlanDay": "2026-11-16"})
     assert _pause_state_and_planned_days(database, plan_id) == (
         ("active", None, None), ["2026-12-02", "2026-12-04"])
 
@@ -1630,7 +1631,8 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
     # nothing is planned for tomorrow.
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(at_10_15pm))
     late = _plan_change(database, sub, "resume")
-    assert (late.status, late.body["status"], late.body["resumedFrom"]) == (200, "active", "2026-12-03")
+    assert (late.status, late.body) == (200, {
+        "status": "active", "resumedFrom": "2026-12-03", "today": "2026-12-01", "firstPlanDay": "2026-11-16"})
     assert _pause_state_and_planned_days(database, plan_id) == (
         ("active", None, None), ["2026-12-04", "2026-12-06"])
 
@@ -1793,8 +1795,7 @@ def test_she_can_move_or_swap_a_planned_run_within_its_week_from_the_earliest_mo
     # A move to a rest day: the old row is replaced by a planned copy on the new date, under one app adjustment.
     moved = _reschedule(database, sub, "sat", {"date": "2026-12-06"})
     assert moved.status == 200
-    assert (moved.body["earliestChangeDate"], moved.body["watchUpdate"], moved.body["stillOnWatch"]) == (
-        "2026-12-02", "tonight", None)
+    assert moved.body == {"watchUpdate": "tonight", "stillOnWatch": None}  # the app reloads the plan itself
     runs = _live_runs(database, plan_id)
     assert sorted(runs) == ["2026-11-30", "2026-12-01", "2026-12-03", "2026-12-06"]
     sun_id, sun_title, sun_status, adjustment_id = runs["2026-12-06"]
@@ -1802,8 +1803,9 @@ def test_she_can_move_or_swap_a_planned_run_within_its_week_from_the_earliest_mo
     assert database.execute("SELECT status FROM workouts WHERE id = 'sat'")[0]["status"] == "replaced"
     [adjustment] = database.execute("SELECT source, kind, used_ai FROM adjustments WHERE id = ?", (adjustment_id,))
     assert (adjustment["source"], adjustment["kind"], adjustment["used_ai"]) == ("app_edit", "reschedule", 0)
-    assert (_reply_day(moved.body, "2026-12-06")["id"], _reply_day(moved.body, "2026-12-05")["id"]) == (sun_id, None)
-    assert _reply_day(moved.body, "2026-12-05")["kind"] == "rest"
+    plan = _plan(database, sub)
+    assert (_reply_day(plan, "2026-12-06")["id"], _reply_day(plan, "2026-12-05")["id"]) == (sun_id, None)
+    assert _reply_day(plan, "2026-12-05")["kind"] == "rest"
 
     # A retry with the old id finds nothing to move.
     assert _reschedule(database, sub, "sat", {"date": "2026-12-06"}).status == 404
@@ -1850,8 +1852,7 @@ def test_she_can_move_or_swap_a_planned_run_within_its_week_from_the_earliest_mo
     assert (late_tomorrow.status, late_tomorrow.body) == (409, {"error": "can't move this run"})
     late = _reschedule(database, sub, "tue", {"date": "2026-12-04"})
     assert late.status == 200
-    assert (late.body["earliestChangeDate"], late.body["watchUpdate"], late.body["stillOnWatch"]) == (
-        "2026-12-03", "tomorrow_night", "2026-12-01")
+    assert late.body == {"watchUpdate": "tomorrow_night", "stillOnWatch": "2026-12-01"}
     assert sorted(_live_runs(database, plan_id)) == ["2026-11-30", "2026-12-03", "2026-12-04", "2026-12-06"]
 
     # A paused plan can't be edited.
@@ -1971,16 +1972,14 @@ def test_a_move_of_a_run_she_cant_move_or_that_breaks_the_weeks_rules_saves_noth
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 12, 1, 11, 30, tzinfo=timezone.utc)))
     late = _reschedule(database, sub, "wed", {"date": "2026-12-04"})
     assert late.status == 200
-    assert (late.body["watchUpdate"], late.body["stillOnWatch"], late.body["earliestChangeDate"]) == (
-        "tomorrow_night", "2026-12-02", "2026-12-03")
+    assert late.body == {"watchUpdate": "tomorrow_night", "stillOnWatch": "2026-12-02"}
     [copy] = database.execute("SELECT scheduled_date, status, coros_name FROM workouts WHERE adjustment_id IS NOT NULL")
     assert copy == {"scheduled_date": "2026-12-04", "status": "planned", "coros_name": None}
 
-    # [A5] The Plan, pause and resume replies all carry the earliest move day.
-    assert handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body["earliestChangeDate"] == (
-        "2026-12-03")
-    assert _plan_change(database, sub, "pause", {"duration": "until-resume"}).body["earliestChangeDate"] == "2026-12-03"
-    assert _plan_change(database, sub, "resume").body["earliestChangeDate"] == "2026-12-03"
+    # [A5] The Plan reply carries the earliest move day; a resume starts on that same day.
+    assert _plan(database, sub)["earliestChangeDate"] == "2026-12-03"
+    _plan_change(database, sub, "pause", {"duration": "until-resume"})
+    assert _plan_change(database, sub, "resume").body["resumedFrom"] == "2026-12-03"
 
 
 def test_a_run_moved_onto_a_weeks_first_or_last_day_next_to_two_runs_past_its_edge_is_refused(
@@ -3428,9 +3427,10 @@ def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_a
     saved = call({"strengthDays": 1})
 
     assert saved.status == 200
-    assert (saved.body["runDaysPerWeek"], saved.body["strengthDaysPerWeek"]) == (4, 1)
-    assert saved.body["strengthChange"] == {"added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08",
-                                            "exercisesPending": True}
+    assert saved.body == {"strengthDaysPerWeek": 1, "strengthChange": {
+        "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "exercisesPending": True}}
+    plan = _plan(database, sub)
+    assert (plan["runDaysPerWeek"], plan["strengthDaysPerWeek"]) == (4, 1)
     assert started == [plan_id]
 
     database.execute("UPDATE strength_workouts SET plan_json = ?", (json.dumps(sample_strength_workout()),))

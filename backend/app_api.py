@@ -284,25 +284,23 @@ def post_workout(database: Database, request: Request) -> Response:
     return Response(status, body)
 
 
-def _plan_reply(database: Database, user_id: str, today: date) -> dict[str, Any]:
-    """The Plan reply (its `lastPlanDay` the last day she can add a run), plus `earliestChangeDate` when there's a
-    plan: the first day a run she moves or adds can still reach the watch."""
-    plan = build_plan_overview(database, user_id, today)
-    if plan.get("state") == "none":
-        return plan
-    return {**plan, "earliestChangeDate": earliest_change_day(datetime.now(timezone.utc), today).isoformat()}
-
-
 def get_plan(database: Database, request: Request) -> Response:
-    """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
-    return Response(200, _plan_reply(database, request.user_id, _user_today(database, request.user_id)))
+    """The Plan screen: the whole plan by week, for today in her time zone, plus `earliestChangeDate` when there's
+    a plan (the first day a run she moves or adds can still reach the watch; `lastPlanDay` is the last day she can
+    add a run). Writes nothing."""
+    today = _user_today(database, request.user_id)
+    plan = build_plan_overview(database, request.user_id, today)
+    if plan.get("state") == "none":
+        return Response(200, plan)
+    earliest = earliest_change_day(datetime.now(timezone.utc), today)
+    return Response(200, {**plan, "earliestChangeDate": earliest.isoformat()})
 
 
 _PAUSE_DAYS = {"1week": 7, "2weeks": 14, "until-resume": None}  # the pause sheet's choices → days until back
 
 
 def post_plan_pause(database: Database, request: Request) -> Response:
-    """Pause the active plan from today (`{"duration": ...}`) and reply with the refreshed plan.
+    """Pause the active plan from today (`{"duration": ...}`) and reply with the pause day (`pausedOn`).
 
     1 and 2 weeks save the last day off, so the nightly check resumes the plan by itself.
     """
@@ -313,30 +311,32 @@ def post_plan_pause(database: Database, request: Request) -> Response:
     today = _user_today(database, user_id)
     days = _PAUSE_DAYS[body["duration"]]
     try:
-        pause_plan(database, user_id, today, today + timedelta(days=days) if days else None)
+        summary = pause_plan(database, user_id, today, today + timedelta(days=days) if days else None)
     except PlanPauseError:
         return Response(409, {"error": "can't pause"})
-    return Response(200, _plan_reply(database, user_id, today))
+    return Response(200, {"status": "paused", "pausedOn": summary.paused_on})
 
 
 def post_plan_resume(database: Database, request: Request) -> Response:
-    """Resume the paused plan from tomorrow (the day after from 22:00 Melbourne) and reply with the refreshed plan.
+    """Resume the paused plan from tomorrow (the day after from 22:00 Melbourne).
 
-    `resumedFrom` is the first day back.
+    Replies with `resumedFrom` (the first day back), `today` and `firstPlanDay` (the plan's first day); the app
+    reloads the plan itself.
     """
     user_id = request.user_id
     today = _user_today(database, user_id)
     first_day = earliest_change_day(datetime.now(timezone.utc), today)
     try:
-        resume_plan(database, user_id, today, first_day)
+        summary = resume_plan(database, user_id, today, first_day)
     except PlanPauseError:
         return Response(409, {"error": "can't resume"})
-    return Response(200, {**_plan_reply(database, user_id, today), "resumedFrom": first_day.isoformat()})
+    return Response(200, {"status": "active", "resumedFrom": summary.first_day, "today": today.isoformat(),
+                          "firstPlanDay": summary.plan_start})
 
 
 def post_plan_strength_days(database: Database, request: Request) -> Response:
-    """Set her active plan's strength days a week (`{"strengthDays": n}`) and reply with the refreshed plan plus
-    `strengthChange` {added, removed, weeksShort, firstDay, exercisesPending}.
+    """Set her active plan's strength days a week (`{"strengthDays": n}`) and reply with the saved
+    `strengthDaysPerWeek` and `strengthChange` {added, removed, weeksShort, firstDay, exercisesPending}.
 
     New days copy the plan's workout of their kind; a kind the plan has none for gets its exercises from the
     plan-build Lambda (`exercisesPending`); if it can't start, the days stay saved without them (`--strength-only`
@@ -363,8 +363,7 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
             print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
                   file=sys.stderr)
             pending = False
-    return Response(200, {**_plan_reply(database, user_id, today),
-                          "strengthChange": {**change, "exercisesPending": pending}})
+    return Response(200, {"strengthDaysPerWeek": count, "strengthChange": {**change, "exercisesPending": pending}})
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
@@ -394,7 +393,7 @@ def post_workout_feedback(database: Database, request: Request) -> Response:
 
 def post_workout_reschedule(database: Database, request: Request) -> Response:
     """Move her planned run to another day of its week (`{"date": "YYYY-MM-DD"}`), swapping with a planned run
-    already there, and reply with the refreshed plan.
+    already there. The app reloads the plan itself.
 
     `watchUpdate` says when the watch catches up ("tonight", or "tomorrow_night" from 22:00 Melbourne);
     `stillOnWatch` is the day the watch still shows a moved run on, or null.
@@ -409,8 +408,7 @@ def post_workout_reschedule(database: Database, request: Request) -> Response:
         database, user_id, request.path_params["id"], body["date"], today, now)
     if status != 200:
         return Response(status, result)
-    return Response(200, {**_plan_reply(database, user_id, today), **result,
-                          "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
+    return Response(200, {**result, "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
 
 
 _SEXES = ("female", "male", "na")
