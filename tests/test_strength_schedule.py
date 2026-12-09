@@ -8,9 +8,10 @@ import pytest
 from backend import plan_generation_runs
 from backend.plan_validation import strength_focus
 from backend.strength_days import WITHOUT_EXERCISES_SQL
-from backend.strength_schedule import StrengthDaysError, change_strength_days, strength_fill_needed
+from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.core_rows import (new_id, plan_row, running_check_in_row, saved_strength_workout_rows,
                                      seed_user_with_plan, strength_workout_row, user_row, workout_row)
+from tests.support.database import CountingDatabase
 
 TODAY = date(2026, 12, 7)  # Monday of plan week 2
 MONDAY_10AM = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)  # 10:00 Melbourne: the earliest change day is Tue 8
@@ -306,21 +307,6 @@ def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db)
     assert change["fillNeeded"] is True
 
 
-class _CountingDatabase:
-    """The test database, counting each trip to it (`execute` and `batch`: one Turso request each)."""
-
-    def __init__(self, database):
-        self._database, self.calls = database, 0
-
-    def execute(self, *args, **kwargs):
-        self.calls += 1
-        return self._database.execute(*args, **kwargs)
-
-    def batch(self, *args, **kwargs):
-        self.calls += 1
-        return self._database.batch(*args, **kwargs)
-
-
 def _no_set_up(database, user_id, plan_id):
     return None
 
@@ -330,8 +316,8 @@ def _stale_build(database, user_id, plan_id):
 
 
 @pytest.mark.parametrize("strength_days, set_up, refusal, calls", [
-    (2, _no_set_up, None, 4),
-    (2, _stale_build, None, 4),  # a build stopped 17 minutes ago doesn't refuse, and isn't written to
+    (2, _no_set_up, None, 3),
+    (2, _stale_build, None, 3),  # a build stopped 17 minutes ago doesn't refuse, and isn't written to
     (3, _no_set_up, "bad_count", 1),
     (1, lambda database, user_id, plan_id: plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM),
      "plan_building", 1),
@@ -340,12 +326,12 @@ def _stale_build(database, user_id, plan_id):
     (1, lambda database, user_id, plan_id: database.execute(
         "UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,)), "no_active_plan", 1),
 ], ids=["adds_days", "stale_build", "bad_count", "plan_building", "check_in_running", "no_active_plan"])
-def test_a_strength_days_change_reads_the_plan_and_its_refusals_in_one_call_and_saves_in_four(
+def test_a_strength_days_change_reads_the_plan_and_its_refusals_in_one_call_and_saves_in_three(
         backend_db, strength_days, set_up, refusal, calls):
     database = backend_db[0]
     user_id, plan_id = _seed(database)
     build_id = set_up(database, user_id, plan_id)
-    counting = _CountingDatabase(database)
+    counting = CountingDatabase(database)
 
     if refusal is None:
         change = change_strength_days(counting, user_id, strength_days, TODAY, MONDAY_10AM)
@@ -361,30 +347,6 @@ def test_a_strength_days_change_reads_the_plan_and_its_refusals_in_one_call_and_
             {"status": "running"}]
 
 
-def _slot(row_id, day, focus, status="planned", no_exercises=False):
-    return {"id": row_id, "scheduled_date": day, "focus": focus, "status": status, "no_exercises": no_exercises}
-
-
-@pytest.mark.parametrize("slots, replaced_ids, inserts, needed", [
-    ([_slot("a", "2026-12-14", "legs", no_exercises=True)], [], [], True),
-    ([_slot("a", "2026-11-24", "legs", no_exercises=True)], [], [], True),  # a past day still planned counts too
-    ([_slot("a", "2026-12-05", "legs", "done", no_exercises=True)], [], [], False),
-    ([_slot("a", "2026-12-14", "legs", no_exercises=True), _slot("b", "2026-12-07", "legs")], ["a"], [], False),
-    ([_slot("b", "2026-12-07", "legs")], [], [{"date": "2026-12-19", "focus": "legs"}], False),
-    ([_slot("b", "2026-12-05", "legs", "done")], [], [{"date": "2026-12-19", "focus": "legs"}], False),
-    ([_slot("b", "2026-12-07", "upper_core")], [], [{"date": "2026-12-19", "focus": "legs"}], True),
-    ([_slot("b", "2026-12-14", "legs"), _slot("c", "2026-12-07", "upper_core")], ["b"],
-     [{"date": "2026-12-19", "focus": "legs"}], True),  # its only workout day is being replaced
-    ([_slot("c", "2026-12-07", "upper_core")], [],
-     [{"date": "2026-12-12", "focus": "legs"}, {"date": "2026-12-19", "focus": "legs"}], True),
-], ids=["empty_day_left", "past_empty_day", "done_day_without_exercises", "empty_day_replaced",
-        "insert_copies_live_workout", "insert_copies_done_day", "insert_of_a_new_focus",
-        "insert_whose_only_source_is_replaced", "two_inserts_of_a_new_focus"])
-def test_exercises_are_needed_while_a_planned_day_or_a_new_day_has_no_workout_to_copy(slots, replaced_ids, inserts,
-                                                                                       needed):
-    assert strength_fill_needed(slots, replaced_ids, inserts) is needed
-
-
 def _days_without_exercises(database, plan_id):
     return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL}", (plan_id,)))
 
@@ -396,8 +358,8 @@ def _empty_upper_core_on_wednesday(database):
     return user_id, plan_id
 
 
-# [A2] fillNeeded is worked out from the read, not asked of the database after the save: it must still say whether
-# the saved plan has a planned day without exercises, plan-wide (the fill job's own query).
+# [A2] fillNeeded is read inside the save's own batch: it says whether the saved plan has a planned day without
+# exercises, plan-wide (the fill job's own query).
 @pytest.mark.parametrize("seed, strength_days, needed", [
     (_seed, 0, True),  # Mon 7 (before the earliest change day) stays planned and empty
     (_empty_upper_core_on_wednesday, 0, False),  # the only empty day is the one replaced

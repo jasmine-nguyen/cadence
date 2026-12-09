@@ -62,8 +62,9 @@ class Database(Protocol):
     def execute(self, sql: str, params: Sequence = ()) -> list[dict[str, Any]]:
         """Run one statement; return its rows as column -> value dicts."""
 
-    def batch(self, statements: list[tuple[str, Sequence]]) -> None:
-        """Run the statements in one transaction: all or nothing."""
+    def batch(self, statements: list[tuple[str, Sequence]]) -> list[dict[str, Any]]:
+        """Run the statements in one transaction: all or nothing. Returns the last statement's rows, so a final
+        SELECT reads the saved state in the same trip ([] after a write)."""
 
 
 class LocalDatabase:
@@ -76,15 +77,17 @@ class LocalDatabase:
     def execute(self, sql: str, params: Sequence = ()) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute(sql, tuple(params)).fetchall()]
 
-    def batch(self, statements: list[tuple[str, Sequence]]) -> None:
+    def batch(self, statements: list[tuple[str, Sequence]]) -> list[dict[str, Any]]:
         self._conn.execute("BEGIN")
         try:
+            rows: list[dict[str, Any]] = []
             for sql, params in statements:
-                self._conn.execute(sql, tuple(params))
+                rows = [dict(row) for row in self._conn.execute(sql, tuple(params)).fetchall()]
             self._conn.execute("COMMIT")
         except BaseException:
             self._conn.execute("ROLLBACK")
             raise
+        return rows
 
 
 def _turso_base_url(raw: str) -> str:
@@ -141,6 +144,12 @@ def _row_dict(names: list[str], values: list[Any]) -> dict[str, Any]:
     return row
 
 
+def _result_rows(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """A Hrana statement result's rows as dicts."""
+    names = [col["name"] for col in result["cols"]]
+    return [_row_dict(names, [_from_hrana(v) for v in row]) for row in result["rows"]]
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect would resend the bearer token to a host nobody checked, so refuse it."""
 
@@ -195,13 +204,11 @@ class TursoDatabase:
     def execute(self, sql: str, params: Sequence = ()) -> list[dict[str, Any]]:
         response = self._pipeline({"type": "execute", "stmt": _stmt(sql, params)})
         try:
-            result = response["result"]
-            names = [col["name"] for col in result["cols"]]
-            return [_row_dict(names, [_from_hrana(v) for v in row]) for row in result["rows"]]
+            return _result_rows(response["result"])
         except (KeyError, TypeError):
             raise TursoError("Turso returned an unexpected reply") from None
 
-    def batch(self, statements: list[tuple[str, Sequence]]) -> None:
+    def batch(self, statements: list[tuple[str, Sequence]]) -> list[dict[str, Any]]:
         # Pipeline steps don't stop on error, so each step runs only if the previous one
         # succeeded, and ROLLBACK runs unless COMMIT did.
         steps: list[dict[str, Any]] = [{"stmt": {"sql": "BEGIN"}}]
@@ -217,12 +224,14 @@ class TursoDatabase:
             errors, results = result["step_errors"], result["step_results"]
             first_error = next((e for e in errors if e is not None), None)
             committed = results[commit] is not None
+            rows = _result_rows(results[commit - 1]) if committed and statements else []
         except (KeyError, TypeError, IndexError):
             raise TursoError("Turso returned an unexpected reply") from None
         if first_error is not None:
             raise _sql_error(first_error)
         if not committed:
             raise TursoError("Turso batch was not committed")
+        return rows
 
 
 def connect(secrets: dict[str, str], local_path: Path = DEFAULT_LOCAL_PATH) -> Database:

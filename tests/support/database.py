@@ -17,3 +17,18 @@ def backend_db(request, tmp_path, fake_turso):
     url, server = fake_turso(TOKEN)
     database = db.connect({"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN}, local_path=local_file)
     return database, "turso", server, local_file
+
+
+class CountingDatabase:
+    """A database that counts each trip to it (`execute` and `batch`: one Turso request each)."""
+
+    def __init__(self, database):
+        self._database, self.calls = database, 0
+
+    def execute(self, *args, **kwargs):
+        self.calls += 1
+        return self._database.execute(*args, **kwargs)
+
+    def batch(self, *args, **kwargs):
+        self.calls += 1
+        return self._database.batch(*args, **kwargs)

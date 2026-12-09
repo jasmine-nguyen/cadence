@@ -16,7 +16,7 @@ from backend.plan_overview import last_run_day_sql, plan_last_day
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import ACTIVE_PLAN_COLUMNS, ACTIVE_PLAN_WHERE, plan_week_start
 from backend.plan_validation import strength_run_gap_days
-from backend.strength_days import read_strength_day_slots, strength_day_insert
+from backend.strength_days import WITHOUT_EXERCISES_SQL, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
@@ -90,14 +90,22 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
                      (around + timedelta(days=reach)).isoformat()))
 
 
-def strength_fill_needed(slots: list[dict], replaced_ids: list[str], inserts: list[dict]) -> bool:
-    """Whether, after the change, any planned day of the plan (past ones too, as `WITHOUT_EXERCISES_SQL`) has no
-    exercises: a planned day left empty, or a new day whose focus has no live day with a workout to copy
-    (`newest_focus_workout_sql` copies only saved days with one, never a new day of the same save)."""
-    kept = [slot for slot in slots if slot["id"] not in replaced_ids]
-    with_workout = {slot["focus"] for slot in kept if not slot["no_exercises"]}
-    return (any(slot["status"] == "planned" and slot["no_exercises"] for slot in kept)
-            or any(item["focus"] not in with_workout for item in inserts))
+def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str, reach_from: str, strength_from: str,
+                                 reach_to: str) -> tuple[set[date], list[dict]]:
+    """In one call: the days with a run (hers or the plan's) from reach_from to reach_to, and the plan's live (not
+    replaced) strength days {id, scheduled_date, focus, status} from strength_from to reach_to, by date."""
+    rows = database.execute(
+        "SELECT 'run' AS kind, NULL AS id, scheduled_date, NULL AS focus, NULL AS status, NULL AS created_at"
+        " FROM workouts WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
+        f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?"
+        " UNION ALL SELECT 'strength', id, scheduled_date, focus, status, created_at FROM strength_workouts"
+        " WHERE user_id = ? AND plan_id = ? AND status != 'replaced' AND scheduled_date BETWEEN ? AND ?"
+        " ORDER BY scheduled_date, created_at, id",
+        (user_id, plan_id, *_RUN_STATUSES, reach_from, reach_to, user_id, plan_id, strength_from, reach_to))
+    runs = {date.fromisoformat(row["scheduled_date"]) for row in rows if row["kind"] == "run"}
+    strength = [{key: row[key] for key in ("id", "scheduled_date", "focus", "status")}
+                for row in rows if row["kind"] == "strength"]
+    return runs, strength
 
 
 def _read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
@@ -120,9 +128,10 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
     leaves a rest day), `plan_building`, `check_in_running`, or `plan_changed` (a run landed on a new day meanwhile).
-    New days copy the plan's newest live workout of their focus. Four database calls: the plan with its refusals, its
-    runs, its strength days, and the save. Returns {planId, added, removed, weeksShort,
-    firstDay, fillNeeded}: `fillNeeded` while any planned day still has no exercises (a focus the plan has none for).
+    New days copy the plan's newest live workout of their focus. Three database calls: the plan with its refusals,
+    its runs and strength days, and the save (which also reads `fillNeeded`). Returns {planId, added, removed,
+    weeksShort, firstDay, fillNeeded}: `fillNeeded` while any planned day still has no exercises (a focus the plan
+    has none for).
     """
     plan = _read_plan_state(database, user_id, now)
     if plan is None:
@@ -145,15 +154,9 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     # Strength days from first_day's whole week (the days she already has count), plus the day before (a leg day).
     first_week = plan_week_start(start, first_day)
     strength_from = first_week - timedelta(days=1)
-    runs = database.execute(
-        "SELECT scheduled_date FROM workouts WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
-        f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?",
-        (user_id, plan["id"], *_RUN_STATUSES, reach_from, reach_to))
-    # The whole plan's days: the window's for placing, all of them for `fillNeeded` (the fill is plan-wide).
-    slots = read_strength_day_slots(database, user_id, plan["id"])
-    strength_rows = [slot for slot in slots if strength_from.isoformat() <= slot["scheduled_date"] <= reach_to]
-    change = plan_strength_change(first_week, strength_days, first_day, last_day,
-                                  {date.fromisoformat(row["scheduled_date"]) for row in runs}, strength_rows)
+    runs, strength_rows = _read_runs_and_strength_days(database, user_id, plan["id"], reach_from,
+                                                       strength_from.isoformat(), reach_to)
+    change = plan_strength_change(first_week, strength_days, first_day, last_day, runs, strength_rows)
 
     created_at = utc_stamp(now)
     statements = [("UPDATE plans SET strength_days_per_week = ? WHERE id = ?", (strength_days, plan["id"]))]
@@ -161,11 +164,14 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
                    for row_id in change["replaced_ids"]]
     statements += [_strength_insert(user_id, plan["id"], item["date"], item["focus"], created_at)
                    for item in change["inserts"]]
+    # Last, in the same transaction: whether any planned day of the plan (past ones too) still has no exercises.
+    statements.append((f"SELECT EXISTS (SELECT 1 FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL}) AS needed",
+                       (plan["id"],)))
     try:
-        database.batch(statements)  # one transaction: a failure saves nothing
+        [saved] = database.batch(statements)  # one transaction: a failure saves nothing
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("plan_changed") from None
-    fill_needed = strength_fill_needed(slots, change["replaced_ids"], change["inserts"])
+    fill_needed = bool(saved["needed"])
     return {"planId": plan["id"], "added": len(change["inserts"]), "removed": len(change["replaced_ids"]),
             "weeksShort": change["weeks_short"], "firstDay": first_day.isoformat(), "fillNeeded": fill_needed}
 
