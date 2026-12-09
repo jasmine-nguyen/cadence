@@ -531,8 +531,7 @@ def test_a_batch_with_one_broken_link_saves_none_of_its_rows(backend_db):
 def test_a_batch_returns_its_last_statements_rows_read_inside_the_transaction(backend_db):
     database, _, _, _ = backend_db
     db.apply_migrations(database)
-    user_id = _new_id()
-    assert database.batch([_user(user_id), ("SELECT COUNT(*) AS users FROM users", ())]) == [{"users": 1}]
+    assert database.batch([_user(_new_id()), ("SELECT COUNT(*) AS users FROM users", ())]) == [{"users": 1}]
     assert database.batch([_user(_new_id())]) == []
 
 

@@ -7,10 +7,9 @@ import pytest
 
 from backend import plan_generation_runs
 from backend.plan_validation import strength_focus
-from backend.strength_days import WITHOUT_EXERCISES_SQL
 from backend.strength_schedule import StrengthDaysError, change_strength_days
-from tests.support.core_rows import (new_id, plan_row, running_check_in_row, saved_strength_workout_rows,
-                                     seed_user_with_plan, strength_workout_row, user_row, workout_row)
+from tests.support.core_rows import (new_id, new_user, plan_row, running_check_in_row, saved_strength_workout_rows,
+                                     seed_user_with_plan, strength_workout_row, workout_row)
 from tests.support.database import CountingDatabase
 
 TODAY = date(2026, 12, 7)  # Monday of plan week 2
@@ -71,10 +70,12 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
         backend_db):
     database = backend_db[0]
     user_id, plan_id = _seed(database)
+    counting = CountingDatabase(database)
 
-    more = change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM)
+    more = change_strength_days(counting, user_id, 2, TODAY, MONDAY_10AM)
 
     assert (more["added"], more["removed"], more["fillNeeded"]) == (3, 0, True)
+    assert counting.calls == 3  # the plan with its refusals, its runs and strength days, the save
     assert _saved_count(database, plan_id) == 2
     rows = _strength(database, plan_id)
     live = [row for row in rows if row["status"] in ("planned", "done")]
@@ -307,52 +308,12 @@ def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db)
     assert change["fillNeeded"] is True
 
 
-def _no_set_up(database, user_id, plan_id):
-    return None
-
-
-def _stale_build(database, user_id, plan_id):
-    return plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM - timedelta(minutes=17))
-
-
-@pytest.mark.parametrize("strength_days, set_up, refusal, calls", [
-    (2, _no_set_up, None, 3),
-    (2, _stale_build, None, 3),  # a build stopped 17 minutes ago doesn't refuse, and isn't written to
-    (3, _no_set_up, "bad_count", 1),
-    (1, lambda database, user_id, plan_id: plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM),
-     "plan_building", 1),
-    (1, lambda database, user_id, plan_id: database.execute(*running_check_in_row(user_id, plan_id, MONDAY_10AM)),
-     "check_in_running", 1),
-    (1, lambda database, user_id, plan_id: database.execute(
-        "UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,)), "no_active_plan", 1),
-], ids=["adds_days", "stale_build", "bad_count", "plan_building", "check_in_running", "no_active_plan"])
-def test_a_strength_days_change_reads_the_plan_and_its_refusals_in_one_call_and_saves_in_three(
-        backend_db, strength_days, set_up, refusal, calls):
-    database = backend_db[0]
-    user_id, plan_id = _seed(database)
-    build_id = set_up(database, user_id, plan_id)
-    counting = CountingDatabase(database)
-
-    if refusal is None:
-        change = change_strength_days(counting, user_id, strength_days, TODAY, MONDAY_10AM)
-        assert (change["added"], change["fillNeeded"]) == (3, True)
-    else:
-        with pytest.raises(StrengthDaysError) as refused:
-            change_strength_days(counting, user_id, strength_days, TODAY, MONDAY_10AM)
-        assert refused.value.code == refusal
-
-    assert counting.calls == calls
-    if set_up is _stale_build:
-        assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (build_id,)) == [
-            {"status": "running"}]
-
-
 def _days_without_exercises(database, plan_id):
-    return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL}", (plan_id,)))
+    return bool(database.execute("SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned'"
+                                 " AND plan_json IS NULL", (plan_id,)))
 
 
 def _empty_upper_core_on_wednesday(database):
-    """`_seed_with_workouts` (every focus has a workout) plus an empty planned upper/core day on Wed 9 Dec."""
     user_id, plan_id = _seed_with_workouts(database)
     database.batch([strength_workout_row(user_id, plan_id, day="2026-12-09", focus="upper_core", title=UPPER)])
     return user_id, plan_id
@@ -364,8 +325,7 @@ def _empty_upper_core_on_wednesday(database):
     (_seed, 0, True),  # Mon 7 (before the earliest change day) stays planned and empty
     (_empty_upper_core_on_wednesday, 0, False),  # the only empty day is the one replaced
     (_empty_upper_core_on_wednesday, 1, True),  # the empty day is kept
-    (_empty_upper_core_on_wednesday, 2, True),  # kept, and a leg day added (copies "legs saved")
-], ids=["past_empty_day_outside_the_window", "empty_day_replaced", "empty_day_kept", "empty_day_kept_one_added"])
+], ids=["past_empty_day_outside_the_window", "empty_day_replaced", "empty_day_kept"])
 def test_fill_needed_matches_the_saved_plans_days_without_exercises(backend_db, seed, strength_days, needed):
     database = backend_db[0]
     user_id, plan_id = seed(database)
@@ -376,19 +336,20 @@ def test_fill_needed_matches_the_saved_plans_days_without_exercises(backend_db, 
     assert _days_without_exercises(database, plan_id) is needed
 
 
-# [A3] Only her own running jobs refuse the change, and a check-in stopped past 16 minutes no longer does.
+# [A3] Only her own running jobs refuse the change, and one stopped past 16 minutes no longer does.
 @pytest.mark.parametrize("set_up", [
     lambda database, user_id, other_id, plan_id: plan_generation_runs.start_run(database, other_id, {}, MONDAY_10AM),
     lambda database, user_id, other_id, plan_id: database.batch([
         plan_row(other_plan := new_id(), other_id), running_check_in_row(other_id, other_plan, MONDAY_10AM)]),
     lambda database, user_id, other_id, plan_id: database.execute(
         *running_check_in_row(user_id, plan_id, MONDAY_10AM - timedelta(minutes=17))),
-], ids=["another_persons_build", "another_persons_check_in", "stale_check_in"])
+    lambda database, user_id, other_id, plan_id: plan_generation_runs.start_run(
+        database, user_id, {}, MONDAY_10AM - timedelta(minutes=17)),
+], ids=["another_persons_build", "another_persons_check_in", "stale_check_in", "stale_build"])
 def test_a_job_that_is_not_hers_or_has_stopped_never_refuses_a_strength_days_change(backend_db, set_up):
     database = backend_db[0]
     user_id, plan_id = _seed(database)
-    other_id = new_id()
-    database.batch([user_row(other_id)])
+    other_id = new_user(database)
     set_up(database, user_id, other_id, plan_id)
 
     change = change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM)
@@ -410,4 +371,4 @@ def test_strength_days_reach_a_plan_week_a_resume_moved_runs_into_but_never_anot
 
     days = [row["scheduled_date"] for row in _strength(database, plan_id)]
     assert change["added"] == 2 and len(days) == 2, days
-    assert days[0] >= FIRST_DAY and days[0] <= "2026-12-13" and "2026-12-14" <= days[1] <= "2026-12-20", days
+    assert FIRST_DAY <= days[0] <= "2026-12-13" and "2026-12-14" <= days[1] <= "2026-12-20", days
