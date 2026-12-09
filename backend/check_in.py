@@ -203,7 +203,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
     from backend.calendar_sync import sync_calendar
     from backend.coros_client import CorosSession
     from backend.plan_adjustment import (
-        adjusted_tonight, adjustment_statements, build_situation, not_adjusted_tonight_guard,
+        adjusted_tonight, adjustment_statements, build_situation, not_adjusted_tonight_guard, plan_changed_meanwhile,
     )
     from backend.workout_planners.claude import ask_claude
 
@@ -255,11 +255,14 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             return
         before = _coming_week_runs(database, user_id, plan["id"], today)
         # Every change answers the misses, whatever kind the coach named.
-        statements = adjustment_statements(
-            database, user_id, plan["id"], dict(reply, changes=[dict(change, kind="missed") for change in reply["changes"]]),
-            now(), today.isoformat(), source="check_in")
         shift = reply["goal_shift_days"]
         new_target = None
+        # Restart runs get the in-save strength check too; the shifted later runs rely on the situation's checks and
+        # on `check_in_running` refusing strength-day changes while the check-in runs.
+        restart_dates = sorted({workout["date"] for workout in reply["restart_workouts"]}) if shift else []
+        statements = adjustment_statements(
+            database, user_id, plan["id"], dict(reply, changes=[dict(change, kind="missed") for change in reply["changes"]]),
+            now(), today.isoformat(), situation["strength_days"], source="check_in", extra_run_days=restart_dates)
         if shift:
             new_target = (date.fromisoformat(plan["target_date"]) + timedelta(days=shift)).isoformat()
             statements += _goal_shift_statements(database, user_id, plan, date.fromisoformat(
@@ -268,9 +271,11 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             try:  # one transaction: the change, the shift and the new goal date
                 database.batch([not_adjusted_tonight_guard(user_id, now()), *statements])
             except (sqlite3.IntegrityError, TursoSqlError):
-                if not adjusted_tonight(database, user_id, now()):
+                # The nightly check saved after the re-check, or her edit meanwhile (a skip, move or strength day).
+                if not (adjusted_tonight(database, user_id, now()) or plan_changed_meanwhile(
+                        database, user_id, plan["id"], reply["changes"], today.isoformat(), situation, restart_dates)):
                     raise
-                finish_check_in(database, check_in_id, "failed", now())  # the nightly check saved after the re-check
+                finish_check_in(database, check_in_id, "failed", now())
                 print(f"{label}: the plan changed while the coach answered; nothing was saved", file=sys.stderr)
                 return
             saved = True

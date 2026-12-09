@@ -620,8 +620,6 @@ def test_adjust_tonight_saves_nothing_when_she_adds_a_strength_day_next_to_its_r
 
     def strength_day_added():
         database.batch([strength_workout_row(user_id, plan_id, day="2026-11-26", strength_id="added")])
-        database.execute("UPDATE strength_workouts SET created_at = ? WHERE id = 'added'",
-                         ((TUESDAY_NIGHT + timedelta(minutes=2)).isoformat(),))
 
     move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
 
@@ -630,6 +628,74 @@ def test_adjust_tonight_saves_nothing_when_she_adds_a_strength_day_next_to_its_r
     assert (outcome.ok, outcome.status, outcome.skipped_reason) == (
         True, "skipped", plan_adjustment.SAVE_CONFLICT_REASON)
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
+@pytest.mark.parametrize("day, focus, title, row_status, status", [
+    ("2026-11-25", "upper_core", "Upper body & core strength", "planned", "skipped"),  # on the run's day: any focus
+    ("2026-11-26", "upper_core", "Upper body & core strength", "planned", "ok"),  # next to it: upper/core allowed
+    ("2026-11-26", "legs", "Leg strength", "planned", "skipped"),  # next to it: a leg day needs the gap
+    ("2026-11-24", "legs", "Leg strength", "planned", "skipped"),  # the day before the run counts too
+    ("2026-11-27", "legs", "Leg strength", "planned", "ok"),  # two days away: the gap is one day
+    ("2026-11-26", "legs", "Leg strength", "skipped", "ok"),  # a skipped leg day isn't live
+    ("2026-11-25", "legs", "Leg strength", "replaced", "ok"),  # nor is a replaced one
+], ids=["upper_core_on_its_day", "upper_core_next_to_it", "legs_next_to_it", "legs_the_day_before",
+        "legs_two_days_after", "skipped_legs_next_to_it", "replaced_legs_on_its_day"])
+def test_adjust_tonight_holds_the_leg_gap_only_for_a_strength_day_she_adds_while_the_coach_answers(
+        backend_db, day, focus, title, row_status, status):
+    # The coach moves today's miss to Wednesday while she adds a strength day in the app.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"))
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+
+    def strength_day_added():
+        database.batch([strength_workout_row(user_id, plan_id, day=day, focus=focus, title=title,
+                                             status=row_status, strength_id="added")])
+
+    client = RunsDuringCall(strength_day_added, move)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert outcome.status == status, outcome
+    nightly_rows = database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")
+    assert len(nightly_rows) == (1 if status == "ok" else 0)
+    if status == "skipped":
+        assert outcome.skipped_reason == plan_adjustment.SAVE_CONFLICT_REASON
+        assert _workouts(database, user_id) == [("2026-11-24", "missed")]
+
+
+def test_adjust_tonight_saves_nothing_when_a_leg_day_lands_between_its_last_check_and_its_save(
+        backend_db, monkeypatch):
+    # Only a guard inside the save can see a leg day added just before it.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    real_statements = plan_adjustment.adjustment_statements
+
+    def leg_day_added_first(*args, **kwargs):
+        database.batch([strength_workout_row(user_id, plan_id, day="2026-11-26")])
+        return real_statements(*args, **kwargs)
+
+    monkeypatch.setattr(plan_adjustment, "adjustment_statements", leg_day_added_first)
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), FakeClient(text=move))
+
+    assert (outcome.ok, outcome.status, outcome.skipped_reason) == (
+        True, "skipped", plan_adjustment.SAVE_CONFLICT_REASON)
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+
+
+def test_adjust_tonight_still_saves_when_a_leg_day_it_saw_already_sits_next_to_a_run_it_modifies(backend_db):
+    # The leg day was in the week the coach read, so the save's guard doesn't count it as her new edit.
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-11-27")])
+    modify = json.dumps(sample_adjustment(change("modify", ids["thu"], "2026-11-26", "2026-11-26",
+                                                 workout=_new_run("2026-11-26"))))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), FakeClient(text=modify))
+
+    assert outcome.status == "ok", outcome
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == 1
 
 
 def test_adjust_tonight_saves_nothing_when_a_check_in_saves_between_its_last_check_and_its_save(

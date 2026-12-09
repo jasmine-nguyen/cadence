@@ -38,7 +38,7 @@ from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
 from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
-from backend.strength_days import strength_rule_items
+from backend.strength_days import strength_clash_where, strength_rule_items
 from backend.workout_planners.claude import ask_claude
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
@@ -360,48 +360,74 @@ def _must_still_be_planned(change: dict, today: str) -> bool:
     return change["action"] != "add" and change.get("from_date") != today
 
 
-def _plan_changed_meanwhile(database: Database, user_id: str, changes: list[dict], today: str,
-                            seen_ids: list[str]) -> bool:
-    """Whether her edits since the coach read the week explain a rolled-back save: a run it changes isn't planned
-    any more, or a day it puts a run on now holds a live plan run it didn't know about (one-live-workout-per-day).
-    A run in `seen_ids` (the coming week the coach read) doesn't count: a reply that lands on it caused the refusal
-    itself, so the save's error is raised rather than skipped as her edit."""
+def plan_changed_meanwhile(database: Database, user_id: str, plan_id: str, changes: list[dict], today: str,
+                           situation: dict, extra_run_days: list[str] = ()) -> bool:
+    """Whether her edits since the coach read the week (`situation`) explain a rolled-back save: a run it changes
+    isn't planned any more, a day `changes` puts a run on now holds a live plan run it didn't know about
+    (one-live-workout-per-day), or a strength day it didn't see is on a day it puts a run on (`changes`, plus
+    `extra_run_days`), or a leg day next to one (`_strength_clash_guard`). A run in the coming week the coach read
+    doesn't count: a reply that lands on it caused the refusal itself, so the save's error is raised rather than
+    skipped as her edit. `extra_run_days` (a check-in's restart runs) count for strength days only: the plan runs
+    still on them are the ones its goal shift moves off, not her edits."""
     guarded = [c["workout_id"] for c in changes if _must_still_be_planned(c, today)]
     if guarded and database.execute(
             f"SELECT id FROM workouts WHERE id IN ({', '.join('?' * len(guarded))}) AND status != 'planned' LIMIT 1",
             tuple(guarded)):
         return True
-    known = [c["workout_id"] for c in changes if c["workout_id"]] + list(seen_ids)
-    days = sorted({c["date"] for c in changes if c["action"] != "remove"})
+    known = [c["workout_id"] for c in changes if c["workout_id"]] + [i["workout_id"] for i in situation["upcoming"]]
+    days = _run_days(changes)
     known_sql = f" AND id NOT IN ({', '.join('?' * len(known))})" if known else ""
-    return bool(days and database.execute(
-        "SELECT id FROM workouts WHERE user_id = ? AND plan_id IS NOT NULL AND status IN ('planned', 'done')"
-        f" AND scheduled_date IN ({', '.join('?' * len(days))}){known_sql} LIMIT 1", (user_id, *days, *known)))
+    if days and database.execute(
+            "SELECT id FROM workouts WHERE user_id = ? AND plan_id IS NOT NULL AND status IN ('planned', 'done')"
+            f" AND scheduled_date IN ({', '.join('?' * len(days))}){known_sql} LIMIT 1", (user_id, *days, *known)):
+        return True
+    days = sorted(set(days) | set(extra_run_days))
+    if not days:
+        return False
+    where, params = strength_clash_where(user_id, plan_id, days, situation["strength_days"])
+    return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {where} LIMIT 1", params))
 
 
-def _strength_added_meanwhile(database: Database, plan_id: str, changes: list[dict], since: datetime) -> bool:
-    """Whether she added a strength day in the app (`strength_schedule`) since the coach read the week, on or next to
-    a day the reply puts a run on: the coach couldn't hold the week's rules (a run next to a leg day) to it."""
-    days = sorted({(date.fromisoformat(c["date"]) + timedelta(days=offset)).isoformat()
-                   for c in changes if c["action"] != "remove" for offset in (-1, 0, 1)})
-    return bool(days and database.execute(
-        "SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND created_at >= ?"
-        f" AND scheduled_date IN ({', '.join('?' * len(days))}) LIMIT 1", (plan_id, utc_stamp(since), *days)))
+def _run_days(changes: list[dict]) -> list[str]:
+    """The days a reply's changes put a run on (ISO, sorted)."""
+    return sorted({c["date"] for c in changes if c["action"] != "remove"})
+
+
+def _strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
+                         seen_strength_days: list[dict]) -> tuple[str, tuple] | None:
+    """A coach save's statement that fails its `database.batch` when a strength day the coach didn't see
+    (`seen_strength_days`, the week rules' items it read) is on one of `run_days`, or a leg day is next to one
+    (`strength_clash_where`): it inserts an adjustment with no `kind`, which the NOT NULL constraint refuses;
+    otherwise it inserts nothing. Being a write, it reads under SQLite's one-writer lock, so a strength day she adds
+    just before the save is still seen. None when there are no run days."""
+    if not run_days:
+        return None
+    where, params = strength_clash_where(user_id, plan_id, run_days, seen_strength_days)
+    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " SELECT ?, ?, ?, NULL, NULL, '', 0, ''"
+            f" WHERE EXISTS (SELECT 1 FROM strength_workouts WHERE {where})",
+            (str(uuid.uuid4()), user_id, plan_id, *params))
 
 
 def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
-                          today: str, source: str = "nightly") -> list[tuple[str, tuple]]:
+                          today: str, seen_strength_days: list[dict], source: str = "nightly",
+                          extra_run_days: list[str] = ()) -> list[tuple[str, tuple]]:
     """A checked adjustment's statements for one `database.batch`: one `adjustments` row per change (from `source`:
     'nightly' or 'check_in'), the old runs replaced (today's missed or skipped run keeps its status), then the new
-    runs. None when it changes nothing.
+    runs. Empty when it changes nothing and `extra_run_days` (a check-in's restart runs, saved alongside) is empty.
 
     All or nothing: each replaced run (other than today's missed or skipped one, `today` ISO) must still be planned,
-    else its `guarded_adjustment_insert` fails the whole batch (she skipped or moved it in the app meanwhile)."""
-    if adjustment["no_change"]:
-        return []
+    else its `guarded_adjustment_insert` fails the whole batch (she skipped or moved it in the app meanwhile). The
+    last statement, `_strength_clash_guard`, fails it too when a strength day not in `seen_strength_days` is on a day
+    the reply (or `extra_run_days`) puts a run on, or a leg day next to one (she added it in the app meanwhile)."""
+    changes = [] if adjustment["no_change"] else adjustment["changes"]
+    guard = _strength_clash_guard(user_id, plan_id, sorted(set(_run_days(changes)) | set(extra_run_days)),
+                                  seen_strength_days)
+    if not changes:
+        return [guard] if guard else []
     created_at, bands = utc_stamp(now), heart_rate_bands(read_heart_rate(database, user_id))
     guarded, inserts = [], []
-    for change in adjustment["changes"]:
+    for change in changes:
         adjustment_id, action, workout_id = str(uuid.uuid4()), change["action"], change["workout_id"]
         args = (adjustment_id, user_id, plan_id, source, change["kind"], change["reason"], True, created_at)
         if _must_still_be_planned(change, today):  # the guard reads `changes()` of the replace just before it
@@ -419,15 +445,15 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
         elif action in ("add", "modify"):
             inserts.append(planner_workout_insert(change["workout"], user_id, plan_id, adjustment_id, created_at,
                                                   bands))
-    return guarded + inserts  # old rows first: the one-live-workout-per-day index
+    return guarded + inserts + ([guard] if guard else [])  # old rows first: the one-live-workout-per-day index
 
 
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
-                     now: datetime, today: str) -> list[dict]:
+                     now: datetime, today: str, seen_strength_days: list[dict]) -> list[dict]:
     """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing), rolled back when the
     nightly check saved one since Melbourne midnight or a check-in did since `now` (when the coach read the week).
     Returns each change's {action, kind, from_date, date}."""
-    statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today)
+    statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today, seen_strength_days)
     if statements:
         database.batch([_fails_if_adjusted_since(
             user_id, {"nightly": _melbourne_midnight(now), "check_in": now}), *statements])
@@ -505,7 +531,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
 
     Skips (ok) when tonight was already adjusted or there's no active plan, and also when, while the coach answered,
-    the plan was paused or a run it changes is no longer planned (she skipped or moved it): nothing is saved then
+    the plan was paused, a run it changes is no longer planned (she skipped or moved it), or she added a strength day
+    on a day it puts a run on, or a leg day next to one: nothing is saved then
     and the nightly check still syncs the watch. Not ok when tonight's data can't be
     read from the database (no COROS call here: recovery comes from the saved daily signals) or the planner fails:
     nothing is saved then.
@@ -538,18 +565,16 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     plan = read_active_plan(database, user_id)
     if plan is None:
         return AdjustmentOutcome(True, "skipped", skipped_reason=PAUSED_MEANWHILE_REASON)
-    if not result["adjustment"]["no_change"] and _strength_added_meanwhile(
-            database, plan["id"], result["adjustment"]["changes"], now):
-        return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
     try:
-        changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat())
+        changes = apply_adjustment(database, user_id, plan["id"], result["adjustment"], now, today.isoformat(),
+                                   situation["strength_days"])
     except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a save meanwhile or her edit, else a real failure
         if adjusted_meanwhile():  # a check-in saved between the check above and this save
             if asked_on_break:
                 mark_break_coach_asked(database, user_id, now)
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
-        if _plan_changed_meanwhile(database, user_id, result["adjustment"]["changes"], today.isoformat(),
-                                   [item["workout_id"] for item in situation["upcoming"]]):
+        if plan_changed_meanwhile(database, user_id, plan["id"], result["adjustment"]["changes"], today.isoformat(),
+                                  situation):
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise
     if asked_on_break:

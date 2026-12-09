@@ -15,6 +15,7 @@ from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import last_plan_day
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import plan_week_start, read_active_plan
+from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import has_days_without_exercises, read_strength_days, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 
@@ -79,7 +80,7 @@ def plan_strength_change(first_week: date, strength_days: int, first_day: date, 
 def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_at: str) -> tuple[str, tuple]:
     """A new strength day whose status is NULL (failing the whole batch) when a run is now on its day, or next to it
     for a leg day: a run moved or added there since the read."""
-    reach = 1 if focus == "legs" else 0
+    reach = strength_run_gap_days(focus)
     around = date.fromisoformat(day)
     return strength_day_insert(
         user_id, plan_id, day, focus, STRENGTH_TITLES[focus], WHY_TODAY, created_at,
