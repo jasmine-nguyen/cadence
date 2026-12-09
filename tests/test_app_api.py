@@ -21,7 +21,7 @@ from backend.workout_steps import coros_steps, easy_distance_steps
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
-from tests.support.core_rows import plan_week_row, push_tokens, running_check_in_row
+from tests.support.core_rows import plan_week_row, push_tokens, running_check_in_row, saved_strength_workout_rows
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
@@ -3455,13 +3455,11 @@ def test_post_plan_strength_days_with_both_workouts_saved_starts_no_fill_job(bac
     database = backend_db[0]
     monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
     sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
-    plan_id, workout = new_id(), json.dumps(sample_strength_workout())
+    plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
         *[workout_row(sub, plan_id, day=day) for day in ("2026-12-11", "2026-12-12")],
-        strength_workout_row(sub, plan_id, day="2026-12-05", focus="upper_core", title="Upper body & core strength",
-                             plan_json=workout, status="done"),
-        strength_workout_row(sub, plan_id, day="2026-12-06", plan_json=workout, status="done"),
+        *saved_strength_workout_rows(sub, plan_id, workout=json.dumps(sample_strength_workout())),
     ])
     started = []
 

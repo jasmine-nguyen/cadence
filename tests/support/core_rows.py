@@ -145,6 +145,22 @@ def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs an
     )
 
 
+def saved_strength_workout_rows(user_id, plan_id, upper_core=True, workout=None):
+    """Strength days holding saved GM2 workouts on a plan from Mon 30 Nov: a done leg day (Sun 6 Dec, workout
+    "legs saved") and, with `upper_core`, an older (Tue 1) and a newer (Sat 5) done upper/core day ("upper older",
+    "upper newer"); plus a replaced upper/core day on the latest date (Sun 13, "upper replaced"), never reused.
+    `workout` (a plan_json string) replaces every one of those labels, for replies that read the exercises."""
+    upper_title = "Upper body & core strength"
+    upper = [("2026-12-01", "upper older"), ("2026-12-05", "upper newer")] if upper_core else []
+    return [
+        strength_workout_row(user_id, plan_id, day="2026-12-06", plan_json=workout or "legs saved", status="done"),
+        *[strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=upper_title,
+                               plan_json=workout or label, status="done") for day, label in upper],
+        strength_workout_row(user_id, plan_id, day="2026-12-13", focus="upper_core", title=upper_title,
+                             plan_json=workout or "upper replaced", status="replaced"),
+    ]
+
+
 def running_check_in_row(user_id, plan_id, created_at):
     """A check_ins row still running (a check-in re-plan in progress), started at `created_at` (a datetime)."""
     stamp = utc_stamp(created_at)

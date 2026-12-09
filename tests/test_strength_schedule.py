@@ -8,8 +8,8 @@ import pytest
 from backend import plan_generation_runs
 from backend.plan_validation import strength_focus
 from backend.strength_schedule import StrengthDaysError, change_strength_days
-from tests.support.core_rows import (new_id, plan_row, running_check_in_row, seed_user_with_plan,
-                                     strength_workout_row, workout_row)
+from tests.support.core_rows import (new_id, plan_row, running_check_in_row, saved_strength_workout_rows,
+                                     seed_user_with_plan, strength_workout_row, workout_row)
 
 TODAY = date(2026, 12, 7)  # Monday of plan week 2
 MONDAY_10AM = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)  # 10:00 Melbourne: the earliest change day is Tue 8
@@ -254,22 +254,12 @@ def test_a_week_already_holding_its_strength_days_is_left_as_it_is(backend_db, s
     assert _strength(database, plan_id) == before
 
 
-
 def _seed_with_workouts(database, upper_core=True):
     """A two-week plan (30 Nov to 13 Dec) with runs on Fri 11 and Sat 12 only, so a change to 2 a week adds a leg day
-    and an upper/core day to week 2. Week 1 holds the saved GM2 workouts: a done leg day and, with `upper_core`, an
-    older (Tue 1) and a newer (Sat 5) upper/core day; a replaced upper/core day on the latest date of all (Sun 13)
-    holds a third workout that must never be reused."""
+    and an upper/core day to week 2; its earlier strength days hold saved workouts (`saved_strength_workout_rows`)."""
     user_id, plan_id = seed_user_with_plan(database, {"day": "2026-12-11"}, {"day": "2026-12-12"},
                                            start_date="2026-11-30", weeks_total=2)
-    upper = [("2026-12-01", "upper older"), ("2026-12-05", "upper newer")] if upper_core else []
-    database.batch([
-        strength_workout_row(user_id, plan_id, day="2026-12-06", plan_json="legs saved", status="done"),
-        *[strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=UPPER, plan_json=workout,
-                               status="done") for day, workout in upper],
-        strength_workout_row(user_id, plan_id, day="2026-12-13", focus="upper_core", title=UPPER,
-                             plan_json="upper replaced", status="replaced"),
-    ])
+    database.batch(saved_strength_workout_rows(user_id, plan_id, upper_core))
     return user_id, plan_id
 
 
@@ -298,7 +288,7 @@ def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_
 
 
 def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db):
-    # [A1] an earlier (finished) plan's upper/core workout must not reach this plan: its new upper/core day waits
+    # An earlier (finished) plan's upper/core workout must not reach this plan: its new upper/core day waits
     database = backend_db[0]
     user_id, plan_id = _seed_with_workouts(database, upper_core=False)
     old_plan_id = new_id()

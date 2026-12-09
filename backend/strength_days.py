@@ -38,17 +38,14 @@ def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
 
 
 def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
-                        created_at: str, status_sql: str = "'planned'", status_args: tuple = (),
-                        copy_focus_workout: bool = False) -> tuple[str, tuple]:
-    """One new strength day's INSERT, without exercises unless `copy_focus_workout` (then the plan's newest live
-    workout of its focus, if any). `status_sql` (with `status_args`) may be a guard expression that is NULL, failing
-    its batch, when the day can't be saved."""
-    copy_column, copy_value, copy_args = ((", plan_json", f", {newest_focus_workout_sql('?', '?')}", (plan_id, focus))
-                                          if copy_focus_workout else ("", "", ()))
+                        created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
+    """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus (none yet: no
+    exercises, as on a new plan's days). `status_sql` (with `status_args`) may be a guard expression that is NULL,
+    failing its batch, when the day can't be saved."""
     return (
         "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
-        f" created_at{copy_column}) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?{copy_value})",
-        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, *copy_args),
+        f" created_at, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?, {newest_focus_workout_sql('?', '?')})",
+        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id, focus),
     )
 
 

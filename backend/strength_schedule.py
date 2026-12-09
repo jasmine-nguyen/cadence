@@ -88,8 +88,7 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
         status_sql="CASE WHEN NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ? AND status IN ('planned', 'done')"
                    " AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
         status_args=(user_id, (around - timedelta(days=reach)).isoformat(),
-                     (around + timedelta(days=reach)).isoformat()),
-        copy_focus_workout=True)
+                     (around + timedelta(days=reach)).isoformat()))
 
 
 def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime) -> dict:

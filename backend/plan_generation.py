@@ -263,8 +263,7 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     database.execute(  # one workout per focus, as a new plan stores it: days added later reuse it, no paid call
         "UPDATE strength_workouts SET plan_json ="
         f" {newest_focus_workout_sql('strength_workouts.plan_id', 'strength_workouts.focus')}"
-        f" WHERE {WITHOUT_EXERCISES_SQL} AND focus IN (SELECT focus FROM strength_workouts WHERE plan_id = ?"
-        " AND plan_json IS NOT NULL AND status != 'replaced')", (plan_id, plan_id))
+        f" WHERE {WITHOUT_EXERCISES_SQL}", (plan_id,))
     rows = database.execute(
         f"SELECT DISTINCT focus FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL} ORDER BY focus", (plan_id,))
     all_written = True

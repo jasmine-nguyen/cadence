@@ -339,8 +339,8 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     `strengthChange` {added, removed, weeksShort, firstDay, exercisesPending}.
 
     New days copy the plan's workout of their kind; a kind the plan has none for gets its exercises from the
-    plan-build Lambda (`exercisesPending`); if it can't start, the days stay saved without them (`--strength-only` fills them). Refused with 409 and a `code` (nothing saved); errors never
-    echo the input.
+    plan-build Lambda (`exercisesPending`); if it can't start, the days stay saved without them (`--strength-only`
+    fills them). Refused with 409 and a `code` (nothing saved); errors never echo the input.
     """
     body = request.body
     count = body.get("strengthDays") if isinstance(body, dict) else None
