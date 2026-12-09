@@ -21,7 +21,7 @@ from backend.workout_steps import coros_steps, easy_distance_steps
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
-from tests.support.core_rows import plan_week_row, push_tokens, running_check_in_row
+from tests.support.core_rows import plan_week_row, push_tokens, running_check_in_row, saved_strength_workout_rows
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
@@ -3447,3 +3447,26 @@ def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_a
     assert still_saved.status == 200
     assert (still_saved.body["strengthChange"]["added"], still_saved.body["strengthChange"]["exercisesPending"]) == (
         3, False)
+
+
+def test_post_plan_strength_days_with_both_workouts_saved_starts_no_fill_job(backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne: week 1 holds a saved leg and upper/core workout, and the change adds one of each
+    # to week 2 (runs Fri 11 and Sat 12). Both copy the plan's workout in the save, so no job starts.
+    database = backend_db[0]
+    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
+        *[workout_row(sub, plan_id, day=day) for day in ("2026-12-11", "2026-12-12")],
+        *saved_strength_workout_rows(sub, plan_id, workout=json.dumps(sample_strength_workout())),
+    ])
+    started = []
+
+    saved = handle_request(database, "POST", STRENGTH_DAYS, _claims(sub), {"strengthDays": 2}, INVITED,
+                           start_strength_fill=started.append)
+
+    assert saved.status == 200
+    assert (saved.body["strengthChange"]["added"], saved.body["strengthChange"]["exercisesPending"]) == (2, False)
+    assert started == []
+    assert database.execute("SELECT id FROM strength_workouts WHERE plan_json IS NULL") == []

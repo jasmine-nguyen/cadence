@@ -28,14 +28,24 @@ def read_strength_days(database: Database, user_id: str, plan_id: str, first_day
     return database.execute(sql, (user_id, plan_id, first_day, last_day, *statuses))
 
 
+def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
+    """The plan_json of the plan's newest live strength day of a focus with exercises (NULL with none): a replaced
+    day's workout is never reused."""
+    return ("(SELECT newest.plan_json FROM strength_workouts newest"
+            f" WHERE newest.plan_id = {plan_sql} AND newest.focus = {focus_sql}"
+            " AND newest.plan_json IS NOT NULL AND newest.status != 'replaced'"
+            " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)")
+
+
 def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
                         created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
-    """One new strength day's INSERT, without exercises. `status_sql` (with `status_args`) may be a guard expression
-    that is NULL, failing its batch, when the day can't be saved."""
+    """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus (none yet: no
+    exercises, as on a new plan's days). `status_sql` (with `status_args`) may be a guard expression that is NULL,
+    failing its batch, when the day can't be saved."""
     return (
         "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
-        f" created_at) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?)",
-        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at),
+        f" created_at, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?, {newest_focus_workout_sql('?', '?')})",
+        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id, focus),
     )
 
 

@@ -46,7 +46,7 @@ from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import RULE_REACH_DAYS, strength_focus
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
-from backend.strength_days import WITHOUT_EXERCISES_SQL, strength_day_insert
+from backend.strength_days import WITHOUT_EXERCISES_SQL, newest_focus_workout_sql, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
@@ -261,12 +261,9 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
 
     ends = time.monotonic() + budget_s
     database.execute(  # one workout per focus, as a new plan stores it: days added later reuse it, no paid call
-        "UPDATE strength_workouts SET plan_json = (SELECT newest.plan_json FROM strength_workouts newest"
-        " WHERE newest.plan_id = strength_workouts.plan_id AND newest.focus = strength_workouts.focus"
-        " AND newest.plan_json IS NOT NULL AND newest.status != 'replaced'"
-        " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)"
-        f" WHERE {WITHOUT_EXERCISES_SQL} AND focus IN (SELECT focus FROM strength_workouts WHERE plan_id = ?"
-        " AND plan_json IS NOT NULL AND status != 'replaced')", (plan_id, plan_id))
+        "UPDATE strength_workouts SET plan_json ="
+        f" {newest_focus_workout_sql('strength_workouts.plan_id', 'strength_workouts.focus')}"
+        f" WHERE {WITHOUT_EXERCISES_SQL}", (plan_id,))
     rows = database.execute(
         f"SELECT DISTINCT focus FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL} ORDER BY focus", (plan_id,))
     all_written = True
@@ -299,8 +296,9 @@ def fill_strength_days(database: Database, secrets: dict, plan_id: str, today: d
     plan while it's still active. A failure leaves those days without exercises (`--strength-only` fills them).
     Prints fixed text and the plan id's start only.
 
-    Two changes within its minutes can each ask the coach for the same focus: one paid call too many, never a
-    wrong workout (both write only days still without exercises)."""
+    New days already copy their focus's workout when saved, so this only asks for a focus the plan has none for. Two
+    changes within its minutes adding days of such a focus can each ask the coach for it: one paid call too many,
+    never a wrong workout (both write only days still without exercises)."""
     label = f"strength fill {plan_id[:8]}"
     rows = database.execute("SELECT user_id FROM plans WHERE id = ? AND status = 'active'", (plan_id,))
     if not rows:
