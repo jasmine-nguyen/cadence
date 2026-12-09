@@ -7,7 +7,8 @@ import pytest
 
 from backend import plan_generation_runs
 from backend.plan_validation import strength_focus
-from backend.strength_schedule import StrengthDaysError, change_strength_days
+from backend.strength_days import WITHOUT_EXERCISES_SQL
+from backend.strength_schedule import StrengthDaysError, change_strength_days, strength_fill_needed
 from tests.support.core_rows import (new_id, plan_row, running_check_in_row, saved_strength_workout_rows,
                                      seed_user_with_plan, strength_workout_row, user_row, workout_row)
 
@@ -320,14 +321,18 @@ class _CountingDatabase:
         return self._database.batch(*args, **kwargs)
 
 
+def _no_set_up(database, user_id, plan_id):
+    return None
+
+
 def _stale_build(database, user_id, plan_id):
     return plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM - timedelta(minutes=17))
 
 
 @pytest.mark.parametrize("strength_days, set_up, refusal, calls", [
-    (2, lambda database, user_id, plan_id: None, None, 4),
+    (2, _no_set_up, None, 4),
     (2, _stale_build, None, 4),  # a build stopped 17 minutes ago doesn't refuse, and isn't written to
-    (3, lambda database, user_id, plan_id: None, "bad_count", 1),
+    (3, _no_set_up, "bad_count", 1),
     (1, lambda database, user_id, plan_id: plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM),
      "plan_building", 1),
     (1, lambda database, user_id, plan_id: database.execute(*running_check_in_row(user_id, plan_id, MONDAY_10AM)),
@@ -377,14 +382,10 @@ def _slot(row_id, day, focus, status="planned", no_exercises=False):
         "insert_whose_only_source_is_replaced", "two_inserts_of_a_new_focus"])
 def test_exercises_are_needed_while_a_planned_day_or_a_new_day_has_no_workout_to_copy(slots, replaced_ids, inserts,
                                                                                        needed):
-    from backend.strength_schedule import strength_fill_needed
-
     assert strength_fill_needed(slots, replaced_ids, inserts) is needed
 
 
 def _days_without_exercises(database, plan_id):
-    from backend.strength_days import WITHOUT_EXERCISES_SQL
-
     return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL}", (plan_id,)))
 
 

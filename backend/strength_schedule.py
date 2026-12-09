@@ -10,12 +10,11 @@ and Claude.
 import sqlite3
 from datetime import date, datetime, timedelta
 
-from backend.check_in import check_in_running_sql
 from backend.db import Database, TursoSqlError
-from backend.plan_generation_runs import build_running_sql, utc_stamp
+from backend.plan_generation_runs import running_job_sql, utc_stamp
 from backend.plan_overview import last_run_day_sql, plan_last_day
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
-from backend.planned_workouts import plan_week_start
+from backend.planned_workouts import ACTIVE_PLAN_COLUMNS, ACTIVE_PLAN_WHERE, plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import read_strength_day_slots, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
@@ -104,13 +103,11 @@ def strength_fill_needed(slots: list[dict], replaced_ids: list[str], inserts: li
 def _read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
     """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
     one read-only call, or None without one."""
-    build_sql, build_args = build_running_sql(user_id, now)
-    check_in_sql, check_in_args = check_in_running_sql(user_id, now)
+    build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
+    check_in_sql, check_in_args = running_job_sql("check_ins", user_id, now)
     rows = database.execute(
-        "SELECT id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week,"
-        f" {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
-        f" {last_run_day_sql('plans.id')} AS last_run_day"
-        " FROM plans WHERE user_id = ? AND status = 'active'",
+        f"SELECT {ACTIVE_PLAN_COLUMNS}, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
+        f" {last_run_day_sql('plans.id')} AS last_run_day FROM plans WHERE {ACTIVE_PLAN_WHERE}",
         (*build_args, *check_in_args, user_id))
     if not rows:
         return None
@@ -154,8 +151,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         (user_id, plan["id"], *_RUN_STATUSES, reach_from, reach_to))
     # The whole plan's days: the window's for placing, all of them for `fillNeeded` (the fill is plan-wide).
     slots = read_strength_day_slots(database, user_id, plan["id"])
-    strength_rows = [slot for slot in slots if strength_from.isoformat() <= slot["scheduled_date"] <= reach_to
-                     and slot["status"] in ("planned", "done", "skipped")]
+    strength_rows = [slot for slot in slots if strength_from.isoformat() <= slot["scheduled_date"] <= reach_to]
     change = plan_strength_change(first_week, strength_days, first_day, last_day,
                                   {date.fromisoformat(row["scheduled_date"]) for row in runs}, strength_rows)
 

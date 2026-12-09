@@ -45,12 +45,15 @@ _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.skip_reason", statuses="'skipped'", one_offs="", order="w.scheduled_date")
 
 
+ACTIVE_PLAN_COLUMNS = "id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week"
+ACTIVE_PLAN_WHERE = "user_id = ? AND status = 'active'"
+
+
 def read_active_plan(database: Database, user_id: str) -> dict | None:
     """The user's active plan (id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week), or
     None; a paused one isn't. Use it for what only runs while the plan is live (the coach, reminders, skips);
     `read_current_plan` for what a paused plan still shows or blocks."""
-    rows = database.execute("SELECT id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week"
-                            " FROM plans WHERE user_id = ? AND status = 'active'", (user_id,))
+    rows = database.execute(f"SELECT {ACTIVE_PLAN_COLUMNS} FROM plans WHERE {ACTIVE_PLAN_WHERE}", (user_id,))
     return rows[0] if rows else None  # at most one: the one_active_plan index
 
 

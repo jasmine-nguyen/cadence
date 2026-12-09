@@ -84,18 +84,25 @@ def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
     return reply
 
 
-def build_running_sql(user_id: str, now: datetime) -> tuple[str, tuple]:
-    """An EXISTS expression (with its args): a build of hers is running and not stale. One build runs at a time (a
-    unique index), so this is her newest build still running."""
-    return ("EXISTS (SELECT 1 FROM plan_generation_runs WHERE user_id = ? AND status = 'running' AND created_at >= ?)",
+def running_job_sql(table: str, user_id: str, now: datetime) -> tuple[str, tuple]:
+    """An EXISTS expression (with its args): a job of hers in `table` (`_STALE_ENDINGS`'s) is running and not past
+    `STALE_AFTER`, so the worker hasn't stopped."""
+    if table not in _STALE_ENDINGS:  # the table name goes into the SQL: only fixed names
+        raise ValueError("not a worker table")
+    return (f"EXISTS (SELECT 1 FROM {table} WHERE user_id = ? AND status = 'running' AND created_at >= ?)",
             (user_id, utc_stamp(now - STALE_AFTER)))
+
+
+def job_running(database: Database, table: str, user_id: str, now: datetime) -> bool:
+    """`running_job_sql` on its own. Read-only: a stale job is left for `fail_stale_runs`."""
+    sql, args = running_job_sql(table, user_id, now)
+    return bool(database.execute(f"SELECT {sql} AS running", args)[0]["running"])
 
 
 def build_running(database: Database, user_id: str, now: datetime) -> bool:
     """Whether a build of hers is running; one past `STALE_AFTER` has stopped (`latest_run` and `start_run` mark it
     failed). Read-only."""
-    sql, args = build_running_sql(user_id, now)
-    return bool(database.execute(f"SELECT {sql} AS running", args)[0]["running"])
+    return job_running(database, "plan_generation_runs", user_id, now)
 
 
 def claim_run(database: Database, run_id: str, now: datetime) -> tuple[str, dict] | None:
