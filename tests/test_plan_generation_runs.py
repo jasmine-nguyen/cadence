@@ -81,3 +81,17 @@ def test_a_late_finish_never_overwrites_how_a_build_ended(backend_db):
 
     assert plan_generation_runs.latest_run(database, user_id, STARTED) == {
         "id": run_id, "status": "done", "step": "analysing", "watchSynced": True}
+
+
+def test_build_running_counts_only_her_build_within_16_minutes_and_never_marks_a_stopped_one_failed(backend_db):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    jas, other = new_id(), new_id()
+    database.batch([user_row(jas), user_row(other)])
+    run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
+
+    assert plan_generation_runs.build_running(database, jas, STARTED + timedelta(minutes=16)) is True
+    assert plan_generation_runs.build_running(database, other, STARTED) is False
+    assert plan_generation_runs.build_running(database, jas, STARTED + timedelta(minutes=17)) is False
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
+        {"status": "running"}]  # read-only: only latest_run and start_run end a stopped build
