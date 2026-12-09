@@ -284,18 +284,16 @@ def post_workout(database: Database, request: Request) -> Response:
     return Response(status, body)
 
 
-def _plan_reply(database: Database, user_id: str, today: date) -> dict[str, Any]:
-    """The Plan reply (its `lastPlanDay` the last day she can add a run), plus `earliestChangeDate` when there's a
-    plan: the first day a run she moves or adds can still reach the watch."""
-    plan = build_plan_overview(database, user_id, today)
-    if plan.get("state") == "none":
-        return plan
-    return {**plan, "earliestChangeDate": earliest_change_day(datetime.now(timezone.utc), today).isoformat()}
-
-
 def get_plan(database: Database, request: Request) -> Response:
-    """The Plan screen: the whole plan by week, for today in her time zone. Writes nothing."""
-    return Response(200, _plan_reply(database, request.user_id, _user_today(database, request.user_id)))
+    """The Plan screen: the whole plan by week, for today in her time zone, plus `earliestChangeDate` when there's
+    a plan (the first day a run she moves or adds can still reach the watch; `lastPlanDay` is the last day she can
+    add a run). Writes nothing."""
+    today = _user_today(database, request.user_id)
+    plan = build_plan_overview(database, request.user_id, today)
+    if plan.get("state") == "none":
+        return Response(200, plan)
+    earliest = earliest_change_day(datetime.now(timezone.utc), today)
+    return Response(200, {**plan, "earliestChangeDate": earliest.isoformat()})
 
 
 _PAUSE_DAYS = {"1week": 7, "2weeks": 14, "until-resume": None}  # the pause sheet's choices → days until back

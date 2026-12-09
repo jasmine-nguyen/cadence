@@ -51,7 +51,7 @@ async function renderPause() {
   return onChanged;
 }
 
-const planReply: PauseReply = { status: 'paused', pausedOn: '2026-11-30' };
+const pauseReply: PauseReply = { status: 'paused', pausedOn: '2026-11-30' };
 
 let alert: jest.SpyInstance;
 beforeEach(() => {
@@ -62,7 +62,7 @@ afterEach(() => alert.mockRestore());
 
 // [A1] [A2] A pause or resume reaches the server, then Today and the calling screen reload.
 test('a pause sends the chosen duration, then reloads Today and the screen, with no alert', async () => {
-  mockPause.mockResolvedValueOnce(planReply);
+  mockPause.mockResolvedValueOnce(pauseReply);
   const onChanged = await renderPause();
 
   await act(() => result.current.pause('1week'));
@@ -136,7 +136,7 @@ test('busy is true while the call is out and false once it settles', async () =>
   expect(result.current.busy).toBe(true);
 
   await act(async () => {
-    settle(planReply);
+    settle(pauseReply);
     await call;
   });
   expect(result.current.busy).toBe(false);

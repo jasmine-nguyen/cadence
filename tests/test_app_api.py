@@ -1512,13 +1512,13 @@ def test_plan_and_today_show_the_goal_date_and_the_plan_says_when_her_runs_go_pa
         workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800, status="replaced", workout_id=late_run),
     ])
 
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
+    plan = _plan(database, sub)
     assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", False)
     assert _today(database, sub)["targetDate"] == "2026-11-29"
 
     # A resume moved a run past the goal: the stored date stays, and the Plan reply says the runs now go past it.
     database.execute("UPDATE workouts SET status = 'planned' WHERE id = ?", (late_run,))
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
+    plan = _plan(database, sub)
     assert (plan["targetDate"], plan["pastTarget"]) == ("2026-11-29", True)
 
     # Paused, "where you left off" still carries the goal date.
@@ -1803,7 +1803,7 @@ def test_she_can_move_or_swap_a_planned_run_within_its_week_from_the_earliest_mo
     assert database.execute("SELECT status FROM workouts WHERE id = 'sat'")[0]["status"] == "replaced"
     [adjustment] = database.execute("SELECT source, kind, used_ai FROM adjustments WHERE id = ?", (adjustment_id,))
     assert (adjustment["source"], adjustment["kind"], adjustment["used_ai"]) == ("app_edit", "reschedule", 0)
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
+    plan = _plan(database, sub)
     assert (_reply_day(plan, "2026-12-06")["id"], _reply_day(plan, "2026-12-05")["id"]) == (sun_id, None)
     assert _reply_day(plan, "2026-12-05")["kind"] == "rest"
 
@@ -3431,7 +3431,7 @@ def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_a
     assert saved.status == 200
     assert saved.body == {"strengthDaysPerWeek": 1, "strengthChange": {
         "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "exercisesPending": True}}
-    plan = handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body
+    plan = _plan(database, sub)
     assert (plan["runDaysPerWeek"], plan["strengthDaysPerWeek"]) == (4, 1)
     assert started == [plan_id]
 

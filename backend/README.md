@@ -710,7 +710,6 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /today` | `TodayReply` (`src/api/server.ts`), non-empty replies add `corosSyncedAt` | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `POST /workouts/{id}/done` (strength days only) | `StrengthDay` (`src/api/server.ts`) | CAD-31 (built) |
-| `GET /plan` | `PlanState`, `PlanWeek` | CAD-7, CAD-34 |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `Workout`, `SkipReason` | CAD-42 |
 | `GET /plan` | `PlanReply` (`src/api/server.ts`) | CAD-7 (built) |
 | `POST /workouts/{id}/reschedule` (`{"date": "YYYY-MM-DD"}`) | `RescheduleReply` (`src/api/server.ts`) | CAD-43 (built) |
@@ -895,7 +894,7 @@ her planned runs to another day of its Mon–Sun plan week; a planned run alread
 - Saved like every plan change: old rows `replaced`, copies on the new dates under one `app_edit` / `reschedule`
   adjustment, all or nothing (`replace_all_or_fail`): if the nightly check saved a run meanwhile, the batch rolls
   back and the reply is 409 `{"error": "run changed"}`.
-- 200: the `GET /plan` reply plus `watchUpdate` (`tonight`, or `tomorrow_night` from 22:00 Melbourne) and
+- 200: `watchUpdate` (`tonight`, or `tomorrow_night` from 22:00 Melbourne) and
   `stillOnWatch` (the day the watch still shows a moved run on, when it was synced and that day is before the
   earliest change day; else null).
 
