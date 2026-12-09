@@ -84,10 +84,18 @@ def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
     return reply
 
 
+def build_running_sql(user_id: str, now: datetime) -> tuple[str, tuple]:
+    """An EXISTS expression (with its args): a build of hers is running and not stale. One build runs at a time (a
+    unique index), so this is her newest build still running."""
+    return ("EXISTS (SELECT 1 FROM plan_generation_runs WHERE user_id = ? AND status = 'running' AND created_at >= ?)",
+            (user_id, utc_stamp(now - STALE_AFTER)))
+
+
 def build_running(database: Database, user_id: str, now: datetime) -> bool:
-    """Whether her newest build is still running (a stale one is marked failed first)."""
-    build = latest_run(database, user_id, now)
-    return bool(build) and build["status"] == "running"
+    """Whether a build of hers is running; one past `STALE_AFTER` has stopped (`latest_run` and `start_run` mark it
+    failed). Read-only."""
+    sql, args = build_running_sql(user_id, now)
+    return bool(database.execute(f"SELECT {sql} AS running", args)[0]["running"])
 
 
 def claim_run(database: Database, run_id: str, now: datetime) -> tuple[str, dict] | None:

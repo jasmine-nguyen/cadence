@@ -69,9 +69,14 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
 WITHOUT_EXERCISES_SQL = "plan_id = ? AND status = 'planned' AND plan_json IS NULL"
 
 
-def has_days_without_exercises(database: Database, plan_id: str) -> bool:
-    return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL} LIMIT 1",
-                                 (plan_id,)))
+def read_strength_day_slots(database: Database, user_id: str, plan_id: str) -> list[dict]:
+    """Every live (not replaced) strength day of the plan as {id, scheduled_date, focus, status, no_exercises}, by
+    date: what placing days needs, without the workouts."""
+    rows = database.execute(
+        "SELECT id, scheduled_date, focus, status, plan_json IS NULL AS no_exercises FROM strength_workouts"
+        " WHERE user_id = ? AND plan_id = ? AND status != 'replaced' ORDER BY scheduled_date, created_at, id",
+        (user_id, plan_id))
+    return [dict(row, no_exercises=bool(row["no_exercises"])) for row in rows]
 
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,

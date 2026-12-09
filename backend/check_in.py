@@ -110,11 +110,16 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
     return check_in_id, None
 
 
+def check_in_running_sql(user_id: str, now: datetime) -> tuple[str, tuple]:
+    """An EXISTS expression (with its args): a check-in re-plan of hers is running and not stale."""
+    return ("EXISTS (SELECT 1 FROM check_ins WHERE user_id = ? AND status = 'running' AND created_at >= ?)",
+            (user_id, utc_stamp(now - STALE_AFTER)))
+
+
 def check_in_running(database: Database, user_id: str, now: datetime) -> bool:
     """Whether a check-in re-plan is running; one past `STALE_AFTER` has stopped. Read-only (practice nights too)."""
-    return bool(database.execute(
-        "SELECT id FROM check_ins WHERE user_id = ? AND status = 'running' AND created_at >= ?",
-        (user_id, utc_stamp(now - STALE_AFTER))))
+    sql, args = check_in_running_sql(user_id, now)
+    return bool(database.execute(f"SELECT {sql} AS running", args)[0]["running"])
 
 
 def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | None:

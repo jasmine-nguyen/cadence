@@ -26,24 +26,40 @@ _PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Interva
 _DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
 
 
+def last_run_day_sql(plan_sql: str) -> str:
+    """The plan's latest run day (ISO, NULL with none), for the plan id expression `plan_sql`."""
+    return (f"(SELECT MAX(scheduled_date) FROM workouts WHERE plan_id = {plan_sql}"
+            " AND status IN ('planned', 'done', 'missed', 'skipped'))")
+
+
+def _read_last_run_day(database: Database, plan_id: str) -> str | None:
+    [row] = database.execute(f"SELECT {last_run_day_sql('?')} AS last_day", (plan_id,))
+    return row["last_day"]
+
+
+def _plan_weeks(start_date: str, weeks_total: int, last_run_day: str | None) -> int:
+    start = date.fromisoformat(start_date)
+    return max(weeks_total, plan_week(start, date.fromisoformat(last_run_day)) if last_run_day else 0)
+
+
 def plan_week_and_count(database: Database, plan_id: str, start_date: str, weeks_total: int,
                         day: date) -> tuple[int, int]:
     """(the plan week `day` falls in, how many weeks the plan runs), the week clamped to 1..that count. The weeks
     run to her latest plan run, past `weeks_total` once a resume moved runs past the planned end (plans start on
     a Monday). Plan, Today and the run page all number weeks this way."""
-    [row] = database.execute("SELECT MAX(scheduled_date) AS last_day FROM workouts WHERE plan_id = ?"
-                             " AND status IN ('planned', 'done', 'missed', 'skipped')", (plan_id,))
-    start = date.fromisoformat(start_date)
-    weeks = max(weeks_total, plan_week(start, date.fromisoformat(row["last_day"])) if row["last_day"] else 0)
+    weeks = _plan_weeks(start_date, weeks_total, _read_last_run_day(database, plan_id))
     return plan_week_number(start_date, weeks, day), weeks
+
+
+def plan_last_day(start_date: str, weeks_total: int, last_run_day: str | None) -> date:
+    """The last day of the plan's last week, from its latest run day (`last_run_day_sql`)."""
+    return date.fromisoformat(start_date) + timedelta(weeks=_plan_weeks(start_date, weeks_total, last_run_day), days=-1)
 
 
 def last_plan_day(database: Database, plan: dict) -> date:
     """The last day of the plan's last week (`plan_week_and_count`'s, so it moves with a resume or a check-in's
     restart weeks): the Plan screen's last day (`lastPlanDay`), so the last day she can add a run."""
-    start = date.fromisoformat(plan["start_date"])
-    _, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], start)
-    return start + timedelta(weeks=weeks, days=-1)
+    return plan_last_day(plan["start_date"], plan["weeks_total"], _read_last_run_day(database, plan["id"]))
 
 
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
