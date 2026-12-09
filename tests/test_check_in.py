@@ -272,6 +272,34 @@ def test_a_check_in_holds_its_restart_runs_off_a_leg_day_she_adds_while_the_coac
         assert plan["target_date"] == "2026-12-27"
 
 
+def test_a_check_in_whose_restart_save_fails_for_another_reason_reports_that_failure_not_her_edit(
+        backend_db, monkeypatch, capsys):
+    # Restart runs on Tue 1 and Thu 3 Dec, where later plan runs still sit until the shift moves them: Thursday's is
+    # past the coming week the coach read. She edits nothing, but the save fails, so that error is what's reported.
+    import sqlite3
+
+    database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
+    _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-03")
+    FakeCorosCalendar().install(monkeypatch)
+    restart = [easy_run_workout(date(2026, 12, 1), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15)]
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+    batch = database.batch
+
+    def save_fails(statements):
+        if any(sql.startswith("UPDATE plans SET target_date") for sql, _ in statements):
+            raise sqlite3.IntegrityError("the save failed")
+        return batch(statements)
+
+    monkeypatch.setattr(database, "batch", save_fails)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(7, *restart)))
+
+    assert _status(database, check_in_id) == "failed"
+    err = capsys.readouterr().err
+    assert "failed (IntegrityError); nothing was saved" in err
+    assert "the plan changed while the coach answered" not in err
+
+
 def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(backend_db, monkeypatch, capsys):
     # A pause leaves her runs planned, so only re-reading the plan after the answer stops the save.
     database, user_id, plan_id, ids = _seeded(backend_db)
