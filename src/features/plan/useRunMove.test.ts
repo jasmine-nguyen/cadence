@@ -1,6 +1,6 @@
 import { act } from 'react-test-renderer';
 import { Alert } from 'react-native';
-import { rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
+import { rescheduleWorkout, ServerError } from '@/api/server';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { renderHook } from '@/test-support/hooks';
 
@@ -52,7 +52,7 @@ test.each([
 });
 
 test('a saved move returns the watch note and reloads Plan and Today', async () => {
-  mockReschedule.mockResolvedValueOnce({ watchUpdate: 'tonight', stillOnWatch: null } as RescheduleReply);
+  mockReschedule.mockResolvedValueOnce({ watchUpdate: 'tonight', stillOnWatch: null });
   const onChanged = jest.fn();
   const { result } = await renderHook(() => useRunMove(onChanged));
 

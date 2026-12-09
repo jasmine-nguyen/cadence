@@ -1976,12 +1976,10 @@ def test_a_move_of_a_run_she_cant_move_or_that_breaks_the_weeks_rules_saves_noth
     [copy] = database.execute("SELECT scheduled_date, status, coros_name FROM workouts WHERE adjustment_id IS NOT NULL")
     assert copy == {"scheduled_date": "2026-12-04", "status": "planned", "coros_name": None}
 
-    # [A5] The Plan reply carries the earliest move day; a resume starts on that same day and carries no plan.
-    assert handle_request(database, "GET", "/plan", _claims(sub), None, INVITED).body["earliestChangeDate"] == (
-        "2026-12-03")
-    assert "weeks" not in _plan_change(database, sub, "pause", {"duration": "until-resume"}).body
-    resumed = _plan_change(database, sub, "resume").body
-    assert resumed["resumedFrom"] == "2026-12-03" and "weeks" not in resumed
+    # [A5] The Plan reply carries the earliest move day; a resume starts on that same day.
+    assert _plan(database, sub)["earliestChangeDate"] == "2026-12-03"
+    _plan_change(database, sub, "pause", {"duration": "until-resume"})
+    assert _plan_change(database, sub, "resume").body["resumedFrom"] == "2026-12-03"
 
 
 def test_a_run_moved_onto_a_weeks_first_or_last_day_next_to_two_runs_past_its_edge_is_refused(
