@@ -3447,3 +3447,28 @@ def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_a
     assert still_saved.status == 200
     assert (still_saved.body["strengthChange"]["added"], still_saved.body["strengthChange"]["exercisesPending"]) == (
         3, False)
+
+
+def test_post_plan_strength_days_with_both_workouts_saved_starts_no_fill_job(backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne: week 1 holds a saved leg and upper/core workout, and the change adds one of each
+    # to week 2 (runs Fri 11 and Sat 12). Both copy the plan's workout in the save, so no job starts.
+    database = backend_db[0]
+    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
+    plan_id, workout = new_id(), json.dumps(sample_strength_workout())
+    database.batch([
+        plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
+        *[workout_row(sub, plan_id, day=day) for day in ("2026-12-11", "2026-12-12")],
+        strength_workout_row(sub, plan_id, day="2026-12-05", focus="upper_core", title="Upper body & core strength",
+                             plan_json=workout, status="done"),
+        strength_workout_row(sub, plan_id, day="2026-12-06", plan_json=workout, status="done"),
+    ])
+    started = []
+
+    saved = handle_request(database, "POST", STRENGTH_DAYS, _claims(sub), {"strengthDays": 2}, INVITED,
+                           start_strength_fill=started.append)
+
+    assert saved.status == 200
+    assert (saved.body["strengthChange"]["added"], saved.body["strengthChange"]["exercisesPending"]) == (2, False)
+    assert started == []
+    assert database.execute("SELECT id FROM strength_workouts WHERE plan_json IS NULL") == []

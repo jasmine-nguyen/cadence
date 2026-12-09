@@ -1,6 +1,7 @@
 """Change her current plan's strength days a week from the app: new days go on free days from the earliest change day
-on, and fewer days take planned ones off from then on (done days stay). Placement is plain code (no Claude); the
-plan-build Lambda then writes the exercises (`plan_generation.fill_strength_days`).
+on, and fewer days take planned ones off from then on (done days stay). Placement is plain code (no Claude); a new
+day copies the plan's newest live workout of its focus in the same batch, and the plan-build Lambda writes the
+exercises only for a focus the plan has none for (`plan_generation.fill_strength_days`).
 
 Imports only the database, the plan readers and the week rules, so the app server's cold start stays free of COROS
 and Claude.
@@ -87,7 +88,8 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
         status_sql="CASE WHEN NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ? AND status IN ('planned', 'done')"
                    " AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
         status_args=(user_id, (around - timedelta(days=reach)).isoformat(),
-                     (around + timedelta(days=reach)).isoformat()))
+                     (around + timedelta(days=reach)).isoformat()),
+        copy_focus_workout=True)
 
 
 def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime) -> dict:
@@ -95,8 +97,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
     leaves a rest day), `plan_building`, `check_in_running`, or `plan_changed` (a run landed on a new day meanwhile).
-    Returns {planId, added, removed, weeksShort, firstDay, fillNeeded}: `fillNeeded` when any planned day has no
-    exercises.
+    New days copy the plan's newest live workout of their focus. Returns {planId, added, removed, weeksShort,
+    firstDay, fillNeeded}: `fillNeeded` while any planned day still has no exercises (a focus the plan has none for).
     """
     plan = read_active_plan(database, user_id)
     if plan is None:

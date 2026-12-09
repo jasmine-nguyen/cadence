@@ -338,8 +338,8 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     """Set her active plan's strength days a week (`{"strengthDays": n}`) and reply with the refreshed plan plus
     `strengthChange` {added, removed, weeksShort, firstDay, exercisesPending}.
 
-    New days get their exercises from the plan-build Lambda (`exercisesPending`); if it can't start, the days stay
-    saved without them (`--strength-only` fills them). Refused with 409 and a `code` (nothing saved); errors never
+    New days copy the plan's workout of their kind; a kind the plan has none for gets its exercises from the
+    plan-build Lambda (`exercisesPending`); if it can't start, the days stay saved without them (`--strength-only` fills them). Refused with 409 and a `code` (nothing saved); errors never
     echo the input.
     """
     body = request.body
