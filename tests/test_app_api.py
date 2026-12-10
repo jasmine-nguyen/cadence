@@ -2600,6 +2600,45 @@ def test_post_plan_estimate_gives_the_goal_date_range_and_writes_nothing(backend
     assert database.execute("SELECT age FROM users WHERE id = ?", (sub,)) == [{"age": None}]
 
 
+# [A3] The goal-date range follows the build's own start rule: from 21:00 Sunday Melbourne (an hour before the 22:00
+# check) the plan starts the Monday after next, so the list's first and last Sundays move on a week too.
+@pytest.mark.parametrize("instant, start, last", [
+    (datetime(2026, 11, 22, 9, 59, tzinfo=timezone.utc), "2026-11-23", "2027-05-23"),  # Sunday 20:59 Melbourne
+    (datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc), "2026-11-30", "2027-05-30"),  # Sunday 21:00 Melbourne
+], ids=["sunday_before_21", "sunday_from_21"])
+def test_post_plan_estimate_range_moves_a_week_on_from_sunday_evening(backend_db, monkeypatch, instant, start, last):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, instant)
+
+    reply = handle_request(database, "POST", PLAN_ESTIMATE, _claims(sub), ONBOARDING_BODY, INVITED)
+
+    assert (reply.status, reply.body) == (200, {"startDate": start, "lastDate": last})
+
+
+# [A1] The date she picks reaches the build: the stored goal ends on it (14 weeks from Monday 23 Nov), and a date the
+# start has moved past (picked before Sunday 21:00, built after) is refused with fixed text before anything starts.
+def test_a_plan_build_ends_on_her_picked_goal_date_and_refuses_one_before_its_start(backend_db, monkeypatch):
+    database = backend_db[0]
+    instant = datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc)  # Sunday 21:00 Melbourne
+    sub = _jas_with_a_profile(database, monkeypatch, instant)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def build(target):
+        body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "targetDate": target}}
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
+                              start_plan_generation=started.append)
+
+    stale = build("2026-11-29")  # week 1's Sunday before the start moved on to 30 Nov
+    assert (stale.status, stale.body) == (400, {"error": "bad plan settings"})
+    assert started == [] and database.execute("SELECT id FROM plan_generation_runs") == []
+
+    reply = build("2027-03-07")
+    assert reply.status == 202
+    _, goal = plan_generation_runs.claim_run(database, reply.body["id"], instant)
+    assert (goal["start_date"], goal["target_date"], goal["weeks_total"]) == ("2026-11-30", "2027-03-07", 14)
+
+
 def test_a_plan_build_is_refused_until_both_her_accounts_are_connected_and_starts_once_they_are(backend_db):
     # Onboarding's "Connect your accounts" step comes before the build: without both a COROS and a Speediance
     # login saved, the server refuses with 409 and saves or starts nothing (her answers stay off her profile).

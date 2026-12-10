@@ -1,6 +1,8 @@
-import { fetchGoalEstimate, ServerError } from '@/api/server';
+import { act } from 'react-test-renderer';
+import { fetchGoalEstimate, GoalEstimate, ServerError } from '@/api/server';
 import { goalDateOptions, useGoalEstimate } from '@/features/onboarding/goalEstimate';
 import { renderHook } from '@/test-support/hooks';
+import { pending } from '@/test-support/pending';
 import type { OnboardingState } from '@/state/types';
 
 jest.mock('@/api/server', () => ({
@@ -56,4 +58,36 @@ test.each([
   mockEstimate.mockRejectedValueOnce(error);
   const { result } = await renderHook(() => useGoalEstimate(onboarding));
   expect(result.current).toBeNull();
+});
+
+// [A4] Her answers change while the first range is still on its way: the older reply landing last never replaces
+// the newer one (e.g. a Sunday-evening reply moved on a week).
+test("only the newest answers' range shows, whatever order the replies land in", async () => {
+  const first = pending<GoalEstimate>();
+  const second = pending<GoalEstimate>();
+  mockEstimate.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  let answers = onboarding;
+  const { result, rerender } = await renderHook(() => useGoalEstimate(answers));
+
+  answers = { ...onboarding, goal: { ...onboarding.goal, runDaysPerWeek: 3 } };
+  await rerender();
+  expect(mockEstimate).toHaveBeenCalledTimes(2);
+  const newer = { startDate: '2026-11-30', lastDate: '2027-05-30' };
+  await act(async () => second.resolve(newer));
+  await act(async () => first.resolve(RANGE));
+
+  expect(result.current).toEqual(newer);
+});
+
+// [A5] Picking a date doesn't ask again (the range doesn't depend on it), so the list keeps its dates.
+test('picking a goal date keeps the range without asking the server again', async () => {
+  mockEstimate.mockResolvedValueOnce(RANGE);
+  let answers = onboarding;
+  const { result, rerender } = await renderHook(() => useGoalEstimate(answers));
+
+  answers = { ...onboarding, goal: { ...onboarding.goal, targetDate: '2027-02-28' } };
+  await rerender();
+
+  expect(mockEstimate).toHaveBeenCalledTimes(1);
+  expect(result.current).toEqual(RANGE);
 });
