@@ -383,11 +383,12 @@ def _situation_progression(situation: dict) -> tuple[str, int | None]:
     return progression.get("name", "balanced"), progression.get("max_run_min")
 
 
-def _longer_than_week_problems(changes: list[dict], before: list[dict], week_of) -> list[str]:
+def _longer_than_week_problems(changes: list[dict], before: list[dict], originals: dict, week_of) -> list[str]:
     """A habit plan's coach never makes a run longer than its plan week's longest: each added or modified run's
     saved and running minutes against the longest run (by the same key) of every plan week its date could fall in,
-    from `before` (the runs before the change, held ones included). A week with no known run lengths has no
-    baseline: the added-time rule already holds it. Moves keep their length."""
+    from `before` (the runs before the change, held ones included). A moved run keeps its length (`originals`: the
+    coming week's and today's movable runs by id), so it counts only in the plan weeks it moves into. A week with no
+    known run lengths has no baseline: the added-time rule already holds it."""
     longest = defaultdict(lambda: dict.fromkeys(_MINUTE_KEYS, None))
     for item in before:
         if item["session_type"] in NON_RUN_SESSION_TYPES or item.get("week") is None:
@@ -395,20 +396,30 @@ def _longer_than_week_problems(changes: list[dict], before: list[dict], week_of)
         for key in _MINUTE_KEYS:
             if item.get(key) is not None:
                 longest[item["week"]][key] = max(longest[item["week"]][key] or 0, item[key])
+
+    def weeks(item: dict) -> set:
+        day = _date(item["date"])
+        return (week_of(day) if day else set()) or {item.get("week")}
+
     problems = []
     for index, change in enumerate(changes):
-        workout = change["workout"]
-        if change["action"] not in ("add", "modify") or workout is None \
-                or workout["session_type"] in NON_RUN_SESSION_TYPES:
+        workout, original = change["workout"], originals.get(change["workout_id"])
+        if change["action"] in ("add", "modify") and workout is not None:
+            run = dict(workout, duration_min=_saved_minutes(workout), run_min=_run_minutes(workout))
+            landing = weeks(run)
+        elif change["action"] == "move" and original is not None:
+            run = dict(original, date=change["date"])
+            landing = weeks(run) - weeks(original)
+        else:
             continue
-        day = _date(workout["date"])
-        lengths = {"duration_min": _saved_minutes(workout), "run_min": _run_minutes(workout)}
-        for week in sorted((week_of(day) if day else set()) or {workout.get("week")}, key=str):
-            for key, minutes in lengths.items():
+        if run["session_type"] in NON_RUN_SESSION_TYPES:
+            continue
+        for week in sorted(landing, key=str):
+            for key in _MINUTE_KEYS:
                 cap = longest[week][key] if week in longest else None
-                if cap is not None and minutes > cap:
+                if cap is not None and run[key] > cap:
                     problems.append(f"change {index + 1} ({change['action']} {change['workout_id'] or 'new'}): "
-                                    f"{minutes} {_MINUTE_KEYS[key]}, longer than plan week {week}'s longest run "
+                                    f"{run[key]} {_MINUTE_KEYS[key]}, longer than plan week {week}'s longest run "
                                     f"({cap}); on a habit plan a change never makes a run longer")
     return problems
 
@@ -534,7 +545,8 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     changed = [c["workout"] for c in applied if c["action"] in ("add", "modify") and c["workout"] is not None]
     problems += _run_cap_problems(changed, cap)
     if progression == "habit":
-        problems += _longer_than_week_problems(applied, before_items + held + list(movable_today.values()), week_of)
+        problems += _longer_than_week_problems(applied, before_items + held + list(movable_today.values()),
+                                               {**upcoming, **movable_today}, week_of)
     if not goal_shift_days:
         problems += [problem for key in _MINUTE_KEYS for problem in _added_time_problems(
             _plan_week_minutes(upcoming, after, moved_from_today, movable_today, week_of, key), key, progression)]

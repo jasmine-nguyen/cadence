@@ -1437,7 +1437,49 @@ _RESTART_AT_128 = _check_in_reply(goal_shift_days=7, restart_workouts=[
     easy_run_workout(date(2026, 12, 4), 2, 22), easy_run_workout(date(2026, 12, 6), 2, 22)])
 _RESTART_PLANNED_160 = {f"2026-{day}": 40 for day in ("11-30", "12-02", "12-04", "12-06")}
 
+# [A1] WEEK_EDGE with a 45-min week-2 run on Sunday 6 Dec, past the coming week: the week's longest is held there.
+_WEEK_EDGE_LONG_SUNDAY = dict(WEEK_EDGE, later_in_plan_week=[
+    {"date": "2026-12-06", "week": 2, "session_type": "easy_run", "duration_min": 45, "run_min": 45}])
+# [A2] Two 40-min walk/runs of 15 running min in plan week 2. Monday made 20 running min and Tuesday 10 keeps the
+# week's 80 min and 30 running min: only Monday's running minutes go past the week's longest.
+_WALK_RUN_WEEK = dict(sample_situation(), today="2026-11-28", today_outcomes=[], upcoming=[
+    _upcoming("w-e", "2026-11-30", 2, "walk_run", 40, 15), _upcoming("w-b", "2026-12-01", 2, "walk_run", 40, 15)])
+_MORE_RUNNING_ON_MONDAY = sample_adjustment(
+    change("modify", "w-e", "2026-11-30", "2026-11-30", workout=walk_run_workout(date(2026, 11, 30), 2, 40, 20)),
+    change("modify", "w-b", "2026-12-01", "2026-12-01", workout=walk_run_workout(date(2026, 12, 1), 2, 40, 10)))
+# [A3] Sunday's 40-min run (plan week 1) moved into week 2, whose two 30-min runs are removed: week 2 holds 40 after
+# 60 planned (no added time), but its longest run grows from 30 to 40.
+_LONG_RUN_INTO_WEEK_2 = dict(sample_situation(), today="2026-11-28", today_outcomes=[], upcoming=[
+    _upcoming("w-a", "2026-11-29", 1, "easy_run", 40), _upcoming("w-e", "2026-11-30", 2, "easy_run"),
+    _upcoming("w-b", "2026-12-01", 2, "easy_run")])
+_MOVE_LONG_RUN_INTO_WEEK_2 = sample_adjustment(
+    change("move", "w-a", "2026-11-29", "2026-12-02"), change("remove", "w-e", "2026-11-30", "2026-11-30"),
+    change("remove", "w-b", "2026-12-01", "2026-12-01"))
+# [A4] A restart week of four walk/runs with 27 running min each (108) after this week's 100 running min (200 in all,
+# 120 running planned to move away): within the total, over habit's +5% (106 with the rounding minute) in running
+# minutes only, within balanced's +10% (111).
+_RESTART_RUNNING_108 = _check_in_reply(goal_shift_days=7, restart_workouts=[
+    walk_run_workout(date(2026, 11, day) if day == 30 else date(2026, 12, day), 2, 40, 27) for day in (30, 2, 4, 6)])
+_RESTART_RUNNING_NIGHT = dict(moving={f"2026-{day}": 50 for day in ("11-30", "12-02", "12-04", "12-06")},
+                              moving_running=30, longest=45, week_total=200, week_running=100)
+
 COACH_PACE_CASES = {
+    "habit_run_up_to_a_held_runs_length": (
+        check_adjustment, _LONGER_MONDAY_SAME_WEEK, _at_pace(_WEEK_EDGE_LONG_SUNDAY, "habit"), True),
+    "habit_run_given_more_running_minutes_than_the_weeks_longest": (
+        check_adjustment, _MORE_RUNNING_ON_MONDAY, _at_pace(_WALK_RUN_WEEK, "habit"),
+        "20 running min, longer than plan week 2's longest run (15)"),
+    "balanced_run_given_more_running_minutes_than_the_weeks_longest": (
+        check_adjustment, _MORE_RUNNING_ON_MONDAY, _at_pace(_WALK_RUN_WEEK, "balanced"), True),
+    "habit_long_run_moved_into_a_week_of_shorter_runs": (
+        check_adjustment, _MOVE_LONG_RUN_INTO_WEEK_2, _at_pace(_LONG_RUN_INTO_WEEK_2, "habit"), False),
+    "balanced_long_run_moved_into_a_week_of_shorter_runs": (
+        check_adjustment, _MOVE_LONG_RUN_INTO_WEEK_2, _at_pace(_LONG_RUN_INTO_WEEK_2, "balanced"), True),
+    "habit_restart_week_running_minutes_over_5_percent": (
+        check_check_in, _RESTART_RUNNING_108, _at_pace(_restart_night(**_RESTART_RUNNING_NIGHT), "habit"),
+        "restart week 1: 108 running min after 100 this week; over the 5% rule"),
+    "balanced_restart_week_running_minutes_within_10_percent": (
+        check_check_in, _RESTART_RUNNING_108, _at_pace(_restart_night(**_RESTART_RUNNING_NIGHT), "balanced"), True),
     # (check, reply, situation, the problem it must report, True when it passes, False for any problem)
     # The cap holds for every pace: Monday's run kept at 30 min (no added time) is still over a 25-min cap.
     "nightly_run_over_the_cap": (
