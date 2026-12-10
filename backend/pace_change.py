@@ -204,8 +204,10 @@ def _save_statements(database: Database, user_id: str, plan: dict, pace_change_i
                        (adjustment_id, shift, stamp, pace_change_id)))
     run_days = sorted({w["date"] for w in reply["workouts"]})
     guard = _strength_clash_guard(user_id, plan["id"], run_days, situation["strength_days"])
-    return statements + ([guard] if guard else []) + ([_added_run_guard(
-        user_id, plan["id"], run_days, situation["added_run_dates"])] if run_days else [])
+    # Seen: her added runs from next Monday, and those just before it (in `runs_before_replan`, which holds them too).
+    seen = situation["added_run_dates"] + [run["date"] for run in situation["runs_before_replan"]]
+    return statements + ([guard] if guard else []) + ([_added_run_guard(user_id, plan["id"], run_days, seen)]
+                                                      if run_days else [])
 
 
 def _added_run_guard(user_id: str, plan_id: str, run_days: list[str], seen: list[str]) -> tuple[str, tuple]:

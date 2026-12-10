@@ -347,3 +347,21 @@ def test_a_pace_change_before_the_plans_first_week_re_plans_from_its_first_day_n
 
     assert (situation["replan_from"], situation["first_week"]) == ("2026-12-14", 1)
     assert len(replaced) == 8
+    # Her level is the plan's first week as planned (4 runs of 30 running minutes), not an empty week before it.
+    assert (situation["this_week"]["week_total_run_min"], situation["this_week"]["longest_run_run_min"]) == (120, 30)
+
+
+def test_a_run_she_added_before_the_pace_change_on_the_sunday_before_it_never_blocks_the_save(backend_db, monkeypatch):
+    # [A7] Her own run on Sun 29 Nov, added before she asked: the coach sees it (the runs just before Monday) and
+    # starts its weeks on Mon 30 Nov. Nothing changed while it answered, so the re-plan saves.
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+    database.execute(*workout_row(user_id, None, day="2026-11-29", title="Added run", session_type="easy_run",
+                                  steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800))
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
+                                client=FakeClient(text=json.dumps(_gentler_reply())))
+
+    assert _status(database, pace_change_id) == "done"
+    assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "habit"
