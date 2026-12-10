@@ -33,6 +33,8 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { HOLD_CONFIRM } from '@/features/plan/holdWeekView';
+import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
@@ -70,7 +72,10 @@ export default function Plan() {
   const view = useMemo(() => (plan ? toPlanView(plan, settings.units) : null), [plan, settings.units]);
   const paused = !!view && view.paused;
   const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
-  const strengthDays = useStrengthDays(result.reload);
+  // One note for the header's changes: the newest one's note wins.
+  const [headerNote, setHeaderNote] = useTransientNote();
+  const strengthDays = useStrengthDays(result.reload, setHeaderNote);
+  const holdWeek = useHoldWeek(result.reload, setHeaderNote);
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
@@ -127,9 +132,9 @@ export default function Plan() {
             <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
           </View>
         ) : null}
-        {strengthDays.note ? (
+        {headerNote ? (
           <Text variant="meta" color="textSecondary" style={[styles.body, styles.pageColumn, styles.watchNote]}>
-            {strengthDays.note}
+            {headerNote}
           </Text>
         ) : null}
         <View style={styles.tabsRow}>
@@ -208,11 +213,23 @@ export default function Plan() {
               />
             ) : null}
             {plan && !paused ? (
-              <HeaderPill
-                label={`Strength days · ${plan.strengthDaysPerWeek}`}
-                disabled={strengthDays.busy}
-                onPress={() => setStrengthOpen(true)}
-              />
+              <>
+                <HeaderPill
+                  label={`Strength days · ${plan.strengthDaysPerWeek}`}
+                  disabled={strengthDays.busy}
+                  onPress={() => setStrengthOpen(true)}
+                />
+                <HeaderPill
+                  label="This is too much"
+                  disabled={holdWeek.busy}
+                  onPress={() =>
+                    Alert.alert(HOLD_CONFIRM.title, undefined, [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: HOLD_CONFIRM.action, onPress: () => void holdWeek.hold() },
+                    ])
+                  }
+                />
+              </>
             ) : null}
           </View>
         </View>

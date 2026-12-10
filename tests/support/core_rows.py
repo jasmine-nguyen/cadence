@@ -3,14 +3,18 @@
 small readers for what tests check after a pause or resume, and `freeze_plan_read` (a stale paused read)."""
 
 import uuid
-from datetime import timezone
+from datetime import date, datetime, timezone
 
-from backend import db
+from backend import db, plan_generation_runs
 from backend.plan_generation_runs import utc_stamp
 from backend.workout_steps import heart_rate_bands
 
 CREATED_AT = "2026-11-19T10:00:00+00:00"
 DAY = "2026-11-20"
+# For a plan starting Mon 30 Nov 2026: the Monday of its week 2, and 10:00 Melbourne that day (the earliest change
+# day is then Tue 8).
+WEEK_2_MONDAY = date(2026, 12, 7)
+WEEK_2_MONDAY_10AM = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
 
 
 def new_id():
@@ -169,6 +173,18 @@ def running_check_in_row(user_id, plan_id, created_at):
         " updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)",
         (new_id(), user_id, plan_id, stamp, stamp),
     )
+
+
+def busy_plan_refusals(database, user_id, plan_id, now):
+    """The refusals every app change to her plan shares, in order, as (code, set_up): a plan build running; then
+    (that build done) a check-in running; then the plan paused. Call each set_up just before its try."""
+    builds = []
+    return [
+        ("plan_building", lambda: builds.append(plan_generation_runs.start_run(database, user_id, {}, now))),
+        ("check_in_running", lambda: (plan_generation_runs.finish_run(database, builds[0], "done", now),
+                                      database.execute(*running_check_in_row(user_id, plan_id, now)))),
+        ("no_active_plan", lambda: database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))),
+    ]
 
 
 def feedback_row(user_id, workout_id, felt, note=None):

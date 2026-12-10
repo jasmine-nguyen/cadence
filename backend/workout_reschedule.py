@@ -14,11 +14,10 @@ Imports only the database, workout, split and rule helpers, so the app server's 
 Claude.
 """
 
-import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
 
-from backend.db import Database, TursoError, TursoSqlError
+from backend.db import Database
 from backend.iso_dates import parse_iso_date
 from backend.plan_pause import earliest_change_day, still_on_watch
 from backend.plan_validation import RULE_REACH_DAYS, check_reschedule
@@ -30,6 +29,7 @@ from backend.planned_workouts import (
     read_plan_workouts,
     read_workout_for_copy,
     replace_all_or_fail,
+    save_app_change,
 )
 from backend.strength_days import strength_rule_items
 from backend.weekly_split import read_weekly_split
@@ -63,16 +63,6 @@ def _breaks_rules(database: Database, user_id: str, plan_id: str, start: date, o
 
     broken = check_reschedule(items({}), items(moves), read_weekly_split(database, user_id))
     return broken[0][0] if broken else None
-
-
-def _saved(database: Database, moves: dict[str, date], adjustment_id: str) -> bool:
-    """Whether every moved row is replaced and a planned copy under `adjustment_id` sits on each new date."""
-    marks = ", ".join("?" * len(moves))
-    old = database.execute(f"SELECT status FROM workouts WHERE id IN ({marks})", tuple(moves))
-    copies = database.execute(
-        "SELECT scheduled_date FROM workouts WHERE adjustment_id = ? AND status = 'planned'", (adjustment_id,))
-    return (len(old) == len(moves) and all(row["status"] == "replaced" for row in old)
-            and sorted(row["scheduled_date"] for row in copies) == sorted(day.isoformat() for day in moves.values()))
 
 
 def reschedule_workout(database: Database, user_id: str, workout_id: str, new_date: str, today: date,
@@ -120,14 +110,8 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
         row = read_workout_for_copy(database, user_id, moved_id)
         statements.append(guarded_copy_insert(row, user_id, plan_id, adjustment_id, day.isoformat(),
                                               row["why_today"], created_at))
-    try:
-        database.batch(statements)
-    except (sqlite3.IntegrityError, TursoSqlError):  # a row changed under us: the batch rolled back
-        return 409, _RUN_CHANGED
-    except TursoError:  # no clear answer (e.g. the reply was lost): saved only if the adjustment is there
-        if not database.execute("SELECT 1 FROM adjustments WHERE id = ?", (adjustment_id,)):
-            raise
-    if not _saved(database, moves, adjustment_id):
+    if not save_app_change(database, statements, adjustment_id,
+                           {moved_id: day.isoformat() for moved_id, day in moves.items()}):
         return 409, _RUN_CHANGED
     watch_day = origin.isoformat() if still_on_watch(origin, source["coros_name"], now, today) else None
     return 200, {"stillOnWatch": watch_day}

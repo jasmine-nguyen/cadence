@@ -584,6 +584,28 @@ export function setStrengthDays(
   });
 }
 
+/** What `POST /plan/hold-week` did to next plan week (`weekStart`: ISO, its first day). */
+export interface HoldWeekChange {
+  shortened: number;
+  weekStart: string;
+  /** Next week was already at or under this week's level: nothing changed. */
+  alreadyHeld: boolean;
+}
+
+/** `POST /plan/hold-week`'s reply: what changed and when the watch catches up. */
+export interface HoldWeekReply {
+  holdWeek: HoldWeekChange;
+  watchUpdate: RescheduleReply["watchUpdate"];
+}
+
+/**
+ * `POST /plan/hold-week` ("This is too much"): shortens next plan week's runs to this week's level. A 409's `code`
+ * says why it was refused (nothing saved).
+ */
+export function holdNextWeek(): Promise<HoldWeekReply> {
+  return serverFetch<HoldWeekReply>("/plan/hold-week", { method: "POST" });
+}
+
 /** A run she added, as saved. */
 export interface AddedRun {
   id: string;
