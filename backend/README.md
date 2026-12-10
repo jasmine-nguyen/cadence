@@ -718,7 +718,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
-| `POST /plan/pace` (`{"progression", "maxRunMin"}`), `GET /plan/pace` (see Pace change below) | to come (app slice) | CAD-134 (server built) |
+| `POST /plan/pace` (`{"progression", "maxRunMin"}`), `GET /plan/pace` (see Pace change below) | `PaceChangeReply` (`src/api/server.ts`) | CAD-134 (built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204), `POST /me/push-token/forget` (`{"token": "ExponentPushToken[...]"}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |

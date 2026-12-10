@@ -200,7 +200,8 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
     from backend.calendar_sync import sync_calendar
     from backend.coros_client import CorosSession
     from backend.plan_adjustment import (
-        adjusted_tonight, adjustment_statements, build_situation, not_adjusted_tonight_guard, plan_changed_meanwhile,
+        PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjusted_tonight, adjustment_statements, build_situation,
+        not_adjusted_tonight_guard, plan_changed_meanwhile,
     )
     from backend.workout_planners.claude import ask_claude
 
@@ -241,11 +242,11 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         reply = result["adjustment"]
         if adjusted_tonight(database, user_id, now()):  # the nightly check saved while the coach answered
             finish_check_in(database, check_in_id, "failed", now())
-            print(f"{label}: the plan changed while the coach answered; nothing was saved", file=sys.stderr)
+            print(f"{label}: {SAVE_CONFLICT_REASON}; nothing was saved", file=sys.stderr)
             return
         if read_active_plan(database, user_id) is None:  # she paused while the coach answered
             finish_check_in(database, check_in_id, "failed", now())
-            print(f"{label}: the plan was paused while the coach answered; nothing was saved", file=sys.stderr)
+            print(f"{label}: {PAUSED_MEANWHILE_REASON}; nothing was saved", file=sys.stderr)
             return
         before = _coming_week_runs(database, user_id, plan["id"], today)
         # Every change answers the misses, whatever kind the coach named.
@@ -270,7 +271,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
                         database, user_id, plan["id"], reply["changes"], today.isoformat(), situation, restart_dates)):
                     raise
                 finish_check_in(database, check_in_id, "failed", now())
-                print(f"{label}: the plan changed while the coach answered; nothing was saved", file=sys.stderr)
+                print(f"{label}: {SAVE_CONFLICT_REASON}; nothing was saved", file=sys.stderr)
                 return
             saved = True
         summary = {"before": before, "after": _coming_week_runs(database, user_id, plan["id"], today),

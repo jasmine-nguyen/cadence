@@ -11,7 +11,7 @@ from datetime import date, timedelta
 
 from backend.db import Database
 from backend.plan_validation import strength_focus, strength_run_gap_days
-from backend.planned_workouts import plan_week
+from backend.planned_workouts import fail_batch_if_exists, plan_week
 
 _STRENGTH_SQL = (
     "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
@@ -68,6 +68,17 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
 # A plan's strength days still to send that have no exercises yet: the plan-build Lambda writes them.
 WITHOUT_EXERCISES_SQL = "plan_id = ? AND status = 'planned' AND plan_json IS NULL"
 
+
+
+def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
+                         seen_strength_days: list[dict]) -> tuple[str, tuple] | None:
+    """A coach save's statement that fails its `database.batch` when a strength day the coach didn't see
+    (`seen_strength_days`, the week rules' items it read) is on one of `run_days`, or a leg day is next to one
+    (`strength_clash_where`, through `fail_batch_if_exists`). None when there are no run days."""
+    if not run_days:
+        return None
+    where, params = strength_clash_where(user_id, plan_id, run_days, seen_strength_days)
+    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM strength_workouts WHERE {where}", params)
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
                         last_day: str) -> list[dict]:

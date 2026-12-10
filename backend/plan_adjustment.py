@@ -26,7 +26,8 @@ from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
-    adjustment_insert, copied_workout_insert, fail_batch_if_exists, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes,
+    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, next_plan_week_start, plan_week, plan_week_start,
+    planned_minutes,
     planned_run_minutes, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
     read_skipped_workouts, read_workout_for_copy, replace_workout_update,
@@ -38,7 +39,7 @@ from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
 from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
-from backend.strength_days import strength_clash_where, strength_rule_items
+from backend.strength_days import strength_clash_guard, strength_clash_where, strength_rule_items
 from backend.workout_planners.claude import ask_claude
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
@@ -318,7 +319,7 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
     move with a shift: three run days in a row, her strength days, which don't move, and each window's planned
     minutes)."""
     start = date.fromisoformat(plan["start_date"])
-    restart_from = plan_week_start(start, today) + timedelta(weeks=1)
+    restart_from = next_plan_week_start(start, today)
     week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
                                    (restart_from - timedelta(days=1)).isoformat())
 
@@ -375,7 +376,7 @@ def plan_changed_meanwhile(database: Database, user_id: str, plan_id: str, chang
     """Whether her edits since the coach read the week (`situation`) explain a rolled-back save: a run it changes
     isn't planned any more, a day `changes` puts a run on now holds a live plan run it didn't know about
     (one-live-workout-per-day), or a strength day it didn't see is on a day it puts a run on (`changes`, plus
-    `extra_run_days`), or a leg day next to one (`_strength_clash_guard`). A run in the coming week the coach read
+    `extra_run_days`), or a leg day next to one (`strength_clash_guard`). A run in the coming week the coach read
     doesn't count: a reply that lands on it caused the refusal itself, so the save's error is raised rather than
     skipped as her edit. `extra_run_days` (a check-in's restart runs) count for strength days only: the plan runs
     still on them are the ones its goal shift moves off, not her edits."""
@@ -403,17 +404,6 @@ def _run_days(changes: list[dict]) -> list[str]:
     return sorted({c["date"] for c in changes if c["action"] != "remove"})
 
 
-def _strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
-                         seen_strength_days: list[dict]) -> tuple[str, tuple] | None:
-    """A coach save's statement that fails its `database.batch` when a strength day the coach didn't see
-    (`seen_strength_days`, the week rules' items it read) is on one of `run_days`, or a leg day is next to one
-    (`strength_clash_where`, through `fail_batch_if_exists`). None when there are no run days."""
-    if not run_days:
-        return None
-    where, params = strength_clash_where(user_id, plan_id, run_days, seen_strength_days)
-    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM strength_workouts WHERE {where}", params)
-
-
 def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
                           today: str, seen_strength_days: list[dict], source: str = "nightly",
                           extra_run_days: list[str] = ()) -> list[tuple[str, tuple]]:
@@ -423,10 +413,10 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
 
     All or nothing: each replaced run (other than today's missed or skipped one, `today` ISO) must still be planned,
     else its `guarded_adjustment_insert` fails the whole batch (she skipped or moved it in the app meanwhile). The
-    last statement, `_strength_clash_guard`, fails it too when a strength day not in `seen_strength_days` is on a day
+    last statement, `strength_clash_guard`, fails it too when a strength day not in `seen_strength_days` is on a day
     the reply (or `extra_run_days`) puts a run on, or a leg day next to one (she added it in the app meanwhile)."""
     changes = [] if adjustment["no_change"] else adjustment["changes"]
-    guard = _strength_clash_guard(user_id, plan_id, sorted(set(_run_days(changes)) | set(extra_run_days)),
+    guard = strength_clash_guard(user_id, plan_id, sorted(set(_run_days(changes)) | set(extra_run_days)),
                                   seen_strength_days)
     if not changes:
         return [guard] if guard else []

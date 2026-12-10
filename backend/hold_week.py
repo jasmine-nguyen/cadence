@@ -23,7 +23,7 @@ from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import (
     guarded_copy_insert,
     parse_steps,
-    plan_week_start,
+    next_plan_week_start,
     planned_run_minutes,
     read_plan_workouts,
     replace_all_or_fail,
@@ -129,7 +129,7 @@ def hold_next_week(database: Database, user_id: str, today: date, now: datetime)
     start = date.fromisoformat(plan["start_date"])
     if today < start:
         raise HoldWeekError("not_started")
-    next_monday = plan_week_start(start, today) + timedelta(weeks=1)
+    next_monday = next_plan_week_start(start, today)
     if next_monday > plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"]):
         raise HoldWeekError("last_week")
 

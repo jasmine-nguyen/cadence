@@ -18,7 +18,9 @@ from tests.support.core_rows import (
 from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.account_logins import STORED_COROS, store_login
-from tests.support.coach_jobs import COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, job_status
+from tests.support.coach_jobs import (
+    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, pause_plan,
+)
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
 
@@ -324,8 +326,7 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
     # A pause leaves her runs planned, so only re-reading the plan after the answer stops the save.
     database, user_id, plan_id, ids = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    client = RunsDuringCall(lambda: database.execute(
-        "UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,)),
+    client = RunsDuringCall(lambda: pause_plan(database, plan_id),
         _remove_reply(ids["thu"], "2026-11-26"))
     check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
 
@@ -476,15 +477,10 @@ def test_a_check_in_whose_summary_fails_after_its_change_is_saved_still_ends_don
 
 def test_a_check_in_whose_watch_update_fails_still_ends_done_with_its_change_saved(backend_db, monkeypatch):
     # [A4] The change is saved before the COROS sync; the nightly check puts it on the watch later.
-    from backend import calendar_sync
-
     database, user_id, _, ids = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
 
-    def coros_down(*args, **kwargs):
-        raise ConnectionError("teamapi.coros.com unreachable")
-
-    monkeypatch.setattr(calendar_sync, "sync_calendar", coros_down)
+    coros_sync_down(monkeypatch)
     check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,

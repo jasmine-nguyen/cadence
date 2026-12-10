@@ -14,24 +14,18 @@ import pytest
 from backend import pace_change, plan_generation_runs
 from backend.planned_workouts import read_active_plan
 from tests.support.account_logins import STORED_COROS, store_login
-from tests.support.coach_jobs import COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, job_status
+from tests.support.coach_jobs import (
+    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, pause_plan,
+)
 from tests.support.core_rows import (
     new_id, running_check_in_row, save_adjustment, seed_user_with_plan, strength_workout_row, workout_row,
 )
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
-from tests.support.plan_replies import easy_run_workout
+from tests.support.plan_replies import pace_change_reply, run_days
 
-# The re-plan from WEDNESDAY starts Mon 30 Nov.
-RUN_OFFSETS = (0, 2, 4, 6)  # Mon, Wed, Fri, Sun
-
-
-def _run_days(monday: date) -> list[str]:
-    return [(monday + timedelta(days=offset)).isoformat() for offset in RUN_OFFSETS]
-
-
-THIS_WEEK = _run_days(date(2026, 11, 23))
-OLD_WEEKS_AHEAD = _run_days(date(2026, 11, 30)) + _run_days(date(2026, 12, 7))
+THIS_WEEK = run_days(date(2026, 11, 23))
+OLD_WEEKS_AHEAD = run_days(date(2026, 11, 30)) + run_days(date(2026, 12, 7))
 
 
 def _seeded(backend_db, target_date="2026-12-13"):
@@ -59,13 +53,7 @@ def _gentler_reply(shift: int = 7) -> dict:
     """Go gently under a 40-min cap: 25 running minutes a run (35 min with the walks), so weeks 3-4 (and the weeks
     `shift` adds) hold at 100 running minutes after this week's 120; by default the goal date moves one week later
     to Sun 20 Dec."""
-    mondays = [(3 + index, date(2026, 11, 30) + timedelta(weeks=index)) for index in range(2 + shift // 7)]
-    weeks = [{"week": week, "title": f"Gentle week {week}", "phase": "build", "deload": False,
-              "weekly_run_min": 100, "focus": "Settle into the habit"} for week, _ in mondays]
-    workouts = [easy_run_workout(date.fromisoformat(day), week, 25) for week, monday in mondays
-                for day in _run_days(monday)]
-    return {"weeks": weeks, "workouts": workouts, "goal_shift_days": shift,
-            "summary": "Gentler weeks from Monday; the goal date moves a week."}
+    return pace_change_reply(shift=shift)
 
 
 def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_and_updates_the_watch(
@@ -97,7 +85,7 @@ def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_a
     assert {ids[day] for day in OLD_WEEKS_AHEAD} == {r["id"] for r in rows if r["status"] == "replaced"}
     new_runs = [r for r in rows if r["id"] not in ids.values()]
     assert sorted(r["scheduled_date"] for r in new_runs) == (
-        OLD_WEEKS_AHEAD + _run_days(date(2026, 12, 14)))
+        OLD_WEEKS_AHEAD + run_days(date(2026, 12, 14)))
     assert {(r["status"], r["adjustment_id"]) for r in new_runs} == {("planned", adjustment["id"])}
 
     # The plan now runs at the new pace and cap, one week longer, with the coach's week names.
@@ -136,8 +124,7 @@ REFUSALS = {
     "unchanged": lambda database, user_id, plan_id: None,  # asked for the plan's own pace below
     "pace_change_running": lambda database, user_id, plan_id: pace_change.start_pace_change(
         database, user_id, "goal_date", None, WEDNESDAY, WEDNESDAY_NOON),
-    "no_active_plan": lambda database, user_id, plan_id: database.execute(
-        "UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,)),
+    "no_active_plan": lambda database, user_id, plan_id: pause_plan(database, plan_id),
     "adjusted_tonight": lambda database, user_id, plan_id: save_adjustment(
         database, user_id, plan_id, "nightly", WEDNESDAY_NOON - timedelta(hours=1)),
     "plan_building": lambda database, user_id, plan_id: plan_generation_runs.start_run(
@@ -179,7 +166,7 @@ def _add_a_leg_day_between_runs(database, user_id, plan_id):
 
 
 def _pause(database, user_id, plan_id):
-    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
+    pause_plan(database, plan_id)
 
 
 def _nightly_saves(database, user_id, plan_id):
@@ -239,14 +226,9 @@ def test_a_pace_change_event_delivered_twice_asks_the_coach_once(backend_db, mon
 
 def test_a_pace_change_whose_watch_update_fails_still_ends_done_with_its_weeks_saved(backend_db, monkeypatch):
     # The re-plan is saved before the COROS sync; the nightly check puts it on the watch later.
-    from backend import calendar_sync
-
     database, user_id, plan_id, _, _ = _seeded(backend_db)
 
-    def coros_down(*args, **kwargs):
-        raise ConnectionError("teamapi.coros.com unreachable")
-
-    monkeypatch.setattr(calendar_sync, "sync_calendar", coros_down)
+    coros_sync_down(monkeypatch)
     pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
@@ -334,7 +316,7 @@ def test_a_pace_change_before_the_plans_first_week_re_plans_from_its_first_day_n
     database = backend_db[0]
     user_id, _ = seed_user_with_plan(database, *[
         {"day": day, "steps_json": json.dumps(easy_run_steps(30)), "planned_duration_s": 1800,
-         "session_type": "easy_run"} for monday in (date(2026, 12, 14), date(2026, 12, 21)) for day in _run_days(monday)],
+         "session_type": "easy_run"} for monday in (date(2026, 12, 14), date(2026, 12, 21)) for day in run_days(monday)],
         start_date="2026-12-14", weeks_total=2, target_date="2026-12-27", progression="balanced")
 
     situation, replaced = pace_change.build_pace_situation(

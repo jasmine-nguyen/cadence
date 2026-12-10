@@ -33,10 +33,10 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
       <Text variant="bodySmall" color="textSecondary">
         From next Monday; this week stays as it is.
       </Text>
-      <View style={styles.choices}>
+      <View style={styles.section}>
         <ProgressionCards value={picked} onChange={setPicked} />
       </View>
-      <View style={styles.cap}>
+      <View style={styles.section}>
         <RunCapField value={cap} onChange={setCap} />
       </View>
       <Button label="Change pace" disabled={!changed} onPress={() => onSave(picked, cap)} style={styles.save} />
@@ -46,7 +46,6 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
 
 const styles = StyleSheet.create({
   title: { fontSize: 23, marginBottom: 6 },
-  choices: { marginTop: spacing.lg },
-  cap: { marginTop: spacing.lg },
+  section: { marginTop: spacing.lg },
   save: { marginTop: spacing.xl },
 });

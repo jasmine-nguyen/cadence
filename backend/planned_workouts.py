@@ -208,6 +208,11 @@ def plan_week_start(start: date, day: date) -> date:
     return start + timedelta(weeks=plan_week(start, day) - 1)
 
 
+def next_plan_week_start(start: date, day: date) -> date:
+    """The first day of the plan week after the one `day` falls in."""
+    return plan_week_start(start, day) + timedelta(weeks=1)
+
+
 def adjustment_insert(adjustment_id: str, user_id: str, plan_id: str, source: str, kind: str, reason: str,
                       used_ai: bool, created_at: str) -> tuple[str, tuple]:
     """One `adjustments` row as a statement for `database.batch`."""
@@ -364,8 +369,8 @@ def planned_run_minutes(row: dict) -> float | None:
 
 def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str, plan_id: str, kind: str,
                         reason: str, created_at: str, used_ai: bool = False) -> list[tuple[str, tuple]]:
-    """Two statements for `database.batch`: mark every one of `workout_ids` replaced, then save the app's
-    adjustment (source 'app_edit'; `used_ai` for a coach change she asked for, e.g. a pace change).
+    """Two statements for `database.batch`: mark every one of `workout_ids` replaced, then save one 'app_edit'
+    adjustment: her own edit, or (`used_ai`) a coach change she asked for in the app, e.g. a pace change.
 
     All or nothing: if any of them is no longer planned (the nightly check saved it done or missed meanwhile),
     `changes()` (the rows the update just changed) falls short, the adjustment's `kind` becomes NULL, its NOT NULL

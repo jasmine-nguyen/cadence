@@ -14,3 +14,18 @@ def job_status(database, table: str, job_id: str) -> str:
     """A check-in's or pace change's status (`table`: check_ins or pace_changes)."""
     assert table in ("check_ins", "pace_changes")
     return database.execute(f"SELECT status FROM {table} WHERE id = ?", (job_id,))[0]["status"]
+
+
+def pause_plan(database, plan_id: str) -> None:
+    """She pauses the plan on WEDNESDAY (e.g. while the coach answers)."""
+    database.execute("UPDATE plans SET status = 'paused', paused_on = ? WHERE id = ?", (WEDNESDAY.isoformat(), plan_id))
+
+
+def coros_sync_down(monkeypatch) -> None:
+    """The worker's COROS sync fails: COROS can't be reached."""
+    from backend import calendar_sync
+
+    def coros_down(*args, **kwargs):
+        raise ConnectionError("teamapi.coros.com unreachable")
+
+    monkeypatch.setattr(calendar_sync, "sync_calendar", coros_down)

@@ -25,12 +25,12 @@ from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import fail_stale_runs, utc_stamp
 from backend.plan_overview import last_plan_day
 from backend.planned_workouts import (
-    fail_batch_if_exists, move_goal_date_statement, plan_week, plan_week_start, plan_week_upsert,
+    fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_upsert,
     planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
     replace_all_or_fail,
 )
 from backend.plan_validation import RULE_REACH_DAYS, run_seconds
-from backend.strength_days import strength_rule_items
+from backend.strength_days import strength_clash_guard, strength_rule_items
 from backend.workout_planner import GOAL_SHIFT_DAYS
 
 _FAR_FUTURE = "9999-12-31"
@@ -46,17 +46,12 @@ def _replan_day(plan: dict, today: date) -> date:
 def _replan_from(plan: dict, today: date) -> date:
     """The first day of the next plan week (the plan's first day before it starts): where a pace change starts."""
     start = date.fromisoformat(plan["start_date"])
-    return plan_week_start(start, _replan_day(plan, today)) + timedelta(weeks=1)
+    return next_plan_week_start(start, _replan_day(plan, today))
 
 
 def _last_day(database: Database, plan: dict) -> date:
     """The plan's last day: its goal date, else its last week's Sunday."""
     return date.fromisoformat(plan["target_date"]) if plan["target_date"] else last_plan_day(database, plan)
-
-
-def _planned_runs_ahead(database: Database, user_id: str, plan: dict, replan_from: date) -> list[dict]:
-    return [row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
-            if row["status"] == "planned"]
 
 
 def pace_change_running(database: Database, user_id: str, now: datetime) -> bool:
@@ -138,7 +133,8 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
     replan_from, last_day = date.fromisoformat(facts["restart_from"]), _last_day(database, plan)
     if replan_from == start:  # not started: her level is the plan's first week as planned, not an empty week before it
         facts["restart_rules"] = _restart_facts(database, user_id, plan, start, split.run_days)["restart_rules"]
-    runs = _planned_runs_ahead(database, user_id, plan, replan_from)
+    runs = [row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
+            if row["status"] == "planned"]
     first_week = plan_week(start, replan_from)
     weeks = database.execute("SELECT week, title, phase, deload, focus FROM plan_weeks WHERE plan_id = ? AND week >= ?"
                              " ORDER BY week", (plan["id"], first_week))
@@ -179,7 +175,7 @@ def _save_statements(database: Database, user_id: str, plan: dict, pace_change_i
                      situation: dict, workout_ids: list[str], reply: dict, now: datetime) -> list[tuple[str, tuple]]:
     """The checked re-plan as one all-or-nothing batch: rolled back when the plan already changed today, when a run
     it replaces is no longer planned, or when a strength day she added meanwhile clashes with a new run."""
-    from backend.plan_adjustment import _strength_clash_guard, not_adjusted_tonight_guard
+    from backend.plan_adjustment import not_adjusted_tonight_guard
     from backend.workout_steps import heart_rate_bands
 
     adjustment_id, stamp = str(uuid.uuid4()), utc_stamp(now)
@@ -197,10 +193,11 @@ def _save_statements(database: Database, user_id: str, plan: dict, pace_change_i
     if shift:
         statements.append(move_goal_date_statement(plan["id"], shift // 7, _shifted_last_day(situation, shift)))
     # In the same transaction as the adjustment: this link is how "already changed today" sees a pace change.
-    statements.append(("UPDATE pace_changes SET adjustment_id = ?, goal_shift_days = ?, updated_at = ? WHERE id = ?",
-                       (adjustment_id, shift, stamp, pace_change_id)))
+    statements.append(("UPDATE pace_changes SET adjustment_id = ?, goal_shift_days = ?, summary_json = ?, updated_at = ?"
+                       " WHERE id = ?",
+                       (adjustment_id, shift, json.dumps(_summary(situation, reply)), stamp, pace_change_id)))
     run_days = sorted({w["date"] for w in reply["workouts"]})
-    guard = _strength_clash_guard(user_id, plan["id"], run_days, situation["strength_days"])
+    guard = strength_clash_guard(user_id, plan["id"], run_days, situation["strength_days"])
     # Seen: her added runs from next Monday, and those just before it (in `runs_before_replan`, which holds them too).
     seen = situation["added_run_dates"] + [run["date"] for run in situation["runs_before_replan"]]
     return statements + ([guard] if guard else []) + ([_added_run_guard(user_id, plan["id"], run_days, seen)]
@@ -268,7 +265,6 @@ def run_pace_change(database: Database, secrets: dict, pace_change_id: str, toda
     plan = read_active_plan(database, user_id)
     if adjusted_tonight(database, user_id, now()) or plan is None or plan["id"] != change["plan_id"]:
         return fail("the plan changed since it started; nothing was asked")
-    saved = False
     try:
         situation, workout_ids = build_pace_situation(database, user_id, plan, today, change["progression"],
                                                       change["max_run_min"])
@@ -283,17 +279,12 @@ def run_pace_change(database: Database, secrets: dict, pace_change_id: str, toda
             return fail(f"{PAUSED_MEANWHILE_REASON}; nothing was saved")
         statements = _save_statements(database, user_id, plan, pace_change_id, change, situation, workout_ids, reply,
                                       now())
-        try:  # one transaction: the runs, the week names, the pace and the goal date
+        try:  # one transaction: the runs, the week names, the pace, the goal date and the summary
             database.batch(statements)
         except (sqlite3.IntegrityError, TursoSqlError):  # her edit meanwhile, or another coach change today
             return fail(f"{SAVE_CONFLICT_REASON}; nothing was saved")
-        saved = True
-        database.execute("UPDATE pace_changes SET summary_json = ? WHERE id = ?",
-                         (json.dumps(_summary(situation, reply)), pace_change_id))
     except Exception as error:  # the type only: a message could hold account details
-        if not saved:
-            return fail(f"failed ({type(error).__name__}); nothing was saved")
-        print(f"{label}: the change is saved, but its summary wasn't ({type(error).__name__})", file=sys.stderr)
+        return fail(f"failed ({type(error).__name__}); nothing was saved")
     try:
         sync_calendar(database, secrets, user_id, today)
     except Exception as error:
