@@ -22,7 +22,9 @@ from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import ONBOARDING_BODY, sample_goal
-from tests.support.plan_replies import plan_with_strength, plan_with_workout, sample_plan
+from tests.support.plan_replies import (
+    HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
+)
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, sample_upper_core_reply
 
 CREDS = {"CLAUDE_API_KEY": "sk-test-not-real"}
@@ -848,6 +850,36 @@ def test_a_goal_stored_without_the_pace_and_run_cap_saves_a_balanced_plan_with_n
 
     [row] = database.execute("SELECT progression, max_run_min FROM plans WHERE id = ?", (plan_id,))
     assert row == {"progression": "balanced", "max_run_min": None}
+
+
+# [A5] The app's build keeps her pace from the stored goal to the planner's check: a Build the habit build whose reply
+# rises 10% in a week over an hour is asked again with the 5% rule named, and saves only a reply that keeps to it.
+@pytest.mark.parametrize("second_reply, saved", [
+    (HABIT_RUN_MINUTES, True),
+    (TEN_PERCENT_IN_WEEK_2, False),
+], ids=["retry_keeps_to_the_habit", "retry_still_rises_10_percent"])
+def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_one_that_keeps_to_it(
+        backend_db, monkeypatch, second_reply, saved):
+    from backend import plan_generation_runs
+
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    goal = sample_goal(progression="habit", max_run_min=45)
+    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+    client = FakeClient(texts=[json.dumps(sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2)),
+                               json.dumps(sample_plan(run_minutes=second_reply))])
+
+    plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
+
+    assert len(client.calls) == 2
+    assert "over the 5% rule" in client.calls[1]["messages"][2]["content"]
+    [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
+    plans = database.execute("SELECT progression, max_run_min FROM plans WHERE user_id = ?", (user_id,))
+    if saved:
+        assert (run["status"], plans) == ("done", [{"progression": "habit", "max_run_min": 45}])
+    else:
+        assert (run["status"], plans) == ("failed", [])
 
 
 # [A4] A plan saved after the app started the build (e.g. from the command line) is refused by the worker too:

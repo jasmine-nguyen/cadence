@@ -2664,6 +2664,12 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
         ("injuries not a list", changed("background", injuries="knee-secret")),
         ("goal missing", {key: value for key, value in ONBOARDING_BODY.items() if key != "goal"}),
         ("unknown sex", changed("profile", sex="other-secret")),
+        # [A6] "What matters most" and the run cap are checked before anything starts.
+        ("unknown progression", changed("goal", progression="fastest-secret")),
+        ("run cap too long", changed("goal", maxRunMin=181)),
+        ("run cap too short", changed("goal", maxRunMin=19)),
+        ("run cap text", changed("goal", maxRunMin="45-secret")),
+        ("run cap fraction", changed("goal", maxRunMin=45.5)),
         ("not an object", ["5k"]),
         ("no body", None),
     ]
