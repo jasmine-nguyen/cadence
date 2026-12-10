@@ -991,6 +991,49 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     assert rows["2026-11-28"]["session_minutes"] == 20
 
 
+# After she changes the session length in the app, the fill job rewrites only her upcoming planned days written for
+# another length, from the earliest change day on (11:00 Tue 24 Nov Melbourne: Wed 25), and never one already sent
+# to the GM2; today's, done and sent days keep their workout, and a failed coach call leaves the old one in place.
+@pytest.mark.parametrize("texts, rewritten", [
+    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], True),  # about 17 min: fits 20
+    (["{not json", "{not json"], False),
+], ids=["coach_writes_the_new_length", "coach_fails_old_workout_kept"])
+def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_length(
+        backend_db, monkeypatch, texts, rewritten):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id = _seed_user(database), new_id()
+    _seed_shortlist(database, user_id)
+    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min (the default)
+    sent_id = new_id()
+    database.batch([
+        plan_row(plan_id, user_id, strength_session_minutes=20),
+        strength_workout_row(user_id, plan_id, day="2026-11-24", plan_json=old),  # today
+        strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, strength_id=sent_id),
+        strength_workout_row(user_id, plan_id, day="2026-11-27", plan_json=old, status="done"),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
+        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+         " status, created_at) VALUES (?, ?, ?, '2026-11-26', 'Cadence · 2026-11-26 · Legs', 'hash', 1, 'sent',"
+         " '2026-11-25T11:00:00+00:00')", (new_id(), user_id, sent_id)),
+    ])
+    client = FakeClient(texts=texts)
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    assert len(client.calls) == len(texts), backend_name
+    assert json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "strength_request"))[
+        "session_minutes"] == 20
+    rows = {row["scheduled_date"]: (row["plan_json"], row["session_minutes"]) for row in database.execute(
+        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE plan_id = ?", (plan_id,))}
+    for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
+        assert rows[kept] == (old, 30), kept
+    if rewritten:
+        assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
+        assert rows["2026-11-28"][1] == 20
+    else:
+        assert rows["2026-11-28"] == (old, 30)
+
+
 # [A3] A build the app asked for before the release saved its goal without a session length: the worker still saves
 # the plan, as 30 min, and its strength days record 30.
 def test_save_plan_from_a_goal_saved_before_the_session_length_existed_counts_as_30_min(backend_db):
@@ -1208,6 +1251,33 @@ def test_main_strength_only_fills_only_the_strength_days_still_without_exercises
     assert json.loads(rows["2026-11-24"]["plan_json"])["name"] == "Cadence · Legs and glutes"
     assert rows["2026-11-26"]["plan_json"] == kept
     assert capsys.readouterr().out.count("every planned strength day has its exercises") == 2
+
+
+# `--strength-only` is the fallback when the app's fill job couldn't start: after a length change it rewrites her
+# upcoming days written for another length too (11:00 Tue 24 Nov Melbourne: from Wed 25), never today's.
+def test_main_strength_only_rewrites_upcoming_days_written_for_another_length(
+        backend_db, env_claude_key, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id = _seed_user(database), new_id()
+    _seed_shortlist(database, user_id)
+    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min
+    database.batch([
+        plan_row(plan_id, user_id, strength_session_minutes=20),
+        strength_workout_row(user_id, plan_id, day="2026-11-24", plan_json=old),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
+    ])
+    monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
+    client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
+    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+
+    assert plan_generation.main(["--strength-only"]) == 0, backend_name
+
+    assert len(client.calls) == 1
+    rows = {row["scheduled_date"]: (row["plan_json"], row["session_minutes"]) for row in database.execute(
+        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE plan_id = ?", (plan_id,))}
+    assert rows["2026-11-24"] == (old, 30)
+    assert rows["2026-11-28"][1] == 20 and rows["2026-11-28"][0] != old
 
 
 # The command keeps the app build's order: save, COROS sync, then the strength coach. A failed sync still writes the

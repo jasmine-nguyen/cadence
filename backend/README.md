@@ -177,8 +177,9 @@ then rerun the nightly check after 22:00 and before midnight Melbourne, as below
 
 `run_nightly: strength push failed (no exercises for tomorrow)` means the plan build's strength call failed or ran
 out of time (or, for days she added in the app, the exercises job did). From the Mac (with the Turso keys and
-`CLAUDE_API_KEY`), fill every planned strength day still without exercises (a focus the plan already has a workout
-for is copied; one paid call per other focus; days that have exercises are left alone):
+`CLAUDE_API_KEY`), fill every planned strength day still without exercises, and rewrite upcoming unsent days written
+for another session length than the plan's (a focus the plan already has a workout for at its length is copied; one
+paid call per other focus; other days are left alone):
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only --user-id <user id>

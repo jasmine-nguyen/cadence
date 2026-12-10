@@ -2,7 +2,9 @@ import { strengthChangeNote, strengthRefusalMessage } from '@/features/plan/stre
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
 
 describe('strengthChangeNote', () => {
-  const none = { added: 0, removed: 0, weeksShort: 0, firstDay: '2026-12-09', exercisesPending: false };
+  const none = {
+    added: 0, removed: 0, weeksShort: 0, firstDay: '2026-12-09', lengthChanged: false, exercisesPending: false,
+  };
   it.each([
     // [case, the reply's strengthChange, the note]
     ['days added say from when, and that exercises follow', { ...none, added: 2, exercisesPending: true },
@@ -11,8 +13,12 @@ describe('strengthChangeNote', () => {
     ['nothing changed', none, 'No change.'],
     ['a week with no free day says so', { ...none, added: 1, weeksShort: 2, exercisesPending: true },
       '1 strength day added from Wed 9 Dec. Exercises arrive in a few minutes. Some weeks had no free day for every strength day.'],
+    ['a new length says when its sessions start', { ...none, lengthChanged: true, exercisesPending: true },
+      'Sessions are 20 min from Wed 9 Dec. Exercises arrive in a few minutes.'],
+    ['a new length with nothing left to rewrite', { ...none, lengthChanged: true },
+      'Sessions are 20 min from Wed 9 Dec.'],
   ])('%s', (_case, change, note) => {
-    expect(strengthChangeNote(change)).toBe(note);
+    expect(strengthChangeNote(change, 20)).toBe(note);
   });
 });
 

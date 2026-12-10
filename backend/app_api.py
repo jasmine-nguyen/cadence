@@ -335,12 +335,14 @@ def post_plan_resume(database: Database, request: Request) -> Response:
 
 
 def post_plan_strength_days(database: Database, request: Request) -> Response:
-    """Set her active plan's strength days a week (`{"strengthDays": n}`) and reply with the saved
-    `strengthDaysPerWeek` and `strengthChange` {added, removed, weeksShort, firstDay, exercisesPending}.
+    """Set her active plan's strength days a week and, optionally, its session length (`{"strengthDays": n,
+    "sessionMinutes"?: 20|30|45}`), and reply with the saved `strengthDaysPerWeek`, `strengthSessionMinutes` and
+    `strengthChange` {added, removed, weeksShort, firstDay, lengthChanged, exercisesPending}.
 
-    New days copy the plan's workout of their kind; a kind the plan has none for gets its exercises from the
-    plan-build Lambda (`exercisesPending`); if it can't start, the days stay saved without them (`--strength-only`
-    fills them). Refused with 409 and a `code` (nothing saved); errors never echo the input.
+    New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
+    days written for another length, get their exercises from the plan-build Lambda (`exercisesPending`; until then a
+    day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
+    (nothing saved); errors never echo the input.
     """
     body = request.body
     count = body.get("strengthDays") if isinstance(body, dict) else None
@@ -349,13 +351,15 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     user_id, now = request.user_id, datetime.now(timezone.utc)
     today = _user_today(database, user_id)
     try:
-        change = strength_schedule.change_strength_days(database, user_id, count, today, now)
+        change = strength_schedule.change_strength_days(database, user_id, count, today, now,
+                                                        session_minutes=body.get("sessionMinutes"))
     except strength_schedule.StrengthDaysError as error:
-        if error.code == "bad_count":
+        if error.code in ("bad_count", "bad_minutes"):
             return Response(400, {"error": "bad strength days"})
         return Response(409, {"error": "can't change strength days", "code": error.code})
     plan_id = change.pop("planId")
     pending = change.pop("fillNeeded")
+    minutes = change.pop("sessionMinutes")
     if pending:
         try:
             request.start_strength_fill(plan_id)
@@ -363,7 +367,8 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
             print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
                   file=sys.stderr)
             pending = False
-    return Response(200, {"strengthDaysPerWeek": count, "strengthChange": {**change, "exercisesPending": pending}})
+    return Response(200, {"strengthDaysPerWeek": count, "strengthSessionMinutes": minutes,
+                          "strengthChange": {**change, "exercisesPending": pending}})
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:

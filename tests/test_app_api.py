@@ -3422,7 +3422,9 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
                               start_strength_fill=starter)
 
     for body in ({"strengthDays": "2-secret"}, {"strengthDays": True}, {"strengthDays": 1.5}, {}, None,
-                 {"strengthDays": 3}):  # 4 run days leave room for 2 strength days at most
+                 {"strengthDays": 3},  # 4 run days leave room for 2 strength days at most
+                 {"strengthDays": 1, "sessionMinutes": 25}, {"strengthDays": 1, "sessionMinutes": "20-secret"},
+                 {"strengthDays": 1, "sessionMinutes": 30.0}, {"strengthDays": 1, "sessionMinutes": True}):
         refused = call(body)
         assert (refused.status, refused.body) == (400, {"error": "bad strength days"}), body  # never echoes it
 
@@ -3435,14 +3437,20 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     saved = call({"strengthDays": 1})
 
     assert saved.status == 200
-    assert saved.body == {"strengthDaysPerWeek": 1, "strengthChange": {
-        "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "exercisesPending": True}}
+    assert saved.body == {"strengthDaysPerWeek": 1, "strengthSessionMinutes": 30, "strengthChange": {
+        "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "lengthChanged": False,
+        "exercisesPending": True}}
     assert started == [plan_id]
 
     database.execute("UPDATE strength_workouts SET plan_json = ?", (json.dumps(sample_strength_workout()),))
     unchanged = call({"strengthDays": 1})
     assert unchanged.status == 200 and unchanged.body["strengthChange"]["exercisesPending"] is False
     assert started == [plan_id]  # every day already has its exercises: no job
+
+    shorter = call({"strengthDays": 1, "sessionMinutes": 20})
+    assert (shorter.body["strengthSessionMinutes"], shorter.body["strengthChange"]["lengthChanged"],
+            shorter.body["strengthChange"]["exercisesPending"]) == (20, True, True)
+    assert started == [plan_id, plan_id]  # its upcoming days were written for 30 min: the job rewrites them
 
     database.execute("UPDATE strength_workouts SET plan_json = NULL")
     tried = []

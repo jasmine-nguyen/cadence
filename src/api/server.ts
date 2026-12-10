@@ -474,6 +474,8 @@ export interface PlanReply {
   currentWeek: number;
   runDaysPerWeek: number;
   strengthDaysPerWeek: number;
+  /** Each strength session's length: 20, 30 or 45 minutes. */
+  strengthSessionMinutes: number;
   totals: {
     weeksDone: number;
     weeksTotal: number;
@@ -556,26 +558,30 @@ export interface StrengthChange {
   /** Plan weeks with too few free days for every strength day. */
   weeksShort: number;
   firstDay: string;
-  /** The new days' exercises are being written now. */
+  /** The session length changed: days from `firstDay` get sessions of the new length. */
+  lengthChanged: boolean;
+  /** New exercises (new days, or the new length) are being written now. */
   exercisesPending: boolean;
 }
 
-/** `POST /plan/strength-days`'s reply: the saved count and what changed. */
+/** `POST /plan/strength-days`'s reply: the saved count and session length, and what changed. */
 export interface StrengthDaysReply {
   strengthDaysPerWeek: number;
+  strengthSessionMinutes: number;
   strengthChange: StrengthChange;
 }
 
 /**
- * `POST /plan/strength-days`: sets the active plan's strength days a week; replies with what changed. A 409's
- * `code` says why it was refused (nothing saved).
+ * `POST /plan/strength-days`: sets the active plan's strength days a week and session length; replies with what
+ * changed. A 409's `code` says why it was refused (nothing saved).
  */
 export function setStrengthDays(
   strengthDays: number,
+  sessionMinutes: number,
 ): Promise<StrengthDaysReply> {
   return serverFetch<StrengthDaysReply>("/plan/strength-days", {
     method: "POST",
-    body: JSON.stringify({ strengthDays }),
+    body: JSON.stringify({ strengthDays, sessionMinutes }),
   });
 }
 

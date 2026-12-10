@@ -74,8 +74,17 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
             (user_id, plan_id, *run_days, *near, *seen_keys))
 
 
-# A plan's strength days still to send that have no exercises yet: the plan-build Lambda writes them.
-WITHOUT_EXERCISES_SQL = "plan_id = ? AND status = 'planned' AND plan_json IS NULL"
+def needs_workout_where(plan_id: str, rewrite_from: str | None = None) -> tuple[str, tuple]:
+    """A WHERE condition over `strength_workouts` matching the plan's planned days that need a GM2 workout: no
+    exercises yet, or, from `rewrite_from` (ISO; None: never), exercises written for another session length than the
+    plan's, on a date nothing was sent to the GM2 for yet. The plan-build Lambda writes them; until then a day keeps
+    its old workout. Done, past and sent days are never rewritten."""
+    if rewrite_from is None:
+        return "plan_id = ? AND status = 'planned' AND plan_json IS NULL", (plan_id,)
+    return ("plan_id = ? AND status = 'planned' AND (plan_json IS NULL OR (session_minutes !="
+            f" {plan_session_minutes_sql('strength_workouts.plan_id')} AND scheduled_date >= ?"
+            " AND NOT EXISTS (SELECT 1 FROM strength_pushes sent WHERE sent.user_id = strength_workouts.user_id"
+            " AND sent.scheduled_date = strength_workouts.scheduled_date)))", (plan_id, rewrite_from))
 
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,

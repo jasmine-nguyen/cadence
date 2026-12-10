@@ -333,6 +333,31 @@ def test_new_strength_days_copy_only_a_workout_written_for_the_plans_session_len
         " AND scheduled_date >= ?", (plan_id, FIRST_DAY))} == {20}
 
 
+# A new session length is saved on the plan; each upcoming day keeps its old workout until the fill job rewrites
+# it, and the job is needed only when a day from the earliest change day on holds a workout for another length
+# (today's day is past the change window, so it never counts).
+@pytest.mark.parametrize("day, session_minutes, length_changed, fill_needed", [
+    ("2026-12-09", 20, True, True),  # Wed 9's 30-min workout waits for a 20-min one
+    ("2026-12-07", 20, True, False),  # only today's day holds a 30-min workout: it stays
+    ("2026-12-09", 30, False, False),  # the same length: nothing to rewrite
+], ids=["upcoming_day_at_another_length", "only_todays_day_at_another_length", "same_length"])
+def test_a_new_session_length_is_saved_and_asks_for_upcoming_days_written_for_another_length(
+        backend_db, day, session_minutes, length_changed, fill_needed):
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)
+    database.batch([strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=UPPER,
+                                         plan_json="upper 30 min")])  # written for the default 30
+
+    change = change_strength_days(database, user_id, 1, TODAY, MONDAY_10AM, session_minutes=session_minutes)
+
+    assert (change["sessionMinutes"], change["lengthChanged"], change["fillNeeded"]) == (
+        session_minutes, length_changed, fill_needed)
+    assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_session_minutes": session_minutes}]
+    assert database.execute("SELECT plan_json FROM strength_workouts WHERE plan_id = ? AND scheduled_date = ?"
+                            " AND status = 'planned'", (plan_id, day)) == [{"plan_json": "upper 30 min"}]
+
+
 def _days_without_exercises(database, plan_id):
     return bool(database.execute("SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned'"
                                  " AND plan_json IS NULL", (plan_id,)))
