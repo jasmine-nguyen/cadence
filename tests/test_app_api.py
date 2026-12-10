@@ -3392,7 +3392,7 @@ def test_a_plan_build_refuses_an_infinite_or_absurd_weight_or_height(backend_db,
 STRENGTH_DAYS = "/plan" + "/strength-days"
 
 
-def test_post_plan_strength_days_maps_refusals_and_starts_the_exercises_job_only_when_days_need_them(
+def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_only_when_days_need_them(
         backend_db, monkeypatch):
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (runs on Tuesdays): the earliest change day is Tuesday 8 Dec.
     # The module's own tests cover each refusal and what a save writes; this covers the route's part only.
@@ -3411,8 +3411,7 @@ def test_post_plan_strength_days_maps_refusals_and_starts_the_exercises_job_only
     for body in ({"strengthDays": "2-secret"}, {"strengthDays": True}, {"strengthDays": 1.5}, {}, None,
                  {"strengthDays": 3}):  # 4 run days leave room for 2 strength days at most
         refused = call(body)
-        assert refused.status == 400, body
-        assert "secret" not in json.dumps(refused.body)
+        assert (refused.status, refused.body) == (400, {"error": "bad strength days"}), body  # never echoes it
 
     build_id = plan_generation_runs.start_run(database, sub, {}, monday_10am)
     building = call({"strengthDays": 1})
