@@ -3446,3 +3446,55 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     still_saved = call({"strengthDays": 1}, starter=_failing_starter(tried))
     assert tried == [plan_id]
     assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
+
+
+PLAN_PACE = "/plan" + "/pace"
+
+
+def test_a_pace_change_starts_the_coach_in_the_background_and_refuses_check_ins_builds_and_strength_changes_meanwhile(
+        backend_db, monkeypatch):
+    # Wednesday 25 Nov, plan week 2: Monday's and Tuesday's runs were missed (a check-in is due), next week is planned.
+    # The module's own tests cover the re-plan itself; this covers the routes and the refusals around them.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")] + [
+        workout_row(sub, plan_id, day=day) for day in ("2026-11-30", "2026-12-02", "2026-12-04")])
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def call(method, path, body=None):
+        return handle_request(database, method, path, _claims(sub), body, INVITED, start_pace_change=started.append)
+
+    for body in ({"progression": "sprint-secret", "maxRunMin": 30}, {"progression": "habit", "maxRunMin": 15},
+                 {"progression": "habit", "maxRunMin": True}, {"maxRunMin": 30}, None):
+        refused = call("POST", PLAN_PACE, body)
+        assert (refused.status, refused.body) == (400, {"error": "bad pace"}), body  # never echoes it
+    unchanged = call("POST", PLAN_PACE, {"progression": "balanced", "maxRunMin": None})  # the plan's own pace
+    assert (unchanged.status, unchanged.body["code"]) == (409, "unchanged")
+    assert started == []
+
+    first = call("POST", PLAN_PACE, {"progression": "habit", "maxRunMin": 40})
+    assert first.status == 202
+    assert first.body == {"id": first.body["id"], "status": "running"}
+    assert started == [first.body["id"]]
+    status = call("GET", PLAN_PACE)
+    assert status.status == 200
+    assert {key: status.body[key] for key in ("status", "progression", "maxRunMin")} == {
+        "status": "running", "progression": "habit", "maxRunMin": 40}
+
+    # While the coach works, a second pace change, a check-in and a strength-day change are refused.
+    again = call("POST", PLAN_PACE, {"progression": "goal_date", "maxRunMin": None})
+    assert (again.status, again.body) == (409, {"error": "can't change pace", "code": "pace_change_running"})
+    check = call("POST", CHECK_IN, {"reason": "busy"})
+    assert (check.status, check.body["code"]) == (409, "pace_change_running")
+    strength = call("POST", STRENGTH_DAYS, {"strengthDays": 1})
+    assert (strength.status, strength.body["code"]) == (409, "pace_change_running")
+    # And a build (here after the plan was finished by hand, so nothing else stops it).
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    build = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, INVITED,
+                           start_plan_generation=started.append)
+    assert (build.status, build.body) == (409, {"error": "pace change running"})
+    assert started == [first.body["id"]]
+    assert database.execute("SELECT id FROM check_ins") == []

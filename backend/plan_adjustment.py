@@ -155,6 +155,17 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
     return ask_claude(creds, lambda planner: planner.adjust_plan(situation), client)
 
 
+def workout_item(row: dict, start: date) -> dict:
+    """A saved run as the coach sees it: {workout_id, date, week (from the plan's `start`), session_type, title,
+    duration_min, run_min}, in whole minutes."""
+    minutes, run_minutes = planned_minutes(row), planned_run_minutes(row)
+    return {"workout_id": row["id"], "date": row["scheduled_date"],
+            "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
+            "session_type": row["session_type"] or row["type"], "title": row["title"],
+            "duration_min": round(minutes) if minutes is not None else 0,
+            "run_min": round(run_minutes) if run_minutes is not None else 0}
+
+
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
                     check_in: dict | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
@@ -184,11 +195,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         return plan_week(start, date.fromisoformat(day))
 
     def item(row: dict) -> dict:
-        minutes, run_minutes = planned_minutes(row), planned_run_minutes(row)
-        return {"workout_id": row["id"], "date": row["scheduled_date"], "week": week(row["scheduled_date"]),
-                "session_type": row["session_type"] or row["type"], "title": row["title"],
-                "duration_min": round(minutes) if minutes is not None else 0,
-                "run_min": round(run_minutes) if run_minutes is not None else 0}
+        return workout_item(row, start)
 
     def held_item(row: dict) -> dict:
         # A workout the planner can't change: only what the weekly rules need (its minutes for a habit plan's
@@ -454,42 +461,61 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
                      now: datetime, today: str, seen_strength_days: list[dict]) -> list[dict]:
     """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing), rolled back when the
-    nightly check saved one since Melbourne midnight or a check-in did since `now` (when the coach read the week).
+    nightly check saved one since Melbourne midnight or a check-in or pace change did since `now` (when the coach read
+    the week).
     Returns each change's {action, kind, from_date, date}."""
     statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today, seen_strength_days)
     if statements:
         database.batch([_fails_if_adjusted_since(
-            user_id, {"nightly": _melbourne_midnight(now), "check_in": now}), *statements])
+            user_id, {"nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now}), *statements])
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
+# A pace change's adjustment is an 'app_edit' (the only sources the table allows), told apart from her own app edits
+# by its link from `pace_changes`, saved in the same transaction as it.
+_PACE_CHANGE = "pace_change"
+
+
+def _adjusted_since_where(user_id: str, since_by_source: dict[str, datetime]) -> tuple[str, tuple]:
+    """A WHERE over `adjustments`: one of the user's saved at or after its source's time (`nightly`, `check_in`, or
+    `_PACE_CHANGE`), compared as UTC ISO text, like `created_at`."""
+    clauses, params = [], [user_id]
+    for source, since in since_by_source.items():
+        if source == _PACE_CHANGE:
+            clauses.append("(created_at >= ? AND id IN (SELECT adjustment_id FROM pace_changes"
+                           " WHERE user_id = ? AND adjustment_id IS NOT NULL))")
+            params += [utc_stamp(since), user_id]
+        else:
+            clauses.append("(source = ? AND created_at >= ?)")
+            params += [source, utc_stamp(since)]
+    return f"user_id = ? AND ({' OR '.join(clauses)})", tuple(params)
+
+
 def _adjustment_saved_since(database: Database, user_id: str, since: datetime, sources: tuple[str, ...]) -> bool:
-    """Whether an adjustment from one of `sources` was saved at or after `since` (compared as UTC ISO text, like
-    `created_at`)."""
-    stamp = utc_stamp(since)
-    return bool(database.execute(
-        f"SELECT id FROM adjustments WHERE user_id = ? AND source IN ({', '.join('?' * len(sources))})"
-        " AND created_at >= ? LIMIT 1", (user_id, *sources, stamp)))
+    """Whether an adjustment from one of `sources` (`_adjusted_since_where`'s) was saved at or after `since`."""
+    where, params = _adjusted_since_where(user_id, dict.fromkeys(sources, since))
+    return bool(database.execute(f"SELECT id FROM adjustments WHERE {where} LIMIT 1", params))
 
 
 def _fails_if_adjusted_since(user_id: str, since_by_source: dict[str, datetime]) -> tuple[str, tuple]:
     """The first statement of a coach save's `database.batch`: rolls the whole batch back when an adjustment from a
     source in `since_by_source` was saved at or after that source's time (it copies one such row with no `kind`,
     which the NOT NULL constraint refuses); otherwise it inserts nothing. Being a write, it reads under SQLite's
-    one-writer lock, so a check-in and the nightly check can't both pass it, as they can a read before the save."""
-    clauses = " OR ".join("(source = ? AND created_at >= ?)" for _ in since_by_source)
-    params = [value for source, since in since_by_source.items()
-              for value in (source, utc_stamp(since))]
+    one-writer lock, so two coach saves can't both pass it, as they can a read before the save."""
+    where, params = _adjusted_since_where(user_id, since_by_source)
     return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
             " SELECT id, user_id, plan_id, source, NULL, reason, used_ai, created_at FROM adjustments"
-            f" WHERE user_id = ? AND ({clauses}) LIMIT 1", (user_id, *params))
+            f" WHERE {where} LIMIT 1", params)
+
+
+# The coach changes that count as "the plan already changed today" for a check-in and a pace change.
+_DAYTIME_SOURCES = ("nightly", "check_in", _PACE_CHANGE)
 
 
 def not_adjusted_tonight_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
-    """`adjusted_tonight` inside a check-in's save: put it first in the batch, which it rolls back when the nightly
-    check or a check-in saved an adjustment since Melbourne midnight of `now`'s day."""
-    midnight = _melbourne_midnight(now)
-    return _fails_if_adjusted_since(user_id, {"nightly": midnight, "check_in": midnight})
+    """`adjusted_tonight` inside a check-in's or pace change's save: put it first in the batch, which it rolls back
+    when the nightly check, a check-in or a pace change saved an adjustment since Melbourne midnight of `now`'s day."""
+    return _fails_if_adjusted_since(user_id, dict.fromkeys(_DAYTIME_SOURCES, _melbourne_midnight(now)))
 
 
 def _melbourne_midnight(now: datetime) -> datetime:
@@ -497,9 +523,10 @@ def _melbourne_midnight(now: datetime) -> datetime:
 
 
 def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
-    """Whether the nightly check or a missed-runs check-in already saved an adjustment since midnight (Melbourne)
-    of `now`'s day. The check-in's guard: it can't start or save once the plan changed that day."""
-    return _adjustment_saved_since(database, user_id, _melbourne_midnight(now), ("nightly", "check_in"))
+    """Whether the nightly check, a missed-runs check-in or a pace change already saved an adjustment since midnight
+    (Melbourne) of `now`'s day. The check-in's and pace change's guard: neither can start or save once the plan
+    changed that day."""
+    return _adjustment_saved_since(database, user_id, _melbourne_midnight(now), _DAYTIME_SOURCES)
 
 
 def nightly_adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
@@ -554,12 +581,12 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
     asked_on_break = "return_from_break" in situation  # once per resume: a valid "no change" isn't asked again
-    # A check-in can save while the coach answers (minutes): the first one saved wins. `now` was taken before
-    # build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
+    # A check-in or pace change can save while the coach answers (minutes): the first one saved wins. `now` was taken
+    # before build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
     # second counts as a mid-answer conflict: the cautious choice. A check-in from earlier today doesn't.
     def adjusted_meanwhile() -> bool:
         return nightly_adjusted_tonight(database, user_id, now) or _adjustment_saved_since(
-            database, user_id, now, ("nightly", "check_in"))
+            database, user_id, now, _DAYTIME_SOURCES)
 
     if adjusted_meanwhile():
         if asked_on_break:

@@ -5,12 +5,13 @@ Seam: `check_new_plan(reply, goal)` and `check_adjustment(reply, situation)`, wh
 problems (empty when the reply passes).
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from backend.plan_validation import (
-    check_adjustment, check_check_in, check_new_plan, check_reschedule, check_strength_workout, strength_focus,
+    check_adjustment, check_check_in, check_new_plan, check_pace_change, check_reschedule, check_strength_workout,
+    strength_focus,
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.workout_detail import SKIP_REASONS
@@ -1531,3 +1532,91 @@ def test_a_habit_plans_coach_is_never_told_the_plan_rises_10_percent():
     assert any(problem in found for found in problems), problems
     assert not any("10% a week" in found for found in problems), problems
     assert any("5%" in found for found in problems), problems
+
+
+# A pace change on Wed 25 Nov, in week 2 of a plan from Mon 16 Nov to Sun 13 Dec: weeks 3-4 re-planned from Mon 30 Nov
+# at Go gently under a 40-min cap, after this week's 4 runs of 30 running minutes (120); an upper-body day on Tue 1 Dec.
+PACE_RUN_DAYS = (0, 2, 4, 6)  # Mon, Wed, Fri, Sun
+PACE_SITUATION = {
+    "today": "2026-11-25", "plan_start_date": "2026-11-16", "replan_from": "2026-11-30", "first_week": 3,
+    "last_day": "2026-12-13", "target_date": "2026-12-13", "allowed_goal_shift_days": [0, 7, 14],
+    "progression": {"name": "habit", "max_run_min": 40},
+    "this_week": {"week_total_min": 120, "week_total_run_min": 120, "longest_run_min": 30, "longest_run_run_min": 30},
+    "weekly_split": {"run_days": 4, "strength_days": 1},
+    "strength_days": [{"date": "2026-12-01", "week": 3, "session_type": "strength",
+                       "title": "Upper body & core strength"}],
+    "skipped_dates": [], "added_run_dates": [],
+    "runs_before_replan": [{"date": "2026-11-27", "session_type": "run"}, {"date": "2026-11-29", "session_type": "run"}],
+}
+BALANCED = {"name": "balanced", "max_run_min": None}
+
+
+def _pace_reply(run_min=(25, 25), shift=0, drop=()) -> dict:
+    """Weeks from 3 (plus the shift's), 4 easy runs a week of `run_min[i]` running minutes each (walks: 10 more),
+    without the dates in `drop`."""
+    run_min = tuple(run_min) + (run_min[-1],) * int(shift / 7)
+    mondays = [date(2026, 11, 30) + timedelta(weeks=index) for index in range(len(run_min))]
+    workouts = [easy_run_workout(monday + timedelta(days=offset), index + 3, minutes)
+                for index, (monday, minutes) in enumerate(zip(mondays, run_min)) for offset in PACE_RUN_DAYS
+                if (monday + timedelta(days=offset)).isoformat() not in drop]
+    weeks = [{"week": index + 3, "title": "Gentle week", "phase": "build", "deload": False,
+              "weekly_run_min": minutes * 4, "focus": "Settle in"} for index, minutes in enumerate(run_min)]
+    return {"weeks": weeks, "workouts": workouts, "goal_shift_days": shift, "summary": "Gentler weeks."}
+
+
+def _with_workout(reply: dict, index: int, **fields) -> dict:
+    workouts = [dict(w) for w in reply["workouts"]]
+    workouts[index].update(fields)
+    return dict(reply, workouts=sorted(workouts, key=lambda w: w["date"]))
+
+
+PACE_CASES = {
+    "gentler_weeks": (_pace_reply(), PACE_SITUATION, True),
+    # Weeks a goal shift adds hold runs only; the split only caps strength days, so none is fine.
+    "a_shift_adds_a_week_of_runs_without_strength": (_pace_reply(shift=7), PACE_SITUATION, True),
+    "shift_not_allowed_without_a_goal_date": (
+        _pace_reply(shift=7), dict(PACE_SITUATION, allowed_goal_shift_days=[0]), "goal_shift_days 7 must be one of 0"),
+    "weeks_not_from_the_first_replanned_week": (_pace_reply(), dict(PACE_SITUATION, first_week=1),
+                                                "weeks must be numbered 1 to 4"),
+    "a_run_this_week": (_with_workout(_pace_reply(), 0, date="2026-11-28", week=2), PACE_SITUATION,
+                        "2026-11-28: outside the weeks to re-plan"),
+    "a_run_past_the_goal_date": (_with_workout(_pace_reply(), 7, date="2026-12-14", week=5), PACE_SITUATION,
+                                 "2026-12-14: outside the weeks to re-plan"),
+    "a_strength_day": (_with_workout(_pace_reply(), 1, session_type="strength"), PACE_SITUATION,
+                       "2026-12-02: runs only"),
+    "on_a_skipped_day": (_pace_reply(), dict(PACE_SITUATION, skipped_dates=["2026-12-02"]),
+                         "2026-12-02: she skipped it or added her own run"),
+    "on_an_added_run_day": (_pace_reply(), dict(PACE_SITUATION, added_run_dates=["2026-12-04"]),
+                            "2026-12-04: she skipped it or added her own run"),
+    # A skipped day counts as one of its week's runs: three more fill the week (and week 4 rises 5% from their 75).
+    "a_skipped_day_counts_for_the_split": (_pace_reply(run_min=(25, 19), drop=("2026-12-02",)),
+                                           dict(PACE_SITUATION, skipped_dates=["2026-12-02"]), True),
+    "a_run_short_in_a_full_week": (_pace_reply(drop=("2026-12-02",)), PACE_SITUATION, "week 3: 3 run days"),
+    "on_her_strength_day": (_with_workout(_pace_reply(), 1, date="2026-12-01"), PACE_SITUATION,
+                            "2026-12-01: more than one workout"),
+    "next_to_a_leg_day": (_pace_reply(), dict(PACE_SITUATION, strength_days=[
+        {"date": "2026-12-01", "week": 3, "session_type": "strength", "title": "Legs and glutes"}]),
+        "2026-12-01: leg strength next to a run day"),
+    "three_in_a_row_with_the_runs_before": (_pace_reply(), dict(PACE_SITUATION, runs_before_replan=[
+        {"date": "2026-11-28", "session_type": "run"}, {"date": "2026-11-29", "session_type": "run"}]),
+        "2026-11-28: three run days in a row"),
+    "over_the_new_cap": (_pace_reply(run_min=(25, 31)), PACE_SITUATION, "41 min; runs are at most 40 min"),
+    # Habit: week 3 is a hold week, so no more than this week's 120 running minutes (124 is within 5%).
+    "a_hold_week_after_this_week": (_pace_reply(run_min=(31, 31)), PACE_SITUATION,
+                                    "week 3: 124 run min; a hold week, at most the week before's 120"),
+    # Speeding up to balanced: at most 10% on this week's 120 (132), then 10% a week.
+    "faster_within_10_percent_of_this_week": (_pace_reply(run_min=(33, 36)),
+                                              dict(PACE_SITUATION, progression=BALANCED), True),
+    "faster_over_10_percent_of_this_week": (_pace_reply(run_min=(35, 35)), dict(PACE_SITUATION, progression=BALANCED),
+                                            "week 3: 140 run min after 120; over the 10% rule"),
+}
+
+
+@pytest.mark.parametrize("reply, situation, expected", PACE_CASES.values(), ids=PACE_CASES)
+def test_a_pace_changes_weeks_keep_to_the_new_pace_from_this_week_and_leave_her_days_alone(reply, situation, expected):
+    problems = check_pace_change(reply, situation)
+
+    if expected is True:
+        assert problems == []
+    else:
+        assert any(expected in found for found in problems), problems

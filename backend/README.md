@@ -718,6 +718,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
+| `POST /plan/pace` (`{"progression", "maxRunMin"}`), `GET /plan/pace` (see Pace change below) | to come (app slice) | CAD-134 (server built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204), `POST /me/push-token/forget` (`{"token": "ExponentPushToken[...]"}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
@@ -767,7 +768,8 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
 - `POST /check-in/dismiss` ("I'm fine" or ✕): saves a dismissal, so these misses stop counting. 200 `{checkIn}`.
 - `POST /check-in` with her reason: 202 `{id, status: running}` and starts the `cadence-plan-generation` Lambda
   with `{"check_in_id": ...}` only. 400 on a bad reason; 409 `{error, code}` with `code` `not_due`,
-  `adjusted_tonight` (a nightly or check-in change saved since Melbourne midnight), `plan_building` or `running`;
+  `adjusted_tonight` (a nightly, check-in or pace change saved since Melbourne midnight), `plan_building`,
+  `pace_change_running` or `running`;
   503 if the Lambda can't be started. `POST /plan/generate` is refused with 409 while a check-in runs.
 - The worker (`run_check_in`) re-checks that the plan wasn't changed tonight and is still the same plan, asks
   Claude once (`backend/prompts/check_in.md` after the nightly rules; one retry), checks the reply
@@ -794,6 +796,35 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   asks the coach when the night is flagged (recovery, cycle, a miss or skip) and sees the changed plan.
 - Her reason is health data: it's sent to Claude only, never in a reply or a log.
 - **Cost:** one paid Opus call per check-in, two if the first reply fails the checks.
+
+**Pace change** (`backend/pace_change.py`, `pace_changes` table, migration 0028). She changes her active plan's
+pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans the weeks from next Monday.
+
+- `POST /plan/pace` (`{"progression": "habit" | "balanced" | "goal_date", "maxRunMin": 20-180 | null}`, both
+  keys needed): 202 `{id, status: running}` and starts the `cadence-plan-generation` Lambda with
+  `{"pace_change_id": ...}` only. 400 `bad pace` (never echoed); 409 `{error: "can't change pace", code}` with
+  `code` `pace_change_running`, `no_active_plan` (none or paused), `unchanged`, `adjusted_tonight` (a nightly,
+  check-in or pace change saved since Melbourne midnight), `plan_building`, `check_in_running` or `no_weeks_ahead`;
+  503 if the Lambda can't be started.
+- `GET /plan/pace`: her newest `{id, status: running | done | failed, progression, maxRunMin, fromDate?,
+  before?: {weekRunMin}, after?: {weekRunMin}, goalShiftDays?, newTargetDate?}` (this week's and the first
+  re-planned week's planned running minutes), or `{status: none}`.
+- While one runs, `POST /check-in` and `POST /plan/strength-days` are refused with code `pace_change_running` and
+  `POST /plan/generate` with `pace change running`. Pausing isn't: the worker then saves nothing.
+- The worker (`run_pace_change`) claims the row once, asks Claude once (`plan_generation.md` then
+  `pace_change.md`; one retry), and checks the reply (`check_pace_change`): runs only, from next Monday to the goal
+  date (or the plan's last Sunday), the plan's own week numbers, the split, her strength, skipped and added-run days
+  left alone, the new cap, and the new progression's weekly rise from this plan week's planned running minutes (no
+  deload rebound; habit's hold weeks are the plan's weeks 3, 6, 9…), so speeding up never jumps. On a plan with a
+  goal date the coach may move it 7 or 14 days when the slower pace can't reach it; the added weeks hold runs only.
+- One transaction: the day's guard (`not_adjusted_tonight_guard`), every planned run from next Monday replaced
+  under one `app_edit`/`reschedule` adjustment (AI used; `replace_all_or_fail`, so a run she skipped or moved
+  meanwhile rolls it back), the new runs, `plan_weeks` upserted with the coach's names, `plans.progression` /
+  `max_run_min` (and `target_date` / `weeks_total` when moved), `pace_changes.adjustment_id`, and a strength-day
+  clash guard. That link is how "already changed today" sees a pace change (the source can only be `app_edit`).
+  Then COROS is synced (a failure still ends done). Strength days stay on their dates. Like a check-in, it doesn't
+  stop that night's coach.
+- **Cost:** one paid Opus call per pace change, two if the first reply fails the checks.
 
 **`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's (or her added) planned,
 done, missed or skipped runs as `{id, title, date, sessionType, status, skipReason, minutes, distanceKm,

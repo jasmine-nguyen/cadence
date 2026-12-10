@@ -208,6 +208,37 @@ def test_a_check_in_saves_nothing_when_the_nightly_check_saves_between_its_last_
     assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
+def test_a_check_in_saves_nothing_once_a_pace_change_saved_even_before_that_pace_change_is_marked_done(
+        backend_db, monkeypatch):
+    # The pace change's save links its adjustment in the same transaction; its 'done' comes later. The link is enough.
+    database, user_id, plan_id, ids = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    real_week_runs, pace_saved = check_in._coming_week_runs, []
+
+    def pace_change_saves_first(*args):  # between the check-in's re-check and its save
+        if not pace_saved:
+            adjustment_id, stamp = new_id(), datetime.now(timezone.utc).isoformat(timespec="seconds")
+            database.batch([
+                ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+                 " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Pace changed', 1, ?)",
+                 (adjustment_id, user_id, plan_id, stamp)),
+                ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at,"
+                 " updated_at) VALUES (?, ?, ?, 'running', 'habit', ?, ?, ?)",
+                 (new_id(), user_id, plan_id, adjustment_id, stamp, stamp))])
+            pace_saved.append(True)
+        return real_week_runs(*args)
+
+    monkeypatch.setattr(check_in, "_coming_week_runs", pace_change_saves_first)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
+                          client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
+
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
+    assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
+    assert _status(database, check_in_id) == "failed"
+
+
 def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_coach_was_answering(
         backend_db, monkeypatch, capsys):
     # Her skip is the newer decision: the coach's removal of that run isn't saved over it.

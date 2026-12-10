@@ -146,6 +146,11 @@ def _start_check_in(check_in_id: str) -> None:
     _start_worker({"check_in_id": check_in_id})
 
 
+def _start_pace_change(pace_change_id: str) -> None:
+    """Start a pace change re-plan on the plan build Lambda without waiting for it: the payload holds the id only."""
+    _start_worker({"pace_change_id": pace_change_id})
+
+
 def _start_strength_fill(plan_id: str) -> None:
     """Start writing a plan's missing strength exercises on the plan build Lambda: the payload holds the plan id
     only."""
@@ -238,6 +243,7 @@ def api_handler(event, context):
             check_login=_check_login,
             creds_key=secrets_.get("CADENCE_CREDS_KEY", ""),
             start_strength_fill=_start_strength_fill,
+            start_pace_change=_start_pace_change,
         )
     except (TursoError, SecretsError, sqlite3.Error, AccountLoginsError) as error:
         # the type only: the error's text may hold SQL or response details
@@ -291,9 +297,10 @@ def reminder_handler(event, context):
 
 def plan_generation_handler(event, context):
     """One plan build the app started (`{"run_id": ...}`), one missed-runs check-in re-plan (`{"check_in_id": ...}`),
-    or the exercises for strength days she added (`{"strength_fill_plan_id": ...}`). Progress and outcome go on the
-    run's or check-in's row; logs are fixed text."""
-    from backend import plan_generation  # here, so the API's cold start skips COROS and Claude
+    one pace change re-plan (`{"pace_change_id": ...}`), or the exercises for strength days she added
+    (`{"strength_fill_plan_id": ...}`). Progress and outcome go on the run's, check-in's or pace change's row; logs
+    are fixed text."""
+    from backend import pace_change, plan_generation  # here, so the API's cold start skips COROS and Claude
     from backend.coros_client import MELBOURNE
 
     def run_worker(work, id_: str) -> dict:
@@ -307,8 +314,8 @@ def plan_generation_handler(event, context):
 
         check_in.run_check_in(*args)
 
-    jobs = (("check_in_id", run_check_in), ("strength_fill_plan_id", plan_generation.fill_strength_days),
-            ("run_id", plan_generation.run_generation))
+    jobs = (("check_in_id", run_check_in), ("pace_change_id", pace_change.run_pace_change),
+            ("strength_fill_plan_id", plan_generation.fill_strength_days), ("run_id", plan_generation.run_generation))
     for key, work in jobs:
         id_ = event.get(key) if isinstance(event, dict) else None
         if isinstance(id_, str) and id_:

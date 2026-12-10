@@ -126,7 +126,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0017_create_exercise_catalog.sql, 0018_add_benchmark_distance_to_workouts.sql,"
         " 0019_create_strength_workouts.sql, 0020_create_strength_pushes.sql, 0021_create_account_logins.sql,"
         " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql,"
-        " 0025_add_progression_to_plans.sql",
+        " 0025_add_progression_to_plans.sql, 0028_create_pace_changes.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -438,6 +438,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0023_add_heart_rate_to_users.sql",
         "0024_create_push_tokens.sql",
         "0025_add_progression_to_plans.sql",
+        "0028_create_pace_changes.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -703,7 +704,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         "0017_create_exercise_catalog.sql", "0018_add_benchmark_distance_to_workouts.sql",
         "0019_create_strength_workouts.sql", "0020_create_strength_pushes.sql", "0021_create_account_logins.sql",
         "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql",
-        "0025_add_progression_to_plans.sql"]
+        "0025_add_progression_to_plans.sql", "0028_create_pace_changes.sql"]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [

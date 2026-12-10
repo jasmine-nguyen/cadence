@@ -1,0 +1,264 @@
+"""Changing a plan's pace midway (`backend/pace_change.py`): the background re-plan at a new progression and run cap.
+
+Seam: `start_pace_change(database, user_id, progression, max_run_min, today, now)` records a running pace change,
+then `run_pace_change(database, secrets, pace_change_id, today, client=...)` asks the coach and saves its weeks.
+Only the system boundaries are faked: the Claude client and coros-mcp. The app's addresses are covered in
+tests/test_app_api.py.
+"""
+
+import json
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from backend import pace_change, plan_generation_runs
+from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
+from tests.support.core_rows import (
+    new_id, running_check_in_row, save_adjustment, seed_user_with_plan, strength_workout_row, workout_row,
+)
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall
+from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
+from tests.support.plan_replies import easy_run_workout
+
+CREDS = dict(SECRET_WITH_OLD_LOGINS, CLAUDE_API_KEY="sk-test-not-real")
+# Wednesday 25 Nov, plan week 2 (the plan starts Mon 16 Nov); 12:00 in Melbourne. The re-plan starts Mon 30 Nov.
+WEDNESDAY = date(2026, 11, 25)
+WEDNESDAY_NOON = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+RUN_OFFSETS = (0, 2, 4, 6)  # Mon, Wed, Fri, Sun
+
+
+def _run_days(monday: date) -> list[str]:
+    return [(monday + timedelta(days=offset)).isoformat() for offset in RUN_OFFSETS]
+
+
+THIS_WEEK = _run_days(date(2026, 11, 23))
+OLD_WEEKS_AHEAD = _run_days(date(2026, 11, 30)) + _run_days(date(2026, 12, 7))
+
+
+def _seeded(backend_db):
+    """A balanced 4-week plan to Sun 13 Dec with no run cap: 4 runs a week of 30 running minutes (this week's Monday
+    done), one upper-body strength day on Tue 1 Dec; her COROS login is stored."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, weeks_total=4, target_date="2026-12-13",
+                                           progression="balanced", strength_days_per_week=1)
+    store_login(database, user_id, "coros", STORED_COROS)
+    ids = {day: new_id() for day in THIS_WEEK + OLD_WEEKS_AHEAD}
+    database.batch([
+        workout_row(user_id, plan_id, day=day, workout_id=ids[day], status="done" if day == THIS_WEEK[0] else "planned",
+                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800, session_type="easy_run",
+                    coros_name="Cadence · Easy run · 30 min")
+        for day in THIS_WEEK + OLD_WEEKS_AHEAD
+    ])
+    strength_id = new_id()
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-12-01", focus="upper_core",
+                                         title="Upper body & core strength", strength_id=strength_id)])
+    return database, user_id, plan_id, ids, strength_id
+
+
+def _gentler_reply() -> dict:
+    """Go gently under a 40-min cap: 25 running minutes a run (35 min with the walks), so weeks 3-5 hold at
+    100 running minutes after this week's 120, and the goal date moves one week later to Sun 20 Dec."""
+    weeks = [{"week": week, "title": f"Gentle week {week}", "phase": "build", "deload": False,
+              "weekly_run_min": 100, "focus": "Settle into the habit"} for week in (3, 4, 5)]
+    workouts = [easy_run_workout(date.fromisoformat(day), week, 25)
+                for week, monday in ((3, date(2026, 11, 30)), (4, date(2026, 12, 7)), (5, date(2026, 12, 14)))
+                for day in _run_days(monday)]
+    return {"weeks": weeks, "workouts": workouts, "goal_shift_days": 7,
+            "summary": "Gentler weeks from Monday; the goal date moves a week."}
+
+
+def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_and_updates_the_watch(
+        backend_db, monkeypatch):
+    # She switches a balanced plan to Go gently with a 40-min cap; the slower pace needs one more week.
+    database, user_id, plan_id, ids, strength_id = _seeded(backend_db)
+    coros_fake = FakeCorosCalendar()
+    coros_fake.install(monkeypatch)
+    client = FakeClient(text=json.dumps(_gentler_reply()))
+
+    pace_change_id, refusal = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    assert (refusal, bool(pace_change_id)) == (None, True)
+    assert pace_change.latest_pace_change(database, user_id, WEDNESDAY_NOON)["status"] == "running"
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
+
+    assert len(client.calls) == 1
+    # One AI change from the app, linked from the pace change.
+    [adjustment] = database.execute("SELECT id, source, kind, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
+    assert (adjustment["source"], adjustment["kind"], adjustment["used_ai"]) == ("app_edit", "reschedule", 1)
+    [record] = database.execute("SELECT status, adjustment_id FROM pace_changes WHERE id = ?", (pace_change_id,))
+    assert (record["status"], record["adjustment_id"]) == ("done", adjustment["id"])
+
+    # This week never changes; every old run from Monday is replaced (never edited) by the coach's new weeks.
+    rows = database.execute("SELECT id, scheduled_date, status, adjustment_id FROM workouts WHERE plan_id = ?",
+                            (plan_id,))
+    assert {(r["scheduled_date"], r["status"]) for r in rows if r["id"] in (ids[d] for d in THIS_WEEK)} == {
+        (THIS_WEEK[0], "done"), *((day, "planned") for day in THIS_WEEK[1:])}
+    assert {ids[day] for day in OLD_WEEKS_AHEAD} == {r["id"] for r in rows if r["status"] == "replaced"}
+    new_runs = [r for r in rows if r["id"] not in ids.values()]
+    assert sorted(r["scheduled_date"] for r in new_runs) == (
+        OLD_WEEKS_AHEAD + _run_days(date(2026, 12, 14)))
+    assert {(r["status"], r["adjustment_id"]) for r in new_runs} == {("planned", adjustment["id"])}
+
+    # The plan now runs at the new pace and cap, one week longer, with the coach's week names.
+    [plan] = database.execute("SELECT progression, max_run_min, target_date, weeks_total FROM plans WHERE id = ?",
+                              (plan_id,))
+    assert dict(plan) == {"progression": "habit", "max_run_min": 40, "target_date": "2026-12-20", "weeks_total": 5}
+    titles = database.execute("SELECT week, title FROM plan_weeks WHERE plan_id = ? ORDER BY week", (plan_id,))
+    assert [(w["week"], w["title"]) for w in titles if w["week"] >= 3] == [
+        (3, "Gentle week 3"), (4, "Gentle week 4"), (5, "Gentle week 5")]
+
+    # Strength days stay where they were.
+    [strength] = database.execute("SELECT scheduled_date, status FROM strength_workouts WHERE id = ?", (strength_id,))
+    assert (strength["scheduled_date"], strength["status"]) == ("2026-12-01", "planned")
+
+    # The watch holds the coming week's runs: this week's rest, then the new Monday and Wednesday.
+    assert sorted(str(call["happen_day"]) for call in coros_fake.add_calls) == [
+        "20261127", "20261129", "20261130", "20261202"]
+
+    latest = pace_change.latest_pace_change(database, user_id, WEDNESDAY_NOON)
+    assert {key: latest.get(key) for key in ("status", "progression", "maxRunMin", "goalShiftDays", "newTargetDate")} \
+        == {"status": "done", "progression": "habit", "maxRunMin": 40, "goalShiftDays": 7,
+            "newTargetDate": "2026-12-20"}
+
+
+def _nothing_saved(database, plan_id, ids):
+    """The plan as seeded: no adjustment, every old run still planned (or done), still balanced with no cap."""
+    assert database.execute("SELECT id FROM adjustments") == []
+    rows = database.execute("SELECT id, status FROM workouts WHERE plan_id = ?", (plan_id,))
+    assert {r["id"] for r in rows} == set(ids.values())
+    [plan] = database.execute("SELECT progression, max_run_min, target_date FROM plans WHERE id = ?", (plan_id,))
+    assert dict(plan) == {"progression": "balanced", "max_run_min": None, "target_date": "2026-12-13"}
+
+
+def _status(database, pace_change_id):
+    return database.execute("SELECT status FROM pace_changes WHERE id = ?", (pace_change_id,))[0]["status"]
+
+
+REFUSALS = {
+    "unchanged": lambda database, user_id, plan_id: None,  # asked for the plan's own pace below
+    "pace_change_running": lambda database, user_id, plan_id: pace_change.start_pace_change(
+        database, user_id, "goal_date", None, WEDNESDAY, WEDNESDAY_NOON),
+    "no_active_plan": lambda database, user_id, plan_id: database.execute(
+        "UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,)),
+    "adjusted_tonight": lambda database, user_id, plan_id: save_adjustment(
+        database, user_id, plan_id, "nightly", WEDNESDAY_NOON - timedelta(hours=1)),
+    "plan_building": lambda database, user_id, plan_id: plan_generation_runs.start_run(
+        database, user_id, {}, WEDNESDAY_NOON),
+    "check_in_running": lambda database, user_id, plan_id: database.execute(
+        *running_check_in_row(user_id, plan_id, WEDNESDAY_NOON)),
+    "no_weeks_ahead": lambda database, user_id, plan_id: database.execute(
+        "UPDATE workouts SET status = 'skipped' WHERE plan_id = ? AND scheduled_date >= '2026-11-30'", (plan_id,)),
+}
+
+
+@pytest.mark.parametrize("code, setup", REFUSALS.items(), ids=REFUSALS)
+def test_a_pace_change_is_refused_with_its_code_and_nothing_started(backend_db, code, setup):
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+    setup(database, user_id, plan_id)
+    before = database.execute("SELECT id FROM pace_changes")
+    pace = ("balanced", None) if code == "unchanged" else ("habit", 40)
+
+    assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY, WEDNESDAY_NOON) == (None, code)
+    assert database.execute("SELECT id FROM pace_changes") == before
+
+
+def test_a_pace_change_still_running_past_the_worker_limit_has_stopped_and_frees_the_next_start(backend_db):
+    database, user_id, _, _, _ = _seeded(backend_db)
+    stopped, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    later = WEDNESDAY_NOON + plan_generation_runs.STALE_AFTER + timedelta(minutes=1)
+
+    assert pace_change.latest_pace_change(database, user_id, later)["status"] == "failed"
+    assert pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, later)[1] is None
+
+
+def _skip_a_run_ahead(database, user_id, plan_id):
+    database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE plan_id = ?"
+                     " AND scheduled_date = '2026-12-02'", (plan_id,))
+
+
+def _add_a_leg_day_between_runs(database, user_id, plan_id):
+    database.execute(*strength_workout_row(user_id, plan_id, day="2026-12-03"))
+
+
+def _pause(database, user_id, plan_id):
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
+
+
+def _nightly_saves(database, user_id, plan_id):
+    save_adjustment(database, user_id, plan_id, "nightly", datetime.now(timezone.utc))
+
+
+MEANWHILE = {"she_skips_a_run_it_replaces": _skip_a_run_ahead, "she_adds_a_leg_day_next_to_its_runs":
+             _add_a_leg_day_between_runs, "she_pauses": _pause, "the_nightly_coach_saves": _nightly_saves}
+
+
+@pytest.mark.parametrize("edit", MEANWHILE.values(), ids=MEANWHILE)
+def test_a_pace_change_saves_nothing_when_the_plan_changes_while_the_coach_answers(backend_db, monkeypatch, edit):
+    # Her edit (or the night's change) is the newer decision: the re-plan isn't saved over it.
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    client = RunsDuringCall(lambda: edit(database, user_id, plan_id), json.dumps(_gentler_reply()))
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
+
+    assert _status(database, pace_change_id) == "failed"
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'app_edit'") == []
+    assert database.execute("SELECT id FROM workouts WHERE adjustment_id IS NOT NULL") == []
+    assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "balanced"
+
+
+def test_a_pace_change_saves_nothing_when_the_coachs_reply_fails_its_checks(backend_db, monkeypatch):
+    database, user_id, plan_id, ids, _ = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    too_long = dict(_gentler_reply(), workouts=[dict(w, blocks=w["blocks"] * 2) for w in _gentler_reply()["workouts"]])
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=FakeClient(text=json.dumps(too_long)))
+
+    assert _status(database, pace_change_id) == "failed"
+    _nothing_saved(database, plan_id, ids)
+
+
+def test_a_pace_change_event_delivered_twice_asks_the_coach_once(backend_db, monkeypatch):
+    database, user_id, _, _, _ = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    client = FakeClient(text=json.dumps(_gentler_reply()))
+
+    for _ in range(2):
+        pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
+
+    assert (len(client.calls), _status(database, pace_change_id)) == (1, "done")
+    assert len(database.execute("SELECT id FROM adjustments")) == 1
+
+
+def test_a_pace_change_whose_watch_update_fails_still_ends_done_with_its_weeks_saved(backend_db, monkeypatch):
+    # The re-plan is saved before the COROS sync; the nightly check puts it on the watch later.
+    from backend import calendar_sync
+
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+
+    def coros_down(*args, **kwargs):
+        raise ConnectionError("teamapi.coros.com unreachable")
+
+    monkeypatch.setattr(calendar_sync, "sync_calendar", coros_down)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
+                                client=FakeClient(text=json.dumps(_gentler_reply())))
+
+    assert _status(database, pace_change_id) == "done"
+    assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "habit"
+
+
+def test_a_pace_change_saved_today_stops_another_one_starting_that_day(backend_db, monkeypatch):
+    database, user_id, _, _, _ = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
+                                client=FakeClient(text=json.dumps(_gentler_reply())))
+    later = datetime.now(timezone.utc)
+
+    assert pace_change.start_pace_change(database, user_id, "goal_date", None, WEDNESDAY, later) == (
+        None, "adjusted_tonight")

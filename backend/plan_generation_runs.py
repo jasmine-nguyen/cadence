@@ -26,6 +26,7 @@ _STALE_ENDINGS = {
     "plan_generation_runs": "status = CASE WHEN step = 'syncing' THEN 'done' ELSE 'failed' END,"
                             " watch_synced = CASE WHEN step = 'syncing' THEN 0 END",
     "check_ins": "status = 'failed'",
+    "pace_changes": "status = 'failed'",
 }
 
 

@@ -191,6 +191,12 @@ def shift_planned_workouts_statements(database: Database, user_id: str, plan_id:
     return statements, [day for _, day in kept]
 
 
+def move_goal_date_statement(plan_id: str, weeks: int, new_target: str) -> tuple[str, tuple]:
+    """The plan's goal date moved to `new_target` and its length `weeks` whole weeks longer (a check-in's restart
+    weeks, a slower pace), as a statement for `database.batch`."""
+    return ("UPDATE plans SET target_date = ?, weeks_total = weeks_total + ? WHERE id = ?", (new_target, weeks, plan_id))
+
+
 def plan_week(start: date, day: date) -> int:
     """The plan week `day` falls in, week 1 being the 7 days from `start`; 0 or less before the plan starts."""
     return (day - start).days // 7 + 1
@@ -333,9 +339,9 @@ def planned_run_minutes(row: dict) -> float | None:
 
 
 def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str, plan_id: str, kind: str,
-                        reason: str, created_at: str) -> list[tuple[str, tuple]]:
+                        reason: str, created_at: str, used_ai: bool = False) -> list[tuple[str, tuple]]:
     """Two statements for `database.batch`: mark every one of `workout_ids` replaced, then save the app's
-    adjustment (source 'app_edit', no AI).
+    adjustment (source 'app_edit'; `used_ai` for a coach change she asked for, e.g. a pace change).
 
     All or nothing: if any of them is no longer planned (the nightly check saved it done or missed meanwhile),
     `changes()` (the rows the update just changed) falls short, the adjustment's `kind` becomes NULL, its NOT NULL
@@ -344,7 +350,7 @@ def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str
     marks = ", ".join("?" * len(workout_ids))
     return [
         (f"UPDATE workouts SET status = 'replaced' WHERE id IN ({marks}) AND status = 'planned'", tuple(workout_ids)),
-        guarded_adjustment_insert(adjustment_id, user_id, plan_id, "app_edit", kind, reason, False, created_at,
+        guarded_adjustment_insert(adjustment_id, user_id, plan_id, "app_edit", kind, reason, used_ai, created_at,
                                   len(workout_ids)),
     ]
 

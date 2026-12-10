@@ -22,8 +22,8 @@ from backend import plan_generation_runs
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
 from backend.planned_workouts import (
-    EASY_SESSION_TYPES, adjustment_insert, plan_week, planner_workout_insert, read_active_plan, read_ad_hoc_workouts,
-    read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
+    EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, planner_workout_insert, read_active_plan,
+    read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
@@ -89,8 +89,8 @@ def dismiss_check_in(database: Database, user_id: str, today: date, now: datetim
 def start_check_in(database: Database, user_id: str, reason: str, today: date,
                    now: datetime) -> tuple[str | None, str | None]:
     """Record a running check-in for the worker: (id, None), or (None, refusal) with nothing saved. Refusals:
-    'running' (one already is), 'not_due', 'adjusted_tonight' (the plan already changed since Melbourne midnight)
-    and 'plan_building' (a new plan is being built)."""
+    'running' (one already is), 'not_due', 'adjusted_tonight' (the plan already changed since Melbourne midnight),
+    'plan_building' (a new plan is being built) and 'pace_change_running' (the coach is changing the plan's pace)."""
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
     fail_stale_runs(database, "check_ins", user_id, now)  # frees the one-running index for a new start
@@ -104,6 +104,8 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
         return None, "adjusted_tonight"
     if plan_generation_runs.build_running(database, user_id, now):
         return None, "plan_building"
+    if plan_generation_runs.job_running(database, "pace_changes", user_id, now):
+        return None, "pace_change_running"
     check_in_id = _insert(database, user_id, plan["id"], "running", reason, missed, now)
     if not database.execute("SELECT id FROM check_ins WHERE id = ?", (check_in_id,)):
         return None, "running"  # another start won the one-running index
@@ -169,9 +171,7 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
                     (weeks, plan["id"], row["week"])) for row in later]
     statements += [("INSERT INTO plan_weeks (plan_id, week, title) VALUES (?, ?, 'Restart week')",
                     (plan["id"], first_week + offset)) for offset in range(weeks)]
-    statements.append(("UPDATE plans SET target_date = ?, weeks_total = weeks_total + ? WHERE id = ?",
-                       (new_target, weeks, plan["id"])))
-    return statements
+    return statements + [move_goal_date_statement(plan["id"], weeks, new_target)]
 
 
 def _todays_unplanned_runs(database: Database, coros, user_id: str, today: date, label: str):

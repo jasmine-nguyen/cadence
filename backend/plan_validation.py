@@ -7,7 +7,7 @@ because they are sent back to the planner for its one retry.
 Running minutes = minutes of run steps only (walks excluded), measured from saved steps for planned runs
 (`run_min`) and from blocks for the coach's runs, exactly as the new-plan 10% rule does. Every coach-change rule
 that limits time limits running minutes as well as total minutes. (Saved steps: `workout_steps.run_step_minutes`;
-blocks: `_run_seconds`.)
+blocks: `run_seconds`.)
 """
 
 import re
@@ -17,7 +17,8 @@ from datetime import date, timedelta
 from backend.planned_workouts import plan_week
 from backend.workout_steps import block_seconds
 from backend.workout_planner import (
-    ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA, STRENGTH_MODES, STRENGTH_WORKOUT_JSON_SCHEMA,
+    ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA, PACE_CHANGE_JSON_SCHEMA, STRENGTH_MODES,
+    STRENGTH_WORKOUT_JSON_SCHEMA,
 )
 
 HARD_SESSION_TYPES = ("intervals", "fartlek")
@@ -93,7 +94,8 @@ def _date(text):
         return None
 
 
-def _run_seconds(workout: dict) -> int:
+def run_seconds(workout: dict) -> int:
+    """A planner workout's running seconds: its run steps only, walks left out."""
     return sum(block["repeat"] * sum(step["duration_s"] for step in block["steps"] if step["kind"] == "run")
                for block in workout["blocks"])
 
@@ -106,8 +108,8 @@ def _whole_minutes(seconds: float) -> int:
 
 
 def _run_minutes(workout: dict) -> int:
-    """A planner workout's running minutes (`_run_seconds`), rounded as the saved run's `run_min` is."""
-    return _whole_minutes(_run_seconds(workout))
+    """A planner workout's running minutes (`run_seconds`), rounded as the saved run's `run_min` is."""
+    return _whole_minutes(run_seconds(workout))
 
 
 def _weekly_rise(progression: str) -> tuple[float, float]:
@@ -136,12 +138,16 @@ def _run_cap_problems(workouts: list[dict], cap: int | None) -> list[str]:
     return [f"{day}: {minutes} min; runs are at most {cap} min" for day, minutes in lengths if minutes > cap]
 
 
-def _habit_problems(workouts: list[dict], weeks_total: int, deload: dict, run_s: dict) -> list[str]:
+def _habit_problems(workouts: list[dict], last_week: int, deload: dict, run_s: dict, from_week: int = 2,
+                    longest_before: dict | None = None) -> list[str]:
     """A habit plan's hold weeks (weeks 3, 6, 9…: no more running time than the week before) and long run: the week's
     longest run grows at most HABIT_LONG_RUN_STEP_MIN on the longer of last week's and the last non-deload week's
     (the same rebound as the weekly rise), in running minutes, and in total minutes for runs other than hard sessions
-    (an interval session's walk recoveries don't make it a longer run)."""
+    (an interval session's walk recoveries don't make it a longer run). Weeks `from_week` to `last_week`; on a
+    re-plan the week before them (in `run_s`, and `longest_before` by unit) is the plan's current week."""
     longest = {"running min": defaultdict(int), "min": defaultdict(int)}
+    for unit, minutes in (longest_before or {}).items():
+        longest[unit][from_week - 1] = minutes
     for workout in workouts:
         if workout["session_type"] in NON_RUN_SESSION_TYPES:
             continue
@@ -151,25 +157,45 @@ def _habit_problems(workouts: list[dict], weeks_total: int, deload: dict, run_s:
             longest["min"][week] = max(longest["min"][week], _whole_minutes(block_seconds(workout["blocks"])))
     problems = [f"week {week}: {run_s[week] // 60} run min; a hold week, at most the week before's "
                 f"{run_s[week - 1] // 60}"
-                for week in range(HABIT_HOLD_EVERY, weeks_total + 1, HABIT_HOLD_EVERY)
-                if run_s[week] > run_s[week - 1] + 60]
+                for week in range(HABIT_HOLD_EVERY, last_week + 1, HABIT_HOLD_EVERY)
+                if week >= from_week and run_s[week] > run_s[week - 1] + 60]
     for unit, by_week in longest.items():
-        for week, baseline in _rebound_baselines(by_week, weeks_total, deload).items():
+        for week, baseline in _rebound_baselines(by_week, last_week, deload, from_week).items():
             if by_week[week] > baseline + HABIT_LONG_RUN_STEP_MIN:
                 problems.append(f"week {week}: longest run {by_week[week]} {unit} after {baseline}; it grows "
                                 f"at most {HABIT_LONG_RUN_STEP_MIN} min a week")
     return problems
 
 
-def _rebound_baselines(by_week: dict, weeks_total: int, deload: dict) -> dict[int, int]:
-    """Each week's baseline from week 2: the larger of last week's value and the last non-deload week's, so the
-    week after a deload may rebound."""
+def _rebound_baselines(by_week: dict, last_week: int, deload: dict, from_week: int = 2) -> dict[int, int]:
+    """Each week's baseline from `from_week` to `last_week`: the larger of last week's value and the last non-deload
+    week's, so the week after a deload may rebound. The week before `from_week` is the first baseline."""
     baselines, last_full = {}, 0
-    for week in range(2, weeks_total + 1):
+    for week in range(from_week, last_week + 1):
         if not deload.get(week - 1):
             last_full = by_week[week - 1]
         baselines[week] = max(by_week[week - 1], last_full)
     return baselines
+
+
+def _weekly_volume_problems(workouts: list[dict], weeks: list[dict], last_week: int, progression: str,
+                            from_week: int = 2, before: dict | None = None) -> list[str]:
+    """Each week's running minutes from `from_week` to `last_week` against `progression`'s weekly rise (the 10% rule;
+    habit: the 5% rule, hold weeks and the long-run step, `_habit_problems`). A re-plan's `before` ({run_s,
+    longest_run_min, longest_run_run_min}: the plan's current week, with no deload rebound) is its first baseline."""
+    run_s, longest_before = defaultdict(int), None
+    if before is not None:
+        run_s[from_week - 1] = before["run_s"]
+        longest_before = {"running min": before["longest_run_run_min"], "min": before["longest_run_min"]}
+    for workout in workouts:
+        run_s[workout["week"]] += run_seconds(workout)
+    deload = {week["week"]: week["deload"] for week in weeks}
+    problems = [f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over {_rule_name(progression)}"
+                for week, baseline in _rebound_baselines(run_s, last_week, deload, from_week).items()
+                if run_s[week] > _volume_limit(baseline, progression)]
+    if progression == "habit":
+        problems += _habit_problems(workouts, last_week, deload, run_s, from_week, longest_before)
+    return problems
 
 
 def _run_dates(workouts: list[dict]) -> set[date]:
@@ -328,19 +354,8 @@ def check_new_plan(reply, goal: dict) -> list[str]:
     problems += _strength_next_to_run_problems(plan_runs + held_strength)
 
     problems += _run_cap_problems(workouts, goal.get("max_run_min"))
-
-    progression = goal.get("progression", DEFAULT_PROGRESSION)
-    run_s = defaultdict(int)
-    for workout in workouts:
-        run_s[workout["week"]] += _run_seconds(workout)
-    deload = {week["week"]: week["deload"] for week in reply["weeks"]}
-    for week, baseline in _rebound_baselines(run_s, weeks_total, deload).items():
-        if run_s[week] > _volume_limit(baseline, progression):
-            problems.append(f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over "
-                            f"{_rule_name(progression)}")
-    if progression == "habit":
-        problems += _habit_problems(workouts, weeks_total, deload, run_s)
-    return problems
+    return problems + _weekly_volume_problems(workouts, reply["weeks"], weeks_total,
+                                              goal.get("progression", DEFAULT_PROGRESSION))
 
 
 def _saved_minutes(workout: dict) -> int:
@@ -662,7 +677,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{name}: no runs; a restart week needs at least one")
         runs = [w for w in days if w["session_type"] not in NON_RUN_SESSION_TYPES]
         week_min = _whole_minutes(sum(block_seconds(w["blocks"]) for w in runs))
-        week_run_min = _whole_minutes(sum(_run_seconds(w) for w in runs))
+        week_run_min = _whole_minutes(sum(run_seconds(w) for w in runs))
         if week_min * 60 > _volume_limit(baseline_min * 60, progression):
             problems.append(f"{name}: {week_min} min after {baseline_min} this week; over {_rule_name(progression)}")
         if week_run_min * 60 > _volume_limit(baseline_run_min * 60, progression):
@@ -749,6 +764,69 @@ def check_check_in(reply, situation: dict) -> list[str]:
     moving_from = check_in.get("restart_from") if shift > 0 else None
     after, _ = _week_after(reply["changes"], upcoming)
     return problems + _easy_only_problems(reply["changes"], upcoming, after, "after an injury", moving_from)
+
+
+def check_pace_change(reply, situation: dict) -> list[str]:
+    """Problems with a pace change's re-planned weeks for `situation` (`pace_change.build_pace_situation`): its shape,
+    a goal shift from `allowed_goal_shift_days`, weeks numbered from `first_week` to the (shifted) last day's, runs only
+    (strength days stay where they are), dated from `replan_from` to that last day in their own plan week, one workout a
+    date (her strength days included), never on a date she skipped or added a run on, the weekly split per plan week
+    (a skipped run counts as one of its runs), three runs in a row with `runs_before_replan` and her added runs, leg
+    strength next to a run, watch steps, hard sessions, the new run cap, and the new progression's weekly rise from
+    this plan week's planned running minutes (`this_week`), so speeding up starts from where she is."""
+    problems = check_shape(reply, PACE_CHANGE_JSON_SCHEMA)
+    if problems:
+        return problems
+    allowed, shift = situation["allowed_goal_shift_days"], reply["goal_shift_days"]
+    if shift not in allowed:
+        problems.append(f"goal_shift_days {shift} must be one of {', '.join(map(str, allowed))}")
+        shift = 0
+    start, first = _date(situation["plan_start_date"]), _date(situation["replan_from"])
+    last_day = _date(situation["last_day"]) + timedelta(days=shift)
+    first_week, last_week = situation["first_week"], plan_week(start, last_day)
+    if [week["week"] for week in reply["weeks"]] != list(range(first_week, last_week + 1)):
+        problems.append(f"weeks must be numbered {first_week} to {last_week}, in order")
+
+    workouts = reply["workouts"]
+    held_dates = set(situation["skipped_dates"]) | set(situation["added_run_dates"])
+    for workout in workouts:
+        day, where = _date(workout["date"]), workout["date"]
+        if day is None:
+            problems.append(f"{where!r}: not a YYYY-MM-DD date")
+            continue
+        if not first <= day <= last_day:
+            problems.append(f"{where}: outside the weeks to re-plan ({first} to {last_day})")
+        elif workout["week"] != plan_week(start, day):
+            problems.append(f"{where}: is in week {plan_week(start, day)}, not week {workout['week']}")
+        if workout["session_type"] == "strength":
+            problems.append(f"{where}: runs only; her strength days stay where they are")
+        if where in held_dates:
+            problems.append(f"{where}: she skipped it or added her own run; leave it free")
+    known = [day for day in (_date(w["date"]) for w in workouts) if day]
+    if known != sorted(known):
+        problems.append("workouts must be in date order")
+    strength_days = situation["strength_days"]
+    problems += _one_per_date_problems(workouts + strength_days)
+    skipped = [{"date": day, "session_type": "run"} for day in situation["skipped_dates"]]
+    split = situation["weekly_split"]
+    for week in range(first_week, last_week + 1):
+        # A part week at the end (a goal date before Sunday) needn't hold every run.
+        full = start + timedelta(weeks=week, days=-1) <= last_day
+        items = [w for w in workouts if w["week"] == week]
+        items += [run for run in skipped if plan_week(start, _date(run["date"])) == week]
+        problems += _weekly_split_problems(f"week {week}", items, split["run_days"], split["strength_days"], full)
+    edges = [{"date": run["date"], "session_type": "run"} for run in situation["runs_before_replan"]]
+    edges += [{"date": day, "session_type": "run"} for day in situation["added_run_dates"]]
+    problems += _three_runs_in_a_row_problems(workouts + edges)
+    problems += _strength_next_to_run_problems(workouts + strength_days)
+    problems += _watch_steps_problems(workouts) + _hard_session_problems(workouts)
+    progression, cap = _situation_progression(situation)
+    problems += _run_cap_problems(workouts, cap)
+    this_week = situation["this_week"]
+    return problems + _weekly_volume_problems(
+        workouts, reply["weeks"], last_week, progression, first_week,
+        before={"run_s": this_week["week_total_run_min"] * 60, "longest_run_min": this_week["longest_run_min"],
+                "longest_run_run_min": this_week["longest_run_run_min"]})
 
 
 def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: str,

@@ -888,6 +888,35 @@ def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_la
     assert runs == [(check_in_id, date.fromisoformat(melbourne_day(0)))]
 
 
+def test_a_pace_change_starts_on_the_plan_build_lambda_with_only_its_id_and_that_lambda_runs_it(
+        backend_db, monkeypatch):
+    from backend import pace_change
+    from backend.handler import api_handler, plan_generation_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": API_EMAIL})
+    invokes = _install_fake_lambda(monkeypatch)
+    monkeypatch.setenv("CADENCE_PLAN_GENERATION_FUNCTION", "cadence-plan-generation")
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    claims = _allowed_claims()
+    assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, claims["sub"]), workout_row(claims["sub"], plan_id, day=melbourne_day(8))])
+
+    started = api_handler(_api_event(claims, "POST", "/plan/pace",
+                                     json.dumps({"progression": "habit", "maxRunMin": 40})), None)
+
+    assert started["statusCode"] == 202
+    pace_change_id = json.loads(started["body"])["id"]
+    assert invokes == [{"FunctionName": "cadence-plan-generation", "InvocationType": "Event",
+                        "Payload": json.dumps({"pace_change_id": pace_change_id})}]
+    runs = []
+    monkeypatch.setattr(pace_change, "run_pace_change", lambda database_, creds, id_, today: runs.append((id_, today)))
+    plan_generation_handler(json.loads(invokes[0]["Payload"]), None)
+    assert runs == [(pace_change_id, date.fromisoformat(melbourne_day(0)))]
+
+
 def test_new_strength_days_start_their_exercises_on_the_plan_build_lambda_with_only_the_plan_id(
         backend_db, monkeypatch):
     from backend import plan_generation

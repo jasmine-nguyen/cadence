@@ -109,25 +109,26 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
 
 
 def _read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
-    """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
-    one read-only call, or None without one."""
-    build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
-    check_in_sql, check_in_args = running_job_sql("check_ins", user_id, now)
+    """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running`, `pace_change_running` and
+    `last_run_day`, in one read-only call, or None without one."""
+    jobs = {"build_running": "plan_generation_runs", "check_in_running": "check_ins",
+            "pace_change_running": "pace_changes"}
+    job_sql = {name: running_job_sql(table, user_id, now) for name, table in jobs.items()}
     rows = database.execute(
-        f"SELECT {ACTIVE_PLAN_COLUMNS}, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
+        f"SELECT {ACTIVE_PLAN_COLUMNS}, {', '.join(f'{sql} AS {name}' for name, (sql, _) in job_sql.items())},"
         f" {last_run_day_sql('plans.id')} AS last_run_day FROM plans WHERE {ACTIVE_PLAN_WHERE}",
-        (*build_args, *check_in_args, user_id))
+        (*(arg for _, args in job_sql.values() for arg in args), user_id))
     if not rows:
         return None
-    row = dict(rows[0])
-    return dict(row, build_running=bool(row["build_running"]), check_in_running=bool(row["check_in_running"]))
+    return dict(rows[0], **{name: bool(rows[0][name]) for name in jobs})
 
 
 def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime) -> dict:
     """Set her active plan's strength days a week and place or remove days to match, saved in one batch.
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
-    leaves a rest day), `plan_building`, `check_in_running`, or `plan_changed` (a run landed on a new day meanwhile).
+    leaves a rest day), `plan_building`, `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed
+    on a new day meanwhile).
     New days copy the plan's newest live workout of their focus. Three database calls: the plan with its refusals,
     its runs and strength days, and the save (which also reads `fillNeeded`). Returns {planId, added, removed,
     weeksShort, firstDay, fillNeeded}: `fillNeeded` while any planned day still has no exercises (a focus the plan
@@ -144,6 +145,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         raise StrengthDaysError("plan_building")
     if plan["check_in_running"]:
         raise StrengthDaysError("check_in_running")
+    if plan["pace_change_running"]:
+        raise StrengthDaysError("pace_change_running")
 
     # The hour's margin, as a plan build: a change from 21:00 can't be sure to reach tonight's 22:00 GM2 send.
     # Never before the plan's first day: a plan built ahead starts next Monday.
