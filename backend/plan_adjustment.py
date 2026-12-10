@@ -26,7 +26,7 @@ from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
-    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes,
+    adjustment_insert, copied_workout_insert, fail_batch_if_exists, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes,
     planned_run_minutes, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
     read_skipped_workouts, read_workout_for_copy, replace_workout_update,
@@ -407,16 +407,11 @@ def _strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
                          seen_strength_days: list[dict]) -> tuple[str, tuple] | None:
     """A coach save's statement that fails its `database.batch` when a strength day the coach didn't see
     (`seen_strength_days`, the week rules' items it read) is on one of `run_days`, or a leg day is next to one
-    (`strength_clash_where`): it inserts an adjustment with no `kind`, which the NOT NULL constraint refuses;
-    otherwise it inserts nothing. Being a write, it reads under SQLite's one-writer lock, so a strength day she adds
-    just before the save is still seen. None when there are no run days."""
+    (`strength_clash_where`, through `fail_batch_if_exists`). None when there are no run days."""
     if not run_days:
         return None
     where, params = strength_clash_where(user_id, plan_id, run_days, seen_strength_days)
-    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " SELECT ?, ?, ?, NULL, NULL, '', 0, ''"
-            f" WHERE EXISTS (SELECT 1 FROM strength_workouts WHERE {where})",
-            (str(uuid.uuid4()), user_id, plan_id, *params))
+    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM strength_workouts WHERE {where}", params)
 
 
 def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,

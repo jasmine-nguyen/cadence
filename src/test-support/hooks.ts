@@ -24,3 +24,11 @@ export async function renderHook<T>(useHook: () => T) {
   };
   return { result, rerender, unmount };
 }
+
+/** Moves fake timers on by `ms` inside `act`, then lets the promises they started settle. */
+export async function advanceTimers(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+  await act(async () => {});
+}

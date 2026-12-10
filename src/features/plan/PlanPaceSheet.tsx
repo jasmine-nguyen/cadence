@@ -1,13 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { BottomSheet, Button, FieldLabel, OptionCard, SegmentedControl, Text } from '@/components';
-import {
-  Progression,
-  PROGRESSION_CHOICES,
-  RUN_CAP_CHOICES,
-  runCapChoice,
-  runCapFromChoice,
-} from '@/state/planProgression';
+import { BottomSheet, Button, Text } from '@/components';
+import { ProgressionCards, RunCapField } from '@/features/PaceChoices';
+import { Progression } from '@/state/planProgression';
 import { spacing } from '@/theme';
 
 interface PlanPaceSheetProps {
@@ -39,23 +34,10 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
         From next Monday; this week stays as it is.
       </Text>
       <View style={styles.choices}>
-        {PROGRESSION_CHOICES.map((p) => (
-          <OptionCard
-            key={p.value}
-            title={p.title}
-            subtitle={p.subtitle}
-            selected={picked === p.value}
-            onPress={() => setPicked(p.value)}
-          />
-        ))}
+        <ProgressionCards value={picked} onChange={setPicked} />
       </View>
       <View style={styles.cap}>
-        <FieldLabel label="My runs should never be longer than (min)" optional />
-        <SegmentedControl
-          options={RUN_CAP_CHOICES}
-          value={runCapChoice(cap)}
-          onChange={(v) => setCap(runCapFromChoice(v))}
-        />
+        <RunCapField value={cap} onChange={setCap} />
       </View>
       <Button label="Change pace" disabled={!changed} onPress={() => onSave(picked, cap)} style={styles.save} />
     </BottomSheet>
@@ -64,7 +46,7 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
 
 const styles = StyleSheet.create({
   title: { fontSize: 23, marginBottom: 6 },
-  choices: { gap: 11, marginTop: spacing.lg },
+  choices: { marginTop: spacing.lg },
   cap: { marginTop: spacing.lg },
   save: { marginTop: spacing.xl },
 });

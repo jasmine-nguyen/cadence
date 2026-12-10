@@ -224,6 +224,23 @@ def guarded_adjustment_insert(adjustment_id: str, user_id: str, plan_id: str, so
             (adjustment_id, user_id, plan_id, source, expected_changes, kind, reason, int(used_ai), created_at))
 
 
+def fail_batch_if_exists(user_id: str, plan_id: str, exists_sql: str, params: tuple) -> tuple[str, tuple]:
+    """A statement that fails its whole `database.batch` when `exists_sql` (a SELECT, with `params`) finds a row: it
+    inserts an adjustment with no `kind`, which the NOT NULL constraint refuses; otherwise it inserts nothing. Being a
+    write, it reads under SQLite's one-writer lock, so a row saved just before the batch is still seen."""
+    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            f" SELECT ?, ?, ?, NULL, NULL, '', 0, '' WHERE EXISTS ({exists_sql})",
+            (str(uuid.uuid4()), user_id, plan_id, *params))
+
+
+def plan_week_upsert(plan_id: str, week: dict) -> tuple[str, tuple]:
+    """Save one of a planner reply's week names (`week`, `title`, `phase`, `deload`, `focus`), replacing the saved one."""
+    return ("INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT (plan_id, week) DO UPDATE SET title = excluded.title, phase = excluded.phase,"
+            " deload = excluded.deload, focus = excluded.focus",
+            (plan_id, week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]))
+
+
 def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     """The plan week `day` falls in, counted from `start_date` (ISO) and clamped to 1..weeks_total."""
     return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)

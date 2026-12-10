@@ -219,18 +219,18 @@ export default function Plan() {
               />
             ) : null}
             {plan && !paused ? (
-              <HeaderPill
-                label={progressionTitle(plan.progression)}
-                disabled={pace.busy || pace.adjusting}
-                onPress={() => setPaceOpen(true)}
-              />
-            ) : null}
-            {plan && !paused ? (
-              <HeaderPill
-                label={`Strength days · ${plan.strengthDaysPerWeek}`}
-                disabled={strengthDays.busy}
-                onPress={() => setStrengthOpen(true)}
-              />
+              <>
+                <HeaderPill
+                  label={progressionTitle(plan.progression)}
+                  disabled={pace.busy || pace.adjusting}
+                  onPress={() => setPaceOpen(true)}
+                />
+                <HeaderPill
+                  label={`Strength days · ${plan.strengthDaysPerWeek}`}
+                  disabled={strengthDays.busy}
+                  onPress={() => setStrengthOpen(true)}
+                />
+              </>
             ) : null}
           </View>
         </View>

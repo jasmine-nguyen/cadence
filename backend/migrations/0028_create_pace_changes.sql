@@ -20,3 +20,6 @@ CREATE TABLE pace_changes (
 
 -- One pace change at a time per user: a second paid call can't start while one runs.
 CREATE UNIQUE INDEX one_running_pace_change ON pace_changes(user_id) WHERE status = 'running';
+
+-- Her newest pace change (GET /plan/pace, polled while one runs).
+CREATE INDEX pace_changes_by_user ON pace_changes(user_id, created_at);

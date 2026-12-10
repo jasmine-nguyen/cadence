@@ -1,6 +1,6 @@
 import type { StrengthChange } from '@/api/server';
 import { dayMonth, weekdayName } from '@/state/dates';
-import { SHARED_REFUSALS } from '@/features/refusalMessages';
+import { refusalMessage } from '@/features/refusalMessages';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 
@@ -18,14 +18,11 @@ export function strengthChangeNote(change: StrengthChange): string {
 }
 
 const REFUSALS: Record<string, string> = {
-  plan_building: SHARED_REFUSALS.planBuilding.message,
-  check_in_running: SHARED_REFUSALS.checkInRunning.message,
-  pace_change_running: SHARED_REFUSALS.paceChangeRunning.message,
   no_active_plan: 'Resume your plan first, then change your strength days.',
   plan_changed: 'Your plan changed while saving. Nothing was saved, so try again.',
 };
 
 /** Why the server refused a strength days change (its 409 `code`), in plain words. */
 export function strengthRefusalMessage(code: string | undefined): string {
-  return (code && REFUSALS[code]) || "Your strength days can't be changed right now.";
+  return refusalMessage(code, REFUSALS, "Your strength days can't be changed right now.");
 }

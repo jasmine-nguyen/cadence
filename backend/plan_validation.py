@@ -60,6 +60,12 @@ _TYPES = {"object": dict, "array": list, "string": str, "integer": int, "number"
           "null": type(None)}
 
 
+def valid_run_cap(value) -> bool:
+    """Whether `value` is a run cap `plans.max_run_min` takes: a whole number in `RUN_CAP_MIN_RANGE` (not a bool)."""
+    return isinstance(value, int) and not isinstance(value, bool) and \
+        RUN_CAP_MIN_RANGE[0] <= value <= RUN_CAP_MIN_RANGE[1]
+
+
 def check_shape(value, schema: dict, path: str = "reply") -> list[str]:
     """Problems with `value` against a structured-output schema (type, enum, required, additionalProperties,
     items, anyOf: the only features the planner schemas use)."""

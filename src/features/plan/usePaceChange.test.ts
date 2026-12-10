@@ -4,7 +4,7 @@ import { changePlanPace, fetchPaceChange, ServerError } from '@/api/server';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
 import { mockAppStateChanges } from '@/test-support/appState';
-import { renderHook } from '@/test-support/hooks';
+import { advanceTimers, renderHook } from '@/test-support/hooks';
 
 jest.mock('expo-router', () => require('@/test-support/nativeMocks').focusedRouterMock);
 jest.mock('@/api/server', () => ({
@@ -24,12 +24,6 @@ const mockFetch = fetchPaceChange as jest.MockedFunction<typeof fetchPaceChange>
 // What `GET /plan/pace` replies with right now.
 let latest: Awaited<ReturnType<typeof fetchPaceChange>>;
 
-async function after(ms: number) {
-  await act(async () => {
-    jest.advanceTimersByTime(ms);
-  });
-  await act(async () => {});
-}
 
 let alert: jest.SpyInstance;
 let appState: ReturnType<typeof mockAppStateChanges>;
@@ -68,7 +62,7 @@ test('a pace change shows adjusting while the coach works, then reloads Plan wit
   expect(mockChange).toHaveBeenCalledWith('habit', 45);
   expect(result.current.adjusting).toBe(true);
 
-  await after(2000);
+  await advanceTimers(2000);
   expect(result.current.adjusting).toBe(true);
   const reloadsWhileRunning = onChanged.mock.calls.length;
 
@@ -82,7 +76,7 @@ test('a pace change shows adjusting while the coach works, then reloads Plan wit
     after: { weekRunMin: 80 },
     goalShiftDays: 0,
   };
-  await after(2000);
+  await advanceTimers(2000);
 
   expect(result.current.adjusting).toBe(false);
   expect(onChanged.mock.calls.length).toBeGreaterThan(reloadsWhileRunning);
@@ -110,7 +104,7 @@ test('a pace change already running when Plan opens shows adjusting until it fin
     progression: 'balanced',
     maxRunMin: null,
   };
-  await after(2000);
+  await advanceTimers(2000);
 
   expect(result.current.adjusting).toBe(false);
   expect(onChanged).toHaveBeenCalled();
@@ -145,12 +139,12 @@ test('a change whose reply was lost after the server started it still shows adju
   await act(async () => {
     await result.current.change('habit', 45);
   });
-  await after(2000);
+  await advanceTimers(2000);
 
   expect(alert).toHaveBeenCalledWith("Couldn't change your plan's pace. Try again.");
   expect(result.current.adjusting).toBe(true);
   latest = { id: 'p1', status: 'done', progression: 'habit', maxRunMin: 45, fromDate: '2026-12-14', goalShiftDays: 0 };
-  await after(2000);
+  await advanceTimers(2000);
   expect(result.current.adjusting).toBe(false);
   expect(result.current.note).toContain('Go gently · runs up to 45 min');
   unmount();
@@ -165,7 +159,7 @@ test('after a failed progress read, coming back to the app picks the running cha
   expect(result.current.adjusting).toBe(true);
 
   mockFetch.mockRejectedValueOnce(new ServerError(503));
-  await after(2000);
+  await advanceTimers(2000);
   expect(result.current.adjusting).toBe(false);
 
   await appState.send('background');
@@ -174,7 +168,7 @@ test('after a failed progress read, coming back to the app picks the running cha
   expect(result.current.adjusting).toBe(true);
 
   latest = { id: 'p1', status: 'done', progression: 'balanced', maxRunMin: null, fromDate: '2026-12-14', goalShiftDays: 0 };
-  await after(2000);
+  await advanceTimers(2000);
   expect(result.current.note).toContain('Your plan is now Balanced');
   unmount();
 });
@@ -187,7 +181,7 @@ test('a refused login while following the change signs out', async () => {
   await act(async () => {});
 
   mockFetch.mockRejectedValueOnce(new ServerError(403));
-  await after(2000);
+  await advanceTimers(2000);
 
   expect(mockSignOut).toHaveBeenCalled();
   expect(onChanged).not.toHaveBeenCalled();

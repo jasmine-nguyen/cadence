@@ -30,12 +30,16 @@ _STALE_ENDINGS = {
 }
 
 
-def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime) -> None:
-    """End the user's rows in `table` still running after `STALE_AFTER`: the worker Lambda has stopped."""
+def _worker_table(table: str) -> str:
     if table not in _STALE_ENDINGS:  # the table name goes into the SQL: only fixed names
         raise ValueError("not a worker table")
+    return table
+
+
+def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime) -> None:
+    """End the user's rows in `table` still running after `STALE_AFTER`: the worker Lambda has stopped."""
     database.execute(
-        f"UPDATE {table} SET {_STALE_ENDINGS[table]}, updated_at = ?"
+        f"UPDATE {_worker_table(table)} SET {_STALE_ENDINGS[table]}, updated_at = ?"
         " WHERE user_id = ? AND status = 'running' AND created_at < ?",
         (utc_stamp(now), user_id, utc_stamp(now - STALE_AFTER)),
     )
@@ -88,10 +92,26 @@ def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
 def running_job_sql(table: str, user_id: str, now: datetime) -> tuple[str, tuple]:
     """An EXISTS expression (with its args): a job of hers in `table` (`_STALE_ENDINGS`'s) is running and not past
     `STALE_AFTER`, so the worker hasn't stopped."""
-    if table not in _STALE_ENDINGS:  # the table name goes into the SQL: only fixed names
-        raise ValueError("not a worker table")
-    return (f"EXISTS (SELECT 1 FROM {table} WHERE user_id = ? AND status = 'running' AND created_at >= ?)",
+    return (f"EXISTS (SELECT 1 FROM {_worker_table(table)} WHERE user_id = ? AND status = 'running'"
+            " AND created_at >= ?)",
             (user_id, utc_stamp(now - STALE_AFTER)))
+
+
+def finish_job(database: Database, table: str, job_id: str, status: str, now: datetime) -> None:
+    """End a running check-in or pace change (`table`); one already ended (e.g. marked stale) is left as it is."""
+    database.execute(
+        f"UPDATE {_worker_table(table)} SET status = ?, updated_at = ? WHERE id = ? AND status = 'running'",
+        (status, utc_stamp(now), job_id))
+
+
+def claim_job(database: Database, table: str, job_id: str, columns: str, now: datetime) -> dict | None:
+    """Claim a running check-in or pace change (`table`) for the worker, returning its `columns` (fixed names). None
+    when it's no longer running or already claimed (AWS may deliver the worker's event twice), so nothing is asked."""
+    rows = database.execute(
+        f"UPDATE {_worker_table(table)} SET claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'running'"
+        f" AND claimed_at IS NULL RETURNING {columns}",
+        (utc_stamp(now), utc_stamp(now), job_id))
+    return rows[0] if rows else None
 
 
 def job_running(database: Database, table: str, user_id: str, now: datetime) -> bool:

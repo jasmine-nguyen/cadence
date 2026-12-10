@@ -133,8 +133,7 @@ def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | N
 
 def finish_check_in(database: Database, check_in_id: str, status: str, now: datetime) -> None:
     """End a running check-in; one already ended (e.g. marked stale) is left as it is."""
-    database.execute("UPDATE check_ins SET status = ?, updated_at = ? WHERE id = ? AND status = 'running'",
-                     (status, utc_stamp(now), check_in_id))
+    plan_generation_runs.finish_job(database, "check_ins", check_in_id, status, now)
 
 
 def _coming_week_runs(database: Database, user_id: str, plan_id: str, today: date) -> dict:
@@ -209,14 +208,11 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         return datetime.now(timezone.utc)
 
     label = f"check-in {check_in_id}"
-    rows = database.execute(
-        "UPDATE check_ins SET claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND claimed_at IS NULL"
-        " RETURNING user_id, plan_id, reason, missed_through",
-        (utc_stamp(now()), utc_stamp(now()), check_in_id))
-    if not rows:
+    row = plan_generation_runs.claim_job(database, "check_ins", check_in_id, "user_id, plan_id, reason, missed_through",
+                                         now())
+    if row is None:
         print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
         return
-    row = rows[0]
     user_id = row["user_id"]
     plan = read_active_plan(database, user_id)
     if adjusted_tonight(database, user_id, now()) or plan is None or plan["id"] != row["plan_id"]:

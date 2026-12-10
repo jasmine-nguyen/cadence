@@ -17,14 +17,11 @@ from tests.support.core_rows import (
 )
 from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
-from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
+from tests.support.account_logins import STORED_COROS, store_login
+from tests.support.coach_jobs import COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, job_status
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
 
-CREDS = dict(SECRET_WITH_OLD_LOGINS, CLAUDE_API_KEY="sk-test-not-real")
-# Wednesday 25 Nov, plan week 2 (the plan starts Mon 16 Nov); 12:00 in Melbourne.
-WEDNESDAY = date(2026, 11, 25)
-WEDNESDAY_NOON = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
 EASY_STEPS = json.dumps(easy_run_steps(30))
 
 
@@ -140,7 +137,7 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
         (adjustment_id, user_id, plan_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
     client = FakeClient(text="{}")
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
-    assert (_status(database, check_in_id), client.calls) == ("failed", [])
+    assert (job_status(database, "check_ins", check_in_id), client.calls) == ("failed", [])
     database.execute("DELETE FROM adjustments WHERE id = ?", (adjustment_id,))
 
     # A failed check-in doesn't use up the misses: she can try again, here onto a plan that was replaced.
@@ -148,14 +145,14 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
     check_in_id = started()
     database.execute("UPDATE plans SET status = 'replaced' WHERE id = ?", (plan_id,))
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
-    assert (_status(database, check_in_id), client.calls) == ("failed", [])
+    assert (job_status(database, "check_ins", check_in_id), client.calls) == ("failed", [])
     database.execute("UPDATE plans SET status = 'active' WHERE id = ?", (plan_id,))
 
     # A reply that fails its checks twice saves nothing.
     check_in_id = started()
     client = FakeClient(text="not json")
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
-    assert (_status(database, check_in_id), len(client.calls)) == ("failed", 2)
+    assert (job_status(database, "check_ins", check_in_id), len(client.calls)) == ("failed", 2)
     assert database.execute("SELECT id FROM adjustments") == []
     assert database.execute("SELECT id FROM workouts WHERE status = 'replaced'") == []
 
@@ -164,9 +161,6 @@ def _remove_reply(workout_id, day):
     return json.dumps({"no_change": False, "summary": "A lighter restart.", "goal_shift_days": 0,
                        "restart_workouts": [], "changes": [change("remove", workout_id, day, day)]})
 
-
-def _status(database, check_in_id):
-    return database.execute("SELECT status FROM check_ins WHERE id = ?", (check_in_id,))[0]["status"]
 
 
 def test_a_check_in_saves_nothing_when_the_nightly_check_changed_the_plan_while_the_coach_was_answering(
@@ -182,7 +176,7 @@ def test_a_check_in_saves_nothing_when_the_nightly_check_changed_the_plan_while_
 
     assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
 
 
 def test_a_check_in_saves_nothing_when_the_nightly_check_saves_between_its_last_check_and_its_save(
@@ -206,7 +200,7 @@ def test_a_check_in_saves_nothing_when_the_nightly_check_saves_between_its_last_
 
     assert [a["source"] for a in database.execute("SELECT source FROM adjustments")] == ["nightly"]
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
     assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
@@ -231,7 +225,7 @@ def test_a_check_in_saves_nothing_once_a_pace_change_saved_even_before_that_pace
 
     assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
 
 
 def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_coach_was_answering(
@@ -248,7 +242,7 @@ def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_
 
     assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "skipped"
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
     assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
@@ -267,7 +261,7 @@ def test_a_check_in_saves_nothing_when_a_leg_day_lands_next_to_its_run_while_the
 
     assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["sat"],))[0]["status"] == "planned"
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
     assert "the plan changed while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
@@ -288,7 +282,7 @@ def test_a_check_in_holds_its_restart_runs_off_a_leg_day_she_adds_while_the_coac
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
-    assert _status(database, check_in_id) == status
+    assert job_status(database, "check_ins", check_in_id) == status
     [plan] = database.execute("SELECT target_date FROM plans WHERE id = ?", (plan_id,))
     if status == "failed":
         assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
@@ -320,7 +314,7 @@ def test_a_check_in_whose_restart_save_fails_for_another_reason_reports_that_fai
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(7, *restart)))
 
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
     err = capsys.readouterr().err
     assert "failed (IntegrityError); nothing was saved" in err
     assert "the plan changed while the coach answered" not in err
@@ -339,7 +333,7 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
 
     assert database.execute("SELECT id FROM adjustments WHERE source = 'check_in'") == []
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "planned"
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
     assert "the plan was paused while the coach answered; nothing was saved" in capsys.readouterr().err
 
 
@@ -371,7 +365,7 @@ def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_ru
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
-    assert _status(database, check_in_id) == ("done" if saved else "failed")
+    assert job_status(database, "check_ins", check_in_id) == ("done" if saved else "failed")
     assert len(database.execute("SELECT id FROM adjustments WHERE source = 'check_in'")) == int(saved)
     if not saved:  # refused, retried once with the problem
         assert "2026-11-25: three run days in a row" in json.dumps(client.calls[1]["messages"])
@@ -399,7 +393,7 @@ def test_a_check_in_delivered_twice_asks_the_coach_once_and_a_late_failure_never
     assert len(database.execute("SELECT id FROM adjustments WHERE source = 'check_in'")) == 1
     assert capsys.readouterr().err.count("already claimed; nothing was asked") == 2
     check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
-    assert _status(database, check_in_id) == "done"
+    assert job_status(database, "check_ins", check_in_id) == "done"
 
 
 def test_the_before_and_after_shows_a_change_the_coach_made_past_this_plan_week(backend_db, monkeypatch):
@@ -432,7 +426,7 @@ def test_a_check_in_stuck_past_the_worker_limit_fails_and_no_longer_blocks_a_new
                                              WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1))
 
     assert (refusal, bool(later)) == (None, True)
-    assert _status(database, stuck) == "failed"
+    assert job_status(database, "check_ins", stuck) == "failed"
 
 
 def test_a_check_in_whose_worker_stopped_after_saving_its_change_refuses_another_start_that_day(backend_db):
@@ -444,7 +438,7 @@ def test_a_check_in_whose_worker_stopped_after_saving_its_change_refuses_another
     later = WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1)
 
     assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY, later) == (None, "adjusted_tonight")
-    assert _status(database, stuck) == "failed"
+    assert job_status(database, "check_ins", stuck) == "failed"
 
 
 def test_a_check_in_whose_worker_stopped_no_longer_hides_the_badge(backend_db):
@@ -475,7 +469,7 @@ def test_a_check_in_whose_summary_fails_after_its_change_is_saved_still_ends_don
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
                           client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
 
-    assert _status(database, check_in_id) == "done"
+    assert job_status(database, "check_ins", check_in_id) == "done"
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "replaced"
     assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON)["due"] is False
 
@@ -496,7 +490,7 @@ def test_a_check_in_whose_watch_update_fails_still_ends_done_with_its_change_sav
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
                           client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
 
-    assert _status(database, check_in_id) == "done"
+    assert job_status(database, "check_ins", check_in_id) == "done"
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (ids["thu"],))[0]["status"] == "replaced"
 
 
@@ -523,7 +517,7 @@ def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_
     client = FakeClient(text=json.dumps(reply))
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
-    assert _status(database, check_in_id) == "done"
+    assert job_status(database, "check_ins", check_in_id) == "done"
     # Every run from next Monday moved exactly 7 days (old rows replaced); the restart week holds the coach's runs.
     for day, workout_id in later.items():
         assert database.execute("SELECT status FROM workouts WHERE id = ?", (workout_id,))[0]["status"] == "replaced"
@@ -647,7 +641,7 @@ def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_n
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(14, *restart)))
 
-    assert _status(database, check_in_id) == "done"
+    assert job_status(database, "check_ins", check_in_id) == "done"
     live = [row["scheduled_date"] for row in database.execute(
         "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
         " ORDER BY scheduled_date", (plan_id, "2026-11-30"))]
@@ -678,7 +672,7 @@ def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(7, *restart)))
 
-    assert _status(database, check_in_id) == "done"
+    assert job_status(database, "check_ins", check_in_id) == "done"
     assert database.execute(
         "SELECT id FROM workouts WHERE plan_id = ? AND scheduled_date = '2026-12-07' AND status = 'planned'",
         (plan_id,)) == []
@@ -714,7 +708,7 @@ def test_a_run_she_skipped_today_is_made_up_once_by_that_nights_coach_never_by_t
     assert data["today_outcomes"] == []
     assert ("2026-11-25", "too-busy") in [(run["date"], run["reason"]) for run in data["skipped_runs"]]
     assert "not a workout in the coming week" in json.dumps(check_in_client.calls[1]["messages"])
-    assert _status(database, check_in_id) == "failed"
+    assert job_status(database, "check_ins", check_in_id) == "failed"
 
     # That night's coach makes it up, once, in its own plan week (a move into next week would add time to it).
     outcome = plan_adjustment.adjust_tonight(

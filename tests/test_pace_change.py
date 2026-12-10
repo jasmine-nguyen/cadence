@@ -13,7 +13,8 @@ import pytest
 
 from backend import pace_change, plan_generation_runs
 from backend.planned_workouts import read_active_plan
-from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
+from tests.support.account_logins import STORED_COROS, store_login
+from tests.support.coach_jobs import COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, job_status
 from tests.support.core_rows import (
     new_id, running_check_in_row, save_adjustment, seed_user_with_plan, strength_workout_row, workout_row,
 )
@@ -21,10 +22,7 @@ from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
 from tests.support.plan_replies import easy_run_workout
 
-CREDS = dict(SECRET_WITH_OLD_LOGINS, CLAUDE_API_KEY="sk-test-not-real")
-# Wednesday 25 Nov, plan week 2 (the plan starts Mon 16 Nov); 12:00 in Melbourne. The re-plan starts Mon 30 Nov.
-WEDNESDAY = date(2026, 11, 25)
-WEDNESDAY_NOON = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+# The re-plan from WEDNESDAY starts Mon 30 Nov.
 RUN_OFFSETS = (0, 2, 4, 6)  # Mon, Wed, Fri, Sun
 
 
@@ -133,9 +131,6 @@ def _nothing_saved(database, plan_id, ids):
     assert dict(plan) == {"progression": "balanced", "max_run_min": None, "target_date": "2026-12-13"}
 
 
-def _status(database, pace_change_id):
-    return database.execute("SELECT status FROM pace_changes WHERE id = ?", (pace_change_id,))[0]["status"]
-
 
 REFUSALS = {
     "unchanged": lambda database, user_id, plan_id: None,  # asked for the plan's own pace below
@@ -211,7 +206,7 @@ def test_a_pace_change_saves_nothing_when_the_plan_changes_while_the_coach_answe
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
 
-    assert _status(database, pace_change_id) == "failed"
+    assert job_status(database, "pace_changes", pace_change_id) == "failed"
     assert database.execute("SELECT id FROM adjustments WHERE source = 'app_edit'") == []
     assert database.execute("SELECT id FROM workouts WHERE adjustment_id IS NOT NULL") == []
     assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "balanced"
@@ -225,7 +220,7 @@ def test_a_pace_change_saves_nothing_when_the_coachs_reply_fails_its_checks(back
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=FakeClient(text=json.dumps(too_long)))
 
-    assert _status(database, pace_change_id) == "failed"
+    assert job_status(database, "pace_changes", pace_change_id) == "failed"
     _nothing_saved(database, plan_id, ids)
 
 
@@ -238,7 +233,7 @@ def test_a_pace_change_event_delivered_twice_asks_the_coach_once(backend_db, mon
     for _ in range(2):
         pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
 
-    assert (len(client.calls), _status(database, pace_change_id)) == (1, "done")
+    assert (len(client.calls), job_status(database, "pace_changes", pace_change_id)) == (1, "done")
     assert len(database.execute("SELECT id FROM adjustments")) == 1
 
 
@@ -257,7 +252,7 @@ def test_a_pace_change_whose_watch_update_fails_still_ends_done_with_its_weeks_s
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply())))
 
-    assert _status(database, pace_change_id) == "done"
+    assert job_status(database, "pace_changes", pace_change_id) == "done"
     assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "habit"
 
 
@@ -302,7 +297,7 @@ def test_a_pace_change_on_a_plan_without_a_goal_date_never_adds_weeks(backend_db
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply(shift=7))))
 
-    assert _status(database, pace_change_id) == "failed"
+    assert job_status(database, "pace_changes", pace_change_id) == "failed"
     assert database.execute("SELECT id FROM adjustments") == []
     assert database.execute("SELECT weeks_total FROM plans WHERE id = ?", (plan_id,))[0]["weeks_total"] == 4
 
@@ -317,7 +312,7 @@ def test_a_pace_change_asks_nothing_when_a_check_in_saved_before_its_worker_star
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
 
-    assert (len(client.calls), _status(database, pace_change_id)) == (0, "failed")
+    assert (len(client.calls), job_status(database, "pace_changes", pace_change_id)) == (0, "failed")
     assert database.execute("SELECT id FROM adjustments WHERE source = 'app_edit'") == []
 
 
@@ -363,7 +358,7 @@ def test_a_run_she_added_before_the_pace_change_on_the_sunday_before_it_never_bl
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply())))
 
-    assert _status(database, pace_change_id) == "done"
+    assert job_status(database, "pace_changes", pace_change_id) == "done"
     assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "habit"
 
 
@@ -382,5 +377,5 @@ def test_a_run_she_adds_while_the_coach_answers_on_an_empty_sunday_before_its_mo
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
 
-    assert _status(database, pace_change_id) == "failed"
+    assert job_status(database, "pace_changes", pace_change_id) == "failed"
     assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "balanced"

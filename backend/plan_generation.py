@@ -44,9 +44,9 @@ from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, backend_name, connect
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
-    DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, strength_focus,
+    DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, strength_focus, valid_run_cap,
 )
-from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
+from backend.planned_workouts import finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import WITHOUT_EXERCISES_SQL, newest_focus_workout_sql, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
@@ -137,7 +137,7 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     if progression not in PROGRESSIONS:
         raise PlanInputsError(f"progression must be one of {', '.join(PROGRESSIONS)}")
     max_run_min = inputs.get("max_run_min")
-    if max_run_min is not None and not _is_whole(max_run_min, *RUN_CAP_MIN_RANGE):
+    if max_run_min is not None and not valid_run_cap(max_run_min):
         raise PlanInputsError("max_run_min must be blank or a whole number from {} to {}".format(*RUN_CAP_MIN_RANGE))
 
     start = plan_start_monday(today, now)
@@ -253,10 +253,7 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
     bands = heart_rate_bands(read_heart_rate(database, user_id))
     statements += [planner_workout_insert(workout, user_id, plan_id, None, created_at, bands) for workout in runs]
-    statements += [(
-        "INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)",
-        (plan_id, week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]),
-    ) for week in plan["weeks"]]
+    statements += [plan_week_upsert(plan_id, week) for week in plan["weeks"]]
     strength = [workout for workout in plan["workouts"] if workout["session_type"] == "strength"]
     statements += [strength_day_insert(user_id, plan_id, workout["date"], strength_focus(workout["title"]),
                                        workout["title"], workout["why_today"], created_at) for workout in strength]

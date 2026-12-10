@@ -26,3 +26,20 @@ export const SHARED_REFUSALS = {
     message: 'Your coach is still changing your plan’s pace. Try again in a few minutes.',
   },
 } satisfies Record<string, RefusalText>;
+
+/** The shared refusals by the server's 409 `code`, for screens that show the message only. */
+const SHARED_MESSAGES_BY_CODE: Record<string, string> = {
+  plan_building: SHARED_REFUSALS.planBuilding.message,
+  check_in_running: SHARED_REFUSALS.checkInRunning.message,
+  adjusted_tonight: SHARED_REFUSALS.adjustedTonight.message,
+  pace_change_running: SHARED_REFUSALS.paceChangeRunning.message,
+};
+
+/** A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else `fallback`. */
+export function refusalMessage(
+  code: string | undefined,
+  own: Record<string, string>,
+  fallback: string,
+): string {
+  return (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code])) || fallback;
+}

@@ -30,7 +30,7 @@ from backend.insights_summary import build_insights
 from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
-from backend.plan_validation import PROGRESSIONS, RUN_CAP_MIN_RANGE
+from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, mark_workout_done, skip_workout
 
@@ -527,9 +527,10 @@ def post_plan_pace(database: Database, request: Request) -> Response:
     Replies 202 {id, status}; follow it with `GET /plan/pace`. 409 {error, code} when refused, nothing started (codes:
     `pace_change.start_pace_change`'s). Errors never echo the input."""
     body = request.body
-    cap = body.get("maxRunMin") if isinstance(body, dict) else None
-    if not (isinstance(body, dict) and body.get("progression") in PROGRESSIONS and "maxRunMin" in body and (
-            cap is None or (type(cap) is int and RUN_CAP_MIN_RANGE[0] <= cap <= RUN_CAP_MIN_RANGE[1]))):
+    if not isinstance(body, dict) or body.get("progression") not in PROGRESSIONS or "maxRunMin" not in body:
+        return Response(400, {"error": "bad pace"})
+    cap = body["maxRunMin"]
+    if cap is not None and not valid_run_cap(cap):
         return Response(400, {"error": "bad pace"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
     pace_change_id, refusal = pace_change.start_pace_change(

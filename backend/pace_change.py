@@ -25,8 +25,9 @@ from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import fail_stale_runs, utc_stamp
 from backend.plan_overview import last_plan_day
 from backend.planned_workouts import (
-    move_goal_date_statement, plan_week, plan_week_start, planner_workout_insert, read_active_plan,
-    read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts, replace_all_or_fail,
+    fail_batch_if_exists, move_goal_date_statement, plan_week, plan_week_start, plan_week_upsert,
+    planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
+    replace_all_or_fail,
 )
 from backend.plan_validation import RULE_REACH_DAYS, run_seconds
 from backend.strength_days import strength_rule_items
@@ -86,7 +87,9 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
     if check_in.check_in_running(database, user_id, now):
         return None, "check_in_running"
     replan_from = _replan_from(plan, today)
-    if replan_from > _last_day(database, plan) or not _planned_runs_ahead(database, user_id, plan, replan_from):
+    if replan_from > _last_day(database, plan) or not database.execute(
+            "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
+            " LIMIT 1", (user_id, plan["id"], replan_from.isoformat())):
         return None, "no_weeks_ahead"
     pace_change_id, stamp = str(uuid.uuid4()), utc_stamp(now)
     database.execute(
@@ -116,8 +119,7 @@ def latest_pace_change(database: Database, user_id: str, now: datetime) -> dict 
 
 def finish_pace_change(database: Database, pace_change_id: str, status: str, now: datetime) -> None:
     """End a running pace change; one already ended (e.g. marked stale) is left as it is."""
-    database.execute("UPDATE pace_changes SET status = ?, updated_at = ? WHERE id = ? AND status = 'running'",
-                     (status, utc_stamp(now), pace_change_id))
+    plan_generation_runs.finish_job(database, "pace_changes", pace_change_id, status, now)
 
 
 def build_pace_situation(database: Database, user_id: str, plan: dict, today: date, progression: str,
@@ -178,27 +180,22 @@ def _save_statements(database: Database, user_id: str, plan: dict, pace_change_i
     """The checked re-plan as one all-or-nothing batch: rolled back when the plan already changed today, when a run
     it replaces is no longer planned, or when a strength day she added meanwhile clashes with a new run."""
     from backend.plan_adjustment import _strength_clash_guard, not_adjusted_tonight_guard
-    from backend.workout_steps import heart_rate_bands, read_heart_rate
+    from backend.workout_steps import heart_rate_bands
 
     adjustment_id, stamp = str(uuid.uuid4()), utc_stamp(now)
-    bands = heart_rate_bands(read_heart_rate(database, user_id))
+    bands = heart_rate_bands(situation["heart_rate"])
     statements = [not_adjusted_tonight_guard(user_id, now),
                   *replace_all_or_fail(workout_ids, adjustment_id, user_id, plan["id"], "reschedule", _REASON, stamp,
                                        used_ai=True)]
     statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp, bands)
                    for workout in reply["workouts"]]
     # Upserts: a plan built before week names has no rows to update.
-    statements += [("INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)"
-                    " ON CONFLICT (plan_id, week) DO UPDATE SET title = excluded.title, phase = excluded.phase,"
-                    " deload = excluded.deload, focus = excluded.focus",
-                    (plan["id"], week["week"], week["title"], week["phase"], int(week["deload"]), week["focus"]))
-                   for week in reply["weeks"]]
+    statements += [plan_week_upsert(plan["id"], week) for week in reply["weeks"]]
     statements.append(("UPDATE plans SET progression = ?, max_run_min = ? WHERE id = ?",
                        (change["progression"], change["max_run_min"], plan["id"])))
     shift = reply["goal_shift_days"]
     if shift:
-        new_target = (date.fromisoformat(situation["last_day"]) + timedelta(days=shift)).isoformat()
-        statements.append(move_goal_date_statement(plan["id"], shift // 7, new_target))
+        statements.append(move_goal_date_statement(plan["id"], shift // 7, _shifted_last_day(situation, shift)))
     # In the same transaction as the adjustment: this link is how "already changed today" sees a pace change.
     statements.append(("UPDATE pace_changes SET adjustment_id = ?, goal_shift_days = ?, updated_at = ? WHERE id = ?",
                        (adjustment_id, shift, stamp, pace_change_id)))
@@ -213,14 +210,13 @@ def _save_statements(database: Database, user_id: str, plan: dict, pace_change_i
 def _added_run_guard(user_id: str, plan_id: str, run_days: list[str], seen: list[str]) -> tuple[str, tuple]:
     """A statement that fails its batch when a run she added (`plan_id` NULL, planned) that the coach didn't see
     (`seen`: its added-run dates) is on one of `run_days` or the day either side (two runs a day, or three run days in
-    a row): it inserts an adjustment with no `kind`, which the NOT NULL constraint refuses. Added runs are outside
-    the one-live-workout-per-day index, so nothing else catches one."""
+    a row; `fail_batch_if_exists`). Added runs are outside the one-live-workout-per-day index, so nothing else catches
+    one."""
     near = sorted({(date.fromisoformat(day) + timedelta(days=offset)).isoformat()
                    for day in run_days for offset in (-1, 0, 1)} - set(seen))
-    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " SELECT ?, ?, ?, NULL, NULL, '', 0, '' WHERE EXISTS (SELECT 1 FROM workouts WHERE user_id = ?"
-            f" AND plan_id IS NULL AND status = 'planned' AND scheduled_date IN ({', '.join('?' * len(near))}))",
-            (str(uuid.uuid4()), user_id, plan_id, user_id, *near))
+    return fail_batch_if_exists(
+        user_id, plan_id, "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id IS NULL AND status = 'planned'"
+        f" AND scheduled_date IN ({', '.join('?' * len(near))})", (user_id, *near))
 
 
 def _summary(situation: dict, reply: dict) -> dict:
@@ -232,8 +228,13 @@ def _summary(situation: dict, reply: dict) -> dict:
                "before": {"weekRunMin": situation["this_week"]["week_total_run_min"]},
                "after": {"weekRunMin": round(after_s / 60)}, "goalShiftDays": shift}
     if shift and situation["target_date"]:
-        summary["newTargetDate"] = (date.fromisoformat(situation["last_day"]) + timedelta(days=shift)).isoformat()
+        summary["newTargetDate"] = _shifted_last_day(situation, shift)
     return summary
+
+
+def _shifted_last_day(situation: dict, shift: int) -> str:
+    """The plan's last day (its goal date, if it has one) moved `shift` days later, ISO."""
+    return (date.fromisoformat(situation["last_day"]) + timedelta(days=shift)).isoformat()
 
 
 def run_pace_change(database: Database, secrets: dict, pace_change_id: str, today: date, client=None) -> None:
@@ -258,14 +259,11 @@ def run_pace_change(database: Database, secrets: dict, pace_change_id: str, toda
         finish_pace_change(database, pace_change_id, "failed", now())
         print(f"{label}: {why}", file=sys.stderr)
 
-    rows = database.execute(
-        "UPDATE pace_changes SET claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'running'"
-        " AND claimed_at IS NULL RETURNING user_id, plan_id, progression, max_run_min",
-        (utc_stamp(now()), utc_stamp(now()), pace_change_id))
-    if not rows:
+    change = plan_generation_runs.claim_job(database, "pace_changes", pace_change_id,
+                                            "user_id, plan_id, progression, max_run_min", now())
+    if change is None:
         print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
         return
-    change = rows[0]
     user_id = change["user_id"]
     plan = read_active_plan(database, user_id)
     if adjusted_tonight(database, user_id, now()) or plan is None or plan["id"] != change["plan_id"]:
