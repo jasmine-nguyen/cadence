@@ -46,8 +46,12 @@ from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import RULE_REACH_DAYS, strength_focus
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
-from backend.strength_days import WITHOUT_EXERCISES_SQL, newest_focus_workout_sql, strength_day_insert
-from backend.weekly_split import WeeklySplitError, check_weekly_split
+from backend.strength_days import (
+    WITHOUT_EXERCISES_SQL, newest_focus_workout_sql, plan_session_minutes_sql, strength_day_insert,
+)
+from backend.weekly_split import (
+    DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split,
+)
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
 from backend.workout_planners.claude import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_claude
@@ -130,6 +134,12 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     age = inputs.get("age")
     if age is not None and not _is_whole(age, 10, 100):
         raise PlanInputsError("age must be blank or a whole number from 10 to 100")
+    session_minutes = inputs.get("strength_session_minutes")
+    if session_minutes is None:  # left out or blank
+        session_minutes = DEFAULT_STRENGTH_SESSION_MINUTES
+    elif not _is_whole(session_minutes, 1, 60) or session_minutes not in STRENGTH_SESSION_MINUTES:
+        raise PlanInputsError(
+            f"strength_session_minutes must be one of {', '.join(map(str, STRENGTH_SESSION_MINUTES))}")
 
     start = plan_start_monday(today, now)
     target = _target_date(inputs.get("target_date"), start, goal_type)
@@ -139,6 +149,7 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
         "strength_days": split.strength_days, "ability": inputs["running_background"],
         "runs_per_week_now": inputs["runs_per_week_now"], "injuries": inputs.get("injuries", []),
         "age": age, "health_conditions": inputs.get("health_conditions", []),
+        "strength_session_minutes": session_minutes,
     }
 
 
@@ -163,6 +174,7 @@ def goal_from_onboarding(body, today: date, now: datetime) -> dict:
         "runs_per_week_now": background.get("runsPerWeekNow"),
         "injuries": [injury for injury in injuries if injury in ONBOARDING_INJURIES],
         "age": profile.get("age"), "health_conditions": [],
+        "strength_session_minutes": goal.get("strengthSessionMinutes"),
     }, today, now)
 
 
@@ -230,9 +242,12 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     """
     plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
     statements = [(
-        "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week, status,"
-        " start_date, weeks_total, rationale, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)",
+        "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week,"
+        " strength_session_minutes, status, start_date, weeks_total, rationale, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)",
         (plan_id, user_id, goal["goal_type"], goal["target_date"], goal["run_days"], goal["strength_days"],
+         # a build asked for before this setting existed has none in its saved goal
+         goal.get("strength_session_minutes", DEFAULT_STRENGTH_SESSION_MINUTES),
          goal["start_date"], goal["weeks_total"], plan["rationale"], created_at),
     )]
     runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
@@ -252,8 +267,9 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
 def write_strength_workouts(database: Database, secrets: dict, user_id: str, plan_id: str, today: date,
                             label: str, client=None, budget_s: float = CLIENT_TIMEOUT_S) -> bool:
     """Give the plan's planned strength days without exercises their GM2 workout: a focus the plan already has a
-    workout for (its newest day of that focus) gets a copy; for each other focus the strength coach is asked once
-    and its workout stored on every such day. Every call shares `budget_s`; none starts with under MIN_RETRY_S left.
+    workout for at the plan's session length (its newest such day of that focus) gets a copy; for each other focus
+    the strength coach is asked once, for that length, and its workout stored on every such day. Every call shares
+    `budget_s`; none starts with under MIN_RETRY_S left.
     Never raises: a failed focus leaves its days without exercises. Returns whether every focus
     got its workout. Prints fixed text only."""
     # Imported here: strength_generation → exercise_catalog reads this module's settings file at import.
@@ -261,11 +277,15 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
 
     ends = time.monotonic() + budget_s
     database.execute(  # one workout per focus, as a new plan stores it: days added later reuse it, no paid call
-        "UPDATE strength_workouts SET plan_json ="
+        "UPDATE strength_workouts SET"
+        f" session_minutes = {plan_session_minutes_sql('strength_workouts.plan_id')}, plan_json ="
         f" {newest_focus_workout_sql('strength_workouts.plan_id', 'strength_workouts.focus')}"
         f" WHERE {WITHOUT_EXERCISES_SQL}", (plan_id,))
     rows = database.execute(
         f"SELECT DISTINCT focus FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL} ORDER BY focus", (plan_id,))
+    if rows:
+        [plan] = database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,))
+        session_minutes = plan["strength_session_minutes"]
     all_written = True
     for focus in (row["focus"] for row in rows):
         left_s = ends - time.monotonic()
@@ -274,13 +294,13 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
                 reason = "no time left"
             else:
                 result = generate_strength_workout(
-                    secrets, build_strength_request(database, user_id, focus, today, for_whole_plan=True), client,
-                    left_s)
+                    secrets, build_strength_request(database, user_id, focus, today, for_whole_plan=True,
+                                                    session_minutes=session_minutes), client, left_s)
                 if result["ok"]:
                     database.execute(
-                        "UPDATE strength_workouts SET plan_json = ? WHERE plan_id = ? AND focus = ?"
-                        " AND status = 'planned' AND plan_json IS NULL",
-                        (json.dumps(to_speediance_plan(result["workout"])), plan_id, focus))
+                        "UPDATE strength_workouts SET plan_json = ?, session_minutes = ? WHERE plan_id = ?"
+                        " AND focus = ? AND status = 'planned' AND plan_json IS NULL",
+                        (json.dumps(to_speediance_plan(result["workout"])), session_minutes, plan_id, focus))
                     continue
                 reason = f"planner {result['status']}"
         except Exception as error:  # the type only: a message could quote her data

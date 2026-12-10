@@ -37,6 +37,12 @@ STRENGTH_REPS = (1, 30)
 STRENGTH_REST_S = (30, 240)
 EASED_SETS_PER_EXERCISE = 2  # on an eased day (asked for, poor recovery or her cycle's easy window)...
 EASED_SETS_TOTAL = 12  # ...and in the whole session
+# A session's estimated length (`estimate_strength_seconds`) must fit the minutes she picked: at most all of them,
+# and at least this share of them unless the day is eased. shortcut: guessed figures; tune them after timing a
+# real session.
+STRENGTH_SECONDS_PER_REP = 4
+STRENGTH_SETUP_S_PER_EXERCISE = 45
+STRENGTH_MIN_FILL = 0.75
 # The catalogue's muscles an upper-body/core day may use: the upper-body and core names in her saved shortlist
 # (checked on the live database, 4 Dec 2026). Every other one (Quads, Hamstrings, Glutes, Calves, Adductors,
 # Full Body, or one Speediance adds later) counts as legs: cautious.
@@ -683,11 +689,19 @@ def _outside(value, limits: tuple[int, int]) -> bool:
     return not limits[0] <= value <= limits[1]
 
 
+def estimate_strength_seconds(exercises: list[dict]) -> int:
+    """A session's length in seconds, in plain code: each exercise's set-up, then each set's reps and rest."""
+    return sum(STRENGTH_SETUP_S_PER_EXERCISE
+               + sum(one_set["reps"] * STRENGTH_SECONDS_PER_REP + one_set["rest"] for one_set in exercise["sets"])
+               for exercise in exercises)
+
+
 def check_strength_workout(reply, request: dict) -> list[str]:
     """Problems with a GM2 strength workout for `request` (`backend.strength_generation.build_strength_request`):
     its shape, then her shortlist's ids, each attachment's starting weight (0 for bodyweight), the limits, the
-    focus (title, and no leg exercises on an upper-body/core day) and the eased-day caps. Problems never say why a
-    day is eased."""
+    focus (title, and no leg exercises on an upper-body/core day), the eased-day caps and the session length (at
+    most `session_minutes`, and at least `STRENGTH_MIN_FILL` of it unless eased). Problems never say why a day is
+    eased."""
     problems = check_shape(reply, STRENGTH_WORKOUT_JSON_SCHEMA)
     if problems:
         return problems
@@ -728,4 +742,16 @@ def check_strength_workout(reply, request: dict) -> list[str]:
         total = sum(len(exercise["sets"]) for exercise in exercises)
         if total > EASED_SETS_TOTAL:
             problems.append(f"an eased day: {total} sets; at most {EASED_SETS_TOTAL} in all")
-    return problems
+    return problems + _session_length_problems(exercises, request)
+
+
+def _session_length_problems(exercises: list[dict], request: dict) -> list[str]:
+    """The session's estimate against the minutes she picked (the shape check has made reps and rest integers)."""
+    estimate = estimate_strength_seconds(exercises)
+    minutes = request["session_minutes"]
+    about = f"about {round(estimate / 60)} min by sets, reps and rest"
+    if estimate > minutes * 60:
+        return [f"{about}; at most {minutes} min"]
+    if not request["ease_off"] and estimate < minutes * 60 * STRENGTH_MIN_FILL:
+        return [f"{about}; at least {round(minutes * STRENGTH_MIN_FILL)} min for a {minutes}-min session"]
+    return []

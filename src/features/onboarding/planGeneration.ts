@@ -10,13 +10,15 @@ import {
 } from '@/api/server';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
+import { DEFAULT_STRENGTH_SESSION_MINUTES } from '@/state/weeklySplit';
 import { usePolling } from '@/features/usePolling';
 
 const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncing'];
 
 /**
  * Her answers as `POST /plan/generate`'s body. Blank numbers stay undefined, so JSON leaves them out;
- * "3+" is already 3. No target date (no picker yet); the strength days she chose (0 if unset).
+ * "3+" is already 3. No target date (no picker yet); the strength days she chose (0 if unset) and their
+ * session length (30 min if unset).
  */
 export function planGenerationRequest(onboarding: OnboardingState): PlanGenerationStart {
   const { profile, background, goal } = onboarding;
@@ -27,7 +29,12 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
       runsPerWeekNow: background.frequency,
       injuries: background.injuries.filter((i) => i !== 'none'),
     },
-    goal: { type: goal.type, runDays: goal.runDaysPerWeek, strengthDays: goal.strengthDaysPerWeek ?? 0 },
+    goal: {
+      type: goal.type,
+      runDays: goal.runDaysPerWeek,
+      strengthDays: goal.strengthDaysPerWeek ?? 0,
+      strengthSessionMinutes: goal.strengthSessionMinutes ?? DEFAULT_STRENGTH_SESSION_MINUTES,
+    },
   };
 }
 

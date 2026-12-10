@@ -2412,6 +2412,16 @@ def test_she_can_add_a_run_up_to_the_plans_last_day_which_moves_with_runs_a_resu
     assert [e["id"] for e in _plan_day(_plan(database, sub), "2026-12-14")["extras"]] == [late_run]
 
 
+@pytest.mark.parametrize("columns, minutes", [({}, 30), ({"strength_session_minutes": 45}, 45)],
+                         ids=["plan_from_before_the_choice", "picked_45"])
+def test_plan_says_how_long_her_strength_sessions_are(backend_db, monkeypatch, columns, minutes):
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
+    database.batch([plan_row(new_id(), sub, start_date="2026-12-07", **columns)])
+
+    assert _plan(database, sub)["strengthSessionMinutes"] == minutes
+
+
 def test_she_cant_add_a_run_before_a_new_plans_first_day_and_one_added_earlier_still_shows_on_today(
     backend_db, monkeypatch
 ):

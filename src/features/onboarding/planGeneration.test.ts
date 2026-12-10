@@ -33,29 +33,36 @@ const mockStart = startPlanGeneration as jest.MockedFunction<typeof startPlanGen
 const mockFetch = fetchPlanGeneration as jest.MockedFunction<typeof fetchPlanGeneration>;
 
 // Her answers become the server's request: blank numbers left out, "3+" sent as 3, "None" as no injuries,
-// the strength days she chose and never a target date (the goal's default length).
+// the strength days she chose with their session length (30 min unless she picked one) and never a target date
+// (the goal's default length).
 test.each([
   [
-    'blank weight and height, 3+ runs, no injuries',
+    'blank weight and height, 3+ runs, no injuries, no session length picked',
     onboarding,
     {
       profile: { age: 34, sex: 'female' },
       background: { ability: 'new', runsPerWeekNow: 3, injuries: [] },
-      goal: { type: '5k', runDays: 4, strengthDays: 2 },
+      goal: { type: '5k', runDays: 4, strengthDays: 2, strengthSessionMinutes: 30 },
     },
   ],
   [
-    'every number filled, no runs now, two injuries',
+    'every number filled, no runs now, two injuries, 45-min sessions',
     {
       step: 3,
       profile: { age: 41, weight: 64.5, height: 165, sex: 'na' },
       background: { ability: 'getting-back', frequency: 0, injuries: ['knee', 'hip'] },
-      goal: { type: '10k', targetDate: '2027-03-01', runDaysPerWeek: 3, strengthDaysPerWeek: 0 },
+      goal: {
+        type: '10k',
+        targetDate: '2027-03-01',
+        runDaysPerWeek: 3,
+        strengthDaysPerWeek: 0,
+        strengthSessionMinutes: 45,
+      },
     } as OnboardingState,
     {
       profile: { age: 41, weightKg: 64.5, heightCm: 165, sex: 'na' },
       background: { ability: 'getting-back', runsPerWeekNow: 0, injuries: ['knee', 'hip'] },
-      goal: { type: '10k', runDays: 3, strengthDays: 0 },
+      goal: { type: '10k', runDays: 3, strengthDays: 0, strengthSessionMinutes: 45 },
     },
   ],
 ])('planGenerationRequest maps %s', (_case, answers, expected) => {

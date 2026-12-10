@@ -6,7 +6,13 @@ import { Zap, Activity, Clock } from '@/components/icons';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
-import { MAX_TRAINING_DAYS, runDayChoices, strengthDayChoices } from '@/state/weeklySplit';
+import {
+  DEFAULT_STRENGTH_SESSION_MINUTES,
+  MAX_TRAINING_DAYS,
+  runDayChoices,
+  sessionMinuteChoices,
+  strengthDayChoices,
+} from '@/state/weeklySplit';
 import { colors, radius as radii, spacing, alpha } from '@/theme';
 
 type GoalDef = {
@@ -60,6 +66,8 @@ export default function OnboardingStep3() {
     }));
   const setStrengthDays = (strength: number) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthDaysPerWeek: strength } }));
+  const setSessionMinutes = (minutes: number) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthSessionMinutes: minutes } }));
 
   return (
     <OnboardingChrome
@@ -123,6 +131,16 @@ export default function OnboardingStep3() {
             onChange={(v) => setStrengthDays(Number(v))}
           />
         </View>
+        {strengthDays > 0 && (
+          <View>
+            <FieldLabel label="Strength session length" />
+            <SegmentedControl
+              options={sessionMinuteChoices()}
+              value={String(goal.strengthSessionMinutes ?? DEFAULT_STRENGTH_SESSION_MINUTES)}
+              onChange={(v) => setSessionMinutes(Number(v))}
+            />
+          </View>
+        )}
       </View>
     </OnboardingChrome>
   );

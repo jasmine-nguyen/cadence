@@ -12,6 +12,8 @@ export interface OnboardingState {
     targetDate?: string;
     runDaysPerWeek?: number;
     strengthDaysPerWeek?: number;
+    /** Each strength session's length in minutes (20, 30 or 45). */
+    strengthSessionMinutes?: number;
   };
 }
 

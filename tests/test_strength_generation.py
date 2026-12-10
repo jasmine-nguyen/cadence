@@ -107,6 +107,23 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     assert "period" not in out.lower() and "luteal" not in out.lower()
 
 
+def test_command_asks_for_the_session_length_and_retries_a_workout_too_long_for_it(
+        backend_db, monkeypatch, capsys):
+    database = backend_db[0]
+    refresh_exercise_catalog(database, new_user(database), LIBRARY, OWNED, datetime.now(timezone.utc))
+    # 3 sets each is about 23 min by sets, reps and rest: too long for 20. 2 sets each (about 17 min) fits.
+    client = _fake_coach(monkeypatch, database, [sample_strength_reply(sets_per_exercise=3),
+                                                 sample_strength_reply(sets_per_exercise=2)])
+
+    assert _exit_code(["--focus", "legs", "--minutes", "20"]) == 0
+
+    sent = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "strength_request"))
+    assert sent["session_minutes"] == 20
+    assert len(client.calls) == 2, "the too-long first workout is refused and retried"
+    assert "20 min" in client.calls[1]["messages"][-1]["content"]
+    assert "Cadence · Legs and glutes" in capsys.readouterr().out
+
+
 def test_command_refuses_before_asking_the_coach_when_no_shortlist_is_saved(backend_db, monkeypatch, capsys):
     database = backend_db[0]
     new_user(database)

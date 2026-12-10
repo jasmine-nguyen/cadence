@@ -193,14 +193,14 @@ test("a restart prefill keeps her typed answers and the defaults for anything ne
 });
 
 // [A5] A first build sends no made-up profile values and no target date (the seeded 34/72/178 and '9 Aug 2026' are gone).
-test("a fresh onboarding sends no profile numbers, no target date and 0 strength days", async () => {
+test("a fresh onboarding sends no profile numbers, no target date, 0 strength days and 30-min sessions", async () => {
   await renderStore();
 
   const body = JSON.parse(
     JSON.stringify(planGenerationRequest(store.onboarding)),
   );
   expect(body.profile).toEqual({});
-  expect(body.goal).toEqual({ type: "5k", runDays: 4, strengthDays: 0 });
+  expect(body.goal).toEqual({ type: "5k", runDays: 4, strengthDays: 0, strengthSessionMinutes: 30 });
 });
 
 test("[A5] signing out while /me is still on its way keeps the settings cleared", async () => {

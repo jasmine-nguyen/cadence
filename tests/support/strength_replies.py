@@ -42,7 +42,7 @@ POOR_RECOVERY = {"poor": True, "signs": ["hrv_low", "load_ratio_high"], "hrv_low
 LUTEAL_CYCLE = {"phase": "luteal", "period_expected_in_days": 2, "easy_days": 3}
 
 
-def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle=None) -> dict:
+def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle=None, session_minutes=30) -> dict:
     """A strength request for her shortlist above, shaped like `build_strength_request`'s."""
     return {
         "focus": focus,
@@ -52,6 +52,7 @@ def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle
         "recovery": recovery,
         "cycle": cycle,
         "ease_off": ease_off,
+        "session_minutes": session_minutes,
     }
 
 
@@ -74,13 +75,14 @@ def sample_strength_reply(sets_per_exercise=3) -> dict:
 
 
 def sample_upper_core_reply() -> dict:
-    """A valid upper-body/core reply: only Abs, Lats and Pecs exercises from the shortlist above."""
+    """A valid upper-body/core reply: only Abs, Lats and Pecs exercises from the shortlist above. About 23 min by
+    `estimate_strength_seconds` (345 + 525 + 525 s), so it fits a 30-min session."""
     return {
         "title": "Upper body and core",
         "exercises": [
-            {"id": 206, "title": "Plank", "sets": _sets(2, 10, 0, 60)},
-            {"id": 204, "title": "Dual-Handle Lat Pulldown", "sets": _sets(3, 10, 4, 90)},
-            {"id": 205, "title": "Dual-Handle Chest Press", "sets": _sets(3, 10, 4, 90)},
+            {"id": 206, "title": "Plank", "sets": _sets(3, 10, 0, 60)},
+            {"id": 204, "title": "Dual-Handle Lat Pulldown", "sets": _sets(3, 10, 4, 120)},
+            {"id": 205, "title": "Dual-Handle Chest Press", "sets": _sets(3, 10, 4, 120)},
         ],
         "rationale": "Keeps her legs fresh for tomorrow's run.",
     }

@@ -739,7 +739,7 @@ export interface PlanGenerationStart {
     runsPerWeekNow?: number;
     injuries: Exclude<Injury, "none">[];
   };
-  goal: { type?: GoalType; runDays?: number; strengthDays: number };
+  goal: { type?: GoalType; runDays?: number; strengthDays: number; strengthSessionMinutes: number };
 }
 
 export type PlanGenerationStep =
