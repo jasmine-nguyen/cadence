@@ -528,6 +528,13 @@ def test_a_batch_with_one_broken_link_saves_none_of_its_rows(backend_db):
     assert _count(database, "workouts") == 0
 
 
+def test_a_batch_returns_its_last_statements_rows_read_inside_the_transaction(backend_db):
+    database, _, _, _ = backend_db
+    db.apply_migrations(database)
+    assert database.batch([_user(_new_id()), ("SELECT COUNT(*) AS users FROM users", ())]) == [{"users": 1}]
+    assert database.batch([_user(_new_id())]) == []
+
+
 def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(backend_db):
     # [A3]
     database, _, _, _ = backend_db

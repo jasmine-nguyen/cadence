@@ -69,11 +69,6 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
 WITHOUT_EXERCISES_SQL = "plan_id = ? AND status = 'planned' AND plan_json IS NULL"
 
 
-def has_days_without_exercises(database: Database, plan_id: str) -> bool:
-    return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {WITHOUT_EXERCISES_SQL} LIMIT 1",
-                                 (plan_id,)))
-
-
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
                         last_day: str) -> list[dict]:
     """The plan's planned and done strength days from first_day to last_day as the week rules' items

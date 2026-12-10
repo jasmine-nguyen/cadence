@@ -5,7 +5,7 @@ reads are covered through `POST`/`GET /plan/generate` in tests/test_app_api.py; 
 from datetime import datetime, timedelta, timezone
 
 from backend import db, plan_generation_runs
-from tests.support.core_rows import new_id, user_row
+from tests.support.core_rows import new_id, new_user, user_row
 from tests.support.plan_goals import sample_goal
 
 STARTED = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
@@ -81,3 +81,16 @@ def test_a_late_finish_never_overwrites_how_a_build_ended(backend_db):
 
     assert plan_generation_runs.latest_run(database, user_id, STARTED) == {
         "id": run_id, "status": "done", "step": "analysing", "watchSynced": True}
+
+
+def test_build_running_counts_only_her_build_within_16_minutes_and_never_marks_a_stopped_one_failed(backend_db):
+    database = backend_db[0]
+    jas, other = new_user(database), new_user(database)
+    run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
+
+    assert plan_generation_runs.build_running(database, jas, STARTED + timedelta(minutes=16)) is True
+    assert plan_generation_runs.build_running(database, other, STARTED) is False
+    assert plan_generation_runs.build_running(database, jas, STARTED + timedelta(minutes=17)) is False
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
+        {"status": "running"}]
+    assert plan_generation_runs.latest_run(database, jas, STARTED + timedelta(minutes=17))["status"] == "failed"

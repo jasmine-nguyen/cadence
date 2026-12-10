@@ -112,9 +112,7 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
 
 def check_in_running(database: Database, user_id: str, now: datetime) -> bool:
     """Whether a check-in re-plan is running; one past `STALE_AFTER` has stopped. Read-only (practice nights too)."""
-    return bool(database.execute(
-        "SELECT id FROM check_ins WHERE user_id = ? AND status = 'running' AND created_at >= ?",
-        (user_id, utc_stamp(now - STALE_AFTER))))
+    return plan_generation_runs.job_running(database, "check_ins", user_id, now)
 
 
 def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | None:
