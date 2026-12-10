@@ -2684,10 +2684,7 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
         {"age": None, "running_background": None}]
 
     # A starter that can't start the build: 503, and the build shows failed.
-    def broken_starter(run_id):
-        raise RuntimeError("lambda down")
-
-    assert post(ONBOARDING_BODY, starter=broken_starter).status == 503
+    assert post(ONBOARDING_BODY, starter=_failing_starter()).status == 503
     assert get().body["status"] == "failed"
 
     first = post(ONBOARDING_BODY)
@@ -2830,11 +2827,8 @@ def test_a_check_in_whose_worker_cannot_start_fails_at_once_so_she_can_try_again
     database.batch([plan_row(plan_id, sub)] + [
         workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")])
 
-    def lambda_down(check_in_id):
-        raise RuntimeError("invoke failed")
-
     down = handle_request(database, "POST", CHECK_IN, _claims(sub), {"reason": "busy"}, INVITED,
-                          start_check_in=lambda_down)
+                          start_check_in=_failing_starter())
     assert down.status == 503
     assert handle_request(database, "GET", CHECK_IN, _claims(sub), None, INVITED).body == {
         "checkIn": {"due": True, "missedInARow": 2}, "latest": {"status": "failed"}}
@@ -3392,6 +3386,15 @@ def test_a_plan_build_refuses_an_infinite_or_absurd_weight_or_height(backend_db,
 STRENGTH_DAYS = "/plan" + "/strength-days"
 
 
+def _failing_starter(calls=None):
+    """A background-job starter whose Lambda call fails, recording what it was asked to start in `calls`."""
+    def start(job_id):
+        if calls is not None:
+            calls.append(job_id)
+        raise RuntimeError("lambda down")
+    return start
+
+
 def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_only_when_days_need_them(
         backend_db, monkeypatch):
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (runs on Tuesdays): the earliest change day is Tuesday 8 Dec.
@@ -3401,7 +3404,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
     plan_id = new_id()
     database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
-        workout_row(sub, plan_id, day=day) for day in ("2026-12-01", "2026-12-08", "2026-12-15", "2026-12-22")])
+        workout_row(sub, plan_id, day=day) for day in ("2026-12-08", "2026-12-15", "2026-12-22")])
     started = []
 
     def call(body, starter=started.append):
@@ -3415,8 +3418,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
 
     build_id = plan_generation_runs.start_run(database, sub, {}, monday_10am)
     building = call({"strengthDays": 1})
-    assert building.status == 409
-    assert building.body == {"error": "can't change strength days", "code": "plan_building"}
+    assert (building.status, building.body) == (409, {"error": "can't change strength days", "code": "plan_building"})
     plan_generation_runs.finish_run(database, build_id, "done", monday_10am)
     assert started == []
 
@@ -3434,11 +3436,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
 
     database.execute("UPDATE strength_workouts SET plan_json = NULL")
     tried = []
-
-    def lambda_down(requested_plan_id):
-        tried.append(requested_plan_id)
-        raise RuntimeError("invoke failed")
-
-    still_saved = call({"strengthDays": 1}, starter=lambda_down)  # the days are saved; --strength-only fills them
+    # The days are saved; --strength-only fills them.
+    still_saved = call({"strengthDays": 1}, starter=_failing_starter(tried))
     assert tried == [plan_id]
     assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
