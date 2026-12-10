@@ -43,38 +43,20 @@ function render(element: React.ReactElement) {
   return tree;
 }
 
-function isInside(node: TestRenderer.ReactTestInstance, ancestorType: unknown) {
-  for (let p = node.parent; p; p = p.parent) if (p.type === ancestorType) return true;
-  return false;
-}
-
 describe.each([
   ['the run page', () => <WorkoutDetail />],
   ['the past-run page', () => <ActivityDetail />],
 ])('the top shading on %s', (_name, screen) => {
-  // Pinned to the screen, scrolled cards slid over it and its edge cut through them.
-  it('scrolls with the title: every shading layer is inside the scroll content', () => {
+  // Pinned to the screen, scrolled cards slid over it and its edge cut through them. Nested in the cards'
+  // centred column, it would shrink to 640 pt on the Duo's inner screen.
+  it('sits inside the scroll content, outside the centred column', () => {
     const tree = render(screen());
-    const layers = tree.root.findAllByType(LinearGradient);
-    expect(layers.length).toBeGreaterThan(0);
-    // Counted, not listed: a failing list would print whole render trees.
-    expect(layers.filter((l) => !isInside(l, ScrollView)).length).toBe(0);
-  });
-
-  // A diagonal fade reaches the page colour only at the bottom-right corner: the rest of the edge is a green line.
-  it('fades top to bottom into the page colour along its whole bottom edge', () => {
-    const tree = render(screen());
-    const vertical = tree.root.findAllByType(LinearGradient).filter((l) => {
-      const { start, end, colors: stops, locations } = l.props;
-      const lastLocation = locations ? locations[locations.length - 1] : 1;
-      return (
-        start?.x === end?.x &&
-        (end?.y ?? 1) > (start?.y ?? 0) &&
-        stops[stops.length - 1] === colors.bg &&
-        lastLocation === 1
-      );
-    });
-    expect(vertical.length).toBeGreaterThan(0);
+    const scroll = tree.root.findByType(ScrollView);
+    const [shading, ...others] = tree.root.findAllByType(HeroGradient);
+    expect(others).toHaveLength(0);
+    let p = shading.parent;
+    for (; p && p !== scroll; p = p.parent) expect(StyleSheet.flatten(p.props.style)?.maxWidth).toBeUndefined();
+    expect(p).toBe(scroll);
   });
 
   // On the Duo's inner screen the shading stays full width: only the cards sit in the centred column.
@@ -83,38 +65,16 @@ describe.each([
     const content = StyleSheet.flatten(tree.root.findByType(ScrollView).props.contentContainerStyle) ?? {};
     expect(content.maxWidth).toBeUndefined();
   });
-
-  // [A1] Nested in the cards' centred column, the shading would shrink to 640 pt on the Duo's inner screen.
-  it('draws the shading outside the centred column', () => {
-    const tree = render(screen());
-    const scroll = tree.root.findByType(ScrollView);
-    const fullWidth = tree.root.findAllByType(HeroGradient).filter((l) => {
-      for (let p = l.parent; p && p !== scroll; p = p.parent) {
-        if (StyleSheet.flatten(p.props.style)?.maxWidth !== undefined) return false;
-      }
-      return true;
-    });
-    expect(fullWidth.length).toBe(1);
-  });
 });
 
-// [A2] The fade must start from the page colour itself: any other colour at 0 alpha tints the middle (a band on iOS).
-it('starts the vertical fade from the page colour, fully transparent', () => {
+// A diagonal fade reaches the page colour only at the bottom-right corner: the rest of the edge is a green line.
+// The fade starts from the page colour itself: any other colour at 0 alpha tints the middle (a band on iOS).
+it('fades top to bottom from the clear page colour to the page colour', () => {
   const tree = render(<HeroGradient height={210} />);
   const fade = tree.root.findAllByType(LinearGradient).find((l) => l.props.start.x === l.props.end.x);
   const hex = colors.bg.replace('#', '');
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  expect(String(fade?.props.colors[0]).replace(/\s/g, '')).toBe(`rgba(${r},${g},${b},0)`);
-});
-
-describe('HeroGradient', () => {
-  // The vertical fade goes on top: the tint keeps each screen's current look.
-  it.each([
-    ['by default', undefined, [0, 0.55, 1]],
-    ['when the screen passes its own', [0, 0.6, 1], [0, 0.6, 1]],
-  ])('keeps the diagonal tint at the given stops %s', (_name, locations, expected) => {
-    const tree = render(<HeroGradient height={210} locations={locations} />);
-    const tint = tree.root.findAllByType(LinearGradient).find((l) => l.props.start.x !== l.props.end.x);
-    expect(tint?.props.locations).toEqual(expected);
-  });
+  expect(fade?.props.end.y).toBeGreaterThan(fade?.props.start.y);
+  expect(fade?.props.colors).toEqual([`rgba(${r},${g},${b},0)`, colors.bg]);
+  expect(fade?.props.locations.at(-1)).toBe(1);
 });

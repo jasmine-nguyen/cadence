@@ -29,6 +29,12 @@ export const colors = {
   onAccent: '#1a1b26',
 } as const;
 
+/** A `#rrggbb` colour at 0 alpha. */
+function transparent(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgba(${r},${g},${b},0)`;
+}
+
 /** Translucent accent fills used for selected states, tinted banners, glows. */
 export const alpha = {
   cyanFill: 'rgba(42,195,222,0.1)',
@@ -42,8 +48,8 @@ export const alpha = {
   redTile: 'rgba(247,118,142,0.15)',
   redRing: 'rgba(247,118,142,0.4)',
   greenGlow: 'rgba(158,206,106,0.2)',
-  // The page colour (colors.bg) fully transparent, for fades into the page.
-  bgClear: 'rgba(26,27,38,0)',
+  // The page colour fully transparent, for fades into the page (any other colour at 0 alpha tints the fade).
+  bgClear: transparent(colors.bg),
 } as const;
 
 export type ColorToken = keyof typeof colors;

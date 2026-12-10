@@ -55,7 +55,7 @@ export default function ActivityDetail() {
   return (
     <View style={styles.root}>
       <ScreenScroll contentContainerStyle={{ paddingTop, paddingBottom: 40 + insets.bottom }}>
-        <HeroGradient height={GRADIENT_HEIGHT} locations={[0, 0.6, 1]} />
+        <HeroGradient height={GRADIENT_HEIGHT} />
         <View style={styles.column}>
           <View style={styles.topBar}>
             <BackButton color={colors.text} />
