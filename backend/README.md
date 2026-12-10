@@ -712,7 +712,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | Address | Shape (`types.ts`) | Card |
 | --- | --- | --- |
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe / `corosSyncedAt` | CAD-35 (built) |
-| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
+| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `POST /plan/estimate` (same body, `profile` optional → 200 `{startDate, latestTargetDate, readyBy, fits, weeksLate, faster}`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
 | `GET /today` | `TodayReply` (`src/api/server.ts`), non-empty replies add `corosSyncedAt` | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `POST /workouts/{id}/done` (strength days only) | `StrengthDay` (`src/api/server.ts`) | CAD-31 (built) |
@@ -1001,8 +1001,21 @@ without waiting, sending only the run id. That Lambda runs the command's steps
 (refuse a clash), `paces` (Claude), `scheduling` (save), `syncing` (COROS). A
 COROS failure still ends `done` with `watchSynced: false`; the nightly check
 adds the week. After `done` it asks the strength coach for the plan's workouts (the command
-likewise asks after the sync), so a failed strength call never fails the build. The app sends no target date (the goal's default length) and no
-health conditions.
+likewise asks after the sync), so a failed strength call never fails the build. Her goal date (`goal.targetDate`) is optional: from the plan's
+start up to 26 weeks on, else the goal's default length. The app sends no health conditions.
+
+#### Goal-date estimate (`goal_date_estimate.py`)
+
+`POST /plan/estimate` takes the build's body (`profile` optional) and replies
+`{startDate, latestTargetDate, readyBy, fits, weeksLate, faster}`, so onboarding can say "at this pace you'd be
+ready around …" before the build. Plain code, no Claude, nothing written, no plan or logins needed. A guide only:
+week by week from her starting weekly running minutes to the goal's, at the pace's weekly rise
+(`plan_validation.weekly_rise_limit_s`), with habit's hold weeks (`is_hold_week`) and a deload every
+`DELOAD_EVERY` weeks (habit and balanced 4, goal_date 5: the only difference that makes "Reach my goal by the date"
+quicker) adding nothing; the week after a deload rebounds (`rebound_baselines`). The goal week counts as one more.
+`readyBy` is that week's Sunday, null past 26 weeks; `faster` is the next quicker pace that's ready sooner. The
+starting and goal minutes are guesses in the constants block at the top of the file (`START_RUN_MIN`,
+`GOAL_RUN_MIN`): tune them against a real build. The run cap isn't modelled.
 
 - **One at a time, never retried:** a unique index allows one running build per
   user, the API refuses (409) when a plan exists, and Lambda's async retries are

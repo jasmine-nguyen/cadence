@@ -170,8 +170,8 @@ ONBOARDING_INJURIES = ("knee", "shin", "ankle", "hip")  # the app's choices; its
 def goal_from_onboarding(body, today: date, now: datetime) -> dict:
     """The planner's goal from the app's onboarding answers. Raises PlanInputsError (fixed text) when they can't.
 
-    The app sends no target date (the goal's default length) and no health conditions. An app that sends no
-    progression or run cap (`goal.progression`, `goal.maxRunMin`) gets balanced with no cap.
+    Her goal date (`goal.targetDate`, YYYY-MM-DD, up to MAX_WEEKS out) is optional: without one the plan runs the
+    goal's default length. The app sends no health conditions. An app that sends no progression or run cap (`goal.progression`, `goal.maxRunMin`) gets balanced with no cap.
     """
     sections = [body.get(name) if isinstance(body, dict) else None for name in ("profile", "background", "goal")]
     if not all(isinstance(section, dict) for section in sections):
@@ -181,7 +181,7 @@ def goal_from_onboarding(body, today: date, now: datetime) -> dict:
     if not _is_text_list(injuries):
         raise PlanInputsError("injuries must be a list")
     return goal_from_inputs({
-        "goal": goal.get("type"), "target_date": None, "run_days": goal.get("runDays"),
+        "goal": goal.get("type"), "target_date": goal.get("targetDate"), "run_days": goal.get("runDays"),
         "strength_days": goal.get("strengthDays", 0), "running_background": background.get("ability"),
         "runs_per_week_now": background.get("runsPerWeekNow"),
         "injuries": [injury for injury in injuries if injury in ONBOARDING_INJURIES],

@@ -803,14 +803,18 @@ def test_run_generation_whose_stored_login_cant_be_read_ends_failed_before_askin
     assert STORED_COROS["email"] not in err and STORED_COROS["password"] not in err
 
 
-# [A2] The app's answers map onto the planner goal: "none" and unknown injuries are dropped, a target date the app
-# might send is ignored (the goal's default length), strength defaults to 0, the strength session to 30 min, and
+# [A2] The app's answers map onto the planner goal: "none" and unknown injuries are dropped, her goal date sets the
+# plan's length (none picked: the goal's default length), strength defaults to 0, the strength session to 30 min, and
 # health conditions are always empty.
 @pytest.mark.parametrize("goal_type, injuries, extra_goal, expected_injuries, weeks, session_minutes", [
     ("5k", ["none"], {}, [], 10, 30),
-    ("10k", ["knee", "left-calf-secret", "hip"], {"targetDate": "2027-01-04"}, ["knee", "hip"], 12, 30),
+    ("10k", ["knee", "left-calf-secret", "hip"], {}, ["knee", "hip"], 12, 30),
     ("habit", None, {"strengthDays": 0, "strengthSessionMinutes": 20}, [], 8, 20),
-], ids=["none_injury", "unknown_injury_and_target_date", "injuries_left_out_and_a_20_min_session"])
+    ("10k", [], {"targetDate": "2027-01-31"}, [], 10, 30),
+    ("5k", [], {"targetDate": "2027-05-23"}, [], 26, 30),
+    ("5k", [], {"targetDate": None}, [], 10, 30),
+], ids=["none_injury", "unknown_injury", "injuries_left_out_and_a_20_min_session", "goal_date",
+        "goal_date_26_weeks_out", "no_goal_date"])
 def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
         goal_type, injuries, extra_goal, expected_injuries, weeks, session_minutes):
     background = {"ability": "new", "runsPerWeekNow": 0, **({} if injuries is None else {"injuries": injuries})}
