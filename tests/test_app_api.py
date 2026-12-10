@@ -9,7 +9,7 @@ import json
 import sqlite3
 import subprocess
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -2739,6 +2739,48 @@ def test_a_plan_build_starts_with_every_profile_answer_left_blank_and_saves_them
     me = handle_request(database, "GET", "/me", _claims(sub), None, INVITED).body
     assert {key: me[key] for key in ("age", "weightKg", "heightCm", "sex", "injuries")} == {
         "age": None, "weightKg": None, "heightCm": None, "sex": None, "injuries": []}
+
+
+PLAN_ESTIMATE = "/plan" + "/estimate"
+
+
+def test_she_can_see_when_her_pace_would_be_ready_for_her_goal_date_with_no_plan_or_accounts_and_bad_dates_are_refused(
+        backend_db):
+    # Onboarding's estimate takes the build's background and goal (profile optional), works with no plan and no
+    # connected accounts, and writes nothing. A date before the plan's start, past 26 weeks or not a date is a fixed 400.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
+    user_before = database.execute("SELECT * FROM users")
+
+    def estimate(target_date, progression="habit"):
+        body = {"background": {"ability": "new", "runsPerWeekNow": 0, "injuries": []},
+                "goal": {"type": "5k", "runDays": 3, "strengthDays": 0, "progression": progression,
+                         "targetDate": target_date}}
+        return handle_request(database, "POST", PLAN_ESTIMATE, _claims(sub), body, INVITED)
+
+    first = estimate(None)
+    assert first.status == 200
+    start = date.fromisoformat(first.body["startDate"])
+    assert start.weekday() == 0
+    latest = date.fromisoformat(first.body["latestTargetDate"])
+    assert latest == start + timedelta(weeks=26, days=-1)
+
+    too_soon = estimate((start + timedelta(days=6)).isoformat())
+    assert too_soon.status == 200
+    assert set(too_soon.body) == {"startDate", "latestTargetDate", "readyBy", "fits", "weeksLate", "faster"}
+    assert too_soon.body["fits"] is False and too_soon.body["weeksLate"] >= 1
+    assert set(too_soon.body["faster"]) == {"progression", "readyBy", "fits"}
+    assert too_soon.body["faster"]["progression"] in ("balanced", "goal_date")
+
+    for bad in ((start - timedelta(days=1)).isoformat(), (latest + timedelta(days=7)).isoformat(), "soon-secret"):
+        refused = estimate(bad)
+        assert (refused.status, refused.body) == (400, {"error": "bad plan settings"}), bad
+
+    assert database.execute("SELECT * FROM users") == user_before
+    for table in ("plans", "plan_generation_runs", "workouts"):
+        assert database.execute(f"SELECT id FROM {table}") == [], table
 
 
 CHECK_IN = "/check" + "-in"
