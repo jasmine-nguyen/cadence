@@ -207,6 +207,7 @@ test("a fresh onboarding sends no profile numbers, no target date, 0 strength da
     strengthDays: 0,
     progression: "balanced",
     maxRunMin: null,
+    targetDate: null,
   });
 });
 

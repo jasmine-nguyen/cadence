@@ -41,6 +41,10 @@ HABIT_WEEKLY_RISE = (0.10, 0.05)
 RUN_CAP_MIN_RANGE = (20, 180)  # `plans.max_run_min`: the longest a run may be capped at, whole minutes
 HABIT_HOLD_EVERY = 3  # habit: weeks 3, 6, 9… hold, no more running time than the week before
 HABIT_LONG_RUN_STEP_MIN = 5  # habit: the week's longest run grows at most this many minutes a week
+# Every how many weeks a plan at each progression deloads. Only the goal-date estimate (`goal_date_estimate`) reads
+# it: the coach's prompt says "every 3-5 weeks" and the checks take the reply's own deload weeks. Reaching the goal
+# by its date deloads least often, so it counts as the quickest.
+DELOAD_EVERY = {"habit": 4, "balanced": 4, "goal_date": 5}
 
 # A GM2 strength workout's limits. Starting weights (each attachment's ceiling) come in the request.
 STRENGTH_EXERCISES = (3, 10)  # exercises in a session, warm-ups included
@@ -114,11 +118,21 @@ def _weekly_rise(progression: str) -> tuple[float, float]:
     return HABIT_WEEKLY_RISE if progression == "habit" else WEEKLY_RISE
 
 
-def _volume_limit(baseline_s: float, progression: str) -> float:
-    """The most a week may hold after `baseline_s` at `progression`'s weekly rise, plus a minute for whole-minute
-    rounding."""
+def weekly_rise_limit_s(baseline_s: float, progression: str) -> float:
+    """The most running seconds a week may hold after `baseline_s` at `progression`'s weekly rise."""
     under_hour, otherwise = _weekly_rise(progression)
-    return baseline_s * (1 + (under_hour if baseline_s < 3600 else otherwise)) + 60
+    return baseline_s * (1 + (under_hour if baseline_s < 3600 else otherwise))
+
+
+def is_hold_week(week: int, progression: str) -> bool:
+    """Whether plan week `week` (1 = the first) is a hold week: habit's weeks 3, 6, 9…, no more running time than the
+    week before."""
+    return progression == "habit" and week % HABIT_HOLD_EVERY == 0
+
+
+def _volume_limit(baseline_s: float, progression: str) -> float:
+    """`weekly_rise_limit_s` plus a minute for whole-minute rounding."""
+    return weekly_rise_limit_s(baseline_s, progression) + 60
 
 
 def _rule_name(progression: str) -> str:
@@ -151,17 +165,17 @@ def _habit_problems(workouts: list[dict], weeks_total: int, deload: dict, run_s:
             longest["min"][week] = max(longest["min"][week], _whole_minutes(block_seconds(workout["blocks"])))
     problems = [f"week {week}: {run_s[week] // 60} run min; a hold week, at most the week before's "
                 f"{run_s[week - 1] // 60}"
-                for week in range(HABIT_HOLD_EVERY, weeks_total + 1, HABIT_HOLD_EVERY)
-                if run_s[week] > run_s[week - 1] + 60]
+                for week in range(2, weeks_total + 1)
+                if is_hold_week(week, "habit") and run_s[week] > run_s[week - 1] + 60]
     for unit, by_week in longest.items():
-        for week, baseline in _rebound_baselines(by_week, weeks_total, deload).items():
+        for week, baseline in rebound_baselines(by_week, weeks_total, deload).items():
             if by_week[week] > baseline + HABIT_LONG_RUN_STEP_MIN:
                 problems.append(f"week {week}: longest run {by_week[week]} {unit} after {baseline}; it grows "
                                 f"at most {HABIT_LONG_RUN_STEP_MIN} min a week")
     return problems
 
 
-def _rebound_baselines(by_week: dict, weeks_total: int, deload: dict) -> dict[int, int]:
+def rebound_baselines(by_week: dict, weeks_total: int, deload: dict) -> dict[int, int]:
     """Each week's baseline from week 2: the larger of last week's value and the last non-deload week's, so the
     week after a deload may rebound."""
     baselines, last_full = {}, 0
@@ -334,7 +348,7 @@ def check_new_plan(reply, goal: dict) -> list[str]:
     for workout in workouts:
         run_s[workout["week"]] += _run_seconds(workout)
     deload = {week["week"]: week["deload"] for week in reply["weeks"]}
-    for week, baseline in _rebound_baselines(run_s, weeks_total, deload).items():
+    for week, baseline in rebound_baselines(run_s, weeks_total, deload).items():
         if run_s[week] > _volume_limit(baseline, progression):
             problems.append(f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over "
                             f"{_rule_name(progression)}")

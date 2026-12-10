@@ -28,7 +28,7 @@ import { SAVED_SETTINGS, SavedSetting, settingsFromMe, settingsPatch } from './s
 /** How long an account check made offline waits before trying `/me` again. */
 const ACCOUNT_RETRY_MS = 5000;
 
-// Blank profile and no target date (no picker yet); the background and goal keep the design's defaults.
+// Blank profile and no goal date until she picks one in step 3; the background and goal keep the design's defaults.
 const initialOnboarding: OnboardingState = {
   step: 1,
   profile: {},
