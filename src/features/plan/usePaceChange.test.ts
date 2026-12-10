@@ -3,6 +3,7 @@ import { Alert } from 'react-native';
 import { changePlanPace, fetchPaceChange, ServerError } from '@/api/server';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
+import { useTransientNote } from '@/features/useTransientNote';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { advanceTimers, renderHook } from '@/test-support/hooks';
 
@@ -20,6 +21,12 @@ jest.mock('@/state/store', () => ({
 
 const mockChange = changePlanPace as jest.MockedFunction<typeof changePlanPace>;
 const mockFetch = fetchPaceChange as jest.MockedFunction<typeof fetchPaceChange>;
+
+// The hook as Plan uses it: with the screen's one header note.
+function usePlanPace(onChanged: () => void) {
+  const [note, setNote] = useTransientNote();
+  return { ...usePaceChange(onChanged, setNote), note };
+}
 
 // What `GET /plan/pace` replies with right now.
 let latest: Awaited<ReturnType<typeof fetchPaceChange>>;
@@ -44,7 +51,7 @@ afterEach(() => {
 // She picks a new pace: Plan says the coach is adjusting until it finishes, then reloads with a note on what changed.
 test('a pace change shows adjusting while the coach works, then reloads Plan with the new pace note', async () => {
   const onChanged = jest.fn();
-  const { result, unmount } = await renderHook(() => usePaceChange(onChanged));
+  const { result, unmount } = await renderHook(() => usePlanPace(onChanged));
   expect(result.current.adjusting).toBe(false);
 
   mockChange.mockImplementationOnce(async () => {
@@ -94,7 +101,7 @@ test('a pace change already running when Plan opens shows adjusting until it fin
     maxRunMin: null,
   };
   const onChanged = jest.fn();
-  const { result, unmount } = await renderHook(() => usePaceChange(onChanged));
+  const { result, unmount } = await renderHook(() => usePlanPace(onChanged));
   await act(async () => {});
   expect(result.current.adjusting).toBe(true);
 
@@ -115,7 +122,7 @@ test('a pace change already running when Plan opens shows adjusting until it fin
 // A refused change (409) says why in the shared words and never shows adjusting.
 test('a refused pace change alerts the reason and does not show adjusting', async () => {
   mockChange.mockRejectedValueOnce(new ServerError(409, 'pace_change_running'));
-  const { result, unmount } = await renderHook(() => usePaceChange(jest.fn()));
+  const { result, unmount } = await renderHook(() => usePlanPace(jest.fn()));
 
   await act(async () => {
     await result.current.change('goal_date', 60);
@@ -130,7 +137,7 @@ test('a refused pace change alerts the reason and does not show adjusting', asyn
 // change, as it shows what the server holds, so the adjusting line and the done note aren't lost.
 test('a change whose reply was lost after the server started it still shows adjusting and its note', async () => {
   const onChanged = jest.fn();
-  const { result, unmount } = await renderHook(() => usePaceChange(onChanged));
+  const { result, unmount } = await renderHook(() => usePlanPace(onChanged));
   mockChange.mockImplementationOnce(async () => {
     latest = { id: 'p1', status: 'running', progression: 'habit', maxRunMin: 45 };
     throw new ServerError(503);
@@ -154,7 +161,7 @@ test('a change whose reply was lost after the server started it still shows adju
 // once the app is back in front it shows adjusting again and gives the note when it's done.
 test('after a failed progress read, coming back to the app picks the running change up again', async () => {
   latest = { id: 'p1', status: 'running', progression: 'balanced', maxRunMin: null };
-  const { result, unmount } = await renderHook(() => usePaceChange(jest.fn()));
+  const { result, unmount } = await renderHook(() => usePlanPace(jest.fn()));
   await act(async () => {});
   expect(result.current.adjusting).toBe(true);
 
@@ -177,7 +184,7 @@ test('after a failed progress read, coming back to the app picks the running cha
 test('a refused login while following the change signs out', async () => {
   latest = { id: 'p1', status: 'running', progression: 'balanced', maxRunMin: null };
   const onChanged = jest.fn();
-  const { result, unmount } = await renderHook(() => usePaceChange(onChanged));
+  const { result, unmount } = await renderHook(() => usePlanPace(onChanged));
   await act(async () => {});
 
   mockFetch.mockRejectedValueOnce(new ServerError(403));

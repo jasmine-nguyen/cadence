@@ -25,6 +25,10 @@ export const SHARED_REFUSALS = {
     title: 'Your coach is changing your pace',
     message: 'Your coach is still changing your plan’s pace. Try again in a few minutes.',
   },
+  planChanged: {
+    title: 'Your plan changed',
+    message: 'Your plan changed while saving. Nothing was saved, so try again.',
+  },
 } satisfies Record<string, RefusalText>;
 
 /** The shared refusals by the server's 409 `code`, for screens that show the message only. */
@@ -33,6 +37,7 @@ const SHARED_MESSAGES_BY_CODE: Record<string, string> = {
   check_in_running: SHARED_REFUSALS.checkInRunning.message,
   adjusted_tonight: SHARED_REFUSALS.adjustedTonight.message,
   pace_change_running: SHARED_REFUSALS.paceChangeRunning.message,
+  plan_changed: SHARED_REFUSALS.planChanged.message,
 };
 
 /** A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else `fallback`. */

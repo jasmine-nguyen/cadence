@@ -5,6 +5,8 @@ Flattening, repeat groups, the easy and hard bands and fractional minutes are ch
 uses, steps with no heart-rate values, and saved steps read back as display blocks.
 """
 
+import copy
+
 import pytest
 
 from backend.workout_steps import (
@@ -115,3 +117,37 @@ def _block(*steps, repeat=1):
 ])
 def test_step_blocks_turns_saved_watch_steps_back_into_display_blocks(steps, expected):
     assert step_blocks(steps) == expected
+
+
+def _walk(minutes):
+    return {"name": "Easy walk", "duration_minutes": minutes}
+
+
+def _run(minutes, effort="Easy", **band):
+    return {"name": f"{effort} run", "duration_minutes": minutes, **band}
+
+
+@pytest.mark.parametrize("steps, factor, keep_benchmark_step, expected", [
+    # Run steps scale with their heart-rate keys kept; the warm-up and cool-down walks keep their length.
+    ([_walk(5), _run(20, intensity_low=100, intensity_high=135), _walk(5)], 0.5, False,
+     [_walk(5), _run(10, intensity_low=100, intensity_high=135), _walk(5)]),
+    # A repeat group's run steps scale, its walks don't.
+    ([_walk(5), {"repeat": 4, "steps": [_run(2), _walk(1)]}, _walk(5)], 0.5, False,
+     [_walk(5), {"repeat": 4, "steps": [_run(1), _walk(1)]}, _walk(5)]),
+    # Rounded down to whole 15 s (198 s → 195 s), never under 30 s; a step already under 30 s stays.
+    ([_run(10), _run(1), _run(0.25)], 0.33, False, [_run(3.25), _run(0.5), _run(0.25)]),
+    # The benchmark's single 5-minute steady step is kept; only its easy steps shorten.
+    ([_walk(5), _run(10), _run(5, "Steady"), _run(10), _walk(5)], 0.5, True,
+     [_walk(5), _run(5), _run(5, "Steady"), _run(5), _walk(5)]),
+    # A distance step and a step name Cadence didn't write keep their length.
+    ([{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(20)], 0.5, False,
+     [{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(10)]),
+])
+def test_shorten_run_steps_shortens_only_run_steps_keeping_walks_and_the_benchmark_step(
+        steps, factor, keep_benchmark_step, expected):
+    from backend.workout_steps import shorten_run_steps
+
+    before = copy.deepcopy(steps)
+
+    assert shorten_run_steps(steps, factor, keep_benchmark_step) == expected
+    assert steps == before  # a new list: the saved steps it read are never changed

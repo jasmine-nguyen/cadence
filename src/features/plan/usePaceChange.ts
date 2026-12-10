@@ -4,7 +4,6 @@ import { paceChangeNote, paceRefusalMessage } from '@/features/plan/paceChangeVi
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { usePolling } from '@/features/usePolling';
 import { useServerChange } from '@/features/useServerChange';
-import { useTransientNote } from '@/features/useTransientNote';
 import type { Progression } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 
@@ -20,15 +19,15 @@ async function readRunning(live: () => boolean, follow: () => void) {
 
 /**
  * Plan's pace change: starts the coach's re-plan, then follows it every 2s (`adjusting`) until it's done or failed,
- * when it reloads Today and calls `onChanged`, and `note` says what changed. Whether one is running is read again
+ * when it reloads Today and calls `onChanged`, and `setNote` gets what changed (the screen's one `useTransientNote`,
+ * so the newest change's note wins). Whether one is running is read again
  * whenever Plan gains focus or the app returns to the front, and after every start (its reply may be lost after
  * the server started it), so a change started earlier, or one left after a failed progress read, is still
- * followed. `note` clears when she leaves the screen or the app returns from the background.
+ * followed.
  */
-export function usePaceChange(onChanged: () => void) {
+export function usePaceChange(onChanged: () => void, setNote: (note: string | null) => void) {
   const { loadToday, signOut } = useStore();
   const { run, busy } = useServerChange(onChanged);
-  const [note, setNote] = useTransientNote();
   const [adjusting, setAdjusting] = useState(false);
 
   useFocusOrForegroundEffect(
@@ -83,5 +82,5 @@ export function usePaceChange(onChanged: () => void) {
     }
   };
 
-  return { change, adjusting, busy, note };
+  return { change, adjusting, busy };
 }

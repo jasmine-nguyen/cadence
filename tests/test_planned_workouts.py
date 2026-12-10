@@ -15,7 +15,7 @@ import pytest
 from backend import db
 from backend.planned_workouts import (
     guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_skipped_workouts, read_workout_for_copy,
-    replace_all_or_fail,
+    replace_all_or_fail, save_app_change,
 )
 from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
 
@@ -192,3 +192,35 @@ def test_an_active_plan_past_its_target_with_nothing_left_planned_is_marked_fini
     assert finish_past_plan(database, user_id, TODAY) is finished
     assert database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,)) == (
         [{"status": "finished"}] if finished else before)
+
+
+@pytest.mark.parametrize("saved_before_the_error", [True, False])
+def test_an_app_change_whose_reply_is_lost_counts_as_saved_only_when_its_adjustment_is_there(
+        backend_db, saved_before_the_error):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    database.execute(*workout_row(user_id, plan_id, day="2026-12-03", workout_id="thu"))
+    adjustment_id = new_id()
+    statements = replace_all_or_fail(["thu"], adjustment_id, user_id, plan_id, "reschedule", "Moved in the app.",
+                                     "2026-12-01T10:00:00+00:00")
+    row = read_workout_for_copy(database, user_id, "thu")
+    statements.append(guarded_copy_insert(row, user_id, plan_id, adjustment_id, "2026-12-04", None,
+                                          "2026-12-01T10:00:00+00:00"))
+
+    class LostReply:
+        """The database, but its batch's reply never arrives: after it saved, or before it reached the database."""
+
+        def execute(self, *args):
+            return database.execute(*args)
+
+        def batch(self, statements):
+            if saved_before_the_error:
+                database.batch(statements)
+            raise db.TursoError("Turso returned an unexpected reply")
+
+    if saved_before_the_error:
+        assert save_app_change(LostReply(), statements, adjustment_id, {"thu": "2026-12-04"}) is True
+    else:
+        with pytest.raises(db.TursoError):
+            save_app_change(LostReply(), statements, adjustment_id, {"thu": "2026-12-04"})
+        assert database.execute("SELECT status FROM workouts WHERE id = 'thu'") == [{"status": "planned"}]
