@@ -369,16 +369,20 @@ def save_app_change(database: Database, statements: list[tuple[str, tuple]], adj
     False when a row changed under it (the batch rolled back) or the rows don't read back as saved. A TursoError with
     no clear answer (e.g. the reply was lost) counts as saved only if the adjustment is there; else it's raised.
     """
+    marks = ", ".join("?" * len(new_days))
+    # Read back in the same trip: the old rows by id, the copies by their adjustment.
+    read_back = (f"SELECT id IN ({marks}) AS is_old, status, scheduled_date FROM workouts"
+                 f" WHERE id IN ({marks}) OR (adjustment_id = ? AND status = 'planned')",
+                 (*new_days, *new_days, adjustment_id))
     try:
-        database.batch(statements)
+        rows = database.batch([*statements, read_back])
     except (sqlite3.IntegrityError, TursoSqlError):
         return False
     except TursoError:
         if not database.execute("SELECT 1 FROM adjustments WHERE id = ?", (adjustment_id,)):
             raise
-    marks = ", ".join("?" * len(new_days))
-    old = database.execute(f"SELECT status FROM workouts WHERE id IN ({marks})", tuple(new_days))
-    copies = database.execute(
-        "SELECT scheduled_date FROM workouts WHERE adjustment_id = ? AND status = 'planned'", (adjustment_id,))
+        rows = database.execute(*read_back)
+    old = [row for row in rows if row["is_old"]]
+    copies = [row["scheduled_date"] for row in rows if not row["is_old"]]
     return (len(old) == len(new_days) and all(row["status"] == "replaced" for row in old)
-            and sorted(row["scheduled_date"] for row in copies) == sorted(new_days.values()))
+            and sorted(copies) == sorted(new_days.values()))

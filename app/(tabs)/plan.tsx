@@ -33,6 +33,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { HOLD_CONFIRM } from '@/features/plan/holdWeekView';
 import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
@@ -217,9 +218,9 @@ export default function Plan() {
                 label="This is too much"
                 disabled={holdWeek.busy}
                 onPress={() =>
-                  Alert.alert("Hold next week at this week's level?", undefined, [
+                  Alert.alert(HOLD_CONFIRM.title, undefined, [
                     { text: 'Cancel', style: 'cancel' },
-                    { text: 'Hold', onPress: () => void holdWeek.hold() },
+                    { text: HOLD_CONFIRM.action, onPress: () => void holdWeek.hold() },
                   ])
                 }
               />

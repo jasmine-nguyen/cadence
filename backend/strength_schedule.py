@@ -11,10 +11,10 @@ import sqlite3
 from datetime import date, datetime, timedelta
 
 from backend.db import Database, TursoSqlError
-from backend.plan_generation_runs import running_job_sql, utc_stamp
-from backend.plan_overview import last_run_day_sql, plan_last_day
+from backend.plan_generation_runs import utc_stamp
+from backend.plan_overview import plan_last_day, read_plan_state
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
-from backend.planned_workouts import ACTIVE_PLAN_COLUMNS, ACTIVE_PLAN_WHERE, plan_week_start
+from backend.planned_workouts import plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import WITHOUT_EXERCISES_SQL, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split
@@ -106,21 +106,6 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
     strength = [{key: row[key] for key in ("id", "scheduled_date", "focus", "status")}
                 for row in rows if row["kind"] == "strength"]
     return runs, strength
-
-
-def read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
-    """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
-    one read-only call, or None without one."""
-    build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
-    check_in_sql, check_in_args = running_job_sql("check_ins", user_id, now)
-    rows = database.execute(
-        f"SELECT {ACTIVE_PLAN_COLUMNS}, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
-        f" {last_run_day_sql('plans.id')} AS last_run_day FROM plans WHERE {ACTIVE_PLAN_WHERE}",
-        (*build_args, *check_in_args, user_id))
-    if not rows:
-        return None
-    row = dict(rows[0])
-    return dict(row, build_running=bool(row["build_running"]), check_in_running=bool(row["check_in_running"]))
 
 
 def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime) -> dict:

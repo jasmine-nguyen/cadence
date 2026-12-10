@@ -1,12 +1,16 @@
 import type { HoldWeekReply } from '@/api/server';
+import { watchUpdateWhen } from '@/features/plan/watchUpdate';
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
+
+/** The confirm before a hold: there's no undo in the app. */
+export const HOLD_CONFIRM = { title: "Hold next week at this week's level?", action: 'Hold' };
 
 /** Plan's note after "This is too much", from `POST /plan/hold-week`'s reply. */
 export function holdWeekNote(reply: HoldWeekReply): string {
   const { shortened, alreadyHeld } = reply.holdWeek;
   if (alreadyHeld) return "Next week is already at this week's level. No change.";
-  const when = reply.watchUpdate === 'tonight' ? 'tonight' : 'tomorrow night';
-  return `Next week is a hold week: ${shortened} ${shortened === 1 ? 'run' : 'runs'} shortened. Your watch catches up ${when}.`;
+  const runs = `${shortened} ${shortened === 1 ? 'run' : 'runs'}`;
+  return `Next week is a hold week: ${runs} shortened. Your watch catches up ${watchUpdateWhen(reply.watchUpdate)}.`;
 }
 
 const REFUSALS: Record<string, string> = {

@@ -8,12 +8,12 @@ import pytest
 from backend import plan_generation_runs
 from backend.plan_validation import strength_focus
 from backend.strength_schedule import StrengthDaysError, change_strength_days
-from tests.support.core_rows import (new_id, new_user, plan_row, running_check_in_row, saved_strength_workout_rows,
-                                     seed_user_with_plan, strength_workout_row, workout_row)
+from tests.support.core_rows import (WEEK_2_MONDAY, WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
+                                     running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
+                                     strength_workout_row, workout_row)
 from tests.support.database import CountingDatabase
 
-TODAY = date(2026, 12, 7)  # Monday of plan week 2
-MONDAY_10AM = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)  # 10:00 Melbourne: the earliest change day is Tue 8
+TODAY, MONDAY_10AM = WEEK_2_MONDAY, WEEK_2_MONDAY_10AM
 FIRST_DAY, LAST_DAY = "2026-12-08", "2026-12-27"  # the plan's last week ends Sunday 27 Dec
 WEEK_STARTS = [date(2026, 11, 30) + timedelta(weeks=week) for week in range(4)]
 UPPER = "Upper body & core strength"
@@ -97,15 +97,8 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
             if row["status"] != "replaced"] == [("2026-12-05", "done"), ("2026-12-07", "planned")]
 
     before = (_strength(database, plan_id), _saved_count(database, plan_id))
-    build_id = plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM)
-    refusals = [
-        (3, "bad_count", lambda: None),  # 4 run days leave room for 2 strength days at most
-        (1, "plan_building", lambda: None),
-        (1, "check_in_running", lambda: (
-            plan_generation_runs.finish_run(database, build_id, "done", MONDAY_10AM),
-            database.execute(*running_check_in_row(user_id, plan_id, MONDAY_10AM)))),
-        (1, "no_active_plan", lambda: database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))),
-    ]
+    refusals = [(3, "bad_count", lambda: None)]  # 4 run days leave room for 2 strength days at most
+    refusals += [(1, code, set_up) for code, set_up in busy_plan_refusals(database, user_id, plan_id, MONDAY_10AM)]
     for count, code, set_up in refusals:
         set_up()
         with pytest.raises(StrengthDaysError) as refused:

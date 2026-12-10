@@ -7,14 +7,13 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend import plan_generation_runs
 from backend.hold_week import HoldWeekError, hold_next_week, plan_hold
 from backend.planned_workouts import parse_steps
 from backend.workout_steps import run_step_minutes
-from tests.support.core_rows import running_check_in_row, seed_user_with_plan
+from tests.support.core_rows import WEEK_2_MONDAY, WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan
+from tests.support.database import RacingDatabase
 
-TODAY = date(2026, 12, 7)  # Monday of plan week 2
-MONDAY_10AM = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)  # 10:00 Melbourne: the earliest change day is Tue 8
+TODAY, MONDAY_10AM = WEEK_2_MONDAY, WEEK_2_MONDAY_10AM
 MELBOURNE = ZoneInfo("Australia/Melbourne")
 BAND = {"intensity_low": 100, "intensity_high": 135}
 
@@ -91,7 +90,7 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
 
     # The nightly check saves one of next week's runs while she holds: nothing is saved.
     other_user, other_plan = _seed(database)
-    racing = _RacingDatabase(database, next(row["id"] for row in _rows(database, other_plan)
+    racing = RacingDatabase(database, next(row["id"] for row in _rows(database, other_plan)
                                             if row["scheduled_date"] == "2026-12-15"))
     unchanged = _rows(database, other_plan)
     with pytest.raises(HoldWeekError) as refused:
@@ -104,38 +103,18 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
     # Refusals save nothing.
     not_started_user, _ = _seed(database, start_date="2026-12-14")
     last_week_user, _ = _seed(database)
-    builds = []
     refusals = [
         (not_started_user, TODAY, "not_started", lambda: None),
         (last_week_user, date(2026, 12, 21), "last_week", lambda: None),
-        (user_id, TODAY, "plan_building",
-         lambda: builds.append(plan_generation_runs.start_run(database, user_id, {}, MONDAY_10AM))),
-        (user_id, TODAY, "check_in_running", lambda: (
-            plan_generation_runs.finish_run(database, builds[0], "done", MONDAY_10AM),
-            database.execute(*running_check_in_row(user_id, plan_id, MONDAY_10AM)))),
-        (user_id, TODAY, "no_active_plan",
-         lambda: database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))),
     ]
+    refusals += [(user_id, TODAY, code, set_up)
+                 for code, set_up in busy_plan_refusals(database, user_id, plan_id, MONDAY_10AM)]
     for who, today, code, set_up in refusals:
         set_up()
         with pytest.raises(HoldWeekError) as refused:
             hold_next_week(database, who, today, MONDAY_10AM)
         assert refused.value.code == code
     assert _rows(database, plan_id) == saved
-
-
-class _RacingDatabase:
-    """The database, but the nightly check saves `workout_id` done just before the hold's save reaches it."""
-
-    def __init__(self, database, workout_id):
-        self._database, self._workout_id = database, workout_id
-
-    def execute(self, *args, **kwargs):
-        return self._database.execute(*args, **kwargs)
-
-    def batch(self, *args, **kwargs):
-        self._database.execute("UPDATE workouts SET status = 'done' WHERE id = ?", (self._workout_id,))
-        return self._database.batch(*args, **kwargs)
 
 
 def _row(row_id, run_minutes, session_type="easy_run", status="planned"):
@@ -206,12 +185,9 @@ def test_plan_hold_counts_every_repeat_of_an_interval_session():
 # it must never be cut to 30-second runs that only count as 0 by rounding.
 @pytest.mark.parametrize("this_week", [[], [DISTANCE_ONLY]])
 def test_plan_hold_never_cuts_next_week_to_token_runs_when_this_week_has_no_running_time(this_week):
-    try:
-        shortened = plan_hold(this_week, [_row("n", 20)], {"n"})["shortened"]
-    except HoldWeekError as refused:
-        assert refused.code == "cant_hold"
-        return
-    assert shortened == {}, shortened
+    with pytest.raises(HoldWeekError) as refused:
+        plan_hold(this_week, [_row("n", 20)], {"n"})
+    assert refused.value.code == "cant_hold"
 
 
 # [A9] Every shortened run reaches the watch: the nightly sync matches entries by name (title + whole minutes), so

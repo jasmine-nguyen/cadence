@@ -84,15 +84,15 @@ def run_step_minutes(steps: list[dict]) -> float:
 
 
 _MIN_SHORTENED_S, _SHORTEN_STEP_S = 30, 15
-_BENCHMARK_STEP = ("steady", 5)  # the benchmark's one 5-minute steady step: its result needs it whole
+_BENCHMARK_STEADY_MINUTES = 5  # the benchmark's one 5-minute steady step: its result needs it whole
 
 
 def _benchmark_step(steps: list[dict], keep_benchmark_step: bool) -> dict | None:
     """The benchmark's single top-level 5-minute `Steady run` step when it's kept, else None."""
     if not keep_benchmark_step:
         return None
-    found = [step for step in steps if "repeat" not in step and step.get("duration_minutes") == _BENCHMARK_STEP[1]
-             and _step_kind_effort(str(step.get("name") or "")) == ("run", _BENCHMARK_STEP[0])]
+    found = [step for step in steps if "repeat" not in step and step.get("duration_minutes") == _BENCHMARK_STEADY_MINUTES
+             and _step_kind_effort(str(step.get("name") or "")) == ("run", "steady")]
     return found[0] if len(found) == 1 else None
 
 

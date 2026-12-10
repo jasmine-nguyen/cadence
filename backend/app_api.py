@@ -366,8 +366,13 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     return Response(200, {"strengthDaysPerWeek": count, "strengthChange": {**change, "exercisesPending": pending}})
 
 
+def _watch_update(now: datetime) -> str:
+    """When the watch catches up with a change made at `now`: "tonight", or "tomorrow_night" from 22:00 Melbourne."""
+    return "tomorrow_night" if nightly_check_done(now) else "tonight"
+
+
 def post_plan_hold_week(database: Database, request: Request) -> Response:
-    """"This is too much": hold her active plan's next week at this week's level (no body). Replies with
+    """Hold her active plan's next week at this week's level (no body). Replies with
     `holdWeek` {weekStart, shortened, alreadyHeld} and `watchUpdate` ("tonight", or "tomorrow_night" from 22:00
     Melbourne). Refused with 409 and a `code` (nothing saved).
     """
@@ -376,7 +381,7 @@ def post_plan_hold_week(database: Database, request: Request) -> Response:
         held = hold_week.hold_next_week(database, user_id, _user_today(database, user_id), now)
     except hold_week.HoldWeekError as error:
         return Response(409, {"error": "can't hold next week", "code": error.code})
-    return Response(200, {"holdWeek": held, "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
+    return Response(200, {"holdWeek": held, "watchUpdate": _watch_update(now)})
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
@@ -421,7 +426,7 @@ def post_workout_reschedule(database: Database, request: Request) -> Response:
         database, user_id, request.path_params["id"], body["date"], today, now)
     if status != 200:
         return Response(status, result)
-    return Response(200, {**result, "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
+    return Response(200, {**result, "watchUpdate": _watch_update(now)})
 
 
 _SEXES = ("female", "male", "na")

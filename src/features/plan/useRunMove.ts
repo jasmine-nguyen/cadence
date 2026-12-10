@@ -1,4 +1,5 @@
 import { rescheduleWorkout, RescheduleReply, ServerError } from '@/api/server';
+import { watchUpdateWhen } from '@/features/plan/watchUpdate';
 import { useServerChange } from '@/features/useServerChange';
 import { weekdayName } from '@/state/dates';
 
@@ -13,7 +14,7 @@ const RULE_MESSAGES: Record<string, string> = {
 
 /** The note after a saved move: when the watch catches up, and a day it still shows the old run on. */
 function watchNote(reply: RescheduleReply): string {
-  const note = `Your watch updates ${reply.watchUpdate === 'tonight' ? 'tonight' : 'tomorrow night'} at 10pm.`;
+  const note = `Your watch updates ${watchUpdateWhen(reply.watchUpdate)} at 10pm.`;
   if (!reply.stillOnWatch) return note;
   const weekday = weekdayName(reply.stillOnWatch);
   return `${note} Your watch still shows this run on ${weekday}: ignore it.`;

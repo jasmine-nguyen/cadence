@@ -1,4 +1,4 @@
-""""This is too much" from the app (POST /plan/hold-week): next plan week becomes a hold week, so the plan stops
+"""Hold week from the app (POST /plan/hold-week): next plan week becomes a hold week, so the plan stops
 growing for one week without changing its whole pace.
 
 Next week's running minutes (walks left out, `run_step_minutes`) become no more than this week's, and no run longer
@@ -18,7 +18,7 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
-from backend.plan_overview import plan_last_day
+from backend.plan_overview import plan_last_day, read_plan_state
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import (
     guarded_copy_insert,
@@ -26,12 +26,10 @@ from backend.planned_workouts import (
     plan_week_start,
     planned_run_minutes,
     read_plan_workouts,
-    read_workout_for_copy,
     replace_all_or_fail,
     save_app_change,
     step_minutes,
 )
-from backend.strength_schedule import read_plan_state
 from backend.workout_steps import run_step_minutes, scalable_run_seconds, shorten_run_steps
 
 REASON = "Next week held at this week's level in the app."
@@ -61,19 +59,16 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     levels = [_whole_minutes(row) for row in this_week]
     cap_week, cap_run = sum(levels), max(levels, default=0)
     planned = [row for row in next_week if row["status"] == "planned"]
-    fixed = {row["id"]: _whole_minutes(row) for row in planned}
-    steps, keep = {}, {}
+    fixed, steps, keep = [], {}, {}
     for row in planned:
         parsed = parse_steps(row.get("steps_json"))
         if row["id"] in changeable_ids and parsed is not None and parsed[1] > 0:
             steps[row["id"]], keep[row["id"]] = parsed[0], row.get("session_type") == "benchmark"
-            del fixed[row["id"]]
-
-    def minutes(candidate: dict) -> list[int]:
-        return list(fixed.values()) + [round(run_step_minutes(run)) for run in candidate.values()]
+        else:
+            fixed.append(_whole_minutes(row))
 
     def over(candidate: dict) -> bool:
-        runs = minutes(candidate)
+        runs = fixed + [round(run_step_minutes(run)) for run in candidate.values()]
         return sum(runs) > cap_week or any(run > cap_run for run in runs)
 
     if not over(steps):
@@ -112,12 +107,12 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     # Then one shared factor over the week. Whole-minute rounding per run can tip the sum over by a minute or two, so
     # each try aims a minute lower (at most one per run).
     candidate = {run_id: on_watch(run_id, run) for run_id, run in capped.items()}
+    scalable = sum(scalable_run_seconds(run, keep[run_id]) for run_id, run in capped.items())
+    fixed_s = sum(fixed) * 60 + sum(run_step_minutes(run) * 60 for run in capped.values()) - scalable
     for slack in range(len(capped) + 1):
         if not over(candidate):
             shortened = {run_id: run for run_id, run in candidate.items() if run != steps[run_id]}
             return {"shortened": shortened, "already_held": False}
-        scalable = sum(scalable_run_seconds(run, keep[run_id]) for run_id, run in capped.items())
-        fixed_s = sum(fixed.values()) * 60 + sum(run_step_minutes(run) * 60 for run in capped.values()) - scalable
         if scalable <= 0:
             break
         factor = ((cap_week - slack) * 60 - fixed_s) / scalable
@@ -160,14 +155,15 @@ def hold_next_week(database: Database, user_id: str, today: date, now: datetime)
         return result
 
     adjustment_id, created_at = str(uuid.uuid4()), now.isoformat()
-    days = {row["id"]: row["scheduled_date"] for row in next_week if row["id"] in hold["shortened"]}
+    # The plan rows already hold every copied column (`why_today` as saved); the batch's guard catches a stale one.
+    held_rows = [row for row in next_week if row["id"] in hold["shortened"]]
+    days = {row["id"]: row["scheduled_date"] for row in held_rows}
     statements = replace_all_or_fail(list(days), adjustment_id, user_id, plan["id"], "fatigue", REASON, created_at)
-    for workout_id, day in days.items():
-        row = read_workout_for_copy(database, user_id, workout_id)
-        new_steps = json.dumps(hold["shortened"][workout_id])
-        shorter = {**row, "steps_json": new_steps, "planned_duration_s": round(parse_steps(new_steps)[1] * 60)}
-        statements.append(guarded_copy_insert(shorter, user_id, plan["id"], adjustment_id, day, row["why_today"],
-                                              created_at))
+    for row in held_rows:
+        steps = hold["shortened"][row["id"]]
+        shorter = {**row, "steps_json": json.dumps(steps), "planned_duration_s": round(step_minutes(steps) * 60)}
+        statements.append(guarded_copy_insert(shorter, user_id, plan["id"], adjustment_id, row["scheduled_date"],
+                                              row["why_today"], created_at))
     if not save_app_change(database, statements, adjustment_id, days):
         raise HoldWeekError("plan_changed")
     return result
