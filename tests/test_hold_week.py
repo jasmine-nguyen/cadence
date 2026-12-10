@@ -2,17 +2,20 @@
 (running minutes no more than this week's, no run longer than this week's longest), checked in the database."""
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from backend import plan_generation_runs
 from backend.hold_week import HoldWeekError, hold_next_week, plan_hold
+from backend.planned_workouts import parse_steps
 from backend.workout_steps import run_step_minutes
 from tests.support.core_rows import running_check_in_row, seed_user_with_plan
 
 TODAY = date(2026, 12, 7)  # Monday of plan week 2
 MONDAY_10AM = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)  # 10:00 Melbourne: the earliest change day is Tue 8
+MELBOURNE = ZoneInfo("Australia/Melbourne")
 BAND = {"intensity_low": 100, "intensity_high": 135}
 
 
@@ -166,3 +169,78 @@ def test_plan_hold_refuses_when_runs_it_cant_change_are_already_over():
     with pytest.raises(HoldWeekError) as refused:
         plan_hold([_row("a", 20)], [_row("early", 25), _row("n", 10)], {"n"})
     assert refused.value.code == "cant_hold"
+
+
+# [A6] A run before the earliest change day (from 22:00 Melbourne: the day after tomorrow) stays as planned but counts.
+def test_from_22_00_next_mondays_run_stays_and_counts_while_the_later_ones_take_the_cut(backend_db):
+    database = backend_db[0]
+    monday = _week(["2026-12-14"], [30])[0]
+    user_id, plan_id = seed_user_with_plan(database, *[dict(row) for row in THIS_WEEK + [monday] + NEXT_WEEK],
+                                           start_date="2026-11-30", weeks_total=4)
+    [kept] = [row for row in _rows(database, plan_id) if row["scheduled_date"] == "2026-12-14"]
+    sunday_10_30pm = datetime(2026, 12, 13, 11, 30, tzinfo=timezone.utc)
+
+    held = hold_next_week(database, user_id, date(2026, 12, 13), sunday_10_30pm)
+
+    assert held == {"weekStart": "2026-12-14", "shortened": 4, "alreadyHeld": False}
+    next_week = _live(_rows(database, plan_id), "2026-12-14", "2026-12-20")
+    assert next_week[0] == kept  # the same row, still planned, never replaced
+    running = [round(run_step_minutes(json.loads(row["steps_json"]))) for row in next_week]
+    assert sum(running) <= 95 and max(running) <= 30, running
+
+
+# [A7] An interval session's repeat group counts every repeat, so it's cut just enough, not to the 30 s floor.
+def test_plan_hold_counts_every_repeat_of_an_interval_session():
+    intervals = {"id": "n", "session_type": "intervals", "status": "planned", "steps_json": json.dumps(
+        [{"name": "Easy walk", "duration_minutes": 5},
+         {"repeat": 6, "steps": [{"name": "Easy run", "duration_minutes": 4}, {"name": "Easy walk", "duration_minutes": 1}]},
+         {"name": "Easy walk", "duration_minutes": 5}])}
+
+    [steps] = plan_hold([_row("a", 20)], [intervals], {"n"})["shortened"].values()
+
+    assert round(run_step_minutes(steps)) == 20
+    assert steps[1]["repeat"] == 6 and steps[1]["steps"][1] == {"name": "Easy walk", "duration_minutes": 1}
+
+
+# [A8] With no running time this week (none planned, or distance-only runs), next week can't be held at "0 minutes":
+# it must never be cut to 30-second runs that only count as 0 by rounding.
+@pytest.mark.parametrize("this_week", [[], [DISTANCE_ONLY]])
+def test_plan_hold_never_cuts_next_week_to_token_runs_when_this_week_has_no_running_time(this_week):
+    try:
+        shortened = plan_hold(this_week, [_row("n", 20)], {"n"})["shortened"]
+    except HoldWeekError as refused:
+        assert refused.code == "cant_hold"
+        return
+    assert shortened == {}, shortened
+
+
+# [A9] Every shortened run reaches the watch: the nightly sync matches entries by name (title + whole minutes), so
+# a run cut by under 30 s total would keep its old name and its old, longer steps on the watch.
+def test_every_shortened_run_already_on_the_watch_is_updated_by_the_next_sync(backend_db, monkeypatch):
+    from backend.calendar_sync import sync_calendar
+    from tests.support.account_logins import SECRET_WITH_OLD_LOGINS
+    from tests.support.fake_coros_api import FakeCorosCalendar, melbourne_today
+
+    database = backend_db[0]
+    today = melbourne_today()
+    this_monday = today - timedelta(days=today.weekday())
+    day = lambda offset: (this_monday + timedelta(days=offset)).isoformat()
+    # 95 running minutes this week (longest 30); next week 96 (22, 24, 22, 28): a small cut per run.
+    user_id, plan_id = seed_user_with_plan(
+        database, *_week([day(0), day(1), day(2), day(3)], [20, 25, 20, 30]),
+        *_week([day(7), day(8), day(9), day(10)], [22, 24, 22, 28]),
+        start_date=day(-7), weeks_total=4)
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    sync_calendar(database, SECRET_WITH_OLD_LOGINS, user_id, today)  # next week's runs in reach go on the watch
+    ten_am = datetime.combine(today, datetime.min.time(), MELBOURNE).replace(hour=10)
+
+    assert hold_next_week(database, user_id, today, ten_am)["shortened"] == 4
+    sync_calendar(database, SECRET_WITH_OLD_LOGINS, user_id, today)
+
+    window = {(today + timedelta(days=offset)).isoformat() for offset in range(1, 8)}
+    on_watch = {str(entry["happenDay"]): entry["duration"] for entry in coros.entries}
+    held = [row for row in _live(_rows(database, plan_id), day(7), day(13)) if row["scheduled_date"] in window]
+    assert held
+    assert {row["scheduled_date"]: on_watch[row["scheduled_date"].replace("-", "")] for row in held} == {
+        row["scheduled_date"]: round(parse_steps(row["steps_json"])[1] * 60) for row in held}

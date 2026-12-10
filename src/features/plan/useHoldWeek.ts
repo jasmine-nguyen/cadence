@@ -1,16 +1,14 @@
 import { holdNextWeek } from '@/api/server';
 import { holdWeekNote, holdWeekRefusalMessage } from '@/features/plan/holdWeekView';
 import { useServerChange } from '@/features/useServerChange';
-import { useTransientNote } from '@/features/useTransientNote';
 
 /**
  * Plan's "This is too much": holds next plan week at this week's level, then (whatever the outcome) reloads Today
- * and calls `onChanged`. `note` says what changed; it clears when she leaves the screen or the app returns from the
- * background.
+ * and calls `onChanged`. `setNote` gets a note on what changed: the screen's one `useTransientNote`, so the newest
+ * change's note wins.
  */
-export function useHoldWeek(onChanged: () => void) {
+export function useHoldWeek(onChanged: () => void, setNote: (note: string) => void) {
   const { run, busy } = useServerChange(onChanged);
-  const [note, setNote] = useTransientNote();
 
   const hold = async () => {
     await run(
@@ -20,5 +18,5 @@ export function useHoldWeek(onChanged: () => void) {
     );
   };
 
-  return { hold, busy, note };
+  return { hold, busy };
 }

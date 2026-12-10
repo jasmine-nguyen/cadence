@@ -284,6 +284,12 @@ def _step_total(steps: list[dict], key: str) -> float:
     return total
 
 
+def step_minutes(steps: list[dict]) -> float:
+    """Total minutes of already-parsed coros-mcp steps (walks too), counting each repeat: what the watch entry's
+    name rounds (`calendar_sync`)."""
+    return _step_total(steps, "duration_minutes")
+
+
 def parse_steps(steps_json) -> tuple[list[dict], float] | None:
     """The coros-mcp step list and its total minutes (0 for distance-only steps), or None if it's missing,
     unparseable, or has neither minutes nor metres."""

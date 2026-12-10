@@ -29,6 +29,7 @@ from backend.planned_workouts import (
     read_workout_for_copy,
     replace_all_or_fail,
     save_app_change,
+    step_minutes,
 )
 from backend.strength_schedule import read_plan_state
 from backend.workout_steps import run_step_minutes, scalable_run_seconds, shorten_run_steps
@@ -77,6 +78,8 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
 
     if not over(steps):
         return {"shortened": {}, "already_held": True}
+    if cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
+        raise HoldWeekError("cant_hold")
 
     def scaled(candidate: dict, target_s: float, run_id: str) -> list[dict]:
         """`run_id`'s steps with its shortenable seconds scaled so its running seconds reach `target_s`."""
@@ -87,12 +90,28 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         factor = (target_s - (run_step_minutes(run) * 60 - scalable)) / scalable
         return shorten_run_steps(run, max(factor, 0), keep[run_id]) if factor < 1 else run
 
+    def on_watch(run_id: str, run: list[dict]) -> list[dict]:
+        """`run`, cut further if needed so its whole total minutes drop: the nightly sync matches watch entries by
+        title and whole minutes, so a cut that keeps them would leave the old, longer run on the watch. When that
+        can't be done (30 s floors), the run stays as planned."""
+        original = steps[run_id]
+        whole = round(step_minutes(original))
+        if run == original or round(step_minutes(run)) < whole:
+            return run
+        scalable = scalable_run_seconds(original, keep[run_id])
+        cut = step_minutes(original) * 60 - ((whole - 1) * 60 + 15)  # 15 s past a whole minute rounds down to it
+        if 0 < cut < scalable:
+            shorter = shorten_run_steps(original, (scalable - cut) / scalable, keep[run_id])
+            if round(step_minutes(shorter)) < whole:
+                return shorter
+        return original
+
     # First, no run over this week's longest.
     capped = {run_id: (scaled(steps, cap_run * 60, run_id) if round(run_step_minutes(run)) > cap_run else run)
               for run_id, run in steps.items()}
     # Then one shared factor over the week. Whole-minute rounding per run can tip the sum over by a minute or two, so
     # each try aims a minute lower (at most one per run).
-    candidate = capped
+    candidate = {run_id: on_watch(run_id, run) for run_id, run in capped.items()}
     for slack in range(len(capped) + 1):
         if not over(candidate):
             shortened = {run_id: run for run_id, run in candidate.items() if run != steps[run_id]}
@@ -102,7 +121,8 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         if scalable <= 0:
             break
         factor = ((cap_week - slack) * 60 - fixed_s) / scalable
-        candidate = {run_id: shorten_run_steps(run, max(factor, 0), keep[run_id]) for run_id, run in capped.items()}
+        candidate = {run_id: on_watch(run_id, shorten_run_steps(run, max(factor, 0), keep[run_id]))
+                     for run_id, run in capped.items()}
     raise HoldWeekError("cant_hold")
 
 

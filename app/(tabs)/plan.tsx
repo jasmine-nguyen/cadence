@@ -70,9 +70,10 @@ export default function Plan() {
   const view = useMemo(() => (plan ? toPlanView(plan, settings.units) : null), [plan, settings.units]);
   const paused = !!view && view.paused;
   const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
-  const strengthDays = useStrengthDays(result.reload);
-  const holdWeek = useHoldWeek(result.reload);
-  const headerNote = holdWeek.note || strengthDays.note;
+  // One note for the header's changes: the newest one's note wins.
+  const [headerNote, setHeaderNote] = useTransientNote();
+  const strengthDays = useStrengthDays(result.reload, setHeaderNote);
+  const holdWeek = useHoldWeek(result.reload, setHeaderNote);
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
