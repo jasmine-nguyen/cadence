@@ -6,10 +6,13 @@ Read-only, and imports only the database and planned-workout helpers so the app 
 start stays free of COROS and Claude.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from backend.db import Database
+from backend.plan_generation_runs import running_job_sql
 from backend.planned_workouts import (
+    ACTIVE_PLAN_COLUMNS,
+    ACTIVE_PLAN_WHERE,
     DAY_PREFERENCE,
     pick_day_workout,
     plan_week,
@@ -30,6 +33,39 @@ def last_run_day_sql(plan_sql: str) -> str:
     """The plan's latest run day (ISO, NULL with none), for the plan id expression `plan_sql`."""
     return (f"(SELECT MAX(scheduled_date) FROM workouts WHERE plan_id = {plan_sql}"
             " AND status IN ('planned', 'done', 'missed', 'skipped'))")
+
+
+class PlanChangeError(ValueError):
+    """An app change to her plan that can't be made; `code` is fixed text the app maps to a message."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def busy_plan_refusal(plan: dict | None) -> str | None:
+    """Why an app change can't start on `read_plan_state`'s plan: `no_active_plan` (none, or paused),
+    `plan_building` or `check_in_running`; None when it can."""
+    if plan is None:
+        return "no_active_plan"
+    if plan["build_running"]:
+        return "plan_building"
+    return "check_in_running" if plan["check_in_running"] else None
+
+
+def read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
+    """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
+    one read-only call, or None without one."""
+    build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
+    check_in_sql, check_in_args = running_job_sql("check_ins", user_id, now)
+    rows = database.execute(
+        f"SELECT {ACTIVE_PLAN_COLUMNS}, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
+        f" {last_run_day_sql('plans.id')} AS last_run_day FROM plans WHERE {ACTIVE_PLAN_WHERE}",
+        (*build_args, *check_in_args, user_id))
+    if not rows:
+        return None
+    row = dict(rows[0])
+    return dict(row, build_running=bool(row["build_running"]), check_in_running=bool(row["check_in_running"]))
 
 
 def _read_last_run_day(database: Database, plan_id: str) -> str | None:

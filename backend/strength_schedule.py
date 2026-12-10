@@ -12,10 +12,10 @@ import sqlite3
 from datetime import date, datetime, timedelta
 
 from backend.db import Database, TursoSqlError
-from backend.plan_generation_runs import running_job_sql, utc_stamp
-from backend.plan_overview import last_run_day_sql, plan_last_day
+from backend.plan_generation_runs import utc_stamp
+from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
-from backend.planned_workouts import ACTIVE_PLAN_COLUMNS, ACTIVE_PLAN_WHERE, plan_week_start
+from backend.planned_workouts import plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split, is_session_minutes
@@ -25,12 +25,8 @@ WHY_TODAY = "Added when you changed your strength days."
 _RUN_STATUSES = ("planned", "done", "missed", "skipped")  # a skipped run day is a rest she chose: never a candidate
 
 
-class StrengthDaysError(ValueError):
-    """A change that can't be made; `code` is fixed text the app maps to a message."""
-
-    def __init__(self, code: str):
-        super().__init__(code)
-        self.code = code
+class StrengthDaysError(PlanChangeError):
+    """A strength-days change that can't be made."""
 
 
 def _next_to(day: date) -> set[date]:
@@ -109,21 +105,6 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
     return runs, strength
 
 
-def _read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
-    """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
-    one read-only call, or None without one."""
-    build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
-    check_in_sql, check_in_args = running_job_sql("check_ins", user_id, now)
-    rows = database.execute(
-        f"SELECT {ACTIVE_PLAN_COLUMNS}, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
-        f" {last_run_day_sql('plans.id')} AS last_run_day FROM plans WHERE {ACTIVE_PLAN_WHERE}",
-        (*build_args, *check_in_args, user_id))
-    if not rows:
-        return None
-    row = dict(rows[0])
-    return dict(row, build_running=bool(row["build_running"]), check_in_running=bool(row["check_in_running"]))
-
-
 def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime,
                          session_minutes: int | None = None) -> dict:
     """Set her active plan's strength days a week (and, when given, its session length) and place or remove days to
@@ -138,7 +119,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     planned day still has no exercises (a focus the plan has none for), or a day from firstDay on not yet sent to the
     GM2 holds a workout for another length (it keeps it until `plan_generation.fill_strength_days` rewrites it).
     """
-    plan = _read_plan_state(database, user_id, now)
+    plan = read_plan_state(database, user_id, now)
     if plan is None:
         raise StrengthDaysError("no_active_plan")
     try:
@@ -147,10 +128,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         raise StrengthDaysError("bad_count") from None
     if session_minutes is not None and not is_session_minutes(session_minutes):
         raise StrengthDaysError("bad_minutes")
-    if plan["build_running"]:
-        raise StrengthDaysError("plan_building")
-    if plan["check_in_running"]:
-        raise StrengthDaysError("check_in_running")
+    if code := busy_plan_refusal(plan):
+        raise StrengthDaysError(code)
 
     start = date.fromisoformat(plan["start_date"])
     # The hour's margin, as a plan build: a change from 21:00 can't be sure to reach tonight's 22:00 GM2 send.

@@ -1,16 +1,14 @@
 import { setStrengthDays } from '@/api/server';
 import { strengthChangeNote, strengthRefusalMessage } from '@/features/plan/strengthDaysView';
 import { useServerChange } from '@/features/useServerChange';
-import { useTransientNote } from '@/features/useTransientNote';
 
 /**
  * Plan's Strength change: saves the strength days a week and session length, then (whatever the outcome) reloads
- * Today and calls `onChanged`. `note` says what changed; it clears when she leaves the screen or the app returns
- * from the background.
+ * Today and calls `onChanged`. `setNote` gets a note on what changed: the screen's one `useTransientNote`, so the
+ * newest change's note wins.
  */
-export function useStrengthDays(onChanged: () => void) {
+export function useStrengthDays(onChanged: () => void, setNote: (note: string) => void) {
   const { run, busy } = useServerChange(onChanged);
-  const [note, setNote] = useTransientNote();
 
   const change = async (strengthDays: number, sessionMinutes: number) => {
     await run(
@@ -23,5 +21,5 @@ export function useStrengthDays(onChanged: () => void) {
     );
   };
 
-  return { change, busy, note };
+  return { change, busy };
 }

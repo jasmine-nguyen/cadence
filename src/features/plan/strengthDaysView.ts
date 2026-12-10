@@ -23,7 +23,7 @@ const REFUSALS: Record<string, string> = {
   plan_building: SHARED_REFUSALS.planBuilding.message,
   check_in_running: SHARED_REFUSALS.checkInRunning.message,
   no_active_plan: 'Resume your plan first, then change your strength days.',
-  plan_changed: 'Your plan changed while saving. Nothing was saved, so try again.',
+  plan_changed: SHARED_REFUSALS.planChanged.message,
 };
 
 /** Why the server refused a strength days change (its 409 `code`), in plain words. */

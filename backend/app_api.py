@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from backend import account_logins
-from backend import (activity_history, check_in, menstrual_cycle, plan_generation_runs, running_shoes,
+from backend import (activity_history, check_in, hold_week, menstrual_cycle, plan_generation_runs, running_shoes,
                      strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
@@ -371,6 +371,24 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
                           "strengthChange": {**change, "exercisesPending": pending}})
 
 
+def _watch_update(now: datetime) -> str:
+    """When the watch catches up with a change made at `now`: "tonight", or "tomorrow_night" from 22:00 Melbourne."""
+    return "tomorrow_night" if nightly_check_done(now) else "tonight"
+
+
+def post_plan_hold_week(database: Database, request: Request) -> Response:
+    """Hold her active plan's next week at this week's level (no body). Replies with
+    `holdWeek` {weekStart, shortened, alreadyHeld} and `watchUpdate` ("tonight", or "tomorrow_night" from 22:00
+    Melbourne). Refused with 409 and a `code` (nothing saved).
+    """
+    user_id, now = request.user_id, datetime.now(timezone.utc)
+    try:
+        held = hold_week.hold_next_week(database, user_id, _user_today(database, user_id), now)
+    except hold_week.HoldWeekError as error:
+        return Response(409, {"error": "can't hold next week", "code": error.code})
+    return Response(200, {"holdWeek": held, "watchUpdate": _watch_update(now)})
+
+
 def post_workout_feedback(database: Database, request: Request) -> Response:
     """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text}. Saving again overwrites.
 
@@ -413,7 +431,7 @@ def post_workout_reschedule(database: Database, request: Request) -> Response:
         database, user_id, request.path_params["id"], body["date"], today, now)
     if status != 200:
         return Response(status, result)
-    return Response(200, {**result, "watchUpdate": "tomorrow_night" if nightly_check_done(now) else "tonight"})
+    return Response(200, {**result, "watchUpdate": _watch_update(now)})
 
 
 _SEXES = ("female", "male", "na")
@@ -691,6 +709,7 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /plan/strength-days": post_plan_strength_days,
+    "POST /plan/hold-week": post_plan_hold_week,
     "POST /workouts/{id}/feedback": post_workout_feedback,
     "POST /workouts/{id}/reschedule": post_workout_reschedule,
     "POST /plan/generate": post_plan_generate,

@@ -17,4 +17,8 @@ export const SHARED_REFUSALS = {
     title: 'Your coach is adjusting your plan',
     message: 'Your coach is still adjusting your plan. Try again in a few minutes.',
   },
+  planChanged: {
+    title: 'Your plan changed',
+    message: 'Your plan changed while saving. Nothing was saved, so try again.',
+  },
 } satisfies Record<string, RefusalText>;
