@@ -83,6 +83,28 @@ describe.each([
     const content = StyleSheet.flatten(tree.root.findByType(ScrollView).props.contentContainerStyle) ?? {};
     expect(content.maxWidth).toBeUndefined();
   });
+
+  // [A1] Nested in the cards' centred column, the shading would shrink to 640 pt on the Duo's inner screen.
+  it('draws the shading outside the centred column', () => {
+    const tree = render(screen());
+    const scroll = tree.root.findByType(ScrollView);
+    const fullWidth = tree.root.findAllByType(HeroGradient).filter((l) => {
+      for (let p = l.parent; p && p !== scroll; p = p.parent) {
+        if (StyleSheet.flatten(p.props.style)?.maxWidth !== undefined) return false;
+      }
+      return true;
+    });
+    expect(fullWidth.length).toBe(1);
+  });
+});
+
+// [A2] The fade must start from the page colour itself: any other colour at 0 alpha tints the middle (a band on iOS).
+it('starts the vertical fade from the page colour, fully transparent', () => {
+  const tree = render(<HeroGradient height={210} />);
+  const fade = tree.root.findAllByType(LinearGradient).find((l) => l.props.start.x === l.props.end.x);
+  const hex = colors.bg.replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  expect(String(fade?.props.colors[0]).replace(/\s/g, '')).toBe(`rgba(${r},${g},${b},0)`);
 });
 
 describe('HeroGradient', () => {
