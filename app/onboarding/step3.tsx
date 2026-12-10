@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { Pressable, View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ValueField, FieldLabel, OptionCard, SegmentedControl } from '@/components';
+import { ValueField, FieldLabel, OptionCard, SegmentedControl, Text } from '@/components';
 import { Zap, Activity, Clock } from '@/components/icons';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
-import { goalDateOptions, NO_GOAL_DATE, useGoalEstimate } from '@/features/onboarding/goalEstimate';
+import {
+  estimateWarning,
+  goalDateOptions,
+  NO_GOAL_DATE,
+  useGoalEstimate,
+} from '@/features/onboarding/goalEstimate';
 import { PickListSheet } from '@/features/PickListSheet';
 import { dayMonth } from '@/state/dates';
 import { useStore } from '@/state/store';
@@ -48,13 +53,23 @@ const GOALS: GoalDef[] = [
   },
 ];
 
-/** Onboarding · Step 3 — Your goal. Continues to connecting her accounts. */
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/**
+ * Onboarding · Step 3 — Your goal. Continues to connecting her accounts, never held back by the goal-date warning
+ * (a guide only).
+ */
 export default function OnboardingStep3() {
   const router = useRouter();
   const { onboarding, setOnboarding } = useStore();
   const { goal } = onboarding;
   const estimate = useGoalEstimate(onboarding);
   const [pickingDate, setPickingDate] = useState(false);
+  const progression = goal.progression ?? DEFAULT_PROGRESSION;
+  // "Keep everything" hides the warning for this goal, pace and date; changing any of them can show it again.
+  const warningKey = `${goal.type}|${progression}|${goal.targetDate}`;
+  const [keptFor, setKeptFor] = useState<string | null>(null);
+  const warning = keptFor === warningKey ? null : estimateWarning(estimate, progression);
 
   const selectGoal = (type: GoalType) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, type } }));
@@ -128,6 +143,42 @@ export default function OnboardingStep3() {
           value={goal.targetDate ? dayMonth(goal.targetDate) : 'Not set'}
           onPress={() => setPickingDate(true)}
         />
+        {warning ? (
+          <View style={styles.choices}>
+            <Text variant="meta" color="textSecondary">
+              {warning.text}
+            </Text>
+            {warning.moveTo ? (
+              <OptionCard
+                title="Move the date"
+                subtitle={`To ${dayMonth(warning.moveTo)}`}
+                selected={false}
+                onPress={() => pickGoalDate(warning.moveTo!)}
+              />
+            ) : null}
+            {warning.fasterPace ? (
+              <OptionCard
+                title="Go faster"
+                subtitle={PROGRESSION_CHOICES.find((p) => p.value === warning.fasterPace)!.title}
+                selected={false}
+                onPress={() => selectProgression(warning.fasterPace!)}
+              />
+            ) : null}
+            {warning.smallerGoal ? (
+              <OptionCard
+                title="Keep the date"
+                subtitle={`Aim to ${lowerFirst(GOALS.find((g) => g.value === warning.smallerGoal)!.title)} instead`}
+                selected={false}
+                onPress={() => selectGoal(warning.smallerGoal!)}
+              />
+            ) : null}
+            <Pressable hitSlop={8} onPress={() => setKeptFor(warningKey)}>
+              <Text variant="meta" weight="500" color="accentCyan">
+                Keep everything as it is
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
         <View>
           <FieldLabel label="Run days / week" />
           <SegmentedControl

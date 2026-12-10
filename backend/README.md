@@ -995,8 +995,16 @@ without waiting, sending only the run id. That Lambda runs the command's steps
 (refuse a clash), `paces` (Claude), `scheduling` (save), `syncing` (COROS). A
 COROS failure still ends `done` with `watchSynced: false`; the nightly check
 adds the week. After `done` it asks the strength coach for the plan's workouts (the command
-likewise asks after the sync), so a failed strength call never fails the build. The app sends no target date (the goal's default length) and no
-health conditions.
+likewise asks after the sync), so a failed strength call never fails the build. The app sends her picked goal date
+(`goal.targetDate`; null: the goal's default length) and no health conditions.
+
+- **Goal-date estimate** (`POST /plan/estimate`, `goal_readiness.py`): plain code, no Claude, a guide only (the build
+  still follows the pace's rules). The build's body in; `{startDate, lastDate}` out (the date list's range), plus
+  `{readyDate, weeksLate, tooFar, fasterPace, smallerGoal}` with a picked date inside it. From a starting level (`START_RUN_MIN`: 20 weekly running minutes for a new
+  runner, +10 per run a week now, up to 50) it grows the minutes at the pace's `weekly_rise`, with habit's hold weeks
+  or a deload every `DELOAD_EVERY`th week, to the goal's `GOAL_RUN_MIN` (5K 60, 10K 75: balanced reaches them in
+  weeks 10 and 11 from 20). These are guesses: tune them in that file's constants block; they only change step 3's
+  warning.
 
 - **One at a time, never retried:** a unique index allows one running build per
   user, the API refuses (409) when a plan exists, and Lambda's async retries are

@@ -477,18 +477,29 @@ def post_plan_generate(database: Database, request: Request) -> Response:
 
 def post_plan_estimate(database: Database, request: Request) -> Response:
     """The goal dates onboarding step 3 offers for her answers (`POST /plan/generate`'s body): {startDate, lastDate},
-    the plan's first day and the last day of its week `MAX_WEEKS`. Writes nothing; 400 with fixed text on bad answers.
+    the plan's first day and the last day of its week `MAX_WEEKS`. With a picked `goal.targetDate` in that range, also
+    when her pace would be ready (`goal_readiness.estimate_ready`: a guide, no Claude); a picked date outside it (the
+    start moved on since she picked) gets the range only, so she can pick again. Writes nothing; 400 with fixed text
+    on bad answers.
     """
-    from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
+    from backend import goal_readiness, plan_generation  # here: they load COROS and Claude, which the cold start skips
 
+    body, today, now = request.body, _user_today(database, request.user_id), datetime.now(timezone.utc)
+    answers = body.get("goal") if isinstance(body, dict) else None
+    picked = answers.get("targetDate") if isinstance(answers, dict) else None
     try:
-        goal = plan_generation.goal_from_onboarding(
-            request.body, _user_today(database, request.user_id), datetime.now(timezone.utc))
+        goal = plan_generation.goal_from_onboarding(body, today, now)
     except plan_generation.PlanInputsError:
-        return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
+        try:  # a well-formed date out of range: the range alone
+            date.fromisoformat(picked)
+            goal = plan_generation.goal_from_onboarding({**body, "goal": {**answers, "targetDate": None}}, today, now)
+            picked = None
+        except (TypeError, ValueError):  # PlanInputsError is a ValueError
+            return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
     start = date.fromisoformat(goal["start_date"])
     last = start + timedelta(weeks=plan_generation.MAX_WEEKS, days=-1)
-    return Response(200, {"startDate": start.isoformat(), "lastDate": last.isoformat()})
+    reply = {"startDate": start.isoformat(), "lastDate": last.isoformat()}
+    return Response(200, {**reply, **goal_readiness.estimate_ready(goal)} if picked else reply)
 
 
 def get_plan_generate(database: Database, request: Request) -> Response:

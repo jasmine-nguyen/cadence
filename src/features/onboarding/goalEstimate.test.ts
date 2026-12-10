@@ -1,6 +1,6 @@
 import { act } from 'react-test-renderer';
 import { fetchGoalEstimate, GoalEstimate, ServerError } from '@/api/server';
-import { goalDateOptions, useGoalEstimate } from '@/features/onboarding/goalEstimate';
+import { estimateWarning, goalDateOptions, useGoalEstimate } from '@/features/onboarding/goalEstimate';
 import { renderHook } from '@/test-support/hooks';
 import { pending } from '@/test-support/pending';
 import type { OnboardingState } from '@/state/types';
@@ -41,13 +41,13 @@ const onboarding = {
   goal: { type: '5k', runDaysPerWeek: 4, targetDate: '2026-11-29' },
 } as OnboardingState;
 
-// A picked date the start has since moved past (a Sunday-evening build) must not get the range refused.
-test('the range is asked for without her picked date and arrives', async () => {
+// The picked date goes too: the server says how her pace fits it (and gives the range alone for a stale one).
+test('the range is asked for with her picked date and arrives', async () => {
   mockEstimate.mockResolvedValueOnce(RANGE);
   const { result } = await renderHook(() => useGoalEstimate(onboarding));
 
   expect(mockEstimate).toHaveBeenCalledTimes(1);
-  expect(mockEstimate.mock.calls[0][0].goal).toMatchObject({ type: '5k', targetDate: null });
+  expect(mockEstimate.mock.calls[0][0].goal).toMatchObject({ type: '5k', targetDate: '2026-11-29' });
   expect(result.current).toEqual(RANGE);
 });
 
@@ -79,15 +79,49 @@ test("only the newest answers' range shows, whatever order the replies land in",
   expect(result.current).toEqual(newer);
 });
 
-// [A5] Picking a date doesn't ask again (the range doesn't depend on it), so the list keeps its dates.
-test('picking a goal date keeps the range without asking the server again', async () => {
-  mockEstimate.mockResolvedValueOnce(RANGE);
+// [A5] Picking a date asks again for its estimate; meanwhile the list keeps its dates but drops the old estimate.
+test('picking a goal date keeps the range while its estimate is on its way', async () => {
+  const late = { ...RANGE, readyDate: '2027-01-31', weeksLate: 9, tooFar: false, fasterPace: null, smallerGoal: null };
+  const next = pending<GoalEstimate>();
+  mockEstimate.mockResolvedValueOnce(late).mockReturnValueOnce(next.promise);
   let answers = onboarding;
   const { result, rerender } = await renderHook(() => useGoalEstimate(answers));
 
   answers = { ...onboarding, goal: { ...onboarding.goal, targetDate: '2027-02-28' } };
   await rerender();
 
-  expect(mockEstimate).toHaveBeenCalledTimes(1);
+  expect(mockEstimate).toHaveBeenCalledTimes(2);
+  expect(mockEstimate.mock.calls[1][0].goal).toMatchObject({ targetDate: '2027-02-28' });
   expect(result.current).toEqual(RANGE);
+  await act(async () => next.resolve({ ...late, readyDate: null, weeksLate: 0 }));
+  expect(result.current).toMatchObject({ weeksLate: 0 });
+});
+
+// The server's estimate for a goal that fits its date (the plan starts Monday 23 Nov 2026).
+const FITS = { ...RANGE, readyDate: '2027-01-31', weeksLate: 0, tooFar: false, fasterPace: null, smallerGoal: null };
+
+test('a pace that misses her date says how late it is and offers what can give; one that fits shows nothing', () => {
+  expect(estimateWarning(null, 'habit')).toBeNull();
+  expect(estimateWarning(FITS, 'balanced')).toBeNull();
+
+  expect(
+    estimateWarning({ ...FITS, readyDate: '2027-03-14', weeksLate: 3, fasterPace: 'goal_date', smallerGoal: 'habit' }, 'habit'),
+  ).toEqual({
+    text: "At this pace you'd be ready around 14 March, 3 weeks after your goal date.",
+    moveTo: '2027-03-14',
+    fasterPace: 'goal_date',
+    smallerGoal: 'habit',
+  });
+  expect(estimateWarning({ ...FITS, readyDate: '2027-02-28', weeksLate: 1 }, 'balanced')).toEqual({
+    text: "At this pace you'd be ready around 28 February, 1 week after your goal date.",
+    moveTo: '2027-02-28',
+    fasterPace: null,
+    smallerGoal: null,
+  });
+  expect(estimateWarning({ ...FITS, readyDate: null, tooFar: true, smallerGoal: '5k' }, 'habit')).toEqual({
+    text: "At this pace you'd need more than 26 weeks to be ready.",
+    moveTo: null,
+    fasterPace: null,
+    smallerGoal: '5k',
+  });
 });

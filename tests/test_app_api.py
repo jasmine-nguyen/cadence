@@ -2585,11 +2585,16 @@ def test_post_plan_estimate_gives_the_goal_date_range_and_writes_nothing(backend
         return handle_request(database, "POST", PLAN_ESTIMATE, _claims(sub), body, INVITED,
                               start_plan_generation=lambda run_id: pytest.fail("an estimate never starts a build"))
 
-    picked = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "targetDate": "2027-02-28"}}
-    for body in (ONBOARDING_BODY, picked):
-        reply = estimate(body)
-        assert reply.status == 200, body
-        assert (reply.body["startDate"], reply.body["lastDate"]) == ("2026-11-23", "2027-05-23")
+    def picking(target):
+        return {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "progression": "habit", "targetDate": target}}
+
+    # With a picked date the reply adds when her pace would be ready (getting back, 2 runs a week, at the gentle
+    # pace: 5K in week 8). Without one, or with one the start has moved past, it's the range alone.
+    range_only = {"startDate": "2026-11-23", "lastDate": "2027-05-23"}
+    assert estimate(picking("2027-01-10")).body == {**range_only, "readyDate": "2027-01-17", "weeksLate": 1,
+                                                    "tooFar": False, "fasterPace": "goal_date", "smallerGoal": "habit"}
+    for body in (ONBOARDING_BODY, picking("2026-11-22")):
+        assert (estimate(body).status, estimate(body).body) == (200, range_only), body
 
     for bad_goal in ({"targetDate": "2027-05-24-secret"}, {"targetDate": 20270228}, {"type": "marathon"}):
         body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **bad_goal}}

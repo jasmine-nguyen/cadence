@@ -779,10 +779,20 @@ export function startPlanGeneration(
   });
 }
 
-/** The goal dates she can pick for these answers: the plan's first day and the last day of its 26th week (ISO). */
+/**
+ * The goal dates she can pick for these answers: the plan's first day and the last day of its 26th week (ISO). With
+ * a picked date in that range, also roughly when her pace would be ready (a guide; the built plan's date is what
+ * counts): its Sunday (null for the habit goal or past 26 weeks), how many weeks after her date, and what would fit
+ * it instead (a quicker pace, a smaller goal), null when nothing would.
+ */
 export interface GoalEstimate {
   startDate: string;
   lastDate: string;
+  readyDate?: string | null;
+  weeksLate?: number;
+  tooFar?: boolean;
+  fasterPace?: Progression | null;
+  smallerGoal?: '5k' | 'habit' | null;
 }
 
 /** `POST /plan/estimate` with the build's body. Writes nothing; a 400 for answers that can't make a plan. */

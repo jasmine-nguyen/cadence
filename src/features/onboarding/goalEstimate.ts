@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchGoalEstimate, GoalEstimate } from '@/api/server';
-import { calendarDay, dayMonth, isoDate, weekdayName } from '@/state/dates';
+import { calendarDay, dayFullMonth, dayMonth, isoDate, weekdayName } from '@/state/dates';
+import type { Progression } from '@/state/planProgression';
 import type { OnboardingState } from '@/state/types';
 import { planGenerationRequest } from './planGeneration';
 
@@ -23,19 +24,20 @@ export function goalDateOptions(range: GoalEstimate | null): { value: string; la
 }
 
 /**
- * The server's goal-date range for her step 3 answers, asked again when they change; null until it arrives or
- * when it fails (the list then offers only "Not set", and nothing stops her building). Only the newest reply shows.
- * The picked date isn't sent: it doesn't change the range, and a stale one (the start moved on) would refuse it.
+ * The server's goal-date range for her step 3 answers, with when her pace would be ready for a picked date; asked
+ * again when they change. Null until it arrives or when it fails (the list then offers only "Not set", and nothing
+ * stops her building). Only the newest reply shows; while a newer one is on its way the range stays, without the
+ * older answers' estimate. A stale picked date (the start moved on) still gets the range.
  */
 export function useGoalEstimate(onboarding: OnboardingState): GoalEstimate | null {
-  const [estimate, setEstimate] = useState<GoalEstimate | null>(null);
-  const request = JSON.stringify(planGenerationRequest({ ...onboarding, goal: { ...onboarding.goal, targetDate: undefined } }));
+  const [estimate, setEstimate] = useState<{ request: string; reply: GoalEstimate } | null>(null);
+  const request = JSON.stringify(planGenerationRequest(onboarding));
 
   useEffect(() => {
     let current = true;
     fetchGoalEstimate(JSON.parse(request)).then(
       (reply) => {
-        if (current) setEstimate(reply);
+        if (current) setEstimate({ request, reply });
       },
       () => {
         if (current) setEstimate(null);
@@ -46,5 +48,35 @@ export function useGoalEstimate(onboarding: OnboardingState): GoalEstimate | nul
     };
   }, [request]);
 
-  return estimate;
+  if (!estimate) return null;
+  const { reply } = estimate;
+  return estimate.request === request ? reply : { startDate: reply.startDate, lastDate: reply.lastDate };
+}
+
+export interface EstimateWarning {
+  text: string;
+  /** The ready date to move her goal date to; null when too far to name one. */
+  moveTo: string | null;
+  fasterPace: Progression | null;
+  smallerGoal: '5k' | 'habit' | null;
+}
+
+/**
+ * Step 3's warning when her pace (`progression`) won't be ready by her picked date, with what can give; null when
+ * it fits, no date is picked or there's no reply. A guide only: it never blocks the build.
+ */
+export function estimateWarning(reply: GoalEstimate | null, progression: Progression): EstimateWarning | null {
+  if (!reply || (!reply.tooFar && !reply.weeksLate)) return null;
+  const fasterPace = reply.fasterPace && reply.fasterPace !== progression ? reply.fasterPace : null;
+  const smallerGoal = reply.smallerGoal ?? null;
+  if (reply.tooFar || !reply.readyDate) {
+    return { text: "At this pace you'd need more than 26 weeks to be ready.", moveTo: null, fasterPace, smallerGoal };
+  }
+  const weeks = `${reply.weeksLate} week${reply.weeksLate === 1 ? '' : 's'}`;
+  return {
+    text: `At this pace you'd be ready around ${dayFullMonth(reply.readyDate)}, ${weeks} after your goal date.`,
+    moveTo: reply.readyDate,
+    fasterPace,
+    smallerGoal,
+  };
 }

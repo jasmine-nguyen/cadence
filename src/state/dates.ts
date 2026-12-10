@@ -2,7 +2,11 @@
 
 export const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+export const MONTHS = MONTH_NAMES.map((name) => name.slice(0, 3));
 
 /** "MON" → "Mon". */
 export function titleCaseWeekday(weekday: string): string {
@@ -35,4 +39,10 @@ export function goalDateLabel(iso: string | null): string | null {
 export function dayMonth(iso: string): string {
   const d = calendarDay(iso);
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+
+/** "20 November". */
+export function dayFullMonth(iso: string): string {
+  const d = calendarDay(iso);
+  return `${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`;
 }

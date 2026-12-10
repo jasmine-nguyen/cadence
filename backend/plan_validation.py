@@ -110,20 +110,21 @@ def _run_minutes(workout: dict) -> int:
     return _whole_minutes(_run_seconds(workout))
 
 
-def _weekly_rise(progression: str) -> tuple[float, float]:
+def weekly_rise(progression: str) -> tuple[float, float]:
+    """`progression`'s weekly rise as (while a week is under 60 min, otherwise); the goal-readiness estimate uses it."""
     return HABIT_WEEKLY_RISE if progression == "habit" else WEEKLY_RISE
 
 
 def _volume_limit(baseline_s: float, progression: str) -> float:
     """The most a week may hold after `baseline_s` at `progression`'s weekly rise, plus a minute for whole-minute
     rounding."""
-    under_hour, otherwise = _weekly_rise(progression)
+    under_hour, otherwise = weekly_rise(progression)
     return baseline_s * (1 + (under_hour if baseline_s < 3600 else otherwise)) + 60
 
 
 def _rule_name(progression: str) -> str:
     """The weekly-rise rule `_volume_limit` applies for `progression`, as problem text names it."""
-    under_hour, otherwise = _weekly_rise(progression)
+    under_hour, otherwise = weekly_rise(progression)
     return f"the {otherwise:.0%} rule ({under_hour:.0%} while under 60 min a week)"
 
 
