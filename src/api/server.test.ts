@@ -125,7 +125,7 @@ test('other calls refresh the login once and retry a 401', async () => {
 const planGenerationBody = {
   profile: { age: 34, sex: 'female' as const },
   background: { ability: 'new' as const, runsPerWeekNow: 2, injuries: ['knee' as const] },
-  goal: { type: '5k' as const, runDays: 4, strengthDays: 0 },
+  goal: { type: '5k' as const, runDays: 4, strengthDays: 0, progression: 'habit' as const, maxRunMin: 45 },
 };
 
 // Pause, Resume and Build my plan reach the real plan with her login, and return the server's reply as is.

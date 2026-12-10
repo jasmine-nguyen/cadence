@@ -45,6 +45,7 @@ import { useServerChange } from '@/features/useServerChange';
 import { useTransientNote } from '@/features/useTransientNote';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
+import { planPaceLine } from '@/state/planProgression';
 import { strengthDayChoices } from '@/state/weeklySplit';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
 
@@ -193,6 +194,11 @@ export default function Plan() {
               <Text variant="bodySmall" color="textSecondary">
                 {view.goalLabel}
                 {view.pastTarget ? ' · your runs now go past this date' : ''}
+              </Text>
+            ) : null}
+            {plan ? (
+              <Text variant="bodySmall" color="textSecondary">
+                {planPaceLine(plan.progression, plan.maxRunMin)}
               </Text>
             ) : null}
           </View>

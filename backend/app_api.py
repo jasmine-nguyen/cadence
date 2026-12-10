@@ -449,7 +449,8 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     """Start a new plan from her onboarding answers: save them on her profile and start the background build.
 
     Body: {profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries},
-    goal: {type, runDays, strengthDays}}. Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
+    goal: {type, runDays, strengthDays, progression, maxRunMin}} (progression habit | balanced | goal_date, else
+    balanced; maxRunMin a whole 20-180, or null/left out for no cap). Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
     Refused (nothing started) with 409 until both COROS and Speediance are connected, when a plan exists or a build
     is already running. Errors never echo input.
     """

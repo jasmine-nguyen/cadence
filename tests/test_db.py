@@ -125,7 +125,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0014_create_daily_signals.sql, 0015_create_period_starts.sql, 0016_create_shoes.sql,"
         " 0017_create_exercise_catalog.sql, 0018_add_benchmark_distance_to_workouts.sql,"
         " 0019_create_strength_workouts.sql, 0020_create_strength_pushes.sql, 0021_create_account_logins.sql,"
-        " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql",
+        " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql,"
+        " 0025_add_progression_to_plans.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -436,6 +437,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0022_add_claimed_at_to_check_ins.sql",
         "0023_add_heart_rate_to_users.sql",
         "0024_create_push_tokens.sql",
+        "0025_add_progression_to_plans.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -700,7 +702,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         "0014_create_daily_signals.sql", "0015_create_period_starts.sql", "0016_create_shoes.sql",
         "0017_create_exercise_catalog.sql", "0018_add_benchmark_distance_to_workouts.sql",
         "0019_create_strength_workouts.sql", "0020_create_strength_pushes.sql", "0021_create_account_logins.sql",
-        "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql"]
+        "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql",
+        "0025_add_progression_to_plans.sql"]
 
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week FROM plans ORDER BY days_per_week")
     assert rows == [
@@ -744,13 +747,28 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
     for user_id, token in ((jas, "ExponentPushToken[jas]"), (partner, "ExponentPushToken[partner]")):
         database.execute("UPDATE users SET push_token = ? WHERE id = ?", (token, user_id))
 
-    assert db.apply_migrations(database) == ["0024_create_push_tokens.sql"]
+    assert db.apply_migrations(database)[0] == "0024_create_push_tokens.sql"
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
         ("ExponentPushToken[jas]", jas), ("ExponentPushToken[partner]", partner)]
     database.execute("DELETE FROM users WHERE id = ?", (partner,))
     assert [row["user_id"] for row in database.execute("SELECT user_id FROM push_tokens")] == [jas]
+
+
+def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuses_unknown_values(backend_db, tmp_path):
+    database = backend_db[0]
+    _apply_migrations_before(database, tmp_path, "0025_add_progression_to_plans.sql")
+    user_id, plan_id = _new_id(), _new_id()
+    database.batch([_user(user_id), _plan(plan_id, user_id)])
+
+    assert db.apply_migrations(database)[0] == "0025_add_progression_to_plans.sql"
+
+    assert database.execute("SELECT progression, max_run_min FROM plans") == [
+        {"progression": "balanced", "max_run_min": None}]
+    for column, value in [("progression", "fast"), ("max_run_min", 19), ("max_run_min", 181)]:
+        with pytest.raises((sqlite3.IntegrityError, db.TursoSqlError)):
+            database.execute(f"UPDATE plans SET {column} = ? WHERE id = ?", (value, plan_id))
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):

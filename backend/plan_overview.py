@@ -196,6 +196,8 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         "lastPlanDay": last_day.isoformat(),
         "runDaysPerWeek": plan["days_per_week"],
         "strengthDaysPerWeek": plan["strength_days_per_week"],
+        "progression": plan["progression"],  # habit | balanced | goal_date; plans made before it: balanced
+        "maxRunMin": plan["max_run_min"],  # null: no cap
         "totals": {
             "weeksDone": min(max(elapsed_weeks, 0), weeks_count),  # weeks whose Sunday is before today
             "weeksTotal": weeks_total,

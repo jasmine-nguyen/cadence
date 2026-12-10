@@ -11,6 +11,10 @@ START = date(2026, 11, 23)  # sample_goal()'s start_date, a Monday
 RUN_OFFSETS = (0, 2, 4, 6)  # Mon, Wed, Fri, Sun
 # Run minutes of each run, per week: +20% while under 60 min a week, a deload in week 4, then within 10%.
 RUN_MINUTES = (10, 12, 14, 11, 16, 17, 18, 19, 20, 20)
+# A Build-the-habit plan's run minutes: over an hour a week, +5% a week, a hold in weeks 3, 6 and 9, back up after the
+# week-4 deload. The other is the same plan with 10% in week 2 (80 → 88 running minutes), which only the habit refuses.
+HABIT_RUN_MINUTES = (20, 21, 21, 20, 22, 22, 23, 24, 24, 25)
+TEN_PERCENT_IN_WEEK_2 = (20, 22, 22, 20, 22, 22, 23, 24, 24, 25)
 PHASES = ("walk_run", "walk_run", "build", "build", "build", "build", "build", "intervals", "intervals", "goal")
 INTERVAL_WEEK = 8
 
@@ -82,7 +86,14 @@ def plan_without_week_field(index, field: str) -> dict:
 def plan_with_workout(index, **changes) -> dict:
     """The sample plan with one workout changed."""
     plan = sample_plan()
-    plan["workouts"][index] = dict(plan["workouts"][index], **changes)
+    return plan_with_workouts(RUN_MINUTES, {index: dict(plan["workouts"][index], **changes)})
+
+
+def plan_with_workouts(run_minutes, replacements: dict) -> dict:
+    """The sample plan at `run_minutes` with workouts replaced, by index in `workouts`."""
+    plan = sample_plan(run_minutes=run_minutes)
+    for index, workout in replacements.items():
+        plan["workouts"][index] = workout
     return plan
 
 
