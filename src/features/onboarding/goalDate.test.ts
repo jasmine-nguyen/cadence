@@ -62,6 +62,22 @@ test('goalDateNote past 26 weeks offers no move', () => {
   expect(note?.options.map((option) => option.kind)).toEqual(['faster', 'keep']);
 });
 
+// [A6] Each choice says what it does: Move names the ready date, Go faster names the quicker pace she'd switch to.
+test.each([
+  ['balanced', 'Go faster: Balanced'],
+  ['goal_date', 'Go faster: Reach my goal by the date'],
+] as const)('goalDateNote labels Go faster with the %s pace', (progression, fasterLabel) => {
+  const note = goalDateNote(
+    estimate({ readyBy: '2027-03-14', fits: false, weeksLate: 3, faster: { progression, readyBy: '2027-02-21', fits: true } }),
+    '2027-02-21',
+  );
+  expect(note?.options.map((option) => option.label)).toEqual([
+    'Move the date to 14 Mar',
+    fasterLabel,
+    'Keep the date',
+  ]);
+});
+
 // The sheet offers every Sunday from the plan's first week's to the latest goal date the server takes.
 test('sundayChoices runs from the first week to the latest date', () => {
   const sundays = sundayChoices('2027-01-04', '2027-07-04');

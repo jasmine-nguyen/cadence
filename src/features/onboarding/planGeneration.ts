@@ -8,6 +8,7 @@ import {
   ServerError,
   startPlanGeneration,
 } from '@/api/server';
+import { estimateWithoutDate, goalDateInRange } from '@/features/onboarding/goalDate';
 import { DEFAULT_PROGRESSION } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
@@ -78,6 +79,23 @@ export function planChecklist(runDays: number, watchSynced: boolean | undefined)
   ];
 }
 
+/**
+ * Starts the build. Her goal date is checked in step 3, but the plan's start can move past it before the build
+ * (picked on a Sunday evening, built after 21:00): the server then refuses the date (400), so when the estimate
+ * confirms the date is now out of range, it's dropped (`dropDate`) and the build starts with the goal's default length.
+ */
+async function startWithoutStaleDate(body: PlanGenerationStart, dropDate: () => void): Promise<PlanGenerationReply> {
+  const targetDate = body.goal.targetDate;
+  try {
+    return await startPlanGeneration(body);
+  } catch (e) {
+    if (!(e instanceof ServerError && e.status === 400) || !targetDate) throw e;
+    if (goalDateInRange(targetDate, await estimateWithoutDate(body))) throw e;
+    dropDate();
+    return startPlanGeneration({ ...body, goal: { ...body.goal, targetDate: null } });
+  }
+}
+
 export type PlanGenerationState =
   | 'starting'
   | 'running'
@@ -92,7 +110,7 @@ export type PlanGenerationState =
  * A build already running is just followed; `retry` starts again (or picks the running one back up).
  */
 export function usePlanGeneration() {
-  const { onboarding, signOut } = useStore();
+  const { onboarding, setOnboarding, signOut } = useStore();
   const [state, setState] = useState<PlanGenerationState>('starting');
   const [step, setStep] = useState<PlanGenerationStep>('analysing');
   // Failed because the server couldn't be reached (offline, a 5xx), not because the build failed.
@@ -118,7 +136,9 @@ export function usePlanGeneration() {
     setUnreachable(false);
     setWatchSynced(undefined);
     try {
-      const reply = await startPlanGeneration(planGenerationRequest(onboarding));
+      const reply = await startWithoutStaleDate(planGenerationRequest(onboarding), () =>
+        setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, targetDate: undefined } })),
+      );
       if (!mounted.current) return;
       setStep(reply.step ?? 'analysing');
       setState('running');
@@ -130,7 +150,7 @@ export function usePlanGeneration() {
       else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
       else await refused(e);
     }
-  }, [onboarding, refused]);
+  }, [onboarding, refused, setOnboarding]);
 
   useEffect(() => {
     mounted.current = true;

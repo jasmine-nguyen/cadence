@@ -1,4 +1,4 @@
-import type { GoalDateEstimate } from '@/api/server';
+import { fetchGoalDateEstimate, type GoalDateEstimate, type PlanGenerationStart } from '@/api/server';
 import { calendarDay, dayMonth, isoDate } from '@/state/dates';
 import { progressionTitle } from '@/state/planProgression';
 
@@ -26,6 +26,14 @@ export function sundayChoices(startDate: string, latestTargetDate: string): stri
 /** True when her picked date is one the server still takes: on or after the plan's start, up to the latest. */
 export function goalDateInRange(targetDate: string, estimate: GoalDateEstimate): boolean {
   return targetDate >= estimate.startDate && targetDate <= estimate.latestTargetDate;
+}
+
+/**
+ * The estimate with her date left out, for its start and latest date: when the server refuses a body with a date
+ * (400), most likely the plan's start has moved past it (a Sunday after 21:00), and this says whether it has.
+ */
+export function estimateWithoutDate(body: PlanGenerationStart): Promise<GoalDateEstimate> {
+  return fetchGoalDateEstimate({ ...body, goal: { ...body.goal, targetDate: null } });
 }
 
 const weeks = (n: number) => (n === 1 ? '1 week' : `${n} weeks`);

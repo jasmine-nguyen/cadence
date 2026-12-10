@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fetchGoalDateEstimate, ServerError } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
-import { goalDateInRange, goalDateNote } from '@/features/onboarding/goalDate';
+import { estimateWithoutDate, goalDateInRange, goalDateNote } from '@/features/onboarding/goalDate';
 import { planGenerationRequest } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
@@ -26,7 +26,7 @@ export function useGoalDateEstimate() {
     } catch (e) {
       // A 400 with a date is most likely a date now before the start: ask without it to learn the range.
       if (!(e instanceof ServerError && e.status === 400) || !body.goal.targetDate) throw e;
-      return { answers: null, reply: await fetchGoalDateEstimate({ ...body, goal: { ...body.goal, targetDate: null } }) };
+      return { answers: null, reply: await estimateWithoutDate(body) };
     }
   });
 
