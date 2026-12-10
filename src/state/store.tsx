@@ -32,7 +32,7 @@ const initialOnboarding: OnboardingState = {
   step: 1,
   profile: {},
   background: { ability: 'getting-back', frequency: 1, injuries: ['none'] },
-  goal: { type: '5k', runDaysPerWeek: 4, strengthDaysPerWeek: 0 },
+  goal: { type: '5k', runDaysPerWeek: 4, strengthDaysPerWeek: 0, progression: 'balanced', maxRunMin: null },
 };
 
 /** Onboarding pre-filled from her saved profile: saved answers fill what she hasn't typed. */

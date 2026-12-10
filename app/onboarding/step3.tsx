@@ -1,13 +1,20 @@
 import React from 'react';
-import { View, Pressable, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ValueField, FieldLabel, SegmentedControl, Text } from '@/components';
+import { ValueField, FieldLabel, OptionCard, SegmentedControl } from '@/components';
 import { Zap, Activity, Clock } from '@/components/icons';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
+import {
+  Progression,
+  PROGRESSION_CHOICES,
+  RUN_CAP_CHOICES,
+  runCapChoice,
+  runCapFromChoice,
+} from '@/state/planProgression';
 import { MAX_TRAINING_DAYS, runDayChoices, strengthDayChoices } from '@/state/weeklySplit';
-import { colors, radius as radii, spacing, alpha } from '@/theme';
+import { spacing } from '@/theme';
 
 type GoalDef = {
   value: GoalType;
@@ -45,6 +52,10 @@ export default function OnboardingStep3() {
 
   const selectGoal = (type: GoalType) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, type } }));
+  const selectProgression = (progression: Progression) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, progression } }));
+  const setRunCap = (value: string) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, maxRunMin: runCapFromChoice(value) } }));
 
   const runDays = goal.runDaysPerWeek ?? 4;
   const strengthDays = goal.strengthDaysPerWeek ?? 0;
@@ -69,39 +80,32 @@ export default function OnboardingStep3() {
       ctaLabel="Continue"
       onContinue={() => router.push('/onboarding/accounts')}
     >
-      <View style={styles.goals}>
-        {GOALS.map((g) => {
-          const selected = goal.type === g.value;
-          return (
-            <Pressable
-              key={g.value}
-              accessibilityRole="radio"
-              accessibilityState={{ selected }}
-              onPress={() => selectGoal(g.value)}
-              style={({ pressed }) => [
-                styles.goalCard,
-                selected ? styles.goalCardSelected : styles.goalCardIdle,
-                pressed && styles.pressed,
-              ]}
-            >
-              <View style={[styles.iconTile, selected && styles.iconTileSelected]}>
-                <g.Icon
-                  size={selected ? 24 : 22}
-                  color={selected ? colors.onAccent : colors.accentGreen}
-                  strokeWidth={2}
-                />
-              </View>
-              <View style={styles.goalText}>
-                <Text variant="cardTitle" weight={selected ? '700' : '600'} style={styles.goalTitle}>
-                  {g.title}
-                </Text>
-                <Text variant="meta" color="textSecondary">
-                  {g.subtitle}
-                </Text>
-              </View>
-            </Pressable>
-          );
-        })}
+      <View style={styles.choices}>
+        {GOALS.map((g) => (
+          <OptionCard
+            key={g.value}
+            title={g.title}
+            subtitle={g.subtitle}
+            Icon={g.Icon}
+            selected={goal.type === g.value}
+            onPress={() => selectGoal(g.value)}
+          />
+        ))}
+      </View>
+
+      <View style={styles.section}>
+        <FieldLabel label="What matters most right now?" />
+        <View style={styles.choices}>
+          {PROGRESSION_CHOICES.map((p) => (
+            <OptionCard
+              key={p.value}
+              title={p.title}
+              subtitle={p.subtitle}
+              selected={(goal.progression ?? 'balanced') === p.value}
+              onPress={() => selectProgression(p.value)}
+            />
+          ))}
+        </View>
       </View>
 
       <View style={styles.fields}>
@@ -123,40 +127,17 @@ export default function OnboardingStep3() {
             onChange={(v) => setStrengthDays(Number(v))}
           />
         </View>
+        <View>
+          <FieldLabel label="My runs should never be longer than (min)" optional />
+          <SegmentedControl options={RUN_CAP_CHOICES} value={runCapChoice(goal.maxRunMin)} onChange={setRunCap} />
+        </View>
       </View>
     </OnboardingChrome>
   );
 }
 
 const styles = StyleSheet.create({
-  goals: { gap: 11 },
-  goalCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    borderRadius: radii.card,
-    padding: 16,
-  },
-  goalCardIdle: {
-    borderWidth: 1,
-    borderColor: colors.stroke,
-  },
-  goalCardSelected: {
-    borderWidth: 1.5,
-    borderColor: colors.accentCyan,
-    backgroundColor: alpha.cyanFill,
-  },
-  iconTile: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.cardInset,
-  },
-  iconTileSelected: { backgroundColor: colors.accentCyan },
-  goalText: { flex: 1 },
-  goalTitle: { marginBottom: 2 },
+  choices: { gap: 11 },
+  section: { marginTop: spacing.xl },
   fields: { gap: 14, marginTop: spacing.xl },
-  pressed: { opacity: 0.85 },
 });

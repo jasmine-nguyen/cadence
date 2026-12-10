@@ -27,7 +27,13 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
       runsPerWeekNow: background.frequency,
       injuries: background.injuries.filter((i) => i !== 'none'),
     },
-    goal: { type: goal.type, runDays: goal.runDaysPerWeek, strengthDays: goal.strengthDaysPerWeek ?? 0 },
+    goal: {
+      type: goal.type,
+      runDays: goal.runDaysPerWeek,
+      strengthDays: goal.strengthDaysPerWeek ?? 0,
+      progression: goal.progression ?? 'balanced',
+      maxRunMin: goal.maxRunMin ?? null,
+    },
   };
 }
 

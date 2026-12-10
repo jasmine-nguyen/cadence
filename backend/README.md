@@ -919,6 +919,10 @@ health conditions. Those go to Claude only, and are never printed. Bad settings
 are refused before the paid call. The plan starts next Monday (Melbourne date), or the Monday
 after when built from 21:00 on a Sunday;
 with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
+`progression` sets how fast it ramps (`habit`: +5% a week, 10% under 60 min, every 3rd week a hold, the long run
++5 min a week; `balanced`, the default, and `goal_date`: the 10% rule) and `max_run_min` caps every run (blank: no
+cap; whole 20–180). Both are checked in code (`check_new_plan`) and saved on `plans` (migration 0025; older plans
+read as balanced with no cap). The app sends them from onboarding step 3.
 `--dry-run` writes nothing (no database, no COROS) and needs only
 `CLAUDE_API_KEY`.
 

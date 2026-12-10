@@ -21,7 +21,7 @@ from tests.support.core_rows import workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
-from tests.support.plan_goals import sample_goal
+from tests.support.plan_goals import ONBOARDING_BODY, sample_goal
 from tests.support.plan_replies import plan_with_strength, plan_with_workout, sample_plan
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, sample_upper_core_reply
 
@@ -198,12 +198,21 @@ def _midday(day: date) -> datetime:
     (TODAY, {"run_days": None}, "run days"),
     (TODAY, {"goal": "5K"}, "goal"),
     (TODAY, {"goal": None}, "goal"),
+    (TODAY, {"progression": "habit", "max_run_min": 20}, sample_goal(
+        start_date="2026-11-30", target_date="2027-02-07", progression="habit", max_run_min=20, **HEALTH)),
+    (TODAY, {"progression": "goal_date", "max_run_min": 180}, ("2026-11-30", 10)),
+    (TODAY, {"progression": "fast"}, "progression"),
+    (TODAY, {"max_run_min": 19}, "max_run_min"),
+    (TODAY, {"max_run_min": 181}, "max_run_min"),
+    (TODAY, {"max_run_min": 30.5}, "max_run_min"),
+    (TODAY, {"max_run_min": "45"}, "max_run_min"),
 ], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "sunday", "monday", "target_is_start",
         "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_days", "target_before_start",
         "target_27th_week", "target_not_a_date", "target_a_number", "bad_background", "bad_runs_now", "runs_now_yes",
         "runs_now_fraction", "runs_now_blank", "bad_age", "age_9", "age_fraction", "conditions_not_a_list",
         "condition_not_text", "injuries_not_a_list", "no_rest_day", "run_days_blank", "goal_capitalised",
-        "goal_blank"])
+        "goal_blank", "habit_capped_at_20", "goal_date_capped_at_180", "bad_progression", "cap_19", "cap_181",
+        "cap_fraction", "cap_text"])
 def test_goal_from_inputs_builds_the_planner_goal_from_settings_or_refuses_without_health_values(today, changes,
                                                                                                  expected):
     inputs = {**SETTINGS, **changes}
@@ -799,7 +808,46 @@ def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
         "goal_type": goal_type, "start_date": "2026-11-23",
         "target_date": (date(2026, 11, 23) + timedelta(weeks=weeks, days=-1)).isoformat(), "weeks_total": weeks,
         "run_days": 3, "strength_days": 0, "ability": "new", "runs_per_week_now": 0,
-        "injuries": expected_injuries, "age": None, "health_conditions": []}
+        "injuries": expected_injuries, "age": None, "health_conditions": [], "progression": "balanced",
+        "max_run_min": None}
+
+
+# Her answers to "What matters most right now?" and "My runs should never be longer than __ min" go into the build's
+# goal, are saved on the plan and come back on GET /plan's reply. An app that doesn't send them, or a build whose goal
+# was stored before them, gives Balanced with no cap.
+@pytest.mark.parametrize("answers, progression, max_run_min", [
+    ({"progression": "habit", "maxRunMin": 45}, "habit", 45),
+    ({"progression": "goal_date", "maxRunMin": None}, "goal_date", None),
+    ({}, "balanced", None),
+], ids=["habit_capped", "goal_date_uncapped", "not_answered"])
+def test_the_onboarding_pace_and_run_cap_are_saved_on_the_plan_and_shown_on_the_plan_screen(
+        backend_db, answers, progression, max_run_min):
+    from backend.plan_overview import build_plan_overview
+
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **answers}}
+    today = date(2026, 11, 18)
+
+    goal = plan_generation.goal_from_onboarding(body, today, _midday(today))
+    plan_id, _, _ = plan_generation.save_plan(database, user_id, goal, sample_plan(), _midday(today))
+
+    [row] = database.execute("SELECT progression, max_run_min FROM plans WHERE id = ?", (plan_id,))
+    assert row == {"progression": progression, "max_run_min": max_run_min}
+    reply = build_plan_overview(database, user_id, today)
+    assert (reply["progression"], reply["maxRunMin"]) == (progression, max_run_min)
+
+
+# A build already running when this shipped stored its goal without the two answers: its plan saves as Balanced.
+def test_a_goal_stored_without_the_pace_and_run_cap_saves_a_balanced_plan_with_no_cap(backend_db):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    goal = {key: value for key, value in sample_goal().items() if key not in ("progression", "max_run_min")}
+
+    plan_id, _, _ = plan_generation.save_plan(database, user_id, goal, sample_plan(), _midday(date(2026, 11, 18)))
+
+    [row] = database.execute("SELECT progression, max_run_min FROM plans WHERE id = ?", (plan_id,))
+    assert row == {"progression": "balanced", "max_run_min": None}
 
 
 # [A4] A plan saved after the app started the build (e.g. from the command line) is refused by the worker too:

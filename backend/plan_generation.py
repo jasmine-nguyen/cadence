@@ -43,7 +43,7 @@ from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, backend_name, connect
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
-from backend.plan_validation import RULE_REACH_DAYS, strength_focus
+from backend.plan_validation import PROGRESSIONS, RULE_REACH_DAYS, strength_focus
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import WITHOUT_EXERCISES_SQL, newest_focus_workout_sql, strength_day_insert
@@ -130,6 +130,13 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     age = inputs.get("age")
     if age is not None and not _is_whole(age, 10, 100):
         raise PlanInputsError("age must be blank or a whole number from 10 to 100")
+    progression = inputs.get("progression")
+    progression = "balanced" if progression is None else progression
+    if progression not in PROGRESSIONS:
+        raise PlanInputsError(f"progression must be one of {', '.join(PROGRESSIONS)}")
+    max_run_min = inputs.get("max_run_min")
+    if max_run_min is not None and not _is_whole(max_run_min, 20, 180):
+        raise PlanInputsError("max_run_min must be blank or a whole number from 20 to 180")
 
     start = plan_start_monday(today, now)
     target = _target_date(inputs.get("target_date"), start, goal_type)
@@ -139,6 +146,7 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
         "strength_days": split.strength_days, "ability": inputs["running_background"],
         "runs_per_week_now": inputs["runs_per_week_now"], "injuries": inputs.get("injuries", []),
         "age": age, "health_conditions": inputs.get("health_conditions", []),
+        "progression": progression, "max_run_min": max_run_min,
     }
 
 
@@ -148,7 +156,8 @@ ONBOARDING_INJURIES = ("knee", "shin", "ankle", "hip")  # the app's choices; its
 def goal_from_onboarding(body, today: date, now: datetime) -> dict:
     """The planner's goal from the app's onboarding answers. Raises PlanInputsError (fixed text) when they can't.
 
-    The app sends no target date (the goal's default length) and no health conditions.
+    The app sends no target date (the goal's default length) and no health conditions. An app that sends no
+    progression or run cap (`goal.progression`, `goal.maxRunMin`) gets balanced with no cap.
     """
     sections = [body.get(name) if isinstance(body, dict) else None for name in ("profile", "background", "goal")]
     if not all(isinstance(section, dict) for section in sections):
@@ -163,6 +172,7 @@ def goal_from_onboarding(body, today: date, now: datetime) -> dict:
         "runs_per_week_now": background.get("runsPerWeekNow"),
         "injuries": [injury for injury in injuries if injury in ONBOARDING_INJURIES],
         "age": profile.get("age"), "health_conditions": [],
+        "progression": goal.get("progression"), "max_run_min": goal.get("maxRunMin"),
     }, today, now)
 
 
@@ -231,9 +241,12 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
     statements = [(
         "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week, status,"
-        " start_date, weeks_total, rationale, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)",
+        " start_date, weeks_total, rationale, created_at, progression, max_run_min)"
+        " VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)",
         (plan_id, user_id, goal["goal_type"], goal["target_date"], goal["run_days"], goal["strength_days"],
-         goal["start_date"], goal["weeks_total"], plan["rationale"], created_at),
+         goal["start_date"], goal["weeks_total"], plan["rationale"], created_at,
+         # A build started before these keys has a goal without them: balanced, no cap.
+         goal.get("progression", "balanced"), goal.get("max_run_min")),
     )]
     runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
     bands = heart_rate_bands(read_heart_rate(database, user_id))

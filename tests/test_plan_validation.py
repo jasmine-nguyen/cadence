@@ -1344,3 +1344,62 @@ def test_every_attachment_the_shortlist_can_hold_has_a_weight_ceiling(accessory)
 ])
 def test_strength_focus_reads_upper_or_core_only_as_whole_words(title, focus):
     assert strength_focus(title) == focus
+
+
+# Over an hour a week: +5% a week, a hold in weeks 3, 6 and 9, back up after the week-4 deload (4 equal runs a week).
+HABIT_MINUTES = (20, 21, 21, 20, 22, 22, 23, 24, 24, 25)
+TEN_PERCENT_IN_WEEK_2 = (20, 22, 22, 20, 22, 22, 23, 24, 24, 25)  # 80 → 88 running minutes
+HABIT = sample_goal(progression="habit")
+
+
+def _week_2_long_run(long_min):
+    """The habit plan with week 2 still at 84 running minutes (+5%), its Sunday run `long_min` of them: the long run
+    grows `long_min - 20` minutes after week 1's 20 (both its running and its total minutes)."""
+    plan = sample_plan(run_minutes=HABIT_MINUTES)
+    rest = 84 - long_min
+    week_2 = [i for i, w in enumerate(plan["workouts"]) if w["week"] == 2]
+    for index, run_min in zip(week_2, (rest - 2 * (rest // 3), rest // 3, rest // 3, long_min)):
+        plan["workouts"][index] = easy_run_workout(date.fromisoformat(plan["workouts"][index]["date"]), 2, run_min)
+    return plan
+
+
+def _habit_plan_with_week_2_sunday(workout):
+    plan = sample_plan(run_minutes=HABIT_MINUTES)
+    [index] = [i for i, w in enumerate(plan["workouts"]) if w["date"] == workout["date"]]
+    plan["workouts"][index] = workout
+    return plan
+
+
+PROGRESSION_CASES = {
+    # Build the habit: +5% a week (10% while under an hour), every 3rd week a hold week, the long run +5 min a week.
+    "habit_rises_5_percent_with_hold_weeks": (sample_plan(run_minutes=HABIT_MINUTES), HABIT, True),
+    "habit_rises_10_percent_while_under_an_hour": (
+        sample_plan(run_minutes=(10, 11, 11, 10, 12, 12, 13, 14, 14, 15)), HABIT, True),
+    "habit_rises_10_percent_over_an_hour": (sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), HABIT, False),
+    "habit_hold_week_rises_under_5_percent": (  # week 3: 84 → 88
+        sample_plan(run_minutes=(20, 21, 22, 20, 22, 22, 23, 24, 24, 25)), HABIT, False),
+    "habit_long_run_5_min_longer": (_week_2_long_run(25), HABIT, True),
+    "habit_long_run_6_min_longer": (_week_2_long_run(26), HABIT, False),
+    "habit_long_run_6_min_longer_in_walks_only": (_habit_plan_with_week_2_sunday(walk_run_workout(
+        date(2026, 12, 6), 2, total_min=36, run_min=21)), HABIT, False),  # 21 running min as the week's others
+    # Balanced and Reach my goal by the date keep the 10% rule; a goal without a progression (older builds) is Balanced.
+    "balanced_rises_10_percent_over_an_hour": (
+        sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(progression="balanced"), True),
+    "goal_date_rises_10_percent_over_an_hour": (
+        sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(progression="goal_date"), True),
+    "no_progression_rises_10_percent_over_an_hour": (sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(),
+                                                     True),
+    # The cap is on each run's whole minutes, walks included, any pace (the sample plan's longest: week 8's intervals,
+    # 19 running + 4 × 2 min walk recoveries + 10 walking = 37).
+    "every_run_within_the_cap": (sample_plan(), sample_goal(max_run_min=37), True),
+    "a_run_over_the_cap": (sample_plan(), sample_goal(max_run_min=36), False),
+    "a_habit_run_over_the_cap": (sample_plan(run_minutes=HABIT_MINUTES), dict(HABIT, max_run_min=30), False),
+    "no_cap": (sample_plan(run_minutes=HABIT_MINUTES), dict(HABIT, max_run_min=None), True),
+}
+
+
+@pytest.mark.parametrize("reply, goal, passes", PROGRESSION_CASES.values(), ids=PROGRESSION_CASES)
+def test_a_new_plan_ramps_at_its_progression_and_keeps_every_run_within_the_cap(reply, goal, passes):
+    problems = check_new_plan(reply, goal)
+
+    assert (problems == []) is passes, problems
