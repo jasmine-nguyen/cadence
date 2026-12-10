@@ -84,15 +84,27 @@ def run_step_minutes(steps: list[dict]) -> float:
 
 
 _MIN_SHORTENED_S, _SHORTEN_STEP_S = 30, 15
-_BENCHMARK_STEADY_MINUTES = 5  # the benchmark's one 5-minute steady step: its result needs it whole
+BENCHMARK_SESSION_TYPE = "benchmark"
+BENCHMARK_EFFORT_S = 300  # the 5-minute effort: its result needs the step whole
+BENCHMARK_EFFORT_STEP_NAME = "Steady run"  # how a steady run step is named
+
+
+def flat_steps(steps: list[dict]) -> list[dict]:
+    """coros-mcp steps with every repeat written out, in the order the watch runs them."""
+    flat = []
+    for step in steps:
+        flat += flat_steps(step["steps"]) * step["repeat"] if "repeat" in step else [step]
+    return flat
+
+
+def is_benchmark_effort_step(step: dict) -> bool:
+    """A 5-minute steady step: a benchmark's result needs exactly one among its `flat_steps`."""
+    return step.get("name") == BENCHMARK_EFFORT_STEP_NAME and step.get("duration_minutes") == BENCHMARK_EFFORT_S / 60
 
 
 def _benchmark_step(steps: list[dict], keep_benchmark_step: bool) -> dict | None:
-    """The benchmark's single top-level 5-minute `Steady run` step when it's kept, else None."""
-    if not keep_benchmark_step:
-        return None
-    found = [step for step in steps if "repeat" not in step and step.get("duration_minutes") == _BENCHMARK_STEADY_MINUTES
-             and _step_kind_effort(str(step.get("name") or "")) == ("run", "steady")]
+    """The benchmark's single 5-minute steady step when it's kept, else None (it may sit in a repeat group)."""
+    found = [step for step in flat_steps(steps) if is_benchmark_effort_step(step)] if keep_benchmark_step else []
     return found[0] if len(found) == 1 else None
 
 
@@ -103,7 +115,7 @@ def _scalable(step: dict, kept: dict | None) -> bool:
 
 
 def scalable_run_seconds(steps: list[dict], keep_benchmark_step: bool) -> float:
-    """Running seconds `shorten_run_steps` may shorten, counting each repeat; the rest of `run_step_minutes` is fixed."""
+    """Running seconds `shorten_run_steps` may shorten, counting each repeat (the rest of `run_step_minutes` stays)."""
     kept = _benchmark_step(steps, keep_benchmark_step)
 
     def total(items: list[dict]) -> float:

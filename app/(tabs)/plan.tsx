@@ -213,23 +213,23 @@ export default function Plan() {
               />
             ) : null}
             {plan && !paused ? (
-              <HeaderPill
-                label={`Strength days · ${plan.strengthDaysPerWeek}`}
-                disabled={strengthDays.busy}
-                onPress={() => setStrengthOpen(true)}
-              />
-            ) : null}
-            {plan && !paused ? (
-              <HeaderPill
-                label="This is too much"
-                disabled={holdWeek.busy}
-                onPress={() =>
-                  Alert.alert(HOLD_CONFIRM.title, undefined, [
-                    { text: 'Cancel', style: 'cancel' },
-                    { text: HOLD_CONFIRM.action, onPress: () => void holdWeek.hold() },
-                  ])
-                }
-              />
+              <>
+                <HeaderPill
+                  label={`Strength days · ${plan.strengthDaysPerWeek}`}
+                  disabled={strengthDays.busy}
+                  onPress={() => setStrengthOpen(true)}
+                />
+                <HeaderPill
+                  label="This is too much"
+                  disabled={holdWeek.busy}
+                  onPress={() =>
+                    Alert.alert(HOLD_CONFIRM.title, undefined, [
+                      { text: 'Cancel', style: 'cancel' },
+                      { text: HOLD_CONFIRM.action, onPress: () => void holdWeek.hold() },
+                    ])
+                  }
+                />
+              </>
             ) : null}
           </View>
         </View>

@@ -18,7 +18,7 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
-from backend.plan_overview import plan_last_day, read_plan_state
+from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import (
     guarded_copy_insert,
@@ -30,17 +30,13 @@ from backend.planned_workouts import (
     save_app_change,
     step_minutes,
 )
-from backend.workout_steps import run_step_minutes, scalable_run_seconds, shorten_run_steps
+from backend.workout_steps import BENCHMARK_SESSION_TYPE, run_step_minutes, scalable_run_seconds, shorten_run_steps
 
 REASON = "Next week held at this week's level in the app."
 
 
-class HoldWeekError(ValueError):
-    """A hold that can't be made; `code` is fixed text the app maps to a message."""
-
-    def __init__(self, code: str):
-        super().__init__(code)
-        self.code = code
+class HoldWeekError(PlanChangeError):
+    """A hold that can't be made."""
 
 
 def _whole_minutes(row: dict) -> int:
@@ -63,7 +59,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     for row in planned:
         parsed = parse_steps(row.get("steps_json"))
         if row["id"] in changeable_ids and parsed is not None and parsed[1] > 0:
-            steps[row["id"]], keep[row["id"]] = parsed[0], row.get("session_type") == "benchmark"
+            steps[row["id"]], keep[row["id"]] = parsed[0], row.get("session_type") == BENCHMARK_SESSION_TYPE
         else:
             fixed.append(_whole_minutes(row))
 
@@ -76,9 +72,8 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     if cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
         raise HoldWeekError("cant_hold")
 
-    def scaled(candidate: dict, target_s: float, run_id: str) -> list[dict]:
-        """`run_id`'s steps with its shortenable seconds scaled so its running seconds reach `target_s`."""
-        run = candidate[run_id]
+    def scaled(run_id: str, run: list[dict], target_s: float) -> list[dict]:
+        """`run` with its shortenable seconds scaled so its running seconds reach `target_s`."""
         scalable = scalable_run_seconds(run, keep[run_id])
         if scalable <= 0:
             return run
@@ -102,7 +97,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         return original
 
     # First, no run over this week's longest.
-    capped = {run_id: (scaled(steps, cap_run * 60, run_id) if round(run_step_minutes(run)) > cap_run else run)
+    capped = {run_id: (scaled(run_id, run, cap_run * 60) if round(run_step_minutes(run)) > cap_run else run)
               for run_id, run in steps.items()}
     # Then one shared factor over the week. Whole-minute rounding per run can tip the sum over by a minute or two, so
     # each try aims a minute lower (at most one per run).
@@ -129,12 +124,8 @@ def hold_next_week(database: Database, user_id: str, today: date, now: datetime)
     `plan_changed` (the nightly check saved one of the runs meanwhile). Returns {weekStart, shortened, alreadyHeld}.
     """
     plan = read_plan_state(database, user_id, now)
-    if plan is None:
-        raise HoldWeekError("no_active_plan")
-    if plan["build_running"]:
-        raise HoldWeekError("plan_building")
-    if plan["check_in_running"]:
-        raise HoldWeekError("check_in_running")
+    if code := busy_plan_refusal(plan):
+        raise HoldWeekError(code)
     start = date.fromisoformat(plan["start_date"])
     if today < start:
         raise HoldWeekError("not_started")
@@ -142,14 +133,15 @@ def hold_next_week(database: Database, user_id: str, today: date, now: datetime)
     if next_monday > plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"]):
         raise HoldWeekError("last_week")
 
+    week_start = next_monday.isoformat()
     rows = read_plan_workouts(database, user_id, plan["id"], (next_monday - timedelta(weeks=1)).isoformat(),
                               (next_monday + timedelta(days=6)).isoformat())
-    this_week = [row for row in rows if row["scheduled_date"] < next_monday.isoformat()]
-    next_week = [row for row in rows if row["scheduled_date"] >= next_monday.isoformat()]
+    this_week = [row for row in rows if row["scheduled_date"] < week_start]
+    next_week = [row for row in rows if row["scheduled_date"] >= week_start]
     earliest = earliest_change_day(now, today).isoformat()
     changeable = {row["id"] for row in next_week if row["scheduled_date"] >= earliest}
     hold = plan_hold(this_week, next_week, changeable)
-    result = {"weekStart": next_monday.isoformat(), "shortened": len(hold["shortened"]),
+    result = {"weekStart": week_start, "shortened": len(hold["shortened"]),
               "alreadyHeld": hold["already_held"]}
     if not hold["shortened"]:
         return result

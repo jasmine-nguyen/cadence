@@ -35,6 +35,24 @@ def last_run_day_sql(plan_sql: str) -> str:
             " AND status IN ('planned', 'done', 'missed', 'skipped'))")
 
 
+class PlanChangeError(ValueError):
+    """An app change to her plan that can't be made; `code` is fixed text the app maps to a message."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def busy_plan_refusal(plan: dict | None) -> str | None:
+    """Why an app change can't start on `read_plan_state`'s plan: `no_active_plan` (none, or paused),
+    `plan_building` or `check_in_running`; None when it can."""
+    if plan is None:
+        return "no_active_plan"
+    if plan["build_running"]:
+        return "plan_building"
+    return "check_in_running" if plan["check_in_running"] else None
+
+
 def read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
     """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
     one read-only call, or None without one."""

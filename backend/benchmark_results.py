@@ -27,11 +27,9 @@ from backend.db import Database, backend_name, connect
 from backend.planned_workouts import parse_steps
 from backend.secrets import get_secrets
 from backend.workout_comparison import DayComparison
+from backend.workout_steps import BENCHMARK_EFFORT_S, BENCHMARK_SESSION_TYPE, flat_steps, is_benchmark_effort_step
 
-BENCHMARK_SESSION_TYPE = "benchmark"
-BENCHMARK_EFFORT_S = 300  # the 5-minute effort
 LAP_TOLERANCE_S = 2  # a watch lap closes a second or two either side of the step's end
-EFFORT_STEP_NAME = "Steady run"  # how workout_steps names a steady run step
 
 _SAVE_SQL = (
     "UPDATE workouts SET benchmark_distance_m = ?"
@@ -42,14 +40,6 @@ _DAY_RUNS_SQL = (
     " WHERE user_id = ? AND scheduled_date = ? AND status = 'done' AND coros_activity_id IS NOT NULL"
     " ORDER BY created_at, id"
 )
-
-
-def _flat_steps(steps: list[dict]) -> list[dict]:
-    """coros-mcp steps with every repeat written out, in the order the watch runs them."""
-    flat = []
-    for step in steps:
-        flat += _flat_steps(step["steps"]) * step["repeat"] if "repeat" in step else [step]
-    return flat
 
 
 def _number(value) -> float | None:
@@ -72,9 +62,8 @@ def _effort_index(steps_json) -> tuple[int, int] | None:
     parsed = parse_steps(steps_json)
     if parsed is None:
         return None
-    flat = _flat_steps(parsed[0])
-    efforts = [i for i, step in enumerate(flat)
-               if step.get("name") == EFFORT_STEP_NAME and step.get("duration_minutes") == BENCHMARK_EFFORT_S / 60]
+    flat = flat_steps(parsed[0])
+    efforts = [i for i, step in enumerate(flat) if is_benchmark_effort_step(step)]
     return (efforts[0], len(flat)) if len(efforts) == 1 else None
 
 
@@ -106,7 +95,7 @@ def describe_lap_shape(lap_groups: list[dict], steps_json=None) -> list[str]:
         lines.append("  5 min: " + " ".join("yes" if _lasts_5_minutes(lap) else "no" for lap in laps))
     if steps_json is not None:
         parsed = parse_steps(steps_json)
-        lines.append(f"planned steps: {len(_flat_steps(parsed[0])) if parsed else 'unreadable'}")
+        lines.append(f"planned steps: {len(flat_steps(parsed[0])) if parsed else 'unreadable'}")
         effort = _effort_index(steps_json)
         lines.append(f"5-min steady step: {'step ' + str(effort[0] + 1) if effort else 'not exactly one'}")
     return lines
