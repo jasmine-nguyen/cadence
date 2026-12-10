@@ -33,6 +33,7 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
@@ -70,6 +71,8 @@ export default function Plan() {
   const paused = !!view && view.paused;
   const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
   const strengthDays = useStrengthDays(result.reload);
+  const holdWeek = useHoldWeek(result.reload);
+  const headerNote = holdWeek.note || strengthDays.note;
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
@@ -126,9 +129,9 @@ export default function Plan() {
             <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
           </View>
         ) : null}
-        {strengthDays.note ? (
+        {headerNote ? (
           <Text variant="meta" color="textSecondary" style={[styles.body, styles.pageColumn, styles.watchNote]}>
-            {strengthDays.note}
+            {headerNote}
           </Text>
         ) : null}
         <View style={styles.tabsRow}>
@@ -206,6 +209,18 @@ export default function Plan() {
                 label={`Strength days · ${plan.strengthDaysPerWeek}`}
                 disabled={strengthDays.busy}
                 onPress={() => setStrengthOpen(true)}
+              />
+            ) : null}
+            {plan && !paused ? (
+              <HeaderPill
+                label="This is too much"
+                disabled={holdWeek.busy}
+                onPress={() =>
+                  Alert.alert("Hold next week at this week's level?", undefined, [
+                    { text: 'Cancel', style: 'cancel' },
+                    { text: 'Hold', onPress: () => void holdWeek.hold() },
+                  ])
+                }
               />
             ) : null}
           </View>

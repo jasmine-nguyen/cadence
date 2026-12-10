@@ -108,7 +108,7 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
     return runs, strength
 
 
-def _read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
+def read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
     """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
     one read-only call, or None without one."""
     build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
@@ -133,7 +133,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     weeksShort, firstDay, fillNeeded}: `fillNeeded` while any planned day still has no exercises (a focus the plan
     has none for).
     """
-    plan = _read_plan_state(database, user_id, now)
+    plan = read_plan_state(database, user_id, now)
     if plan is None:
         raise StrengthDaysError("no_active_plan")
     try:

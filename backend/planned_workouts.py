@@ -8,10 +8,11 @@ each skip's reason) is for the nightly check and its planner only.
 """
 
 import json
+import sqlite3
 import uuid
 from datetime import date, timedelta
 
-from backend.db import Database
+from backend.db import Database, TursoError, TursoSqlError
 from backend.workout_steps import block_seconds, coros_steps, run_step_minutes, step_blocks
 
 # The share of its planned minutes that makes a run count as done in full: the nightly check's
@@ -352,3 +353,26 @@ def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: st
     """`copied_workout_insert`, inserted only while the adjustment `adjustment_id` exists."""
     _, params = copied_workout_insert(row, user_id, plan_id, adjustment_id, day, why_today, now)
     return _GUARDED_INSERT_SQL, (*params, adjustment_id)
+
+
+def save_app_change(database: Database, statements: list[tuple[str, tuple]], adjustment_id: str,
+                    new_days: dict[str, str]) -> bool:
+    """Run an app change's `replace_all_or_fail` batch: whether it saved. `new_days` maps each replaced workout id to
+    the day (ISO) its copy under `adjustment_id` lands on.
+
+    False when a row changed under it (the batch rolled back) or the rows don't read back as saved. A TursoError with
+    no clear answer (e.g. the reply was lost) counts as saved only if the adjustment is there; else it's raised.
+    """
+    try:
+        database.batch(statements)
+    except (sqlite3.IntegrityError, TursoSqlError):
+        return False
+    except TursoError:
+        if not database.execute("SELECT 1 FROM adjustments WHERE id = ?", (adjustment_id,)):
+            raise
+    marks = ", ".join("?" * len(new_days))
+    old = database.execute(f"SELECT status FROM workouts WHERE id IN ({marks})", tuple(new_days))
+    copies = database.execute(
+        "SELECT scheduled_date FROM workouts WHERE adjustment_id = ? AND status = 'planned'", (adjustment_id,))
+    return (len(old) == len(new_days) and all(row["status"] == "replaced" for row in old)
+            and sorted(row["scheduled_date"] for row in copies) == sorted(new_days.values()))

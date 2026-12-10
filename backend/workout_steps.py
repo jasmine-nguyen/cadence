@@ -83,6 +83,57 @@ def run_step_minutes(steps: list[dict]) -> float:
     return total
 
 
+_MIN_SHORTENED_S, _SHORTEN_STEP_S = 30, 15
+_BENCHMARK_STEP = ("steady", 5)  # the benchmark's one 5-minute steady step: its result needs it whole
+
+
+def _benchmark_step(steps: list[dict], keep_benchmark_step: bool) -> dict | None:
+    """The benchmark's single top-level 5-minute `Steady run` step when it's kept, else None."""
+    if not keep_benchmark_step:
+        return None
+    found = [step for step in steps if "repeat" not in step and step.get("duration_minutes") == _BENCHMARK_STEP[1]
+             and _step_kind_effort(str(step.get("name") or "")) == ("run", _BENCHMARK_STEP[0])]
+    return found[0] if len(found) == 1 else None
+
+
+def _scalable(step: dict, kept: dict | None) -> bool:
+    """A timed run step Cadence wrote (a known effort) that isn't the kept benchmark step: one that may shorten."""
+    kind, effort = _step_kind_effort(str(step.get("name") or ""))
+    return step is not kept and "duration_minutes" in step and kind == "run" and effort is not None
+
+
+def scalable_run_seconds(steps: list[dict], keep_benchmark_step: bool) -> float:
+    """Running seconds `shorten_run_steps` may shorten, counting each repeat; the rest of `run_step_minutes` is fixed."""
+    kept = _benchmark_step(steps, keep_benchmark_step)
+
+    def total(items: list[dict]) -> float:
+        return sum(item["repeat"] * total(item["steps"]) if "repeat" in item
+                   else item["duration_minutes"] * 60 if _scalable(item, kept) else 0 for item in items)
+    return total(steps)
+
+
+def shorten_run_steps(steps: list[dict], factor: float, keep_benchmark_step: bool) -> list[dict]:
+    """A new step list with each run step's minutes × `factor`, rounded down to whole 15 s and never under 30 s (a step
+    already under 30 s stays). Walks, distance steps, names Cadence didn't write and, with `keep_benchmark_step`,
+    the benchmark's 5-minute steady step keep their length; heart-rate keys and names stay."""
+    kept = _benchmark_step(steps, keep_benchmark_step)
+
+    def shorten(items: list[dict]) -> list[dict]:
+        result = []
+        for item in items:
+            if "repeat" in item:
+                result.append({**item, "steps": shorten(item["steps"])})
+            elif _scalable(item, kept):
+                seconds = item["duration_minutes"] * 60
+                # 1e-6: float maths (e.g. 600 × 0.3 = 179.99…) never drops a whole 15 s.
+                shortened = int(seconds * factor / _SHORTEN_STEP_S + 1e-6) * _SHORTEN_STEP_S
+                result.append({**item, "duration_minutes": min(seconds, max(shortened, _MIN_SHORTENED_S)) / 60})
+            else:
+                result.append(dict(item))
+        return result
+    return shorten(steps)
+
+
 def _display_step(step: dict) -> dict:
     kind, effort = _step_kind_effort(str(step.get("name") or ""))
     if "duration_meters" in step:  # a distance step: metres, no time

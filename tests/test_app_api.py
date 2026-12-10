@@ -3440,3 +3440,25 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     still_saved = call({"strengthDays": 1}, starter=_failing_starter(tried))
     assert tried == [plan_id]
     assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
+
+
+HOLD_WEEK = "/plan" + "/hold-week"
+
+
+def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up_or_a_refusal_code(
+        backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4. The module's own tests cover the hold's rules.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
+        workout_row(sub, plan_id, day=day, steps_json=json.dumps([{"name": "Easy run", "duration_minutes": minutes}]))
+        for day, minutes in (("2026-12-08", 20), ("2026-12-15", 30), ("2026-12-22", 30))])
+
+    held = handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
+
+    assert (held.status, held.body) == (200, {"holdWeek": {"weekStart": "2026-12-14", "shortened": 1,
+                                                           "alreadyHeld": False}, "watchUpdate": "tonight"})
+    database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
+    refused = handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
+    assert (refused.status, refused.body) == (409, {"error": "can't hold next week", "code": "no_active_plan"})
