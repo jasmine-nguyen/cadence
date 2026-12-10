@@ -484,7 +484,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         return Response(409, {"error": "plan exists"})
     if check_in.check_in_running(database, user_id, now):
         return Response(409, {"error": "check-in running"})
-    run_id =plan_generation_runs.start_run(database, user_id, goal, now)
+    run_id = plan_generation_runs.start_run(database, user_id, goal, now)
     if run_id is None:
         return Response(409, {"error": "already building"})
     database.execute(  # only once the build is ours: a refused start leaves her profile as it was

@@ -33,10 +33,10 @@ describe('paceChangeNote', () => {
 describe('paceRefusalMessage', () => {
   it.each([
     // [the 409's code, the shared reason other screens show in the same words]
-    ['plan_building', SHARED_REFUSALS.planBuilding?.message],
-    ['check_in_running', SHARED_REFUSALS.checkInRunning?.message],
-    ['adjusted_tonight', (SHARED_REFUSALS as Record<string, { message: string }>).adjustedTonight?.message],
-    ['pace_change_running', (SHARED_REFUSALS as Record<string, { message: string }>).paceChangeRunning?.message],
+    ['plan_building', SHARED_REFUSALS.planBuilding.message],
+    ['check_in_running', SHARED_REFUSALS.checkInRunning.message],
+    ['adjusted_tonight', SHARED_REFUSALS.adjustedTonight.message],
+    ['pace_change_running', SHARED_REFUSALS.paceChangeRunning.message],
   ])('a %s refusal uses the same words as the other screens', (code, message) => {
     expect(message).toEqual(expect.any(String));
     expect(paceRefusalMessage(code)).toBe(message);
