@@ -3435,8 +3435,8 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     database.execute("UPDATE strength_workouts SET plan_json = NULL")
     tried = []
 
-    def lambda_down(plan_id):
-        tried.append(plan_id)
+    def lambda_down(requested_plan_id):
+        tried.append(requested_plan_id)
         raise RuntimeError("invoke failed")
 
     still_saved = call({"strengthDays": 1}, starter=lambda_down)  # the days are saved; --strength-only fills them
