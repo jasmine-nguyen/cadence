@@ -752,7 +752,8 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
     for user_id, token in ((jas, "ExponentPushToken[jas]"), (partner, "ExponentPushToken[partner]")):
         database.execute("UPDATE users SET push_token = ? WHERE id = ?", (token, user_id))
 
-    assert db.apply_migrations(database)[0] == "0024_create_push_tokens.sql"
+    assert db.apply_migrations(database) == [
+        "0024_create_push_tokens.sql", "0025_add_progression_to_plans.sql", "0026_add_strength_session_minutes.sql"]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [

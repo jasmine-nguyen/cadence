@@ -344,7 +344,8 @@ def fill_strength_days(database: Database, secrets: dict, plan_id: str, today: d
         print(f"{label}: plan not active; nothing was asked", file=sys.stderr)
         return
     first_day = strength_first_change_day(rows[0]["start_date"], datetime.now(timezone.utc), today)
-    write_strength_workouts(database, secrets, rows[0]["user_id"], plan_id, today, label, client, rewrite_from=first_day)
+    write_strength_workouts(database, secrets, rows[0]["user_id"], plan_id, today, label, client,
+                            rewrite_from=first_day)
 
 
 def generate_plan(creds: dict, goal: dict, client=None) -> dict:
