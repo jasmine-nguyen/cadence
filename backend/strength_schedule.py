@@ -18,7 +18,7 @@ from backend.plan_pause import strength_first_change_day
 from backend.planned_workouts import ACTIVE_PLAN_COLUMNS, ACTIVE_PLAN_WHERE, plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import needs_workout_where, strength_day_insert
-from backend.weekly_split import STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split
+from backend.weekly_split import WeeklySplitError, check_weekly_split, is_session_minutes
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
 WHY_TODAY = "Added when you changed your strength days."
@@ -115,7 +115,7 @@ def _read_plan_state(database: Database, user_id: str, now: datetime) -> dict | 
     build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
     check_in_sql, check_in_args = running_job_sql("check_ins", user_id, now)
     rows = database.execute(
-        f"SELECT {ACTIVE_PLAN_COLUMNS}, strength_session_minutes, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
+        f"SELECT {ACTIVE_PLAN_COLUMNS}, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
         f" {last_run_day_sql('plans.id')} AS last_run_day FROM plans WHERE {ACTIVE_PLAN_WHERE}",
         (*build_args, *check_in_args, user_id))
     if not rows:
@@ -130,7 +130,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     match, saved in one batch.
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
-    leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `plan_building`, `check_in_running`, or `plan_changed` (a run landed on a new day meanwhile).
+    leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `plan_building`,
+    `check_in_running`, or `plan_changed` (a run landed on a new day meanwhile).
     New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the
     plan with its refusals, its runs and strength days, and the save (which also reads `fillNeeded`). Returns
     {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}: `fillNeeded` while any
@@ -144,8 +145,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         check_weekly_split(plan["days_per_week"], strength_days)
     except WeeklySplitError:
         raise StrengthDaysError("bad_count") from None
-    if session_minutes is not None and (type(session_minutes) is not int
-                                        or session_minutes not in STRENGTH_SESSION_MINUTES):
+    if session_minutes is not None and not is_session_minutes(session_minutes):
         raise StrengthDaysError("bad_minutes")
     if plan["build_running"]:
         raise StrengthDaysError("plan_building")
@@ -165,9 +165,9 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
 
     created_at = utc_stamp(now)
     # First, so the new days below copy only a workout written for the new length.
-    statements = [("UPDATE plans SET strength_days_per_week = ?,"
-                   " strength_session_minutes = COALESCE(?, strength_session_minutes) WHERE id = ?",
-                   (strength_days, session_minutes, plan["id"]))]
+    saved_minutes = plan["strength_session_minutes"] if session_minutes is None else session_minutes
+    statements = [("UPDATE plans SET strength_days_per_week = ?, strength_session_minutes = ? WHERE id = ?",
+                   (strength_days, saved_minutes, plan["id"]))]
     statements += [("UPDATE strength_workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (row_id,))
                    for row_id in change["replaced_ids"]]
     statements += [_strength_insert(user_id, plan["id"], item["date"], item["focus"], created_at)
@@ -181,7 +181,6 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("plan_changed") from None
     fill_needed = bool(saved["needed"])
-    saved_minutes = plan["strength_session_minutes"] if session_minutes is None else session_minutes
     return {"planId": plan["id"], "added": len(change["inserts"]), "removed": len(change["replaced_ids"]),
             "weeksShort": change["weeks_short"], "firstDay": first_day.isoformat(), "fillNeeded": fill_needed,
             "sessionMinutes": saved_minutes, "lengthChanged": saved_minutes != plan["strength_session_minutes"]}

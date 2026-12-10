@@ -26,7 +26,7 @@ export function strengthDayChoices(runDays: number): DayChoice[] {
 }
 
 /** A strength session's length in minutes (`STRENGTH_SESSION_MINUTES` in `backend/weekly_split.py`). */
-export const STRENGTH_SESSION_MINUTES = [20, 30, 45];
+const STRENGTH_SESSION_MINUTES = [20, 30, 45];
 export const DEFAULT_STRENGTH_SESSION_MINUTES = 30;
 
 /** Strength session lengths: "20 min", "30 min", "45 min". */

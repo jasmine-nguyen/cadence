@@ -59,7 +59,7 @@ cadence/
 │   ├── plan_overview.py      # the Plan screen's reply (GET /plan), read-only
 │   ├── strength_days.py      # her saved strength days: Plan/Today rows, skip, and the week rules' items
 │   ├── strength_pushes.py    # nightly: sends tomorrow's strength workout to the GM2 once, recorded in strength_pushes
-│   ├── strength_schedule.py  # changes the current plan's strength days a week (POST /plan/strength-days), plain code
+│   ├── strength_schedule.py  # changes the current plan's strength days a week and session length (POST /plan/strength-days), plain code
 │   ├── insights_summary.py   # the Insights screen's reply (GET /insights), read-only
 │   ├── ad_hoc_runs.py        # runs she adds in the app (POST /workouts), outside the plan
 │   ├── menstrual_cycle.py    # her period starts, logged in the app (dates only)

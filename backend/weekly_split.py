@@ -36,6 +36,11 @@ class WeeklySplit:
         return f"{self.run_days} run, {self.strength_days} strength, {self.rest_days} rest"
 
 
+def is_session_minutes(value) -> bool:
+    """Whether `value` is one of `STRENGTH_SESSION_MINUTES` (a whole number: never a bool, float or text)."""
+    return type(value) is int and value in STRENGTH_SESSION_MINUTES
+
+
 def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 

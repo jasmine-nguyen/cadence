@@ -11,7 +11,9 @@ import json
 from datetime import datetime, timezone
 
 from backend.exercise_catalog import refresh_exercise_catalog
+from backend.plan_validation import STRENGTH_SESSION_ESTIMATE
 from backend.strength_generation import STARTING_WEIGHTS_KG, to_speediance_plan
+from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from tests.support.core_rows import strength_workout_row
 
 # Her saved shortlist, in `read_exercise_catalog`'s shape. The accessory follows the equipment word in the name;
@@ -42,7 +44,8 @@ POOR_RECOVERY = {"poor": True, "signs": ["hrv_low", "load_ratio_high"], "hrv_low
 LUTEAL_CYCLE = {"phase": "luteal", "period_expected_in_days": 2, "easy_days": 3}
 
 
-def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle=None, session_minutes=30) -> dict:
+def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle=None,
+                     session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES) -> dict:
     """A strength request for her shortlist above, shaped like `build_strength_request`'s."""
     return {
         "focus": focus,
@@ -53,6 +56,7 @@ def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle
         "cycle": cycle,
         "ease_off": ease_off,
         "session_minutes": session_minutes,
+        "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
     }
 
 

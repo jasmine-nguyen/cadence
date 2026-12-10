@@ -2,6 +2,8 @@
 session length), for the planner and plan generation tests, and the app's onboarding answers that start a plan
 build."""
 
+from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
+
 # The app's onboarding answers as it sends them to start a plan build.
 ONBOARDING_BODY = {
     "profile": {"age": 34, "weightKg": 61.5, "heightCm": 165, "sex": "female"},
@@ -15,6 +17,6 @@ def sample_goal(**overrides) -> dict:
     goal = {
         "goal_type": "5k", "start_date": "2026-11-23", "target_date": "2027-01-31", "weeks_total": 10,
         "run_days": 4, "strength_days": 0, "ability": "getting-back", "runs_per_week_now": 2, "injuries": [],
-        "strength_session_minutes": 30,
+        "strength_session_minutes": DEFAULT_STRENGTH_SESSION_MINUTES,
     }
     return {**goal, **overrides}

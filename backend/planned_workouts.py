@@ -45,7 +45,8 @@ _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.skip_reason", statuses="'skipped'", one_offs="", order="w.scheduled_date")
 
 
-ACTIVE_PLAN_COLUMNS = "id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week"
+ACTIVE_PLAN_COLUMNS = ("id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week,"
+                       " strength_session_minutes")
 ACTIVE_PLAN_WHERE = "user_id = ? AND status = 'active'"
 
 

@@ -18,7 +18,7 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # What the strength coach sees of a strength request; the rest (her shortlist's ids, muscles and accessories) is
 # for the checks only.
 STRENGTH_PROMPT_KEYS = ("focus", "catalog", "starting_weights_kg", "recovery", "cycle", "ease_off",
-                       "session_minutes")
+                       "session_minutes", "session_estimate")
 # How long one call may wait: the client default (new plan, strength). A plan build's calls (the plan
 # and its reply retry, then the strength calls) share it too, so the build's COROS sync (up to a 240 s lock wait, plus
 # its calls) fits the 900 s Lambda.

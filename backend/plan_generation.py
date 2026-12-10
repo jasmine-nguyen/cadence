@@ -51,6 +51,7 @@ from backend.strength_days import (
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split,
+    is_session_minutes,
 )
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
@@ -137,7 +138,7 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     session_minutes = inputs.get("strength_session_minutes")
     if session_minutes is None:  # left out or blank
         session_minutes = DEFAULT_STRENGTH_SESSION_MINUTES
-    elif not _is_whole(session_minutes, 1, 60) or session_minutes not in STRENGTH_SESSION_MINUTES:
+    elif not is_session_minutes(session_minutes):
         raise PlanInputsError(
             f"strength_session_minutes must be one of {', '.join(map(str, STRENGTH_SESSION_MINUTES))}")
 
@@ -281,17 +282,16 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     ends = time.monotonic() + budget_s
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from and rewrite_from.isoformat())
     copy_sql = newest_focus_workout_sql("strength_workouts.plan_id", "strength_workouts.focus")
-    database.execute(  # one workout per focus, as a new plan stores it: days added later reuse it, no paid call
-        "UPDATE strength_workouts SET"
-        f" session_minutes = {plan_session_minutes_sql('strength_workouts.plan_id')}, plan_json = {copy_sql}"
-        f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args)  # never wipes a workout with no copy
-    rows = database.execute(
-        f"SELECT DISTINCT focus FROM strength_workouts WHERE {needs_sql} ORDER BY focus", needs_args)
-    if rows:
-        [plan] = database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,))
-        session_minutes = plan["strength_session_minutes"]
+    rows = database.batch([
+        (  # one workout per focus, as a new plan stores it: days added later reuse it, no paid call
+            "UPDATE strength_workouts SET"
+            f" session_minutes = {plan_session_minutes_sql('strength_workouts.plan_id')}, plan_json = {copy_sql}"
+            f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args),  # never wipes a workout with no copy
+        (f"SELECT DISTINCT focus, {plan_session_minutes_sql('?')} AS session_minutes FROM strength_workouts"
+         f" WHERE {needs_sql} ORDER BY focus", (plan_id, *needs_args)),
+    ])
     all_written = True
-    for focus in (row["focus"] for row in rows):
+    for focus, session_minutes in ((row["focus"], row["session_minutes"]) for row in rows):
         left_s = ends - time.monotonic()
         try:
             if left_s < MIN_RETRY_S:

@@ -25,6 +25,7 @@ from backend.coros_client import CADENCE_WORKOUT_PREFIX, MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.exercise_catalog import format_catalog_for_prompt, read_exercise_catalog
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
+from backend.plan_validation import STRENGTH_SESSION_ESTIMATE
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
@@ -64,6 +65,7 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
         "cycle": cycle,
         "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),
         "session_minutes": session_minutes,
+        "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
     }
 
 

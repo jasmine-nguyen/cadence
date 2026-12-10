@@ -43,6 +43,9 @@ EASED_SETS_TOTAL = 12  # ...and in the whole session
 STRENGTH_SECONDS_PER_REP = 4
 STRENGTH_SETUP_S_PER_EXERCISE = 45
 STRENGTH_MIN_FILL = 0.75
+# The same figures for the strength coach (its request's `session_estimate`), so its sums match the check's.
+STRENGTH_SESSION_ESTIMATE = {"setup_seconds_per_exercise": STRENGTH_SETUP_S_PER_EXERCISE,
+                             "seconds_per_rep": STRENGTH_SECONDS_PER_REP, "min_share_unless_eased": STRENGTH_MIN_FILL}
 # The catalogue's muscles an upper-body/core day may use: the upper-body and core names in her saved shortlist
 # (checked on the live database, 4 Dec 2026). Every other one (Quads, Hamstrings, Glutes, Calves, Adductors,
 # Full Body, or one Speediance adds later) counts as legs: cautious.

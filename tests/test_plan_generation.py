@@ -17,7 +17,7 @@ from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
-from tests.support.core_rows import workout_row
+from tests.support.core_rows import strength_push_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
@@ -890,6 +890,10 @@ def test_run_generation_saves_each_strength_day_with_its_focus_and_one_coach_wor
         assert private not in output.out + output.err
 
 
+# A saved leg workout (speediance-cli plan format), written for 30 min unless a row says otherwise.
+LEG_WORKOUT = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})
+
+
 def _seed_shortlist(database, user_id):
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
 
@@ -958,7 +962,7 @@ def test_fill_strength_days_copies_a_focus_existing_workout_and_asks_only_for_a_
     user_id = _seed_user(database)
     _seed_shortlist(database, user_id)
     plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
-    leg_workout = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})
+    leg_workout = LEG_WORKOUT
     database.execute("UPDATE strength_workouts SET plan_json = ? WHERE focus = 'legs'", (leg_workout,))
     database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")])  # a leg day added in the app
     client = FakeClient(texts=[json.dumps(sample_upper_core_reply())])
@@ -980,7 +984,7 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     plan_id, _, _ = plan_generation.save_plan(
         database, user_id, sample_goal(strength_days=1, strength_session_minutes=20),
         plan_with_strength("2026-11-24", "Legs and glutes"), datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
-    thirty_min_workout = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})
+    thirty_min_workout = LEG_WORKOUT
     database.execute("UPDATE strength_workouts SET plan_json = ?, session_minutes = 30", (thirty_min_workout,))
     database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")])  # a leg day added in the app
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])  # about 17 min
@@ -991,11 +995,10 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
         {"strength_session_minutes": 20}], backend_name
     [call] = client.calls
     assert json.loads(tagged_block(call["messages"][0]["content"], "strength_request"))["session_minutes"] == 20
-    rows = {row["scheduled_date"]: row for row in database.execute(
-        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE user_id = ?", (user_id,))}
-    assert (rows["2026-11-24"]["plan_json"], rows["2026-11-24"]["session_minutes"]) == (thirty_min_workout, 30)
-    assert len(json.loads(rows["2026-11-28"]["plan_json"])["exercises"][1]["sets"]) == 2
-    assert rows["2026-11-28"]["session_minutes"] == 20
+    rows = _strength_lengths(database, plan_id)
+    assert rows["2026-11-24"] == (thirty_min_workout, 30)
+    assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
+    assert rows["2026-11-28"][1] == 20
 
 
 # After she changes the session length in the app, the fill job rewrites only her upcoming planned days written for
@@ -1011,7 +1014,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
     user_id, plan_id = _seed_user(database), new_id()
     _seed_shortlist(database, user_id)
-    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min (the default)
+    old = LEG_WORKOUT  # written for 30 min (the default)
     sent_id = new_id()
     database.batch([
         plan_row(plan_id, user_id, strength_session_minutes=20),
@@ -1019,9 +1022,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
         strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, strength_id=sent_id),
         strength_workout_row(user_id, plan_id, day="2026-11-27", plan_json=old, status="done"),
         strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
-        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
-         " status, created_at) VALUES (?, ?, ?, '2026-11-26', 'Cadence · 2026-11-26 · Legs', 'hash', 1, 'sent',"
-         " '2026-11-25T11:00:00+00:00')", (new_id(), user_id, sent_id)),
+        strength_push_row(user_id, sent_id, "2026-11-26"),
     ])
     client = FakeClient(texts=texts)
 
@@ -1053,7 +1054,7 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(now_utc))
     user_id, plan_id, replaced_id = _seed_user(database), new_id(), new_id()
     _seed_shortlist(database, user_id)
-    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min
+    old = LEG_WORKOUT  # written for 30 min
     statements = [plan_row(plan_id, user_id, strength_session_minutes=20),
                   *[strength_workout_row(user_id, plan_id, day=day, plan_json=old)
                     for day in ("2026-11-25", "2026-11-26", "2026-11-28")]]
@@ -1061,9 +1062,7 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
         statements += [
             strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, status="replaced",
                                  strength_id=replaced_id),
-            ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash,"
-             " version, status, created_at) VALUES (?, ?, ?, '2026-11-26', 'Cadence · 2026-11-26 · Legs', 'hash', 1,"
-             " 'sent', '2026-11-25T11:00:00+00:00')", (new_id(), user_id, replaced_id)),
+            strength_push_row(user_id, replaced_id, "2026-11-26"),
         ]
     database.batch(statements)
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
@@ -1081,14 +1080,14 @@ def test_fill_strength_days_copies_a_workout_already_written_for_the_new_length_
         backend_db, monkeypatch):
     database, backend_name, _, _ = backend_db
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
-    user_id, plan_id, done_id = _seed_user(database), new_id(), new_id()
+    user_id, plan_id = _seed_user(database), new_id()
     _seed_shortlist(database, user_id)
     twenty = json.dumps({"name": "Cadence · Legs and glutes", "exercises": [], "minutes": 20})
     thirty = json.dumps({"name": "Cadence · Legs and glutes", "exercises": [], "minutes": 30})
     database.batch([
         plan_row(plan_id, user_id, strength_session_minutes=20),
-        strength_workout_row(user_id, plan_id, day="2026-11-23", plan_json=twenty, status="done", strength_id=done_id),
-        ("UPDATE strength_workouts SET session_minutes = 20 WHERE id = ?", (done_id,)),
+        strength_workout_row(user_id, plan_id, day="2026-11-23", plan_json=twenty, status="done",
+                             session_minutes=20),
         strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=thirty),
     ])
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
@@ -1106,7 +1105,7 @@ def test_fill_strength_days_drops_a_reply_for_a_length_she_changed_while_the_coa
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
     user_id, plan_id = _seed_user(database), new_id()
     _seed_shortlist(database, user_id)
-    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min
+    old = LEG_WORKOUT  # written for 30 min
     database.batch([plan_row(plan_id, user_id, strength_session_minutes=20),
                     strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old)])
     client = RunsDuringCall(
@@ -1346,7 +1345,7 @@ def test_main_strength_only_rewrites_upcoming_days_written_for_another_length(
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
     user_id, plan_id = _seed_user(database), new_id()
     _seed_shortlist(database, user_id)
-    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min
+    old = LEG_WORKOUT  # written for 30 min
     database.batch([
         plan_row(plan_id, user_id, strength_session_minutes=20),
         strength_workout_row(user_id, plan_id, day="2026-11-24", plan_json=old),
