@@ -3,7 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { ScrollView, StyleSheet } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ActivityDetail as ActivityReply } from '@/state/types';
-import { colors } from '@/theme';
+import { alpha, colors } from '@/theme';
 import { HeroGradient } from './HeroGradient';
 // The two screens with the hero shading (Expo Router owns app/, so their checks live here).
 import WorkoutDetail from '../../app/workout/index';
@@ -48,22 +48,17 @@ describe.each([
   ['the past-run page', () => <ActivityDetail />],
 ])('the top shading on %s', (_name, screen) => {
   // Pinned to the screen, scrolled cards slid over it and its edge cut through them. Nested in the cards'
-  // centred column, it would shrink to 640 pt on the Duo's inner screen.
-  it('sits inside the scroll content, outside the centred column', () => {
+  // centred column, or in a width-capped scroll content, it would shrink to 640 pt on the Duo's inner screen.
+  it('sits inside the full-width scroll content, outside the centred column', () => {
     const tree = render(screen());
     const scroll = tree.root.findByType(ScrollView);
+    expect(StyleSheet.flatten(scroll.props.contentContainerStyle)?.maxWidth).toBeUndefined();
     const [shading, ...others] = tree.root.findAllByType(HeroGradient);
     expect(others).toHaveLength(0);
     let p = shading.parent;
     for (; p && p !== scroll; p = p.parent) expect(StyleSheet.flatten(p.props.style)?.maxWidth).toBeUndefined();
     expect(p).toBe(scroll);
-  });
-
-  // On the Duo's inner screen the shading stays full width: only the cards sit in the centred column.
-  it('keeps the scroll content full width so the shading spans the screen', () => {
-    const tree = render(screen());
-    const content = StyleSheet.flatten(tree.root.findByType(ScrollView).props.contentContainerStyle) ?? {};
-    expect(content.maxWidth).toBeUndefined();
+    tree.unmount();
   });
 });
 
@@ -72,9 +67,7 @@ describe.each([
 it('fades top to bottom from the clear page colour to the page colour', () => {
   const tree = render(<HeroGradient height={210} />);
   const fade = tree.root.findAllByType(LinearGradient).find((l) => l.props.start.x === l.props.end.x);
-  const hex = colors.bg.replace('#', '');
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
   expect(fade?.props.end.y).toBeGreaterThan(fade?.props.start.y);
-  expect(fade?.props.colors).toEqual([`rgba(${r},${g},${b},0)`, colors.bg]);
+  expect(fade?.props.colors).toEqual([alpha.bgClear, colors.bg]);
   expect(fade?.props.locations.at(-1)).toBe(1);
 });

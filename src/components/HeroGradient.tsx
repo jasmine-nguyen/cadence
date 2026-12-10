@@ -9,6 +9,8 @@ const TINT_LOCATIONS = [0, 0.55, 1] as const;
 // The vertical fade on top of it, ending in the page colour.
 const FADE_COLORS = [alpha.bgClear, colors.bg] as const;
 const FADE_LOCATIONS = [0.4, 1] as const;
+const DIAGONAL = { start: { x: 0.15, y: 0 }, end: { x: 0.85, y: 1 } };
+const VERTICAL = { start: { x: 0, y: 0 }, end: { x: 0, y: 1 } };
 
 /**
  * The green-blue shading at the top of a detail page. Put it first inside the scroll content so it
@@ -21,15 +23,13 @@ export function HeroGradient({ height }: { height: number }) {
       <LinearGradient
         colors={TINT_COLORS}
         locations={TINT_LOCATIONS}
-        start={{ x: 0.15, y: 0 }}
-        end={{ x: 0.85, y: 1 }}
+        {...DIAGONAL}
         style={StyleSheet.absoluteFill}
       />
       <LinearGradient
         colors={FADE_COLORS}
         locations={FADE_LOCATIONS}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
+        {...VERTICAL}
         style={StyleSheet.absoluteFill}
       />
     </View>
