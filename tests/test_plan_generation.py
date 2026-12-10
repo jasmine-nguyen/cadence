@@ -991,6 +991,22 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     assert rows["2026-11-28"]["session_minutes"] == 20
 
 
+# [A3] A build the app asked for before the release saved its goal without a session length: the worker still saves
+# the plan, as 30 min, and its strength days record 30.
+def test_save_plan_from_a_goal_saved_before_the_session_length_existed_counts_as_30_min(backend_db):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    goal = {key: value for key, value in sample_goal(strength_days=1).items() if key != "strength_session_minutes"}
+
+    plan_id, _, _ = plan_generation.save_plan(database, user_id, goal, plan_with_strength("2026-11-24", "Legs"),
+                                              datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+
+    assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_session_minutes": 30}]
+    assert database.execute("SELECT session_minutes FROM strength_workouts WHERE plan_id = ?", (plan_id,)) == [
+        {"session_minutes": 30}]
+
+
 # [A7] A plan paused (or ended) before the fill job ran: nothing is asked or written.
 def test_fill_strength_days_on_a_plan_no_longer_active_asks_nothing(backend_db):
     database = backend_db[0]

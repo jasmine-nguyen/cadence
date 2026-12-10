@@ -1356,6 +1356,26 @@ def test_a_strength_workout_must_fit_the_session_length_she_picked_and_an_eased_
         assert any("min" in problem for problem in problems), problems
 
 
+# [A2] Exactly at a 20-min session's edges: 1200 s (all of it) and 900 s (three-quarters) pass; one second past
+# either is refused. The sample's 2-set session (1010 s) moves by the barbell squat's two rests (90 s each).
+@pytest.mark.parametrize("squat_rests, seconds, passes", [
+    ((185, 185), 1200, True),
+    ((185, 186), 1201, False),
+    ((35, 35), 900, True),
+    ((35, 34), 899, False),
+], ids=["exactly_20_min", "one_second_over", "exactly_three_quarters", "one_second_under"])
+def test_a_strength_workout_exactly_at_the_session_lengths_edges_passes_and_a_second_past_them_is_refused(
+        squat_rests, seconds, passes):
+    reply = sample_strength_reply(sets_per_exercise=2)
+    for one_set, rest in zip(reply["exercises"][1]["sets"], squat_rests):
+        one_set["rest"] = rest
+
+    assert estimate_strength_seconds(reply["exercises"]) == seconds
+    problems = check_strength_workout(reply, strength_request(session_minutes=20))
+
+    assert (problems == []) is passes, problems
+
+
 def _one_exercise_request(focus, muscle, accessory):
     """A request whose shortlist holds exercise 301 (`muscle`, `accessory`) next to the sample's."""
     request = strength_request(focus=focus)
