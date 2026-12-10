@@ -42,14 +42,14 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, backend_name, connect
-from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day, strength_first_change_day
+from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
     DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, strength_focus,
 )
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
-    needs_workout_where, newest_focus_workout_sql, plan_session_minutes_sql, strength_day_insert,
+    copy_workouts_statement, needs_workout_where, plan_session_minutes_sql, strength_day_insert,
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split,
@@ -279,10 +279,10 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
 
 
 def write_strength_workouts(database: Database, secrets: dict, user_id: str, plan_id: str, today: date,
-                            label: str, client=None, budget_s: float = CLIENT_TIMEOUT_S,
-                            rewrite_from: date | None = None) -> bool:
+                            label: str, client=None, budget_s: float = CLIENT_TIMEOUT_S) -> bool:
     """Give the plan's planned strength days that need a workout (`strength_days.needs_workout_where`: without
-    exercises, or from `rewrite_from` on, unsent days written for another session length) their GM2 workout: a focus
+    exercises, or, from the earliest change day an hour from now, unsent days written for another session length:
+    the same first day as the app's change) their GM2 workout: a focus
     the plan already has a workout for at the plan's session length (its newest such day of that focus) gets a copy;
     for each other focus the strength coach is asked once, for that length, and its workout stored on every such day.
     A day keeps its old workout until a replacement is stored, and a reply for a length the plan no longer has is
@@ -293,13 +293,11 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     from backend.strength_generation import build_strength_request, generate_strength_workout, to_speediance_plan
 
     ends = time.monotonic() + budget_s
-    needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from and rewrite_from.isoformat())
-    copy_sql = newest_focus_workout_sql("strength_workouts.plan_id", "strength_workouts.focus")
+    # A plan's strength days are never before its first day, so the plan's start needs no clamp here.
+    rewrite_from = earliest_change_day(datetime.now(timezone.utc) + BUILD_ALLOWANCE, today).isoformat()
+    needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     rows = database.batch([
-        (  # one workout per focus, as a new plan stores it: days added later reuse it, no paid call
-            "UPDATE strength_workouts SET"
-            f" session_minutes = {plan_session_minutes_sql('strength_workouts.plan_id')}, plan_json = {copy_sql}"
-            f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args),  # never wipes a workout with no copy
+        copy_workouts_statement(plan_id, rewrite_from),  # one workout per focus, as a new plan stores it
         (f"SELECT DISTINCT focus, {plan_session_minutes_sql('?')} AS session_minutes FROM strength_workouts"
          f" WHERE {needs_sql} ORDER BY focus", (plan_id, *needs_args)),
     ])
@@ -331,21 +329,19 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
 
 def fill_strength_days(database: Database, secrets: dict, plan_id: str, today: date, client=None) -> None:
     """The plan-build Lambda's job after she changed her strength days or session length in the app:
-    `write_strength_workouts` for the plan while it's still active, rewriting the unsent days written for another
-    length from `strength_first_change_day` (worked out now, at job time, as the app's change did). A failure leaves
+    `write_strength_workouts` for the plan while it's still active (its first day worked out now, at job time, as the
+    app's change did). A failure leaves
     those days as they were (`--strength-only` tries again). Prints fixed text and the plan id's start only.
 
     New days already copy their focus's workout when saved, so this only asks for a focus the plan has none for at
     its length. Two changes within its minutes can each ask the coach for the same focus: one paid call too many,
     never a wrong workout (a reply for a length the plan no longer has is dropped)."""
     label = f"strength fill {plan_id[:8]}"
-    rows = database.execute("SELECT user_id, start_date FROM plans WHERE id = ? AND status = 'active'", (plan_id,))
+    rows = database.execute("SELECT user_id FROM plans WHERE id = ? AND status = 'active'", (plan_id,))
     if not rows:
         print(f"{label}: plan not active; nothing was asked", file=sys.stderr)
         return
-    first_day = strength_first_change_day(rows[0]["start_date"], datetime.now(timezone.utc), today)
-    write_strength_workouts(database, secrets, rows[0]["user_id"], plan_id, today, label, client,
-                            rewrite_from=first_day)
+    write_strength_workouts(database, secrets, rows[0]["user_id"], plan_id, today, label, client)
 
 
 def generate_plan(creds: dict, goal: dict, client=None) -> dict:
@@ -501,10 +497,7 @@ def _fill_strength_workouts(user_id_arg: str | None) -> int:
     plan = read_current_plan(database, user_id)
     if plan is None:
         raise PlanGenerationError("no active or paused plan; nothing was asked")
-    now = datetime.now(timezone.utc)
-    today = now.astimezone(MELBOURNE).date()
-    first_day = strength_first_change_day(plan["start_date"], now, today)
-    if not write_strength_workouts(database, secrets, user_id, plan["id"], today, "strength", rewrite_from=first_day):
+    if not write_strength_workouts(database, secrets, user_id, plan["id"], datetime.now(MELBOURNE).date(), "strength"):
         return 1
     print("strength: every planned strength day has its exercises")
     return 0

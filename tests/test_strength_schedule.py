@@ -386,13 +386,13 @@ def _empty_upper_core_on_wednesday(database):
     return user_id, plan_id
 
 
-# [A2] fillNeeded is read inside the save's own batch: it says whether the saved plan has a planned day without
-# exercises, plan-wide (the fill job's own query).
+# [A2] fillNeeded is read inside the save's own batch, after the save copies the plan's workouts onto days that need
+# one: it says whether the saved plan still has a planned day without exercises, plan-wide (the fill job's own query).
 @pytest.mark.parametrize("seed, strength_days, needed", [
     (_seed, 0, True),  # Mon 7 (before the earliest change day) stays planned and empty
     (_empty_upper_core_on_wednesday, 0, False),  # the only empty day is the one replaced
-    (_empty_upper_core_on_wednesday, 1, True),  # the empty day is kept
-], ids=["past_empty_day_outside_the_window", "empty_day_replaced", "empty_day_kept"])
+    (_empty_upper_core_on_wednesday, 1, False),  # the kept empty day copies the plan's upper/core workout
+], ids=["past_empty_day_outside_the_window", "empty_day_replaced", "empty_day_kept_gets_a_copy"])
 def test_fill_needed_matches_the_saved_plans_days_without_exercises(backend_db, seed, strength_days, needed):
     database = backend_db[0]
     user_id, plan_id = seed(database)

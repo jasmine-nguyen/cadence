@@ -38,7 +38,7 @@ class WeeklySplit:
 
 def is_session_minutes(value) -> bool:
     """Whether `value` is one of `STRENGTH_SESSION_MINUTES` (a whole number: never a bool, float or text)."""
-    return type(value) is int and value in STRENGTH_SESSION_MINUTES
+    return _is_int(value) and value in STRENGTH_SESSION_MINUTES
 
 
 def _is_int(value) -> bool:

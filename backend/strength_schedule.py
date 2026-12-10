@@ -14,10 +14,10 @@ from datetime import date, datetime, timedelta
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import running_job_sql, utc_stamp
 from backend.plan_overview import last_run_day_sql, plan_last_day
-from backend.plan_pause import strength_first_change_day
+from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import ACTIVE_PLAN_COLUMNS, ACTIVE_PLAN_WHERE, plan_week_start
 from backend.plan_validation import strength_run_gap_days
-from backend.strength_days import needs_workout_where, strength_day_insert
+from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
 from backend.weekly_split import WeeklySplitError, check_weekly_split, is_session_minutes
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
@@ -153,7 +153,9 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
         raise StrengthDaysError("check_in_running")
 
     start = date.fromisoformat(plan["start_date"])
-    first_day = strength_first_change_day(plan["start_date"], now, today)  # the fill job rewrites from the same day
+    # The hour's margin, as a plan build: a change from 21:00 can't be sure to reach tonight's 22:00 GM2 send.
+    # Never before the plan's first day: a plan built ahead starts next Monday. The fill job rewrites from the same day.
+    first_day = max(earliest_change_day(now + BUILD_ALLOWANCE, today), start)
     last_day = plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])
     reach_from, reach_to = (first_day - timedelta(days=1)).isoformat(), (last_day + timedelta(days=1)).isoformat()
     # Strength days from first_day's whole week (the days she already has count), plus the day before (a leg day).
@@ -172,8 +174,10 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
                    for row_id in change["replaced_ids"]]
     statements += [_strength_insert(user_id, plan["id"], item["date"], item["focus"], created_at)
                    for item in change["inserts"]]
-    # Last, in the same transaction: whether any planned day of the plan (past ones too) still has no exercises, or
-    # an unsent one from first_day on was written for another length.
+    # Then every day that needs a workout copies one of the plan's length when there is one (switching back to a
+    # length needs no coach call), and, last, whether any planned day of the plan (past ones too) still has no
+    # exercises, or an unsent one from first_day on was written for another length: only those start the fill job.
+    statements.append(copy_workouts_statement(plan["id"], first_day.isoformat()))
     needs_sql, needs_args = needs_workout_where(plan["id"], first_day.isoformat())
     statements.append((f"SELECT EXISTS (SELECT 1 FROM strength_workouts WHERE {needs_sql}) AS needed", needs_args))
     try:

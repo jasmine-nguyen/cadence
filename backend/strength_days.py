@@ -74,17 +74,25 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
             (user_id, plan_id, *run_days, *near, *seen_keys))
 
 
-def needs_workout_where(plan_id: str, rewrite_from: str | None = None) -> tuple[str, tuple]:
+def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     """A WHERE condition over `strength_workouts` matching the plan's planned days that need a GM2 workout: no
-    exercises yet, or, from `rewrite_from` (ISO; None: never), exercises written for another session length than the
-    plan's, on a date nothing was sent to the GM2 for yet. The plan-build Lambda writes them; until then a day keeps
-    its old workout. Done, past and sent days are never rewritten."""
-    if rewrite_from is None:
-        return "plan_id = ? AND status = 'planned' AND plan_json IS NULL", (plan_id,)
+    exercises yet, or, from `rewrite_from` (ISO), exercises written for another session length than the plan's, on a
+    date nothing was sent to the GM2 for yet. Until a workout is stored a day keeps its old one. Done, past and sent
+    days are never rewritten."""
     return ("plan_id = ? AND status = 'planned' AND (plan_json IS NULL OR (session_minutes !="
             f" {plan_session_minutes_sql('strength_workouts.plan_id')} AND scheduled_date >= ?"
             " AND NOT EXISTS (SELECT 1 FROM strength_pushes sent WHERE sent.user_id = strength_workouts.user_id"
             " AND sent.scheduled_date = strength_workouts.scheduled_date)))", (plan_id, rewrite_from))
+
+
+def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
+    """An UPDATE giving each day `needs_workout_where` matches a copy of the plan's newest live workout of its focus at
+    the plan's session length, when there is one (no paid call); a day with no copy keeps what it has."""
+    needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
+    copy_sql = newest_focus_workout_sql("strength_workouts.plan_id", "strength_workouts.focus")
+    return ("UPDATE strength_workouts SET"
+            f" session_minutes = {plan_session_minutes_sql('strength_workouts.plan_id')}, plan_json = {copy_sql}"
+            f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args)
 
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
