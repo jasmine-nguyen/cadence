@@ -431,8 +431,9 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     """Start a new plan from her onboarding answers: save them on her profile and start the background build.
 
     Body: {profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries},
-    goal: {type, runDays, strengthDays, progression, maxRunMin}} (progression habit | balanced | goal_date, else
-    balanced; maxRunMin a whole 20-180, or null/left out for no cap). Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
+    goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}} (progression habit | balanced | goal_date,
+    else balanced; maxRunMin a whole 20-180, or null/left out for no cap; targetDate an ISO date in the estimate
+    route's range, or null/left out for the goal's standard length). Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
     Refused (nothing started) with 409 until both COROS and Speediance are connected, when a plan exists or a build
     is already running. Errors never echo input.
     """
@@ -472,6 +473,22 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
         return Response(503, {"error": "couldn't start the build"})
     return Response(202, {"id": run_id, "status": "running", "step": "analysing"})
+
+
+def post_plan_estimate(database: Database, request: Request) -> Response:
+    """The goal dates onboarding step 3 offers for her answers (`POST /plan/generate`'s body): {startDate, lastDate},
+    the plan's first day and the last day of its week `MAX_WEEKS`. Writes nothing; 400 with fixed text on bad answers.
+    """
+    from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
+
+    try:
+        goal = plan_generation.goal_from_onboarding(
+            request.body, _user_today(database, request.user_id), datetime.now(timezone.utc))
+    except plan_generation.PlanInputsError:
+        return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
+    start = date.fromisoformat(goal["start_date"])
+    last = start + timedelta(weeks=plan_generation.MAX_WEEKS, days=-1)
+    return Response(200, {"startDate": start.isoformat(), "lastDate": last.isoformat()})
 
 
 def get_plan_generate(database: Database, request: Request) -> Response:
@@ -689,6 +706,7 @@ ROUTES: dict[str, Handler] = {
     "POST /workouts/{id}/feedback": post_workout_feedback,
     "POST /workouts/{id}/reschedule": post_workout_reschedule,
     "POST /plan/generate": post_plan_generate,
+    "POST /plan/estimate": post_plan_estimate,
     "GET /plan/generate": get_plan_generate,
     "GET /check-in": get_check_in,
     "POST /check-in": post_check_in,

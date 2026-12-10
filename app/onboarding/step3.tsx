@@ -1,9 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ValueField, FieldLabel, OptionCard, SegmentedControl } from '@/components';
 import { Zap, Activity, Clock } from '@/components/icons';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
+import { goalDateOptions, NO_GOAL_DATE, useGoalEstimate } from '@/features/onboarding/goalEstimate';
+import { PickListSheet } from '@/features/PickListSheet';
+import { dayMonth } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
 import {
@@ -50,6 +53,8 @@ export default function OnboardingStep3() {
   const router = useRouter();
   const { onboarding, setOnboarding } = useStore();
   const { goal } = onboarding;
+  const estimate = useGoalEstimate(onboarding);
+  const [pickingDate, setPickingDate] = useState(false);
 
   const selectGoal = (type: GoalType) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, type } }));
@@ -70,6 +75,13 @@ export default function OnboardingStep3() {
         strengthDaysPerWeek: Math.min(prev.goal.strengthDaysPerWeek ?? 0, MAX_TRAINING_DAYS - run),
       },
     }));
+  const pickGoalDate = (value: string) => {
+    setPickingDate(false);
+    setOnboarding((prev) => ({
+      ...prev,
+      goal: { ...prev.goal, targetDate: value === NO_GOAL_DATE ? undefined : value },
+    }));
+  };
   const setStrengthDays = (strength: number) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthDaysPerWeek: strength } }));
 
@@ -110,8 +122,12 @@ export default function OnboardingStep3() {
       </View>
 
       <View style={styles.fields}>
-        {/* No date picker yet: the plan uses the goal's default length. */}
-        <ValueField label="Target date" optional value="Not set" />
+        <ValueField
+          label="Target date"
+          optional
+          value={goal.targetDate ? dayMonth(goal.targetDate) : 'Not set'}
+          onPress={() => setPickingDate(true)}
+        />
         <View>
           <FieldLabel label="Run days / week" />
           <SegmentedControl
@@ -133,6 +149,15 @@ export default function OnboardingStep3() {
           <SegmentedControl options={RUN_CAP_CHOICES} value={runCapChoice(goal.maxRunMin)} onChange={setRunCap} />
         </View>
       </View>
+
+      <PickListSheet
+        visible={pickingDate}
+        title="Target date"
+        options={goalDateOptions(estimate)}
+        selected={goal.targetDate ?? NO_GOAL_DATE}
+        onDismiss={() => setPickingDate(false)}
+        onPick={pickGoalDate}
+      />
     </OnboardingChrome>
   );
 }

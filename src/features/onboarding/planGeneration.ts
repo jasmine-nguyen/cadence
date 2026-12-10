@@ -17,7 +17,8 @@ const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncin
 
 /**
  * Her answers as `POST /plan/generate`'s body. Blank numbers stay undefined, so JSON leaves them out;
- * "3+" is already 3. No target date (no picker yet); the strength days she chose (0 if unset).
+ * "3+" is already 3. Her picked goal date, or null for the goal's standard length; the strength days she chose
+ * (0 if unset).
  */
 export function planGenerationRequest(onboarding: OnboardingState): PlanGenerationStart {
   const { profile, background, goal } = onboarding;
@@ -34,6 +35,7 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
       strengthDays: goal.strengthDaysPerWeek ?? 0,
       progression: goal.progression ?? DEFAULT_PROGRESSION,
       maxRunMin: goal.maxRunMin ?? null,
+      targetDate: goal.targetDate ?? null,
     },
   };
 }

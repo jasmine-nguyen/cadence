@@ -792,13 +792,13 @@ def test_run_generation_whose_stored_login_cant_be_read_ends_failed_before_askin
     assert STORED_COROS["email"] not in err and STORED_COROS["password"] not in err
 
 
-# [A2] The app's answers map onto the planner goal: "none" and unknown injuries are dropped, a target date the app
-# might send is ignored (the goal's default length), strength defaults to 0 and health conditions are always empty.
+# [A2] The app's answers map onto the planner goal: "none" and unknown injuries are dropped, no target date gives the
+# goal's default length, strength defaults to 0 and health conditions are always empty.
 @pytest.mark.parametrize("goal_type, injuries, extra_goal, expected_injuries, weeks", [
     ("5k", ["none"], {}, [], 10),
-    ("10k", ["knee", "left-calf-secret", "hip"], {"targetDate": "2027-01-04"}, ["knee", "hip"], 12),
+    ("10k", ["knee", "left-calf-secret", "hip"], {"targetDate": None}, ["knee", "hip"], 12),
     ("habit", None, {"strengthDays": 0}, [], 8),
-], ids=["none_injury", "unknown_injury_and_target_date", "injuries_left_out"])
+], ids=["none_injury", "unknown_injury_and_no_target_date", "injuries_left_out"])
 def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
         goal_type, injuries, extra_goal, expected_injuries, weeks):
     background = {"ability": "new", "runsPerWeekNow": 0, **({} if injuries is None else {"injuries": injuries})}
@@ -812,6 +812,35 @@ def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
         "run_days": 3, "strength_days": 0, "ability": "new", "runs_per_week_now": 0,
         "injuries": expected_injuries, "age": None, "health_conditions": [], "progression": "balanced",
         "max_run_min": None}
+
+
+# The goal date she picks in onboarding step 3 ends the plan on that day (Wednesday 18 Nov: the plan starts Monday
+# 23 Nov); "Not set" (null or absent) keeps the goal's standard length. A date before the start, past 26 weeks, or
+# anything but a date string can't make a plan.
+@pytest.mark.parametrize("target, expected", [
+    ("2027-02-28", ("2027-02-28", 14)),
+    ("2027-05-23", ("2027-05-23", 26)),  # the last day of week 26
+    (None, ("2027-01-31", 10)),
+    ("absent", ("2027-01-31", 10)),
+    ("2026-11-22", None),  # the day before the start Monday
+    ("2027-05-24", None),  # one day into week 27
+    ("next spring", None),
+    (20270228, None),
+    ({"year": 2027, "month": 2, "day": 28}, None),
+], ids=["picked", "last_allowed", "not_set", "absent", "before_start", "past_26_weeks", "not_a_date", "number",
+        "object"])
+def test_goal_from_onboarding_ends_the_plan_on_her_picked_goal_date(target, expected):
+    goal_answers = {**ONBOARDING_BODY["goal"], **({} if target == "absent" else {"targetDate": target})}
+    body = {**ONBOARDING_BODY, "goal": goal_answers}
+    today = date(2026, 11, 18)
+
+    if expected is None:
+        with pytest.raises(plan_generation.PlanInputsError):
+            plan_generation.goal_from_onboarding(body, today, _midday(today))
+        return
+    goal = plan_generation.goal_from_onboarding(body, today, _midday(today))
+
+    assert (goal["start_date"], goal["target_date"], goal["weeks_total"]) == ("2026-11-23", *expected)
 
 
 # Her answers to "What matters most right now?" and "My runs should never be longer than __ min" go into the build's

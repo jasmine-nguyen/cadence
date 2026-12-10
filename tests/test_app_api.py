@@ -2572,6 +2572,34 @@ def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_misse
 PLAN_GENERATE = "/plan" + "/generate"
 
 
+PLAN_ESTIMATE = "/plan" + "/estimate"
+
+
+def test_post_plan_estimate_gives_the_goal_date_range_and_writes_nothing(backend_db, monkeypatch):
+    # Onboarding step 3's goal-date list runs from the plan's first day to the last day of week 26. Wednesday 18 Nov,
+    # noon Melbourne: the plan would start Monday 23 Nov. No connected accounts needed; bad answers get fixed text.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 18, 1, 0, tzinfo=timezone.utc))
+
+    def estimate(body):
+        return handle_request(database, "POST", PLAN_ESTIMATE, _claims(sub), body, INVITED,
+                              start_plan_generation=lambda run_id: pytest.fail("an estimate never starts a build"))
+
+    picked = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "targetDate": "2027-02-28"}}
+    for body in (ONBOARDING_BODY, picked):
+        reply = estimate(body)
+        assert reply.status == 200, body
+        assert (reply.body["startDate"], reply.body["lastDate"]) == ("2026-11-23", "2027-05-23")
+
+    for bad_goal in ({"targetDate": "2027-05-24-secret"}, {"targetDate": 20270228}, {"type": "marathon"}):
+        body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **bad_goal}}
+        refused = estimate(body)
+        assert (refused.status, refused.body) == (400, {"error": "bad plan settings"}), bad_goal
+    assert database.execute("SELECT id FROM plan_generation_runs") == []
+    assert database.execute("SELECT id FROM plans") == []
+    assert database.execute("SELECT age FROM users WHERE id = ?", (sub,)) == [{"age": None}]
+
+
 def test_a_plan_build_is_refused_until_both_her_accounts_are_connected_and_starts_once_they_are(backend_db):
     # Onboarding's "Connect your accounts" step comes before the build: without both a COROS and a Speediance
     # login saved, the server refuses with 409 and saves or starts nothing (her answers stay off her profile).

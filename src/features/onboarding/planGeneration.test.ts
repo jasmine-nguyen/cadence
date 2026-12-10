@@ -33,8 +33,8 @@ const mockStart = startPlanGeneration as jest.MockedFunction<typeof startPlanGen
 const mockFetch = fetchPlanGeneration as jest.MockedFunction<typeof fetchPlanGeneration>;
 
 // Her answers become the server's request: blank numbers left out, "3+" sent as 3, "None" as no injuries,
-// the strength days she chose, her pace and run cap (Balanced with no cap when unanswered) and never a target date
-// (the goal's default length).
+// the strength days she chose, her pace and run cap (Balanced with no cap when unanswered) and her goal date (null
+// when not set: the goal's default length).
 test.each([
   [
     'blank weight and height, 3+ runs, no injuries, no pace or cap',
@@ -42,11 +42,11 @@ test.each([
     {
       profile: { age: 34, sex: 'female' },
       background: { ability: 'new', runsPerWeekNow: 3, injuries: [] },
-      goal: { type: '5k', runDays: 4, strengthDays: 2, progression: 'balanced', maxRunMin: null },
+      goal: { type: '5k', runDays: 4, strengthDays: 2, progression: 'balanced', maxRunMin: null, targetDate: null },
     },
   ],
   [
-    'every number filled, no runs now, two injuries, habit capped at 45 min',
+    'every number filled, no runs now, two injuries, habit capped at 45 min, a picked goal date',
     {
       step: 3,
       profile: { age: 41, weight: 64.5, height: 165, sex: 'na' },
@@ -63,7 +63,7 @@ test.each([
     {
       profile: { age: 41, weightKg: 64.5, heightCm: 165, sex: 'na' },
       background: { ability: 'getting-back', runsPerWeekNow: 0, injuries: ['knee', 'hip'] },
-      goal: { type: '10k', runDays: 3, strengthDays: 0, progression: 'habit', maxRunMin: 45 },
+      goal: { type: '10k', runDays: 3, strengthDays: 0, progression: 'habit', maxRunMin: 45, targetDate: '2027-03-01' },
     },
   ],
 ])('planGenerationRequest maps %s', (_case, answers, expected) => {

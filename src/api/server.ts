@@ -735,7 +735,8 @@ export function postFeedback(
 }
 
 /**
- * `POST /plan/generate`'s body: her onboarding answers. No target date (the goal's default length).
+ * `POST /plan/generate`'s body: her onboarding answers. `goal.targetDate` is her picked goal date (ISO), or null
+ * for the goal's standard length.
  */
 export interface PlanGenerationStart {
   profile: { age?: number; weightKg?: number; heightCm?: number; sex?: Sex };
@@ -751,6 +752,8 @@ export interface PlanGenerationStart {
     progression: Progression;
     /** Null: no cap. */
     maxRunMin: number | null;
+    /** Null or left out: the goal's standard length. */
+    targetDate?: string | null;
   };
 }
 
@@ -771,6 +774,20 @@ export function startPlanGeneration(
   body: PlanGenerationStart,
 ): Promise<PlanGenerationReply> {
   return serverFetch<PlanGenerationReply>("/plan/generate", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** The goal dates she can pick for these answers: the plan's first day and the last day of its 26th week (ISO). */
+export interface GoalEstimate {
+  startDate: string;
+  lastDate: string;
+}
+
+/** `POST /plan/estimate` with the build's body. Writes nothing; a 400 for answers that can't make a plan. */
+export function fetchGoalEstimate(body: PlanGenerationStart): Promise<GoalEstimate> {
+  return serverFetch<GoalEstimate>("/plan/estimate", {
     method: "POST",
     body: JSON.stringify(body),
   });
