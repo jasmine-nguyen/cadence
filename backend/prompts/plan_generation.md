@@ -6,10 +6,19 @@ Work backwards from the goal: decide what she must be able to do in the goal wee
 
 ## Progression
 
-- Weekly running minutes rise at most 10% week to week. Only while weekly volume is very low (under about 60 minutes of running) may they rise 15–20%.
+`progression` says what matters most to her right now, and sets how fast the plan rises. Code checks these limits:
+
+- `balanced`: weekly running minutes rise at most 10% week to week. Only while weekly volume is very low (under about 60 minutes of running) may they rise 15–20%.
+- `goal_date` (reach the goal by the date): the same limits as `balanced`, and progress close to them, so she arrives ready for the goal week.
+- `habit` (showing up matters more than reaching the goal fast): a gentle ramp.
+  - Weekly running minutes rise at most 5% week to week, or 10% while a week is under 60 minutes of running.
+  - Every 3rd week (weeks 3, 6, 9, …) is a hold week: no more running minutes than the week before. A deload week may also be a hold week.
+  - The week's longest run grows at most 5 minutes a week, in running minutes and in `duration_min` (interval sessions' walk recoveries aside).
+  - If the weeks are too few for the goal at this pace, keep the pace and say so plainly in `rationale`.
+- Any `progression`: when `max_run_min` is set, no run's total minutes (from its blocks, warm-up and cool-down walks and walk breaks included) go over it. When it is null there is no cap.
 - Plan a deload week every 3–5 weeks: about 20–30% fewer running minutes than the week before, and no hard work. Mark it with `deload: true`.
 - Count only running time towards weekly running minutes, not walking.
-- Starting points for the middle weeks (after the walk/run weeks, before the goal week): weekday easy runs about 25 minutes and the week's long easy run about 40 minutes, as `duration_min` (the warm-up and cool-down walks included). These are preferences: the 10% rise above and the phases below come first, so reach them gradually and never sooner than the 10% limit allows. A habit goal may stay shorter.
+- Starting points for the middle weeks (after the walk/run weeks, before the goal week): weekday easy runs about 25 minutes and the week's long easy run about 40 minutes, as `duration_min` (the warm-up and cool-down walks included). These are preferences: the `progression` limits above (the 10% rise, or `habit`'s gentler one), `max_run_min` and the phases below come first, so reach them gradually and never sooner than those limits allow. A habit goal may stay shorter.
 
 ## Phases
 
@@ -57,7 +66,7 @@ Code checks the run and strength counts, two-in-a-row and leg-strength rules bel
 
 Use `ability`, `runs_per_week_now`, `injuries`, `age` and `health_conditions` from the request to choose the starting volume. If unsure, start lower.
 
-- When `age` or a health condition calls for it (e.g. an older age, or a condition that limits effort), progress more gently than the 10% ceiling and add more rest.
+- When `age` or a health condition calls for it (e.g. an older age, or a condition that limits effort), progress more gently than the `progression` ceiling and add more rest.
 - Never name a health condition or give medical advice in `why_today` or `rationale`; make no medical claims.
 
 ## WHY TODAY

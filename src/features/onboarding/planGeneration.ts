@@ -8,6 +8,7 @@ import {
   ServerError,
   startPlanGeneration,
 } from '@/api/server';
+import { DEFAULT_PROGRESSION } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
 import { DEFAULT_STRENGTH_SESSION_MINUTES } from '@/state/weeklySplit';
@@ -34,6 +35,8 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
       runDays: goal.runDaysPerWeek,
       strengthDays: goal.strengthDaysPerWeek ?? 0,
       strengthSessionMinutes: goal.strengthSessionMinutes ?? DEFAULT_STRENGTH_SESSION_MINUTES,
+      progression: goal.progression ?? DEFAULT_PROGRESSION,
+      maxRunMin: goal.maxRunMin ?? null,
     },
   };
 }

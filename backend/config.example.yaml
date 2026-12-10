@@ -10,6 +10,8 @@ runs_per_week_now: 2  # 0-7
 injuries: []  # e.g. [left knee]
 age:  # blank or a whole number
 health_conditions: []  # e.g. [asthma]; the plan progresses more gently when these call for it
+progression: balanced  # habit (+5% a week, hold weeks, long run +5 min a week) | balanced | goal_date (close to +10%)
+max_run_min:  # blank (no cap) or the longest any run may be, whole minutes 20-180
 # GM2 accessories you own: barbell | dual_handles | single_handle | tricep_rope | bench; bodyweight is always
 # allowed. After a change, refresh the exercise list: python -m backend.exercise_catalog
 owned_accessories: [barbell, dual_handles, single_handle, tricep_rope, bench]

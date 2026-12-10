@@ -1,3 +1,5 @@
+import type { Progression } from './planProgression';
+
 export type Sex = 'female' | 'male' | 'na';
 export type Ability = 'getting-back' | 'new' | 'occasional';
 export type GoalType = '5k' | 'habit' | '10k';
@@ -14,6 +16,10 @@ export interface OnboardingState {
     strengthDaysPerWeek?: number;
     /** Each strength session's length in minutes (20, 30 or 45). */
     strengthSessionMinutes?: number;
+    /** "What matters most right now?": how fast the plan ramps. */
+    progression?: Progression;
+    /** The longest any run may be, in minutes; null: no cap. */
+    maxRunMin?: number | null;
   };
 }
 

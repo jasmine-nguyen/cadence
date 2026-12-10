@@ -17,6 +17,7 @@ import type {
   Sex,
   SkipReason,
 } from "@/state/types";
+import type { Progression } from "@/state/planProgression";
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -476,6 +477,10 @@ export interface PlanReply {
   strengthDaysPerWeek: number;
   /** Each strength session's length: 20, 30 or 45 minutes. */
   strengthSessionMinutes: number;
+  /** How fast the plan ramps; plans made before it was asked are 'balanced'. */
+  progression: Progression;
+  /** The longest any run may be, in minutes; null: no cap. */
+  maxRunMin: number | null;
   totals: {
     weeksDone: number;
     weeksTotal: number;
@@ -745,7 +750,15 @@ export interface PlanGenerationStart {
     runsPerWeekNow?: number;
     injuries: Exclude<Injury, "none">[];
   };
-  goal: { type?: GoalType; runDays?: number; strengthDays: number; strengthSessionMinutes: number };
+  goal: {
+    type?: GoalType;
+    runDays?: number;
+    strengthDays: number;
+    progression: Progression;
+    /** Null: no cap. */
+    maxRunMin: number | null;
+    strengthSessionMinutes: number;
+  };
 }
 
 export type PlanGenerationStep =

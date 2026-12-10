@@ -46,14 +46,14 @@ _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
 
 
 ACTIVE_PLAN_COLUMNS = ("id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week,"
-                       " strength_session_minutes")
+                       " strength_session_minutes, progression, max_run_min")
 ACTIVE_PLAN_WHERE = "user_id = ? AND status = 'active'"
 
 
 def read_active_plan(database: Database, user_id: str) -> dict | None:
-    """The user's active plan (id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week), or
-    None; a paused one isn't. Use it for what only runs while the plan is live (the coach, reminders, skips);
-    `read_current_plan` for what a paused plan still shows or blocks."""
+    """The user's active plan (id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week,
+    progression, max_run_min), or None; a paused one isn't. Use it for what only runs while the plan is live (the
+    coach, reminders, skips); `read_current_plan` for what a paused plan still shows or blocks."""
     rows = database.execute(f"SELECT {ACTIVE_PLAN_COLUMNS} FROM plans WHERE {ACTIVE_PLAN_WHERE}", (user_id,))
     return rows[0] if rows else None  # at most one: the one_active_plan index
 
@@ -90,11 +90,11 @@ def finish_past_plan(database: Database, user_id: str, today: date, dry_run: boo
 
 def read_current_plan(database: Database, user_id: str) -> dict | None:
     """The user's active or paused plan (id, goal_type, status, start_date, weeks_total, paused_on, target_date,
-    days_per_week, strength_days_per_week, strength_session_minutes), or None. Use it where a paused plan still counts
-    (screens, a new plan's clash check); `read_active_plan` where it doesn't."""
+    days_per_week, strength_days_per_week, strength_session_minutes, progression, max_run_min), or None. Use it where
+    a paused plan still counts (screens, a new plan's clash check); `read_active_plan` where it doesn't."""
     rows = database.execute(
         "SELECT id, goal_type, status, start_date, weeks_total, paused_on, target_date, days_per_week,"
-        " strength_days_per_week, strength_session_minutes FROM plans"
+        " strength_days_per_week, strength_session_minutes, progression, max_run_min FROM plans"
         " WHERE user_id = ? AND status IN ('active', 'paused')",
         (user_id,),
     )

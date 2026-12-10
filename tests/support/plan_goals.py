@@ -18,5 +18,6 @@ def sample_goal(**overrides) -> dict:
         "goal_type": "5k", "start_date": "2026-11-23", "target_date": "2027-01-31", "weeks_total": 10,
         "run_days": 4, "strength_days": 0, "ability": "getting-back", "runs_per_week_now": 2, "injuries": [],
         "strength_session_minutes": DEFAULT_STRENGTH_SESSION_MINUTES,
+        "progression": "balanced", "max_run_min": None,
     }
     return {**goal, **overrides}
