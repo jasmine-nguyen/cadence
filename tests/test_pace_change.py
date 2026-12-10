@@ -365,3 +365,22 @@ def test_a_run_she_added_before_the_pace_change_on_the_sunday_before_it_never_bl
 
     assert _status(database, pace_change_id) == "done"
     assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "habit"
+
+
+def test_a_run_she_adds_while_the_coach_answers_on_an_empty_sunday_before_its_monday_run_still_fails_the_save(
+        backend_db, monkeypatch):
+    # [A8] Sun 29 Nov's plan run was skipped before she asked, so the coach saw no run that day. Her own run added
+    # there while it answered, next to the coach's Mon 30 Nov run, is a change it never saw: nothing is saved.
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+    database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE plan_id = ?"
+                     " AND scheduled_date = '2026-11-29'", (plan_id,))
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    client = RunsDuringCall(lambda: database.execute(*workout_row(
+        user_id, None, day="2026-11-29", title="Added run", session_type="easy_run",
+        steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800)), json.dumps(_gentler_reply()))
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
+
+    assert _status(database, pace_change_id) == "failed"
+    assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "balanced"
