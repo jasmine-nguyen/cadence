@@ -21,7 +21,7 @@ from backend.workout_steps import coros_steps, easy_distance_steps
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
-from tests.support.core_rows import plan_week_row, push_tokens, running_check_in_row, saved_strength_workout_rows
+from tests.support.core_rows import plan_week_row, push_tokens
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
@@ -3392,9 +3392,10 @@ def test_a_plan_build_refuses_an_infinite_or_absurd_weight_or_height(backend_db,
 STRENGTH_DAYS = "/plan" + "/strength-days"
 
 
-def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_after_a_save_that_needs_them(
+def test_post_plan_strength_days_maps_refusals_and_starts_the_exercises_job_only_when_days_need_them(
         backend_db, monkeypatch):
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (runs on Tuesdays): the earliest change day is Tuesday 8 Dec.
+    # The module's own tests cover each refusal and what a save writes; this covers the route's part only.
     database = backend_db[0]
     monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
     sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
@@ -3415,22 +3416,16 @@ def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_a
 
     build_id = plan_generation_runs.start_run(database, sub, {}, monday_10am)
     building = call({"strengthDays": 1})
-    assert (building.status, building.body["code"]) == (409, "plan_building")
+    assert building.status == 409
+    assert building.body == {"error": "can't change strength days", "code": "plan_building"}
     plan_generation_runs.finish_run(database, build_id, "done", monday_10am)
-    database.execute(*running_check_in_row(sub, plan_id, monday_10am))
-    checking_in = call({"strengthDays": 1})
-    assert (checking_in.status, checking_in.body["code"]) == (409, "check_in_running")
-    database.execute("UPDATE check_ins SET status = 'failed'")
     assert started == []
-    assert database.execute("SELECT id FROM strength_workouts") == []
 
     saved = call({"strengthDays": 1})
 
     assert saved.status == 200
     assert saved.body == {"strengthDaysPerWeek": 1, "strengthChange": {
         "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "exercisesPending": True}}
-    plan = _plan(database, sub)
-    assert (plan["runDaysPerWeek"], plan["strengthDaysPerWeek"]) == (4, 1)
     assert started == [plan_id]
 
     database.execute("UPDATE strength_workouts SET plan_json = ?", (json.dumps(sample_strength_workout()),))
@@ -3438,35 +3433,13 @@ def test_she_changes_her_plans_strength_days_and_the_exercises_job_starts_only_a
     assert unchanged.status == 200 and unchanged.body["strengthChange"]["exercisesPending"] is False
     assert started == [plan_id]  # every day already has its exercises: no job
 
-    assert call({"strengthDays": 0}).body["strengthChange"]["removed"] == 3
+    database.execute("UPDATE strength_workouts SET plan_json = NULL")
+    tried = []
 
     def lambda_down(plan_id):
+        tried.append(plan_id)
         raise RuntimeError("invoke failed")
 
     still_saved = call({"strengthDays": 1}, starter=lambda_down)  # the days are saved; --strength-only fills them
-    assert still_saved.status == 200
-    assert (still_saved.body["strengthChange"]["added"], still_saved.body["strengthChange"]["exercisesPending"]) == (
-        3, False)
-
-
-def test_post_plan_strength_days_with_both_workouts_saved_starts_no_fill_job(backend_db, monkeypatch):
-    # Monday 7 Dec, 10:00 Melbourne: week 1 holds a saved leg and upper/core workout, and the change adds one of each
-    # to week 2 (runs Fri 11 and Sat 12). Both copy the plan's workout in the save, so no job starts.
-    database = backend_db[0]
-    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
-    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
-    plan_id = new_id()
-    database.batch([
-        plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
-        *[workout_row(sub, plan_id, day=day) for day in ("2026-12-11", "2026-12-12")],
-        *saved_strength_workout_rows(sub, plan_id, workout=json.dumps(sample_strength_workout())),
-    ])
-    started = []
-
-    saved = handle_request(database, "POST", STRENGTH_DAYS, _claims(sub), {"strengthDays": 2}, INVITED,
-                           start_strength_fill=started.append)
-
-    assert saved.status == 200
-    assert (saved.body["strengthChange"]["added"], saved.body["strengthChange"]["exercisesPending"]) == (2, False)
-    assert started == []
-    assert database.execute("SELECT id FROM strength_workouts WHERE plan_json IS NULL") == []
+    assert tried == [plan_id]
+    assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
