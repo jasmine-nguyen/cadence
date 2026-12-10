@@ -52,7 +52,7 @@ def _ready_by(goal: dict, progression: str, start: date) -> date | None:
 
 def estimate_ready_date(goal: dict) -> dict:
     """When the plan for `goal` (as `plan_generation.goal_from_onboarding` returns it) would be ready, and whether
-    that's by its target date: {start_date, latest_target_date, ready_by (None past 26 weeks), fits, weeks_late,
+    that's by its target date (`target_date` None when she picked no date: it always fits, 0 weeks late): {start_date, latest_target_date, ready_by (None past 26 weeks), fits, weeks_late,
     faster}. `weeks_late` counts whole weeks after the target date (past 26 weeks: at least the weeks to the latest
     date and one more). `faster` is the next quicker pace that's ready sooner ({progression, ready_by, fits}), or None.
     """

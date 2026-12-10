@@ -480,7 +480,7 @@ def post_plan_estimate(database: Database, request: Request) -> Response:
 
     Body: the plan build's (`post_plan_generate`), `profile` optional. Replies 200 {startDate, latestTargetDate,
     readyBy, fits, weeksLate, faster: {progression, readyBy, fits} | null} (`goal_date_estimate.estimate_ready_date`;
-    readyBy null past 26 weeks). Read-only: no plan or logins needed, nothing written, no COROS, no Claude. Errors
+    readyBy null past 26 weeks; no targetDate always fits). Read-only: no plan or logins needed, nothing written, no COROS, no Claude. Errors
     never echo input.
     """
     from backend import goal_date_estimate, plan_generation  # here: plan_generation loads COROS and Claude
@@ -493,6 +493,8 @@ def post_plan_estimate(database: Database, request: Request) -> Response:
             body, _user_today(database, request.user_id), datetime.now(timezone.utc))
     except plan_generation.PlanInputsError:
         return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
+    if body["goal"].get("targetDate") is None:  # no date picked: the goal's default length isn't hers to miss
+        goal = {**goal, "target_date": None}
     estimate = goal_date_estimate.estimate_ready_date(goal)
     faster = estimate["faster"]
     return Response(200, {

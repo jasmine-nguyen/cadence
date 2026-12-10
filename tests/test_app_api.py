@@ -2762,6 +2762,7 @@ def test_she_can_see_when_her_pace_would_be_ready_for_her_goal_date_with_no_plan
 
     first = estimate(None)
     assert first.status == 200
+    assert (first.body["fits"], first.body["weeksLate"]) == (True, 0)  # no date picked: nothing to be late for
     start = date.fromisoformat(first.body["startDate"])
     assert start.weekday() == 0
     latest = date.fromisoformat(first.body["latestTargetDate"])
@@ -2781,6 +2782,71 @@ def test_she_can_see_when_her_pace_would_be_ready_for_her_goal_date_with_no_plan
     assert database.execute("SELECT * FROM users") == user_before
     for table in ("plans", "plan_generation_runs", "workouts"):
         assert database.execute(f"SELECT id FROM {table}") == [], table
+
+
+def test_a_plan_build_with_her_goal_date_is_built_to_it_and_a_bad_one_starts_nothing(backend_db):
+    # [A6] The build takes her goal date: the run's goal carries it and its whole weeks. A date before the plan's
+    # start, past 26 weeks or not a date is the fixed 400, and nothing starts.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def post(target_date):
+        body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "targetDate": target_date}}
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
+                              start_plan_generation=started.append)
+
+    start = date.fromisoformat(handle_request(
+        database, "POST", PLAN_ESTIMATE, _claims(sub), ONBOARDING_BODY, INVITED).body["startDate"])
+    for bad in ((start - timedelta(days=1)).isoformat(), (start + timedelta(weeks=26)).isoformat(), "",
+                20270131, "31/01/2027-secret"):
+        refused = post(bad)
+        assert (refused.status, refused.body) == (400, {"error": "bad plan settings"}), bad
+    assert started == [] and database.execute("SELECT id FROM plan_generation_runs") == []
+
+    target = start + timedelta(weeks=14, days=-1)
+    response = post(target.isoformat())
+    assert response.status == 202
+    [row] = database.execute("SELECT goal_json FROM plan_generation_runs WHERE id = ?", (response.body["id"],))
+    goal = json.loads(row["goal_json"])
+    assert (goal["start_date"], goal["target_date"], goal["weeks_total"]) == (start.isoformat(), target.isoformat(), 14)
+
+
+def test_the_estimate_reply_carries_the_ready_sunday_and_refuses_a_body_it_cant_read(backend_db):
+    # [A7] The reply's dates line up: readyBy is a Sunday in the plan's weeks, a goal date on it fits, a day earlier
+    # is a week late, the quickest pace offers nothing faster; a body that isn't the build's shape is the fixed 400.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
+
+    def estimate(body):
+        return handle_request(database, "POST", PLAN_ESTIMATE, _claims(sub), body, INVITED)
+
+    def with_goal(**values):
+        return {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **values}}
+
+    quickest = estimate(with_goal(progression="goal_date"))
+    assert quickest.status == 200 and quickest.body["faster"] is None
+    ready_by = date.fromisoformat(quickest.body["readyBy"])
+    start = date.fromisoformat(quickest.body["startDate"])
+    assert ready_by.weekday() == 6 and start < ready_by <= date.fromisoformat(quickest.body["latestTargetDate"])
+    on_time = estimate(with_goal(progression="goal_date", targetDate=ready_by.isoformat()))
+    assert (on_time.body["fits"], on_time.body["weeksLate"], on_time.body["readyBy"]) == (
+        True, 0, ready_by.isoformat())
+    late = estimate(with_goal(progression="goal_date", targetDate=(ready_by - timedelta(days=1)).isoformat()))
+    assert (late.body["fits"], late.body["weeksLate"]) == (False, 1)
+
+    for case, body in [
+        ("no body", None), ("not an object", ["5k"]), ("profile text", {**ONBOARDING_BODY, "profile": "34-secret"}),
+        ("no goal", {"background": ONBOARDING_BODY["background"]}), ("unknown goal", with_goal(type="marathon-secret")),
+        ("unknown pace", with_goal(progression="fastest-secret")),
+    ]:
+        refused = estimate(body)
+        assert (refused.status, refused.body) == (400, {"error": "bad plan settings"}), case
 
 
 CHECK_IN = "/check" + "-in"
