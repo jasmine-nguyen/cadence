@@ -1,16 +1,5 @@
-import type { GoalDateEstimate } from '@/api/server';
 import { goalDateInRange, goalDateNote, sundayChoices } from '@/features/onboarding/goalDate';
-
-// POST /plan/estimate's reply for a plan starting Monday 4 Jan 2027, its latest goal date 26 weeks on.
-const estimate = (overrides: Partial<GoalDateEstimate>): GoalDateEstimate => ({
-  startDate: '2027-01-04',
-  latestTargetDate: '2027-07-04',
-  readyBy: '2027-02-14',
-  fits: true,
-  weeksLate: 0,
-  faster: null,
-  ...overrides,
-});
+import { goalDateEstimateReply as estimate } from '@/test-support/server';
 
 // With no date, or a date the pace makes, step 3 shows nothing extra.
 test.each([

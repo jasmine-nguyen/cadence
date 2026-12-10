@@ -3,6 +3,7 @@ import { fetchGoalDateEstimate, GoalDateEstimate, ServerError } from '@/api/serv
 import { useGoalDateEstimate } from '@/features/onboarding/useGoalDateEstimate';
 import { renderHook } from '@/test-support/hooks';
 import { pending } from '@/test-support/pending';
+import { goalDateEstimateReply } from '@/test-support/server';
 import type { OnboardingState } from '@/state/types';
 
 jest.mock('@/api/server', () => ({
@@ -36,15 +37,9 @@ const setGoal = (goal: Partial<OnboardingState['goal']>) => {
   mockStore.onboarding = { ...mockStore.onboarding, goal: { ...mockStore.onboarding.goal, ...goal } };
 };
 
-const reply = (overrides: Partial<GoalDateEstimate> = {}): GoalDateEstimate => ({
-  startDate: '2027-01-04',
-  latestTargetDate: '2027-07-04',
-  readyBy: '2027-03-14',
-  fits: false,
-  weeksLate: 3,
-  faster: null,
-  ...overrides,
-});
+// A reply where her date (21 Feb) is 3 weeks too soon.
+const reply = (overrides: Partial<GoalDateEstimate> = {}) =>
+  goalDateEstimateReply({ readyBy: '2027-03-14', fits: false, weeksLate: 3, ...overrides });
 
 beforeEach(() => {
   jest.clearAllMocks();

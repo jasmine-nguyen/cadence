@@ -1,6 +1,7 @@
 import { act } from 'react-test-renderer';
 import { fetchGoalDateEstimate, fetchPlanGeneration, ServerError, startPlanGeneration } from '@/api/server';
 import { renderHook } from '@/test-support/hooks';
+import { goalDateEstimateReply } from '@/test-support/server';
 import {
   checklistDone,
   planChecklist,
@@ -307,14 +308,7 @@ test.each([
   mockStart
     .mockRejectedValueOnce(new ServerError(400, 'bad plan settings'))
     .mockResolvedValueOnce({ status: 'running', step: 'analysing' });
-  mockEstimate.mockResolvedValueOnce({
-    startDate,
-    latestTargetDate: '2027-07-11',
-    readyBy: null,
-    fits: true,
-    weeksLate: 0,
-    faster: null,
-  });
+  mockEstimate.mockResolvedValueOnce(goalDateEstimateReply({ startDate, latestTargetDate: '2027-07-11' }));
   try {
     await renderGeneration();
   } finally {
