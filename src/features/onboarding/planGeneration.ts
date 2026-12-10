@@ -8,6 +8,7 @@ import {
   ServerError,
   startPlanGeneration,
 } from '@/api/server';
+import { DEFAULT_PROGRESSION } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
 import { usePolling } from '@/features/usePolling';
@@ -31,7 +32,7 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
       type: goal.type,
       runDays: goal.runDaysPerWeek,
       strengthDays: goal.strengthDaysPerWeek ?? 0,
-      progression: goal.progression ?? 'balanced',
+      progression: goal.progression ?? DEFAULT_PROGRESSION,
       maxRunMin: goal.maxRunMin ?? null,
     },
   };

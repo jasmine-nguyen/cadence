@@ -33,8 +33,12 @@ RULE_REACH_DAYS = 2
 # How fast a plan ramps (`plans.progression`; a goal or plan without one is balanced). Balanced and goal_date share the
 # 10% rule (they differ only in what the prompt asks); habit ramps gently and is checked for it here.
 PROGRESSIONS = ("habit", "balanced", "goal_date")
-HABIT_WEEKLY_RISE = 0.05  # habit: weekly running minutes rise at most 5%...
-HABIT_RISE_UNDER_HOUR = 0.10  # ...or 10% while a week is under 60 min (5% of a tiny week is almost nothing)
+DEFAULT_PROGRESSION = "balanced"
+# The weekly rise in running minutes as (while a week is under 60 min, otherwise): a small week's few percent is
+# almost nothing. Habit's gentle ramp; every other progression keeps the 10% rule.
+WEEKLY_RISE = (0.20, 0.10)
+HABIT_WEEKLY_RISE = (0.10, 0.05)
+RUN_CAP_MIN_RANGE = (20, 180)  # `plans.max_run_min`: the longest a run may be capped at, whole minutes
 HABIT_HOLD_EVERY = 3  # habit: weeks 3, 6, 9… hold, no more running time than the week before
 HABIT_LONG_RUN_STEP_MIN = 5  # habit: the week's longest run grows at most this many minutes a week
 
@@ -106,26 +110,28 @@ def _run_minutes(workout: dict) -> int:
     return _whole_minutes(_run_seconds(workout))
 
 
-def _volume_limit(baseline_s: float, progression: str = "balanced") -> float:
-    """The most a week may hold after `baseline_s`: +20% while under 60 min, else +10% (habit: +10%, else +5%),
-    plus a minute for whole-minute rounding."""
-    if progression == "habit":
-        return baseline_s * (1 + (HABIT_RISE_UNDER_HOUR if baseline_s < 3600 else HABIT_WEEKLY_RISE)) + 60
-    return baseline_s * (1.20 if baseline_s < 3600 else 1.10) + 60
+def _weekly_rise(progression: str) -> tuple[float, float]:
+    return HABIT_WEEKLY_RISE if progression == "habit" else WEEKLY_RISE
+
+
+def _volume_limit(baseline_s: float, progression: str) -> float:
+    """The most a week may hold after `baseline_s` at `progression`'s weekly rise, plus a minute for whole-minute
+    rounding."""
+    under_hour, otherwise = _weekly_rise(progression)
+    return baseline_s * (1 + (under_hour if baseline_s < 3600 else otherwise)) + 60
 
 
 def _rule_name(progression: str) -> str:
     """The weekly-rise rule `_volume_limit` applies for `progression`, as problem text names it."""
-    if progression == "habit":
-        return "the 5% rule (10% while under 60 min a week)"
-    return "the 10% rule (20% while under 60 min a week)"
+    under_hour, otherwise = _weekly_rise(progression)
+    return f"the {otherwise:.0%} rule ({under_hour:.0%} while under 60 min a week)"
 
 
 def _run_cap_problems(workouts: list[dict], cap: int | None) -> list[str]:
-    """Runs whose whole minutes (from their blocks, walks included) are over `cap`; none without a cap."""
+    """Runs whose minutes as saved (`_saved_minutes`, walks included) are over `cap`; none without a cap."""
     if cap is None:
         return []
-    lengths = [(w["date"], _whole_minutes(block_seconds(w["blocks"]))) for w in workouts
+    lengths = [(w["date"], _saved_minutes(w)) for w in workouts
                if w["session_type"] not in NON_RUN_SESSION_TYPES]
     return [f"{day}: {minutes} min; runs are at most {cap} min" for day, minutes in lengths if minutes > cap]
 
@@ -135,27 +141,35 @@ def _habit_problems(workouts: list[dict], weeks_total: int, deload: dict, run_s:
     longest run grows at most HABIT_LONG_RUN_STEP_MIN on the longer of last week's and the last non-deload week's
     (the same rebound as the weekly rise), in running minutes, and in total minutes for runs other than hard sessions
     (an interval session's walk recoveries don't make it a longer run)."""
-    longest = defaultdict(lambda: {"run": 0, "total": 0})
+    longest = {"running min": defaultdict(int), "min": defaultdict(int)}
     for workout in workouts:
         if workout["session_type"] in NON_RUN_SESSION_TYPES:
             continue
-        week = longest[workout["week"]]
-        week["run"] = max(week["run"], _run_minutes(workout))
+        week = workout["week"]
+        longest["running min"][week] = max(longest["running min"][week], _run_minutes(workout))
         if workout["session_type"] not in HARD_SESSION_TYPES:
-            week["total"] = max(week["total"], _whole_minutes(block_seconds(workout["blocks"])))
-    problems, last_full = [], {"run": 0, "total": 0}
-    for week in range(2, weeks_total + 1):
-        if week % HABIT_HOLD_EVERY == 0 and run_s[week] > run_s[week - 1] + 60:
-            problems.append(f"week {week}: {run_s[week] // 60} run min; a hold week, at most the week before's "
-                            f"{run_s[week - 1] // 60}")
-        if not deload.get(week - 1):
-            last_full = longest[week - 1]
-        for key, unit in (("run", "running min"), ("total", "min")):
-            baseline = max(longest[week - 1][key], last_full[key])
-            if longest[week][key] > baseline + HABIT_LONG_RUN_STEP_MIN:
-                problems.append(f"week {week}: longest run {longest[week][key]} {unit} after {baseline}; it grows "
+            longest["min"][week] = max(longest["min"][week], _whole_minutes(block_seconds(workout["blocks"])))
+    problems = [f"week {week}: {run_s[week] // 60} run min; a hold week, at most the week before's "
+                f"{run_s[week - 1] // 60}"
+                for week in range(HABIT_HOLD_EVERY, weeks_total + 1, HABIT_HOLD_EVERY)
+                if run_s[week] > run_s[week - 1] + 60]
+    for unit, by_week in longest.items():
+        for week, baseline in _rebound_baselines(by_week, weeks_total, deload).items():
+            if by_week[week] > baseline + HABIT_LONG_RUN_STEP_MIN:
+                problems.append(f"week {week}: longest run {by_week[week]} {unit} after {baseline}; it grows "
                                 f"at most {HABIT_LONG_RUN_STEP_MIN} min a week")
     return problems
+
+
+def _rebound_baselines(by_week: dict, weeks_total: int, deload: dict) -> dict[int, int]:
+    """Each week's baseline from week 2: the larger of last week's value and the last non-deload week's, so the
+    week after a deload may rebound."""
+    baselines, last_full = {}, 0
+    for week in range(2, weeks_total + 1):
+        if not deload.get(week - 1):
+            last_full = by_week[week - 1]
+        baselines[week] = max(by_week[week - 1], last_full)
+    return baselines
 
 
 def _run_dates(workouts: list[dict]) -> set[date]:
@@ -315,20 +329,15 @@ def check_new_plan(reply, goal: dict) -> list[str]:
 
     problems += _run_cap_problems(workouts, goal.get("max_run_min"))
 
-    progression = goal.get("progression", "balanced")
+    progression = goal.get("progression", DEFAULT_PROGRESSION)
     run_s = defaultdict(int)
     for workout in workouts:
         run_s[workout["week"]] += _run_seconds(workout)
     deload = {week["week"]: week["deload"] for week in reply["weeks"]}
-    last_full = None  # the last non-deload week's run seconds, so the week after a deload may rebound
-    for week in range(1, weeks_total + 1):
-        if week > 1:
-            baseline = max(run_s[week - 1], last_full or 0)
-            if run_s[week] > _volume_limit(baseline, progression):
-                problems.append(f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over "
-                                f"{_rule_name(progression)}")
-        if not deload.get(week):
-            last_full = run_s[week]
+    for week, baseline in _rebound_baselines(run_s, weeks_total, deload).items():
+        if run_s[week] > _volume_limit(baseline, progression):
+            problems.append(f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over "
+                            f"{_rule_name(progression)}")
     if progression == "habit":
         problems += _habit_problems(workouts, weeks_total, deload, run_s)
     return problems
@@ -380,7 +389,7 @@ def _added_time_problems(weeks: list[tuple[str, int, int]], key: str, progressio
 def _situation_progression(situation: dict) -> tuple[str, int | None]:
     """The plan's progression and run cap from the coach's data (`build_situation`); balanced, no cap without them."""
     progression = situation.get("progression") or {}
-    return progression.get("name", "balanced"), progression.get("max_run_min")
+    return progression.get("name", DEFAULT_PROGRESSION), progression.get("max_run_min")
 
 
 def _longer_than_week_problems(changes: list[dict], before: list[dict], originals: dict, week_of) -> list[str]:
@@ -416,7 +425,7 @@ def _longer_than_week_problems(changes: list[dict], before: list[dict], original
             continue
         for week in sorted(landing, key=str):
             for key in _MINUTE_KEYS:
-                cap = longest[week][key] if week in longest else None
+                cap = longest[week][key]
                 if cap is not None and run[key] > cap:
                     problems.append(f"change {index + 1} ({change['action']} {change['workout_id'] or 'new'}): "
                                     f"{run[key]} {_MINUTE_KEYS[key]}, longer than plan week {week}'s longest run "

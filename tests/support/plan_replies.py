@@ -86,7 +86,14 @@ def plan_without_week_field(index, field: str) -> dict:
 def plan_with_workout(index, **changes) -> dict:
     """The sample plan with one workout changed."""
     plan = sample_plan()
-    plan["workouts"][index] = dict(plan["workouts"][index], **changes)
+    return plan_with_workouts(RUN_MINUTES, {index: dict(plan["workouts"][index], **changes)})
+
+
+def plan_with_workouts(run_minutes, replacements: dict) -> dict:
+    """The sample plan at `run_minutes` with workouts replaced, by index in `workouts`."""
+    plan = sample_plan(run_minutes=run_minutes)
+    for index, workout in replacements.items():
+        plan["workouts"][index] = workout
     return plan
 
 

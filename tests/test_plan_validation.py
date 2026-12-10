@@ -20,8 +20,8 @@ from tests.support.strength_replies import (
     LUTEAL_CYCLE, POOR_RECOVERY, sample_strength_reply, sample_upper_core_reply, strength_request,
 )
 from tests.support.plan_replies import (
-    HABIT_RUN_MINUTES, RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, change, plan_with, plan_with_strength, plan_with_workout, plan_without, plan_without_week_field,
-    easy_run_workout, sample_adjustment, sample_plan, sample_situation, walk_run_workout,
+    HABIT_RUN_MINUTES, RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, change, plan_with, plan_with_strength, plan_with_workout,
+    plan_with_workouts, plan_without, plan_without_week_field, easy_run_workout, sample_adjustment, sample_plan, sample_situation, walk_run_workout,
 )
 
 LAST = len(sample_plan()["workouts"]) - 1
@@ -1060,8 +1060,8 @@ def _easy(run_min):
     return lambda day, week: easy_run_workout(day, week, run_min)
 
 
-def _walk_run_of(run_min):
-    return lambda day, week: walk_run_workout(day, week, 30, run_min)
+def _walk_run_of(run_min, total_min=30):
+    return lambda day, week: walk_run_workout(day, week, total_min, run_min)
 
 
 _MON_WED_FRI_SUN = (30, 2, 4, 6)
@@ -1358,18 +1358,17 @@ def _week_2_long_run(long_min):
 
 def _with_week_runs(run_minutes, week, runs):
     """The sample plan at `run_minutes`, with `week`'s four runs (Mon, Wed, Fri, Sun) easy at `runs` running minutes."""
-    plan = sample_plan(run_minutes=run_minutes)
-    in_week = [i for i, w in enumerate(plan["workouts"]) if w["week"] == week]
-    for index, run_min in zip(in_week, runs):
-        plan["workouts"][index] = easy_run_workout(date.fromisoformat(plan["workouts"][index]["date"]), week, run_min)
-    return plan
+    workouts = sample_plan(run_minutes=run_minutes)["workouts"]
+    in_week = [i for i, w in enumerate(workouts) if w["week"] == week]
+    return plan_with_workouts(run_minutes, {
+        index: easy_run_workout(date.fromisoformat(workouts[index]["date"]), week, run_min)
+        for index, run_min in zip(in_week, runs)})
 
 
 def _habit_plan_with_week_2_sunday(workout):
     plan = sample_plan(run_minutes=HABIT_RUN_MINUTES)
-    [index] = [i for i, w in enumerate(plan["workouts"]) if w["date"] == workout["date"]]
-    plan["workouts"][index] = workout
-    return plan
+    return plan_with_workouts(HABIT_RUN_MINUTES, {
+        next(i for i, w in enumerate(plan["workouts"]) if w["date"] == workout["date"]): workout})
 
 
 PROGRESSION_CASES = {
@@ -1432,9 +1431,7 @@ _LONGER_MONDAY_SAME_WEEK = sample_adjustment(
     change("modify", "w-b", "2026-12-01", "2026-12-01", workout=_easy_run_of("2026-12-01", 2, 20, 1200)))
 # A check-in's restart week after this week's 120 min (its planned week 2: four 40-min runs): four runs of 32 min
 # (22 running) make 128, over habit's +5% (127 with the rounding minute), within balanced's +10% (133).
-_RESTART_AT_128 = _check_in_reply(goal_shift_days=7, restart_workouts=[
-    easy_run_workout(date(2026, 11, 30), 2, 22), easy_run_workout(date(2026, 12, 2), 2, 22),
-    easy_run_workout(date(2026, 12, 4), 2, 22), easy_run_workout(date(2026, 12, 6), 2, 22)])
+_RESTART_AT_128 = _restart_weeks(*((day, _easy(22)) for day in _MON_WED_FRI_SUN))
 _RESTART_PLANNED_160 = {f"2026-{day}": 40 for day in ("11-30", "12-02", "12-04", "12-06")}
 
 # [A1] WEEK_EDGE with a 45-min week-2 run on Sunday 6 Dec, past the coming week: the week's longest is held there.
@@ -1462,8 +1459,7 @@ _LONG_RUN_INTO_WEEK_OF_40 = dict(_LONG_RUN_INTO_WEEK_2, upcoming=[
 # [A4] A restart week of four walk/runs with 27 running min each (108) after this week's 100 running min (200 in all,
 # 120 running planned to move away): within the total, over habit's +5% (106 with the rounding minute) in running
 # minutes only, within balanced's +10% (111).
-_RESTART_RUNNING_108 = _check_in_reply(goal_shift_days=7, restart_workouts=[
-    walk_run_workout(date(2026, 11, day) if day == 30 else date(2026, 12, day), 2, 40, 27) for day in (30, 2, 4, 6)])
+_RESTART_RUNNING_108 = _restart_weeks(*((day, _walk_run_of(27, total_min=40)) for day in _MON_WED_FRI_SUN))
 _RESTART_RUNNING_NIGHT = dict(moving={f"2026-{day}": 50 for day in ("11-30", "12-02", "12-04", "12-06")},
                               moving_running=30, longest=45, week_total=200, week_running=100)
 

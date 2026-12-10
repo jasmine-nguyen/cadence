@@ -287,8 +287,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                                             today.isoformat())
         ],
         "skipped_runs": skipped_runs,
-        # Plans made before progression read as balanced with no cap.
-        "progression": {"name": plan.get("progression") or "balanced", "max_run_min": plan.get("max_run_min")},
+        "progression": {"name": plan["progression"], "max_run_min": plan["max_run_min"]},
     }
     cycle = summarise_cycle(read_period_starts(database, user_id), today) if check_in is None else None
     if cycle is not None:

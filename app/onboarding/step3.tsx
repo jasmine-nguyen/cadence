@@ -7,6 +7,7 @@ import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
 import {
+  DEFAULT_PROGRESSION,
   Progression,
   PROGRESSION_CHOICES,
   RUN_CAP_CHOICES,
@@ -101,7 +102,7 @@ export default function OnboardingStep3() {
               key={p.value}
               title={p.title}
               subtitle={p.subtitle}
-              selected={(goal.progression ?? 'balanced') === p.value}
+              selected={(goal.progression ?? DEFAULT_PROGRESSION) === p.value}
               onPress={() => selectProgression(p.value)}
             />
           ))}

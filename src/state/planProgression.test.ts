@@ -15,7 +15,7 @@ test.each([
 
 // The Plan screen names the cap only when the plan has one.
 test.each([
-  ['habit', 45, 'Build the routine · runs up to 45 min'],
+  ['habit', 45, 'Go gently · runs up to 45 min'],
   ['balanced', null, 'Balanced'],
 ] as const)('a %s plan capped at %p reads %p', (progression, cap, line) => {
   expect(planPaceLine(progression, cap)).toBe(line);

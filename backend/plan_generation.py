@@ -43,7 +43,9 @@ from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, backend_name, connect
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
-from backend.plan_validation import PROGRESSIONS, RULE_REACH_DAYS, strength_focus
+from backend.plan_validation import (
+    DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, strength_focus,
+)
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import WITHOUT_EXERCISES_SQL, newest_focus_workout_sql, strength_day_insert
@@ -131,12 +133,12 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     if age is not None and not _is_whole(age, 10, 100):
         raise PlanInputsError("age must be blank or a whole number from 10 to 100")
     progression = inputs.get("progression")
-    progression = "balanced" if progression is None else progression
+    progression = DEFAULT_PROGRESSION if progression is None else progression
     if progression not in PROGRESSIONS:
         raise PlanInputsError(f"progression must be one of {', '.join(PROGRESSIONS)}")
     max_run_min = inputs.get("max_run_min")
-    if max_run_min is not None and not _is_whole(max_run_min, 20, 180):
-        raise PlanInputsError("max_run_min must be blank or a whole number from 20 to 180")
+    if max_run_min is not None and not _is_whole(max_run_min, *RUN_CAP_MIN_RANGE):
+        raise PlanInputsError("max_run_min must be blank or a whole number from {} to {}".format(*RUN_CAP_MIN_RANGE))
 
     start = plan_start_monday(today, now)
     target = _target_date(inputs.get("target_date"), start, goal_type)
@@ -246,7 +248,7 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
         (plan_id, user_id, goal["goal_type"], goal["target_date"], goal["run_days"], goal["strength_days"],
          goal["start_date"], goal["weeks_total"], plan["rationale"], created_at,
          # A build started before these keys has a goal without them: balanced, no cap.
-         goal.get("progression", "balanced"), goal.get("max_run_min")),
+         goal.get("progression", DEFAULT_PROGRESSION), goal.get("max_run_min")),
     )]
     runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
     bands = heart_rate_bands(read_heart_rate(database, user_id))
