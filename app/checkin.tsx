@@ -24,7 +24,7 @@ import {
   startCheckIn,
 } from '@/api/server';
 import { usePolling } from '@/features/usePolling';
-import { SHARED_REFUSALS } from '@/features/refusalMessages';
+import { RefusalText, SHARED_REFUSALS } from '@/features/refusalMessages';
 import { useStore } from '@/state/store';
 import { dayMonth } from '@/state/dates';
 import { CheckinReason } from '@/state/types';
@@ -40,7 +40,7 @@ const REASONS: { value: CheckinReason; label: string }[] = [
 const WAIT_MS = 60_000;
 
 /** One plain line for each reason the server won't start a check-in right now. */
-const REFUSALS: Partial<Record<CheckInRefusal, { title: string; message: string }>> = {
+const REFUSALS: Partial<Record<CheckInRefusal, RefusalText>> = {
   adjusted_tonight: {
     title: 'Your plan was just updated',
     message: 'Your plan was just updated tonight. Check in again tomorrow.',

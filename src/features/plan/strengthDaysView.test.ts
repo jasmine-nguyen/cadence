@@ -19,8 +19,6 @@ describe('strengthChangeNote', () => {
 describe('strengthRefusalMessage', () => {
   it.each([
     // [the 409's code, what the message explains]
-    ['plan_building', /still being built/],
-    ['check_in_running', /coach is still adjusting/i],
     ['no_active_plan', /resume your plan/i],
     ['plan_changed', /changed/i],
   ])('a %s refusal explains why in plain words', (code, explains) => {

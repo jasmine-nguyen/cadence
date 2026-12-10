@@ -28,11 +28,16 @@ jest.mock('@/features/onboarding/planGeneration', () => ({
   usePlanGeneration: () => ({ state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry }),
 }));
 
-test("a failed first build offers a way to Today, not only another (paid) build", async () => {
+function renderGenerating(): TestRenderer.ReactTestRenderer {
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
     tree = TestRenderer.create(<Generating />);
   });
+  return tree;
+}
+
+test("a failed first build offers a way to Today, not only another (paid) build", async () => {
+  const tree = renderGenerating();
   const leave = tree.root.findAll((n) => n.type === Button && n.props.label === 'Go to Today');
   expect(leave).toHaveLength(1);
 
@@ -45,10 +50,7 @@ test("a failed first build offers a way to Today, not only another (paid) build"
 
 test('a build refused while a check-in is running says the coach is adjusting, in the shared words, and can try again', async () => {
   mockState = 'checkInRunning';
-  let tree!: TestRenderer.ReactTestRenderer;
-  act(() => {
-    tree = TestRenderer.create(<Generating />);
-  });
+  const tree = renderGenerating();
   const { empty } = tree.root.findByType(ServerLoadState).props;
   expect(empty).toMatchObject(SHARED_REFUSALS.checkInRunning);
   expect(empty.action.label).toBe('Try again');

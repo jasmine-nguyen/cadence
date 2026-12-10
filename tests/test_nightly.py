@@ -29,6 +29,7 @@ from tests.support.fake_coros_api import (
     FakeCorosCalendar,
     daily_record,
     easy_run_steps,
+    melbourne_day,
     melbourne_happen_day,
 )
 from tests.support.repo import REPO_ROOT
@@ -921,9 +922,8 @@ MOVED_REASON = change("move")["reason"]
 
 
 def _missed_today_and_a_run_in_three_days(database):
-    """Today's 30-min easy run is on the watch but was never started (missed); another waits 3 days out."""
-    from tests.support.fake_coros_api import melbourne_day
-
+    """Today's 30-min easy run is on the watch but was never started (missed); another waits 3 days out. The plan
+    started a week ago, so today begins a plan week and the next 6 days are all in it, whatever today's weekday."""
     steps = json.dumps(easy_run_steps(30))
     user_id, plan_id = seed_user_with_plan(
         database,
@@ -931,19 +931,11 @@ def _missed_today_and_a_run_in_three_days(database):
              session_type="easy_run", coros_name="Cadence · Easy run · 30 min"),
         dict(day=melbourne_day(3), workout_id="later", title="Easy run", steps_json=steps, planned_duration_s=1800,
              session_type="easy_run"),
+        start_date=melbourne_day(-7),
     )
     coros = FakeCorosCalendar()
     coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)
     return user_id, plan_id, coros
-
-
-def _move_the_later_run_within_its_week():
-    """A valid coach move of the run 3 days out to a neighbouring day in its own Mon–Sun week (a move into the next
-    plan week would count as added time there and fail the reply)."""
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
-
-    to_day = 2 if (melbourne_today() + timedelta(days=3)).weekday() == 6 else 4
-    return change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(to_day))
 
 
 def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_and_a_rerun_asks_again_never(
@@ -1228,7 +1220,7 @@ def test_cli_coach_save_refused_after_she_edits_meanwhile_saves_nothing_and_stil
     database = backend_db[0]
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
-    reply = sample_adjustment(_move_the_later_run_within_its_week())
+    reply = sample_adjustment(change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(4)))
     client = RunsDuringCall(lambda: her_edit(database, user_id), json.dumps(reply))
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)  # the Claude API boundary
     nightly = _install_cli(monkeypatch, database)
@@ -1354,7 +1346,7 @@ def test_cli_database_failure_while_saving_the_changes_saves_nothing_and_exits_1
         " BEGIN SELECT RAISE(ABORT, 'database refused'); END"
     )
     client = FakeClient(text=json.dumps(sample_adjustment(
-        _move_the_later_run_within_its_week())))
+        change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(4)))))
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
     nightly = _install_cli(monkeypatch, database)
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
