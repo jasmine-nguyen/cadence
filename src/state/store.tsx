@@ -18,6 +18,7 @@ import {
   planGoalTitle,
 } from './data';
 import { buildJourneySummary } from './journey';
+import { DEFAULT_PROGRESSION } from './planProgression';
 import { isOffline, signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, fetchToday, loginRefused, Me, TodayReply, updateMe } from '@/api/server';
@@ -32,7 +33,7 @@ const initialOnboarding: OnboardingState = {
   step: 1,
   profile: {},
   background: { ability: 'getting-back', frequency: 1, injuries: ['none'] },
-  goal: { type: '5k', runDaysPerWeek: 4, strengthDaysPerWeek: 0 },
+  goal: { type: '5k', runDaysPerWeek: 4, strengthDaysPerWeek: 0, progression: DEFAULT_PROGRESSION, maxRunMin: null },
 };
 
 /** Onboarding pre-filled from her saved profile: saved answers fill what she hasn't typed. */

@@ -777,8 +777,8 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   doesn't use up the misses, so she can try again.
 - **Goal date shift.** On a plan with a `target_date` the coach may pick `goal_shift_days` 7 or 14: one or two
   restart weeks from the next plan week's Monday (`restart_from`), filled with its `restart_workouts` (easy runs,
-  1 to her run days a week, none longer than this week's longest, each week's total within 10% of this week's
-  planned total (20% under 60 min), never on a skipped date). A check-in never adds running time, the nightly
+  1 to her run days a week, none longer than this week's longest or the plan's run cap, each week's total within
+  10% of this week's planned total (20% under 60 min; habit plans 5%, 10% under 60), never on a skipped date). A check-in never adds running time, the nightly
   coach's rule: the plan weeks a shift touches (the rest of this one, each restart week) hold no more after it
   (restart runs in, the runs from `restart_from` moved out, changes applied) than those same dates had planned
   before, a minute allowed for rounding (`runs_from_restart` carries each moved run's `duration_min` and `run_min`;
@@ -919,6 +919,10 @@ health conditions. Those go to Claude only, and are never printed. Bad settings
 are refused before the paid call. The plan starts next Monday (Melbourne date), or the Monday
 after when built from 21:00 on a Sunday;
 with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
+`progression` sets how fast it ramps (`habit`: +5% a week, 10% under 60 min, every 3rd week a hold, the long run
++5 min a week; `balanced`, the default, and `goal_date`: the 10% rule) and `max_run_min` caps every run (blank: no
+cap; whole 20–180). Both are checked in code (`check_new_plan`) and saved on `plans` (migration 0025; older plans
+read as balanced with no cap). The app sends them from onboarding step 3.
 `--dry-run` writes nothing (no database, no COROS) and needs only
 `CLAUDE_API_KEY`.
 
@@ -1029,8 +1033,9 @@ and the week after the changes (counting this plan week so far, today's
 moved run, and the planned runs past the changes' last day through the end of
 that day's plan week) causes no new break of one workout a date, the interval/fartlek
 limit, the weekly split, three runs in a row or leg strength next to a run, and never adds running
-time (a minute allowed for rounding: the plan already rises up to 10% a week, so a change on top could take a
-week past it): Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Running minutes = minutes of run steps only (walks excluded), measured from saved steps for planned runs (`run_min`) and from blocks for the coach's runs, exactly as the new-plan 10% rule does. Every coach-change rule that limits time limits running minutes as well as total minutes. Each problem names its break (a
+time (a minute allowed for rounding: the plan already rises at its progression's rate, so a change on top could take a
+week past it); an added or changed run stays within the plan's run cap and, on a habit plan, no longer than its
+plan week's longest run (total and running minutes): Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Running minutes = minutes of run steps only (walks excluded), measured from saved steps for planned runs (`run_min`) and from blocks for the coach's runs, exactly as the new-plan 10% rule does. Every coach-change rule that limits time limits running minutes as well as total minutes. Each problem names its break (a
 leg day and the run beside it, a date and its count, a week and its count of hard
 sessions, three run dates), so a break the week already had never hides another of the
 same kind (common after a resume: runs shift, strength days don't); the app's run move

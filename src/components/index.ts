@@ -7,6 +7,7 @@ export { FooterScreen } from './FooterScreen';
 export { Button } from './Button';
 export { Card } from './Card';
 export { Chip } from './Chip';
+export { OptionCard } from './OptionCard';
 export { SegmentedControl } from './SegmentedControl';
 export { TextField, ValueField, SelectRow, FieldLabel } from './TextField';
 export { CodeInput } from './CodeInput';

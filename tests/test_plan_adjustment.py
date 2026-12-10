@@ -955,7 +955,7 @@ def test_tonights_data_holds_only_this_plans_runs_this_plan_week_todays_life_eve
 
     assert [(o["workout_id"], o["status"], o["actual_min"], o["week"]) for o in data["today_outcomes"]] == [
         (ids["today"], "done", 18, 2)]
-    assert data["week_so_far"] == [{"date": "2026-11-23", "week": 2, "session_type": "intervals"}]
+    assert data["week_so_far"] == [{"date": "2026-11-23", "week": 2, "session_type": "intervals", "duration_min": 30, "run_min": 30}]
     assert [(u["workout_id"], u["week"], u["session_type"]) for u in data["upcoming"]] == [
         (ids["thu"], 2, "run"), (ids["last_day"], 3, "easy_run")]
     assert sorted((e["kind"], e["start_date"]) for e in data["life_events"]) == [("sick", "2026-11-23")]
@@ -1000,7 +1000,7 @@ def test_a_sunday_move_onto_the_windows_last_day_next_to_next_weeks_monday_run_i
     assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
     assert "2026-12-12: three run days in a row" in json.dumps(client.calls[1]["messages"])  # the retry's problems
     assert _nightly_data(client.calls[0])["later_in_plan_week"] == [
-        {"date": "2026-12-14", "week": 3, "session_type": "easy_run"}]
+        {"date": "2026-12-14", "week": 3, "session_type": "easy_run", "duration_min": 30, "run_min": 30}]
     assert _workouts(database, user_id) == before
 
 
@@ -1125,7 +1125,7 @@ def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_
 
     assert (outcome.ok, len(client.calls)) == (True, 1), outcome
     assert _nightly_data(client.calls[0])["week_so_far"] == [
-        {"date": "2026-11-22", "week": 1, "session_type": "intervals"}]
+        {"date": "2026-11-22", "week": 1, "session_type": "intervals", "duration_min": 30, "run_min": 30}]
 
 
 def test_a_move_after_an_unplanned_run_yesterday_and_a_run_today_making_three_in_a_row_is_refused(
@@ -1171,14 +1171,14 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
     ]
 
 
-NEXT_MONDAY = {"date": "2026-12-07", "week": 4, "session_type": "easy_run"}
-NEXT_TUESDAY = {"date": "2026-12-08", "week": 4, "session_type": "easy_run"}
+NEXT_MONDAY = {"date": "2026-12-07", "week": 4, "session_type": "easy_run", "duration_min": 30, "run_min": 30}
+NEXT_TUESDAY = {"date": "2026-12-08", "week": 4, "session_type": "easy_run", "duration_min": 30, "run_min": 30}
 
 
 @pytest.mark.parametrize("today, later", [
     # The coming 7 days end Tue 1 Dec, mid plan week 3 (Mon 30 Nov to Sun 6 Dec): Wednesday's run is past them, and
     # the rest of the week already holds the 2 days three run days in a row reach.
-    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run"}]),
+    (TUESDAY, [{"date": "2026-12-02", "week": 3, "session_type": "easy_run", "duration_min": 30, "run_min": 30}]),
     # They end Sun 6 Dec, the last day of plan week 3: the 2 days after it are past them.
     (date(2026, 11, 29), [NEXT_MONDAY, NEXT_TUESDAY]),
 ], ids=["window_ends_mid_week", "window_ends_on_the_last_day"])
@@ -1323,3 +1323,18 @@ def test_a_run_she_added_and_missed_today_cant_be_moved_by_the_planner(backend_d
 
     assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
     assert ("2026-11-25", "planned") not in _workouts(database, user_id)
+
+
+@pytest.mark.parametrize("columns, expected", [
+    ({"progression": "habit", "max_run_min": 45}, {"name": "habit", "max_run_min": 45}),
+    ({"progression": "goal_date", "max_run_min": None}, {"name": "goal_date", "max_run_min": None}),
+    ({}, {"name": "balanced", "max_run_min": None}),  # a plan made before progression: balanced, no cap
+], ids=["habit_capped", "goal_date", "older_plan"])
+def test_the_coachs_data_carries_the_plans_progression_and_run_cap(backend_db, columns, expected):
+    database, user_id, plan_id, _ = _seeded(backend_db, ("thu", "2026-11-26", "planned"))
+    for column, value in columns.items():
+        database.execute(f"UPDATE plans SET {column} = ? WHERE id = ?", (value, plan_id))
+
+    situation = plan_adjustment.build_situation(database, user_id, TUESDAY, DayComparison(outcomes=[], extras=[]))
+
+    assert situation["progression"] == expected
