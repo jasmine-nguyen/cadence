@@ -24,6 +24,7 @@ import {
   startCheckIn,
 } from '@/api/server';
 import { usePolling } from '@/features/usePolling';
+import { SHARED_REFUSALS } from '@/features/refusalMessages';
 import { useStore } from '@/state/store';
 import { dayMonth } from '@/state/dates';
 import { CheckinReason } from '@/state/types';
@@ -44,7 +45,7 @@ const REFUSALS: Partial<Record<CheckInRefusal, { title: string; message: string 
     title: 'Your plan was just updated',
     message: 'Your plan was just updated tonight. Check in again tomorrow.',
   },
-  plan_building: { title: 'Hang tight', message: 'Your new plan is still being built.' },
+  plan_building: SHARED_REFUSALS.planBuilding,
 };
 
 /** The screens that are one line and a button. */

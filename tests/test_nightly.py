@@ -937,6 +937,15 @@ def _missed_today_and_a_run_in_three_days(database):
     return user_id, plan_id, coros
 
 
+def _move_the_later_run_within_its_week():
+    """A valid coach move of the run 3 days out to a neighbouring day in its own Mon–Sun week (a move into the next
+    plan week would count as added time there and fail the reply)."""
+    from tests.support.fake_coros_api import melbourne_day, melbourne_today
+
+    to_day = 2 if (melbourne_today() + timedelta(days=3)).weekday() == 6 else 4
+    return change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(to_day))
+
+
 def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_and_a_rerun_asks_again_never(
     backend_db, monkeypatch, capsys
 ):
@@ -1217,11 +1226,9 @@ def test_cli_coach_save_refused_after_she_edits_meanwhile_saves_nothing_and_stil
     import anthropic
 
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
-
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
-    reply = sample_adjustment(change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(4)))
+    reply = sample_adjustment(_move_the_later_run_within_its_week())
     client = RunsDuringCall(lambda: her_edit(database, user_id), json.dumps(reply))
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)  # the Claude API boundary
     nightly = _install_cli(monkeypatch, database)
@@ -1340,8 +1347,6 @@ def test_cli_database_failure_while_saving_the_changes_saves_nothing_and_exits_1
     import anthropic
 
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
-
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
     database.execute(
@@ -1349,7 +1354,7 @@ def test_cli_database_failure_while_saving_the_changes_saves_nothing_and_exits_1
         " BEGIN SELECT RAISE(ABORT, 'database refused'); END"
     )
     client = FakeClient(text=json.dumps(sample_adjustment(
-        change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(4)))))
+        _move_the_later_run_within_its_week())))
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
     nightly = _install_cli(monkeypatch, database)
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))

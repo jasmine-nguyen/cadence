@@ -4,6 +4,7 @@ import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
 import { ServerError } from '@/api/server';
 import { Button, ServerLoadState } from '@/components';
 import { pending } from '@/test-support/pending';
+import { SHARED_REFUSALS } from '@/features/refusalMessages';
 // The check-in screen (Expo Router owns app/, so its test lives here).
 import Checkin from '../../../app/checkin';
 
@@ -77,6 +78,16 @@ test("a lost reply to Adjust my plan says Couldn't reach Cadence, and Try again 
 
   await tryAgain(root);
   expect(textIn(root)).toContain('Reshaping your week');
+});
+
+test('Adjust my plan refused while a new plan is being built says so in the shared words', async () => {
+  mockFetchCheckIn.mockReset().mockResolvedValue(due);
+  mockStartCheckIn.mockReset().mockRejectedValueOnce(new ServerError(409, 'plan_building'));
+  const root = await renderCheckin();
+  const adjust = root.findAllByType(Button).find((b) => b.props.label === 'Adjust my plan')!;
+  await act(async () => adjust.props.onPress());
+  expect(textIn(root)).toContain(SHARED_REFUSALS.planBuilding.title);
+  expect(textIn(root)).toContain(SHARED_REFUSALS.planBuilding.message);
 });
 
 test('a failed poll says Couldn’t reach Cadence, and Try again shows the re-plan that finished meanwhile', async () => {

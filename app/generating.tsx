@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
 import { Button, ErrorBanner, Screen, ScreenScroll, SERVER_ERROR, ServerLoadState, Text } from '@/components';
 import { Zap, CheckDisc } from '@/components/icons';
+import { SHARED_REFUSALS } from '@/features/refusalMessages';
 import { checklistDone, planChecklist, usePlanGeneration } from '@/features/onboarding/planGeneration';
 import { useStore } from '@/state/store';
 import { colors } from '@/theme';
@@ -129,8 +130,7 @@ export default function Generating() {
                 }
               : state === 'checkInRunning'
               ? {
-                  title: 'Your coach is adjusting your plan',
-                  message: 'Your check-in is still reshaping your plan. Try again once it has finished.',
+                  ...SHARED_REFUSALS.checkInRunning,
                   action: { label: 'Try again', onPress: () => void retry() },
                 }
               : {
