@@ -20,6 +20,7 @@ export function strengthChangeNote(change: StrengthChange): string {
 const REFUSALS: Record<string, string> = {
   plan_building: SHARED_REFUSALS.planBuilding.message,
   check_in_running: SHARED_REFUSALS.checkInRunning.message,
+  pace_change_running: SHARED_REFUSALS.paceChangeRunning.message,
   no_active_plan: 'Resume your plan first, then change your strength days.',
   plan_changed: 'Your plan changed while saving. Nothing was saved, so try again.',
 };

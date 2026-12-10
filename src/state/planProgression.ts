@@ -31,8 +31,13 @@ export function runCapChoice(maxRunMin: number | null | undefined): string {
   return maxRunMin == null ? NO_CAP : String(maxRunMin);
 }
 
+/** A pace's title, e.g. "Go gently". */
+export function progressionTitle(progression: Progression): string {
+  return PROGRESSION_CHOICES.find((c) => c.value === progression)!.title;
+}
+
 /** The Plan screen's line for the plan's pace, with its cap when it has one. */
 export function planPaceLine(progression: Progression, maxRunMin: number | null): string {
-  const title = PROGRESSION_CHOICES.find((c) => c.value === progression)!.title;
+  const title = progressionTitle(progression);
   return maxRunMin == null ? title : `${title} · runs up to ${maxRunMin} min`;
 }

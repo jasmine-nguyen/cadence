@@ -1,6 +1,8 @@
 import {
+  changePlanPace,
   dismissCheckIn,
   fetchCheckIn,
+  fetchPaceChange,
   fetchMe,
   fetchPlanGeneration,
   forgetPhonePushToken,
@@ -140,6 +142,9 @@ test.each([
   ['fetchCheckIn', () => fetchCheckIn(), '/check-in', undefined, undefined],
   // [A5] Mark done on Today's strength card.
   ['markStrengthDone', () => markStrengthDone('legs-1'), '/workouts/legs-1/done', 'POST', undefined],
+  // Plan's pace change and its progress.
+  ['changePlanPace', () => changePlanPace('habit', null), '/plan/pace', 'POST', { progression: 'habit', maxRunMin: null }],
+  ['fetchPaceChange', () => fetchPaceChange(), '/plan/pace', undefined, undefined],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
   const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
   const fake = replyWith(200, reply);

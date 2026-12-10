@@ -17,4 +17,12 @@ export const SHARED_REFUSALS = {
     title: 'Your coach is adjusting your plan',
     message: 'Your coach is still adjusting your plan. Try again in a few minutes.',
   },
+  adjustedTonight: {
+    title: 'Your plan was just updated',
+    message: 'Your plan was already changed today. Try again tomorrow.',
+  },
+  paceChangeRunning: {
+    title: 'Your coach is changing your pace',
+    message: 'Your coach is still changing your plan’s pace. Try again in a few minutes.',
+  },
 } satisfies Record<string, RefusalText>;

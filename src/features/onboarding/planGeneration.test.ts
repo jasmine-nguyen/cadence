@@ -215,6 +215,11 @@ test('usePlanGeneration shows plan exists, accounts missing, failure with retry,
   mockStart.mockRejectedValueOnce(new ServerError(409, 'check-in running'));
   await renderGeneration();
   expect(result.current.state).toBe('checkInRunning');
+  unmount();
+
+  mockStart.mockRejectedValueOnce(new ServerError(409, 'pace change running'));
+  await renderGeneration();
+  expect(result.current.state).toBe('paceChangeRunning');
 });
 
 // [A1] The screen picks its copy by why it failed: a failed build says "Couldn't build your plan",

@@ -83,7 +83,8 @@ export type PlanGenerationState =
   | 'failed'
   | 'planExists'
   | 'accountsMissing'
-  | 'checkInRunning';
+  | 'checkInRunning'
+  | 'paceChangeRunning';
 
 /**
  * Starts building her plan once, then follows the build every 2s until it's done or failed.
@@ -126,6 +127,7 @@ export function usePlanGeneration() {
       else if (e instanceof ServerError && e.code === 'plan exists') setState('planExists');
       else if (e instanceof ServerError && e.code === 'accounts not connected') setState('accountsMissing');
       else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
+      else if (e instanceof ServerError && e.code === 'pace change running') setState('paceChangeRunning');
       else await refused(e);
     }
   }, [onboarding, refused]);

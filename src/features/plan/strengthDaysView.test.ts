@@ -29,6 +29,7 @@ describe('strengthRefusalMessage', () => {
     // [the 409's code, the shared reason other screens show in the same words]
     ['plan_building', SHARED_REFUSALS.planBuilding.message],
     ['check_in_running', SHARED_REFUSALS.checkInRunning.message],
+    ['pace_change_running', SHARED_REFUSALS.paceChangeRunning.message],
   ])('a %s refusal uses the same words as the other screens', (code, message) => {
     expect(strengthRefusalMessage(code)).toBe(message);
   });

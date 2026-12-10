@@ -33,6 +33,8 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
+import { usePaceChange } from '@/features/plan/usePaceChange';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
@@ -43,7 +45,7 @@ import { useServerChange } from '@/features/useServerChange';
 import { useTransientNote } from '@/features/useTransientNote';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
-import { planPaceLine } from '@/state/planProgression';
+import { planPaceLine, progressionTitle } from '@/state/planProgression';
 import { strengthDayChoices } from '@/state/weeklySplit';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
 
@@ -71,12 +73,14 @@ export default function Plan() {
   const paused = !!view && view.paused;
   const onReloadFailed = reloadFailed(result) ? result.reload : undefined;
   const strengthDays = useStrengthDays(result.reload);
+  const pace = usePaceChange(result.reload);
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [strengthOpen, setStrengthOpen] = useState(false);
+  const [paceOpen, setPaceOpen] = useState(false);
   const router = useRouter();
   const openAdded = (id: string) => router.push({ pathname: '/workout', params: { id } });
 
@@ -127,11 +131,18 @@ export default function Plan() {
             <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
           </View>
         ) : null}
-        {strengthDays.note ? (
-          <Text variant="meta" color="textSecondary" style={[styles.body, styles.pageColumn, styles.watchNote]}>
-            {strengthDays.note}
-          </Text>
-        ) : null}
+        {[strengthDays.note, pace.adjusting ? 'Your coach is adjusting your plan…' : pace.note].map((note) =>
+          note ? (
+            <Text
+              key={note}
+              variant="meta"
+              color="textSecondary"
+              style={[styles.body, styles.pageColumn, styles.watchNote]}
+            >
+              {note}
+            </Text>
+          ) : null,
+        )}
         <View style={styles.tabsRow}>
           <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
             {view.weeks.map((w, i) => (
@@ -209,6 +220,13 @@ export default function Plan() {
             ) : null}
             {plan && !paused ? (
               <HeaderPill
+                label={progressionTitle(plan.progression)}
+                disabled={pace.busy || pace.adjusting}
+                onPress={() => setPaceOpen(true)}
+              />
+            ) : null}
+            {plan && !paused ? (
+              <HeaderPill
                 label={`Strength days · ${plan.strengthDaysPerWeek}`}
                 disabled={strengthDays.busy}
                 onPress={() => setStrengthOpen(true)}
@@ -266,6 +284,19 @@ export default function Plan() {
         />
       ) : null}
 
+      {plan ? (
+        <PlanPaceSheet
+          visible={paceOpen}
+          progression={plan.progression}
+          maxRunMin={plan.maxRunMin}
+          onDismiss={() => setPaceOpen(false)}
+          onSave={(progression, maxRunMin) => {
+            setPaceOpen(false);
+            void pace.change(progression, maxRunMin);
+          }}
+        />
+      ) : null}
+
       <PausePlanSheet
         visible={pauseOpen}
         onDismiss={() => setPauseOpen(false)}
@@ -279,7 +310,7 @@ export default function Plan() {
   );
 }
 
-/** A gold pill in the Plan header (Pause, Strength days): filled while `on`. */
+/** A gold pill in the Plan header (Pause, pace, Strength days): filled while `on`. */
 function HeaderPill({
   label,
   icon,
