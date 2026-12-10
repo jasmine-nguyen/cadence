@@ -1,9 +1,13 @@
-import React from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ValueField, FieldLabel, OptionCard, SegmentedControl } from '@/components';
+import { Chip, ValueField, FieldLabel, OptionCard, SegmentedControl, Text } from '@/components';
 import { Zap, Activity, Clock } from '@/components/icons';
+import type { GoalDateOptionKind } from '@/features/onboarding/goalDate';
+import { GoalDateSheet } from '@/features/onboarding/GoalDateSheet';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
+import { useGoalDateEstimate } from '@/features/onboarding/useGoalDateEstimate';
+import { dayMonth } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
 import {
@@ -55,6 +59,16 @@ export default function OnboardingStep3() {
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, type } }));
   const selectProgression = (progression: Progression) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, progression } }));
+  const setTargetDate = (targetDate: string | undefined) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, targetDate } }));
+  const goalDate = useGoalDateEstimate();
+  const [dateSheet, setDateSheet] = useState(false);
+  const chooseOption = (kind: GoalDateOptionKind) => {
+    const reply = goalDate.reply;
+    if (kind === 'move' && reply?.readyBy) setTargetDate(reply.readyBy);
+    else if (kind === 'faster' && reply?.faster) selectProgression(reply.faster.progression);
+    else goalDate.keep();
+  };
   const setRunCap = (value: string) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, maxRunMin: runCapFromChoice(value) } }));
 
@@ -110,8 +124,33 @@ export default function OnboardingStep3() {
       </View>
 
       <View style={styles.fields}>
-        {/* No date picker yet: the plan uses the goal's default length. */}
-        <ValueField label="Target date" optional value="Not set" />
+        <View>
+          <ValueField
+            label="Target date"
+            optional
+            value={goal.targetDate ? dayMonth(goal.targetDate) : 'Not set'}
+            onPress={goalDate.reply ? () => setDateSheet(true) : goalDate.reload}
+          />
+          {!goalDate.reply && goalDate.error ? (
+            <Pressable accessibilityRole="button" onPress={goalDate.reload}>
+              <Text variant="meta" weight="500" color="textSecondary" style={styles.dateNote}>
+                Couldn't load the dates. Tap to try again.
+              </Text>
+            </Pressable>
+          ) : null}
+          {goalDate.note ? (
+            <View style={styles.dateNote}>
+              <Text variant="meta" weight="500" color="textSecondary">
+                {goalDate.note.message}
+              </Text>
+              <View style={styles.dateChoices}>
+                {goalDate.note.options.map((option) => (
+                  <Chip key={option.kind} label={option.label} onPress={() => chooseOption(option.kind)} />
+                ))}
+              </View>
+            </View>
+          ) : null}
+        </View>
         <View>
           <FieldLabel label="Run days / week" />
           <SegmentedControl
@@ -133,6 +172,16 @@ export default function OnboardingStep3() {
           <SegmentedControl options={RUN_CAP_CHOICES} value={runCapChoice(goal.maxRunMin)} onChange={setRunCap} />
         </View>
       </View>
+      {goalDate.reply ? (
+        <GoalDateSheet
+          visible={dateSheet}
+          onDismiss={() => setDateSheet(false)}
+          startDate={goalDate.reply.startDate}
+          latestTargetDate={goalDate.reply.latestTargetDate}
+          value={goal.targetDate}
+          onPick={setTargetDate}
+        />
+      ) : null}
     </OnboardingChrome>
   );
 }
@@ -141,4 +190,6 @@ const styles = StyleSheet.create({
   choices: { gap: 11 },
   section: { marginTop: spacing.xl },
   fields: { gap: 14, marginTop: spacing.xl },
+  dateNote: { marginTop: 8 },
+  dateChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
 });

@@ -1,6 +1,7 @@
 import {
   dismissCheckIn,
   fetchCheckIn,
+  fetchGoalDateEstimate,
   fetchMe,
   fetchPlanGeneration,
   forgetPhonePushToken,
@@ -125,7 +126,7 @@ test('other calls refresh the login once and retry a 401', async () => {
 const planGenerationBody = {
   profile: { age: 34, sex: 'female' as const },
   background: { ability: 'new' as const, runsPerWeekNow: 2, injuries: ['knee' as const] },
-  goal: { type: '5k' as const, runDays: 4, strengthDays: 0, progression: 'habit' as const, maxRunMin: 45 },
+  goal: { type: '5k' as const, runDays: 4, strengthDays: 0, progression: 'habit' as const, maxRunMin: 45, targetDate: '2027-03-07' },
 };
 
 // Pause, Resume and Build my plan reach the real plan with her login, and return the server's reply as is.
@@ -134,6 +135,7 @@ test.each([
   ['resumePlan', () => resumePlan(), '/plan/resume', 'POST', undefined],
   ['startPlanGeneration', () => startPlanGeneration(planGenerationBody), '/plan/generate', 'POST', planGenerationBody],
   ['fetchPlanGeneration', () => fetchPlanGeneration(), '/plan/generate', undefined, undefined],
+  ['fetchGoalDateEstimate', () => fetchGoalDateEstimate(planGenerationBody), '/plan/estimate', 'POST', planGenerationBody],
   // [A6] The check-in screen's three calls.
   ['startCheckIn', () => startCheckIn('injury'), '/check-in', 'POST', { reason: 'injury' }],
   ['dismissCheckIn', () => dismissCheckIn(), '/check-in/dismiss', 'POST', undefined],
