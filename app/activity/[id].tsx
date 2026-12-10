@@ -1,12 +1,12 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Text,
   BackButton,
   ScreenScroll,
+  HeroGradient,
   ServerLoadState,
   ErrorBanner,
   SERVER_ERROR,
@@ -54,59 +54,54 @@ export default function ActivityDetail() {
 
   return (
     <View style={styles.root}>
-      <LinearGradient
-        colors={['#1e3a44', '#22402f', colors.bg]}
-        locations={[0, 0.6, 1]}
-        start={{ x: 0.15, y: 0 }}
-        end={{ x: 0.85, y: 1 }}
-        style={[styles.gradient, { height: GRADIENT_HEIGHT }]}
-      />
+      <ScreenScroll contentContainerStyle={{ paddingTop, paddingBottom: 40 + insets.bottom }}>
+        <HeroGradient height={GRADIENT_HEIGHT} />
+        <View style={styles.column}>
+          <View style={styles.topBar}>
+            <BackButton color={colors.text} />
+          </View>
 
-      <ScreenScroll contentContainerStyle={[styles.column, { paddingTop, paddingBottom: 40 + insets.bottom }]}>
-        <View style={styles.topBar}>
-          <BackButton color={colors.text} />
-        </View>
+          {reloadFailed(result) ? (
+            <ErrorBanner {...SERVER_ERROR} onRetry={result.reload} style={styles.reloadBanner} />
+          ) : null}
 
-        {reloadFailed(result) ? (
-          <ErrorBanner {...SERVER_ERROR} onRetry={result.reload} style={styles.reloadBanner} />
-        ) : null}
+          <View style={[styles.titleBlock, clearance]}>
+            <Text variant="overline" weight="700" color="textSecondary" style={styles.date}>
+              {activity.dateLabel.toUpperCase()}
+            </Text>
+            <Text variant="h1" style={styles.title}>
+              {activity.title}
+            </Text>
+            {activity.felt ? (
+              <View style={[styles.feltTag, { backgroundColor: feltIsHard ? 'rgba(224,175,104,0.15)' : 'rgba(158,206,106,0.15)' }]}>
+                <Check size={14} color={feltColor} strokeWidth={2} />
+                <Text variant="meta" weight="600" style={{ color: feltColor }}>
+                  {FELT_LABEL[activity.felt]}
+                </Text>
+              </View>
+            ) : null}
+          </View>
 
-        <View style={[styles.titleBlock, clearance]}>
-          <Text variant="overline" weight="700" color="textSecondary" style={styles.date}>
-            {activity.dateLabel.toUpperCase()}
-          </Text>
-          <Text variant="h1" style={styles.title}>
-            {activity.title}
-          </Text>
-          {activity.felt ? (
-            <View style={[styles.feltTag, { backgroundColor: feltIsHard ? 'rgba(224,175,104,0.15)' : 'rgba(158,206,106,0.15)' }]}>
-              <Check size={14} color={feltColor} strokeWidth={2} />
-              <Text variant="meta" weight="600" style={{ color: feltColor }}>
-                {FELT_LABEL[activity.felt]}
+          <View style={styles.statsCard}>
+            <StatCell label="Distance" value={activity.distance} />
+            <StatCell label="Moving time" value={activity.movingTime} />
+            <StatCell label="Avg pace" value={activity.avgPace} unit={`/${activity.units}`} />
+            <StatCell label="Avg heart rate" value={activity.avgHr} unit="bpm" />
+          </View>
+
+          {activity.splits.length > 0 ? (
+            <View style={styles.splitsCard}>
+              <Text variant="bodySmall" weight="600" style={styles.splitsTitle}>
+                Splits
               </Text>
+              <View style={styles.splits}>
+                {activity.splits.map((s, i) => (
+                  <SplitRow key={i} split={s} />
+                ))}
+              </View>
             </View>
           ) : null}
         </View>
-
-        <View style={styles.statsCard}>
-          <StatCell label="Distance" value={activity.distance} />
-          <StatCell label="Moving time" value={activity.movingTime} />
-          <StatCell label="Avg pace" value={activity.avgPace} unit={`/${activity.units}`} />
-          <StatCell label="Avg heart rate" value={activity.avgHr} unit="bpm" />
-        </View>
-
-        {activity.splits.length > 0 ? (
-          <View style={styles.splitsCard}>
-            <Text variant="bodySmall" weight="600" style={styles.splitsTitle}>
-              Splits
-            </Text>
-            <View style={styles.splits}>
-              {activity.splits.map((s, i) => (
-                <SplitRow key={i} split={s} />
-              ))}
-            </View>
-          </View>
-        ) : null}
       </ScreenScroll>
     </View>
   );
@@ -151,9 +146,8 @@ function SplitRow({ split }: { split: Split }) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  // Full width on a phone; a centred column on the Duo's inner screen (the gradient stays full width).
+  // The page's content: full width on a phone, a centred column on the Duo's inner screen (the shading stays full width).
   column: centredColumn(contentWidth.page),
-  gradient: { position: 'absolute', top: 0, left: 0, right: 0 },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',

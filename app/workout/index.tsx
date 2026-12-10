@@ -1,12 +1,12 @@
 import React, { useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Text,
   BackButton,
   ScreenScroll,
+  HeroGradient,
   ServerLoadState,
   ErrorBanner,
   SERVER_ERROR,
@@ -98,93 +98,86 @@ function WorkoutScreen({
 
   return (
     <View style={styles.root}>
-      <LinearGradient
-        colors={['#1e3a44', '#22402f', colors.bg]}
-        locations={[0, 0.55, 1]}
-        start={{ x: 0.15, y: 0 }}
-        end={{ x: 0.85, y: 1 }}
-        style={[styles.gradient, { height: GRADIENT_HEIGHT }]}
-      />
-
-      <ScreenScroll
-        contentContainerStyle={[styles.column, { paddingTop, paddingBottom: insets.bottom + 32 }]}
-      >
-        <View style={styles.topBar}>
-          <View style={styles.topLeft}>
-            <BackButton color={colors.text} />
-            <Text variant="cardTitle" weight="700">
-              {view.weekLabel}
-            </Text>
+      <ScreenScroll contentContainerStyle={{ paddingTop, paddingBottom: insets.bottom + 32 }}>
+        <HeroGradient height={GRADIENT_HEIGHT} />
+        <View style={styles.column}>
+          <View style={styles.topBar}>
+            <View style={styles.topLeft}>
+              <BackButton color={colors.text} />
+              <Text variant="cardTitle" weight="700">
+                {view.weekLabel}
+              </Text>
+            </View>
           </View>
-        </View>
 
-        {onReloadFailed ? (
-          <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
-        ) : null}
-
-        <View style={[styles.titleBlock, clearance]}>
-          <View style={styles.dateRow}>
-            <Text variant="overline" weight="700" color="textSecondary" style={styles.dateText}>
-              {view.dateLabel}
-            </Text>
-            <Text variant="overline" weight="700" color="accentCyan" style={styles.dateText}>
-              {`  · ${view.weekdayLabel}`}
-            </Text>
-          </View>
-          <Text variant="h1Large" style={styles.title}>
-            {view.title}
-          </Text>
-          <Text variant="body" color="textSecondary">
-            {view.meta}
-          </Text>
-          {view.statusNote ? (
-            <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.statusNote}>
-              {view.statusNote}
-            </Text>
+          {onReloadFailed ? (
+            <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
           ) : null}
-        </View>
 
-        {view.weather ? (
-          <View style={styles.weatherCard}>
-            <View style={styles.weatherTile}>
-              <WeatherIcon size={20} color={colors.accentCyan} strokeWidth={1.9} />
-            </View>
-            <View style={styles.weatherText}>
-              <Text variant="bodySmall" weight="600">
-                {view.weather.summary}
+          <View style={[styles.titleBlock, clearance]}>
+            <View style={styles.dateRow}>
+              <Text variant="overline" weight="700" color="textSecondary" style={styles.dateText}>
+                {view.dateLabel}
               </Text>
-              <Text variant="meta" color="textSecondary" style={styles.weatherDetail}>
-                {view.weather.detail}
+              <Text variant="overline" weight="700" color="accentCyan" style={styles.dateText}>
+                {`  · ${view.weekdayLabel}`}
               </Text>
             </View>
+            <Text variant="h1Large" style={styles.title}>
+              {view.title}
+            </Text>
+            <Text variant="body" color="textSecondary">
+              {view.meta}
+            </Text>
+            {view.statusNote ? (
+              <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.statusNote}>
+                {view.statusNote}
+              </Text>
+            ) : null}
           </View>
-        ) : null}
 
-        {view.watchHint ? <WatchGuidance style={styles.watchHint} /> : null}
+          {view.weather ? (
+            <View style={styles.weatherCard}>
+              <View style={styles.weatherTile}>
+                <WeatherIcon size={20} color={colors.accentCyan} strokeWidth={1.9} />
+              </View>
+              <View style={styles.weatherText}>
+                <Text variant="bodySmall" weight="600">
+                  {view.weather.summary}
+                </Text>
+                <Text variant="meta" color="textSecondary" style={styles.weatherDetail}>
+                  {view.weather.detail}
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
-        {view.canSkip ? (
-          <View style={styles.actionWrap}>
-            <ActionRow onSkip={skip.show} />
+          {view.watchHint ? <WatchGuidance style={styles.watchHint} /> : null}
+
+          {view.canSkip ? (
+            <View style={styles.actionWrap}>
+              <ActionRow onSkip={skip.show} />
+            </View>
+          ) : null}
+
+          {view.guidance ? (
+            <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
+          ) : null}
+
+          <View style={styles.divider} />
+
+          <View style={styles.descHead}>
+            <FileText size={18} color={colors.text} strokeWidth={1.8} />
+            <Text variant="cardTitle" weight="700">
+              Description
+            </Text>
           </View>
-        ) : null}
 
-        {view.guidance ? (
-          <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
-        ) : null}
-
-        <View style={styles.divider} />
-
-        <View style={styles.descHead}>
-          <FileText size={18} color={colors.text} strokeWidth={1.8} />
-          <Text variant="cardTitle" weight="700">
-            Description
-          </Text>
-        </View>
-
-        <View style={styles.blocks}>
-          {view.blocks.map((b) => (
-            <StepBlock key={b.index} block={b} />
-          ))}
+          <View style={styles.blocks}>
+            {view.blocks.map((b) => (
+              <StepBlock key={b.index} block={b} />
+            ))}
+          </View>
         </View>
       </ScreenScroll>
 
@@ -202,9 +195,8 @@ function WorkoutScreen({
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-  // Full width on a phone; a centred column on the Duo's inner screen (the gradient stays full width).
+  // The page's content: full width on a phone, a centred column on the Duo's inner screen (the shading stays full width).
   column: centredColumn(contentWidth.page),
-  gradient: { position: 'absolute', top: 0, left: 0, right: 0 },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
