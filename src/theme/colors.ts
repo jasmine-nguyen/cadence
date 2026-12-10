@@ -42,6 +42,8 @@ export const alpha = {
   redTile: 'rgba(247,118,142,0.15)',
   redRing: 'rgba(247,118,142,0.4)',
   greenGlow: 'rgba(158,206,106,0.2)',
+  // The page colour (colors.bg) fully transparent, for fades into the page.
+  bgClear: 'rgba(26,27,38,0)',
 } as const;
 
 export type ColorToken = keyof typeof colors;
