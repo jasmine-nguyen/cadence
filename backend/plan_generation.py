@@ -42,7 +42,7 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, backend_name, connect
-from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
+from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day, strength_first_change_day
 from backend.plan_validation import RULE_REACH_DAYS, strength_focus
 from backend.planned_workouts import finish_past_plan, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
@@ -316,18 +316,11 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     return all_written
 
 
-def strength_rewrite_from(start_date: str, today: date) -> date:
-    """The first day a strength workout may still be rewritten: the earliest change day an hour from now (so a day
-    whose 22:00 GM2 send may already have happened is never touched), never before the plan's first day."""
-    return max(earliest_change_day(datetime.now(timezone.utc) + BUILD_ALLOWANCE, today),
-               date.fromisoformat(start_date))
-
-
 def fill_strength_days(database: Database, secrets: dict, plan_id: str, today: date, client=None) -> None:
     """The plan-build Lambda's job after she changed her strength days or session length in the app:
-    `write_strength_workouts` for the plan while it's still active, rewriting from `strength_rewrite_from` (worked
-    out now, at job time) the unsent days written for another length. A failure leaves those days as they were
-    (`--strength-only` tries again). Prints fixed text and the plan id's start only.
+    `write_strength_workouts` for the plan while it's still active, rewriting the unsent days written for another
+    length from `strength_first_change_day` (worked out now, at job time, as the app's change did). A failure leaves
+    those days as they were (`--strength-only` tries again). Prints fixed text and the plan id's start only.
 
     New days already copy their focus's workout when saved, so this only asks for a focus the plan has none for at
     its length. Two changes within its minutes can each ask the coach for the same focus: one paid call too many,
@@ -337,8 +330,8 @@ def fill_strength_days(database: Database, secrets: dict, plan_id: str, today: d
     if not rows:
         print(f"{label}: plan not active; nothing was asked", file=sys.stderr)
         return
-    write_strength_workouts(database, secrets, rows[0]["user_id"], plan_id, today, label, client,
-                            rewrite_from=strength_rewrite_from(rows[0]["start_date"], today))
+    first_day = strength_first_change_day(rows[0]["start_date"], datetime.now(timezone.utc), today)
+    write_strength_workouts(database, secrets, rows[0]["user_id"], plan_id, today, label, client, rewrite_from=first_day)
 
 
 def generate_plan(creds: dict, goal: dict, client=None) -> dict:
@@ -494,9 +487,10 @@ def _fill_strength_workouts(user_id_arg: str | None) -> int:
     plan = read_current_plan(database, user_id)
     if plan is None:
         raise PlanGenerationError("no active or paused plan; nothing was asked")
-    today = datetime.now(MELBOURNE).date()
-    if not write_strength_workouts(database, secrets, user_id, plan["id"], today, "strength",
-                                   rewrite_from=strength_rewrite_from(plan["start_date"], today)):
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(MELBOURNE).date()
+    first_day = strength_first_change_day(plan["start_date"], now, today)
+    if not write_strength_workouts(database, secrets, user_id, plan["id"], today, "strength", rewrite_from=first_day):
         return 1
     print("strength: every planned strength day has its exercises")
     return 0

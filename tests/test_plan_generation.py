@@ -894,6 +894,13 @@ def _seed_shortlist(database, user_id):
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
 
 
+def _strength_lengths(database, plan_id):
+    """The plan's live strength days by date: (plan_json, the session length it was written for)."""
+    return {row["scheduled_date"]: (row["plan_json"], row["session_minutes"]) for row in database.execute(
+        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE plan_id = ?"
+        " AND status != 'replaced'", (plan_id,))}
+
+
 def _strength_rows(database, user_id):
     return {row["scheduled_date"]: row for row in database.execute(
         "SELECT scheduled_date, focus, plan_json FROM strength_workouts WHERE user_id = ?", (user_id,))}
@@ -1023,8 +1030,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
     assert len(client.calls) == len(texts), backend_name
     assert json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "strength_request"))[
         "session_minutes"] == 20
-    rows = {row["scheduled_date"]: (row["plan_json"], row["session_minutes"]) for row in database.execute(
-        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE plan_id = ?", (plan_id,))}
+    rows = _strength_lengths(database, plan_id)
     for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
         assert rows[kept] == (old, 30), kept
     if rewritten:
@@ -1032,6 +1038,85 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
         assert rows["2026-11-28"][1] == 20
     else:
         assert rows["2026-11-28"] == (old, 30)
+
+
+# [A1] The fill job's first day is worked out when it runs: from 21:00 Melbourne tomorrow's day may already be on its
+# way to the GM2, so only the day after tomorrow on is rewritten. A date already sent is kept even when the send
+# belongs to an earlier row of that date (a day replaced then added again).
+@pytest.mark.parametrize("now_utc, sent_on_old_row, rewritten", [
+    (datetime(2026, 11, 24, 10, 30, tzinfo=timezone.utc), False, {"2026-11-26", "2026-11-28"}),  # 21:30 Tue
+    (datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc), True, {"2026-11-25", "2026-11-28"}),  # 11:00 Tue
+], ids=["evening_skips_tomorrow", "date_sent_from_a_replaced_row"])
+def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_never_a_sent_date(
+        backend_db, monkeypatch, now_utc, sent_on_old_row, rewritten):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(now_utc))
+    user_id, plan_id, replaced_id = _seed_user(database), new_id(), new_id()
+    _seed_shortlist(database, user_id)
+    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min
+    statements = [plan_row(plan_id, user_id, strength_session_minutes=20),
+                  *[strength_workout_row(user_id, plan_id, day=day, plan_json=old)
+                    for day in ("2026-11-25", "2026-11-26", "2026-11-28")]]
+    if sent_on_old_row:
+        statements += [
+            strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, status="replaced",
+                                 strength_id=replaced_id),
+            ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash,"
+             " version, status, created_at) VALUES (?, ?, ?, '2026-11-26', 'Cadence · 2026-11-26 · Legs', 'hash', 1,"
+             " 'sent', '2026-11-25T11:00:00+00:00')", (new_id(), user_id, replaced_id)),
+        ]
+    database.batch(statements)
+    client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    rows = _strength_lengths(database, plan_id)
+    assert {day for day, (_, minutes) in rows.items() if minutes == 20} == rewritten, backend_name
+    assert all(rows[day] == (old, 30) for day in rows.keys() - rewritten)
+
+
+# [A2] Switching back to a length the plan already has a workout for (a done 20-min day) copies it onto her upcoming
+# days written for another length: no paid coach call.
+def test_fill_strength_days_copies_a_workout_already_written_for_the_new_length_without_asking_the_coach(
+        backend_db, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id, done_id = _seed_user(database), new_id(), new_id()
+    _seed_shortlist(database, user_id)
+    twenty = json.dumps({"name": "Cadence · Legs and glutes", "exercises": [], "minutes": 20})
+    thirty = json.dumps({"name": "Cadence · Legs and glutes", "exercises": [], "minutes": 30})
+    database.batch([
+        plan_row(plan_id, user_id, strength_session_minutes=20),
+        strength_workout_row(user_id, plan_id, day="2026-11-23", plan_json=twenty, status="done", strength_id=done_id),
+        ("UPDATE strength_workouts SET session_minutes = 20 WHERE id = ?", (done_id,)),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=thirty),
+    ])
+    client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    assert client.calls == [], backend_name
+    assert _strength_lengths(database, plan_id)["2026-11-28"] == (twenty, 20)
+
+
+# [A3] She changes the length again while the coach writes the first one: its late reply (for 20 min) is dropped,
+# and her days keep their old workout for the next job to rewrite at the newest length.
+def test_fill_strength_days_drops_a_reply_for_a_length_she_changed_while_the_coach_answered(backend_db, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id = _seed_user(database), new_id()
+    _seed_shortlist(database, user_id)
+    old = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})  # written for 30 min
+    database.batch([plan_row(plan_id, user_id, strength_session_minutes=20),
+                    strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old)])
+    client = RunsDuringCall(
+        lambda: database.execute("UPDATE plans SET strength_session_minutes = 45 WHERE id = ?", (plan_id,)),
+        json.dumps(sample_strength_reply(sets_per_exercise=2)))
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    assert len(client.calls) == 1, backend_name
+    assert _strength_lengths(database, plan_id)["2026-11-28"] == (old, 30)
 
 
 # [A3] A build the app asked for before the release saved its goal without a session length: the worker still saves
@@ -1274,8 +1359,7 @@ def test_main_strength_only_rewrites_upcoming_days_written_for_another_length(
     assert plan_generation.main(["--strength-only"]) == 0, backend_name
 
     assert len(client.calls) == 1
-    rows = {row["scheduled_date"]: (row["plan_json"], row["session_minutes"]) for row in database.execute(
-        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE plan_id = ?", (plan_id,))}
+    rows = _strength_lengths(database, plan_id)
     assert rows["2026-11-24"] == (old, 30)
     assert rows["2026-11-28"][1] == 20 and rows["2026-11-28"][0] != old
 

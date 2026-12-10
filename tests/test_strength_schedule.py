@@ -358,6 +358,23 @@ def test_a_new_session_length_is_saved_and_asks_for_upcoming_days_written_for_an
                             " AND status = 'planned'", (plan_id, day)) == [{"plan_json": "upper 30 min"}]
 
 
+# [A4] More days and a new length in one save: the new days are for the new length, so they never copy the plan's
+# workouts written for the old one (30); they wait for the fill job like the upcoming days at the old length.
+def test_days_added_with_a_new_session_length_never_copy_a_workout_written_for_the_old_length(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)  # saved for the default 30
+
+    change = change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM, session_minutes=20)
+
+    added = _added(database, plan_id)
+    assert change["added"] == len(added) == 2
+    assert [row["plan_json"] for row in added] == [None, None]
+    assert {row["session_minutes"] for row in database.execute(
+        "SELECT session_minutes FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND plan_json IS NULL",
+        (plan_id,))} == {20}
+    assert (change["lengthChanged"], change["fillNeeded"]) == (True, True)
+
+
 def _days_without_exercises(database, plan_id):
     return bool(database.execute("SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned'"
                                  " AND plan_json IS NULL", (plan_id,)))

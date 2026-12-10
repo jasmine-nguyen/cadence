@@ -187,6 +187,13 @@ def earliest_change_day(now: datetime, today: date) -> date:
     return max(resume_first_day(now), today + timedelta(days=1))
 
 
+def strength_first_change_day(start_date: str, now: datetime, today: date) -> date:
+    """The first day a strength days or session length change (and its fill job) may touch: the earliest change day
+    an hour from `now` (`BUILD_ALLOWANCE`: a change from 21:00 can't be sure to reach tonight's 22:00 GM2 send), never
+    before the plan's first day (`start_date`, ISO: a plan built ahead starts next Monday)."""
+    return max(earliest_change_day(now + BUILD_ALLOWANCE, today), date.fromisoformat(start_date))
+
+
 def still_on_watch(day: date, coros_name: str | None, now: datetime, today: date) -> bool:
     """Whether a run on `day` the sync put on the watch (`coros_name`) stays there after an app change at `now`: only
     the nightly sync updates the watch, and it can't reach a day before `earliest_change_day`."""
