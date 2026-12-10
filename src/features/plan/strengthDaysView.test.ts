@@ -1,4 +1,5 @@
 import { strengthChangeNote, strengthRefusalMessage } from '@/features/plan/strengthDaysView';
+import { SHARED_REFUSALS } from '@/features/refusalMessages';
 
 describe('strengthChangeNote', () => {
   const none = { added: 0, removed: 0, weeksShort: 0, firstDay: '2026-12-09', exercisesPending: false };
@@ -18,12 +19,18 @@ describe('strengthChangeNote', () => {
 describe('strengthRefusalMessage', () => {
   it.each([
     // [the 409's code, what the message explains]
-    ['plan_building', /still being built/],
-    ['check_in_running', /coach is still adjusting/i],
     ['no_active_plan', /resume your plan/i],
     ['plan_changed', /changed/i],
   ])('a %s refusal explains why in plain words', (code, explains) => {
     expect(strengthRefusalMessage(code)).toMatch(explains);
+  });
+
+  it.each([
+    // [the 409's code, the shared reason other screens show in the same words]
+    ['plan_building', SHARED_REFUSALS.planBuilding.message],
+    ['check_in_running', SHARED_REFUSALS.checkInRunning.message],
+  ])('a %s refusal uses the same words as the other screens', (code, message) => {
+    expect(strengthRefusalMessage(code)).toBe(message);
   });
 
   it.each(['something_new', undefined])('an unknown refusal (%s) gets the general message', (code) => {

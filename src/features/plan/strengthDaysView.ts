@@ -1,5 +1,6 @@
 import type { StrengthChange } from '@/api/server';
 import { dayMonth, weekdayName } from '@/state/dates';
+import { SHARED_REFUSALS } from '@/features/refusalMessages';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 
@@ -17,8 +18,8 @@ export function strengthChangeNote(change: StrengthChange): string {
 }
 
 const REFUSALS: Record<string, string> = {
-  plan_building: 'Your new plan is still being built. Try again once it’s ready.',
-  check_in_running: 'The coach is still adjusting your plan. Try again in a few minutes.',
+  plan_building: SHARED_REFUSALS.planBuilding.message,
+  check_in_running: SHARED_REFUSALS.checkInRunning.message,
   no_active_plan: 'Resume your plan first, then change your strength days.',
   plan_changed: 'Your plan changed while saving. Nothing was saved, so try again.',
 };

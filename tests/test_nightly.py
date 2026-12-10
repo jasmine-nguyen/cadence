@@ -29,7 +29,9 @@ from tests.support.fake_coros_api import (
     FakeCorosCalendar,
     daily_record,
     easy_run_steps,
+    melbourne_day,
     melbourne_happen_day,
+    melbourne_today,
 )
 from tests.support.repo import REPO_ROOT
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, store_logins_from
@@ -487,7 +489,6 @@ def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rer
 ):
     # Every night that isn't paused ends with the calendar sync: tomorrow plus 6 days, nothing further out.
     database, backend_name, _, _ = backend_db
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     _without_the_sunday_review(monkeypatch)
     user_id, _ = seed_user_with_plan(
@@ -625,7 +626,6 @@ def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_resul
     backend_db, monkeypatch, capsys, failure, message
 ):
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
 
     seed_user_with_plan(
         database,
@@ -667,7 +667,6 @@ def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_resul
 def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night_and_is_recorded_as_failed(
     backend_db, monkeypatch, capsys, tmp_path, sync_fails, message
 ):
-    from tests.support.fake_coros_api import melbourne_day
     from tests.support.fake_speediance_cli import install_fake_tool
 
     database = backend_db[0]
@@ -695,8 +694,6 @@ def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night
 
 
 def _a_run_in_two_days(database):
-    from tests.support.fake_coros_api import melbourne_day
-
     return seed_user_with_plan(
         database,
         dict(day=melbourne_day(2), workout_id="later", title="Easy run", planned_duration_s=1800,
@@ -706,7 +703,6 @@ def _a_run_in_two_days(database):
 
 def _a_legs_day_tomorrow(database, user_id, plan_id):
     """Her shortlist saved, and tomorrow a planned legs day whose GM2 workout uses only it. Returns its name."""
-    from tests.support.fake_coros_api import melbourne_day
     from tests.support.strength_replies import save_shortlist_and_strength_day
 
     save_shortlist_and_strength_day(database, user_id, plan_id, melbourne_day(1))
@@ -744,7 +740,6 @@ def test_cli_a_strength_day_tomorrow_without_exercises_still_updates_the_watch_t
     backend_db, monkeypatch, capsys
 ):
     # The plan build's strength call failed: nothing can go to the GM2, so the alarm must email (refill, then rerun).
-    from tests.support.fake_coros_api import melbourne_day
     from tests.support.strength_replies import save_shortlist_and_strength_day
 
     database = backend_db[0]
@@ -819,7 +814,6 @@ def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_
     backend_db, monkeypatch, capsys, tmp_path, machine_script, expected
 ):
     from backend.strength_pushes import push_strength_workouts
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
     from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
     from tests.support.strength_replies import save_shortlist_and_strength_day
 
@@ -921,9 +915,8 @@ MOVED_REASON = change("move")["reason"]
 
 
 def _missed_today_and_a_run_in_three_days(database):
-    """Today's 30-min easy run is on the watch but was never started (missed); another waits 3 days out."""
-    from tests.support.fake_coros_api import melbourne_day
-
+    """Today's 30-min easy run is on the watch but was never started (missed); another waits 3 days out. The plan
+    started a week ago, so today begins a plan week and the next 6 days are all in it, whatever today's weekday."""
     steps = json.dumps(easy_run_steps(30))
     user_id, plan_id = seed_user_with_plan(
         database,
@@ -931,6 +924,7 @@ def _missed_today_and_a_run_in_three_days(database):
              session_type="easy_run", coros_name="Cadence · Easy run · 30 min"),
         dict(day=melbourne_day(3), workout_id="later", title="Easy run", steps_json=steps, planned_duration_s=1800,
              session_type="easy_run"),
+        start_date=melbourne_day(-7),
     )
     coros = FakeCorosCalendar()
     coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)
@@ -942,7 +936,6 @@ def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_
 ):
     # The coach moves today's missed run to tomorrow: saved (replace, don't edit) before the watch sync.
     database, backend_name, _, _ = backend_db
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     user_id, plan_id, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
@@ -1006,7 +999,6 @@ def test_a_night_whose_watch_update_fails_after_the_coach_moved_a_run_reruns_wit
     database, backend_name, _, _ = backend_db
     from backend.coros_client import CorosWriteError
     from backend.nightly import run_nightly
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.copies = 2
@@ -1053,7 +1045,6 @@ def test_after_a_morning_check_in_the_night_still_asks_the_coach_about_todays_mi
         backend_db, monkeypatch, capsys):
     # A check-in's change doesn't hold the night: today's miss still reaches the coach.
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_today
 
     user_id, plan_id, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
@@ -1090,7 +1081,6 @@ def test_a_practice_run_on_a_missed_run_night_prints_every_change_but_saves_noth
     # Today's run was missed (a real run saves it and asks the coach), the run 3 days out isn't on the watch
     # yet (a real run adds it) and a stray Cadence entry sits 2 days out (a real run removes it).
     database, backend_name, _, _ = backend_db
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.add_existing(2, "Cadence · Strides · 10 min", 600)
@@ -1141,7 +1131,6 @@ def test_a_practice_run_on_a_paused_night_writes_nothing_and_previews_the_watch_
     backend_db, monkeypatch, capsys, last_day_off, resumes
 ):
     database, backend_name, _, _ = backend_db
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     user_id, plan_id = seed_user_with_plan(
         database, dict(day=melbourne_day(1), workout_id="tomorrow", steps_json=json.dumps(easy_run_steps(30)))
@@ -1176,7 +1165,6 @@ def test_cli_failed_planner_syncs_the_unchanged_week_then_exits_1_with_a_fixed_m
     import anthropic
 
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
 
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
@@ -1217,8 +1205,6 @@ def test_cli_coach_save_refused_after_she_edits_meanwhile_saves_nothing_and_stil
     import anthropic
 
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
-
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
     reply = sample_adjustment(change("move", workout_id="later", from_date=melbourne_day(3), date=melbourne_day(4)))
@@ -1286,7 +1272,6 @@ def test_a_no_change_night_still_syncs_and_asks_again_next_run_and_a_drop_takes_
     # [A2] No change saves nothing (so a rerun may ask again); a remove replaces the row and the sync removes
     # its watch entry the same night.
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
@@ -1316,7 +1301,6 @@ def test_a_no_change_night_still_syncs_and_asks_again_next_run_and_a_drop_takes_
 def test_a_flagged_night_with_no_active_plan_asks_no_coach_and_doesnt_fail(backend_db, monkeypatch, capsys):
     # [A3] A finished plan and an unplanned run today: the planner is flagged, but there's nothing to adjust.
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_today
 
     user_id, plan_id = seed_user_with_plan(database)
     database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
@@ -1340,8 +1324,6 @@ def test_cli_database_failure_while_saving_the_changes_saves_nothing_and_exits_1
     import anthropic
 
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
-
     user_id, _, coros = _missed_today_and_a_run_in_three_days(database)
     coros.install(monkeypatch)
     database.execute(
@@ -1432,7 +1414,6 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
 ):
     # Paused 3 days ago, back tomorrow (last day off = today). The night before changes nothing.
     database, backend_name, _, _ = backend_db
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     today = melbourne_today()
     user_id, plan_id = seed_user_with_plan(
@@ -1490,7 +1471,6 @@ def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothi
     # [A2] A retried run that night finds the plan active: no second move, adjustment or COROS entry.
     database = backend_db[0]
     from backend.plan_pause import pause_plan
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     _without_the_sunday_review(monkeypatch)
     today = melbourne_today()
@@ -1534,7 +1514,6 @@ def test_a_return_date_night_after_the_apps_resume_ends_normally_with_the_runs_m
     # nightly check read the plan as paused. The night's own resume saves nothing and the night goes on.
     database, backend_name, _, _ = backend_db
     from backend import nightly, plan_pause
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     today = melbourne_today()
     user_id, plan_id = seed_user_with_plan(
@@ -1706,7 +1685,6 @@ def test_a_past_return_date_resumes_from_tomorrow_unless_the_plan_has_no_pause_d
     backend_db, monkeypatch, paused_on, expected_day
 ):
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day, melbourne_today
 
     user_id, plan_id = seed_user_with_plan(
         database, dict(day=melbourne_day(-2), workout_id="holiday", steps_json=json.dumps(easy_run_steps(30))),
@@ -1740,7 +1718,6 @@ def test_cli_coros_failure_on_a_resume_night_exits_1_with_a_fixed_message_after_
     backend_db, monkeypatch, capsys, failure, message
 ):
     database = backend_db[0]
-    from tests.support.fake_coros_api import melbourne_day
 
     _, plan_id = seed_user_with_plan(database, dict(day=melbourne_day(-1), steps_json=json.dumps(easy_run_steps(30))))
     database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",

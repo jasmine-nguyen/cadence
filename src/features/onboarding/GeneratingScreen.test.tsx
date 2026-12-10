@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { Button } from '@/components';
+import { Button, ServerLoadState } from '@/components';
+import { SHARED_REFUSALS } from '@/features/refusalMessages';
 // The Generating screen (Expo Router owns app/, so its test lives here with its hook).
 import Generating from '../../../app/generating';
 
@@ -17,16 +18,26 @@ jest.mock('@/state/store', () => ({
   }),
 }));
 const mockRetry = jest.fn();
+let mockState = 'failed';
+beforeEach(() => {
+  mockState = 'failed';
+  mockRetry.mockClear();
+});
 jest.mock('@/features/onboarding/planGeneration', () => ({
   ...jest.requireActual('@/features/onboarding/planGeneration'),
-  usePlanGeneration: () => ({ state: 'failed', step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry }),
+  usePlanGeneration: () => ({ state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry }),
 }));
 
-test("a failed first build offers a way to Today, not only another (paid) build", async () => {
+function renderGenerating(): TestRenderer.ReactTestRenderer {
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
     tree = TestRenderer.create(<Generating />);
   });
+  return tree;
+}
+
+test("a failed first build offers a way to Today, not only another (paid) build", async () => {
+  const tree = renderGenerating();
   const leave = tree.root.findAll((n) => n.type === Button && n.props.label === 'Go to Today');
   expect(leave).toHaveLength(1);
 
@@ -35,4 +46,16 @@ test("a failed first build offers a way to Today, not only another (paid) build"
   expect(mockLoadToday).toHaveBeenCalled();
   expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)');
   expect(mockRetry).not.toHaveBeenCalled();
+});
+
+test('a build refused while a check-in is running says the coach is adjusting, in the shared words, and can try again', async () => {
+  mockState = 'checkInRunning';
+  const tree = renderGenerating();
+  const { empty } = tree.root.findByType(ServerLoadState).props;
+  expect(empty).toMatchObject(SHARED_REFUSALS.checkInRunning);
+  expect(empty.action.label).toBe('Try again');
+
+  await act(async () => empty.action.onPress());
+
+  expect(mockRetry).toHaveBeenCalled();
 });
