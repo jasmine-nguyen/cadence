@@ -1455,6 +1455,10 @@ _LONG_RUN_INTO_WEEK_2 = dict(sample_situation(), today="2026-11-28", today_outco
 _MOVE_LONG_RUN_INTO_WEEK_2 = sample_adjustment(
     change("move", "w-a", "2026-11-29", "2026-12-02"), change("remove", "w-e", "2026-11-30", "2026-11-30"),
     change("remove", "w-b", "2026-12-01", "2026-12-01"))
+# [A5] Week 2 already holds a 40-min run: Sunday's 40 moved in (both week-2 runs removed) is no longer than its longest.
+_LONG_RUN_INTO_WEEK_OF_40 = dict(_LONG_RUN_INTO_WEEK_2, upcoming=[
+    _upcoming("w-a", "2026-11-29", 1, "easy_run", 40), _upcoming("w-e", "2026-11-30", 2, "easy_run", 40),
+    _upcoming("w-b", "2026-12-01", 2, "easy_run")])
 # [A4] A restart week of four walk/runs with 27 running min each (108) after this week's 100 running min (200 in all,
 # 120 running planned to move away): within the total, over habit's +5% (106 with the rounding minute) in running
 # minutes only, within balanced's +10% (111).
@@ -1475,6 +1479,8 @@ COACH_PACE_CASES = {
         check_adjustment, _MOVE_LONG_RUN_INTO_WEEK_2, _at_pace(_LONG_RUN_INTO_WEEK_2, "habit"), False),
     "balanced_long_run_moved_into_a_week_of_shorter_runs": (
         check_adjustment, _MOVE_LONG_RUN_INTO_WEEK_2, _at_pace(_LONG_RUN_INTO_WEEK_2, "balanced"), True),
+    "habit_long_run_moved_into_a_week_with_a_run_as_long": (
+        check_adjustment, _MOVE_LONG_RUN_INTO_WEEK_2, _at_pace(_LONG_RUN_INTO_WEEK_OF_40, "habit"), True),
     "habit_restart_week_running_minutes_over_5_percent": (
         check_check_in, _RESTART_RUNNING_108, _at_pace(_restart_night(**_RESTART_RUNNING_NIGHT), "habit"),
         "restart week 1: 108 running min after 100 this week; over the 5% rule"),
