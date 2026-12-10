@@ -31,7 +31,7 @@ export function runCapChoice(maxRunMin: number | null | undefined): string {
   return maxRunMin == null ? NO_CAP : String(maxRunMin);
 }
 
-/** A pace's title, e.g. "Go gently". */
+/** A pace's title as she picked it: "Go gently". */
 export function progressionTitle(progression: Progression): string {
   return PROGRESSION_CHOICES.find((c) => c.value === progression)!.title;
 }

@@ -757,7 +757,7 @@ export function postFeedback(
 }
 
 /**
- * `POST /plan/generate`'s body: her onboarding answers. No target date (the goal's default length).
+ * `POST /plan/generate`'s body: her onboarding answers. `POST /plan/estimate` takes the same body.
  */
 export interface PlanGenerationStart {
   profile: { age?: number; weightKg?: number; heightCm?: number; sex?: Sex };
@@ -773,6 +773,8 @@ export interface PlanGenerationStart {
     progression: Progression;
     /** Null: no cap. */
     maxRunMin: number | null;
+    /** Her goal date (a Sunday, ISO); null: the goal's default length. */
+    targetDate: string | null;
   };
 }
 
@@ -800,6 +802,27 @@ export function startPlanGeneration(
 
 export function fetchPlanGeneration(): Promise<PlanGenerationReply> {
   return serverFetch<PlanGenerationReply>("/plan/generate");
+}
+
+/**
+ * Roughly when the plan would be ready at her pace (a guide: the build still follows the pace rules). ISO dates;
+ * `readyBy` null past 26 weeks; with no goal date `fits` is always true. `faster`: the next quicker pace that's
+ * ready sooner.
+ */
+export interface GoalDateEstimate {
+  startDate: string;
+  latestTargetDate: string;
+  readyBy: string | null;
+  fits: boolean;
+  weeksLate: number;
+  faster: { progression: Progression; readyBy: string | null; fits: boolean } | null;
+}
+
+export function fetchGoalDateEstimate(body: PlanGenerationStart): Promise<GoalDateEstimate> {
+  return serverFetch<GoalDateEstimate>("/plan/estimate", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 /** Her planned runs from tomorrow to 7 days out, before or after a check-in re-plan. */

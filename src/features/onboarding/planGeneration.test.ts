@@ -1,6 +1,7 @@
 import { act } from 'react-test-renderer';
-import { fetchPlanGeneration, ServerError, startPlanGeneration } from '@/api/server';
+import { fetchGoalDateEstimate, fetchPlanGeneration, ServerError, startPlanGeneration } from '@/api/server';
 import { renderHook } from '@/test-support/hooks';
+import { goalDateEstimateReply } from '@/test-support/server';
 import {
   checklistDone,
   planChecklist,
@@ -15,6 +16,7 @@ jest.mock('@/api/server', () => ({
   ...jest.requireActual('@/api/server'),
   startPlanGeneration: jest.fn(),
   fetchPlanGeneration: jest.fn(),
+  fetchGoalDateEstimate: jest.fn(),
 }));
 
 const onboarding = {
@@ -25,16 +27,20 @@ const onboarding = {
 } as OnboardingState;
 
 const mockSignOut = jest.fn(async () => {});
+const mockSetOnboarding = jest.fn();
+// The answers the store holds; a test may swap them before rendering.
+const mockStore = { onboarding };
 jest.mock('@/state/store', () => ({
-  useStore: () => ({ onboarding, signOut: mockSignOut }),
+  useStore: () => ({ onboarding: mockStore.onboarding, setOnboarding: mockSetOnboarding, signOut: mockSignOut }),
 }));
 
 const mockStart = startPlanGeneration as jest.MockedFunction<typeof startPlanGeneration>;
 const mockFetch = fetchPlanGeneration as jest.MockedFunction<typeof fetchPlanGeneration>;
+const mockEstimate = fetchGoalDateEstimate as jest.MockedFunction<typeof fetchGoalDateEstimate>;
 
 // Her answers become the server's request: blank numbers left out, "3+" sent as 3, "None" as no injuries,
-// the strength days she chose, her pace and run cap (Balanced with no cap when unanswered) and never a target date
-// (the goal's default length).
+// the strength days she chose, her pace and run cap (Balanced with no cap when unanswered) and her goal date
+// (null when unpicked: the goal's default length).
 test.each([
   [
     'blank weight and height, 3+ runs, no injuries, no pace or cap',
@@ -42,7 +48,14 @@ test.each([
     {
       profile: { age: 34, sex: 'female' },
       background: { ability: 'new', runsPerWeekNow: 3, injuries: [] },
-      goal: { type: '5k', runDays: 4, strengthDays: 2, progression: 'balanced', maxRunMin: null },
+      goal: {
+        type: '5k',
+        runDays: 4,
+        strengthDays: 2,
+        progression: 'balanced',
+        maxRunMin: null,
+        targetDate: null,
+      },
     },
   ],
   [
@@ -63,7 +76,14 @@ test.each([
     {
       profile: { age: 41, weightKg: 64.5, heightCm: 165, sex: 'na' },
       background: { ability: 'getting-back', runsPerWeekNow: 0, injuries: ['knee', 'hip'] },
-      goal: { type: '10k', runDays: 3, strengthDays: 0, progression: 'habit', maxRunMin: 45 },
+      goal: {
+        type: '10k',
+        runDays: 3,
+        strengthDays: 0,
+        progression: 'habit',
+        maxRunMin: 45,
+        targetDate: '2027-03-01',
+      },
     },
   ],
 ])('planGenerationRequest maps %s', (_case, answers, expected) => {
@@ -280,4 +300,28 @@ test('usePlanGeneration stops polling once the screen is gone', async () => {
   await poll();
   await poll();
   expect(mockFetch).toHaveBeenCalledTimes(1);
+});
+
+// Her goal date can fall before the plan's start by the time she builds (picked on a Sunday evening, built after
+// 21:00): the server refuses it, so a date the estimate says is now out of range is dropped and the build starts
+// with the goal's default length. A date still in range keeps the refusal (something else was wrong).
+test.each([
+  ['the start moved past the date', '2027-01-11', true],
+  ['the date is still in range', '2027-01-04', false],
+])('usePlanGeneration with a refused goal date when %s', async (_case, startDate, dropped) => {
+  mockStore.onboarding = { ...onboarding, goal: { ...onboarding.goal, targetDate: '2027-01-10' } };
+  mockStart
+    .mockRejectedValueOnce(new ServerError(400, 'bad plan settings'))
+    .mockResolvedValueOnce({ status: 'running', step: 'analysing' });
+  mockEstimate.mockResolvedValueOnce(goalDateEstimateReply({ startDate, latestTargetDate: '2027-07-11' }));
+  try {
+    await renderGeneration();
+  } finally {
+    mockStore.onboarding = onboarding;
+  }
+
+  expect(mockEstimate.mock.calls[0][0].goal.targetDate).toBeNull();
+  expect(mockSetOnboarding).toHaveBeenCalledTimes(dropped ? 1 : 0);
+  expect(result.current.state).toBe(dropped ? 'running' : 'failed');
+  if (dropped) expect(mockStart.mock.calls[1][0].goal.targetDate).toBeNull();
 });
