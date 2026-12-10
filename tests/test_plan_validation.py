@@ -1418,3 +1418,72 @@ def test_a_new_plan_ramps_at_its_progression_and_keeps_every_run_within_the_cap(
     problems = check_new_plan(reply, goal)
 
     assert (problems == []) is passes, problems
+
+
+def _at_pace(situation, name, cap=None):
+    """`situation` for a plan built at progression `name`, its runs capped at `cap` minutes (None: no cap)."""
+    return dict(situation, progression={"name": name, "max_run_min": cap})
+
+
+# WEEK_EDGE's plan week 2 holds Monday's easy 30 and Tuesday's intervals 30. Monday made 40 and Tuesday an easy 20
+# keeps the week's 60 min: no added time, but Monday is now longer than the week's longest run.
+_LONGER_MONDAY_SAME_WEEK = sample_adjustment(
+    change("modify", "w-e", "2026-11-30", "2026-11-30", workout=_easy_run_of("2026-11-30", 2, 40, 2400)),
+    change("modify", "w-b", "2026-12-01", "2026-12-01", workout=_easy_run_of("2026-12-01", 2, 20, 1200)))
+# A check-in's restart week after this week's 120 min (its planned week 2: four 40-min runs): four runs of 32 min
+# (22 running) make 128, over habit's +5% (127 with the rounding minute), within balanced's +10% (133).
+_RESTART_AT_128 = _check_in_reply(goal_shift_days=7, restart_workouts=[
+    easy_run_workout(date(2026, 11, 30), 2, 22), easy_run_workout(date(2026, 12, 2), 2, 22),
+    easy_run_workout(date(2026, 12, 4), 2, 22), easy_run_workout(date(2026, 12, 6), 2, 22)])
+_RESTART_PLANNED_160 = {f"2026-{day}": 40 for day in ("11-30", "12-02", "12-04", "12-06")}
+
+COACH_PACE_CASES = {
+    # (check, reply, situation, the problem it must report, True when it passes, False for any problem)
+    # The cap holds for every pace: Monday's run kept at 30 min (no added time) is still over a 25-min cap.
+    "nightly_run_over_the_cap": (
+        check_adjustment, sample_adjustment(change("modify", "w-e", "2026-11-30", "2026-11-30",
+                                                   workout=_easy_run_of("2026-11-30", 2, 30, 1800))),
+        _at_pace(WEEK_EDGE, "balanced", cap=25), "2026-11-30: 30 min; runs are at most 25 min"),
+    "nightly_run_within_the_cap": (
+        check_adjustment, sample_adjustment(change("modify", "w-e", "2026-11-30", "2026-11-30",
+                                                   workout=_easy_run_of("2026-11-30", 2, 30, 1800))),
+        _at_pace(WEEK_EDGE, "habit", cap=30), True),
+    "check_in_restart_run_over_the_cap": (  # each restart run is 25 min
+        check_check_in, _check_in_reply(goal_shift_days=7, restart_workouts=_restart_runs(30, 3)),
+        _at_pace(_restart_night(), "balanced", cap=20), "runs are at most 20 min"),
+    # Build the habit: a coach change never makes a run longer than its plan week's longest, even at the same total.
+    "habit_run_made_longer_than_the_weeks_longest": (
+        check_adjustment, _LONGER_MONDAY_SAME_WEEK, _at_pace(WEEK_EDGE, "habit"), False),
+    "balanced_run_made_longer_than_the_weeks_longest": (
+        check_adjustment, _LONGER_MONDAY_SAME_WEEK, _at_pace(WEEK_EDGE, "balanced"), True),
+    # A check-in's restart weeks grow at most at the plan's rate.
+    "habit_restart_week_over_5_percent": (
+        check_check_in, _RESTART_AT_128,
+        _at_pace(_restart_night(longest=45, moving=_RESTART_PLANNED_160), "habit"),
+        "restart week 1: 128 min after 120 this week; over the 5% rule"),
+    "balanced_restart_week_within_10_percent": (
+        check_check_in, _RESTART_AT_128,
+        _at_pace(_restart_night(longest=45, moving=_RESTART_PLANNED_160), "balanced"), True),
+}
+
+
+@pytest.mark.parametrize("check, reply, situation, expected", COACH_PACE_CASES.values(), ids=COACH_PACE_CASES)
+def test_the_coach_and_check_ins_keep_to_the_plans_progression_and_run_cap(check, reply, situation, expected):
+    problems = check(reply, situation)
+
+    if expected is True:
+        assert problems == []
+    elif expected is False:
+        assert problems, "the change must be refused"
+    else:
+        assert any(expected in found for found in problems), problems
+
+
+def test_a_habit_plans_coach_is_never_told_the_plan_rises_10_percent():
+    run_made_longer, _, problem = ADDED_TIME_CASES["nightly_run_made_longer"]
+
+    problems = check_adjustment(run_made_longer, _at_pace(WEEK_EDGE, "habit"))
+
+    assert any(problem in found for found in problems), problems
+    assert not any("10% a week" in found for found in problems), problems
+    assert any("5%" in found for found in problems), problems

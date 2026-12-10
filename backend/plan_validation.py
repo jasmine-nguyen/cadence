@@ -365,16 +365,52 @@ def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None 
 _MINUTE_KEYS = {"duration_min": "min", "run_min": "running min"}
 
 
-def _added_time_problems(weeks: list[tuple[str, int, int]], key: str) -> list[str]:
+def _added_time_problems(weeks: list[tuple[str, int, int]], key: str, progression: str) -> list[str]:
     """Each plan week a change touches, as (name, `key` minutes planned, after), against the added-time rule:
     Per plan week, a change never makes the week's planned running time larger than it was planned, except that
     today's missed or skipped run may move to another day in its own plan week (its minutes were already that
     week's). Moving it into a later plan week counts as added time for that week.
     A minute allowed for rounding."""
-    # The plan already rises up to 10% a week, so a change adds nothing on top.
+    # The plan already rises at its progression's rate, so a change adds nothing on top.
     return [f"{name}: {after} {_MINUTE_KEYS[key]} after {before} planned; a change never adds running time to a "
-            "plan week (the plan already rises up to 10% a week)"
+            f"plan week; the plan already rises by {_rule_name(progression)}"
             for name, before, after in weeks if after > before + 1]
+
+
+def _situation_progression(situation: dict) -> tuple[str, int | None]:
+    """The plan's progression and run cap from the coach's data (`build_situation`); balanced, no cap without them."""
+    progression = situation.get("progression") or {}
+    return progression.get("name", "balanced"), progression.get("max_run_min")
+
+
+def _longer_than_week_problems(changes: list[dict], before: list[dict], week_of) -> list[str]:
+    """A habit plan's coach never makes a run longer than its plan week's longest: each added or modified run's
+    saved and running minutes against the longest run (by the same key) of every plan week its date could fall in,
+    from `before` (the runs before the change, held ones included). A week with no known run lengths has no
+    baseline: the added-time rule already holds it. Moves keep their length."""
+    longest = defaultdict(lambda: dict.fromkeys(_MINUTE_KEYS, None))
+    for item in before:
+        if item["session_type"] in NON_RUN_SESSION_TYPES or item.get("week") is None:
+            continue
+        for key in _MINUTE_KEYS:
+            if item.get(key) is not None:
+                longest[item["week"]][key] = max(longest[item["week"]][key] or 0, item[key])
+    problems = []
+    for index, change in enumerate(changes):
+        workout = change["workout"]
+        if change["action"] not in ("add", "modify") or workout is None \
+                or workout["session_type"] in NON_RUN_SESSION_TYPES:
+            continue
+        day = _date(workout["date"])
+        lengths = {"duration_min": _saved_minutes(workout), "run_min": _run_minutes(workout)}
+        for week in sorted((week_of(day) if day else set()) or {workout.get("week")}, key=str):
+            for key, minutes in lengths.items():
+                cap = longest[week][key] if week in longest else None
+                if cap is not None and minutes > cap:
+                    problems.append(f"change {index + 1} ({change['action']} {change['workout_id'] or 'new'}): "
+                                    f"{minutes} {_MINUTE_KEYS[key]}, longer than plan week {week}'s longest run "
+                                    f"({cap}); on a habit plan a change never makes a run longer")
+    return problems
 
 
 def _movable_today(situation: dict) -> dict:
@@ -385,7 +421,7 @@ def _movable_today(situation: dict) -> dict:
 def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, saved strength days included; hard sessions,
-    the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); easy-only after a long
+    the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); no added or changed run over the plan's run cap (`progression.max_run_min`), and on a habit plan none longer than its plan week's longest (`_longer_than_week_problems`); easy-only after a long
     break; with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
     checked unless poor recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
     in the next `easy_days`; no new title naming her cycle). Today's
@@ -494,9 +530,14 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
 
     before_problems = week_problems(upcoming)
     problems += [problem for problem in week_problems(after) if problem not in before_problems]
+    progression, cap = _situation_progression(situation)
+    changed = [c["workout"] for c in applied if c["action"] in ("add", "modify") and c["workout"] is not None]
+    problems += _run_cap_problems(changed, cap)
+    if progression == "habit":
+        problems += _longer_than_week_problems(applied, before_items + held + list(movable_today.values()), week_of)
     if not goal_shift_days:
         problems += [problem for key in _MINUTE_KEYS for problem in _added_time_problems(
-            _plan_week_minutes(upcoming, after, moved_from_today, movable_today, week_of, key), key)]
+            _plan_week_minutes(upcoming, after, moved_from_today, movable_today, week_of, key), key, progression)]
     if situation.get("return_from_break"):
         problems += _easy_only_problems(applied, upcoming, after, "after a long break")
     recovery = situation.get("recovery") or {}
@@ -550,8 +591,8 @@ def _plan_week_minutes(upcoming: dict, after: dict, moved_from_today: set, movab
 def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     """A goal shift of `shift` days: changes stay in this plan week (the rest moves away), and the restart workouts
     fill exactly the inserted weeks from `restart_from`: each week at least one run and at most her run days, easy
-    runs no longer than this week's longest (in total and running minutes), each week's total and running minutes
-    within the 10% rule of this week's, never on a date she skipped or on or next to her saved leg days, never three
+    runs no longer than this week's longest (in total and running minutes) or the plan's run cap, each week's total and
+    running minutes within the plan's progression rule (`_rule_name`) of this week's, never on a date she skipped or on or next to her saved leg days, never three
     run days in a row with the runs held either side.
     A goal shift doesn't move strength days, so no run it moves may land on one or next to a leg day either. And
     no plan week it touches (the rest of this one, each restart week) holds more running time than it had planned
@@ -587,8 +628,9 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
     moved = [{"date": (_date(run["date"]) + timedelta(days=shift)).isoformat(), "session_type": "run",
               "duration_min": run["duration_min"], "run_min": run["run_min"]} for run in check_in["runs_from_restart"]]
     with_strength = workouts + moved + situation.get("strength_days", [])
+    progression, cap = _situation_progression(situation)
     problems += (_one_per_date_problems(with_strength) + _strength_next_to_run_problems(with_strength)
-                 + _watch_steps_problems(workouts))
+                 + _watch_steps_problems(workouts) + _run_cap_problems(workouts, cap))
     # Restart weeks are eased weeks after this one, like a deload: each is held to this week's planned total.
     baseline_min, baseline_run_min = rules["week_total_min"], rules["week_total_run_min"]
     for offset in range(0, shift, 7):
@@ -600,11 +642,11 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         runs = [w for w in days if w["session_type"] not in NON_RUN_SESSION_TYPES]
         week_min = _whole_minutes(sum(block_seconds(w["blocks"]) for w in runs))
         week_run_min = _whole_minutes(sum(_run_seconds(w) for w in runs))
-        if week_min * 60 > _volume_limit(baseline_min * 60):
-            problems.append(f"{name}: {week_min} min after {baseline_min} this week; over {_rule_name('balanced')}")
-        if week_run_min * 60 > _volume_limit(baseline_run_min * 60):
+        if week_min * 60 > _volume_limit(baseline_min * 60, progression):
+            problems.append(f"{name}: {week_min} min after {baseline_min} this week; over {_rule_name(progression)}")
+        if week_run_min * 60 > _volume_limit(baseline_run_min * 60, progression):
             problems.append(f"{name}: {week_run_min} running min after {baseline_run_min} this week; over "
-                            f"{_rule_name('balanced')}")
+                            f"{_rule_name(progression)}")
         problems += _weekly_split_problems(name, days, rules["run_days"], situation["weekly_split"]["strength_days"],
                                            full=False)
         problems += _strength_next_to_run_problems(days)
@@ -654,7 +696,8 @@ def _planned_window_problems(reply: dict, situation: dict, shift: int, moved: li
         problems += _added_time_problems([(f"{name} ({start} to {end})",
                                            sum(minutes for day, minutes in before if start <= day <= end),
                                            sum(minutes for day, minutes in after_runs if start <= day <= end))
-                                          for name, start, end in windows if start <= end], key)
+                                          for name, start, end in windows if start <= end], key,
+                                         _situation_progression(situation)[0])
     return problems
 
 

@@ -108,6 +108,7 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
         "later_in_plan_week": [],
         "recent_feedback": [],
         "skipped_runs": [],
+        "progression": {"name": "balanced", "max_run_min": None},
     }
     if cycle is not None:
         night["cycle"] = cycle
@@ -161,7 +162,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     summary of the saved last 7 days (`recovery`), never the raw days; her cycle likewise (`cycle`, from her logged
     period starts: phase and days to her next period, with `easy_days` in the easing window; never a date, never on a
     check-in, absent with no summary). Period life events stay out: their dates are cycle data.
-    Carries her `heart_rate` values (`read_heart_rate`; None when unset), the plan's weekly split, the rest of the
+    Carries the plan's `progression` ({name, max_run_min}: how fast it ramps and its run cap), her `heart_rate` values (`read_heart_rate`; None when unset), the plan's weekly split, the rest of the
     plan week past the coming 7 days (and at least the RULE_REACH_DAYS after them: `later_in_plan_week`; on a
     check-in `week_so_far` runs through today) and her saved strength days (`strength_days`, this plan week so far
     to the day after that week ends, or on a check-in to the day after the longest goal shift moves its last run), which
@@ -190,9 +191,10 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                 "run_min": round(run_minutes) if run_minutes is not None else 0}
 
     def held_item(row: dict) -> dict:
-        # A workout the planner can't change: only what the weekly rules need.
+        # A workout the planner can't change: only what the weekly rules need (its minutes for a habit plan's
+        # longest run per plan week). `_plan_week_minutes` sums only `upcoming`, so these never count as planned time.
         full = item(row)
-        return {key: full[key] for key in ("date", "week", "session_type")}
+        return {key: full[key] for key in ("date", "week", "session_type", "duration_min", "run_min")}
 
     rows = {row["id"]: row for row in read_day_workouts(database, user_id, today.isoformat())}
 
@@ -285,6 +287,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                                             today.isoformat())
         ],
         "skipped_runs": skipped_runs,
+        # Plans made before progression read as balanced with no cap.
+        "progression": {"name": plan.get("progression") or "balanced", "max_run_min": plan.get("max_run_min")},
     }
     cycle = summarise_cycle(read_period_starts(database, user_id), today) if check_in is None else None
     if cycle is not None:
@@ -302,7 +306,7 @@ RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned m
 def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
     day of the next plan week they'd start on, her run days, the longest run of this plan week (each restart
-    run's cap) and its total (each restart week's 10% baseline), each in total and running minutes, the dates she
+    run's cap) and its total (each restart week's baseline for the plan's progression rule), each in total and running minutes, the dates she
     skipped in the 14 days from there, the runs just before that day (for three run days in a row) and every planned
     run from it with its total and running minutes (they
     move with a shift: three run days in a row, her strength days, which don't move, and each window's planned
