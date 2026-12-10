@@ -1,17 +1,29 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { changePlanPace, fetchPaceChange, loginRefused, type PaceChangeReply } from '@/api/server';
 import { paceChangeNote, paceRefusalMessage } from '@/features/plan/paceChangeView';
+import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { usePolling } from '@/features/usePolling';
 import { useServerChange } from '@/features/useServerChange';
 import { useTransientNote } from '@/features/useTransientNote';
 import type { Progression } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 
+/** Reads whether a pace change is running; `live` false drops a reply that lands too late. A failed read is let go. */
+async function readRunning(live: () => boolean, follow: () => void) {
+  try {
+    const reply = await fetchPaceChange();
+    if (live() && reply.status === 'running') follow();
+  } catch {
+    // Plan shows its own load error; the next focus, return to the front or start reads it again.
+  }
+}
+
 /**
  * Plan's pace change: starts the coach's re-plan, then follows it every 2s (`adjusting`) until it's done or failed,
- * when it reloads Today and calls `onChanged`, and `note` says what changed. A change started earlier (another
- * visit, the app reopened) is picked up on mount. `note` clears when she leaves the screen or the app returns
- * from the background.
+ * when it reloads Today and calls `onChanged`, and `note` says what changed. Whether one is running is read again
+ * whenever Plan gains focus or the app returns to the front, and after every start (its reply may be lost after
+ * the server started it), so a change started earlier, or one left after a failed progress read, is still
+ * followed. `note` clears when she leaves the screen or the app returns from the background.
  */
 export function usePaceChange(onChanged: () => void) {
   const { loadToday, signOut } = useStore();
@@ -19,17 +31,18 @@ export function usePaceChange(onChanged: () => void) {
   const [note, setNote] = useTransientNote();
   const [adjusting, setAdjusting] = useState(false);
 
-  useEffect(() => {
-    let mounted = true;
-    fetchPaceChange()
-      .then((reply) => {
-        if (mounted && reply.status === 'running') setAdjusting(true);
-      })
-      .catch(() => {}); // the Plan screen shows its own load error; nothing to follow
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  useFocusOrForegroundEffect(
+    useCallback(() => {
+      let live = true;
+      void readRunning(
+        () => live,
+        () => setAdjusting(true),
+      );
+      return () => {
+        live = false;
+      };
+    }, []),
+  );
 
   const finished = async (reply: PaceChangeReply) => {
     setAdjusting(false);
@@ -47,12 +60,12 @@ export function usePaceChange(onChanged: () => void) {
     async (e) => {
       setAdjusting(false);
       if (loginRefused(e)) await signOut();
-      else onChanged(); // shows what the server holds; a tap again is refused while it still runs
+      else onChanged(); // shows what the server holds; the next focus or return to the front follows it again
     },
   );
 
   const change = async (progression: Progression, maxRunMin: number | null) => {
-    await run(
+    const ok = await run(
       async () => {
         await changePlanPace(progression, maxRunMin);
         setNote(null);
@@ -61,6 +74,13 @@ export function usePaceChange(onChanged: () => void) {
       (refusal) => paceRefusalMessage(refusal.code),
       "Couldn't change your plan's pace. Try again.",
     );
+    // A failed start's reply may be lost after the server started it: follow it if it's running.
+    if (!ok) {
+      await readRunning(
+        () => true,
+        () => setAdjusting(true),
+      );
+    }
   };
 
   return { change, adjusting, busy, note };

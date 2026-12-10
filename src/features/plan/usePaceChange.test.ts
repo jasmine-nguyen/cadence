@@ -131,3 +131,66 @@ test('a refused pace change alerts the reason and does not show adjusting', asyn
   expect(result.current.adjusting).toBe(false);
   unmount();
 });
+
+// [A4] The change's reply is lost after the server started it (offline, a 503): Plan still follows the running
+// change, as it shows what the server holds, so the adjusting line and the done note aren't lost.
+test('a change whose reply was lost after the server started it still shows adjusting and its note', async () => {
+  const onChanged = jest.fn();
+  const { result, unmount } = await renderHook(() => usePaceChange(onChanged));
+  mockChange.mockImplementationOnce(async () => {
+    latest = { id: 'p1', status: 'running', progression: 'habit', maxRunMin: 45 };
+    throw new ServerError(503);
+  });
+
+  await act(async () => {
+    await result.current.change('habit', 45);
+  });
+  await after(2000);
+
+  expect(alert).toHaveBeenCalledWith("Couldn't change your plan's pace. Try again.");
+  expect(result.current.adjusting).toBe(true);
+  latest = { id: 'p1', status: 'done', progression: 'habit', maxRunMin: 45, fromDate: '2026-12-14', goalShiftDays: 0 };
+  await after(2000);
+  expect(result.current.adjusting).toBe(false);
+  expect(result.current.note).toContain('Go gently · runs up to 45 min');
+  unmount();
+});
+
+// [A5] One failed progress read (a blip, the phone waking up) doesn't stop Plan following the change for good:
+// once the app is back in front it shows adjusting again and gives the note when it's done.
+test('after a failed progress read, coming back to the app picks the running change up again', async () => {
+  latest = { id: 'p1', status: 'running', progression: 'balanced', maxRunMin: null };
+  const { result, unmount } = await renderHook(() => usePaceChange(jest.fn()));
+  await act(async () => {});
+  expect(result.current.adjusting).toBe(true);
+
+  mockFetch.mockRejectedValueOnce(new ServerError(503));
+  await after(2000);
+  expect(result.current.adjusting).toBe(false);
+
+  await appState.send('background');
+  await appState.send('active');
+  await act(async () => {});
+  expect(result.current.adjusting).toBe(true);
+
+  latest = { id: 'p1', status: 'done', progression: 'balanced', maxRunMin: null, fromDate: '2026-12-14', goalShiftDays: 0 };
+  await after(2000);
+  expect(result.current.note).toContain('Your plan is now Balanced');
+  unmount();
+});
+
+// [A6] A refused login while following the change signs her out, and doesn't reload Plan with her old login.
+test('a refused login while following the change signs out', async () => {
+  latest = { id: 'p1', status: 'running', progression: 'balanced', maxRunMin: null };
+  const onChanged = jest.fn();
+  const { result, unmount } = await renderHook(() => usePaceChange(onChanged));
+  await act(async () => {});
+
+  mockFetch.mockRejectedValueOnce(new ServerError(403));
+  await after(2000);
+
+  expect(mockSignOut).toHaveBeenCalled();
+  expect(onChanged).not.toHaveBeenCalled();
+  expect(result.current.adjusting).toBe(false);
+  unmount();
+});
