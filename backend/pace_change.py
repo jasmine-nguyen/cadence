@@ -36,9 +36,16 @@ _FAR_FUTURE = "9999-12-31"
 _REASON = "Pace changed: your coach re-planned the weeks ahead."
 
 
+def _replan_day(plan: dict, today: date) -> date:
+    """The day a pace change counts from: today, or the day before the plan's first day when it hasn't started (a
+    plan built late on a Sunday starts the Monday after next), so it never re-plans from before the plan starts."""
+    return max(today, date.fromisoformat(plan["start_date"]) - timedelta(days=1))
+
+
 def _replan_from(plan: dict, today: date) -> date:
-    """The first day of the next plan week: where a pace change starts."""
-    return plan_week_start(date.fromisoformat(plan["start_date"]), today) + timedelta(weeks=1)
+    """The first day of the next plan week (the plan's first day before it starts): where a pace change starts."""
+    start = date.fromisoformat(plan["start_date"])
+    return plan_week_start(start, _replan_day(plan, today)) + timedelta(weeks=1)
 
 
 def _last_day(database: Database, plan: dict) -> date:
@@ -125,8 +132,10 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
 
     start = date.fromisoformat(plan["start_date"])
     split = check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"])
-    facts = _restart_facts(database, user_id, plan, today, split.run_days)
+    facts = _restart_facts(database, user_id, plan, _replan_day(plan, today), split.run_days)
     replan_from, last_day = date.fromisoformat(facts["restart_from"]), _last_day(database, plan)
+    if replan_from == start:  # not started: her level is the plan's first week as planned, not an empty week before it
+        facts["restart_rules"] = _restart_facts(database, user_id, plan, start, split.run_days)["restart_rules"]
     runs = _planned_runs_ahead(database, user_id, plan, replan_from)
     first_week = plan_week(start, replan_from)
     weeks = database.execute("SELECT week, title, phase, deload, focus FROM plan_weeks WHERE plan_id = ? AND week >= ?"
@@ -193,9 +202,23 @@ def _save_statements(database: Database, user_id: str, plan: dict, pace_change_i
     # In the same transaction as the adjustment: this link is how "already changed today" sees a pace change.
     statements.append(("UPDATE pace_changes SET adjustment_id = ?, goal_shift_days = ?, updated_at = ? WHERE id = ?",
                        (adjustment_id, shift, stamp, pace_change_id)))
-    guard = _strength_clash_guard(user_id, plan["id"], sorted({w["date"] for w in reply["workouts"]}),
-                                  situation["strength_days"])
-    return statements + ([guard] if guard else [])
+    run_days = sorted({w["date"] for w in reply["workouts"]})
+    guard = _strength_clash_guard(user_id, plan["id"], run_days, situation["strength_days"])
+    return statements + ([guard] if guard else []) + ([_added_run_guard(
+        user_id, plan["id"], run_days, situation["added_run_dates"])] if run_days else [])
+
+
+def _added_run_guard(user_id: str, plan_id: str, run_days: list[str], seen: list[str]) -> tuple[str, tuple]:
+    """A statement that fails its batch when a run she added (`plan_id` NULL, planned) that the coach didn't see
+    (`seen`: its added-run dates) is on one of `run_days` or the day either side (two runs a day, or three run days in
+    a row): it inserts an adjustment with no `kind`, which the NOT NULL constraint refuses. Added runs are outside
+    the one-live-workout-per-day index, so nothing else catches one."""
+    near = sorted({(date.fromisoformat(day) + timedelta(days=offset)).isoformat()
+                   for day in run_days for offset in (-1, 0, 1)} - set(seen))
+    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+            " SELECT ?, ?, ?, NULL, NULL, '', 0, '' WHERE EXISTS (SELECT 1 FROM workouts WHERE user_id = ?"
+            f" AND plan_id IS NULL AND status = 'planned' AND scheduled_date IN ({', '.join('?' * len(near))}))",
+            (str(uuid.uuid4()), user_id, plan_id, user_id, *near))
 
 
 def _summary(situation: dict, reply: dict) -> dict:

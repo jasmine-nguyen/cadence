@@ -1549,6 +1549,9 @@ PACE_SITUATION = {
     "runs_before_replan": [{"date": "2026-11-27", "session_type": "run"}, {"date": "2026-11-29", "session_type": "run"}],
 }
 BALANCED = {"name": "balanced", "max_run_min": None}
+# This week's runs had walks: its longest was 40 min, 30 of them running. No cap, so only the long-run step limits.
+LONGER_THIS_WEEK = {"progression": {"name": "habit", "max_run_min": None}, "this_week": {
+    "week_total_min": 160, "week_total_run_min": 120, "longest_run_min": 40, "longest_run_run_min": 30}}
 
 
 def _pace_reply(run_min=(25, 25), shift=0, drop=()) -> dict:
@@ -1609,6 +1612,12 @@ PACE_CASES = {
                                               dict(PACE_SITUATION, progression=BALANCED), True),
     "faster_over_10_percent_of_this_week": (_pace_reply(run_min=(35, 35)), dict(PACE_SITUATION, progression=BALANCED),
                                             "week 3: 140 run min after 120; over the 10% rule"),
+    # [A7] Habit's long run grows at most 5 min on this week's longest (30 running, 40 in all), not from nothing.
+    "habit_long_run_5_min_over_this_weeks": (_with_workout(_pace_reply(run_min=(28, 28)), 0, **easy_run_workout(
+        date(2026, 11, 30), 3, 35)), dict(PACE_SITUATION, **LONGER_THIS_WEEK), True),
+    "habit_long_run_6_min_over_this_weeks": (_with_workout(_pace_reply(run_min=(28, 28)), 0, **easy_run_workout(
+        date(2026, 11, 30), 3, 36)), dict(PACE_SITUATION, **LONGER_THIS_WEEK),
+        "week 3: longest run 36 running min after 30"),
 }
 
 

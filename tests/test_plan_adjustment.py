@@ -22,6 +22,7 @@ from backend.workout_steps import block_seconds, coros_steps
 from tests.support.core_rows import feedback_row, new_id, plan_row, running_check_in_row, seed_user_with_plan
 from tests.support.core_rows import strength_workout_row
 from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, save_adjustment, set_heart_rate, user_row, workout_row
+from tests.support.core_rows import save_pace_change
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.fake_coros_api import COROS_CREDS, easy_run_steps
 from tests.support.frozen_clock import frozen_datetime
@@ -736,6 +737,35 @@ def test_adjust_tonight_counts_a_check_in_as_a_conflict_only_from_the_second_it_
 
     assert (outcome.status, len(client.calls)) == (status, 1)
     assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == nightly_rows
+
+
+@pytest.mark.parametrize("saved, status", [("this_morning", "ok"), ("while_it_answers", "skipped"),
+                                           ("just_before_its_save", "skipped")])
+def test_adjust_tonight_is_held_by_a_pace_change_only_when_one_saves_while_the_coach_answers(
+        backend_db, monkeypatch, saved, status):
+    # [A8] Like a check-in: a pace change from this morning doesn't hold the night (the coach sees the new plan),
+    # but one saved while the coach answers wins, even after its last re-check (the guard inside the save).
+    database, user_id, plan_id, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"),
+                                              ("thu", "2026-11-26", "planned"))
+    move = json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25")))
+    client = FakeClient(text=move)
+    if saved == "this_morning":
+        save_pace_change(database, user_id, plan_id, MORNING, status="done")
+    elif saved == "while_it_answers":
+        client = RunsDuringCall(lambda: save_pace_change(database, user_id, plan_id, TUESDAY_NIGHT), move)
+    else:
+        real_statements = plan_adjustment.adjustment_statements
+
+        def pace_change_saves_first(*args, **kwargs):
+            save_pace_change(database, user_id, plan_id, TUESDAY_NIGHT + timedelta(minutes=2))
+            return real_statements(*args, **kwargs)
+
+        monkeypatch.setattr(plan_adjustment, "adjustment_statements", pace_change_saves_first)
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client)
+
+    assert outcome.status == status, outcome
+    assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == (status == "ok")
 
 
 def test_adjust_tonight_saves_nothing_when_she_skipped_a_run_the_coach_moves_while_it_answered(backend_db):

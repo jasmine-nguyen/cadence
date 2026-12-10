@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import pace_change, plan_generation_runs
+from backend.planned_workouts import read_active_plan
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
 from tests.support.core_rows import (
     new_id, running_check_in_row, save_adjustment, seed_user_with_plan, strength_workout_row, workout_row,
@@ -35,11 +36,12 @@ THIS_WEEK = _run_days(date(2026, 11, 23))
 OLD_WEEKS_AHEAD = _run_days(date(2026, 11, 30)) + _run_days(date(2026, 12, 7))
 
 
-def _seeded(backend_db):
-    """A balanced 4-week plan to Sun 13 Dec with no run cap: 4 runs a week of 30 running minutes (this week's Monday
-    done), one upper-body strength day on Tue 1 Dec; her COROS login is stored."""
+def _seeded(backend_db, target_date="2026-12-13"):
+    """A balanced 4-week plan to Sun 13 Dec (its goal date unless `target_date` says otherwise) with no run cap: 4 runs
+    a week of 30 running minutes (this week's Monday done), one upper-body strength day on Tue 1 Dec; her COROS login
+    is stored."""
     database = backend_db[0]
-    user_id, plan_id = seed_user_with_plan(database, weeks_total=4, target_date="2026-12-13",
+    user_id, plan_id = seed_user_with_plan(database, weeks_total=4, target_date=target_date,
                                            progression="balanced", strength_days_per_week=1)
     store_login(database, user_id, "coros", STORED_COROS)
     ids = {day: new_id() for day in THIS_WEEK + OLD_WEEKS_AHEAD}
@@ -55,15 +57,16 @@ def _seeded(backend_db):
     return database, user_id, plan_id, ids, strength_id
 
 
-def _gentler_reply() -> dict:
-    """Go gently under a 40-min cap: 25 running minutes a run (35 min with the walks), so weeks 3-5 hold at
-    100 running minutes after this week's 120, and the goal date moves one week later to Sun 20 Dec."""
+def _gentler_reply(shift: int = 7) -> dict:
+    """Go gently under a 40-min cap: 25 running minutes a run (35 min with the walks), so weeks 3-4 (and the weeks
+    `shift` adds) hold at 100 running minutes after this week's 120; by default the goal date moves one week later
+    to Sun 20 Dec."""
+    mondays = [(3 + index, date(2026, 11, 30) + timedelta(weeks=index)) for index in range(2 + shift // 7)]
     weeks = [{"week": week, "title": f"Gentle week {week}", "phase": "build", "deload": False,
-              "weekly_run_min": 100, "focus": "Settle into the habit"} for week in (3, 4, 5)]
-    workouts = [easy_run_workout(date.fromisoformat(day), week, 25)
-                for week, monday in ((3, date(2026, 11, 30)), (4, date(2026, 12, 7)), (5, date(2026, 12, 14)))
+              "weekly_run_min": 100, "focus": "Settle into the habit"} for week, _ in mondays]
+    workouts = [easy_run_workout(date.fromisoformat(day), week, 25) for week, monday in mondays
                 for day in _run_days(monday)]
-    return {"weeks": weeks, "workouts": workouts, "goal_shift_days": 7,
+    return {"weeks": weeks, "workouts": workouts, "goal_shift_days": shift,
             "summary": "Gentler weeks from Monday; the goal date moves a week."}
 
 
@@ -188,8 +191,14 @@ def _nightly_saves(database, user_id, plan_id):
     save_adjustment(database, user_id, plan_id, "nightly", datetime.now(timezone.utc))
 
 
+def _add_a_run_on_a_day_it_uses(database, user_id, plan_id):  # [A1] POST /workouts: a one-off, not the plan's
+    database.execute(*workout_row(user_id, None, day="2026-12-02", title="Added run", session_type="easy_run",
+                                  steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800))
+
+
 MEANWHILE = {"she_skips_a_run_it_replaces": _skip_a_run_ahead, "she_adds_a_leg_day_next_to_its_runs":
-             _add_a_leg_day_between_runs, "she_pauses": _pause, "the_nightly_coach_saves": _nightly_saves}
+             _add_a_leg_day_between_runs, "she_pauses": _pause, "the_nightly_coach_saves": _nightly_saves,
+             "she_adds_her_own_run_on_a_day_it_uses": _add_a_run_on_a_day_it_uses}
 
 
 @pytest.mark.parametrize("edit", MEANWHILE.values(), ids=MEANWHILE)
@@ -262,3 +271,79 @@ def test_a_pace_change_saved_today_stops_another_one_starting_that_day(backend_d
 
     assert pace_change.start_pace_change(database, user_id, "goal_date", None, WEDNESDAY, later) == (
         None, "adjusted_tonight")
+
+
+def test_a_pace_change_on_a_plan_without_a_goal_date_keeps_its_length_and_sums_up_the_first_new_week(
+        backend_db, monkeypatch):
+    # [A2] No goal date: nothing to move. The summary (the app's done note) compares this week's planned running
+    # minutes with the first re-planned week's.
+    database, user_id, plan_id, _, _ = _seeded(backend_db, target_date=None)
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
+                                client=FakeClient(text=json.dumps(_gentler_reply(shift=0))))
+
+    latest = pace_change.latest_pace_change(database, user_id, WEDNESDAY_NOON)
+    assert {key: latest.get(key) for key in ("status", "fromDate", "before", "after", "goalShiftDays")} == {
+        "status": "done", "fromDate": "2026-11-30", "before": {"weekRunMin": 120}, "after": {"weekRunMin": 100},
+        "goalShiftDays": 0}
+    assert "newTargetDate" not in latest
+    [plan] = database.execute("SELECT progression, target_date, weeks_total FROM plans WHERE id = ?", (plan_id,))
+    assert dict(plan) == {"progression": "habit", "target_date": None, "weeks_total": 4}
+
+
+def test_a_pace_change_on_a_plan_without_a_goal_date_never_adds_weeks(backend_db, monkeypatch):
+    # [A3] Without a goal date the coach can't add weeks: a reply that does is refused (after its retry).
+    database, user_id, plan_id, _, _ = _seeded(backend_db, target_date=None)
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
+                                client=FakeClient(text=json.dumps(_gentler_reply(shift=7))))
+
+    assert _status(database, pace_change_id) == "failed"
+    assert database.execute("SELECT id FROM adjustments") == []
+    assert database.execute("SELECT weeks_total FROM plans WHERE id = ?", (plan_id,))[0]["weeks_total"] == 4
+
+
+def test_a_pace_change_asks_nothing_when_a_check_in_saved_before_its_worker_started(backend_db, monkeypatch):
+    # [A4] The plan already changed today between her tap and the worker: no paid call, nothing saved.
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+    FakeCorosCalendar().install(monkeypatch)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    save_adjustment(database, user_id, plan_id, "check_in", datetime.now(timezone.utc))
+    client = FakeClient(text=json.dumps(_gentler_reply()))
+
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
+
+    assert (len(client.calls), _status(database, pace_change_id)) == (0, "failed")
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'app_edit'") == []
+
+
+def test_only_one_of_two_pace_changes_started_at_the_same_moment_runs(backend_db, monkeypatch):
+    # [A5] Both pass the "already running" read; the one-running index lets only the first row in.
+    database, user_id, _, _, _ = _seeded(backend_db)
+    monkeypatch.setattr(pace_change, "pace_change_running", lambda *args: False)
+
+    first = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    second = pace_change.start_pace_change(database, user_id, "goal_date", None, WEDNESDAY, WEDNESDAY_NOON)
+
+    assert (first[1], second) == (None, (None, "pace_change_running"))
+    assert len(database.execute("SELECT id FROM pace_changes")) == 1
+
+
+def test_a_pace_change_before_the_plans_first_week_re_plans_from_its_first_day_never_before_it(backend_db):
+    # [A6] Built on Sunday 6 Dec after 21:00, the plan starts Mon 14 Dec (the Monday after next). Changing its pace
+    # that night re-plans from its first day: the coach is never asked for runs before the plan starts.
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database, *[
+        {"day": day, "steps_json": json.dumps(easy_run_steps(30)), "planned_duration_s": 1800,
+         "session_type": "easy_run"} for monday in (date(2026, 12, 14), date(2026, 12, 21)) for day in _run_days(monday)],
+        start_date="2026-12-14", weeks_total=2, target_date="2026-12-27", progression="balanced")
+
+    situation, replaced = pace_change.build_pace_situation(
+        database, user_id, read_active_plan(database, user_id), date(2026, 12, 6), "habit", 40)
+
+    assert (situation["replan_from"], situation["first_week"]) == ("2026-12-14", 1)
+    assert len(replaced) == 8

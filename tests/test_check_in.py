@@ -12,7 +12,9 @@ import pytest
 
 from backend import check_in
 from backend.planned_workouts import plan_week
-from tests.support.core_rows import new_id, plan_week_row, save_adjustment, seed_user_with_plan, workout_row
+from tests.support.core_rows import (
+    new_id, plan_week_row, save_adjustment, save_pace_change, seed_user_with_plan, workout_row,
+)
 from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, store_login
@@ -217,14 +219,7 @@ def test_a_check_in_saves_nothing_once_a_pace_change_saved_even_before_that_pace
 
     def pace_change_saves_first(*args):  # between the check-in's re-check and its save
         if not pace_saved:
-            adjustment_id, stamp = new_id(), datetime.now(timezone.utc).isoformat(timespec="seconds")
-            database.batch([
-                ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-                 " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Pace changed', 1, ?)",
-                 (adjustment_id, user_id, plan_id, stamp)),
-                ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at,"
-                 " updated_at) VALUES (?, ?, ?, 'running', 'habit', ?, ?, ?)",
-                 (new_id(), user_id, plan_id, adjustment_id, stamp, stamp))])
+            save_pace_change(database, user_id, plan_id, datetime.now(timezone.utc))
             pace_saved.append(True)
         return real_week_runs(*args)
 

@@ -216,3 +216,15 @@ def save_adjustment(database, user_id, plan_id, source, created_at):
         "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
         " VALUES (?, ?, ?, ?, 'missed', 'x', 1, ?)",
         (new_id(), user_id, plan_id, source, created_at.astimezone(timezone.utc).isoformat(timespec="seconds")))
+
+
+def save_pace_change(database, user_id, plan_id, created_at, status="running"):
+    """Save a pace change's change as its batch does: an AI 'app_edit' adjustment linked from a `pace_changes` row
+    (still `status` until its worker finishes), both stamped `created_at` (a datetime) in UTC ISO text."""
+    adjustment_id, stamp = new_id(), created_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+    database.batch([
+        ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+         " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Pace changed', 1, ?)", (adjustment_id, user_id, plan_id, stamp)),
+        ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at, updated_at)"
+         " VALUES (?, ?, ?, ?, 'habit', ?, ?, ?)", (new_id(), user_id, plan_id, status, adjustment_id, stamp, stamp)),
+    ])

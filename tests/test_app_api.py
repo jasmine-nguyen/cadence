@@ -3498,3 +3498,32 @@ def test_a_pace_change_starts_the_coach_in_the_background_and_refuses_check_ins_
     assert (build.status, build.body) == (409, {"error": "pace change running"})
     assert started == [first.body["id"]]
     assert database.execute("SELECT id FROM check_ins") == []
+
+
+def test_a_pace_change_whose_worker_cannot_start_fails_at_once_so_she_can_try_again(backend_db, monkeypatch):
+    # [A9] A 503 must not leave a 'running' pace change behind: it would refuse her retry, her check-ins and her
+    # strength-day changes until it went stale.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub), workout_row(sub, plan_id, day="2026-11-30")])
+    body = {"progression": "habit", "maxRunMin": 40}
+
+    down = handle_request(database, "POST", PLAN_PACE, _claims(sub), body, INVITED,
+                          start_pace_change=_failing_starter())
+    assert (down.status, down.body) == (503, {"error": "couldn't start the pace change"})
+    assert handle_request(database, "GET", PLAN_PACE, _claims(sub), None, INVITED).body["status"] == "failed"
+
+    started = []
+    retry = handle_request(database, "POST", PLAN_PACE, _claims(sub), body, INVITED, start_pace_change=started.append)
+    assert (retry.status, started) == (202, [retry.body["id"]])
+
+
+def test_her_latest_pace_change_is_none_before_she_asks_for_one(backend_db, monkeypatch):
+    # [A10] The app's poll on Plan's first load: a fixed reply, not a 404 or null.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+
+    reply = handle_request(database, "GET", PLAN_PACE, _claims(sub), None, INVITED)
+
+    assert (reply.status, reply.body) == (200, {"status": "none"})
