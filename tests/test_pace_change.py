@@ -15,7 +15,7 @@ from backend import pace_change, plan_generation_runs
 from backend.planned_workouts import read_active_plan
 from tests.support.account_logins import STORED_COROS, store_login
 from tests.support.coach_jobs import (
-    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, pause_plan,
+    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
 )
 from tests.support.core_rows import (
     new_id, running_check_in_row, save_adjustment, seed_user_with_plan, strength_workout_row, workout_row,
@@ -146,6 +146,23 @@ def test_a_pace_change_is_refused_with_its_code_and_nothing_started(backend_db, 
 
     assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY, WEDNESDAY_NOON) == (None, code)
     assert database.execute("SELECT id FROM pace_changes") == before
+
+
+# Each refusal against the one after it: the first one set up wins (a running pace change even on a paused plan).
+REFUSAL_PAIRS = [("pace_change_running", "no_active_plan"), ("no_active_plan", "plan_building"),
+                 ("unchanged", "adjusted_tonight"), ("adjusted_tonight", "plan_building"),
+                 ("plan_building", "check_in_running"), ("check_in_running", "no_weeks_ahead")]
+
+
+@pytest.mark.parametrize("first, second", REFUSAL_PAIRS, ids=[f"{a}-before-{b}" for a, b in REFUSAL_PAIRS])
+def test_when_two_refusals_hold_a_pace_change_gets_the_same_one_as_before(backend_db, first, second):
+    # [A1] The shared "which coach job is running" read keeps each start's refusal order.
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+    REFUSALS[first](database, user_id, plan_id)
+    REFUSALS[second](database, user_id, plan_id)
+    pace = ("balanced", None) if "unchanged" in (first, second) else ("habit", 40)
+
+    assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY, WEDNESDAY_NOON) == (None, first)
 
 
 def test_a_pace_change_starts_in_five_database_trips(backend_db):
@@ -316,7 +333,7 @@ def test_a_pace_change_asks_nothing_when_a_check_in_saved_before_its_worker_star
 def test_only_one_of_two_pace_changes_started_at_the_same_moment_runs(backend_db, monkeypatch):
     # [A5] Both pass the "already running" read; the one-running index lets only the first row in.
     database, user_id, _, _, _ = _seeded(backend_db)
-    monkeypatch.setattr(pace_change, "pace_change_running", lambda *args: False)
+    no_job_seen_running(monkeypatch, pace_change)
 
     first = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
     second = pace_change.start_pace_change(database, user_id, "goal_date", None, WEDNESDAY, WEDNESDAY_NOON)

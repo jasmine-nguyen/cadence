@@ -2633,6 +2633,39 @@ def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_
     assert database.execute("SELECT id FROM plan_generation_runs") == []
 
 
+BUILD_JOB_ROWS = {
+    "check_in": ("INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count,"
+                 " created_at, updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)"),
+    "pace_change": ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, created_at, updated_at)"
+                    " VALUES (?, ?, ?, 'running', 'habit', ?, ?)"),
+}
+
+
+@pytest.mark.parametrize("job, plan_status, error", [
+    ("pace_change", "active", "pace change running"),  # first: its re-plan still holds the old plan's runs
+    ("check_in", "active", "plan exists"),
+    ("check_in", "finished", "check-in running"),
+], ids=["pace_change_before_plan_exists", "plan_exists_before_check_in", "check_in_without_a_plan"])
+def test_a_plan_build_while_another_coach_job_runs_is_refused_in_the_same_order_as_before(
+        backend_db, monkeypatch, job, plan_status, error):
+    # [A4] The build's one read of which coach job is running keeps its refusal order and starts nothing.
+    database = backend_db[0]
+    now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, now)
+    plan_id = new_id()
+    database.execute(*plan_row(plan_id, sub, status=plan_status))
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    stamp = plan_generation_runs.utc_stamp(now)
+    database.execute(BUILD_JOB_ROWS[job], (new_id(), sub, plan_id, stamp, stamp))
+    started = []
+
+    refused = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, INVITED,
+                             start_plan_generation=started.append)
+
+    assert (refused.status, refused.body, started) == (409, {"error": error}, [])
+    assert database.execute("SELECT id FROM plan_generation_runs") == []
+
+
 def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_reports_its_progress_or_refuses(
         backend_db):
     # Starting saves her answers on her profile, records a running build and hands only its id to the starter.

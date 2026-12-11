@@ -10,8 +10,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import check_in
-from backend.planned_workouts import plan_week
+from backend import check_in, plan_generation_runs
+from backend.plan_generation_runs import utc_stamp
+from backend.planned_workouts import plan_week, read_active_plan
 from tests.support.core_rows import (
     new_id, plan_week_row, save_adjustment, save_pace_change, seed_user_with_plan, workout_row,
 )
@@ -20,7 +21,7 @@ from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAd
 from tests.support.account_logins import STORED_COROS, store_login
 from tests.support.database import CountingDatabase
 from tests.support.coach_jobs import (
-    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, pause_plan,
+    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
 )
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
@@ -428,6 +429,52 @@ def test_a_check_in_starts_in_seven_database_trips(backend_db):
     assert counting.calls == 7
     assert database.execute("SELECT plan_id, status FROM check_ins WHERE id = ?", (check_in_id,)) == [
         {"plan_id": plan_id, "status": "running"}]
+
+
+START_REFUSALS = {
+    "running": lambda database, user_id, plan_id, ids: check_in.start_check_in(
+        database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON),
+    "not_due": lambda database, user_id, plan_id, ids: database.execute(
+        "UPDATE workouts SET status = 'done' WHERE id = ?", (ids["tue"],)),
+    "adjusted_tonight": lambda database, user_id, plan_id, ids: save_adjustment(
+        database, user_id, plan_id, "nightly", WEDNESDAY_NOON - timedelta(hours=1)),
+    "plan_building": lambda database, user_id, plan_id, ids: plan_generation_runs.start_run(
+        database, user_id, {}, WEDNESDAY_NOON),
+    "pace_change_running": lambda database, user_id, plan_id, ids: database.execute(
+        "INSERT INTO pace_changes (id, user_id, plan_id, status, progression, created_at, updated_at)"
+        " VALUES (?, ?, ?, 'running', 'habit', ?, ?)",
+        (new_id(), user_id, plan_id, utc_stamp(WEDNESDAY_NOON), utc_stamp(WEDNESDAY_NOON))),
+}
+# Each refusal against the one after it: the first one set up wins.
+START_REFUSAL_PAIRS = [("running", "plan_building"), ("not_due", "adjusted_tonight"),
+                       ("adjusted_tonight", "plan_building"), ("plan_building", "pace_change_running")]
+
+
+@pytest.mark.parametrize("first, second", START_REFUSAL_PAIRS, ids=[f"{a}-before-{b}" for a, b in START_REFUSAL_PAIRS])
+def test_when_two_refusals_hold_a_check_in_gets_the_same_one_as_before(backend_db, first, second):
+    # [A2] The shared "which coach job is running" read keeps the check-in's refusal order; nothing new is started.
+    database, user_id, plan_id, ids = _seeded(backend_db)
+    START_REFUSALS[first](database, user_id, plan_id, ids)
+    START_REFUSALS[second](database, user_id, plan_id, ids)
+    before = database.execute("SELECT id FROM check_ins")
+
+    assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON) == (None, first)
+    assert database.execute("SELECT id FROM check_ins") == before
+
+
+def test_only_one_of_two_check_ins_started_at_the_same_moment_runs(backend_db, monkeypatch):
+    # [A3] Both pass the "already running" read; the insert that returns its id lets only the first row in.
+    database, user_id, _, _ = _seeded(backend_db)
+    no_job_seen_running(monkeypatch, check_in)
+    misses = check_in._missed_runs(database, user_id, read_active_plan(database, user_id)["id"], WEDNESDAY,
+                                   WEDNESDAY_NOON)
+    monkeypatch.setattr(check_in, "_missed_runs", lambda *args, **kwargs: misses)  # both read before either saved
+
+    first = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+    second = check_in.start_check_in(database, user_id, "injury", WEDNESDAY, WEDNESDAY_NOON)
+
+    assert (bool(first[0]), first[1], second) == (True, None, (None, "running"))
+    assert database.execute("SELECT id FROM check_ins") == [{"id": first[0]}]
 
 
 def test_a_check_in_stuck_past_the_worker_limit_fails_and_no_longer_blocks_a_new_one(backend_db):

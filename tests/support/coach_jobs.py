@@ -29,3 +29,15 @@ def coros_sync_down(monkeypatch) -> None:
         raise ConnectionError("teamapi.coros.com unreachable")
 
     monkeypatch.setattr(calendar_sync, "sync_calendar", coros_down)
+
+
+def no_job_seen_running(monkeypatch, module) -> None:
+    """`module`'s start (check_in or pace_change) reads no coach job as running, as when two starts read at the same
+    moment: only the one-running index can then refuse the second."""
+    real = module.read_coach_state
+
+    def nothing_running(*args, **kwargs):
+        state = real(*args, **kwargs)
+        return dict(state, jobs={code: False for code in state["jobs"]})
+
+    monkeypatch.setattr(module, "read_coach_state", nothing_running)
