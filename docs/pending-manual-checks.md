@@ -443,3 +443,8 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 2. [ ] **Tap asks iOS.** Tap the note: iOS asks to allow notifications. Allow: the note goes, and the next run day's reminder reaches both phones.
 3. [ ] **Refused.** On phone 2, turn Cadence's notifications off in iPhone Settings, come back: the note says to open Settings, and a tap opens iPhone Settings on Cadence. Turn them on, come back: the note goes and the reminder reaches phone 2 again.
 4. [ ] **Reminder off.** Switch the reminder off: no note, whatever iOS allows.
+
+## Strength session length
+
+1. [ ] **The time estimate holds.** Do the first real 20-min GM2 session with a stopwatch, from the first exercise's set-up to the last set's rest. If it's well off 20 min, tune `STRENGTH_SECONDS_PER_REP` and `STRENGTH_SETUP_S_PER_EXERCISE` in `backend/plan_validation.py` (the coach gets the same figures).
+2. [ ] **Changing it on Plan.** On an iPhone and the Duo outer screen, the `Strength · N · M min` pill fits beside Pause without squeezing the goal title. Open it, pick another length, Save: Plan's note says `Sessions are M min from <day>.`, and a few minutes later `SELECT scheduled_date, session_minutes FROM strength_workouts WHERE user_id = '<her user id>' AND status = 'planned' ORDER BY scheduled_date` shows the new length from that day on (tomorrow's day stays as it was once it was sent at 22:00).

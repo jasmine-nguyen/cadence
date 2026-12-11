@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 
 from backend import db, plan_generation_runs
 from backend.plan_generation_runs import utc_stamp
+from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from backend.workout_steps import heart_rate_bands
 
 CREATED_AT = "2026-11-19T10:00:00+00:00"
@@ -139,13 +140,23 @@ def workout_row(
 
 
 def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs and glutes", plan_json=None,
-                         status="planned", strength_id=None):
-    """A strength_workouts row (`plan_json`: the GM2 workout in speediance-cli's plan format, or None)."""
+                         status="planned", strength_id=None, session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES):
+    """A strength_workouts row (`plan_json`: the GM2 workout in speediance-cli's plan format, or None, written for
+    `session_minutes`)."""
     return (
         "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, plan_json,"
-        " status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " status, created_at, session_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (strength_id or new_id(), user_id, plan_id, day, focus, title, "Keeps her legs strong for running.",
-         plan_json, status, CREATED_AT),
+         plan_json, status, CREATED_AT, session_minutes),
+    )
+
+
+def strength_push_row(user_id, strength_workout_id, day, status="sent"):
+    """A strength_pushes row: the day's workout (version 1) sent to the GM2 the evening before."""
+    return (
+        "INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+        " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
+        (new_id(), user_id, strength_workout_id, day, f"Cadence · {day} · Legs", status, f"{day}T00:00:00+00:00"),
     )
 
 

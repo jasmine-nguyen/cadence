@@ -28,24 +28,33 @@ def read_strength_days(database: Database, user_id: str, plan_id: str, first_day
     return database.execute(sql, (user_id, plan_id, first_day, last_day, *statuses))
 
 
+def plan_session_minutes_sql(plan_sql: str) -> str:
+    """The plan's strength session length (`plans.strength_session_minutes`) as a subquery."""
+    return f"(SELECT strength_session_minutes FROM plans WHERE id = {plan_sql})"
+
+
 def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
-    """The plan_json of the plan's newest live strength day of a focus with exercises (NULL with none): a replaced
-    day's workout is never reused."""
+    """The plan_json of the plan's newest live strength day of a focus with exercises written for the plan's session
+    length (NULL with none): a replaced day's workout, or one for another length, is never reused. `plan_sql` is
+    used twice, so a `?` there takes the plan id twice."""
     return ("(SELECT newest.plan_json FROM strength_workouts newest"
             f" WHERE newest.plan_id = {plan_sql} AND newest.focus = {focus_sql}"
             " AND newest.plan_json IS NOT NULL AND newest.status != 'replaced'"
+            f" AND newest.session_minutes = {plan_session_minutes_sql(plan_sql)}"
             " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)")
 
 
 def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title: str, why_today: str,
                         created_at: str, status_sql: str = "'planned'", status_args: tuple = ()) -> tuple[str, tuple]:
-    """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus (none yet: no
-    exercises, as on a new plan's days). `status_sql` (with `status_args`) may be a guard expression that is NULL,
-    failing its batch, when the day can't be saved."""
+    """One new strength day's INSERT, with a copy of the plan's newest live workout of its focus at the plan's session
+    length (none yet: no exercises, as on a new plan's days). `status_sql` (with `status_args`) may be a guard
+    expression that is NULL, failing its batch, when the day can't be saved."""
     return (
         "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
-        f" created_at, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?, {newest_focus_workout_sql('?', '?')})",
-        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id, focus),
+        f" created_at, session_minutes, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?,"
+        f" {plan_session_minutes_sql('?')}, {newest_focus_workout_sql('?', '?')})",
+        (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id,
+         plan_id, focus, plan_id),
     )
 
 
@@ -65,8 +74,25 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
             (user_id, plan_id, *run_days, *near, *seen_keys))
 
 
-# A plan's strength days still to send that have no exercises yet: the plan-build Lambda writes them.
-WITHOUT_EXERCISES_SQL = "plan_id = ? AND status = 'planned' AND plan_json IS NULL"
+def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
+    """A WHERE condition over `strength_workouts` matching the plan's planned days that need a GM2 workout: no
+    exercises yet, or, from `rewrite_from` (ISO), exercises written for another session length than the plan's, on a
+    date nothing was sent to the GM2 for yet. Until a workout is stored a day keeps its old one. Done, past and sent
+    days are never rewritten."""
+    return ("plan_id = ? AND status = 'planned' AND (plan_json IS NULL OR (session_minutes !="
+            f" {plan_session_minutes_sql('strength_workouts.plan_id')} AND scheduled_date >= ?"
+            " AND NOT EXISTS (SELECT 1 FROM strength_pushes sent WHERE sent.user_id = strength_workouts.user_id"
+            " AND sent.scheduled_date = strength_workouts.scheduled_date)))", (plan_id, rewrite_from))
+
+
+def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
+    """An UPDATE giving each day `needs_workout_where` matches a copy of the plan's newest live workout of its focus at
+    the plan's session length, when there is one (no paid call); a day with no copy keeps what it has."""
+    needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
+    copy_sql = newest_focus_workout_sql("strength_workouts.plan_id", "strength_workouts.focus")
+    return ("UPDATE strength_workouts SET"
+            f" session_minutes = {plan_session_minutes_sql('strength_workouts.plan_id')}, plan_json = {copy_sql}"
+            f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args)
 
 
 

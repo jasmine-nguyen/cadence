@@ -14,6 +14,7 @@ import {
   pausePlan,
   postFeedback,
   rescheduleWorkout,
+  setStrengthDays,
   resumePlan,
   savePushToken,
   ServerError,
@@ -128,7 +129,15 @@ test('other calls refresh the login once and retry a 401', async () => {
 const planGenerationBody = {
   profile: { age: 34, sex: 'female' as const },
   background: { ability: 'new' as const, runsPerWeekNow: 2, injuries: ['knee' as const] },
-  goal: { type: '5k' as const, runDays: 4, strengthDays: 0, progression: 'habit' as const, maxRunMin: 45, targetDate: '2027-03-07' },
+  goal: {
+    type: '5k' as const,
+    runDays: 4,
+    strengthDays: 0,
+    progression: 'habit' as const,
+    maxRunMin: 45,
+    targetDate: '2027-03-07',
+    strengthSessionMinutes: 30,
+  },
 };
 
 // Pause, Resume and Build my plan reach the real plan with her login, and return the server's reply as is.
@@ -147,6 +156,9 @@ test.each([
   // Plan's pace change and its progress.
   ['changePlanPace', () => changePlanPace('habit', null), '/plan/pace', 'POST', { progression: 'habit', maxRunMin: null }],
   ['fetchPaceChange', () => fetchPaceChange(), '/plan/pace', undefined, undefined],
+  // Plan's Strength sheet saves the days a week and the session length together.
+  ['setStrengthDays', () => setStrengthDays(2, 20), '/plan/strength-days', 'POST',
+    { strengthDays: 2, sessionMinutes: 20 }],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
   const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
   const fake = replyWith(200, reply);

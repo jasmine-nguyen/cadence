@@ -177,8 +177,9 @@ then rerun the nightly check after 22:00 and before midnight Melbourne, as below
 
 `run_nightly: strength push failed (no exercises for tomorrow)` means the plan build's strength call failed or ran
 out of time (or, for days she added in the app, the exercises job did). From the Mac (with the Turso keys and
-`CLAUDE_API_KEY`), fill every planned strength day still without exercises (a focus the plan already has a workout
-for is copied; one paid call per other focus; days that have exercises are left alone):
+`CLAUDE_API_KEY`), fill every planned strength day still without exercises, and rewrite upcoming unsent days written
+for another session length than the plan's (a focus the plan already has a workout for at its length is copied; one
+paid call per other focus; other days are left alone):
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_generation --strength-only --user-id <user id>
@@ -232,7 +233,12 @@ full-body exercises). It sees the shortlist text, each attachment's starting wei
 (`STARTING_WEIGHTS_KG`, cautious defaults she adjusts on the machine; also the ceiling for now) and
 her recovery and cycle summaries. `plan_validation.check_strength_workout` checks the reply (ids,
 weights, 3–10 exercises, 1–5 sets, 1–30 reps, 30–240 s rest, mode 1, the focus, and at most 2 sets
-an exercise and 12 in all on an eased day) and sends a failing one back once. The workout is named
+an exercise and 12 in all on an eased day, and the session length below) and sends a failing one
+back once. The session must fit the plan's length (`plans.strength_session_minutes`: 20, 30 or 45,
+picked in onboarding; older plans 30), estimated in plain code (`estimate_strength_seconds`: 45 s
+set-up per exercise, plus 4 s a rep and each set's rest): at most the length, and at least
+three-quarters of it unless eased. Each strength day records the length its workout was written for
+(`strength_workouts.session_minutes`), and a new day copies only a workout of the plan's length. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
 on those days (`strength_workouts.plan_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
@@ -242,7 +248,7 @@ the machine the night before (see "Nightly push to the GM2"). Print a sample to 
 .venv/bin/python -m backend.strength_generation --user-id <user id> --focus upper_core --speediance-dry-run
 ```
 
-`--ease-off` forces an eased session. `--speediance-dry-run` passes it through
+`--minutes 20|30|45` sets the session's length (default 30). `--ease-off` forces an eased session. `--speediance-dry-run` passes it through
 `speediance-cli push --dry-run` (creates nothing) and prints only whether the tool accepted it.
 
 ## Import gotcha

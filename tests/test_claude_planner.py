@@ -50,7 +50,8 @@ def test_new_plan_request_carries_the_coaching_rules_and_the_plan_shape_and_fenc
     user = request["messages"][0]["content"]
     assert user.count("<plan_request>") == 1 and user.count("</plan_request>") == 1
     block = tagged_block(user, "plan_request")
-    assert json.loads(block) == PLAN_GOAL
+    # The strength session length is the strength coach's only.
+    assert json.loads(block) == {key: value for key, value in PLAN_GOAL.items() if key != "strength_session_minutes"}
 
 
 NIGHT = {

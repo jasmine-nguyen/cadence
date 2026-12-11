@@ -24,3 +24,12 @@ export function runDayChoices(): DayChoice[] {
 export function strengthDayChoices(runDays: number): DayChoice[] {
   return choices(0, MAX_TRAINING_DAYS - runDays);
 }
+
+/** A strength session's length in minutes (`STRENGTH_SESSION_MINUTES` in `backend/weekly_split.py`). */
+const STRENGTH_SESSION_MINUTES = [20, 30, 45];
+export const DEFAULT_STRENGTH_SESSION_MINUTES = 30;
+
+/** Strength session lengths: "20 min", "30 min", "45 min". */
+export function sessionMinuteChoices(): DayChoice[] {
+  return STRENGTH_SESSION_MINUTES.map((n) => ({ value: String(n), label: `${n} min` }));
+}

@@ -39,11 +39,11 @@ const mockFetch = fetchPlanGeneration as jest.MockedFunction<typeof fetchPlanGen
 const mockEstimate = fetchGoalDateEstimate as jest.MockedFunction<typeof fetchGoalDateEstimate>;
 
 // Her answers become the server's request: blank numbers left out, "3+" sent as 3, "None" as no injuries,
-// the strength days she chose, her pace and run cap (Balanced with no cap when unanswered) and her goal date
-// (null when unpicked: the goal's default length).
+// the strength days she chose, her pace and run cap (Balanced with no cap when unanswered), her goal date
+// (null when unpicked: the goal's default length) and the strength session length (30 min unless she picked one).
 test.each([
   [
-    'blank weight and height, 3+ runs, no injuries, no pace or cap',
+    'blank weight and height, 3+ runs, no injuries, no pace, cap or session length',
     onboarding,
     {
       profile: { age: 34, sex: 'female' },
@@ -55,11 +55,12 @@ test.each([
         progression: 'balanced',
         maxRunMin: null,
         targetDate: null,
+        strengthSessionMinutes: 30,
       },
     },
   ],
   [
-    'every number filled, no runs now, two injuries, habit capped at 45 min',
+    'every number filled, no runs now, two injuries, habit capped at 45 min, 45-min sessions',
     {
       step: 3,
       profile: { age: 41, weight: 64.5, height: 165, sex: 'na' },
@@ -69,6 +70,7 @@ test.each([
         targetDate: '2027-03-01',
         runDaysPerWeek: 3,
         strengthDaysPerWeek: 0,
+        strengthSessionMinutes: 45,
         progression: 'habit',
         maxRunMin: 45,
       },
@@ -83,6 +85,7 @@ test.each([
         progression: 'habit',
         maxRunMin: 45,
         targetDate: '2027-03-01',
+        strengthSessionMinutes: 45,
       },
     },
   ],
