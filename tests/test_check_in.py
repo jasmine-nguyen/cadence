@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import check_in, plan_generation_runs
+from backend.exercise_catalog import refresh_exercise_catalog
 from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import plan_week, read_active_plan
 from tests.support.core_rows import (
@@ -25,6 +26,7 @@ from tests.support.coach_jobs import (
 )
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
+from tests.support.strength_replies import LIBRARY, OWNED
 
 EASY_STEPS = json.dumps(easy_run_steps(30))
 
@@ -738,6 +740,53 @@ def test_the_week_a_restart_week_adds_at_the_end_gets_her_strength_day_off_the_r
                              " WHERE plan_id = ? AND scheduled_date >= '2026-12-14'", (plan_id,))
     assert [tuple(row.values()) for row in added] == [("2026-12-15", "upper_core", "planned", "upper saved")]
     assert len(client.calls) == 1
+
+
+def test_on_a_plan_resumed_past_its_goal_date_the_strength_day_goes_in_the_week_the_shift_adds_at_its_end(
+        backend_db, monkeypatch):
+    # A resume moved her runs past the goal date (Sun 13 Dec): the plan's last week is 14-20 Dec. A 1-week shift
+    # moves those runs to 21 and 23 Dec, so the week the shift adds at the plan's end is 21-27 Dec: that's where her
+    # one strength day a week goes (the AGENTS.md rule: "the weeks added at the plan's end").
+    database, user_id, plan_id, _ = _seeded(backend_db, weeks_total=4, target_date="2026-12-13",
+                                            strength_days_per_week=1)
+    _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07", "2026-12-14", "2026-12-16")
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-11-17", focus="upper_core",
+                                         title="Upper body & core strength", plan_json="upper saved", status="done")])
+    FakeCorosCalendar().install(monkeypatch)
+    client = FakeClient(text=_shift_reply(7, easy_run_workout(date(2026, 11, 30), 3, 15),
+                                          easy_run_workout(date(2026, 12, 3), 3, 15)))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert job_status(database, "check_ins", check_in_id) == "done"
+    last_week = database.execute("SELECT scheduled_date FROM strength_workouts WHERE plan_id = ?"
+                                 " AND scheduled_date BETWEEN '2026-12-21' AND '2026-12-27'", (plan_id,))
+    assert len(last_week) == 1, last_week
+
+
+def test_a_strength_coach_failure_after_a_restart_week_shift_still_ends_the_check_in_done_with_the_shift_saved(
+        backend_db, monkeypatch, capsys):
+    # No upper/core workout saved to copy: the added week's strength day asks the strength coach, whose replies
+    # don't parse. The shift is saved and the check-in still ends done; the day waits for --strength-only.
+    database, user_id, plan_id, _ = _seeded(backend_db, weeks_total=4, target_date="2026-12-13",
+                                            strength_days_per_week=1)
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, WEDNESDAY_NOON)
+    _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07")
+    FakeCorosCalendar().install(monkeypatch)
+    client = FakeClient(texts=[_shift_reply(7, easy_run_workout(date(2026, 11, 30), 3, 15),
+                                            easy_run_workout(date(2026, 12, 3), 3, 15)), "not a workout"])
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert job_status(database, "check_ins", check_in_id) == "done"
+    assert read_active_plan(database, user_id)["target_date"] == "2026-12-20"
+    added = database.execute("SELECT scheduled_date, plan_json FROM strength_workouts WHERE plan_id = ?"
+                             " AND scheduled_date >= '2026-12-14'", (plan_id,))
+    assert [(row["scheduled_date"], row["plan_json"]) for row in added] == [("2026-12-15", None)]
+    assert len(client.calls) > 1  # the strength coach was asked for it
+    assert "busy" not in capsys.readouterr().err
 
 
 def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend_db, monkeypatch):

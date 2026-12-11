@@ -20,9 +20,9 @@ from datetime import date, datetime, timedelta, timezone
 from backend import plan_generation_runs
 from backend.db import Database
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
-from backend.plan_overview import coach_job_refusal, read_coach_state
+from backend.plan_overview import coach_job_refusal, last_plan_day, read_coach_state
 from backend.planned_workouts import (
-    EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, plan_week_start, planner_workout_insert,
+    EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, planner_workout_insert,
     read_active_plan, read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
 from backend.strength_schedule import added_weeks_strength_statements
@@ -172,9 +172,9 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
     statements += [("INSERT INTO plan_weeks (plan_id, week, title) VALUES (?, ?, 'Restart week')",
                     (plan["id"], first_week + offset)) for offset in range(weeks)]
     statements.append(move_goal_date_statement(plan["id"], weeks, new_target))
-    # Last, after the change's clash guards: the weeks added at the plan's end get her strength days a week.
-    first_added = plan_week_start(date.fromisoformat(plan["start_date"]),
-                                  date.fromisoformat(plan["target_date"])) + timedelta(weeks=1)
+    # Last, after the change's clash guards: the weeks added at the plan's end get her strength days a week. Its end
+    # is its last run week's Sunday, read before the shift: a resumed plan's runs may go past its goal date.
+    first_added = last_plan_day(database, plan) + timedelta(days=1)
     held = {date.fromisoformat(day) for day in [*shifted_dates, *(w["date"] for w in restart_workouts)]}
     return statements + added_weeks_strength_statements(database, user_id, plan, first_added,
                                                         first_added + timedelta(days=shift - 1), held, stamp)
