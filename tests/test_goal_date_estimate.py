@@ -145,3 +145,24 @@ def test_no_goal_date_always_fits_even_when_the_pace_never_gets_there(monkeypatc
     _pinned(monkeypatch, {"habit": None, "balanced": None, "goal_date": None})
     estimate = estimate_ready_date(sample_goal(target_date=None))
     assert (estimate["ready_by"], estimate["fits"], estimate["weeks_late"]) == (None, True, 0)
+
+
+# [A5] The pace sheet's guide mid-plan (a plan from Mon 16 Nov, real goal levels: 5K = 90 running minutes): the first
+# re-planned week rises once from this week's minutes unless the plan's own week number makes it a deload, she's
+# ready the week after reaching the level, a goal date on that Sunday fits, and a level never reached is late from
+# the day after the last estimated week. A habit goal has no level: ready in the first re-planned week.
+@pytest.mark.parametrize("goal_type, progression, this_week_min, replan_from, target, expected", [
+    ("5k", "balanced", 90, "2026-11-30", "2026-12-13", (True, 0, "2026-12-13")),   # week 3 → 99: ready week 4
+    ("5k", "balanced", 90, "2026-11-30", "2026-12-12", (False, 1, "2026-12-13")),  # a day short: a week late
+    ("5k", "balanced", 85, "2026-12-07", "2026-12-20", (False, 1, "2026-12-27")),  # week 4 deloads: 85 held
+    ("5k", "goal_date", 85, "2026-12-07", "2026-12-20", (True, 0, "2026-12-20")),  # deloads only in week 5
+    ("habit", "habit", 10, "2026-12-14", "2026-12-20", (True, 0, "2026-12-20")),
+    ("5k", "balanced", 0, "2026-11-30", "2027-01-31", (False, 18, None)),  # never: late to 31 May 2027
+])
+def test_a_pace_change_estimate_rises_from_this_weeks_minutes_in_the_plans_own_weeks(
+        goal_type, progression, this_week_min, replan_from, target, expected):
+    plan = {"start_date": "2026-11-16", "target_date": target}
+    estimate = goal_date_estimate.estimate_pace_change(
+        plan, goal_type, this_week_min, date.fromisoformat(replan_from), progression)
+    assert (estimate["fits"], estimate["weeks_late"], estimate["ready_by"]) == expected
+

@@ -22,7 +22,7 @@ beforeEach(() => {
   mockEstimate.mockResolvedValue({ hasGoalDate: false });
 });
 
-function renderSheet(progression: Progression, maxRunMin: number | null, onSave = jest.fn()) {
+function renderSheet(progression: Progression, maxRunMin: number | null, onSave = jest.fn(), startVisible = true) {
   const sheet = (visible: boolean) => (
     <PlanPaceSheet
       visible={visible}
@@ -34,7 +34,7 @@ function renderSheet(progression: Progression, maxRunMin: number | null, onSave 
   );
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
-    tree = TestRenderer.create(sheet(true));
+    tree = TestRenderer.create(sheet(startVisible));
   });
   const pickPace = (title: string) =>
     act(() => tree.root.findAllByType(OptionCard).find((c) => c.props.title === title)!.props.onPress());
@@ -44,7 +44,8 @@ function renderSheet(progression: Progression, maxRunMin: number | null, onSave 
     act(() => tree.update(sheet(false)));
     act(() => tree.update(sheet(true)));
   };
-  return { tree, pickPace, pickCap, save, reopen, onSave };
+  const open = () => act(() => tree.update(sheet(true)));
+  return { tree, pickPace, pickCap, save, reopen, open, onSave };
 }
 
 // [A1] The sheet opens on the plan's own pace and cap; Change pace is off until she changes one.
@@ -95,6 +96,7 @@ test.each([
   // [case, `POST /plan/pace/estimate` reply for the picked pace (or a failure), line shown (null: none)]
   ['on track', { hasGoalDate: true, fits: true, weeksLate: 0, readyBy: '2027-03-14' }, 'Still on track for your goal date'],
   ['3 weeks late', { hasGoalDate: true, fits: false, weeksLate: 3, readyBy: '2027-04-04' }, 'About 3 weeks after your goal date'],
+  ['1 week late', { hasGoalDate: true, fits: false, weeksLate: 1, readyBy: '2027-03-21' }, 'About 1 week after your goal date'],
   ['no goal date', { hasGoalDate: false }, null],
   ['the read failed', new ServerError(503), null],
 ] as const)('the pace sheet goal-date line: %s', async (_case, reply, line) => {
@@ -112,4 +114,40 @@ test.each([
   expect(mockEstimate).toHaveBeenLastCalledWith('habit');
   if (line) expect(shownText(tree)).toContain(line);
   else expect(shownText(tree)).not.toMatch(/goal date/);
+});
+
+// [A6] The closed sheet asks the server nothing; opening it asks for the plan's own pace.
+test('the goal-date guide is asked for only while the sheet is open', async () => {
+  const { open } = renderSheet('balanced', null, jest.fn(), false);
+  await act(async () => {});
+  expect(mockEstimate).not.toHaveBeenCalled();
+  open();
+  await act(async () => {});
+  expect(mockEstimate).toHaveBeenCalledTimes(1);
+  expect(mockEstimate).toHaveBeenCalledWith('balanced');
+});
+
+// [A7] While a new pick's guide loads, the previous pick's line is hidden, and a slow reply for an earlier pick never
+// replaces the newest pick's line.
+test('the goal-date line always belongs to the pace picked now', async () => {
+  const shownText = (tree: TestRenderer.ReactTestRenderer) => JSON.stringify(tree.toJSON());
+  mockEstimate.mockResolvedValue({ hasGoalDate: true, fits: true, weeksLate: 0, readyBy: '2027-03-14' });
+  const { tree, pickPace } = renderSheet('balanced', null);
+  await act(async () => {});
+  expect(shownText(tree)).toContain('Still on track for your goal date');
+
+  let answerGently!: (reply: PaceEstimate) => void;
+  mockEstimate.mockReturnValueOnce(new Promise((resolve) => { answerGently = resolve; }));
+  pickPace('Go gently');
+  await act(async () => {});
+  expect(shownText(tree)).not.toMatch(/goal date/); // Balanced's line isn't Go gently's
+
+  mockEstimate.mockResolvedValueOnce({ hasGoalDate: true, fits: false, weeksLate: 2, readyBy: '2027-03-28' });
+  pickPace('Balanced');
+  await act(async () => {});
+  expect(shownText(tree)).toContain('About 2 weeks after your goal date');
+
+  await act(async () => answerGently({ hasGoalDate: true, fits: true, weeksLate: 0, readyBy: '2027-03-14' }));
+  expect(shownText(tree)).toContain('About 2 weeks after your goal date');
+  expect(shownText(tree)).not.toContain('Still on track');
 });
