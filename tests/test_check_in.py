@@ -765,28 +765,40 @@ def test_on_a_plan_resumed_past_its_goal_date_the_strength_day_goes_in_the_week_
     assert len(last_week) == 1, last_week
 
 
-def test_a_strength_coach_failure_after_a_restart_week_shift_still_ends_the_check_in_done_with_the_shift_saved(
-        backend_db, monkeypatch, capsys):
-    # No upper/core workout saved to copy: the added week's strength day asks the strength coach, whose replies
-    # don't parse. The shift is saved and the check-in still ends done; the day waits for --strength-only.
+@pytest.mark.parametrize("fill_starts", [True, False], ids=["fill_job_started", "fill_job_cannot_start"])
+def test_an_added_week_strength_day_with_no_workout_to_copy_starts_the_fill_job_and_the_check_in_ends_done(
+        backend_db, monkeypatch, capsys, fill_starts):
+    # No upper/core workout saved to copy: the added week's strength day gets its exercises from the fill job's own
+    # run, never in this one. The shift is saved and the check-in ends done even when that job can't start (the day
+    # then waits for --strength-only).
     database, user_id, plan_id, _ = _seeded(backend_db, weeks_total=4, target_date="2026-12-13",
                                             strength_days_per_week=1)
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, WEDNESDAY_NOON)
     _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07")
     FakeCorosCalendar().install(monkeypatch)
     client = FakeClient(texts=[_shift_reply(7, easy_run_workout(date(2026, 11, 30), 3, 15),
-                                            easy_run_workout(date(2026, 12, 3), 3, 15)), "not a workout"])
+                                            easy_run_workout(date(2026, 12, 3), 3, 15))])
+    fills = []
+
+    def start_fill(id_):
+        if not fill_starts:
+            raise ConnectionError("lambda unreachable")
+        fills.append(id_)
+
     check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
 
-    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client, start_strength_fill=start_fill)
 
     assert job_status(database, "check_ins", check_in_id) == "done"
     assert read_active_plan(database, user_id)["target_date"] == "2026-12-20"
     added = database.execute("SELECT scheduled_date, plan_json FROM strength_workouts WHERE plan_id = ?"
                              " AND scheduled_date >= '2026-12-14'", (plan_id,))
     assert [(row["scheduled_date"], row["plan_json"]) for row in added] == [("2026-12-15", None)]
-    assert len(client.calls) > 1  # the strength coach was asked for it
-    assert "busy" not in capsys.readouterr().err
+    assert len(client.calls) == 1  # the check-in's coach only
+    assert fills == ([plan_id] if fill_starts else [])
+    err = capsys.readouterr().err
+    assert ("--strength-only fills them" in err) is not fill_starts
+    assert "busy" not in err
 
 
 def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend_db, monkeypatch):

@@ -110,7 +110,6 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
 
 def test_a_run_landing_on_a_new_strength_day_while_it_saves_refuses_the_change_and_saves_nothing(
         backend_db, monkeypatch):
-    
     database = backend_db[0]
     user_id, plan_id = _seed(database)
     before = (_strength(database, plan_id), _saved_count(database, plan_id))

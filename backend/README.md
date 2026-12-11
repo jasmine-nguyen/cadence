@@ -799,9 +799,10 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   `plans.target_date` and `weeks_total` moved, and the weeks added at the plan's end get her strength days a week
   (`strength_schedule.added_weeks_strength_statements`, shared with the pace change: `plan_strength_change`'s
   placement around the save's own runs, after the save's clash guards, each day copying the plan's newest workout
-  of its focus at her length). A day still without a workout is written by the worker after the sync
-  (`plan_generation.write_strength_workouts`, the strength coach once per focus; a failure prints one line, still
-  done, and `--strength-only` fills it). Whole weeks only, so every weekday keeps its runs and rest days;
+  of its focus at her length). A day still without a workout starts the exercise-writing job on its own run after
+  the sync (`{"strength_fill_plan_id": ...}` through the worker's `start_strength_fill`, as the app's strength-day
+  change does: its own 15 minutes, not what's left of the coach call's); one that can't start prints one line, still
+  done, and `--strength-only` fills it. Whole weeks only, so every weekday keeps its runs and rest days;
   a run that would land on a day she already skipped is dropped (check-ins only: resume moves every run). After an injury, runs from
   `restart_from` aren't held to the injury rules: they move behind the easy restart weeks. It doesn't hold the night: the nightly check still
   asks the coach when the night is flagged (recovery, cycle, a miss or skip) and sees the changed plan.
@@ -844,8 +845,8 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
   outside the one-run-a-day index), then, with a moved goal date, the added weeks' strength days
   (`added_weeks_strength_statements`, as a check-in's restart weeks). A plan that hasn't started yet is re-planned
   from its first day, with its first week as planned as her level.
-  Then COROS is synced (a failure still ends done), and any added strength day still without a workout is written
-  (`write_strength_workouts`, as a check-in's). Strength days already saved stay on their dates. Like a check-in, it
+  Then COROS is synced (a failure still ends done), and any added strength day still without a workout starts the
+  exercise-writing job on its own run, as a check-in's does. Strength days already saved stay on their dates. Like a check-in, it
   doesn't stop that night's coach.
 - Shared with check-ins: the start check (`plan_overview.read_coach_state`, one read of the active plan and every
   coach job's running flag; `coach_job_refusal` picks the refusal, the plan build's start uses it too) and the worker

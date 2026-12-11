@@ -271,7 +271,8 @@ def _shifted_last_day(situation: dict, shift: int) -> str:
     return (date.fromisoformat(situation["last_day"]) + timedelta(days=shift)).isoformat()
 
 
-def run_pace_change(database: Database, secrets: dict, pace_change_id: str, today: date, client=None) -> None:
+def run_pace_change(database: Database, secrets: dict, pace_change_id: str, today: date, client=None,
+                    start_strength_fill=None) -> None:
     """The worker: ask the coach for the weeks ahead at the new pace, save its checked re-plan and update the watch
     (`plan_generation_runs.run_coach_job`'s shared steps). Output is fixed text plus the id."""
     workout_ids: list[str] = []  # the planned runs the re-plan replaces, read with the situation
@@ -291,4 +292,5 @@ def run_pace_change(database: Database, secrets: dict, pace_change_id: str, toda
         f"pace change {pace_change_id}", today, client,
         plan_generation_runs.CoachJobSteps(
             prepare=prepare, ask=lambda planner, situation: planner.change_pace(situation), reply_key="plan",
-            statements=statements))
+            statements=statements),
+        start_strength_fill=start_strength_fill)

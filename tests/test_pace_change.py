@@ -115,8 +115,9 @@ def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_a
 
 
 # A week the goal-date move adds gets her strength days a week, like every other plan week: a copy of the plan's
-# workout of its focus at her session length when there is one (no paid call), else the strength coach writes it once.
-@pytest.mark.parametrize("saved_workout", [True, False], ids=["copied", "written_by_the_strength_coach"])
+# workout of its focus at her session length when there is one (no paid call), else the exercise-writing job starts
+# on its own run (its own time, not what's left of the coach call's).
+@pytest.mark.parametrize("saved_workout", [True, False], ids=["copied", "left_for_the_fill_job"])
 def test_a_pace_change_that_moves_the_goal_date_gives_the_added_week_her_strength_days_with_a_workout(
         backend_db, monkeypatch, saved_workout):
     database, user_id, plan_id, ids, strength_id = _seeded(backend_db)
@@ -125,10 +126,12 @@ def test_a_pace_change_that_moves_the_goal_date_gives_the_added_week_her_strengt
     if saved_workout:
         database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = ?", (upper_workout, strength_id))
     FakeCorosCalendar().install(monkeypatch)
-    client = FakeClient(texts=[json.dumps(_gentler_reply()), json.dumps(sample_upper_core_reply())])
+    client = FakeClient(texts=[json.dumps(_gentler_reply())])
+    fills = []
 
     pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
-    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client,
+                                start_strength_fill=fills.append)
 
     assert job_status(database, "pace_changes", pace_change_id) == "done"
     # The added week (Mon 14 to Sun 20 Dec) runs Mon, Wed, Fri and Sun: its one strength day goes on the first free
@@ -138,12 +141,11 @@ def test_a_pace_change_that_moves_the_goal_date_gives_the_added_week_her_strengt
         " WHERE plan_id = ? AND scheduled_date BETWEEN '2026-12-14' AND '2026-12-20'", (plan_id,))
     assert [(r["scheduled_date"], r["focus"], r["title"], r["status"]) for r in added] == [
         ("2026-12-15", "upper_core", "Upper body & core strength", "planned")]
+    assert len(client.calls) == 1  # the pace change only: no strength call in this run
     if saved_workout:
-        assert added[0]["plan_json"] == upper_workout
-        assert len(client.calls) == 1  # the pace change only
+        assert (added[0]["plan_json"], fills) == (upper_workout, [])
     else:
-        assert json.loads(added[0]["plan_json"])["name"] == "Cadence · Upper body and core"
-        assert len(client.calls) == 2  # the pace change, then the strength coach once
+        assert (added[0]["plan_json"], fills) == (None, [plan_id])
 
 
 def _nothing_saved(database, plan_id, ids):

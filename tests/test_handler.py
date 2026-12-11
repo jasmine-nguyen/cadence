@@ -861,6 +861,7 @@ def test_the_plan_build_lambda_runs_the_given_build_for_today_in_melbourne_and_i
 
 def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_lambda_runs_it(backend_db, monkeypatch):
     from backend import check_in
+    from backend import handler as handler_module
     from backend.handler import api_handler, plan_generation_handler
 
     database = backend_db[0]
@@ -883,14 +884,17 @@ def test_a_check_in_starts_on_the_plan_build_lambda_with_only_its_id_and_that_la
                         "Payload": json.dumps({"check_in_id": check_in_id})}]
 
     runs = []
-    monkeypatch.setattr(check_in, "run_check_in", lambda database_, creds, id_, today: runs.append((id_, today)))
+    monkeypatch.setattr(check_in, "run_check_in", lambda database_, creds, id_, today, start_strength_fill: runs.append(
+        (id_, today, start_strength_fill)))
     plan_generation_handler(json.loads(invokes[0]["Payload"]), None)
-    assert runs == [(check_in_id, date.fromisoformat(melbourne_day(0)))]
+    # It can start the exercise-writing job for strength days a goal-date move adds, on its own run.
+    assert runs == [(check_in_id, date.fromisoformat(melbourne_day(0)), handler_module._start_strength_fill)]
 
 
 def test_a_pace_change_starts_on_the_plan_build_lambda_with_only_its_id_and_that_lambda_runs_it(
         backend_db, monkeypatch):
     from backend import pace_change
+    from backend import handler as handler_module
     from backend.handler import api_handler, plan_generation_handler
 
     database = backend_db[0]
@@ -912,9 +916,10 @@ def test_a_pace_change_starts_on_the_plan_build_lambda_with_only_its_id_and_that
     assert invokes == [{"FunctionName": "cadence-plan-generation", "InvocationType": "Event",
                         "Payload": json.dumps({"pace_change_id": pace_change_id})}]
     runs = []
-    monkeypatch.setattr(pace_change, "run_pace_change", lambda database_, creds, id_, today: runs.append((id_, today)))
+    monkeypatch.setattr(pace_change, "run_pace_change", lambda database_, creds, id_, today, start_strength_fill:
+                        runs.append((id_, today, start_strength_fill)))
     plan_generation_handler(json.loads(invokes[0]["Payload"]), None)
-    assert runs == [(pace_change_id, date.fromisoformat(melbourne_day(0)))]
+    assert runs == [(pace_change_id, date.fromisoformat(melbourne_day(0)), handler_module._start_strength_fill)]
 
 
 def test_new_strength_days_start_their_exercises_on_the_plan_build_lambda_with_only_the_plan_id(

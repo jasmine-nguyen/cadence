@@ -312,9 +312,12 @@ def plan_generation_handler(event, context):
     def run_check_in(*args) -> None:
         from backend import check_in  # here: only a check-in loads it
 
-        check_in.run_check_in(*args)
+        check_in.run_check_in(*args, start_strength_fill=_start_strength_fill)
 
-    jobs = (("check_in_id", run_check_in), ("pace_change_id", pace_change.run_pace_change),
+    def run_pace_change(*args) -> None:
+        pace_change.run_pace_change(*args, start_strength_fill=_start_strength_fill)
+
+    jobs = (("check_in_id", run_check_in), ("pace_change_id", run_pace_change),
             ("strength_fill_plan_id", plan_generation.fill_strength_days), ("run_id", plan_generation.run_generation))
     for key, work in jobs:
         id_ = event.get(key) if isinstance(event, dict) else None

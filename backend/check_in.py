@@ -195,7 +195,8 @@ def _todays_unplanned_runs(database: Database, coros, user_id: str, today: date,
     return DayComparison([], extras)
 
 
-def run_check_in(database: Database, secrets: dict, check_in_id: str, today: date, client=None) -> None:
+def run_check_in(database: Database, secrets: dict, check_in_id: str, today: date, client=None,
+                 start_strength_fill=None) -> None:
     """The worker: ask the coach with her reason, save its checked change and update the watch
     (`plan_generation_runs.run_coach_job`'s shared steps). Output is fixed text plus the id, never her reason."""
     from backend.coros_client import CorosSession
@@ -254,7 +255,8 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
         database, secrets, "check_ins", check_in_id, "user_id, plan_id, reason, missed_through", label, today, client,
         plan_generation_runs.CoachJobSteps(
             prepare=prepare, ask=lambda planner, situation: planner.check_in(situation), reply_key="adjustment",
-            statements=statements, is_conflict=is_conflict, after_save=after_save))
+            statements=statements, is_conflict=is_conflict, after_save=after_save),
+        start_strength_fill=start_strength_fill)
 
 
 def _now() -> datetime:

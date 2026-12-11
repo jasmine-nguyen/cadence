@@ -113,7 +113,7 @@ def added_weeks_strength_statements(database: Database, user_id: str, plan: dict
     plan-week Monday) to new_last_day, as statements for that move's save batch: the plan's strength days a week,
     placed as `plan_strength_change` places them around `run_days` (the save's runs, not yet in the database) and
     the runs already saved there, each copying the plan's newest live workout of its focus at the plan's length (none:
-    `plan_generation.write_strength_workouts` writes it). Place them after the save's clash guards, which mustn't
+    the worker starts the fill job, `plan_generation_runs.run_coach_job`). Place them after the save's clash guards, which mustn't
     count them. One read; none with no strength days a week."""
     if not plan["strength_days_per_week"]:
         return []
