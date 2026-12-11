@@ -10,14 +10,8 @@ import { useGoalDateEstimate } from '@/features/onboarding/useGoalDateEstimate';
 import { dayMonth } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
-import {
-  DEFAULT_PROGRESSION,
-  Progression,
-  PROGRESSION_CHOICES,
-  RUN_CAP_CHOICES,
-  runCapChoice,
-  runCapFromChoice,
-} from '@/state/planProgression';
+import { ProgressionCards, RunCapField } from '@/features/PaceChoices';
+import { DEFAULT_PROGRESSION, Progression } from '@/state/planProgression';
 import {
   DEFAULT_STRENGTH_SESSION_MINUTES,
   MAX_TRAINING_DAYS,
@@ -75,8 +69,8 @@ export default function OnboardingStep3() {
     else if (kind === 'faster' && reply?.faster) selectProgression(reply.faster.progression);
     else goalDate.keep();
   };
-  const setRunCap = (value: string) =>
-    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, maxRunMin: runCapFromChoice(value) } }));
+  const setRunCap = (maxRunMin: number | null) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, maxRunMin } }));
 
   const runDays = goal.runDaysPerWeek ?? 4;
   const strengthDays = goal.strengthDaysPerWeek ?? 0;
@@ -118,17 +112,7 @@ export default function OnboardingStep3() {
 
       <View style={styles.section}>
         <FieldLabel label="What matters most right now?" />
-        <View style={styles.choices}>
-          {PROGRESSION_CHOICES.map((p) => (
-            <OptionCard
-              key={p.value}
-              title={p.title}
-              subtitle={p.subtitle}
-              selected={(goal.progression ?? DEFAULT_PROGRESSION) === p.value}
-              onPress={() => selectProgression(p.value)}
-            />
-          ))}
-        </View>
+        <ProgressionCards value={goal.progression ?? DEFAULT_PROGRESSION} onChange={selectProgression} />
       </View>
 
       <View style={styles.fields}>
@@ -185,10 +169,7 @@ export default function OnboardingStep3() {
             />
           </View>
         )}
-        <View>
-          <FieldLabel label="My runs should never be longer than (min)" optional />
-          <SegmentedControl options={RUN_CAP_CHOICES} value={runCapChoice(goal.maxRunMin)} onChange={setRunCap} />
-        </View>
+        <RunCapField value={goal.maxRunMin} onChange={setRunCap} />
       </View>
       {goalDate.reply ? (
         <GoalDateSheet

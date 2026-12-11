@@ -3,12 +3,7 @@ import { mockAppStateChanges } from '@/test-support/appState';
 import { renderHook } from '@/test-support/hooks';
 
 // Focus runs the effect like a mount; unmounting is the blur (its cleanup runs).
-jest.mock('expo-router', () => {
-  const { useEffect } = jest.requireActual('react');
-  return {
-    useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
-  };
-});
+jest.mock('expo-router', () => require('@/test-support/nativeMocks').focusedRouterMock);
 
 const calls: string[] = [];
 const effect = () => {

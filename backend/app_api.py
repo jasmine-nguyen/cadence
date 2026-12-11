@@ -20,16 +20,17 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from backend import account_logins
-from backend import (activity_history, check_in, hold_week, menstrual_cycle, plan_generation_runs, running_shoes,
-                     strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
+from backend import (activity_history, check_in, hold_week, menstrual_cycle, pace_change, plan_generation_runs,
+                     running_shoes, strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
 from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
 from backend.iso_dates import parse_iso_date
-from backend.plan_overview import build_plan_overview
+from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
+from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
 from backend.workout_detail import build_workout, mark_workout_done, skip_workout
 
@@ -43,6 +44,10 @@ def _no_check_in_starter(check_in_id: str) -> None:
 
 def _no_strength_fill_starter(plan_id: str) -> None:
     raise RuntimeError("no strength fill starter")
+
+
+def _no_pace_change_starter(pace_change_id: str) -> None:
+    raise RuntimeError("no pace change starter")
 
 
 def _no_login_checker(service: str, login: dict) -> None:
@@ -67,6 +72,8 @@ class Request:
     creds_key: str = ""  # the secret's CADENCE_CREDS_KEY, which encrypts saved logins
     # Starts the background job that writes a plan's missing strength exercises, for a plan id, likewise.
     start_strength_fill: Callable[[str], None] = _no_strength_fill_starter
+    # Starts the background pace change re-plan for a pace change id, likewise.
+    start_pace_change: Callable[[str], None] = _no_pace_change_starter
 
 
 @dataclass(frozen=True)
@@ -475,11 +482,14 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         return Response(404, {"error": "no profile"})
     if set(account_logins.SERVICES) - account_logins.connected_services(database, user_id).keys():
         return Response(409, {"error": "accounts not connected"})
+    jobs = read_coach_state(database, user_id, now)["jobs"]
+    if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
+        return Response(409, {"error": "pace change running"})
     try:
         plan_generation.check_no_current_plan(database, user_id, goal["start_date"], today)
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
-    if check_in.check_in_running(database, user_id, now):
+    if jobs["check_in_running"]:
         return Response(409, {"error": "check-in running"})
     run_id = plan_generation_runs.start_run(database, user_id, goal, now)
     if run_id is None:
@@ -563,6 +573,60 @@ def post_check_in(database: Database, request: Request) -> Response:
         check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
         return Response(503, {"error": "couldn't start the check-in"})
     return Response(202, {"id": check_in_id, "status": "running"})
+
+
+def post_plan_pace(database: Database, request: Request) -> Response:
+    """Change her active plan's pace from next Monday ({"progression": habit|balanced|goal_date, "maxRunMin": a whole
+    20-180 or null}): start the background re-plan.
+
+    Replies 202 {id, status}; follow it with `GET /plan/pace`. 409 {error, code} when refused, nothing started (codes:
+    `pace_change.start_pace_change`'s). Errors never echo the input."""
+    body = request.body
+    if not isinstance(body, dict) or body.get("progression") not in PROGRESSIONS or "maxRunMin" not in body:
+        return Response(400, {"error": "bad pace"})
+    cap = body["maxRunMin"]
+    if cap is not None and not valid_run_cap(cap):
+        return Response(400, {"error": "bad pace"})
+    user_id, now = request.user_id, datetime.now(timezone.utc)
+    pace_change_id, refusal = pace_change.start_pace_change(
+        database, user_id, body["progression"], cap, _user_today(database, user_id), now)
+    if refusal:
+        return Response(409, {"error": "can't change pace", "code": refusal})
+    try:
+        request.start_pace_change(pace_change_id)
+    except Exception:
+        pace_change.finish_pace_change(database, pace_change_id, "failed", datetime.now(timezone.utc))
+        return Response(503, {"error": "couldn't start the pace change"})
+    return Response(202, {"id": pace_change_id, "status": "running"})
+
+
+def post_plan_pace_estimate(database: Database, request: Request) -> Response:
+    """Whether her active plan at a picked pace ({"progression": habit|balanced|goal_date}) from next Monday still
+    makes its goal date: 200 {hasGoalDate: false}, or {hasGoalDate: true, fits, weeksLate, readyBy (a Sunday, null
+    past 26 weeks)} (`pace_change.estimate_pace`). A guide for Plan's pace sheet: plain code, read-only, no Claude.
+    409 without an active plan. Errors never echo the input."""
+    from backend.planned_workouts import read_active_plan
+
+    body = request.body
+    if not isinstance(body, dict) or body.get("progression") not in PROGRESSIONS:
+        return Response(400, {"error": "bad pace"})
+    user_id = request.user_id
+    plan = read_active_plan(database, user_id)
+    if plan is None:
+        return Response(409, {"error": "no active plan", "code": "no_active_plan"})
+    estimate = pace_change.estimate_pace(database, user_id, plan, body["progression"],
+                                         _user_today(database, user_id))
+    if estimate is None:
+        return Response(200, {"hasGoalDate": False})
+    return Response(200, {"hasGoalDate": True, "fits": estimate["fits"], "weeksLate": estimate["weeks_late"],
+                          "readyBy": estimate["ready_by"]})
+
+
+def get_plan_pace(database: Database, request: Request) -> Response:
+    """Her latest pace change: {id, status: running|done|failed, progression, maxRunMin, fromDate?, before?, after?,
+    goalShiftDays?, newTargetDate?} (`pace_change.latest_pace_change`), or {status: none}."""
+    latest = pace_change.latest_pace_change(database, request.user_id, datetime.now(timezone.utc))
+    return Response(200, latest or {"status": "none"})
 
 
 def post_check_in_dismiss(database: Database, request: Request) -> Response:
@@ -740,6 +804,9 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/pause": post_plan_pause,
     "POST /plan/resume": post_plan_resume,
     "POST /plan/strength-days": post_plan_strength_days,
+    "POST /plan/pace": post_plan_pace,
+    "GET /plan/pace": get_plan_pace,
+    "POST /plan/pace/estimate": post_plan_pace_estimate,
     "POST /plan/hold-week": post_plan_hold_week,
     "POST /workouts/{id}/feedback": post_workout_feedback,
     "POST /workouts/{id}/reschedule": post_workout_reschedule,
@@ -791,11 +858,12 @@ def handle_request(
     check_login: Callable[[str, dict], None] = _no_login_checker,
     creds_key: str = "",
     start_strength_fill: Callable[[str], None] = _no_strength_fill_starter,
+    start_pace_change: Callable[[str], None] = _no_pace_change_starter,
 ) -> Response:
     """Check the login's claims, then run the matching route. `start_plan_generation` starts a background build,
     `start_check_in` a background check-in re-plan, `check_login` tries a COROS or Speediance login live and
     `creds_key` encrypts a saved one; `start_strength_fill` starts the job writing a plan's missing strength
-    exercises."""
+    exercises, and `start_pace_change` a background pace change re-plan."""
     user_id = str(claims.get("sub") or "")
     if not user_id:
         return Response(401, {"error": "not logged in"})
@@ -807,4 +875,4 @@ def handle_request(
         return Response(404, {"error": "not found"})
     route, params = matched
     return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation,
-                                   start_check_in, check_login, creds_key, start_strength_fill))
+                                   start_check_in, check_login, creds_key, start_strength_fill, start_pace_change))

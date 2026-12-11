@@ -35,7 +35,9 @@ import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { StrengthSheet } from '@/features/plan/StrengthSheet';
 import { HOLD_CONFIRM } from '@/features/plan/holdWeekView';
+import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
 import { useHoldWeek } from '@/features/plan/useHoldWeek';
+import { usePaceChange } from '@/features/plan/usePaceChange';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
@@ -75,12 +77,14 @@ export default function Plan() {
   const [headerNote, setHeaderNote] = useTransientNote();
   const strengthDays = useStrengthDays(result.reload, setHeaderNote);
   const holdWeek = useHoldWeek(result.reload, setHeaderNote);
+  const pace = usePaceChange(result.reload, setHeaderNote);
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [strengthOpen, setStrengthOpen] = useState(false);
+  const [paceOpen, setPaceOpen] = useState(false);
   const router = useRouter();
   const openAdded = (id: string) => router.push({ pathname: '/workout', params: { id } });
 
@@ -131,9 +135,9 @@ export default function Plan() {
             <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.weekReloadBanner} />
           </View>
         ) : null}
-        {headerNote ? (
+        {pace.adjusting || headerNote ? (
           <Text variant="meta" color="textSecondary" style={[styles.body, styles.pageColumn, styles.watchNote]}>
-            {headerNote}
+            {pace.adjusting ? 'Your coach is adjusting your plan…' : headerNote}
           </Text>
         ) : null}
         <View style={styles.tabsRow}>
@@ -214,6 +218,11 @@ export default function Plan() {
             {plan && !paused ? (
               <>
                 <HeaderPill
+                  label="Pace"
+                  disabled={pace.busy}
+                  onPress={() => setPaceOpen(true)}
+                />
+                <HeaderPill
                   label={`Strength · ${plan.strengthDaysPerWeek} · ${plan.strengthSessionMinutes} min`}
                   disabled={strengthDays.busy}
                   onPress={() => setStrengthOpen(true)}
@@ -268,14 +277,23 @@ export default function Plan() {
       ) : null}
 
       {plan ? (
-        <StrengthSheet
-          visible={strengthOpen}
-          runDays={plan.runDaysPerWeek}
-          strengthDays={plan.strengthDaysPerWeek}
-          sessionMinutes={plan.strengthSessionMinutes}
-          onDismiss={() => setStrengthOpen(false)}
-          onSave={(count, minutes) => void strengthDays.change(count, minutes)}
-        />
+        <>
+          <StrengthSheet
+            visible={strengthOpen}
+            runDays={plan.runDaysPerWeek}
+            strengthDays={plan.strengthDaysPerWeek}
+            sessionMinutes={plan.strengthSessionMinutes}
+            onDismiss={() => setStrengthOpen(false)}
+            onSave={(count, minutes) => void strengthDays.change(count, minutes)}
+          />
+          <PlanPaceSheet
+            visible={paceOpen}
+            progression={plan.progression}
+            maxRunMin={plan.maxRunMin}
+            onDismiss={() => setPaceOpen(false)}
+            onSave={(progression, maxRunMin) => void pace.change(progression, maxRunMin)}
+          />
+        </>
       ) : null}
 
       <PausePlanSheet
@@ -291,7 +309,7 @@ export default function Plan() {
   );
 }
 
-/** A gold pill in the Plan header (Pause, Strength days): filled while `on`. */
+/** A gold pill in the Plan header (Pause, pace, Strength days): filled while `on`. */
 function HeaderPill({
   label,
   icon,

@@ -116,7 +116,12 @@ export default function Generating() {
     if (!notSynced) void openToday();
   }, [state, notSynced, activateNewPlan, openToday, goal]);
 
-  if (state === 'planExists' || state === 'accountsMissing' || state === 'checkInRunning') {
+  if (
+    state === 'planExists' ||
+    state === 'accountsMissing' ||
+    state === 'checkInRunning' ||
+    state === 'paceChangeRunning'
+  ) {
     return (
       <Screen>
         <ServerLoadState
@@ -128,9 +133,9 @@ export default function Generating() {
                   message: 'Cadence builds one plan at a time. Your current plan is on Today.',
                   action: { label: 'Go to Today', onPress: () => void openToday() },
                 }
-              : state === 'checkInRunning'
+              : state === 'checkInRunning' || state === 'paceChangeRunning'
               ? {
-                  ...SHARED_REFUSALS.checkInRunning,
+                  ...SHARED_REFUSALS[state],
                   action: { label: 'Try again', onPress: () => void retry() },
                 }
               : {

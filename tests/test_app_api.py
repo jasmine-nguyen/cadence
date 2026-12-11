@@ -2633,6 +2633,39 @@ def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_
     assert database.execute("SELECT id FROM plan_generation_runs") == []
 
 
+BUILD_JOB_ROWS = {
+    "check_in": ("INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count,"
+                 " created_at, updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)"),
+    "pace_change": ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, created_at, updated_at)"
+                    " VALUES (?, ?, ?, 'running', 'habit', ?, ?)"),
+}
+
+
+@pytest.mark.parametrize("job, plan_status, error", [
+    ("pace_change", "active", "pace change running"),  # first: its re-plan still holds the old plan's runs
+    ("check_in", "active", "plan exists"),
+    ("check_in", "finished", "check-in running"),
+], ids=["pace_change_before_plan_exists", "plan_exists_before_check_in", "check_in_without_a_plan"])
+def test_a_plan_build_while_another_coach_job_runs_is_refused_in_the_same_order_as_before(
+        backend_db, monkeypatch, job, plan_status, error):
+    # [A4] The build's one read of which coach job is running keeps its refusal order and starts nothing.
+    database = backend_db[0]
+    now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, now)
+    plan_id = new_id()
+    database.execute(*plan_row(plan_id, sub, status=plan_status))
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    stamp = plan_generation_runs.utc_stamp(now)
+    database.execute(BUILD_JOB_ROWS[job], (new_id(), sub, plan_id, stamp, stamp))
+    started = []
+
+    refused = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, INVITED,
+                             start_plan_generation=started.append)
+
+    assert (refused.status, refused.body, started) == (409, {"error": error}, [])
+    assert database.execute("SELECT id FROM plan_generation_runs") == []
+
+
 def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_reports_its_progress_or_refuses(
         backend_db):
     # Starting saves her answers on her profile, records a running build and hands only its id to the starter.
@@ -3572,6 +3605,139 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     still_saved = call({"strengthDays": 1}, starter=_failing_starter(tried))
     assert tried == [plan_id]
     assert (still_saved.status, still_saved.body["strengthChange"]["exercisesPending"]) == (200, False)
+
+
+PLAN_PACE = "/plan" + "/pace"
+
+
+def test_a_pace_change_starts_the_coach_in_the_background_and_refuses_check_ins_builds_and_strength_changes_meanwhile(
+        backend_db, monkeypatch):
+    # Wednesday 25 Nov, plan week 2: Monday's and Tuesday's runs were missed (a check-in is due), next week is planned.
+    # The module's own tests cover the re-plan itself; this covers the routes and the refusals around them.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")] + [
+        workout_row(sub, plan_id, day=day) for day in ("2026-11-30", "2026-12-02", "2026-12-04")])
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def call(method, path, body=None):
+        return handle_request(database, method, path, _claims(sub), body, INVITED, start_pace_change=started.append)
+
+    for body in ({"progression": "sprint-secret", "maxRunMin": 30}, {"progression": "habit", "maxRunMin": 15},
+                 {"progression": "habit", "maxRunMin": True}, {"maxRunMin": 30}, None):
+        refused = call("POST", PLAN_PACE, body)
+        assert (refused.status, refused.body) == (400, {"error": "bad pace"}), body  # never echoes it
+    unchanged = call("POST", PLAN_PACE, {"progression": "balanced", "maxRunMin": None})  # the plan's own pace
+    assert (unchanged.status, unchanged.body["code"]) == (409, "unchanged")
+    assert started == []
+
+    first = call("POST", PLAN_PACE, {"progression": "habit", "maxRunMin": 40})
+    assert first.status == 202
+    assert first.body == {"id": first.body["id"], "status": "running"}
+    assert started == [first.body["id"]]
+    status = call("GET", PLAN_PACE)
+    assert status.status == 200
+    assert {key: status.body[key] for key in ("status", "progression", "maxRunMin")} == {
+        "status": "running", "progression": "habit", "maxRunMin": 40}
+
+    # While the coach works, a second pace change, a check-in and a strength-day change are refused.
+    again = call("POST", PLAN_PACE, {"progression": "goal_date", "maxRunMin": None})
+    assert (again.status, again.body) == (409, {"error": "can't change pace", "code": "pace_change_running"})
+    check = call("POST", CHECK_IN, {"reason": "busy"})
+    assert (check.status, check.body["code"]) == (409, "pace_change_running")
+    strength = call("POST", STRENGTH_DAYS, {"strengthDays": 1})
+    assert (strength.status, strength.body["code"]) == (409, "pace_change_running")
+    # And a build (here after the plan was finished by hand, so nothing else stops it).
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    build = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, INVITED,
+                           start_plan_generation=started.append)
+    assert (build.status, build.body) == (409, {"error": "pace change running"})
+    assert started == [first.body["id"]]
+    assert database.execute("SELECT id FROM check_ins") == []
+
+
+def test_a_pace_change_whose_worker_cannot_start_fails_at_once_so_she_can_try_again(backend_db, monkeypatch):
+    # [A9] A 503 must not leave a 'running' pace change behind: it would refuse her retry, her check-ins and her
+    # strength-day changes until it went stale.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub), workout_row(sub, plan_id, day="2026-11-30")])
+    body = {"progression": "habit", "maxRunMin": 40}
+
+    down = handle_request(database, "POST", PLAN_PACE, _claims(sub), body, INVITED,
+                          start_pace_change=_failing_starter())
+    assert (down.status, down.body) == (503, {"error": "couldn't start the pace change"})
+    assert handle_request(database, "GET", PLAN_PACE, _claims(sub), None, INVITED).body["status"] == "failed"
+
+    started = []
+    retry = handle_request(database, "POST", PLAN_PACE, _claims(sub), body, INVITED, start_pace_change=started.append)
+    assert (retry.status, started) == (202, [retry.body["id"]])
+
+
+def test_her_latest_pace_change_is_none_before_she_asks_for_one(backend_db, monkeypatch):
+    # [A10] The app's poll on Plan's first load: a fixed reply, not a 404 or null.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+
+    reply = handle_request(database, "GET", PLAN_PACE, _claims(sub), None, INVITED)
+
+    assert (reply.status, reply.body) == (200, {"status": "none"})
+
+
+PACE_ESTIMATE = PLAN_PACE + "/estimate"
+
+
+def test_the_pace_sheet_estimate_says_whether_a_picked_pace_still_makes_her_goal_date_and_writes_nothing(
+        backend_db, monkeypatch):
+    # Wednesday 25 Nov, plan week 2 of 8 (from Mon 16 Nov), 90 running minutes planned this week. A goal date half a
+    # year on fits even at the gentlest pace; one 11 days away doesn't, and the gentler pace is no sooner. A plan
+    # without a goal date has nothing to say. Plain code: nothing is saved.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, progression="balanced")] + [
+        workout_row(sub, plan_id, day=day, planned_duration_s=1800,
+                    steps_json=json.dumps([{"name": "Easy run", "duration_minutes": 30}]))
+        for day in ("2026-11-23", "2026-11-25", "2026-11-27", "2026-11-30", "2026-12-02", "2026-12-04")])
+
+    def estimate(body):
+        return handle_request(database, "POST", PACE_ESTIMATE, _claims(sub), body, INVITED)
+
+    def set_goal_date(target_date):
+        database.execute("UPDATE plans SET target_date = ? WHERE id = ?", (target_date, plan_id))
+
+    no_date = estimate({"progression": "habit"})
+    assert (no_date.status, no_date.body) == (200, {"hasGoalDate": False})
+
+    set_goal_date("2027-06-27")
+    for progression in ("habit", "balanced", "goal_date"):
+        far = estimate({"progression": progression})
+        assert far.status == 200, progression
+        assert set(far.body) == {"hasGoalDate", "fits", "weeksLate", "readyBy"}, progression
+        assert (far.body["hasGoalDate"], far.body["fits"], far.body["weeksLate"]) == (True, True, 0), progression
+        assert date.fromisoformat(far.body["readyBy"]).weekday() == 6, progression  # a Sunday
+
+    set_goal_date("2026-12-06")
+    soon = {progression: estimate({"progression": progression}).body for progression in ("habit", "goal_date")}
+    for progression, reply in soon.items():
+        assert (reply["hasGoalDate"], reply["fits"]) == (True, False), progression
+        assert reply["weeksLate"] >= 1, progression
+        assert date.fromisoformat(reply["readyBy"]) > date(2026, 12, 6), progression
+    assert soon["habit"]["weeksLate"] >= soon["goal_date"]["weeksLate"]
+
+    for bad in ({"progression": "sprint-secret"}, {}, None, ["habit"]):
+        refused = estimate(bad)
+        assert refused.status == 400, bad
+        assert "secret" not in json.dumps(refused.body), bad  # never echoes her input
+
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    assert estimate({"progression": "habit"}).status in (404, 409)  # no active plan
+    for table in ("pace_changes", "adjustments", "plan_generation_runs"):
+        assert database.execute(f"SELECT id FROM {table}") == [], table
 
 
 HOLD_WEEK = "/plan" + "/hold-week"

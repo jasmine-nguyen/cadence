@@ -5,8 +5,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import plan_generation_runs
+from backend import plan_generation_runs, strength_schedule
 from backend.plan_validation import strength_focus
+from backend.planned_workouts import read_active_plan
 from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.core_rows import (WEEK_2_MONDAY, WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
@@ -109,8 +110,6 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
 
 def test_a_run_landing_on_a_new_strength_day_while_it_saves_refuses_the_change_and_saves_nothing(
         backend_db, monkeypatch):
-    from backend import strength_schedule
-
     database = backend_db[0]
     user_id, plan_id = _seed(database)
     before = (_strength(database, plan_id), _saved_count(database, plan_id))
@@ -432,3 +431,32 @@ def test_strength_days_reach_a_plan_week_a_resume_moved_runs_into_but_never_anot
     days = [row["scheduled_date"] for row in _strength(database, plan_id)]
     assert change["added"] == 2 and len(days) == 2, days
     assert FIRST_DAY <= days[0] <= "2026-12-13" and "2026-12-14" <= days[1] <= "2026-12-20", days
+
+
+# Weeks a goal-date move adds (a pace change or a check-in) get the plan's strength days a week, placed as in the app
+# around the runs the save is about to write (not yet in the database), each copying the plan's newest live workout
+# of its focus. The added weeks (Mon 28 Dec to Sun 10 Jan) run Mon to Wed.
+ADDED_RUNS = {date(2026, 12, 28) + timedelta(days=offset) for offset in (0, 1, 2, 7, 8, 9)}
+
+
+@pytest.mark.parametrize("strength_days, expected", [
+    (2, [("2026-12-31", "upper_core", "upper newer"), ("2027-01-02", "legs", "legs saved"),
+         ("2027-01-07", "upper_core", "upper newer"), ("2027-01-09", "legs", "legs saved")]),
+    (0, []),
+])
+def test_weeks_a_goal_date_move_adds_get_her_strength_days_away_from_its_runs_with_a_copied_workout(
+        backend_db, strength_days, expected):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", weeks_total=4,
+                                           strength_days_per_week=strength_days)
+    database.batch(saved_strength_workout_rows(user_id, plan_id))
+    plan = read_active_plan(database, user_id)
+
+    statements = strength_schedule.added_weeks_strength_statements(
+        database, user_id, plan, date(2026, 12, 28), date(2027, 1, 10), ADDED_RUNS, "2026-12-09T11:00:00+00:00")
+    if statements:
+        database.batch(statements)
+
+    added = [row for row in _strength(database, plan_id) if row["scheduled_date"] >= "2026-12-28"]
+    assert [(row["scheduled_date"], row["focus"], row["plan_json"]) for row in added] == expected
+    assert {(row["status"], strength_focus(row["title"]) == row["focus"]) for row in added} <= {("planned", True)}

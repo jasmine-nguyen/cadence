@@ -1,6 +1,8 @@
 import {
+  changePlanPace,
   dismissCheckIn,
   fetchCheckIn,
+  fetchPaceChange,
   fetchGoalDateEstimate,
   fetchMe,
   fetchPlanGeneration,
@@ -151,6 +153,9 @@ test.each([
   ['fetchCheckIn', () => fetchCheckIn(), '/check-in', undefined, undefined],
   // [A5] Mark done on Today's strength card.
   ['markStrengthDone', () => markStrengthDone('legs-1'), '/workouts/legs-1/done', 'POST', undefined],
+  // Plan's pace change and its progress.
+  ['changePlanPace', () => changePlanPace('habit', null), '/plan/pace', 'POST', { progression: 'habit', maxRunMin: null }],
+  ['fetchPaceChange', () => fetchPaceChange(), '/plan/pace', undefined, undefined],
   // Plan's Strength sheet saves the days a week and the session length together.
   ['setStrengthDays', () => setStrengthDays(2, 20), '/plan/strength-days', 'POST',
     { strengthDays: 2, sessionMinutes: 20 }],

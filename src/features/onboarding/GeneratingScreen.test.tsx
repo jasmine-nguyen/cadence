@@ -48,14 +48,17 @@ test("a failed first build offers a way to Today, not only another (paid) build"
   expect(mockRetry).not.toHaveBeenCalled();
 });
 
-test('a build refused while a check-in is running says the coach is adjusting, in the shared words, and can try again', async () => {
-  mockState = 'checkInRunning';
-  const tree = renderGenerating();
-  const { empty } = tree.root.findByType(ServerLoadState).props;
-  expect(empty).toMatchObject(SHARED_REFUSALS.checkInRunning);
-  expect(empty.action.label).toBe('Try again');
+test.each(['checkInRunning', 'paceChangeRunning'] as const)(
+  'a build refused while the coach works (%s) says so, in the shared words, and can try again',
+  async (state) => {
+    mockState = state;
+    const tree = renderGenerating();
+    const { empty } = tree.root.findByType(ServerLoadState).props;
+    expect(empty).toMatchObject(SHARED_REFUSALS[state]);
+    expect(empty.action.label).toBe('Try again');
 
-  await act(async () => empty.action.onPress());
+    await act(async () => empty.action.onPress());
 
-  expect(mockRetry).toHaveBeenCalled();
-});
+    expect(mockRetry).toHaveBeenCalled();
+  },
+);

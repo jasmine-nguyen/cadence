@@ -9,7 +9,7 @@ start stays free of COROS and Claude.
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
-from backend.plan_generation_runs import running_job_sql
+from backend.plan_generation_runs import COACH_JOBS, running_job_sql
 from backend.planned_workouts import (
     ACTIVE_PLAN_COLUMNS,
     ACTIVE_PLAN_WHERE,
@@ -44,28 +44,37 @@ class PlanChangeError(ValueError):
 
 
 def busy_plan_refusal(plan: dict | None) -> str | None:
-    """Why an app change can't start on `read_plan_state`'s plan: `no_active_plan` (none, or paused),
-    `plan_building` or `check_in_running`; None when it can."""
+    """Why an app change can't start on `read_plan_state`'s plan: `no_active_plan` (none, or paused), or the coach
+    job running (`plan_building`, `check_in_running`, `pace_change_running`); None when it can."""
     if plan is None:
         return "no_active_plan"
-    if plan["build_running"]:
-        return "plan_building"
-    return "check_in_running" if plan["check_in_running"] else None
+    return coach_job_refusal(plan, COACH_JOBS)
+
+
+def coach_job_refusal(jobs: dict, codes) -> str | None:
+    """The first of `codes` (`COACH_JOBS`' refusal codes, in the order given) whose job `jobs` says is running."""
+    return next((code for code in codes if jobs[code]), None)
+
+
+def read_coach_state(database: Database, user_id: str, now: datetime) -> dict:
+    """{jobs: {code: running} for each of `COACH_JOBS`, plan: her active plan (`read_active_plan`'s keys plus
+    `last_run_day`) or None}, in one read-only call: every start path's check of which coach job is running. A job
+    past `STALE_AFTER` has stopped; it's left for `fail_stale_runs`."""
+    job_sql = {code: running_job_sql(table, user_id, now) for code, table in COACH_JOBS.items()}
+    # One row even without an active plan, so the job flags always come back.
+    [row] = database.execute(
+        f"SELECT {', '.join(f'{sql} AS {code}' for code, (sql, _) in job_sql.items())}, {ACTIVE_PLAN_COLUMNS},"
+        f" {last_run_day_sql('plans.id')} AS last_run_day FROM (SELECT 1) LEFT JOIN plans ON {ACTIVE_PLAN_WHERE}",
+        (*(arg for _, args in job_sql.values() for arg in args), user_id))
+    jobs = {code: bool(row.pop(code)) for code in COACH_JOBS}
+    return {"jobs": jobs, "plan": row if row["id"] is not None else None}
 
 
 def read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
-    """Her active plan (`read_active_plan`'s keys) with `build_running`, `check_in_running` and `last_run_day`, in
-    one read-only call, or None without one."""
-    build_sql, build_args = running_job_sql("plan_generation_runs", user_id, now)
-    check_in_sql, check_in_args = running_job_sql("check_ins", user_id, now)
-    rows = database.execute(
-        f"SELECT {ACTIVE_PLAN_COLUMNS}, {build_sql} AS build_running, {check_in_sql} AS check_in_running,"
-        f" {last_run_day_sql('plans.id')} AS last_run_day FROM plans WHERE {ACTIVE_PLAN_WHERE}",
-        (*build_args, *check_in_args, user_id))
-    if not rows:
-        return None
-    row = dict(rows[0])
-    return dict(row, build_running=bool(row["build_running"]), check_in_running=bool(row["check_in_running"]))
+    """Her active plan (`read_active_plan`'s keys) with whether each coach job is running (`plan_building`,
+    `check_in_running`, `pace_change_running`) and `last_run_day`, in one read-only call, or None without one."""
+    state = read_coach_state(database, user_id, now)
+    return None if state["plan"] is None else dict(state["plan"], **state["jobs"])
 
 
 def _read_last_run_day(database: Database, plan_id: str) -> str | None:

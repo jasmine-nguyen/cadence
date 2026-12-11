@@ -26,10 +26,10 @@ from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
-    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, plan_week, plan_week_start, planned_minutes,
-    planned_run_minutes, planner_workout_insert,
-    read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
-    read_skipped_workouts, read_workout_for_copy, replace_workout_update,
+    WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
+    next_plan_week_start, plan_week, plan_week_start, planned_minutes, planned_run_minutes, planner_workout_insert,
+    read_active_plan, read_day_workouts, read_held_workouts, read_planned_workouts,
+    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
@@ -38,7 +38,7 @@ from backend.workout_comparison import DayComparison
 from backend.workout_feedback import read_recent_feedback
 from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
-from backend.strength_days import strength_clash_where, strength_rule_items
+from backend.strength_days import strength_clash_guard, strength_clash_where, strength_rule_items
 from backend.workout_planners.claude import ask_claude
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
@@ -155,6 +155,17 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
     return ask_claude(creds, lambda planner: planner.adjust_plan(situation), client)
 
 
+def workout_item(row: dict, start: date) -> dict:
+    """A saved run as the coach sees it: {workout_id, date, week (from the plan's `start`), session_type, title,
+    duration_min, run_min}, in whole minutes."""
+    minutes, run_minutes = planned_minutes(row), planned_run_minutes(row)
+    return {"workout_id": row["id"], "date": row["scheduled_date"],
+            "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
+            "session_type": row["session_type"] or row["type"], "title": row["title"],
+            "duration_min": round(minutes) if minutes is not None else 0,
+            "run_min": round(run_minutes) if run_minutes is not None else 0}
+
+
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
                     check_in: dict | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
@@ -184,11 +195,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         return plan_week(start, date.fromisoformat(day))
 
     def item(row: dict) -> dict:
-        minutes, run_minutes = planned_minutes(row), planned_run_minutes(row)
-        return {"workout_id": row["id"], "date": row["scheduled_date"], "week": week(row["scheduled_date"]),
-                "session_type": row["session_type"] or row["type"], "title": row["title"],
-                "duration_min": round(minutes) if minutes is not None else 0,
-                "run_min": round(run_minutes) if run_minutes is not None else 0}
+        return workout_item(row, start)
 
     def held_item(row: dict) -> dict:
         # A workout the planner can't change: only what the weekly rules need (its minutes for a habit plan's
@@ -299,51 +306,26 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     return situation
 
 
-RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned minutes at all
-
-
 def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
     day of the next plan week they'd start on, her run days, the longest run of this plan week (each restart
-    run's cap) and its total (each restart week's baseline for the plan's progression rule), each in total and running minutes, the dates she
-    skipped in the 14 days from there, the runs just before that day (for three run days in a row) and every planned
-    run from it with its total and running minutes (they
+    run's cap) and its total (each restart week's baseline for the plan's progression rule), each in total and running
+    minutes (`read_week_baseline`), the dates she skipped in the 14 days from there, the runs just before that day
+    (for three run days in a row) and every planned run from it with its total and running minutes (they
     move with a shift: three run days in a row, her strength days, which don't move, and each window's planned
     minutes)."""
     start = date.fromisoformat(plan["start_date"])
-    restart_from = plan_week_start(start, today) + timedelta(weeks=1)
-    week_rows = read_plan_workouts(database, user_id, plan["id"], (restart_from - timedelta(days=7)).isoformat(),
-                                   (restart_from - timedelta(days=1)).isoformat())
-
-    def minutes(row: dict) -> tuple[float, float]:  # (total, running): the longest run's ties take the fewer running
-        return planned_minutes(row) or 0, planned_run_minutes(row) or 0
-
-    week_minutes = [minutes(row) for row in week_rows]
-    longest, longest_run = max(week_minutes, key=lambda run: (run[0], -run[1]), default=(0, 0))
-    if not longest:  # nothing planned this week: hold restart runs to her shortest run in the plan
-        plan_minutes = [minutes(row) for row in read_plan_workouts(
-            database, user_id, plan["id"], plan["start_date"], "9999-12-31")]
-        longest, longest_run = min((run for run in plan_minutes if run[0]),
-                                   default=(RESTART_RUN_FALLBACK_MIN, RESTART_RUN_FALLBACK_MIN))
-    # Without a planned minute this week, one such run is the week's baseline: when unsure, hold back.
-    week_total = sum(total for total, _ in week_minutes)
-    week_total, week_run_total = ((week_total, sum(run for _, run in week_minutes)) if week_total
-                                  else (longest, longest_run))
+    restart_from = next_plan_week_start(start, today)
+    baseline = read_week_baseline(database, user_id, plan, restart_from - timedelta(days=7), restart_from)
     skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
                                     (restart_from + timedelta(days=13)).isoformat())
-    before = read_held_workouts(database, user_id, (restart_from - timedelta(days=RULE_REACH_DAYS)).isoformat(),
-                                (restart_from - timedelta(days=1)).isoformat())
     moving = read_planned_workouts(database, user_id, restart_from.isoformat(), "9999-12-31")
     return {
         "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
         "restart_from": restart_from.isoformat(),
-        "restart_rules": {"run_days": run_days, "longest_run_min": max(round(longest), 1),
-                          "week_total_min": max(round(week_total), 1), "longest_run_run_min": round(longest_run),
-                          "week_total_run_min": round(week_run_total)},
+        "restart_rules": {"run_days": run_days, **{key: baseline[key] for key in WEEK_BASELINE_KEYS}},
         "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
-        "runs_before_restart": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
-                                if row["plan_id"] in (plan["id"], None)
-                                and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+        "runs_before_restart": baseline["runs_before"],
         "runs_from_restart": [{"date": row["scheduled_date"], "duration_min": round(planned_minutes(row) or 0),
                                "run_min": round(planned_run_minutes(row) or 0)}
                               for row in moving if row["plan_id"] == plan["id"]
@@ -368,7 +350,7 @@ def plan_changed_meanwhile(database: Database, user_id: str, plan_id: str, chang
     """Whether her edits since the coach read the week (`situation`) explain a rolled-back save: a run it changes
     isn't planned any more, a day `changes` puts a run on now holds a live plan run it didn't know about
     (one-live-workout-per-day), or a strength day it didn't see is on a day it puts a run on (`changes`, plus
-    `extra_run_days`), or a leg day next to one (`_strength_clash_guard`). A run in the coming week the coach read
+    `extra_run_days`), or a leg day next to one (`strength_clash_guard`). A run in the coming week the coach read
     doesn't count: a reply that lands on it caused the refusal itself, so the save's error is raised rather than
     skipped as her edit. `extra_run_days` (a check-in's restart runs) count for strength days only: the plan runs
     still on them are the ones its goal shift moves off, not her edits."""
@@ -396,22 +378,6 @@ def _run_days(changes: list[dict]) -> list[str]:
     return sorted({c["date"] for c in changes if c["action"] != "remove"})
 
 
-def _strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
-                         seen_strength_days: list[dict]) -> tuple[str, tuple] | None:
-    """A coach save's statement that fails its `database.batch` when a strength day the coach didn't see
-    (`seen_strength_days`, the week rules' items it read) is on one of `run_days`, or a leg day is next to one
-    (`strength_clash_where`): it inserts an adjustment with no `kind`, which the NOT NULL constraint refuses;
-    otherwise it inserts nothing. Being a write, it reads under SQLite's one-writer lock, so a strength day she adds
-    just before the save is still seen. None when there are no run days."""
-    if not run_days:
-        return None
-    where, params = strength_clash_where(user_id, plan_id, run_days, seen_strength_days)
-    return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-            " SELECT ?, ?, ?, NULL, NULL, '', 0, ''"
-            f" WHERE EXISTS (SELECT 1 FROM strength_workouts WHERE {where})",
-            (str(uuid.uuid4()), user_id, plan_id, *params))
-
-
 def adjustment_statements(database: Database, user_id: str, plan_id: str, adjustment: dict, now: datetime,
                           today: str, seen_strength_days: list[dict], source: str = "nightly",
                           extra_run_days: list[str] = ()) -> list[tuple[str, tuple]]:
@@ -421,10 +387,10 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
 
     All or nothing: each replaced run (other than today's missed or skipped one, `today` ISO) must still be planned,
     else its `guarded_adjustment_insert` fails the whole batch (she skipped or moved it in the app meanwhile). The
-    last statement, `_strength_clash_guard`, fails it too when a strength day not in `seen_strength_days` is on a day
+    last statement, `strength_clash_guard`, fails it too when a strength day not in `seen_strength_days` is on a day
     the reply (or `extra_run_days`) puts a run on, or a leg day next to one (she added it in the app meanwhile)."""
     changes = [] if adjustment["no_change"] else adjustment["changes"]
-    guard = _strength_clash_guard(user_id, plan_id, sorted(set(_run_days(changes)) | set(extra_run_days)),
+    guard = strength_clash_guard(user_id, plan_id, sorted(set(_run_days(changes)) | set(extra_run_days)),
                                   seen_strength_days)
     if not changes:
         return [guard] if guard else []
@@ -454,42 +420,61 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
                      now: datetime, today: str, seen_strength_days: list[dict]) -> list[dict]:
     """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing), rolled back when the
-    nightly check saved one since Melbourne midnight or a check-in did since `now` (when the coach read the week).
+    nightly check saved one since Melbourne midnight or a check-in or pace change did since `now` (when the coach read
+    the week).
     Returns each change's {action, kind, from_date, date}."""
     statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today, seen_strength_days)
     if statements:
         database.batch([_fails_if_adjusted_since(
-            user_id, {"nightly": _melbourne_midnight(now), "check_in": now}), *statements])
+            user_id, {"nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now}), *statements])
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
+# A pace change's adjustment is an 'app_edit' (the only sources the table allows), told apart from her own app edits
+# by its link from `pace_changes`, saved in the same transaction as it.
+_PACE_CHANGE = "pace_change"
+
+
+def _adjusted_since_where(user_id: str, since_by_source: dict[str, datetime]) -> tuple[str, tuple]:
+    """A WHERE over `adjustments`: one of the user's saved at or after its source's time (`nightly`, `check_in`, or
+    `_PACE_CHANGE`), compared as UTC ISO text, like `created_at`."""
+    clauses, params = [], [user_id]
+    for source, since in since_by_source.items():
+        if source == _PACE_CHANGE:
+            clauses.append("(created_at >= ? AND id IN (SELECT adjustment_id FROM pace_changes"
+                           " WHERE user_id = ? AND adjustment_id IS NOT NULL))")
+            params += [utc_stamp(since), user_id]
+        else:
+            clauses.append("(source = ? AND created_at >= ?)")
+            params += [source, utc_stamp(since)]
+    return f"user_id = ? AND ({' OR '.join(clauses)})", tuple(params)
+
+
 def _adjustment_saved_since(database: Database, user_id: str, since: datetime, sources: tuple[str, ...]) -> bool:
-    """Whether an adjustment from one of `sources` was saved at or after `since` (compared as UTC ISO text, like
-    `created_at`)."""
-    stamp = utc_stamp(since)
-    return bool(database.execute(
-        f"SELECT id FROM adjustments WHERE user_id = ? AND source IN ({', '.join('?' * len(sources))})"
-        " AND created_at >= ? LIMIT 1", (user_id, *sources, stamp)))
+    """Whether an adjustment from one of `sources` (`_adjusted_since_where`'s) was saved at or after `since`."""
+    where, params = _adjusted_since_where(user_id, dict.fromkeys(sources, since))
+    return bool(database.execute(f"SELECT id FROM adjustments WHERE {where} LIMIT 1", params))
 
 
 def _fails_if_adjusted_since(user_id: str, since_by_source: dict[str, datetime]) -> tuple[str, tuple]:
     """The first statement of a coach save's `database.batch`: rolls the whole batch back when an adjustment from a
     source in `since_by_source` was saved at or after that source's time (it copies one such row with no `kind`,
     which the NOT NULL constraint refuses); otherwise it inserts nothing. Being a write, it reads under SQLite's
-    one-writer lock, so a check-in and the nightly check can't both pass it, as they can a read before the save."""
-    clauses = " OR ".join("(source = ? AND created_at >= ?)" for _ in since_by_source)
-    params = [value for source, since in since_by_source.items()
-              for value in (source, utc_stamp(since))]
+    one-writer lock, so two coach saves can't both pass it, as they can a read before the save."""
+    where, params = _adjusted_since_where(user_id, since_by_source)
     return ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
             " SELECT id, user_id, plan_id, source, NULL, reason, used_ai, created_at FROM adjustments"
-            f" WHERE user_id = ? AND ({clauses}) LIMIT 1", (user_id, *params))
+            f" WHERE {where} LIMIT 1", params)
+
+
+# The coach changes that count as "the plan already changed today" for a check-in and a pace change.
+_DAYTIME_SOURCES = ("nightly", "check_in", _PACE_CHANGE)
 
 
 def not_adjusted_tonight_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
-    """`adjusted_tonight` inside a check-in's save: put it first in the batch, which it rolls back when the nightly
-    check or a check-in saved an adjustment since Melbourne midnight of `now`'s day."""
-    midnight = _melbourne_midnight(now)
-    return _fails_if_adjusted_since(user_id, {"nightly": midnight, "check_in": midnight})
+    """`adjusted_tonight` inside a check-in's or pace change's save: put it first in the batch, which it rolls back
+    when the nightly check, a check-in or a pace change saved an adjustment since Melbourne midnight of `now`'s day."""
+    return _fails_if_adjusted_since(user_id, dict.fromkeys(_DAYTIME_SOURCES, _melbourne_midnight(now)))
 
 
 def _melbourne_midnight(now: datetime) -> datetime:
@@ -497,9 +482,10 @@ def _melbourne_midnight(now: datetime) -> datetime:
 
 
 def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
-    """Whether the nightly check or a missed-runs check-in already saved an adjustment since midnight (Melbourne)
-    of `now`'s day. The check-in's guard: it can't start or save once the plan changed that day."""
-    return _adjustment_saved_since(database, user_id, _melbourne_midnight(now), ("nightly", "check_in"))
+    """Whether the nightly check, a missed-runs check-in or a pace change already saved an adjustment since midnight
+    (Melbourne) of `now`'s day. The check-in's and pace change's guard: neither can start or save once the plan
+    changed that day."""
+    return _adjustment_saved_since(database, user_id, _melbourne_midnight(now), _DAYTIME_SOURCES)
 
 
 def nightly_adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
@@ -554,12 +540,12 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
     asked_on_break = "return_from_break" in situation  # once per resume: a valid "no change" isn't asked again
-    # A check-in can save while the coach answers (minutes): the first one saved wins. `now` was taken before
-    # build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
+    # A check-in or pace change can save while the coach answers (minutes): the first one saved wins. `now` was taken
+    # before build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
     # second counts as a mid-answer conflict: the cautious choice. A check-in from earlier today doesn't.
     def adjusted_meanwhile() -> bool:
         return nightly_adjusted_tonight(database, user_id, now) or _adjustment_saved_since(
-            database, user_id, now, ("nightly", "check_in"))
+            database, user_id, now, _DAYTIME_SOURCES)
 
     if adjusted_meanwhile():
         if asked_on_break:

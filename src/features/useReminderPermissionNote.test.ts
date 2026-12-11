@@ -8,10 +8,7 @@ import { notificationsModule as notifications, permission, PUSH_TOKEN } from '@/
 
 jest.mock('expo-notifications', () => require('@/test-support/notifications').notificationsModule);
 jest.mock('@/api/server', () => ({ savePushToken: jest.fn(async () => {}), forgetPhonePushToken: jest.fn(async () => {}) }));
-jest.mock('expo-router', () => {
-  const { useEffect } = jest.requireActual('react');
-  return { useFocusEffect: (effect: () => void) => useEffect(effect, [effect]) };
-});
+jest.mock('expo-router', () => require('@/test-support/nativeMocks').focusedRouterMock);
 
 let openSettings: jest.SpyInstance;
 beforeEach(() => {

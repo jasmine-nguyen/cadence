@@ -188,12 +188,16 @@ def running_check_in_row(user_id, plan_id, created_at):
 
 def busy_plan_refusals(database, user_id, plan_id, now):
     """The refusals every app change to her plan shares, in order, as (code, set_up): a plan build running; then
-    (that build done) a check-in running; then the plan paused. Call each set_up just before its try."""
+    (that build done) a check-in running; then (that ended) a pace change running; then the plan paused. Call each
+    set_up just before its try."""
     builds = []
     return [
         ("plan_building", lambda: builds.append(plan_generation_runs.start_run(database, user_id, {}, now))),
         ("check_in_running", lambda: (plan_generation_runs.finish_run(database, builds[0], "done", now),
                                       database.execute(*running_check_in_row(user_id, plan_id, now)))),
+        ("pace_change_running", lambda: (database.execute("UPDATE check_ins SET status = 'done' WHERE user_id = ?",
+                                                          (user_id,)),
+                                         save_pace_change(database, user_id, plan_id, now))),
         ("no_active_plan", lambda: database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))),
     ]
 
@@ -243,3 +247,15 @@ def save_adjustment(database, user_id, plan_id, source, created_at):
         "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
         " VALUES (?, ?, ?, ?, 'missed', 'x', 1, ?)",
         (new_id(), user_id, plan_id, source, created_at.astimezone(timezone.utc).isoformat(timespec="seconds")))
+
+
+def save_pace_change(database, user_id, plan_id, created_at, status="running"):
+    """Save a pace change's change as its batch does: an AI 'app_edit' adjustment linked from a `pace_changes` row
+    (still `status` until its worker finishes), both stamped `created_at` (a datetime) in UTC ISO text."""
+    adjustment_id, stamp = new_id(), utc_stamp(created_at)
+    database.batch([
+        ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+         " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Pace changed', 1, ?)", (adjustment_id, user_id, plan_id, stamp)),
+        ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at, updated_at)"
+         " VALUES (?, ?, ?, ?, 'habit', ?, ?, ?)", (new_id(), user_id, plan_id, status, adjustment_id, stamp, stamp)),
+    ])

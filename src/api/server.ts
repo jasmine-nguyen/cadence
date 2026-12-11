@@ -855,7 +855,11 @@ export interface CheckInReply {
 
 /** Why a check-in couldn't start (a 409's code). */
 export type CheckInRefusal =
-  "not_due" | "adjusted_tonight" | "plan_building" | "running";
+  | "not_due"
+  | "adjusted_tonight"
+  | "plan_building"
+  | "running"
+  | "pace_change_running";
 
 export function fetchCheckIn(): Promise<CheckInReply> {
   return serverFetch<CheckInReply>("/check-in");
@@ -868,6 +872,58 @@ export function startCheckIn(
   return serverFetch<{ id: string; status: "running" }>("/check-in", {
     method: "POST",
     body: JSON.stringify({ reason }),
+  });
+}
+
+/** Her newest pace change (`GET /plan/pace`); `status` 'none' before any. */
+export type PaceChangeReply =
+  | { status: "none" }
+  | {
+      id: string;
+      status: "running" | "done" | "failed";
+      progression: Progression;
+      /** Null: no cap. */
+      maxRunMin: number | null;
+      /** Once done: the first re-planned day (ISO). */
+      fromDate?: string;
+      /** Once done: this week's and the first re-planned week's planned running minutes. */
+      before?: { weekRunMin: number };
+      after?: { weekRunMin: number };
+      /** Once done: how many days the goal date moved (0, 7 or 14), and the new date (ISO) when it moved. */
+      goalShiftDays?: number;
+      newTargetDate?: string;
+    };
+
+/**
+ * `POST /plan/pace`: starts the coach's re-plan from next Monday at this pace and cap (null: no cap); follow it
+ * with `fetchPaceChange`. A 409's `code` says why it was refused (nothing started).
+ */
+export function changePlanPace(
+  progression: Progression,
+  maxRunMin: number | null,
+): Promise<{ id: string; status: "running" }> {
+  return serverFetch<{ id: string; status: "running" }>("/plan/pace", {
+    method: "POST",
+    body: JSON.stringify({ progression, maxRunMin }),
+  });
+}
+
+export function fetchPaceChange(): Promise<PaceChangeReply> {
+  return serverFetch<PaceChangeReply>("/plan/pace");
+}
+
+/**
+ * Whether her plan at a picked pace (from next Monday) would still make its goal date: a rough guide for the pace
+ * sheet. `readyBy`: the Sunday she'd be ready (ISO), null past 26 weeks.
+ */
+export type PaceEstimate =
+  | { hasGoalDate: false }
+  | { hasGoalDate: true; fits: boolean; weeksLate: number; readyBy: string | null };
+
+export function fetchPaceEstimate(progression: Progression): Promise<PaceEstimate> {
+  return serverFetch<PaceEstimate>("/plan/pace/estimate", {
+    method: "POST",
+    body: JSON.stringify({ progression }),
   });
 }
 

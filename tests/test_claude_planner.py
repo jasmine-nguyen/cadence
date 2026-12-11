@@ -118,7 +118,7 @@ def _every_coach_system_prompt():
     planner = ClaudePlanner(client=None)
     return [planner.build_plan_request(PLAN_GOAL)["system"], planner.build_adjustment_request(NIGHT)["system"],
             planner.build_check_in_request(dict(NIGHT, check_in={}))["system"],
-            claude._system_prompt("strength_generation")]
+            planner.build_pace_change_request(PACE_CHANGE)["system"], claude._system_prompt("strength_generation")]
 
 
 def test_no_prompt_names_one_person_or_her_heart_rate_and_unknown_values_ask_for_effort_targets():
@@ -169,6 +169,25 @@ def test_check_in_request_adds_the_check_in_rules_and_shape_to_the_nightly_ones_
 
 CHECK_IN = dict(NIGHT, check_in={"reason": "busy", "missed_in_a_row": 2, "missed_runs": [],
                                  "allowed_goal_shift_days": [0]})
+PACE_CHANGE = {"replan_from": "2026-11-30", "first_week": 3, "progression": {"name": "habit", "max_run_min": 40},
+               "this_week": {"week_total_run_min": 120}, "allowed_goal_shift_days": [0, 7, 14]}
+
+
+def test_pace_change_request_adds_its_rules_to_the_new_plan_ones_with_its_reply_shape_and_plan_size():
+    from backend.workout_planner import PACE_CHANGE_JSON_SCHEMA
+
+    planner = ClaudePlanner(client=None)
+    request = planner.build_pace_change_request(PACE_CHANGE)
+    system = request["system"]
+
+    # The new-plan rules (progression, benchmark), then the pace change's: every field it reads named.
+    assert "<plan_request>" in system and "<pace_change_data>" in system
+    for name in ("replan_from", "first_week", "this_week", "previous_progression", "strength_days", "skipped_dates",
+                 "added_run_dates", "runs_before_replan", "allowed_goal_shift_days", "goal_shift_days"):
+        assert name in system, name
+    assert request["output_config"]["format"] == {"type": "json_schema", "schema": PACE_CHANGE_JSON_SCHEMA}
+    assert request["max_tokens"] == planner.plan_max_tokens  # weeks of runs: a whole plan's reply
+    assert json.loads(tagged_block(request["messages"][0]["content"], "pace_change_data")) == PACE_CHANGE
 
 
 def test_make_client_turns_off_sdk_retries_and_keeps_the_client_timeout(monkeypatch):

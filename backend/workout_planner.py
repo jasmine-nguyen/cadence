@@ -81,6 +81,15 @@ CHECK_IN_JSON_SCHEMA = _object({
     "restart_workouts": {"type": "array", "items": PLAN_WORKOUT_SCHEMA},
 })
 
+# A pace change: the weeks from `situation.replan_from` re-planned at the new progression and run cap (runs only:
+# strength days stay as they are), and how far the goal date moves. `check_pace_change` checks it.
+PACE_CHANGE_JSON_SCHEMA = _object({
+    "weeks": NEW_PLAN_JSON_SCHEMA["properties"]["weeks"],
+    "workouts": {"type": "array", "items": PLAN_WORKOUT_SCHEMA},
+    "goal_shift_days": {"type": "integer", "enum": list(GOAL_SHIFT_DAYS)},
+    "summary": {"type": "string"},
+})
+
 
 # One GM2 strength session in speediance-cli's plan format, plus a title and rationale. Code names it on the
 # machine (`Cadence · <title>`); `plan_validation.check_strength_workout` checks ids, weights and limits.

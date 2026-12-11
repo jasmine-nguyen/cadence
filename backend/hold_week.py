@@ -23,7 +23,7 @@ from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import (
     guarded_copy_insert,
     parse_steps,
-    plan_week_start,
+    next_plan_week_start,
     planned_run_minutes,
     read_plan_workouts,
     replace_all_or_fail,
@@ -120,8 +120,8 @@ def hold_next_week(database: Database, user_id: str, today: date, now: datetime)
     """Turn her active plan's next plan week into a hold week (`plan_hold`), saved in one batch.
 
     `today` is her local date and `now` the aware time. Raises HoldWeekError (nothing saved): `no_active_plan` (none,
-    or paused), `plan_building`, `check_in_running`, `not_started`, `last_week` (no next plan week), `cant_hold`, or
-    `plan_changed` (the nightly check saved one of the runs meanwhile). Returns {weekStart, shortened, alreadyHeld}.
+    or paused), `plan_building`, `check_in_running`, `pace_change_running`, `not_started`, `last_week` (no next plan
+    week), `cant_hold`, or `plan_changed` (the nightly check saved one of the runs meanwhile). Returns {weekStart, shortened, alreadyHeld}.
     """
     plan = read_plan_state(database, user_id, now)
     if code := busy_plan_refusal(plan):
@@ -129,7 +129,7 @@ def hold_next_week(database: Database, user_id: str, today: date, now: datetime)
     start = date.fromisoformat(plan["start_date"])
     if today < start:
         raise HoldWeekError("not_started")
-    next_monday = plan_week_start(start, today) + timedelta(weeks=1)
+    next_monday = next_plan_week_start(start, today)
     if next_monday > plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"]):
         raise HoldWeekError("last_week")
 

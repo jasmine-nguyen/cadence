@@ -41,11 +41,9 @@ const WAIT_MS = 60_000;
 
 /** One plain line for each reason the server won't start a check-in right now. */
 const REFUSALS: Partial<Record<CheckInRefusal, RefusalText>> = {
-  adjusted_tonight: {
-    title: 'Your plan was just updated',
-    message: 'Your plan was just updated tonight. Check in again tomorrow.',
-  },
+  adjusted_tonight: SHARED_REFUSALS.adjustedTonight,
   plan_building: SHARED_REFUSALS.planBuilding,
+  pace_change_running: SHARED_REFUSALS.paceChangeRunning,
 };
 
 /** The screens that are one line and a button. */

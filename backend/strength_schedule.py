@@ -22,6 +22,7 @@ from backend.weekly_split import WeeklySplitError, check_weekly_split, is_sessio
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
 WHY_TODAY = "Added when you changed your strength days."
+ADDED_WEEK_WHY_TODAY = "Added with the weeks your goal date moved back."
 _RUN_STATUSES = ("planned", "done", "missed", "skipped")  # a skipped run day is a rest she chose: never a candidate
 
 
@@ -74,13 +75,14 @@ def plan_strength_change(first_week: date, strength_days: int, first_day: date, 
     return {"inserts": inserts, "replaced_ids": replaced_ids, "weeks_short": weeks_short}
 
 
-def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_at: str) -> tuple[str, tuple]:
+def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_at: str,
+                     why_today: str = WHY_TODAY) -> tuple[str, tuple]:
     """A new strength day whose status is NULL (failing the whole batch) when a run is now on its day, or next to it
     for a leg day: a run moved or added there since the read."""
     reach = strength_run_gap_days(focus)
     around = date.fromisoformat(day)
     return strength_day_insert(
-        user_id, plan_id, day, focus, STRENGTH_TITLES[focus], WHY_TODAY, created_at,
+        user_id, plan_id, day, focus, STRENGTH_TITLES[focus], why_today, created_at,
         status_sql="CASE WHEN NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ? AND status IN ('planned', 'done')"
                    " AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
         status_args=(user_id, (around - timedelta(days=reach)).isoformat(),
@@ -105,6 +107,25 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
     return runs, strength
 
 
+def added_weeks_strength_statements(database: Database, user_id: str, plan: dict, first_added_day: date,
+                                    new_last_day: date, run_days: set[date], created_at: str) -> list[tuple[str, tuple]]:
+    """The strength days for the weeks a goal-date move adds (a pace change's or a check-in's), first_added_day (a
+    plan-week Monday) to new_last_day, as statements for that move's save batch: the plan's strength days a week,
+    placed as `plan_strength_change` places them around `run_days` (the save's runs, not yet in the database) and
+    the runs already saved there, each copying the plan's newest live workout of its focus at the plan's length (none:
+    the worker starts the fill job, `plan_generation_runs.run_coach_job`). Place them after the save's clash guards, which mustn't
+    count them. One read; none with no strength days a week."""
+    if not plan["strength_days_per_week"]:
+        return []
+    reach_from = (first_added_day - timedelta(days=1)).isoformat()
+    saved_runs, strength_rows = _read_runs_and_strength_days(database, user_id, plan["id"], reach_from, reach_from,
+                                                             (new_last_day + timedelta(days=1)).isoformat())
+    change = plan_strength_change(first_added_day, plan["strength_days_per_week"], first_added_day, new_last_day,
+                                  saved_runs | run_days, strength_rows)
+    return [_strength_insert(user_id, plan["id"], item["date"], item["focus"], created_at, ADDED_WEEK_WHY_TODAY)
+            for item in change["inserts"]]
+
+
 def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime,
                          session_minutes: int | None = None) -> dict:
     """Set her active plan's strength days a week (and, when given, its session length) and place or remove days to
@@ -112,7 +133,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
     leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `plan_building`,
-    `check_in_running`, or `plan_changed` (a run landed on a new day meanwhile).
+    `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
     New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the
     plan with its refusals, its runs and strength days, and the save (which also reads `fillNeeded`). Returns
     {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}: `fillNeeded` while any

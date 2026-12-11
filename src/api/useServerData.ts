@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { useStore } from '@/state/store';
 import { loginRefused } from './server';
@@ -55,4 +55,33 @@ export function useServerData<T>(load: () => Promise<T>): ServerData<T> {
   );
 
   return { data, error, reload };
+}
+
+export interface KeyedServerData<T> extends ServerData<T> {
+  /** `data`, only when it was asked for the current key. */
+  current: T | null;
+}
+
+/**
+ * `useServerData` for a reply that depends on `key` (e.g. her picked answers): loads on focus and return to the
+ * front, and again whenever `key` changes (compared with ===). `data` is the newest reply whatever it was asked for;
+ * `current` only once it was asked for the current key, so a reply for an older key never shows as this one's.
+ */
+export function useServerDataFor<K, T>(key: K, load: (key: K) => Promise<T>): KeyedServerData<T> {
+  const server = useServerData(async () => ({ key, value: await load(key) }));
+  const loaded = useRef(key);
+  const { reload } = server;
+  useEffect(() => {
+    if (loaded.current === key) return; // the focus load already asked for this key
+    loaded.current = key;
+    reload();
+  }, [key, reload]);
+
+  const tagged = server.data;
+  return {
+    data: tagged ? tagged.value : null,
+    current: tagged && tagged.key === key ? tagged.value : null,
+    error: server.error,
+    reload,
+  };
 }

@@ -48,6 +48,28 @@ def easy_run_workout(day: date, week: int, run_min: int) -> dict:
     return _run_workout(day, week, "easy_run", run_min)
 
 
+# A pace change on Wed 25 Nov, in week 2 of a plan from Mon 16 Nov: the re-plan starts Mon 30 Nov, week 3.
+PACE_REPLAN_FROM = date(2026, 11, 30)
+
+
+def run_days(monday: date) -> list[str]:
+    """The week's run days from `monday` (ISO): Mon, Wed, Fri and Sun."""
+    return [(monday + timedelta(days=offset)).isoformat() for offset in RUN_OFFSETS]
+
+
+def pace_change_reply(run_min=(25, 25), shift=0, drop=()) -> dict:
+    """A pace change's coach reply: weeks from 3 (plus the `shift` days' weeks, like the last), 4 easy runs a week of
+    `run_min[i]` running minutes each (walks: 10 more), named "Gentle week N", without the dates in `drop`."""
+    run_min = tuple(run_min) + (run_min[-1],) * (shift // 7)
+    mondays = [PACE_REPLAN_FROM + timedelta(weeks=index) for index in range(len(run_min))]
+    workouts = [easy_run_workout(date.fromisoformat(day), index + 3, minutes)
+                for index, (monday, minutes) in enumerate(zip(mondays, run_min)) for day in run_days(monday)
+                if day not in drop]
+    weeks = [{"week": index + 3, "title": f"Gentle week {index + 3}", "phase": "build", "deload": False,
+              "weekly_run_min": minutes * 4, "focus": "Settle into the habit"} for index, minutes in enumerate(run_min)]
+    return {"weeks": weeks, "workouts": workouts, "goal_shift_days": shift, "summary": "Gentler weeks from Monday."}
+
+
 def walk_run_workout(day: date, week: int, total_min: int, run_min: int) -> dict:
     """A planner walk/run of `total_min` with `run_min` running: a 5-min walk either side and `run_min` × (1 min run,
     an even walk), so the running minutes are `run_min` and the rest are walks."""
