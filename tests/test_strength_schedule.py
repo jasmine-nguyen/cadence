@@ -301,6 +301,73 @@ def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db)
     assert change["fillNeeded"] is True
 
 
+# [A1] On a 20-min plan, a day added in the app copies only a workout written for 20 min, and records 20, so a later
+# day copies it too; workouts saved for another length (30) are never copied: the day waits for the coach.
+@pytest.mark.parametrize("saved_minutes, expected, fill_needed", [
+    (20, {"legs": "legs saved", "upper_core": "upper newer"}, False),
+    (30, {"legs": None, "upper_core": None}, True),
+], ids=["saved_for_her_length", "saved_for_another_length"])
+def test_new_strength_days_copy_only_a_workout_written_for_the_plans_session_length(
+        backend_db, saved_minutes, expected, fill_needed):
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)
+    database.batch([
+        ("UPDATE plans SET strength_session_minutes = 20 WHERE id = ?", (plan_id,)),
+        ("UPDATE strength_workouts SET session_minutes = ? WHERE plan_id = ?", (saved_minutes, plan_id)),
+    ])
+
+    change = change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM)
+
+    added = _added(database, plan_id)
+    assert {row["focus"]: row["plan_json"] for row in added} == expected
+    assert change["fillNeeded"] is fill_needed
+    assert {row["session_minutes"] for row in database.execute(
+        "SELECT session_minutes FROM strength_workouts WHERE plan_id = ? AND status = 'planned'"
+        " AND scheduled_date >= ?", (plan_id, FIRST_DAY))} == {20}
+
+
+# A new session length is saved on the plan; each upcoming day keeps its old workout until the fill job rewrites
+# it, and the job is needed only when a day from the earliest change day on holds a workout for another length
+# (today's day is past the change window, so it never counts).
+@pytest.mark.parametrize("day, session_minutes, length_changed, fill_needed", [
+    ("2026-12-09", 20, True, True),  # Wed 9's 30-min workout waits for a 20-min one
+    ("2026-12-07", 20, True, False),  # only today's day holds a 30-min workout: it stays
+    ("2026-12-09", 30, False, False),  # the same length: nothing to rewrite
+], ids=["upcoming_day_at_another_length", "only_todays_day_at_another_length", "same_length"])
+def test_a_new_session_length_is_saved_and_asks_for_upcoming_days_written_for_another_length(
+        backend_db, day, session_minutes, length_changed, fill_needed):
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)
+    database.batch([strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=UPPER,
+                                         plan_json="upper 30 min")])  # written for the default 30
+
+    change = change_strength_days(database, user_id, 1, TODAY, MONDAY_10AM, session_minutes=session_minutes)
+
+    assert (change["sessionMinutes"], change["lengthChanged"], change["fillNeeded"]) == (
+        session_minutes, length_changed, fill_needed)
+    assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_session_minutes": session_minutes}]
+    assert database.execute("SELECT plan_json FROM strength_workouts WHERE plan_id = ? AND scheduled_date = ?"
+                            " AND status = 'planned'", (plan_id, day)) == [{"plan_json": "upper 30 min"}]
+
+
+# [A4] More days and a new length in one save: the new days are for the new length, so they never copy the plan's
+# workouts written for the old one (30); they wait for the fill job like the upcoming days at the old length.
+def test_days_added_with_a_new_session_length_never_copy_a_workout_written_for_the_old_length(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = _seed_with_workouts(database)  # saved for the default 30
+
+    change = change_strength_days(database, user_id, 2, TODAY, MONDAY_10AM, session_minutes=20)
+
+    added = _added(database, plan_id)
+    assert change["added"] == len(added) == 2
+    assert [row["plan_json"] for row in added] == [None, None]
+    assert {row["session_minutes"] for row in database.execute(
+        "SELECT session_minutes FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND plan_json IS NULL",
+        (plan_id,))} == {20}
+    assert (change["lengthChanged"], change["fillNeeded"]) == (True, True)
+
+
 def _days_without_exercises(database, plan_id):
     return bool(database.execute("SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned'"
                                  " AND plan_json IS NULL", (plan_id,)))
@@ -312,13 +379,13 @@ def _empty_upper_core_on_wednesday(database):
     return user_id, plan_id
 
 
-# [A2] fillNeeded is read inside the save's own batch: it says whether the saved plan has a planned day without
-# exercises, plan-wide (the fill job's own query).
+# [A2] fillNeeded is read inside the save's own batch, after the save copies the plan's workouts onto days that need
+# one: it says whether the saved plan still has a planned day without exercises, plan-wide (the fill job's own query).
 @pytest.mark.parametrize("seed, strength_days, needed", [
     (_seed, 0, True),  # Mon 7 (before the earliest change day) stays planned and empty
     (_empty_upper_core_on_wednesday, 0, False),  # the only empty day is the one replaced
-    (_empty_upper_core_on_wednesday, 1, True),  # the empty day is kept
-], ids=["past_empty_day_outside_the_window", "empty_day_replaced", "empty_day_kept"])
+    (_empty_upper_core_on_wednesday, 1, False),  # the kept empty day copies the plan's upper/core workout
+], ids=["past_empty_day_outside_the_window", "empty_day_replaced", "empty_day_kept_gets_a_copy"])
 def test_fill_needed_matches_the_saved_plans_days_without_exercises(backend_db, seed, strength_days, needed):
     database = backend_db[0]
     user_id, plan_id = seed(database)

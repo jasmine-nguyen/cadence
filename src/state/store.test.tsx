@@ -194,7 +194,7 @@ test("a restart prefill keeps her typed answers and the defaults for anything ne
 
 // [A5] A first build sends no made-up profile values and no target date (the seeded 34/72/178 and '9 Aug 2026' are gone),
 // and starts on Balanced with no run cap.
-test("a fresh onboarding sends no profile numbers, no target date, 0 strength days and a balanced uncapped plan", async () => {
+test("a fresh onboarding sends no profile numbers, no target date, 0 strength days, 30-min sessions and a balanced uncapped plan", async () => {
   await renderStore();
 
   const body = JSON.parse(
@@ -208,6 +208,7 @@ test("a fresh onboarding sends no profile numbers, no target date, 0 strength da
     progression: "balanced",
     maxRunMin: null,
     targetDate: null,
+    strengthSessionMinutes: 30,
   });
 });
 

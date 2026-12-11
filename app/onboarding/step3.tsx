@@ -18,7 +18,13 @@ import {
   runCapChoice,
   runCapFromChoice,
 } from '@/state/planProgression';
-import { MAX_TRAINING_DAYS, runDayChoices, strengthDayChoices } from '@/state/weeklySplit';
+import {
+  DEFAULT_STRENGTH_SESSION_MINUTES,
+  MAX_TRAINING_DAYS,
+  runDayChoices,
+  sessionMinuteChoices,
+  strengthDayChoices,
+} from '@/state/weeklySplit';
 import { spacing } from '@/theme';
 
 type GoalDef = {
@@ -86,6 +92,8 @@ export default function OnboardingStep3() {
     }));
   const setStrengthDays = (strength: number) =>
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthDaysPerWeek: strength } }));
+  const setSessionMinutes = (minutes: number) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthSessionMinutes: minutes } }));
 
   return (
     <OnboardingChrome
@@ -167,6 +175,16 @@ export default function OnboardingStep3() {
             onChange={(v) => setStrengthDays(Number(v))}
           />
         </View>
+        {strengthDays > 0 && (
+          <View>
+            <FieldLabel label="Strength session length" />
+            <SegmentedControl
+              options={sessionMinuteChoices()}
+              value={String(goal.strengthSessionMinutes ?? DEFAULT_STRENGTH_SESSION_MINUTES)}
+              onChange={(v) => setSessionMinutes(Number(v))}
+            />
+          </View>
+        )}
         <View>
           <FieldLabel label="My runs should never be longer than (min)" optional />
           <SegmentedControl options={RUN_CAP_CHOICES} value={runCapChoice(goal.maxRunMin)} onChange={setRunCap} />

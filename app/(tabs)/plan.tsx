@@ -33,20 +33,19 @@ import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
 import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
+import { StrengthSheet } from '@/features/plan/StrengthSheet';
 import { HOLD_CONFIRM } from '@/features/plan/holdWeekView';
 import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
-import { PickListSheet } from '@/features/PickListSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useServerChange } from '@/features/useServerChange';
 import { useTransientNote } from '@/features/useTransientNote';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
 import { planPaceLine } from '@/state/planProgression';
-import { strengthDayChoices } from '@/state/weeklySplit';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
 
 const CARD_HEIGHT = 58;
@@ -215,7 +214,7 @@ export default function Plan() {
             {plan && !paused ? (
               <>
                 <HeaderPill
-                  label={`Strength days · ${plan.strengthDaysPerWeek}`}
+                  label={`Strength · ${plan.strengthDaysPerWeek} · ${plan.strengthSessionMinutes} min`}
                   disabled={strengthDays.busy}
                   onPress={() => setStrengthOpen(true)}
                 />
@@ -269,17 +268,13 @@ export default function Plan() {
       ) : null}
 
       {plan ? (
-        <PickListSheet
+        <StrengthSheet
           visible={strengthOpen}
-          title="Strength days a week"
-          options={strengthDayChoices(plan.runDaysPerWeek)}
-          selected={String(plan.strengthDaysPerWeek)}
+          runDays={plan.runDaysPerWeek}
+          strengthDays={plan.strengthDaysPerWeek}
+          sessionMinutes={plan.strengthSessionMinutes}
           onDismiss={() => setStrengthOpen(false)}
-          onPick={(value) => {
-            setStrengthOpen(false);
-            const count = Number(value);
-            if (count !== plan.strengthDaysPerWeek) void strengthDays.change(count);
-          }}
+          onSave={(count, minutes) => void strengthDays.change(count, minutes)}
         />
       ) : null}
 

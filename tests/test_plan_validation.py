@@ -10,7 +10,8 @@ from datetime import date
 import pytest
 
 from backend.plan_validation import (
-    check_adjustment, check_check_in, check_new_plan, check_reschedule, check_strength_workout, strength_focus,
+    check_adjustment, check_check_in, check_new_plan, check_reschedule, check_strength_workout, estimate_strength_seconds,
+    strength_focus,
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.workout_detail import SKIP_REASONS
@@ -1294,7 +1295,9 @@ STRENGTH_CASES = {
     "exactly_at_the_limits": (lambda reply: (_set_value(1, "reps", 30)(reply), _set_value(1, "rest", 30)(reply),
                                              _set_value(2, "rest", 240)(reply), _set_value(1, "weight", 10)(reply),
                                              _set_value(2, "weight", 2.5)(reply)), strength_request(), True),
-    "ten_exercises": (lambda reply: reply.update(exercises=(reply["exercises"] * 3)[:10]), strength_request(), True),
+    # Ten exercises of 2 sets: about 41 min, so a 45-min session.
+    "ten_exercises": (lambda reply: reply.update(exercises=(sample_strength_reply(2)["exercises"] * 3)[:10]),
+                      strength_request(session_minutes=45), True),
 }
 
 
@@ -1307,6 +1310,70 @@ def test_a_strength_workout_passes_only_within_her_shortlist_weights_limits_focu
     # Problems go back to the coach for its retry: never her recovery values or cycle.
     text = " ".join(problems).lower()
     assert not any(value in text for value in ("1.87", "6.3", "luteal", "hrv", "period_expected")), problems
+
+
+def _longer_rests(rest):
+    """Every set's rest becomes `rest` seconds."""
+    return lambda reply: [one_set.update(rest=rest) for exercise in reply["exercises"] for one_set in exercise["sets"]]
+
+
+# The session length she picked (20, 30 or 45 min), against the plain-code estimate: about 4 s a rep, each set's
+# rest and 45 s to set up each exercise. The sample (a 1-set warm-up, then 3 exercises) estimates at:
+#   3 sets each: 155 + 435 + 435 + 345 = 1370 s (about 23 min)
+#   2 sets each: 155 + 305 + 305 + 245 = 1010 s (about 17 min)
+#   1 set each:  155 + 175 + 175 + 145 =  650 s (about 11 min)
+#   2 sets each, every rest 240 s: 365 + 605 + 605 + 605 = 2180 s (about 36 min)
+#   3 sets each, every rest 180 s: 305 + 705 + 705 + 705 = 2420 s (about 40 min)
+# A normal session must fill at least three-quarters of the length; an eased one only stays within it.
+SESSION_LENGTH_CASES = {
+    "23_min_fits_30": (3, None, 30, False, True),
+    "23_min_too_long_for_20": (3, None, 20, False, False),
+    "23_min_too_short_for_45": (3, None, 45, False, False),
+    "17_min_fits_20": (2, None, 20, False, True),
+    "11_min_too_short_for_20": (1, None, 20, False, False),
+    "eased_17_min_fits_45": (2, None, 45, True, True),
+    "eased_17_min_fits_20": (2, None, 20, True, True),
+    "eased_36_min_too_long_for_30": (2, 240, 30, True, False),
+    "40_min_fits_45": (3, 180, 45, False, True),
+}
+
+
+@pytest.mark.parametrize("sets_per_exercise, rest, minutes, eased, passes", SESSION_LENGTH_CASES.values(),
+                         ids=SESSION_LENGTH_CASES)
+def test_a_strength_workout_must_fit_the_session_length_she_picked_and_an_eased_one_may_be_shorter(
+        sets_per_exercise, rest, minutes, eased, passes):
+    reply = sample_strength_reply(sets_per_exercise=sets_per_exercise)
+    if rest is not None:
+        _longer_rests(rest)(reply)
+    expected_seconds = {(3, None): 1370, (2, None): 1010, (1, None): 650, (2, 240): 2180,
+                        (3, 180): 2420}[(sets_per_exercise, rest)]
+
+    assert estimate_strength_seconds(reply["exercises"]) == expected_seconds
+    problems = check_strength_workout(reply, strength_request(ease_off=eased, session_minutes=minutes))
+
+    assert (problems == []) is passes, problems
+    if not passes:
+        assert any("min" in problem for problem in problems), problems
+
+
+# [A2] Exactly at a 20-min session's edges: 1200 s (all of it) and 900 s (three-quarters) pass; one second past
+# either is refused. The sample's 2-set session (1010 s) moves by the barbell squat's two rests (90 s each).
+@pytest.mark.parametrize("squat_rests, seconds, passes", [
+    ((185, 185), 1200, True),
+    ((185, 186), 1201, False),
+    ((35, 35), 900, True),
+    ((35, 34), 899, False),
+], ids=["exactly_20_min", "one_second_over", "exactly_three_quarters", "one_second_under"])
+def test_a_strength_workout_exactly_at_the_session_lengths_edges_passes_and_a_second_past_them_is_refused(
+        squat_rests, seconds, passes):
+    reply = sample_strength_reply(sets_per_exercise=2)
+    for one_set, rest in zip(reply["exercises"][1]["sets"], squat_rests):
+        one_set["rest"] = rest
+
+    assert estimate_strength_seconds(reply["exercises"]) == seconds
+    problems = check_strength_workout(reply, strength_request(session_minutes=20))
+
+    assert (problems == []) is passes, problems
 
 
 def _one_exercise_request(focus, muscle, accessory):

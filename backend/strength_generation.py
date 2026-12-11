@@ -5,7 +5,10 @@ neither is the coach's rationale (it could quote them): the command prints the w
 
 Run from the repo root to print a sample for review (nothing is saved or sent to the machine):
 
-    python -m backend.strength_generation --focus legs|upper_core [--ease-off] [--user-id ID] [--speediance-dry-run]
+    python -m backend.strength_generation --focus legs|upper_core [--minutes 20|30|45] [--ease-off] [--user-id ID]
+        [--speediance-dry-run]
+
+`--minutes` is the session's length (default 30); the checks refuse a workout that doesn't fit it.
 
 Cost: one paid Claude call, two when the first reply fails the checks. `--speediance-dry-run` passes the
 workout through `speediance-cli push --dry-run`, which checks the format without creating a workout.
@@ -22,9 +25,11 @@ from backend.coros_client import CADENCE_WORKOUT_PREFIX, MELBOURNE
 from backend.db import Database, backend_name, connect
 from backend.exercise_catalog import format_catalog_for_prompt, read_exercise_catalog
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
+from backend.plan_validation import STRENGTH_SESSION_ESTIMATE
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
 from backend.secrets import get_secrets
 from backend.speediance_client import SpeedianceCliError, push_plan
+from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES
 from backend.workout_planner import STRENGTH_FOCUSES, format_failure
 from backend.workout_planners.claude import CLIENT_TIMEOUT_S, ask_claude
 
@@ -37,8 +42,10 @@ class EmptyShortlistError(ValueError):
 
 
 def build_strength_request(database: Database, user_id: str, focus: str, today: date, ease_off: bool = False,
-                           for_whole_plan: bool = False) -> dict:
-    """What the strength coach and the checks need. `exercises_by_id` is for the checks only.
+                           for_whole_plan: bool = False,
+                           session_minutes: int = DEFAULT_STRENGTH_SESSION_MINUTES) -> dict:
+    """What the strength coach and the checks need. `exercises_by_id` is for the checks only; the session must fit
+    `session_minutes` (the length she picked for the plan).
     The session is eased when asked, on poor recovery or in her cycle's easy window. A plan's standing workout
     (`for_whole_plan`) ignores today's recovery and cycle: one bad day mustn't ease every strength day of the plan."""
     rows = read_exercise_catalog(database, user_id)
@@ -57,6 +64,8 @@ def build_strength_request(database: Database, user_id: str, focus: str, today: 
         "recovery": recovery,
         "cycle": cycle,
         "ease_off": bool(ease_off or (recovery and recovery["poor"]) or (cycle and "easy_days" in cycle)),
+        "session_minutes": session_minutes,
+        "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
     }
 
 
@@ -86,6 +95,8 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Print a sample GM2 strength workout from the coach (paid call).")
     parser.add_argument("--focus", choices=STRENGTH_FOCUSES, required=True)
     parser.add_argument("--ease-off", action="store_true", help="ease the session off whatever her data says")
+    parser.add_argument("--minutes", type=int, choices=STRENGTH_SESSION_MINUTES,
+                        default=DEFAULT_STRENGTH_SESSION_MINUTES, help="the session's length")
     parser.add_argument("--user-id", help="whose shortlist (default: the only user)")
     parser.add_argument("--speediance-dry-run", action="store_true",
                         help="also pass it through speediance-cli's dry run (creates nothing)")
@@ -97,7 +108,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"database: {backend_name(database)}")
         user_id = resolve_user_id(database, args.user_id)
         request = build_strength_request(database, user_id, args.focus, datetime.now(MELBOURNE).date(),
-                                         args.ease_off)
+                                         args.ease_off, session_minutes=args.minutes)
         stage.name = "Claude"
         result = generate_strength_workout(secrets, request)
         if not result["ok"]:

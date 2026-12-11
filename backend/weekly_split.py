@@ -12,6 +12,10 @@ from backend.planned_workouts import read_current_plan
 MAX_TRAINING_DAYS = 6  # at least one rest day
 # More than 4 run days can't avoid three runs in a row week after week, which the reply checks refuse.
 MAX_RUN_DAYS = 4
+# A strength session's length in minutes, picked in onboarding (`STRENGTH_SESSION_MINUTES` in the app's
+# weeklySplit.ts too). Plans made before the choice count as the default (the migration's column default).
+STRENGTH_SESSION_MINUTES = (20, 30, 45)
+DEFAULT_STRENGTH_SESSION_MINUTES = 30
 
 
 class WeeklySplitError(ValueError):
@@ -30,6 +34,11 @@ class WeeklySplit:
     def describe(self) -> str:
         """e.g. `4 run, 0 strength, 3 rest`, as the tools print it."""
         return f"{self.run_days} run, {self.strength_days} strength, {self.rest_days} rest"
+
+
+def is_session_minutes(value) -> bool:
+    """Whether `value` is one of `STRENGTH_SESSION_MINUTES` (a whole number: never a bool, float or text)."""
+    return _is_int(value) and value in STRENGTH_SESSION_MINUTES
 
 
 def _is_int(value) -> bool:

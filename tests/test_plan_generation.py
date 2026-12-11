@@ -17,8 +17,8 @@ from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
-from tests.support.core_rows import workout_row
-from tests.support.fake_claude_client import FakeClient, RunsDuringCall
+from tests.support.core_rows import strength_push_row, workout_row
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.plan_goals import ONBOARDING_BODY, sample_goal
@@ -181,6 +181,15 @@ def _midday(day: date) -> datetime:
     (TODAY, {"age": 100}, ("2026-11-30", 10)),
     (TODAY, {"runs_per_week_now": 0}, ("2026-11-30", 10)),
     (TODAY, {"strength_days": 2}, ("2026-11-30", 10)),  # strength days within the one-rest-day rule
+    (TODAY, {"strength_session_minutes": 20}, sample_goal(start_date="2026-11-30", target_date="2027-02-07",
+                                                          strength_session_minutes=20, **HEALTH)),
+    (TODAY, {"strength_session_minutes": 45}, sample_goal(start_date="2026-11-30", target_date="2027-02-07",
+                                                          strength_session_minutes=45, **HEALTH)),
+    (TODAY, {"strength_session_minutes": None}, sample_goal(start_date="2026-11-30", target_date="2027-02-07",
+                                                            **HEALTH)),  # blank: 30
+    (TODAY, {"strength_session_minutes": 25}, "strength_session_minutes"),
+    (TODAY, {"strength_session_minutes": "30"}, "strength_session_minutes"),
+    (TODAY, {"strength_session_minutes": 30.0}, "strength_session_minutes"),
     (TODAY, {"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
     (TODAY, {"target_date": "2027-05-31"}, "target_date"),  # one day into week 27: over the 26-week limit
     (TODAY, {"target_date": "next spring"}, "target_date"),
@@ -209,7 +218,9 @@ def _midday(day: date) -> datetime:
     (TODAY, {"max_run_min": 30.5}, "max_run_min"),
     (TODAY, {"max_run_min": "45"}, "max_run_min"),
 ], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "sunday", "monday", "target_is_start",
-        "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_days", "target_before_start",
+        "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_days", "session_20_min", "session_45_min",
+        "session_blank_is_30", "session_25_min", "session_minutes_text", "session_minutes_fraction",
+        "target_before_start",
         "target_27th_week", "target_not_a_date", "target_a_number", "bad_background", "bad_runs_now", "runs_now_yes",
         "runs_now_fraction", "runs_now_blank", "bad_age", "age_9", "age_fraction", "conditions_not_a_list",
         "condition_not_text", "injuries_not_a_list", "no_rest_day", "run_days_blank", "goal_capitalised",
@@ -793,17 +804,19 @@ def test_run_generation_whose_stored_login_cant_be_read_ends_failed_before_askin
 
 
 # [A2] The app's answers map onto the planner goal: "none" and unknown injuries are dropped, her goal date sets the
-# plan's length (none picked: the goal's default length), strength defaults to 0 and health conditions are always empty.
-@pytest.mark.parametrize("goal_type, injuries, extra_goal, expected_injuries, weeks", [
-    ("5k", ["none"], {}, [], 10),
-    ("10k", ["knee", "left-calf-secret", "hip"], {}, ["knee", "hip"], 12),
-    ("habit", None, {"strengthDays": 0}, [], 8),
-    ("10k", [], {"targetDate": "2027-01-31"}, [], 10),
-    ("5k", [], {"targetDate": "2027-05-23"}, [], 26),
-    ("5k", [], {"targetDate": None}, [], 10),
-], ids=["none_injury", "unknown_injury", "injuries_left_out", "goal_date", "goal_date_26_weeks_out", "no_goal_date"])
+# plan's length (none picked: the goal's default length), strength defaults to 0, the strength session to 30 min, and
+# health conditions are always empty.
+@pytest.mark.parametrize("goal_type, injuries, extra_goal, expected_injuries, weeks, session_minutes", [
+    ("5k", ["none"], {}, [], 10, 30),
+    ("10k", ["knee", "left-calf-secret", "hip"], {}, ["knee", "hip"], 12, 30),
+    ("habit", None, {"strengthDays": 0, "strengthSessionMinutes": 20}, [], 8, 20),
+    ("10k", [], {"targetDate": "2027-01-31"}, [], 10, 30),
+    ("5k", [], {"targetDate": "2027-05-23"}, [], 26, 30),
+    ("5k", [], {"targetDate": None}, [], 10, 30),
+], ids=["none_injury", "unknown_injury", "injuries_left_out_and_a_20_min_session", "goal_date",
+        "goal_date_26_weeks_out", "no_goal_date"])
 def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
-        goal_type, injuries, extra_goal, expected_injuries, weeks):
+        goal_type, injuries, extra_goal, expected_injuries, weeks, session_minutes):
     background = {"ability": "new", "runsPerWeekNow": 0, **({} if injuries is None else {"injuries": injuries})}
     body = {"profile": {}, "background": background, "goal": {"type": goal_type, "runDays": 3, **extra_goal}}
 
@@ -813,8 +826,8 @@ def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
         "goal_type": goal_type, "start_date": "2026-11-23",
         "target_date": (date(2026, 11, 23) + timedelta(weeks=weeks, days=-1)).isoformat(), "weeks_total": weeks,
         "run_days": 3, "strength_days": 0, "ability": "new", "runs_per_week_now": 0,
-        "injuries": expected_injuries, "age": None, "health_conditions": [], "progression": "balanced",
-        "max_run_min": None}
+        "injuries": expected_injuries, "age": None, "health_conditions": [],
+        "strength_session_minutes": session_minutes, "progression": "balanced", "max_run_min": None}
 
 
 # Her answers to "What matters most right now?" and "My runs should never be longer than __ min" go into the build's
@@ -960,8 +973,19 @@ def test_run_generation_saves_each_strength_day_with_its_focus_and_one_coach_wor
         assert private not in output.out + output.err
 
 
+# A saved leg workout (speediance-cli plan format), written for 30 min unless a row says otherwise.
+LEG_WORKOUT = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})
+
+
 def _seed_shortlist(database, user_id):
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
+
+
+def _strength_lengths(database, plan_id):
+    """The plan's live strength days by date: (plan_json, the session length it was written for)."""
+    return {row["scheduled_date"]: (row["plan_json"], row["session_minutes"]) for row in database.execute(
+        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE plan_id = ?"
+        " AND status != 'replaced'", (plan_id,))}
 
 
 def _strength_rows(database, user_id):
@@ -1021,7 +1045,7 @@ def test_fill_strength_days_copies_a_focus_existing_workout_and_asks_only_for_a_
     user_id = _seed_user(database)
     _seed_shortlist(database, user_id)
     plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
-    leg_workout = json.dumps({"name": "Cadence · Legs and glutes", "exercises": []})
+    leg_workout = LEG_WORKOUT
     database.execute("UPDATE strength_workouts SET plan_json = ? WHERE focus = 'legs'", (leg_workout,))
     database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")])  # a leg day added in the app
     client = FakeClient(texts=[json.dumps(sample_upper_core_reply())])
@@ -1032,6 +1056,165 @@ def test_fill_strength_days_copies_a_focus_existing_workout_and_asks_only_for_a_
     rows = _strength_rows(database, user_id)
     assert rows["2026-11-28"]["plan_json"] == leg_workout
     assert json.loads(rows["2026-11-26"]["plan_json"])["name"] == "Cadence · Upper body and core"
+
+
+# The plan keeps the session length she picked, and its strength days get workouts written for it: a new day never
+# copies a workout written for another length, so the coach is asked, for her length, and the day records it.
+def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_written_for_it(backend_db):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id, _, _ = plan_generation.save_plan(
+        database, user_id, sample_goal(strength_days=1, strength_session_minutes=20),
+        plan_with_strength("2026-11-24", "Legs and glutes"), datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+    thirty_min_workout = LEG_WORKOUT
+    database.execute("UPDATE strength_workouts SET plan_json = ?, session_minutes = 30", (thirty_min_workout,))
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")])  # a leg day added in the app
+    client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])  # about 17 min
+
+    plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build", client)
+
+    assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_session_minutes": 20}], backend_name
+    [call] = client.calls
+    assert json.loads(tagged_block(call["messages"][0]["content"], "strength_request"))["session_minutes"] == 20
+    rows = _strength_lengths(database, plan_id)
+    assert rows["2026-11-24"] == (thirty_min_workout, 30)
+    assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
+    assert rows["2026-11-28"][1] == 20
+
+
+# After she changes the session length in the app, the fill job rewrites only her upcoming planned days written for
+# another length, from the earliest change day on (11:00 Tue 24 Nov Melbourne: Wed 25), and never one already sent
+# to the GM2; today's, done and sent days keep their workout, and a failed coach call leaves the old one in place.
+@pytest.mark.parametrize("texts, rewritten", [
+    ([json.dumps(sample_strength_reply(sets_per_exercise=2))], True),  # about 17 min: fits 20
+    (["{not json", "{not json"], False),
+], ids=["coach_writes_the_new_length", "coach_fails_old_workout_kept"])
+def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_length(
+        backend_db, monkeypatch, texts, rewritten):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id = _seed_user(database), new_id()
+    _seed_shortlist(database, user_id)
+    old = LEG_WORKOUT  # written for 30 min (the default)
+    sent_id = new_id()
+    database.batch([
+        plan_row(plan_id, user_id, strength_session_minutes=20),
+        strength_workout_row(user_id, plan_id, day="2026-11-24", plan_json=old),  # today
+        strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, strength_id=sent_id),
+        strength_workout_row(user_id, plan_id, day="2026-11-27", plan_json=old, status="done"),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
+        strength_push_row(user_id, sent_id, "2026-11-26"),
+    ])
+    client = FakeClient(texts=texts)
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    assert len(client.calls) == len(texts), backend_name
+    assert json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "strength_request"))[
+        "session_minutes"] == 20
+    rows = _strength_lengths(database, plan_id)
+    for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
+        assert rows[kept] == (old, 30), kept
+    if rewritten:
+        assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
+        assert rows["2026-11-28"][1] == 20
+    else:
+        assert rows["2026-11-28"] == (old, 30)
+
+
+# [A1] The fill job's first day is worked out when it runs: from 21:00 Melbourne tomorrow's day may already be on its
+# way to the GM2, so only the day after tomorrow on is rewritten. A date already sent is kept even when the send
+# belongs to an earlier row of that date (a day replaced then added again).
+@pytest.mark.parametrize("now_utc, sent_on_old_row, rewritten", [
+    (datetime(2026, 11, 24, 10, 30, tzinfo=timezone.utc), False, {"2026-11-26", "2026-11-28"}),  # 21:30 Tue
+    (datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc), True, {"2026-11-25", "2026-11-28"}),  # 11:00 Tue
+], ids=["evening_skips_tomorrow", "date_sent_from_a_replaced_row"])
+def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_never_a_sent_date(
+        backend_db, monkeypatch, now_utc, sent_on_old_row, rewritten):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(now_utc))
+    user_id, plan_id, replaced_id = _seed_user(database), new_id(), new_id()
+    _seed_shortlist(database, user_id)
+    old = LEG_WORKOUT  # written for 30 min
+    statements = [plan_row(plan_id, user_id, strength_session_minutes=20),
+                  *[strength_workout_row(user_id, plan_id, day=day, plan_json=old)
+                    for day in ("2026-11-25", "2026-11-26", "2026-11-28")]]
+    if sent_on_old_row:
+        statements += [
+            strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, status="replaced",
+                                 strength_id=replaced_id),
+            strength_push_row(user_id, replaced_id, "2026-11-26"),
+        ]
+    database.batch(statements)
+    client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    rows = _strength_lengths(database, plan_id)
+    assert {day for day, (_, minutes) in rows.items() if minutes == 20} == rewritten, backend_name
+    assert all(rows[day] == (old, 30) for day in rows.keys() - rewritten)
+
+
+# [A2] Switching back to a length the plan already has a workout for (a done 20-min day) copies it onto her upcoming
+# days written for another length: no paid coach call.
+def test_fill_strength_days_copies_a_workout_already_written_for_the_new_length_without_asking_the_coach(
+        backend_db, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id = _seed_user(database), new_id()
+    _seed_shortlist(database, user_id)
+    twenty = json.dumps({"name": "Cadence · Legs and glutes", "exercises": [], "minutes": 20})
+    thirty = json.dumps({"name": "Cadence · Legs and glutes", "exercises": [], "minutes": 30})
+    database.batch([
+        plan_row(plan_id, user_id, strength_session_minutes=20),
+        strength_workout_row(user_id, plan_id, day="2026-11-23", plan_json=twenty, status="done",
+                             session_minutes=20),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=thirty),
+    ])
+    client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    assert client.calls == [], backend_name
+    assert _strength_lengths(database, plan_id)["2026-11-28"] == (twenty, 20)
+
+
+# [A3] She changes the length again while the coach writes the first one: its late reply (for 20 min) is dropped,
+# and her days keep their old workout for the next job to rewrite at the newest length.
+def test_fill_strength_days_drops_a_reply_for_a_length_she_changed_while_the_coach_answered(backend_db, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id = _seed_user(database), new_id()
+    _seed_shortlist(database, user_id)
+    old = LEG_WORKOUT  # written for 30 min
+    database.batch([plan_row(plan_id, user_id, strength_session_minutes=20),
+                    strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old)])
+    client = RunsDuringCall(
+        lambda: database.execute("UPDATE plans SET strength_session_minutes = 45 WHERE id = ?", (plan_id,)),
+        json.dumps(sample_strength_reply(sets_per_exercise=2)))
+
+    plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
+
+    assert len(client.calls) == 1, backend_name
+    assert _strength_lengths(database, plan_id)["2026-11-28"] == (old, 30)
+
+
+# [A3] A build the app asked for before the release saved its goal without a session length: the worker still saves
+# the plan, as 30 min, and its strength days record 30.
+def test_save_plan_from_a_goal_saved_before_the_session_length_existed_counts_as_30_min(backend_db):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    goal = {key: value for key, value in sample_goal(strength_days=1).items() if key != "strength_session_minutes"}
+
+    plan_id, _, _ = plan_generation.save_plan(database, user_id, goal, plan_with_strength("2026-11-24", "Legs"),
+                                              datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
+
+    assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_session_minutes": 30}]
+    assert database.execute("SELECT session_minutes FROM strength_workouts WHERE plan_id = ?", (plan_id,)) == [
+        {"session_minutes": 30}]
 
 
 # [A7] A plan paused (or ended) before the fill job ran: nothing is asked or written.
@@ -1235,6 +1418,32 @@ def test_main_strength_only_fills_only_the_strength_days_still_without_exercises
     assert json.loads(rows["2026-11-24"]["plan_json"])["name"] == "Cadence · Legs and glutes"
     assert rows["2026-11-26"]["plan_json"] == kept
     assert capsys.readouterr().out.count("every planned strength day has its exercises") == 2
+
+
+# `--strength-only` is the fallback when the app's fill job couldn't start: after a length change it rewrites her
+# upcoming days written for another length too (11:00 Tue 24 Nov Melbourne: from Wed 25), never today's.
+def test_main_strength_only_rewrites_upcoming_days_written_for_another_length(
+        backend_db, env_claude_key, monkeypatch):
+    database, backend_name, _, _ = backend_db
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
+    user_id, plan_id = _seed_user(database), new_id()
+    _seed_shortlist(database, user_id)
+    old = LEG_WORKOUT  # written for 30 min
+    database.batch([
+        plan_row(plan_id, user_id, strength_session_minutes=20),
+        strength_workout_row(user_id, plan_id, day="2026-11-24", plan_json=old),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
+    ])
+    monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
+    client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
+    monkeypatch.setattr(claude, "make_client", lambda api_key: client)
+
+    assert plan_generation.main(["--strength-only"]) == 0, backend_name
+
+    assert len(client.calls) == 1
+    rows = _strength_lengths(database, plan_id)
+    assert rows["2026-11-24"] == (old, 30)
+    assert rows["2026-11-28"][1] == 20 and rows["2026-11-28"][0] != old
 
 
 # The command keeps the app build's order: save, COROS sync, then the strength coach. A failed sync still writes the
