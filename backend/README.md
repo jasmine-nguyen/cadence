@@ -826,10 +826,11 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
 - One transaction: the day's guard (`not_adjusted_tonight_guard`), every planned run from next Monday replaced
   under one `app_edit`/`reschedule` adjustment (AI used; `replace_all_or_fail`, so a run she skipped or moved
   meanwhile rolls it back), the new runs, `plan_weeks` upserted with the coach's names, `plans.progression` /
-  `max_run_min` (and `target_date` / `weeks_total` when moved), `pace_changes.adjustment_id`, a strength-day
+  `max_run_min` (and `target_date` / `weeks_total` when moved), `pace_changes.adjustment_id` (that link is how
+  "already changed today" sees a pace change: the source can only be `app_edit`), a strength-day
   clash guard, and an added-run guard (a run she added meanwhile on or next to a new run's day; added runs are
   outside the one-run-a-day index). A plan that hasn't started yet is re-planned from its first day, with its first
-  week as planned as her level. That link is how "already changed today" sees a pace change (the source can only be `app_edit`).
+  week as planned as her level.
   Then COROS is synced (a failure still ends done). Strength days stay on their dates. Like a check-in, it doesn't
   stop that night's coach.
 - **Cost:** one paid Opus call per pace change, two if the first reply fails the checks.

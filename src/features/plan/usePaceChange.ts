@@ -82,5 +82,6 @@ export function usePaceChange(onChanged: () => void, setNote: (note: string | nu
     }
   };
 
-  return { change, adjusting, busy };
+  // Busy while starting and while the coach works: the pace pill is off for both.
+  return { change, adjusting, busy: busy || adjusting };
 }

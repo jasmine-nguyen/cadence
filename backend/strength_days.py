@@ -95,7 +95,6 @@ def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple
             f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args)
 
 
-
 def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
                          seen_strength_days: list[dict]) -> tuple[str, tuple] | None:
     """A coach save's statement that fails its `database.batch` when a strength day the coach didn't see
@@ -105,6 +104,7 @@ def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
         return None
     where, params = strength_clash_where(user_id, plan_id, run_days, seen_strength_days)
     return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM strength_workouts WHERE {where}", params)
+
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
                         last_day: str) -> list[dict]:

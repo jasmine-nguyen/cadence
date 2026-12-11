@@ -26,9 +26,8 @@ from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
-    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, next_plan_week_start, plan_week, plan_week_start,
-    planned_minutes,
-    planned_run_minutes, planner_workout_insert,
+    adjustment_insert, copied_workout_insert, guarded_adjustment_insert, next_plan_week_start, plan_week,
+    plan_week_start, planned_minutes, planned_run_minutes, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_plan_workouts, read_planned_workouts,
     read_skipped_workouts, read_workout_for_copy, replace_workout_update,
 )

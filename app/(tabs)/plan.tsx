@@ -219,7 +219,7 @@ export default function Plan() {
               <>
                 <HeaderPill
                   label={progressionTitle(plan.progression)}
-                  disabled={pace.busy || pace.adjusting}
+                  disabled={pace.busy}
                   onPress={() => setPaceOpen(true)}
                 />
                 <HeaderPill
@@ -277,27 +277,23 @@ export default function Plan() {
       ) : null}
 
       {plan ? (
-        <StrengthSheet
-          visible={strengthOpen}
-          runDays={plan.runDaysPerWeek}
-          strengthDays={plan.strengthDaysPerWeek}
-          sessionMinutes={plan.strengthSessionMinutes}
-          onDismiss={() => setStrengthOpen(false)}
-          onSave={(count, minutes) => void strengthDays.change(count, minutes)}
-        />
-      ) : null}
-
-      {plan ? (
-        <PlanPaceSheet
-          visible={paceOpen}
-          progression={plan.progression}
-          maxRunMin={plan.maxRunMin}
-          onDismiss={() => setPaceOpen(false)}
-          onSave={(progression, maxRunMin) => {
-            setPaceOpen(false);
-            void pace.change(progression, maxRunMin);
-          }}
-        />
+        <>
+          <StrengthSheet
+            visible={strengthOpen}
+            runDays={plan.runDaysPerWeek}
+            strengthDays={plan.strengthDaysPerWeek}
+            sessionMinutes={plan.strengthSessionMinutes}
+            onDismiss={() => setStrengthOpen(false)}
+            onSave={(count, minutes) => void strengthDays.change(count, minutes)}
+          />
+          <PlanPaceSheet
+            visible={paceOpen}
+            progression={plan.progression}
+            maxRunMin={plan.maxRunMin}
+            onDismiss={() => setPaceOpen(false)}
+            onSave={(progression, maxRunMin) => void pace.change(progression, maxRunMin)}
+          />
+        </>
       ) : null}
 
       <PausePlanSheet
