@@ -15,19 +15,17 @@ Light imports at the top (the app server's cold start); the worker's COROS and C
 """
 
 import json
-import sqlite3
-import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from backend import check_in, plan_generation_runs
-from backend.db import Database, TursoSqlError
+from backend import plan_generation_runs
+from backend.db import Database
 from backend.plan_generation_runs import fail_stale_runs, utc_stamp
-from backend.plan_overview import last_plan_day
+from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_day, read_coach_state
 from backend.planned_workouts import (
     fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_upsert,
-    planner_workout_insert, read_active_plan, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
-    replace_all_or_fail,
+    planner_workout_insert, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
+    WEEK_BASELINE_KEYS, read_week_baseline, replace_all_or_fail,
 )
 from backend.plan_validation import RULE_REACH_DAYS, run_seconds
 from backend.strength_days import strength_clash_guard, strength_rule_items
@@ -50,8 +48,13 @@ def _replan_from(plan: dict, today: date) -> date:
 
 
 def _last_day(database: Database, plan: dict) -> date:
-    """The plan's last day: its goal date, else its last week's Sunday."""
-    return date.fromisoformat(plan["target_date"]) if plan["target_date"] else last_plan_day(database, plan)
+    """The plan's last day: its goal date, else its last week's Sunday (from `plan`'s `last_run_day` when it has one,
+    `read_coach_state`'s, else read)."""
+    if plan["target_date"]:
+        return date.fromisoformat(plan["target_date"])
+    if "last_run_day" in plan:
+        return plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])
+    return last_plan_day(database, plan)
 
 
 def pace_change_running(database: Database, user_id: str, now: datetime) -> bool:
@@ -68,32 +71,29 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
     fail_stale_runs(database, "pace_changes", user_id, now)  # frees the one-running index for a new start
-    if pace_change_running(database, user_id, now):
+    state = read_coach_state(database, user_id, now)
+    if coach_job_refusal(state["jobs"], ("pace_change_running",)):
         return None, "pace_change_running"
-    plan = read_active_plan(database, user_id)
+    plan = state["plan"]
     if plan is None:
         return None, "no_active_plan"
     if (progression, max_run_min) == (plan["progression"], plan["max_run_min"]):
         return None, "unchanged"
     if adjusted_tonight(database, user_id, now):
         return None, "adjusted_tonight"
-    if plan_generation_runs.build_running(database, user_id, now):
-        return None, "plan_building"
-    if check_in.check_in_running(database, user_id, now):
-        return None, "check_in_running"
+    if code := coach_job_refusal(state["jobs"], ("plan_building", "check_in_running")):
+        return None, code
     replan_from = _replan_from(plan, today)
     if replan_from > _last_day(database, plan) or not database.execute(
             "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
             " LIMIT 1", (user_id, plan["id"], replan_from.isoformat())):
         return None, "no_weeks_ahead"
-    pace_change_id, stamp = str(uuid.uuid4()), utc_stamp(now)
-    database.execute(
+    stamp = utc_stamp(now)
+    rows = database.execute(  # no row back: another start won the one-running index
         "INSERT INTO pace_changes (id, user_id, plan_id, status, progression, max_run_min, created_at, updated_at)"
-        " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-        (pace_change_id, user_id, plan["id"], progression, max_run_min, stamp, stamp))
-    if not database.execute("SELECT id FROM pace_changes WHERE id = ?", (pace_change_id,)):
-        return None, "pace_change_running"  # another start won the one-running index
-    return pace_change_id, None
+        " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
+        (str(uuid.uuid4()), user_id, plan["id"], progression, max_run_min, stamp, stamp))
+    return (rows[0]["id"], None) if rows else (None, "pace_change_running")
 
 
 def latest_pace_change(database: Database, user_id: str, now: datetime) -> dict | None:
@@ -122,24 +122,23 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
     """The coach's data for re-planning from next Monday at `progression` and `max_run_min`, and the ids of the
     planned runs it replaces (read now, so a run she skips or moves while the coach answers fails the save).
     Never her cycle, feedback notes or skip reasons."""
-    from backend.plan_adjustment import _restart_facts, workout_item
+    from backend.plan_adjustment import workout_item
     from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
     from backend.weekly_split import check_weekly_split
     from backend.workout_steps import read_heart_rate
 
     start = date.fromisoformat(plan["start_date"])
     split = check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"])
-    facts = _restart_facts(database, user_id, plan, _replan_day(plan, today), split.run_days)
-    replan_from, last_day = date.fromisoformat(facts["restart_from"]), _last_day(database, plan)
-    if replan_from == start:  # not started: her level is the plan's first week as planned, not an empty week before it
-        facts["restart_rules"] = _restart_facts(database, user_id, plan, start, split.run_days)["restart_rules"]
+    replan_from, last_day = _replan_from(plan, today), _last_day(database, plan)
+    # Not started: her level is the plan's first week as planned, not an empty week before it.
+    baseline = read_week_baseline(database, user_id, plan, start if replan_from == start
+                                  else replan_from - timedelta(days=7), replan_from)
     runs = [row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
             if row["status"] == "planned"]
     first_week = plan_week(start, replan_from)
     weeks = database.execute("SELECT week, title, phase, deload, focus FROM plan_weeks WHERE plan_id = ? AND week >= ?"
                              " ORDER BY week", (plan["id"], first_week))
     strength_until = last_day + timedelta(days=max(GOAL_SHIFT_DAYS) + 1)
-    rules = facts["restart_rules"]
     situation = {
         "today": today.isoformat(),
         "plan_start_date": plan["start_date"],
@@ -147,11 +146,10 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
         "first_week": first_week,
         "last_day": last_day.isoformat(),
         "target_date": plan["target_date"],
-        "allowed_goal_shift_days": facts["allowed_goal_shift_days"],
+        "allowed_goal_shift_days": list(GOAL_SHIFT_DAYS) if plan["target_date"] else [0],
         "progression": {"name": progression, "max_run_min": max_run_min},
         "previous_progression": {"name": plan["progression"], "max_run_min": plan["max_run_min"]},
-        "this_week": {key: rules[key] for key in ("week_total_min", "week_total_run_min", "longest_run_min",
-                                                  "longest_run_run_min")},
+        "this_week": {key: baseline[key] for key in WEEK_BASELINE_KEYS},
         "current_weeks": [dict(week, deload=bool(week["deload"])) for week in weeks],
         "current_workouts": [{key: value for key, value in workout_item(row, start).items() if key != "workout_id"}
                              for row in runs],
@@ -163,7 +161,7 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
             database, user_id, replan_from.isoformat(), _FAR_FUTURE) if row["plan_id"] == plan["id"]}),
         "added_run_dates": sorted({row["scheduled_date"] for row in read_ad_hoc_workouts(
             database, user_id, replan_from.isoformat(), _FAR_FUTURE)}),
-        "runs_before_replan": [{"date": run["date"], "session_type": "run"} for run in facts["runs_before_restart"]],
+        "runs_before_replan": [{"date": run["date"], "session_type": "run"} for run in baseline["runs_before"]],
         "heart_rate": read_heart_rate(database, user_id),
         "recovery": summarise_recovery(read_daily_signals(
             database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today), today),
@@ -171,18 +169,17 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
     return situation, [row["id"] for row in runs]
 
 
-def _save_statements(database: Database, user_id: str, plan: dict, pace_change_id: str, change: dict,
-                     situation: dict, workout_ids: list[str], reply: dict, now: datetime) -> list[tuple[str, tuple]]:
-    """The checked re-plan as one all-or-nothing batch: rolled back when the plan already changed today, when a run
-    it replaces is no longer planned, or when a strength day she added meanwhile clashes with a new run."""
-    from backend.plan_adjustment import not_adjusted_tonight_guard
+def _save_statements(user_id: str, plan: dict, pace_change_id: str, change: dict, situation: dict,
+                     workout_ids: list[str], reply: dict, now: datetime) -> list[tuple[str, tuple]]:
+    """The checked re-plan as one all-or-nothing batch (after `run_coach_job`'s "not already changed today" guard):
+    rolled back when a run it replaces is no longer planned, or when a strength day she added meanwhile clashes with
+    a new run."""
     from backend.workout_steps import heart_rate_bands
 
     adjustment_id, stamp = str(uuid.uuid4()), utc_stamp(now)
     bands = heart_rate_bands(situation["heart_rate"])
-    statements = [not_adjusted_tonight_guard(user_id, now),
-                  *replace_all_or_fail(workout_ids, adjustment_id, user_id, plan["id"], "reschedule", _REASON, stamp,
-                                       used_ai=True)]
+    statements = replace_all_or_fail(workout_ids, adjustment_id, user_id, plan["id"], "reschedule", _REASON, stamp,
+                                     used_ai=True)
     statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp, bands)
                    for workout in reply["workouts"]]
     # Upserts: a plan built before week names has no rows to update.
@@ -235,60 +232,23 @@ def _shifted_last_day(situation: dict, shift: int) -> str:
 
 
 def run_pace_change(database: Database, secrets: dict, pace_change_id: str, today: date, client=None) -> None:
-    """The worker: ask the coach for the weeks ahead at the new pace, save its checked re-plan and update the watch.
+    """The worker: ask the coach for the weeks ahead at the new pace, save its checked re-plan and update the watch
+    (`plan_generation_runs.run_coach_job`'s shared steps). Output is fixed text plus the id."""
+    workout_ids: list[str] = []  # the planned runs the re-plan replaces, read with the situation
 
-    Asks nothing when it's no longer running or already claimed (AWS may deliver the event twice), and fails the pace
-    change when the plan already changed today or the active plan isn't the one it started on. A planner failure, a
-    pause or an edit of hers while the coach answered saves nothing. A COROS failure still ends done: the change is
-    saved and the nightly check updates the watch. Output is fixed text plus the id.
-    """
-    from backend.account_logins import user_credentials
-    from backend.calendar_sync import sync_calendar
-    from backend.plan_adjustment import PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjusted_tonight
-    from backend.workout_planners.claude import ask_claude
+    def prepare(change: dict, plan: dict, logins: dict):
+        situation, ids = build_pace_situation(database, change["user_id"], plan, today, change["progression"],
+                                              change["max_run_min"])
+        workout_ids.extend(ids)
+        return situation, None
 
-    def now() -> datetime:
-        return datetime.now(timezone.utc)
+    def statements(change: dict, plan: dict, situation: dict, reply: dict) -> list[tuple[str, tuple]]:
+        return _save_statements(change["user_id"], plan, pace_change_id, change, situation, workout_ids, reply,
+                                datetime.now(timezone.utc))
 
-    label = f"pace change {pace_change_id}"
-
-    def fail(why: str) -> None:
-        finish_pace_change(database, pace_change_id, "failed", now())
-        print(f"{label}: {why}", file=sys.stderr)
-
-    change = plan_generation_runs.claim_job(database, "pace_changes", pace_change_id,
-                                            "user_id, plan_id, progression, max_run_min", now())
-    if change is None:
-        print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
-        return
-    user_id = change["user_id"]
-    plan = read_active_plan(database, user_id)
-    if adjusted_tonight(database, user_id, now()) or plan is None or plan["id"] != change["plan_id"]:
-        return fail("the plan changed since it started; nothing was asked")
-    try:
-        situation, workout_ids = build_pace_situation(database, user_id, plan, today, change["progression"],
-                                                      change["max_run_min"])
-        secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
-        result = ask_claude(secrets, lambda planner: planner.change_pace(situation), client)
-        if not result["ok"]:
-            return fail(f"failed (planner {result['status']}); nothing was saved")
-        reply = result["plan"]
-        if adjusted_tonight(database, user_id, now()):  # the nightly check or a check-in saved meanwhile
-            return fail(f"{SAVE_CONFLICT_REASON}; nothing was saved")
-        if read_active_plan(database, user_id) is None:
-            return fail(f"{PAUSED_MEANWHILE_REASON}; nothing was saved")
-        statements = _save_statements(database, user_id, plan, pace_change_id, change, situation, workout_ids, reply,
-                                      now())
-        try:  # one transaction: the runs, the week names, the pace, the goal date and the summary
-            database.batch(statements)
-        except (sqlite3.IntegrityError, TursoSqlError):  # her edit meanwhile, or another coach change today
-            return fail(f"{SAVE_CONFLICT_REASON}; nothing was saved")
-    except Exception as error:  # the type only: a message could hold account details
-        return fail(f"failed ({type(error).__name__}); nothing was saved")
-    try:
-        sync_calendar(database, secrets, user_id, today)
-    except Exception as error:
-        print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check updates the watch",
-              file=sys.stderr)
-    finish_pace_change(database, pace_change_id, "done", now())
-    print(f"{label}: done")
+    plan_generation_runs.run_coach_job(
+        database, secrets, "pace_changes", pace_change_id, "user_id, plan_id, progression, max_run_min",
+        f"pace change {pace_change_id}", today, client,
+        plan_generation_runs.CoachJobSteps(
+            prepare=prepare, ask=lambda planner, situation: planner.change_pace(situation), reply_key="plan",
+            statements=statements))

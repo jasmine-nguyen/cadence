@@ -416,3 +416,44 @@ def save_app_change(database: Database, statements: list[tuple[str, tuple]], adj
     copies = [row["scheduled_date"] for row in rows if not row["is_old"]]
     return (len(old) == len(new_days) and all(row["status"] == "replaced" for row in old)
             and sorted(copies) == sorted(new_days.values()))
+
+
+RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned minutes at all
+WEEK_BASELINE_KEYS = ("longest_run_min", "week_total_min", "longest_run_run_min", "week_total_run_min")
+
+
+def read_week_baseline(database: Database, user_id: str, plan: dict, measured_week_start: date,
+                       before_day: date) -> dict:
+    """A plan week's level, what restart weeks and a pace change start from: its longest run and its total
+    (`WEEK_BASELINE_KEYS`, whole minutes, total and running) for the 7 days from `measured_week_start`, and
+    `runs_before`: her runs (the plan's and her own, {workout_id, date}) in the `RULE_REACH_DAYS` before `before_day`.
+    With nothing planned that week, her shortest planned run in the plan (else `RESTART_RUN_FALLBACK_MIN`) stands in
+    for the longest run and the total: when unsure, hold back."""
+    from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS  # here: it imports this module
+
+    week_rows = read_plan_workouts(database, user_id, plan["id"], measured_week_start.isoformat(),
+                                   (measured_week_start + timedelta(days=6)).isoformat())
+
+    def minutes(row: dict) -> tuple[float, float]:  # (total, running): the longest run's ties take the fewer running
+        return planned_minutes(row) or 0, planned_run_minutes(row) or 0
+
+    week_minutes = [minutes(row) for row in week_rows]
+    longest, longest_run = max(week_minutes, key=lambda run: (run[0], -run[1]), default=(0, 0))
+    if not longest:  # nothing planned this week: hold to her shortest run in the plan
+        plan_minutes = [minutes(row) for row in read_plan_workouts(
+            database, user_id, plan["id"], plan["start_date"], "9999-12-31")]
+        longest, longest_run = min((run for run in plan_minutes if run[0]),
+                                   default=(RESTART_RUN_FALLBACK_MIN, RESTART_RUN_FALLBACK_MIN))
+    # Without a planned minute this week, one such run is the week's baseline: when unsure, hold back.
+    week_total = sum(total for total, _ in week_minutes)
+    week_total, week_run_total = ((week_total, sum(run for _, run in week_minutes)) if week_total
+                                  else (longest, longest_run))
+    before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
+                                (before_day - timedelta(days=1)).isoformat())
+    return {
+        "longest_run_min": max(round(longest), 1), "week_total_min": max(round(week_total), 1),
+        "longest_run_run_min": round(longest_run), "week_total_run_min": round(week_run_total),
+        "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
+                        if row["plan_id"] in (plan["id"], None)
+                        and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+    }

@@ -22,6 +22,7 @@ from tests.support.core_rows import (
 )
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
+from tests.support.database import CountingDatabase
 from tests.support.plan_replies import pace_change_reply, run_days
 
 THIS_WEEK = run_days(date(2026, 11, 23))
@@ -145,6 +146,20 @@ def test_a_pace_change_is_refused_with_its_code_and_nothing_started(backend_db, 
 
     assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY, WEDNESDAY_NOON) == (None, code)
     assert database.execute("SELECT id FROM pace_changes") == before
+
+
+def test_a_pace_change_starts_in_five_database_trips(backend_db):
+    database, user_id, plan_id, _, _ = _seeded(backend_db)
+    counting = CountingDatabase(database)
+
+    pace_change_id, refusal = pace_change.start_pace_change(counting, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+
+    assert refusal is None
+    # ending stopped jobs, the plan with every job's flag and its last run day, already adjusted today,
+    # a planned run ahead, the insert that returns its id
+    assert counting.calls == 5
+    assert database.execute("SELECT plan_id, status FROM pace_changes WHERE id = ?", (pace_change_id,)) == [
+        {"plan_id": plan_id, "status": "running"}]
 
 
 def test_a_pace_change_still_running_past_the_worker_limit_has_stopped_and_frees_the_next_start(backend_db):

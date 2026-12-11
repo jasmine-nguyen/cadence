@@ -28,7 +28,7 @@ from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
 from backend.iso_dates import parse_iso_date
-from backend.plan_overview import build_plan_overview
+from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
@@ -482,13 +482,14 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         return Response(404, {"error": "no profile"})
     if set(account_logins.SERVICES) - account_logins.connected_services(database, user_id).keys():
         return Response(409, {"error": "accounts not connected"})
-    if pace_change.pace_change_running(database, user_id, now):  # first: its re-plan still holds the old plan's runs
+    jobs = read_coach_state(database, user_id, now)["jobs"]
+    if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
         return Response(409, {"error": "pace change running"})
     try:
         plan_generation.check_no_current_plan(database, user_id, goal["start_date"], today)
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
-    if check_in.check_in_running(database, user_id, now):
+    if jobs["check_in_running"]:
         return Response(409, {"error": "check-in running"})
     run_id = plan_generation_runs.start_run(database, user_id, goal, now)
     if run_id is None:

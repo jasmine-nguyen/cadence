@@ -13,14 +13,14 @@ Light imports at the top (the app server's cold start); the worker's COROS and C
 """
 
 import json
-import sqlite3
 import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
 from backend import plan_generation_runs
-from backend.db import Database, TursoSqlError
+from backend.db import Database
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
+from backend.plan_overview import coach_job_refusal, read_coach_state
 from backend.planned_workouts import (
     EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, planner_workout_insert, read_active_plan,
     read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
@@ -65,14 +65,15 @@ def check_in_state(database: Database, user_id: str, today: date, now: datetime)
 
 
 def _insert(database: Database, user_id: str, plan_id: str, status: str, reason: str | None, missed: list[dict],
-            now: datetime) -> str:
-    check_in_id, stamp = str(uuid.uuid4()), utc_stamp(now)
-    database.execute(
+            now: datetime) -> str | None:
+    """Save a check-in row and return its id; None when a running one already holds the one-running index."""
+    stamp = utc_stamp(now)
+    rows = database.execute(
         "INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count, created_at,"
-        " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-        (check_in_id, user_id, plan_id, status, reason, missed[0]["scheduled_date"], len(missed), stamp, stamp),
+        " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
+        (str(uuid.uuid4()), user_id, plan_id, status, reason, missed[0]["scheduled_date"], len(missed), stamp, stamp),
     )
-    return check_in_id
+    return rows[0]["id"] if rows else None
 
 
 def dismiss_check_in(database: Database, user_id: str, today: date, now: datetime) -> dict | None:
@@ -94,22 +95,20 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
     fail_stale_runs(database, "check_ins", user_id, now)  # frees the one-running index for a new start
-    if check_in_running(database, user_id, now):
+    state = read_coach_state(database, user_id, now)
+    if coach_job_refusal(state["jobs"], ("check_in_running",)):
         return None, "running"
-    plan = read_active_plan(database, user_id)
+    plan = state["plan"]
     missed = _missed_runs(database, user_id, plan["id"], today, now) if plan else []
     if len(missed) < CHECK_IN_THRESHOLD:
         return None, "not_due"
     if adjusted_tonight(database, user_id, now):
         return None, "adjusted_tonight"
-    if plan_generation_runs.build_running(database, user_id, now):
-        return None, "plan_building"
-    if plan_generation_runs.job_running(database, "pace_changes", user_id, now):
-        return None, "pace_change_running"
+    if code := coach_job_refusal(state["jobs"], ("plan_building", "pace_change_running")):
+        return None, code
     check_in_id = _insert(database, user_id, plan["id"], "running", reason, missed, now)
-    if not database.execute("SELECT id FROM check_ins WHERE id = ?", (check_in_id,)):
-        return None, "running"  # another start won the one-running index
-    return check_in_id, None
+    # None: another start won the one-running index
+    return (check_in_id, None) if check_in_id else (None, "running")
 
 
 def check_in_running(database: Database, user_id: str, now: datetime) -> bool:
@@ -189,108 +188,66 @@ def _todays_unplanned_runs(database: Database, coros, user_id: str, today: date,
 
 
 def run_check_in(database: Database, secrets: dict, check_in_id: str, today: date, client=None) -> None:
-    """The worker: ask the coach with her reason, save its checked change and update the watch.
-
-    Asks nothing when it's no longer running or already claimed (AWS may deliver the event twice), and fails the
-    check-in when the plan already changed tonight or the active plan isn't the one she checked in on. A planner
-    failure saves nothing. A COROS failure still ends done: the change is saved and the nightly check updates the
-    watch. Output is fixed text plus the id, never her reason.
-    """
-    from backend.account_logins import user_credentials
-    from backend.calendar_sync import sync_calendar
+    """The worker: ask the coach with her reason, save its checked change and update the watch
+    (`plan_generation_runs.run_coach_job`'s shared steps). Output is fixed text plus the id, never her reason."""
     from backend.coros_client import CorosSession
-    from backend.plan_adjustment import (
-        PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjusted_tonight, adjustment_statements, build_situation,
-        not_adjusted_tonight_guard, plan_changed_meanwhile,
-    )
-    from backend.workout_planners.claude import ask_claude
-
-    def now() -> datetime:
-        return datetime.now(timezone.utc)
+    from backend.plan_adjustment import adjustment_statements, adjusted_tonight, build_situation, plan_changed_meanwhile
 
     label = f"check-in {check_in_id}"
-    row = plan_generation_runs.claim_job(database, "check_ins", check_in_id, "user_id, plan_id, reason, missed_through",
-                                         now())
-    if row is None:
-        print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
-        return
-    user_id = row["user_id"]
-    plan = read_active_plan(database, user_id)
-    if adjusted_tonight(database, user_id, now()) or plan is None or plan["id"] != row["plan_id"]:
-        finish_check_in(database, check_in_id, "failed", now())
-        print(f"{label}: the plan changed since it started; nothing was asked", file=sys.stderr)
-        return
-    saved = False
-    try:
+    saved: dict = {}  # what the save step leaves for the summary: the coming week before, the shift, the new goal date
+
+    def prepare(row: dict, plan: dict, logins: dict):
         start = date.fromisoformat(plan["start_date"])
-        missed = _missed_runs(database, user_id, plan["id"], date.fromisoformat(row["missed_through"]) + timedelta(days=1),
-                              now(), exclude_id=check_in_id)
-        secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
-        coros = CorosSession(secrets)
-        today_runs = _todays_unplanned_runs(database, coros, user_id, today, label)
-        situation = build_situation(database, user_id, today, today_runs, check_in={
+        missed = _missed_runs(database, row["user_id"], plan["id"],
+                              date.fromisoformat(row["missed_through"]) + timedelta(days=1), _now(),
+                              exclude_id=check_in_id)
+        coros = CorosSession(logins)
+        today_runs = _todays_unplanned_runs(database, coros, row["user_id"], today, label)
+        situation = build_situation(database, row["user_id"], today, today_runs, check_in={
             "reason": row["reason"],
             "missed_in_a_row": len(missed),
             "missed_runs": [{"date": run["scheduled_date"], "week": plan_week(start, date.fromisoformat(run["scheduled_date"])),
                              "session_type": run["session_type"] or run["type"]} for run in missed],
         })
-        result = ask_claude(secrets, lambda planner: planner.check_in(situation), client)
-        if not result["ok"]:
-            finish_check_in(database, check_in_id, "failed", now())
-            print(f"{label}: failed (planner {result['status']}); nothing was saved", file=sys.stderr)
-            return
-        reply = result["adjustment"]
-        if adjusted_tonight(database, user_id, now()):  # the nightly check saved while the coach answered
-            finish_check_in(database, check_in_id, "failed", now())
-            print(f"{label}: {SAVE_CONFLICT_REASON}; nothing was saved", file=sys.stderr)
-            return
-        if read_active_plan(database, user_id) is None:  # she paused while the coach answered
-            finish_check_in(database, check_in_id, "failed", now())
-            print(f"{label}: {PAUSED_MEANWHILE_REASON}; nothing was saved", file=sys.stderr)
-            return
-        before = _coming_week_runs(database, user_id, plan["id"], today)
-        # Every change answers the misses, whatever kind the coach named.
-        shift = reply["goal_shift_days"]
-        new_target = None
+        return situation, coros
+
+    def restart_dates(reply: dict) -> list[str]:
         # Restart runs get the in-save strength check too; the shifted later runs rely on the situation's checks and
         # on `check_in_running` refusing strength-day changes while the check-in runs.
-        restart_dates = sorted({workout["date"] for workout in reply["restart_workouts"]}) if shift else []
-        statements = adjustment_statements(
+        return sorted({workout["date"] for workout in reply["restart_workouts"]}) if reply["goal_shift_days"] else []
+
+    def statements(row: dict, plan: dict, situation: dict, reply: dict) -> list[tuple[str, tuple]]:
+        user_id, shift = row["user_id"], reply["goal_shift_days"]
+        saved.update(before=_coming_week_runs(database, user_id, plan["id"], today), shift=shift, new_target=None)
+        # Every change answers the misses, whatever kind the coach named.
+        batch = adjustment_statements(
             database, user_id, plan["id"], dict(reply, changes=[dict(change, kind="missed") for change in reply["changes"]]),
-            now(), today.isoformat(), situation["strength_days"], source="check_in", extra_run_days=restart_dates)
+            _now(), today.isoformat(), situation["strength_days"], source="check_in", extra_run_days=restart_dates(reply))
         if shift:
-            new_target = (date.fromisoformat(plan["target_date"]) + timedelta(days=shift)).isoformat()
-            statements += _goal_shift_statements(database, user_id, plan, date.fromisoformat(
-                situation["check_in"]["restart_from"]), shift, reply["restart_workouts"], new_target, now())
-        if statements:
-            try:  # one transaction: the change, the shift and the new goal date
-                database.batch([not_adjusted_tonight_guard(user_id, now()), *statements])
-            except (sqlite3.IntegrityError, TursoSqlError):
-                # The nightly check saved after the re-check, or her edit meanwhile (a skip, move or strength day).
-                if not (adjusted_tonight(database, user_id, now()) or plan_changed_meanwhile(
-                        database, user_id, plan["id"], reply["changes"], today.isoformat(), situation, restart_dates)):
-                    raise
-                finish_check_in(database, check_in_id, "failed", now())
-                print(f"{label}: {SAVE_CONFLICT_REASON}; nothing was saved", file=sys.stderr)
-                return
-            saved = True
-        summary = {"before": before, "after": _coming_week_runs(database, user_id, plan["id"], today),
-                   "goalShiftDays": shift}
-        if new_target:
-            summary["newTargetDate"] = new_target
+            saved["new_target"] = (date.fromisoformat(plan["target_date"]) + timedelta(days=shift)).isoformat()
+            batch += _goal_shift_statements(database, user_id, plan, date.fromisoformat(
+                situation["check_in"]["restart_from"]), shift, reply["restart_workouts"], saved["new_target"], _now())
+        return batch
+
+    def is_conflict(row: dict, plan: dict, situation: dict, reply: dict) -> bool:
+        # The nightly check saved after the re-check, or her edit meanwhile (a skip, move or strength day).
+        return adjusted_tonight(database, row["user_id"], _now()) or plan_changed_meanwhile(
+            database, row["user_id"], plan["id"], reply["changes"], today.isoformat(), situation, restart_dates(reply))
+
+    def after_save(row: dict, plan: dict, situation: dict, reply: dict) -> None:
+        summary = {"before": saved["before"], "after": _coming_week_runs(database, row["user_id"], plan["id"], today),
+                   "goalShiftDays": saved["shift"]}
+        if saved["new_target"]:
+            summary["newTargetDate"] = saved["new_target"]
         database.execute("UPDATE check_ins SET summary_json = ?, goal_shift_days = ? WHERE id = ?",
-                         (json.dumps(summary), shift, check_in_id))
-    except Exception as error:  # the type only: a message could hold account details
-        if not saved:
-            finish_check_in(database, check_in_id, "failed", now())
-            print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
-            return
-        # The change is saved, so the check-in is done (its misses are used up); only the before/after is missing.
-        print(f"{label}: the change is saved, but its summary wasn't ({type(error).__name__})", file=sys.stderr)
-    try:
-        sync_calendar(database, secrets, user_id, today, coros=coros)
-    except Exception as error:
-        print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check updates the watch",
-              file=sys.stderr)
-    finish_check_in(database, check_in_id, "done", now())
-    print(f"{label}: done")
+                         (json.dumps(summary), saved["shift"], check_in_id))
+
+    plan_generation_runs.run_coach_job(
+        database, secrets, "check_ins", check_in_id, "user_id, plan_id, reason, missed_through", label, today, client,
+        plan_generation_runs.CoachJobSteps(
+            prepare=prepare, ask=lambda planner, situation: planner.check_in(situation), reply_key="adjustment",
+            statements=statements, is_conflict=is_conflict, after_save=after_save))
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)

@@ -18,6 +18,7 @@ from tests.support.core_rows import (
 from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.account_logins import STORED_COROS, store_login
+from tests.support.database import CountingDatabase
 from tests.support.coach_jobs import (
     COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, pause_plan,
 )
@@ -413,6 +414,20 @@ def test_the_before_and_after_shows_a_change_the_coach_made_past_this_plan_week(
     latest = check_in.latest_check_in(database, user_id, WEDNESDAY_NOON)
     assert latest["status"] == "done"
     assert latest["before"] != latest["after"]
+
+
+def test_a_check_in_starts_in_seven_database_trips(backend_db):
+    database, user_id, plan_id, _ = _seeded(backend_db)
+    counting = CountingDatabase(database)
+
+    check_in_id, refusal = check_in.start_check_in(counting, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    assert refusal is None
+    # ending stopped check-ins, the plan with every job's flag, the misses (last check-in, runs outside the plan, the
+    # plan's runs), already adjusted today, the insert that returns its id
+    assert counting.calls == 7
+    assert database.execute("SELECT plan_id, status FROM check_ins WHERE id = ?", (check_in_id,)) == [
+        {"plan_id": plan_id, "status": "running"}]
 
 
 def test_a_check_in_stuck_past_the_worker_limit_fails_and_no_longer_blocks_a_new_one(backend_db):

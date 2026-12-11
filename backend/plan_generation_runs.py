@@ -9,10 +9,14 @@ The goal holds age and injuries: it's read by the background build only, never r
 """
 
 import json
+import sqlite3
+import sys
 import uuid
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Callable
 
-from backend.db import Database
+from backend.db import Database, TursoSqlError
 
 STALE_AFTER = timedelta(minutes=16)  # the worker Lambda's 15-minute limit, plus a minute
 
@@ -28,6 +32,10 @@ _STALE_ENDINGS = {
     "check_ins": "status = 'failed'",
     "pace_changes": "status = 'failed'",
 }
+
+# The coach jobs, by the refusal code an app change gets while one runs: `plan_overview.read_coach_state`'s flags.
+COACH_JOBS = {"plan_building": "plan_generation_runs", "check_in_running": "check_ins",
+              "pace_change_running": "pace_changes"}
 
 
 def _worker_table(table: str) -> str:
@@ -49,12 +57,12 @@ def start_run(database: Database, user_id: str, goal: dict, now: datetime) -> st
     """Record a new running build and return its id, or None when one is already running."""
     fail_stale_runs(database, "plan_generation_runs", user_id, now)
     run_id, stamp = str(uuid.uuid4()), utc_stamp(now)
-    database.execute(
+    rows = database.execute(  # no row back: another build won the one-running index
         "INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
-        " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING",
+        " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
         (run_id, user_id, json.dumps(goal), stamp, stamp),
     )
-    return run_id if database.execute("SELECT id FROM plan_generation_runs WHERE id = ?", (run_id,)) else None
+    return rows[0]["id"] if rows else None
 
 
 def set_step(database: Database, run_id: str, step: str, now: datetime) -> None:
@@ -135,3 +143,92 @@ def claim_run(database: Database, run_id: str, now: datetime) -> tuple[str, dict
         (utc_stamp(now), run_id, utc_stamp(now - STALE_AFTER)),
     )
     return (rows[0]["user_id"], json.loads(rows[0]["goal_json"])) if rows else None
+
+
+@dataclass
+class CoachJobSteps:
+    """What a coach job (a check-in, a pace change) does itself inside `run_coach_job`'s shared steps.
+
+    `prepare(row, plan, logins)` → (situation, COROS session or None, reused by the watch sync); `ask(planner,
+    situation)` → the planner's reply under `reply_key`; `statements(row, plan, situation, reply)` → the save batch
+    (empty: nothing to save, still done), sent after a "not already changed today" guard; `is_conflict(row, plan,
+    situation, reply)` → whether a rolled-back save was her edit (None: always), else the error is raised;
+    `after_save(row, plan, situation, reply)`, run even with nothing saved, e.g. a summary."""
+
+    prepare: Callable
+    ask: Callable
+    reply_key: str
+    statements: Callable
+    is_conflict: Callable | None = None
+    after_save: Callable | None = None
+
+
+def run_coach_job(database: Database, secrets: dict, table: str, job_id: str, columns: str, label: str, today: date,
+                  client, steps: CoachJobSteps) -> None:
+    """The worker steps a check-in and a pace change share: claim the job (`columns` of its row), re-check the plan,
+    ask the coach, re-check, save all or nothing, update the watch and finish.
+
+    Asks nothing when it's no longer running or already claimed (AWS may deliver the event twice), and fails the job
+    when the plan already changed today or the active plan isn't the one it started on. A planner failure, another
+    coach change today, a pause or her edit while the coach answered saves nothing. A COROS failure still ends done:
+    the change is saved and the nightly check updates the watch. Output is fixed text plus `label`.
+    """
+    # Here: they load COROS and Claude, which the app server's cold start skips.
+    from backend.account_logins import user_credentials
+    from backend.calendar_sync import sync_calendar
+    from backend.plan_adjustment import (
+        PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjusted_tonight, not_adjusted_tonight_guard,
+    )
+    from backend.planned_workouts import read_active_plan
+    from backend.workout_planners.claude import ask_claude
+
+    def now() -> datetime:
+        return datetime.now(timezone.utc)
+
+    def fail(why: str) -> None:
+        finish_job(database, table, job_id, "failed", now())
+        print(f"{label}: {why}", file=sys.stderr)
+
+    row = claim_job(database, table, job_id, columns, now())
+    if row is None:
+        print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
+        return
+    user_id = row["user_id"]
+    plan = read_active_plan(database, user_id)
+    if adjusted_tonight(database, user_id, now()) or plan is None or plan["id"] != row["plan_id"]:
+        return fail("the plan changed since it started; nothing was asked")
+    saved = False
+    try:
+        secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
+        situation, coros = steps.prepare(row, plan, secrets)
+        result = ask_claude(secrets, lambda planner: steps.ask(planner, situation), client)
+        if not result["ok"]:
+            return fail(f"failed (planner {result['status']}); nothing was saved")
+        reply = result[steps.reply_key]
+        if adjusted_tonight(database, user_id, now()):  # the nightly check or another coach job saved meanwhile
+            return fail(f"{SAVE_CONFLICT_REASON}; nothing was saved")
+        if read_active_plan(database, user_id) is None:  # she paused while the coach answered
+            return fail(f"{PAUSED_MEANWHILE_REASON}; nothing was saved")
+        statements = steps.statements(row, plan, situation, reply)
+        if statements:
+            try:  # one transaction
+                database.batch([not_adjusted_tonight_guard(user_id, now()), *statements])
+            except (sqlite3.IntegrityError, TursoSqlError):  # another coach change today, or her edit meanwhile
+                if steps.is_conflict is not None and not steps.is_conflict(row, plan, situation, reply):
+                    raise
+                return fail(f"{SAVE_CONFLICT_REASON}; nothing was saved")
+            saved = True
+        if steps.after_save is not None:
+            steps.after_save(row, plan, situation, reply)
+    except Exception as error:  # the type only: a message could hold account details
+        if not saved:
+            return fail(f"failed ({type(error).__name__}); nothing was saved")
+        # The change is saved, so the job is done; only its summary is missing.
+        print(f"{label}: the change is saved, but its summary wasn't ({type(error).__name__})", file=sys.stderr)
+    try:
+        sync_calendar(database, secrets, user_id, today, coros=coros)
+    except Exception as error:
+        print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check updates the watch",
+              file=sys.stderr)
+    finish_job(database, table, job_id, "done", now())
+    print(f"{label}: done")

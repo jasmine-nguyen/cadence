@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from backend import db, plan_generation_runs
 from tests.support.core_rows import new_id, new_user, user_row
+from tests.support.database import CountingDatabase
 from tests.support.plan_goals import sample_goal
 
 STARTED = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
@@ -94,3 +95,18 @@ def test_build_running_counts_only_her_build_within_16_minutes_and_never_marks_a
     assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
         {"status": "running"}]
     assert plan_generation_runs.latest_run(database, jas, STARTED + timedelta(minutes=17))["status"] == "failed"
+
+
+def test_a_build_starts_in_two_database_trips_and_a_second_start_is_refused(backend_db):
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    counting = CountingDatabase(database)
+
+    run_id = plan_generation_runs.start_run(counting, user_id, sample_goal(), STARTED)
+
+    assert counting.calls == 2  # ending stopped builds, the insert that returns its id
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
+        {"status": "running"}]
+    assert plan_generation_runs.start_run(database, user_id, sample_goal(), STARTED) is None
