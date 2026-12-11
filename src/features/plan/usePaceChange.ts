@@ -27,7 +27,8 @@ async function readRunning(live: () => boolean, follow: () => void) {
  */
 export function usePaceChange(onChanged: () => void, setNote: (note: string | null) => void) {
   const { loadToday, signOut } = useStore();
-  const { run, busy } = useServerChange(onChanged);
+  // A start changes only the worker's row: Today and Plan reload when it finishes, or at once if the start failed.
+  const { run, busy } = useServerChange(onChanged, { reloadOn: 'failure' });
   const [adjusting, setAdjusting] = useState(false);
 
   useFocusOrForegroundEffect(

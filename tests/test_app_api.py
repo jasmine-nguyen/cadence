@@ -3688,6 +3688,58 @@ def test_her_latest_pace_change_is_none_before_she_asks_for_one(backend_db, monk
     assert (reply.status, reply.body) == (200, {"status": "none"})
 
 
+PACE_ESTIMATE = PLAN_PACE + "/estimate"
+
+
+def test_the_pace_sheet_estimate_says_whether_a_picked_pace_still_makes_her_goal_date_and_writes_nothing(
+        backend_db, monkeypatch):
+    # Wednesday 25 Nov, plan week 2 of 8 (from Mon 16 Nov), 90 running minutes planned this week. A goal date half a
+    # year on fits even at the gentlest pace; one 11 days away doesn't, and the gentler pace is no sooner. A plan
+    # without a goal date has nothing to say. Plain code: nothing is saved.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, progression="balanced")] + [
+        workout_row(sub, plan_id, day=day, planned_duration_s=1800,
+                    steps_json=json.dumps([{"name": "Easy run", "duration_minutes": 30}]))
+        for day in ("2026-11-23", "2026-11-25", "2026-11-27", "2026-11-30", "2026-12-02", "2026-12-04")])
+
+    def estimate(body):
+        return handle_request(database, "POST", PACE_ESTIMATE, _claims(sub), body, INVITED)
+
+    def set_goal_date(target_date):
+        database.execute("UPDATE plans SET target_date = ? WHERE id = ?", (target_date, plan_id))
+
+    no_date = estimate({"progression": "habit"})
+    assert (no_date.status, no_date.body) == (200, {"hasGoalDate": False})
+
+    set_goal_date("2027-06-27")
+    for progression in ("habit", "balanced", "goal_date"):
+        far = estimate({"progression": progression})
+        assert far.status == 200, progression
+        assert set(far.body) == {"hasGoalDate", "fits", "weeksLate", "readyBy"}, progression
+        assert (far.body["hasGoalDate"], far.body["fits"], far.body["weeksLate"]) == (True, True, 0), progression
+        assert date.fromisoformat(far.body["readyBy"]).weekday() == 6, progression  # a Sunday
+
+    set_goal_date("2026-12-06")
+    soon = {progression: estimate({"progression": progression}).body for progression in ("habit", "goal_date")}
+    for progression, reply in soon.items():
+        assert (reply["hasGoalDate"], reply["fits"]) == (True, False), progression
+        assert reply["weeksLate"] >= 1, progression
+        assert date.fromisoformat(reply["readyBy"]) > date(2026, 12, 6), progression
+    assert soon["habit"]["weeksLate"] >= soon["goal_date"]["weeksLate"]
+
+    for bad in ({"progression": "sprint-secret"}, {}, None, ["habit"]):
+        refused = estimate(bad)
+        assert refused.status == 400, bad
+        assert "secret" not in json.dumps(refused.body), bad  # never echoes her input
+
+    database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
+    assert estimate({"progression": "habit"}).status in (404, 409)  # no active plan
+    for table in ("pace_changes", "adjustments", "plan_generation_runs"):
+        assert database.execute(f"SELECT id FROM {table}") == [], table
+
+
 HOLD_WEEK = "/plan" + "/hold-week"
 
 

@@ -912,6 +912,21 @@ export function fetchPaceChange(): Promise<PaceChangeReply> {
   return serverFetch<PaceChangeReply>("/plan/pace");
 }
 
+/**
+ * Whether her plan at a picked pace (from next Monday) would still make its goal date: a rough guide for the pace
+ * sheet. `readyBy`: the Sunday she'd be ready (ISO), null past 26 weeks.
+ */
+export type PaceEstimate =
+  | { hasGoalDate: false }
+  | { hasGoalDate: true; fits: boolean; weeksLate: number; readyBy: string | null };
+
+export function fetchPaceEstimate(progression: Progression): Promise<PaceEstimate> {
+  return serverFetch<PaceEstimate>("/plan/pace/estimate", {
+    method: "POST",
+    body: JSON.stringify({ progression }),
+  });
+}
+
 /** "I'm fine — keep it as is": these misses no longer bring up the check-in. */
 export function dismissCheckIn(): Promise<{ checkIn: CheckInState }> {
   return serverFetch<{ checkIn: CheckInState }>("/check-in/dismiss", {

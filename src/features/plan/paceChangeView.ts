@@ -1,4 +1,4 @@
-import type { PaceChangeReply } from '@/api/server';
+import type { PaceChangeReply, PaceEstimate } from '@/api/server';
 import { refusalMessage } from '@/features/refusalMessages';
 import { dayMonth, weekdayName } from '@/state/dates';
 import { planPaceLine } from '@/state/planProgression';
@@ -13,6 +13,14 @@ export function paceChangeNote(change: PaceChangeReply): string {
   }
   parts.push('Strength days stay on their dates.');
   return parts.join(' ');
+}
+
+/** The pace sheet's goal-date line for a picked pace, or null with no goal date. */
+export function paceEstimateNote(estimate: PaceEstimate): string | null {
+  if (!estimate.hasGoalDate) return null;
+  if (estimate.fits) return 'Still on track for your goal date';
+  const weeks = estimate.weeksLate;
+  return `About ${weeks} ${weeks === 1 ? 'week' : 'weeks'} after your goal date`;
 }
 
 const REFUSALS: Record<string, string> = {

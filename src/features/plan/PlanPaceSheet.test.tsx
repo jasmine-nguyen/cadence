@@ -1,10 +1,26 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import { fetchPaceEstimate, ServerError } from '@/api/server';
 import { Button, OptionCard, SegmentedControl } from '@/components';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
 import type { Progression } from '@/state/planProgression';
 
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
+jest.mock('expo-router', () => require('@/test-support/nativeMocks').focusedRouterMock);
+jest.mock('@/api/server', () => ({
+  ...jest.requireActual('@/api/server'),
+  fetchPaceEstimate: jest.fn(),
+}));
+const mockSignOut = jest.fn(async () => {});
+jest.mock('@/state/store', () => ({ useStore: () => ({ signOut: mockSignOut }) }));
+
+const mockEstimate = fetchPaceEstimate as jest.MockedFunction<typeof fetchPaceEstimate>;
+type PaceEstimate = Awaited<ReturnType<typeof fetchPaceEstimate>>;
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockEstimate.mockResolvedValue({ hasGoalDate: false });
+});
 
 function renderSheet(progression: Progression, maxRunMin: number | null, onSave = jest.fn()) {
   const sheet = (visible: boolean) => (
@@ -71,4 +87,29 @@ test('reopening the sheet after closing it unsaved shows the plan pace again', (
   expect(selected.map((c) => c.props.title)).toEqual(['Balanced']);
   expect(tree.root.findByType(SegmentedControl).props.value).toBe('none');
   expect(save().props.disabled).toBe(true);
+});
+
+// [A4] On a plan with a goal date, the sheet says whether the picked pace still makes it, asking again for each pick.
+// No goal date, or a failed read, shows no line at all.
+test.each([
+  // [case, `POST /plan/pace/estimate` reply for the picked pace (or a failure), line shown (null: none)]
+  ['on track', { hasGoalDate: true, fits: true, weeksLate: 0, readyBy: '2027-03-14' }, 'Still on track for your goal date'],
+  ['3 weeks late', { hasGoalDate: true, fits: false, weeksLate: 3, readyBy: '2027-04-04' }, 'About 3 weeks after your goal date'],
+  ['no goal date', { hasGoalDate: false }, null],
+  ['the read failed', new ServerError(503), null],
+] as const)('the pace sheet goal-date line: %s', async (_case, reply, line) => {
+  const shownText = (tree: TestRenderer.ReactTestRenderer) => JSON.stringify(tree.toJSON());
+  const { tree, pickPace } = renderSheet('balanced', null);
+  await act(async () => {});
+  expect(mockEstimate).toHaveBeenLastCalledWith('balanced');
+  expect(shownText(tree)).not.toMatch(/goal date/);
+
+  if (reply instanceof ServerError) mockEstimate.mockRejectedValue(reply);
+  else mockEstimate.mockResolvedValue(reply as PaceEstimate);
+  pickPace('Go gently');
+  await act(async () => {});
+
+  expect(mockEstimate).toHaveBeenLastCalledWith('habit');
+  if (line) expect(shownText(tree)).toContain(line);
+  else expect(shownText(tree)).not.toMatch(/goal date/);
 });

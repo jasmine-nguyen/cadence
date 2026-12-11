@@ -600,6 +600,28 @@ def post_plan_pace(database: Database, request: Request) -> Response:
     return Response(202, {"id": pace_change_id, "status": "running"})
 
 
+def post_plan_pace_estimate(database: Database, request: Request) -> Response:
+    """Whether her active plan at a picked pace ({"progression": habit|balanced|goal_date}) from next Monday still
+    makes its goal date: 200 {hasGoalDate: false}, or {hasGoalDate: true, fits, weeksLate, readyBy (a Sunday, null
+    past 26 weeks)} (`pace_change.estimate_pace`). A guide for Plan's pace sheet: plain code, read-only, no Claude.
+    409 without an active plan. Errors never echo the input."""
+    from backend.planned_workouts import read_active_plan
+
+    body = request.body
+    if not isinstance(body, dict) or body.get("progression") not in PROGRESSIONS:
+        return Response(400, {"error": "bad pace"})
+    user_id = request.user_id
+    plan = read_active_plan(database, user_id)
+    if plan is None:
+        return Response(409, {"error": "no active plan", "code": "no_active_plan"})
+    estimate = pace_change.estimate_pace(database, user_id, plan, body["progression"],
+                                         _user_today(database, user_id))
+    if estimate is None:
+        return Response(200, {"hasGoalDate": False})
+    return Response(200, {"hasGoalDate": True, "fits": estimate["fits"], "weeksLate": estimate["weeks_late"],
+                          "readyBy": estimate["ready_by"]})
+
+
 def get_plan_pace(database: Database, request: Request) -> Response:
     """Her latest pace change: {id, status: running|done|failed, progression, maxRunMin, fromDate?, before?, after?,
     goalShiftDays?, newTargetDate?} (`pace_change.latest_pace_change`), or {status: none}."""
@@ -784,6 +806,7 @@ ROUTES: dict[str, Handler] = {
     "POST /plan/strength-days": post_plan_strength_days,
     "POST /plan/pace": post_plan_pace,
     "GET /plan/pace": get_plan_pace,
+    "POST /plan/pace/estimate": post_plan_pace_estimate,
     "POST /plan/hold-week": post_plan_hold_week,
     "POST /workouts/{id}/feedback": post_workout_feedback,
     "POST /workouts/{id}/reschedule": post_workout_reschedule,

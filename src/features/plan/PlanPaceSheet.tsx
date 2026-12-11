@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { BottomSheet, Button, SheetDismiss, SheetHeader } from '@/components';
+import { BottomSheet, Button, SheetDismiss, SheetHeader, Text } from '@/components';
 import { Activity } from '@/components/icons';
 import { ProgressionCards, RunCapField } from '@/features/PaceChoices';
+import { usePaceEstimate } from '@/features/plan/usePaceEstimate';
 import { Progression } from '@/state/planProgression';
 import { alpha, colors, spacing } from '@/theme';
 
@@ -16,7 +17,10 @@ interface PlanPaceSheetProps {
   onSave: (progression: Progression, maxRunMin: number | null) => void;
 }
 
-/** Plan's pace sheet: onboarding's pace cards and run-length cap; Save is off until something changed. */
+/**
+ * Plan's pace sheet: onboarding's pace cards and run-length cap, and on a plan with a goal date whether the picked
+ * pace still makes it (`usePaceEstimate`); Save is off until something changed.
+ */
 export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSave }: PlanPaceSheetProps) {
   const [picked, setPicked] = useState(progression);
   const [cap, setCap] = useState(maxRunMin);
@@ -25,6 +29,7 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
     setPicked(progression);
     setCap(maxRunMin);
   }, [visible, progression, maxRunMin]);
+  const goalDateLine = usePaceEstimate(visible, picked);
   const changed = picked !== progression || cap !== maxRunMin;
   const save = () => {
     onDismiss();
@@ -45,6 +50,11 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
       <View style={styles.section}>
         <RunCapField value={cap} onChange={setCap} />
       </View>
+      {goalDateLine ? (
+        <Text variant="meta" weight="500" color="textSecondary" style={styles.section}>
+          {goalDateLine}
+        </Text>
+      ) : null}
       <Button label="Change pace" disabled={!changed} onPress={save} style={styles.save} />
       <SheetDismiss onPress={onDismiss} />
     </BottomSheet>

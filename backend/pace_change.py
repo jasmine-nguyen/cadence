@@ -130,10 +130,9 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
     start = date.fromisoformat(plan["start_date"])
     split = check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"])
     replan_from, last_day = _replan_from(plan, today), _last_day(database, plan)
-    # Not started: her level is the plan's first week as planned, not an empty week before it.
-    baseline = read_week_baseline(database, user_id, plan, start if replan_from == start
-                                  else replan_from - timedelta(days=7), replan_from)
-    runs = [row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
+    baseline = _read_this_week(database, user_id, plan, replan_from)
+    estimate = _goal_estimate(database, plan, baseline["week_total_run_min"], replan_from, progression)
+    runs =[row for row in read_plan_workouts(database, user_id, plan["id"], replan_from.isoformat(), _FAR_FUTURE)
             if row["status"] == "planned"]
     first_week = plan_week(start, replan_from)
     weeks = database.execute("SELECT week, title, phase, deload, focus FROM plan_weeks WHERE plan_id = ? AND week >= ?"
@@ -166,7 +165,38 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
         "recovery": summarise_recovery(read_daily_signals(
             database, user_id, today - timedelta(days=RECOVERY_WINDOW_DAYS - 1), today), today),
     }
+    if estimate:  # a hint for goal_shift_days only, never checked
+        situation["goal_date_estimate"] = {"fits": estimate["fits"], "weeks_late": estimate["weeks_late"]}
     return situation, [row["id"] for row in runs]
+
+
+def _read_this_week(database: Database, user_id: str, plan: dict, replan_from: date) -> dict:
+    """The level a pace change rises from (`read_week_baseline`): this plan week, or before the plan starts its first
+    week as planned, not an empty week before it."""
+    start = date.fromisoformat(plan["start_date"])
+    return read_week_baseline(database, user_id, plan, start if replan_from == start
+                              else replan_from - timedelta(days=7), replan_from)
+
+
+def _goal_estimate(database: Database, plan: dict, this_week_run_min: int, replan_from: date,
+                   progression: str) -> dict | None:
+    """`goal_date_estimate.estimate_pace_change` for the plan, or None without a goal date."""
+    if not plan["target_date"]:
+        return None
+    from backend.goal_date_estimate import estimate_pace_change  # here: it loads plan_generation
+
+    [row] = database.execute("SELECT goal_type FROM plans WHERE id = ?", (plan["id"],))
+    return estimate_pace_change(plan, row["goal_type"], this_week_run_min, replan_from, progression)
+
+
+def estimate_pace(database: Database, user_id: str, plan: dict, progression: str, today: date) -> dict | None:
+    """Whether her active `plan` at `progression` from next Monday would still make its goal date ({fits,
+    weeks_late, ready_by}), or None without a goal date: the pace sheet's guide. Plain code, read-only."""
+    if not plan["target_date"]:
+        return None
+    replan_from = _replan_from(plan, today)
+    baseline = _read_this_week(database, user_id, plan, replan_from)
+    return _goal_estimate(database, plan, baseline["week_total_run_min"], replan_from, progression)
 
 
 def _save_statements(user_id: str, plan: dict, pace_change_id: str, change: dict, situation: dict,

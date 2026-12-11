@@ -47,7 +47,7 @@ import { useServerChange } from '@/features/useServerChange';
 import { useTransientNote } from '@/features/useTransientNote';
 import { useStore } from '@/state/store';
 import { PlanDay } from '@/state/types';
-import { planPaceLine, progressionTitle } from '@/state/planProgression';
+import { planPaceLine } from '@/state/planProgression';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
 
 const CARD_HEIGHT = 58;
@@ -218,7 +218,7 @@ export default function Plan() {
             {plan && !paused ? (
               <>
                 <HeaderPill
-                  label={progressionTitle(plan.progression)}
+                  label="Pace"
                   disabled={pace.busy}
                   onPress={() => setPaceOpen(true)}
                 />

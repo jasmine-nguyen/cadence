@@ -7,10 +7,14 @@ import { useStore } from '@/state/store';
  * One change sent to the server (pause, resume, add a run), with the shared error handling: a refused login signs
  * out, a refusal (409) shows `refusedMessage` (or its text for the refusal), anything else `failedMessage`.
  * After any outcome but a refused login it reloads Today, then calls `onChanged`: a failed change's reply may be
- * lost after the server saved it, so the screen shows what the server holds. `run` resolves true only when the
+ * lost after the server saved it, so the screen shows what the server holds. With `reloadOn: 'failure'` (a change
+ * that only starts a background job) a change that went through reloads nothing. `run` resolves true only when the
  * change went through; a second call while one is saving is ignored (resolves false).
  */
-export function useServerChange(onChanged?: () => void) {
+export function useServerChange(
+  onChanged?: () => void,
+  { reloadOn = 'always' }: { reloadOn?: 'always' | 'failure' } = {},
+) {
   const { loadToday, signOut } = useStore();
   const [busy, setBusy] = useState(false);
   const saving = useRef(false); // set at once: two taps in one frame both see `busy` false
@@ -38,6 +42,7 @@ export function useServerChange(onChanged?: () => void) {
       saving.current = false;
       setBusy(false);
     }
+    if (ok && reloadOn === 'failure') return true;
     await loadToday();
     onChanged?.();
     return ok;

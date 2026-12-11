@@ -68,9 +68,20 @@ def test_a_gentle_pace_is_ready_later_than_a_quicker_one_and_a_date_too_soon_say
 ])
 def test_weeks_to_goal_rises_at_the_paces_rate_and_hold_and_deload_weeks_add_nothing(
         monkeypatch, goal_min, progression, weeks):
-    monkeypatch.setattr(goal_date_estimate, "START_RUN_MIN", {"new": 50, "occasional": 50, "getting-back": 50})
     monkeypatch.setattr(goal_date_estimate, "GOAL_RUN_MIN", {"5k": goal_min, "10k": goal_min})
-    assert goal_date_estimate.weeks_to_goal("5k", "new", 0, progression) == weeks
+    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60) == weeks
+
+
+# Mid-plan (a pace change): the weeks keep the plan's own numbers, so deload and hold weeks fall where the plan has
+# them, and the answer is the plan week she's ready in.
+@pytest.mark.parametrize("progression, first_week, weeks", [
+    ("balanced", 1, 6),   # 50 → 60 → 66, week 4 deloads, 72.6 in week 5: ready week 6
+    ("balanced", 3, 8),   # 50 in week 3, week 4 deloads at once, 60 → 66 → 72.6 in week 7: ready week 8
+    ("goal_date", 2, 7),  # 50 in week 2 → 60 → 66, week 5 deloads, 72.6 in week 6: ready week 7
+])
+def test_weeks_to_goal_from_a_mid_plan_week_counts_the_plans_own_weeks(monkeypatch, progression, first_week, weeks):
+    monkeypatch.setattr(goal_date_estimate, "GOAL_RUN_MIN", {"5k": 72, "10k": 72})
+    assert goal_date_estimate.weeks_to_goal("5k", progression, 50 * 60, first_week) == weeks
 
 
 def test_more_running_now_or_a_quicker_pace_is_never_ready_later():
@@ -78,11 +89,13 @@ def test_more_running_now_or_a_quicker_pace_is_never_ready_later():
     order = {None: 99}
     for goal_type in ("5k", "10k"):
         for ability in ("new", "occasional", "getting-back"):
-            by_runs = [goal_date_estimate.weeks_to_goal(goal_type, ability, runs, "balanced") for runs in range(8)]
+            by_runs = [goal_date_estimate.weeks_to_goal(
+                goal_type, "balanced", goal_date_estimate.onboarding_start_s(ability, runs)) for runs in range(8)]
             assert [order.get(w, w) for w in by_runs] == sorted(
                 (order.get(w, w) for w in by_runs), reverse=True), (goal_type, ability)
             for runs in range(8):
-                paces = [goal_date_estimate.weeks_to_goal(goal_type, ability, runs, p) for p in PROGRESSIONS]
+                paces = [goal_date_estimate.weeks_to_goal(
+                    goal_type, p, goal_date_estimate.onboarding_start_s(ability, runs)) for p in PROGRESSIONS]
                 assert [order.get(w, w) for w in paces] == sorted(
                     (order.get(w, w) for w in paces), reverse=True), (goal_type, ability, runs)
 
@@ -90,7 +103,7 @@ def test_more_running_now_or_a_quicker_pace_is_never_ready_later():
 def _pinned(monkeypatch, weeks_by_pace):
     """Make each pace ready in a fixed number of weeks (None: past 26), so the date sums are what's checked."""
     monkeypatch.setattr(goal_date_estimate, "weeks_to_goal",
-                        lambda goal_type, ability, runs, progression: weeks_by_pace[progression])
+                        lambda goal_type, progression, start_run_s, first_week=1: weeks_by_pace[progression])
 
 
 # [A3] The ready date is that week's Sunday; a goal date on it fits, a day earlier is a week late, and weeks late

@@ -15,6 +15,7 @@ The `<pace_change_data>` block holds:
 - `added_run_dates`: days she added her own run on. Leave them free; they count as run days for the two-in-a-row rule.
 - `runs_before_replan`: the runs just before `replan_from`, for the two-in-a-row rule.
 - `allowed_goal_shift_days`, `heart_rate`, `recovery`.
+- `goal_date_estimate` (only with a goal date): `fits` and `weeks_late`, a rough plain-code guess at whether the new pace still reaches the goal date. Use it as a hint when picking `goal_shift_days`, never as a rule.
 
 ## Pace
 

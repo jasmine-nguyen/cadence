@@ -68,6 +68,9 @@ test('a pace change shows adjusting while the coach works, then reloads Plan wit
   });
   expect(mockChange).toHaveBeenCalledWith('habit', 45);
   expect(result.current.adjusting).toBe(true);
+  // Starting changed only the worker's row: Today and Plan aren't reloaded until it finishes.
+  expect(mockLoadToday).not.toHaveBeenCalled();
+  expect(onChanged).not.toHaveBeenCalled();
 
   await advanceTimers(2000);
   expect(result.current.adjusting).toBe(true);
@@ -149,6 +152,8 @@ test('a change whose reply was lost after the server started it still shows adju
   await advanceTimers(2000);
 
   expect(alert).toHaveBeenCalledWith("Couldn't change your plan's pace. Try again.");
+  expect(mockLoadToday).toHaveBeenCalled(); // a failed start reloads: its reply may be lost after it started
+  expect(onChanged).toHaveBeenCalled();
   expect(result.current.adjusting).toBe(true);
   latest = { id: 'p1', status: 'done', progression: 'habit', maxRunMin: 45, fromDate: '2026-12-14', goalShiftDays: 0 };
   await advanceTimers(2000);

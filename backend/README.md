@@ -724,7 +724,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
-| `POST /plan/pace` (`{"progression", "maxRunMin"}`), `GET /plan/pace` (see Pace change below) | `PaceChangeReply` (`src/api/server.ts`) | CAD-134 (built) |
+| `POST /plan/pace` (`{"progression", "maxRunMin"}`), `GET /plan/pace`, `POST /plan/pace/estimate` (see Pace change below) | `PaceChangeReply` (`src/api/server.ts`) | CAD-134 (built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204), `POST /me/push-token/forget` (`{"token": "ExponentPushToken[...]"}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |
 | `PATCH /me` | `SettingsState` units / reminder / shoe (`src/state/settings.ts`) | CAD-10 (built) |
@@ -815,6 +815,12 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
 - `GET /plan/pace`: her newest `{id, status: running | done | failed, progression, maxRunMin, fromDate?,
   before?: {weekRunMin}, after?: {weekRunMin}, goalShiftDays?, newTargetDate?}` (this week's and the first
   re-planned week's planned running minutes), or `{status: none}`.
+- `POST /plan/pace/estimate` (`{"progression"}`): the pace sheet's guide, whether that pace from next Monday still
+  makes the goal date. 200 `{hasGoalDate: false}`, or `{hasGoalDate: true, fits, weeksLate, readyBy}` (a Sunday,
+  null past 26 weeks); 400 `bad pace`; 409 `no_active_plan`. `pace_change.estimate_pace` runs
+  `goal_date_estimate.estimate_pace_change`: `weeks_to_goal` from the re-planned week's plan week number, rising from
+  this week's planned running minutes (`read_week_baseline`). Plain code, read-only, no Claude. The worker gives the
+  coach the same `{fits, weeks_late}` as `goal_date_estimate`, a hint for `goal_shift_days` only, never checked.
 - While one runs, `POST /check-in` and `POST /plan/strength-days` are refused with code `pace_change_running` and
   `POST /plan/generate` with `pace change running`. Pausing isn't: the worker then saves nothing.
 - The worker (`run_pace_change`) claims the row once, asks Claude once (`plan_generation.md` then
