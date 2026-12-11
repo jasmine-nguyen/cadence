@@ -7,7 +7,8 @@ The plan-build Lambda then asks the coach (`run_pace_change`), checks the reply 
 (`plan_validation.check_pace_change`: the weekly rise starts from this week's planned running minutes, so speeding up
 never jumps), and saves it all or nothing as one 'app_edit' adjustment linked from the `pace_changes` row: every
 planned run from next Monday replaced, the new runs, the week names, the new pace and cap, and the goal date moved
-by whole weeks when the slower pace needs them (weeks added that way hold runs only, like a check-in's restart weeks).
+by whole weeks when the slower pace needs them (weeks added that way get her strength days a week,
+`strength_schedule.added_weeks_strength_statements`).
 If she edited the plan meanwhile (a skip, a move, an added run or strength day), her edit wins and nothing is saved.
 Like a check-in, it doesn't stop that night's coach, which sees the changed plan.
 
@@ -23,12 +24,13 @@ from backend.db import Database
 from backend.plan_generation_runs import fail_stale_runs, utc_stamp
 from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_day, read_coach_state
 from backend.planned_workouts import (
-    fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_upsert,
+    fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_start, plan_week_upsert,
     planner_workout_insert, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
     WEEK_BASELINE_KEYS, read_week_baseline, replace_all_or_fail,
 )
 from backend.plan_validation import RULE_REACH_DAYS, run_seconds
 from backend.strength_days import strength_clash_guard, strength_rule_items
+from backend.strength_schedule import added_weeks_strength_statements
 from backend.workout_planner import GOAL_SHIFT_DAYS
 
 _FAR_FUTURE = "9999-12-31"
@@ -199,8 +201,8 @@ def estimate_pace(database: Database, user_id: str, plan: dict, progression: str
     return _goal_estimate(database, plan, baseline["week_total_run_min"], replan_from, progression)
 
 
-def _save_statements(user_id: str, plan: dict, pace_change_id: str, change: dict, situation: dict,
-                     workout_ids: list[str], reply: dict, now: datetime) -> list[tuple[str, tuple]]:
+def _save_statements(database: Database, user_id: str, plan: dict, pace_change_id: str, change: dict,
+                     situation: dict, workout_ids: list[str], reply: dict, now: datetime) -> list[tuple[str, tuple]]:
     """The checked re-plan as one all-or-nothing batch (after `run_coach_job`'s "not already changed today" guard):
     rolled back when a run it replaces is no longer planned, or when a strength day she added meanwhile clashes with
     a new run."""
@@ -227,8 +229,16 @@ def _save_statements(user_id: str, plan: dict, pace_change_id: str, change: dict
     guard = strength_clash_guard(user_id, plan["id"], run_days, situation["strength_days"])
     # Seen: her added runs from next Monday, and those just before it (in `runs_before_replan`, which holds them too).
     seen = situation["added_run_dates"] + [run["date"] for run in situation["runs_before_replan"]]
-    return statements + ([guard] if guard else []) + ([_added_run_guard(user_id, plan["id"], run_days, seen)]
-                                                      if run_days else [])
+    statements += ([guard] if guard else []) + ([_added_run_guard(user_id, plan["id"], run_days, seen)]
+                                                if run_days else [])
+    if shift:  # last: the guards above mustn't count the added weeks' new strength days
+        first_added = plan_week_start(date.fromisoformat(plan["start_date"]),
+                                      date.fromisoformat(situation["last_day"])) + timedelta(weeks=1)
+        held = {date.fromisoformat(day) for day in [*run_days, *situation["added_run_dates"],
+                                                    *situation["skipped_dates"]]}
+        statements += added_weeks_strength_statements(database, user_id, plan, first_added,
+                                                      first_added + timedelta(days=shift - 1), held, stamp)
+    return statements
 
 
 def _added_run_guard(user_id: str, plan_id: str, run_days: list[str], seen: list[str]) -> tuple[str, tuple]:
@@ -273,8 +283,8 @@ def run_pace_change(database: Database, secrets: dict, pace_change_id: str, toda
         return situation, None
 
     def statements(change: dict, plan: dict, situation: dict, reply: dict) -> list[tuple[str, tuple]]:
-        return _save_statements(change["user_id"], plan, pace_change_id, change, situation, workout_ids, reply,
-                                datetime.now(timezone.utc))
+        return _save_statements(database, change["user_id"], plan, pace_change_id, change, situation, workout_ids,
+                                reply, datetime.now(timezone.utc))
 
     plan_generation_runs.run_coach_job(
         database, secrets, "pace_changes", pace_change_id, "user_id, plan_id, progression, max_run_min",

@@ -12,7 +12,9 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import pace_change, plan_generation_runs
+from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import read_active_plan
+from backend.strength_generation import to_speediance_plan
 from tests.support.account_logins import STORED_COROS, store_login
 from tests.support.coach_jobs import (
     COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
@@ -24,6 +26,7 @@ from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
 from tests.support.database import CountingDatabase
 from tests.support.plan_replies import pace_change_reply, run_days
+from tests.support.strength_replies import LIBRARY, OWNED, sample_upper_core_reply
 
 THIS_WEEK = run_days(date(2026, 11, 23))
 OLD_WEEKS_AHEAD = run_days(date(2026, 11, 30)) + run_days(date(2026, 12, 7))
@@ -109,6 +112,38 @@ def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_a
     assert {key: latest.get(key) for key in ("status", "progression", "maxRunMin", "goalShiftDays", "newTargetDate")} \
         == {"status": "done", "progression": "habit", "maxRunMin": 40, "goalShiftDays": 7,
             "newTargetDate": "2026-12-20"}
+
+
+# A week the goal-date move adds gets her strength days a week, like every other plan week: a copy of the plan's
+# workout of its focus at her session length when there is one (no paid call), else the strength coach writes it once.
+@pytest.mark.parametrize("saved_workout", [True, False], ids=["copied", "written_by_the_strength_coach"])
+def test_a_pace_change_that_moves_the_goal_date_gives_the_added_week_her_strength_days_with_a_workout(
+        backend_db, monkeypatch, saved_workout):
+    database, user_id, plan_id, ids, strength_id = _seeded(backend_db)
+    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, WEDNESDAY_NOON)
+    upper_workout = json.dumps(to_speediance_plan(sample_upper_core_reply()))
+    if saved_workout:
+        database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = ?", (upper_workout, strength_id))
+    FakeCorosCalendar().install(monkeypatch)
+    client = FakeClient(texts=[json.dumps(_gentler_reply()), json.dumps(sample_upper_core_reply())])
+
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
+
+    assert job_status(database, "pace_changes", pace_change_id) == "done"
+    # The added week (Mon 14 to Sun 20 Dec) runs Mon, Wed, Fri and Sun: its one strength day goes on the first free
+    # day, upper body (a leg day can't sit next to a run).
+    added = database.execute(
+        "SELECT scheduled_date, focus, title, status, plan_json FROM strength_workouts"
+        " WHERE plan_id = ? AND scheduled_date BETWEEN '2026-12-14' AND '2026-12-20'", (plan_id,))
+    assert [(r["scheduled_date"], r["focus"], r["title"], r["status"]) for r in added] == [
+        ("2026-12-15", "upper_core", "Upper body & core strength", "planned")]
+    if saved_workout:
+        assert added[0]["plan_json"] == upper_workout
+        assert len(client.calls) == 1  # the pace change only
+    else:
+        assert json.loads(added[0]["plan_json"])["name"] == "Cadence · Upper body and core"
+        assert len(client.calls) == 2  # the pace change, then the strength coach once
 
 
 def _nothing_saved(database, plan_id, ids):

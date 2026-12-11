@@ -796,7 +796,12 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later
   (replace + copy, the shared `shift_planned_workouts_statements` resume uses), a `check_in`/`reschedule`
   adjustment, later `plan_weeks` renumbered (names stay with their weeks), "Restart week" rows inserted, and
-  `plans.target_date` and `weeks_total` moved. Whole weeks only, so every weekday keeps its runs and rest days;
+  `plans.target_date` and `weeks_total` moved, and the weeks added at the plan's end get her strength days a week
+  (`strength_schedule.added_weeks_strength_statements`, shared with the pace change: `plan_strength_change`'s
+  placement around the save's own runs, after the save's clash guards, each day copying the plan's newest workout
+  of its focus at her length). A day still without a workout is written by the worker after the sync
+  (`plan_generation.write_strength_workouts`, the strength coach once per focus; a failure prints one line, still
+  done, and `--strength-only` fills it). Whole weeks only, so every weekday keeps its runs and rest days;
   a run that would land on a day she already skipped is dropped (check-ins only: resume moves every run). After an injury, runs from
   `restart_from` aren't held to the injury rules: they move behind the easy restart weeks. It doesn't hold the night: the nightly check still
   asks the coach when the night is flagged (recovery, cycle, a miss or skip) and sees the changed plan.
@@ -828,17 +833,24 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
   date (or the plan's last Sunday), the plan's own week numbers, the split, her strength, skipped and added-run days
   left alone, the new cap, and the new progression's weekly rise from this plan week's planned running minutes (no
   deload rebound; habit's hold weeks are the plan's weeks 3, 6, 9…), so speeding up never jumps. On a plan with a
-  goal date the coach may move it 7 or 14 days when the slower pace can't reach it; the added weeks hold runs only.
+  goal date the coach may move it 7 or 14 days when the slower pace can't reach it; the added weeks get her
+  strength days (below).
 - One transaction: the day's guard (`not_adjusted_tonight_guard`), every planned run from next Monday replaced
   under one `app_edit`/`reschedule` adjustment (AI used; `replace_all_or_fail`, so a run she skipped or moved
   meanwhile rolls it back), the new runs, `plan_weeks` upserted with the coach's names, `plans.progression` /
   `max_run_min` (and `target_date` / `weeks_total` when moved), `pace_changes.adjustment_id` (that link is how
   "already changed today" sees a pace change: the source can only be `app_edit`), a strength-day
   clash guard, and an added-run guard (a run she added meanwhile on or next to a new run's day; added runs are
-  outside the one-run-a-day index). A plan that hasn't started yet is re-planned from its first day, with its first
-  week as planned as her level.
-  Then COROS is synced (a failure still ends done). Strength days stay on their dates. Like a check-in, it doesn't
-  stop that night's coach.
+  outside the one-run-a-day index), then, with a moved goal date, the added weeks' strength days
+  (`added_weeks_strength_statements`, as a check-in's restart weeks). A plan that hasn't started yet is re-planned
+  from its first day, with its first week as planned as her level.
+  Then COROS is synced (a failure still ends done), and any added strength day still without a workout is written
+  (`write_strength_workouts`, as a check-in's). Strength days already saved stay on their dates. Like a check-in, it
+  doesn't stop that night's coach.
+- Shared with check-ins: the start check (`plan_overview.read_coach_state`, one read of the active plan and every
+  coach job's running flag; `coach_job_refusal` picks the refusal, the plan build's start uses it too) and the worker
+  steps (`plan_generation_runs.run_coach_job`: claim, re-check the plan, ask, re-check, save all or nothing, sync,
+  finish; each job passes its own prepare, ask, save and conflict steps in `CoachJobSteps`).
 - **Cost:** one paid Opus call per pace change, two if the first reply fails the checks.
 
 **`GET /workouts/{id}`** (`backend/workout_detail.py`) reads only. One of her plan's (or her added) planned,

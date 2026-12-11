@@ -716,6 +716,30 @@ def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_n
     assert (latest["goalShiftDays"], latest["newTargetDate"]) == (14, "2027-01-03")
 
 
+def test_the_week_a_restart_week_adds_at_the_end_gets_her_strength_day_off_the_runs_moved_into_it(
+        backend_db, monkeypatch):
+    # One strength day a week; a 1-week shift moves Mon 7 Dec's run to Mon 14 Dec, in the added week (14-20 Dec).
+    # Its strength day goes on the first free day, Tue 15, upper body (a leg day can't sit next to the moved run),
+    # copying her saved upper/core workout: no strength coach call.
+    database, user_id, plan_id, _ = _seeded(backend_db, weeks_total=4, target_date="2026-12-13",
+                                            strength_days_per_week=1)
+    _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07")
+    database.batch([strength_workout_row(user_id, plan_id, day="2026-11-17", focus="upper_core",
+                                         title="Upper body & core strength", plan_json="upper saved", status="done")])
+    FakeCorosCalendar().install(monkeypatch)
+    client = FakeClient(text=_shift_reply(7, easy_run_workout(date(2026, 11, 30), 3, 15),
+                                          easy_run_workout(date(2026, 12, 3), 3, 15)))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY, WEDNESDAY_NOON)
+
+    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
+
+    assert job_status(database, "check_ins", check_in_id) == "done"
+    added = database.execute("SELECT scheduled_date, focus, status, plan_json FROM strength_workouts"
+                             " WHERE plan_id = ? AND scheduled_date >= '2026-12-14'", (plan_id,))
+    assert [tuple(row.values()) for row in added] == [("2026-12-15", "upper_core", "planned", "upper saved")]
+    assert len(client.calls) == 1
+
+
 def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend_db, monkeypatch):
     # [A7] She skipped Mon 7 Dec ahead of time. A 1-week shift moves Mon 30 Nov's run 7 days on: it must not land
     # on the day she said she can't run (the skip sheet told her it's off the watch). Thu 3 Dec's run moves to

@@ -5,7 +5,7 @@ Misses are counted from the nightly check's saved results, newest first before t
 misses after the last check-in (dismissed or not, a failed or stopped one aside) count. "I'm fine" saves a dismissal. "Adjust my plan" records a running
 check-in (`start_check_in`); the plan-build Lambda then asks the coach with her reason (`run_check_in`), saves the
 checked change as a `check_in` adjustment (with any restart weeks, moving the rest of the plan and its goal date
-later by whole weeks) and updates the watch. That doesn't stop that night's coach: the nightly check still
+later by whole weeks; the weeks added at the end get her strength days) and updates the watch. That doesn't stop that night's coach: the nightly check still
 asks it when the night is flagged and sees the changed plan. A check-in can't start or save once the plan changed that day.
 
 Her reason is health data: only the worker reads it, it goes to the coach only, never into a reply or a log.
@@ -22,9 +22,10 @@ from backend.db import Database
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
 from backend.plan_overview import coach_job_refusal, read_coach_state
 from backend.planned_workouts import (
-    EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, planner_workout_insert, read_active_plan,
-    read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
+    EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, plan_week_start, planner_workout_insert,
+    read_active_plan, read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
+from backend.strength_schedule import added_weeks_strength_statements
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 CHECK_IN_THRESHOLD = 2
@@ -148,15 +149,16 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
                            restart_workouts: list[dict], new_target: str, now: datetime) -> list[tuple[str, tuple]]:
     """Insert `shift` days of checked restart weeks at `restart_from` (a plan-week boundary): every planned run from
     there moves `shift` days later, each later week name moves with its week, the inserted weeks are named
-    "Restart week", and the goal date and plan length move too. Whole weeks only, so weekdays stay as they were."""
+    "Restart week", and the goal date and plan length move too, the weeks added at the end getting her strength days
+    (`added_weeks_strength_statements`). Whole weeks only, so weekdays stay as they were."""
     assert shift > 0 and shift % 7 == 0  # only the checked 7 or 14 reach here
     weeks, stamp, adjustment_id = shift // 7, utc_stamp(now), str(uuid.uuid4())
     statements = [adjustment_insert(
         adjustment_id, user_id, plan["id"], "check_in", "reschedule",
         f"Restart {'week' if weeks == 1 else 'weeks'} added: the rest of the plan moved {shift} days later.", True,
         stamp)]
-    shifted, _ = shift_planned_workouts_statements(database, user_id, plan["id"], restart_from.isoformat(), shift,
-                                                   adjustment_id, stamp, keep_off_skipped_days=True)
+    shifted, shifted_dates = shift_planned_workouts_statements(
+        database, user_id, plan["id"], restart_from.isoformat(), shift, adjustment_id, stamp, keep_off_skipped_days=True)
     statements += shifted  # old rows replaced before the restart runs land on their dates
     bands = heart_rate_bands(read_heart_rate(database, user_id))
     statements += [planner_workout_insert(workout, user_id, plan["id"], adjustment_id, stamp, bands)
@@ -169,7 +171,13 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
                     (weeks, plan["id"], row["week"])) for row in later]
     statements += [("INSERT INTO plan_weeks (plan_id, week, title) VALUES (?, ?, 'Restart week')",
                     (plan["id"], first_week + offset)) for offset in range(weeks)]
-    return statements + [move_goal_date_statement(plan["id"], weeks, new_target)]
+    statements.append(move_goal_date_statement(plan["id"], weeks, new_target))
+    # Last, after the change's clash guards: the weeks added at the plan's end get her strength days a week.
+    first_added = plan_week_start(date.fromisoformat(plan["start_date"]),
+                                  date.fromisoformat(plan["target_date"])) + timedelta(weeks=1)
+    held = {date.fromisoformat(day) for day in [*shifted_dates, *(w["date"] for w in restart_workouts)]}
+    return statements + added_weeks_strength_statements(database, user_id, plan, first_added,
+                                                        first_added + timedelta(days=shift - 1), held, stamp)
 
 
 def _todays_unplanned_runs(database: Database, coros, user_id: str, today: date, label: str):

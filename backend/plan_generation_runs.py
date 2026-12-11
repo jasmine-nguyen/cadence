@@ -11,6 +11,7 @@ The goal holds age and injuries: it's read by the background build only, never r
 import json
 import sqlite3
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -171,16 +172,19 @@ def run_coach_job(database: Database, secrets: dict, table: str, job_id: str, co
     Asks nothing when it's no longer running or already claimed (AWS may deliver the event twice), and fails the job
     when the plan already changed today or the active plan isn't the one it started on. A planner failure, another
     coach change today, a pause or her edit while the coach answered saves nothing. A COROS failure still ends done:
-    the change is saved and the nightly check updates the watch. Output is fixed text plus `label`.
+    the change is saved and the nightly check updates the watch. After a saved goal-date move, strength days in the
+    added weeks still without a workout get one from the strength coach (a failure still ends done). Output is fixed
+    text plus `label`.
     """
     # Here: they load COROS and Claude, which the app server's cold start skips.
     from backend.account_logins import user_credentials
     from backend.calendar_sync import sync_calendar
+    from backend.plan_generation import write_strength_workouts
     from backend.plan_adjustment import (
         PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjusted_tonight, not_adjusted_tonight_guard,
     )
     from backend.planned_workouts import read_active_plan
-    from backend.workout_planners.claude import ask_claude
+    from backend.workout_planners.claude import CLIENT_TIMEOUT_S, ask_claude
 
     def now() -> datetime:
         return datetime.now(timezone.utc)
@@ -201,6 +205,7 @@ def run_coach_job(database: Database, secrets: dict, table: str, job_id: str, co
     try:
         secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
         situation, coros = steps.prepare(row, plan, secrets)
+        asked_at = time.monotonic()
         result = ask_claude(secrets, lambda planner: steps.ask(planner, situation), client)
         if not result["ok"]:
             return fail(f"failed (planner {result['status']}); nothing was saved")
@@ -230,5 +235,14 @@ def run_coach_job(database: Database, secrets: dict, table: str, job_id: str, co
     except Exception as error:
         print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check updates the watch",
               file=sys.stderr)
+    if saved and reply["goal_shift_days"] and plan["strength_days_per_week"]:
+        # The weeks the goal-date move added got strength days, copying the plan's workouts; any still without one
+        # (no workout of a focus at the plan's length) is written here, in what's left of the coach call's time.
+        try:
+            write_strength_workouts(database, secrets, user_id, plan["id"], today, label, client,
+                                    CLIENT_TIMEOUT_S - (time.monotonic() - asked_at))
+        except Exception as error:
+            print(f"{label}: strength exercises not written ({type(error).__name__}); --strength-only fills them",
+                  file=sys.stderr)
     finish_job(database, table, job_id, "done", now())
     print(f"{label}: done")
