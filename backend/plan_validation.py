@@ -120,9 +120,9 @@ def run_seconds(workout: dict) -> int:
 
 
 def _whole_minutes(seconds: float) -> int:
-    """Seconds as whole minutes, rounded as every minute in the situation is (`round`, in `planned_workouts.whole_minutes`): each
-    minute cap or planned value is compared with the reply's minutes rounded this way, never with its raw seconds,
-    so a copy of the run a cap came from always passes."""
+    """Seconds as whole minutes, rounded as every minute in the situation is (`round`, in
+    `planned_workouts.whole_minutes`): each minute cap or planned value is compared with the reply's minutes rounded
+    this way, never with its raw seconds, so a copy of the run a cap came from always passes."""
     return round(seconds / 60)
 
 
