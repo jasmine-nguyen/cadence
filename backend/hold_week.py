@@ -24,11 +24,12 @@ from backend.planned_workouts import (
     guarded_copy_insert,
     parse_steps,
     next_plan_week_start,
-    planned_run_minutes,
     read_plan_workouts,
     replace_all_or_fail,
     save_app_change,
     step_minutes,
+    week_level,
+    whole_minutes,
 )
 from backend.workout_steps import BENCHMARK_SESSION_TYPE, run_step_minutes, scalable_run_seconds, shorten_run_steps
 
@@ -39,11 +40,6 @@ class HoldWeekError(PlanChangeError):
     """A hold that can't be made."""
 
 
-def _whole_minutes(row: dict) -> int:
-    """A row's planned running minutes, whole (`round`, as the coach's checks count them); 0 for a distance-only run."""
-    return round(planned_run_minutes(row) or 0)
-
-
 def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[str]) -> dict:
     """Which of next week's runs to shorten so its running minutes are at most this week's and none is over this
     week's longest, all in whole minutes. Rows: {id, steps_json, session_type, status}; only next week's planned rows
@@ -52,8 +48,8 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
     shortest steps still leave it over.
     """
-    levels = [_whole_minutes(row) for row in this_week]
-    cap_week, cap_run = sum(levels), max(levels, default=0)
+    level = week_level(this_week)
+    cap_week, cap_run = level["week_total_run_min"], level["most_running_min"]
     planned = [row for row in next_week if row["status"] == "planned"]
     fixed, steps, keep = [], {}, {}
     for row in planned:
@@ -61,7 +57,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         if row["id"] in changeable_ids and parsed is not None and parsed[1] > 0:
             steps[row["id"]], keep[row["id"]] = parsed[0], row.get("session_type") == BENCHMARK_SESSION_TYPE
         else:
-            fixed.append(_whole_minutes(row))
+            fixed.append(whole_minutes(row)[1])
 
     def over(candidate: dict) -> bool:
         runs = fixed + [round(run_step_minutes(run)) for run in candidate.values()]
@@ -69,7 +65,9 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
 
     if not over(steps):
         return {"shortened": {}, "already_held": True}
-    if cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
+    # The hold's own rule (it never borrows the restart's shortest-run fallback): no running time this week, and
+    # holding at 0 would cut every run to a token 30 s.
+    if cap_run == 0:
         raise HoldWeekError("cant_hold")
 
     def scaled(run_id: str, run: list[dict], target_s: float) -> list[dict]:

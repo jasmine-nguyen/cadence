@@ -829,7 +829,8 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
   makes the goal date. 200 `{hasGoalDate: false}`, or `{hasGoalDate: true, fits, weeksLate, readyBy}` (a Sunday,
   null past 26 weeks); 400 `bad pace`; 409 `no_active_plan`. `pace_change.estimate_pace` runs
   `goal_date_estimate.estimate_pace_change`: `weeks_to_goal` from the re-planned week's plan week number, rising from
-  this week's planned running minutes (`read_week_baseline`). Plain code, read-only, no Claude. The worker gives the
+  this week's planned running minutes (`read_week_baseline`: whole minutes per run, then added up, through
+  `planned_workouts.week_level`, which the hold week and check-in restarts share). Plain code, read-only, no Claude. The worker gives the
   coach the same `{fits, weeks_late}` as `goal_date_estimate`, a hint for `goal_shift_days` only, never checked.
 - While one runs, `POST /check-in` and `POST /plan/strength-days` are refused with code `pace_change_running` and
   `POST /plan/generate` with `pace change running`. Pausing isn't: the worker then saves nothing.

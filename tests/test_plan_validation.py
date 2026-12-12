@@ -1141,9 +1141,9 @@ def _run_of(total_s, run_s, session_type="walk_run"):
 
 def _restart_caps_from(total_s, run_s):
     """A check-in whose longest run this week (and each of its 4 planned runs, from restart week 1 on) is
-    `total_s` with `run_s` running: every minute rounded as plan_adjustment's `_restart_facts` rounds it."""
+    `total_s` with `run_s` running: every minute rounded as `planned_workouts.whole_minutes` rounds it, per run."""
     return _restart_night(longest=round(total_s / 60), longest_running=round(run_s / 60),
-                          week_total=round(4 * total_s / 60), week_running=round(4 * run_s / 60),
+                          week_total=4 * round(total_s / 60), week_running=4 * round(run_s / 60),
                           moving={day: round(total_s / 60) for day in PLANNED_FROM_RESTART},
                           moving_running=round(run_s / 60))
 
