@@ -1201,8 +1201,12 @@ after it's resumed). Runna's and her own entries are never listed or removed.
   already wrote. A dry run or a failed COROS write leaves `coros_synced_at` alone. The app warns once it's over 26 hours old.
 - **Names:** `Cadence · <title> · <N> min`, N = total step minutes rounded to whole minutes, e.g.
   `Cadence · Easy run · 30 min`. Saved in `workouts.coros_name` once synced, and
-  matched by (date, name). A run whose title and minutes stay the same but whose
-  heart-rate targets change isn't spotted.
+  matched by (date, name).
+- **Changed steps under the same name** (new heart-rate targets, a cut under 30 s, a step swapped for one of the
+  same length): each add records the fingerprint of the steps it sent in `watch_entries` (date, name, hash), and a
+  removal drops it. An entry whose planned steps hash differently is removed and added again; one with no record is
+  too, so the first sync after this shipped replaced every entry in its 7 days once (a night of extra writes). A sync
+  prunes records before tomorrow. A record lost after an add only means one more replace, never a second entry.
 - **Order:** removals first, then adds. Copies of a planned run are all removed and
   one is added back. A second run right after writes nothing.
 - **`steps_json`** holds the coros-mcp step list

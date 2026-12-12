@@ -11,7 +11,9 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import db
-from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, set_heart_rate, user_row, workout_row
+from tests.support.core_rows import (
+    new_id, plan_row, seed_user_with_plan, set_heart_rate, user_row, watch_entry_row, workout_row,
+)
 from tests.support.database import TOKEN
 from tests.support.login_claims import login_claims
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
@@ -111,6 +113,93 @@ def _setup(backend_db, monkeypatch, workouts, existing=(), copies=1):
     return database, user_id, plan_id, coros
 
 
+def _new_heart_rate_targets(steps):
+    return [{**step, "intensity_low": 110, "intensity_high": 140} for step in steps]
+
+
+def _same_length_step_swapped(steps):
+    return [{**step, "name": "Steady run", "intensity_low": 140, "intensity_high": 150} for step in steps]
+
+
+@pytest.mark.parametrize("change", [_new_heart_rate_targets, _same_length_step_swapped])
+def test_a_run_whose_steps_change_under_the_same_name_is_replaced_on_the_watch_at_the_next_sync(
+    backend_db, monkeypatch, change
+):
+    old_steps = easy_run_steps(30)
+    new_steps = change(old_steps)
+    database, user_id, plan_id, coros = _setup(
+        backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=json.dumps(old_steps), planned_duration_s=1800)]
+    )
+    from backend.calendar_sync import sync_calendar
+
+    sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert coros.names() == ["Cadence · Easy run · 30 min"]
+    (old_row,) = database.execute("SELECT id FROM workouts WHERE user_id = ?", (user_id,))
+
+    # A plan change replaces the row (its copy carries no coros_name); the name stays the same.
+    database.batch([
+        ("UPDATE workouts SET status = 'replaced' WHERE id = ?", (old_row["id"],)),
+        workout_row(user_id, plan_id, day=melbourne_day(1), steps_json=json.dumps(new_steps), planned_duration_s=1800),
+    ])
+    coros.calls.clear()
+    coros.add_calls.clear()
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
+    assert changes.remove == [pair] and changes.add == [pair], "the watch kept the old steps under the same name"
+    assert coros.calls == [("remove", pair[1]), ("add", pair[1])]
+    assert [call["steps"] for call in coros.add_calls] == [new_steps]
+    assert coros.names() == [pair[1]]
+
+    # Nothing changed since: the next sync writes nothing.
+    coros.calls.clear()
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).keep == [pair]
+    assert coros.calls == []
+
+
+def test_an_entry_synced_before_its_steps_were_recorded_is_replaced_once_then_kept(backend_db, monkeypatch):
+    # The first sync can't know which steps an older entry holds, so it sends them again once.
+    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
+    database, user_id, _, coros = _setup(
+        backend_db, monkeypatch, [dict(day=pair[0], steps_json=_steps(30), coros_name=pair[1])],
+        existing=[(1, pair[1], 1800)])
+    from backend.calendar_sync import sync_calendar
+
+    first = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert (first.remove, first.add) == ([pair], [pair])
+    assert coros.names() == [pair[1]]
+
+    coros.calls.clear()
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).keep == [pair]
+    assert coros.calls == []
+
+
+def test_a_changed_run_whose_add_fails_after_its_removal_is_added_once_on_the_rerun(backend_db, monkeypatch):
+    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
+    new_steps = json.dumps(_new_heart_rate_targets(easy_run_steps(30)))
+    database, user_id, _, coros = _setup(
+        backend_db, monkeypatch, [dict(day=pair[0], steps_json=new_steps, coros_name=pair[1])],
+        existing=[(1, pair[1], 1800)])
+    database.execute(*watch_entry_row(user_id, pair[0], pair[1], _steps(30)))  # the watch holds the old steps
+    from backend.calendar_sync import sync_calendar
+    from backend.coros_client import CorosSession, CorosWriteError
+
+    def add_fails(day, name, steps):
+        raise CorosWriteError("schedule failed")
+
+    session = CorosSession(CREDS)
+    monkeypatch.setattr(session, "schedule_run", add_fails)
+    with pytest.raises(CorosWriteError):
+        sync_calendar(database, CREDS, user_id, melbourne_today(), coros=session)
+    assert coros.names() == []
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert (changes.remove, changes.add) == ([], [pair])
+    assert coros.names() == [pair[1]]
+    assert [call["steps"] for call in coros.add_calls] == [json.loads(new_steps)]
+
+
 def test_runs_no_longer_wanted_are_removed_and_duplicates_cleaned_to_one(backend_db, monkeypatch):
     database, user_id, plan_id, coros = _setup(
         backend_db,
@@ -127,6 +216,7 @@ def test_runs_no_longer_wanted_are_removed_and_duplicates_cleaned_to_one(backend
             (4, "Cadence · Easy run · 40 min", 2400),
         ],
     )
+    database.execute(*watch_entry_row(user_id, melbourne_day(4), "Cadence · Easy run · 40 min", _steps(40)))
     from backend.calendar_sync import sync_calendar
 
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())
@@ -470,6 +560,7 @@ def test_a_run_of_part_minutes_goes_on_the_watch_in_whole_minutes_and_a_synced_n
         [dict(day=melbourne_day(1), steps_json=_steps(30.75)),
          dict(day=melbourne_day(2), steps_json=_steps(30.75), coros_name="Cadence · Easy run · 30.75 min")],
         existing=[(2, "Cadence · Easy run · 30.75 min", 1845)])
+    database.execute(*watch_entry_row(user_id, melbourne_day(2), "Cadence · Easy run · 30.75 min", _steps(30.75)))
     from backend.calendar_sync import sync_calendar
 
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())

@@ -8,8 +8,10 @@ and a second run right after writes nothing.
 An entry's name is `Cadence · <title> · <N> min` (N = total step minutes, rounded as the app shows them), or
 `· <N> km` (or `mi`, her
 Units setting, 2 dp) for a distance-only run (`planned_distance_km`), saved in
-`workouts.coros_name` once synced and reused after that. Heart-rate-only changes with the
-same title and minutes aren't spotted.
+`workouts.coros_name` once synced and reused after that. A name can stay the same while the steps change (new
+heart-rate targets, a step swapped for one of the same length), so each entry the sync adds records the fingerprint
+of its steps in `watch_entries`; an entry whose planned steps hash differently, or that has no record, is removed and
+added again.
 
 One sync runs at a time per user (`calendar_sync_locks`): a second one waits for the first to finish, then reads the
 calendar it left.
@@ -18,6 +20,7 @@ Run from the repo root:  python -m backend.calendar_sync [--dry-run] [--user-id 
 """
 
 import argparse
+import json
 import time
 import uuid
 from collections import Counter
@@ -29,6 +32,7 @@ from backend.cli_errors import cli_failures, resolve_user_id, stored_coros_crede
 from backend.coros_client import MELBOURNE, CorosSession, cadence_name
 from backend.db import Database, backend_name, connect
 from backend.distance_units import in_units, read_units
+from backend.fingerprints import plan_hash
 from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import parse_steps, read_planned_workouts
 from backend.secrets import get_secrets
@@ -77,16 +81,23 @@ def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
     return desired
 
 
-def plan_calendar_changes(desired: set[Pair], actual: list[Pair], protected: set[Pair] = frozenset()) -> CalendarChanges:
+def _steps_hash(steps: list[dict]) -> str:
+    """The fingerprint of the steps sent to COROS for one entry."""
+    return plan_hash(json.dumps(steps))
+
+
+def plan_calendar_changes(desired: set[Pair], actual: list[Pair], protected: set[Pair] = frozenset(),
+                          changed: set[Pair] = frozenset()) -> CalendarChanges:
     """The writes that make `actual` match `desired`. `protected` pairs are kept if present, never added.
 
-    A desired pair present more than once is removed (that clears every copy) and added again.
+    A desired pair present more than once, or in `changed` (its steps differ from the entry's), is removed (that
+    clears every copy) and added again.
     A protected pair's copies stay: without usable steps it couldn't be added back.
     """
     counts = Counter(actual)
     changes = CalendarChanges()
     for pair, count in sorted(counts.items()):
-        if pair in desired and count > 1:
+        if pair in desired and (count > 1 or pair in changed):
             changes.remove.append(pair)
             changes.add.append(pair)
         elif pair in desired or pair in protected:
@@ -162,8 +173,15 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
     desired = _desired(database, user_id, dates)
     coros = coros or CorosSession(creds)
     actual = coros.list_cadence_workouts(date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
+    recorded = {
+        (row["scheduled_date"], row["coros_name"]): row["steps_hash"]
+        for row in database.execute(
+            "SELECT scheduled_date, coros_name, steps_hash FROM watch_entries"
+            " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?", (user_id, dates[0], dates[-1]))
+    }
+    changed = {pair for pair, steps in desired.steps.items() if recorded.get(pair) != _steps_hash(steps)}
     changes = plan_calendar_changes(
-        set(desired.steps), [(entry["date"], entry["name"]) for entry in actual], desired.protected
+        set(desired.steps), [(entry["date"], entry["name"]) for entry in actual], desired.protected, changed
     )
     changes.skipped = desired.skipped
 
@@ -178,26 +196,36 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
             print(f"would add {day} {name}")
         return changes
 
-    def save_names(pairs: list[Pair]) -> None:
+    def name_updates(pairs: list[Pair]) -> list[tuple[str, tuple]]:
         # Saved as each entry is known on the watch: a later failed write mustn't leave the next night unable to
         # match her run to it (saved missed).
-        updates = [
+        return [
             ("UPDATE workouts SET coros_name = ? WHERE id = ? AND coros_name IS NULL", (pair[1], row_id))
             for pair in pairs
             for row_id in desired.row_ids.get(pair, [])
         ]
-        if updates:
-            database.batch(updates)
 
-    save_names(changes.keep)
+    # Records before the sync's first day are never read again.
+    database.execute("DELETE FROM watch_entries WHERE user_id = ? AND scheduled_date < ?", (user_id, dates[0]))
+    if kept := name_updates(changes.keep):
+        database.batch(kept)
     for day, name in changes.remove:
         keep_lock()
         coros.remove_scheduled_workout(date.fromisoformat(day), name)
+        database.execute("DELETE FROM watch_entries WHERE user_id = ? AND scheduled_date = ? AND coros_name = ?",
+                         (user_id, day, name))
         print(f"removed {day} {name}")
     for day, name in changes.add:
         keep_lock()
-        coros.schedule_run(date.fromisoformat(day), name, desired.steps[(day, name)])
-        save_names([(day, name)])
+        steps = desired.steps[(day, name)]
+        coros.schedule_run(date.fromisoformat(day), name, steps)
+        # The name and the steps' fingerprint together: a record lost after the add only means one more replace.
+        database.batch(name_updates([(day, name)]) + [(
+            "INSERT INTO watch_entries (user_id, scheduled_date, coros_name, steps_hash, synced_at)"
+            " VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, scheduled_date, coros_name)"
+            " DO UPDATE SET steps_hash = excluded.steps_hash, synced_at = excluded.synced_at",
+            (user_id, day, name, _steps_hash(steps), utc_stamp(datetime.now(timezone.utc))),
+        )])
         print(f"added {day} {name}")
 
     database.execute("UPDATE users SET coros_synced_at = ? WHERE id = ?",

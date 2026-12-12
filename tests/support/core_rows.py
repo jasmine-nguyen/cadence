@@ -6,6 +6,7 @@ import uuid
 from datetime import date, datetime, timezone
 
 from backend import db, plan_generation_runs
+from backend.fingerprints import plan_hash
 from backend.plan_generation_runs import utc_stamp
 from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from backend.workout_steps import heart_rate_bands
@@ -259,3 +260,11 @@ def save_pace_change(database, user_id, plan_id, created_at, status="running"):
         ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at, updated_at)"
          " VALUES (?, ?, ?, ?, 'habit', ?, ?, ?)", (new_id(), user_id, plan_id, status, adjustment_id, stamp, stamp)),
     ])
+
+
+def watch_entry_row(user_id, day, coros_name, steps_json):
+    """A `watch_entries` record: the watch's `coros_name` entry on `day` holds these steps, so a sync keeps it."""
+    return (
+        "INSERT INTO watch_entries (user_id, scheduled_date, coros_name, steps_hash, synced_at) VALUES (?, ?, ?, ?, ?)",
+        (user_id, day, coros_name, plan_hash(steps_json), CREATED_AT),
+    )
