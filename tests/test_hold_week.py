@@ -144,6 +144,17 @@ def test_plan_hold_shortens_only_changeable_running_time(this_week, next_week, c
         assert {"name": "Steady run", "duration_minutes": 5} in shortened["b"]
 
 
+def test_plan_hold_caps_each_run_at_the_most_running_minutes_of_any_run_this_week_not_the_longest_runs():
+    # [A1] This week's longest run is a 35-min walk/run with 15 running; an easy run (30 min) has 20 running. The run
+    # cap is 20, not the longest run's 15: next week's 22-minute run is cut to 20.
+    walk_run = {"id": "wr", "status": "planned", "session_type": "walk_run", "steps_json": json.dumps(
+        [{"name": "Easy walk", "duration_minutes": 20}, {"name": "Easy run", "duration_minutes": 15, **BAND}])}
+
+    shortened = plan_hold([walk_run, _row("a", 20)], [_row("n", 22)], {"n"})["shortened"]
+
+    assert {run_id: round(run_step_minutes(steps)) for run_id, steps in shortened.items()} == {"n": 20}
+
+
 def test_plan_hold_refuses_when_runs_it_cant_change_are_already_over():
     with pytest.raises(HoldWeekError) as refused:
         plan_hold([_row("a", 20)], [_row("early", 25), _row("n", 10)], {"n"})

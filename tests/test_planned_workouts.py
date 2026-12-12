@@ -157,6 +157,28 @@ def test_the_restart_and_pace_baseline_on_part_minute_runs_counts_whole_minutes_
         "longest_run_min": 12, "week_total_min": 36, "longest_run_run_min": 10, "week_total_run_min": 30}
 
 
+EMPTY_WEEK_FALLBACK_CASES = {
+    # [A3] A run under 30 s rounds to 0 whole minutes: it's passed over, never a 0- (or 1-) minute cap.
+    "a_run_under_30_s_is_passed_over": ([20, 1500, 2400], 25),
+    # [A4] No planned minutes anywhere in the plan: the fixed fallback stands in.
+    "no_minutes_in_the_plan": ([None], 20),
+}
+
+
+@pytest.mark.parametrize("plan_runs_s, minutes", EMPTY_WEEK_FALLBACK_CASES.values(), ids=EMPTY_WEEK_FALLBACK_CASES)
+def test_an_empty_week_baseline_is_her_shortest_whole_minute_run_in_the_plan(backend_db, plan_runs_s, minutes):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(
+        database, *[dict(day=f"2026-12-{1 + i:02d}", planned_duration_s=s) for i, s in enumerate(plan_runs_s)])
+
+    baseline = read_week_baseline(database, user_id, {"id": plan_id, "start_date": "2026-11-16"},
+                                  date(2026, 11, 16), date(2026, 11, 23))
+
+    assert {key: baseline[key] for key in ("longest_run_min", "week_total_min", "longest_run_run_min",
+                                           "week_total_run_min")} == dict.fromkeys(
+        ("longest_run_min", "week_total_min", "longest_run_run_min", "week_total_run_min"), minutes)
+
+
 def test_the_skipped_read_returns_only_live_skips_in_range_with_their_reason(backend_db):
     # [A1] The nightly check and its planner see only the user's skipped runs of an active plan in the range:
     # a paused or finished plan's skip, another user's, other statuses and days outside the range are left out.

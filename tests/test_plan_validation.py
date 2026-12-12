@@ -1172,6 +1172,21 @@ def test_a_restart_run_copying_this_weeks_longest_passes_its_whole_minute_caps(l
         assert any(problem in found for found in problems), problems
 
 
+# [A5] A restart week's totals count each run in whole minutes, then add them, as this week's baseline does: four
+# runs of 30.4 min (10.4 running) are 120 (40 running), not 122 (42), so they fit a week of 109 (33 running).
+RESTART_WEEK_TOTAL_CASES = {
+    "running_minutes": ((1800, 624), dict(week_total=120, week_running=33)),
+    "total_minutes": ((1824, 624), dict(week_total=109, week_running=40)),
+}
+
+
+@pytest.mark.parametrize("restart, baseline", RESTART_WEEK_TOTAL_CASES.values(), ids=RESTART_WEEK_TOTAL_CASES)
+def test_a_restart_weeks_totals_count_whole_minutes_per_run_like_the_baseline(restart, baseline):
+    reply = _restart_weeks(*((day, _run_of(*restart)) for day in _MON_WED_FRI_SUN))
+
+    assert check_check_in(reply, _restart_night(longest=30, longest_running=10, moving_running=10, **baseline)) == []
+
+
 @pytest.mark.parametrize("check, reply, situation, problem", RUNNING_MINUTES_CASES.values(),
                          ids=RUNNING_MINUTES_CASES)
 def test_a_coach_change_never_adds_running_minutes_even_at_the_same_total(check, reply, situation, problem):
