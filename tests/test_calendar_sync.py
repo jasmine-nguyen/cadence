@@ -121,7 +121,12 @@ def _same_length_step_swapped(steps):
     return [{**step, "name": "Steady run", "intensity_low": 140, "intensity_high": 150} for step in steps]
 
 
-@pytest.mark.parametrize("change", [_new_heart_rate_targets, _same_length_step_swapped])
+def _cut_by_20_seconds(steps):
+    return [{**step, "duration_minutes": step["duration_minutes"] - 1 / 3} for step in steps]
+
+
+# [A1] the card's three cases: heart-rate targets, a step swapped for one of the same length, a cut under 30 s
+@pytest.mark.parametrize("change", [_new_heart_rate_targets, _same_length_step_swapped, _cut_by_20_seconds])
 def test_a_run_whose_steps_change_under_the_same_name_is_replaced_on_the_watch_at_the_next_sync(
     backend_db, monkeypatch, change
 ):
@@ -198,6 +203,61 @@ def test_a_changed_run_whose_add_fails_after_its_removal_is_added_once_on_the_re
     assert (changes.remove, changes.add) == ([], [pair])
     assert coros.names() == [pair[1]]
     assert [call["steps"] for call in coros.add_calls] == [json.loads(new_steps)]
+
+
+def test_another_persons_record_of_the_same_run_never_keeps_her_unrecorded_entry(backend_db, monkeypatch):
+    # [A2] Records are hers alone: someone else's fingerprint for the same day and name says nothing about her watch.
+    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
+    database, user_id, _, coros = _setup(
+        backend_db, monkeypatch, [dict(day=pair[0], steps_json=_steps(30), coros_name=pair[1])],
+        existing=[(1, pair[1], 1800)])
+    other_user = new_id()
+    database.batch([user_row(other_user), watch_entry_row(other_user, pair[0], pair[1], _steps(30))])
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert (changes.remove, changes.add) == ([pair], [pair])
+
+
+def test_a_dry_run_reports_a_run_whose_steps_changed_under_the_same_name_and_writes_nothing(backend_db, monkeypatch):
+    # [A3]
+    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
+    new_steps = json.dumps(_new_heart_rate_targets(easy_run_steps(30)))
+    database, user_id, _, coros = _setup(
+        backend_db, monkeypatch, [dict(day=pair[0], steps_json=new_steps, coros_name=pair[1])],
+        existing=[(1, pair[1], 1800)])
+    database.execute(*watch_entry_row(user_id, pair[0], pair[1], _steps(30)))  # the watch holds the old steps
+    from backend.calendar_sync import sync_calendar
+
+    planned = sync_calendar(database, CREDS, user_id, melbourne_today(), dry_run=True)
+
+    assert (planned.remove, planned.add) == ([pair], [pair])
+    assert coros.calls == []
+    # The dry run left the old record, so the real sync still replaces the entry.
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+    assert (changes.remove, changes.add) == ([pair], [pair])
+    assert [call["steps"] for call in coros.add_calls] == [json.loads(new_steps)]
+
+
+@pytest.mark.parametrize("actual, changed, remove, add, keep", [
+    (["run"], {"run"}, ["run"], ["run"], []),
+    (["run", "run"], {"run"}, ["run"], ["run"], []),  # a changed run with copies: removed and added once
+    ([], {"run"}, [], ["run"], []),
+    (["run"], set(), [], [], ["run"]),
+])
+def test_plan_calendar_changes_replaces_a_changed_run_once_and_keeps_an_unchanged_one(
+    actual, changed, remove, add, keep
+):
+    # [A4]
+    from backend.calendar_sync import plan_calendar_changes
+
+    pair = lambda name: (melbourne_day(1), name)
+    changes = plan_calendar_changes({pair("run")}, [pair(name) for name in actual],
+                                    changed={pair(name) for name in changed})
+
+    assert (changes.remove, changes.add, changes.keep) == (
+        [pair(name) for name in remove], [pair(name) for name in add], [pair(name) for name in keep])
 
 
 def test_runs_no_longer_wanted_are_removed_and_duplicates_cleaned_to_one(backend_db, monkeypatch):
