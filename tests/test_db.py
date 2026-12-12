@@ -127,7 +127,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0019_create_strength_workouts.sql, 0020_create_strength_pushes.sql, 0021_create_account_logins.sql,"
         " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql,"
         " 0025_add_progression_to_plans.sql,"
-        " 0026_add_strength_session_minutes.sql, 0028_create_pace_changes.sql",
+        " 0026_add_strength_session_minutes.sql, 0028_create_pace_changes.sql,"
+        " 0029_create_ease_offer_dismissals.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -441,6 +442,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0025_add_progression_to_plans.sql",
         "0026_add_strength_session_minutes.sql",
         "0028_create_pace_changes.sql",
+        "0029_create_ease_offer_dismissals.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -707,7 +709,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         "0019_create_strength_workouts.sql", "0020_create_strength_pushes.sql", "0021_create_account_logins.sql",
         "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql",
         "0025_add_progression_to_plans.sql",
-        "0026_add_strength_session_minutes.sql", "0028_create_pace_changes.sql"]
+        "0026_add_strength_session_minutes.sql", "0028_create_pace_changes.sql",
+        "0029_create_ease_offer_dismissals.sql"]
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -755,7 +758,7 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
 
     assert db.apply_migrations(database) == [
         "0024_create_push_tokens.sql", "0025_add_progression_to_plans.sql", "0026_add_strength_session_minutes.sql",
-        "0028_create_pace_changes.sql"]
+        "0028_create_pace_changes.sql", "0029_create_ease_offer_dismissals.sql"]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [

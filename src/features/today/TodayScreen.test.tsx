@@ -9,7 +9,14 @@ import Today from '../../../app/(tabs)/index';
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockPush = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
+const mockNavigate = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }) }));
+// The network call only: the rest of the server module stays real.
+const mockDismissEaseOffer = jest.fn(() => Promise.resolve({ easeOffer: false }));
+jest.mock('@/api/server', () => ({
+  ...jest.requireActual('@/api/server'),
+  dismissEaseOffer: () => mockDismissEaseOffer(),
+}));
 jest.mock('@/features/useFocusOrForegroundEffect', () => ({ useFocusOrForegroundEffect: () => {} }));
 jest.mock('@/features/useWeather', () => ({ useWeather: () => null }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ resume: jest.fn(), busy: false }) }));
@@ -18,7 +25,7 @@ jest.mock('@/state/store', () => ({ useStore: () => mockStore }));
 let mockStore: Record<string, unknown>;
 
 /** A finished day: today's run done, and every run of the week (`done` of `total`) done or not. */
-function completedReply(done: number, total: number): TodayReply {
+function completedReply(done: number, total: number): Extract<TodayReply, { state: 'completed' }> {
   return {
     state: 'completed',
     week: { number: 2, total: 8, workoutsDone: done, workoutsTotal: total, minutesDone: 120, minutesPlanned: 120 },
@@ -85,5 +92,32 @@ describe("Today screen's Nice work card on a finished day", () => {
     mockStore.today = { ...completedReply(4, 4), state: 'planned' };
     act(() => tree.update(<Today />));
     expect(tree.root.findAll((n) => n.type === Button && n.props.label === 'Summary')).toHaveLength(0);
+  });
+});
+
+describe("Today screen's offer to ease the plan", () => {
+  const OFFER = 'Runs have felt tough lately. Ease the plan?';
+  const button = (tree: TestRenderer.ReactTestRenderer, label: string) =>
+    tree.root.findAll((n) => n.type === Button && n.props.label === label);
+  const shows = (tree: TestRenderer.ReactTestRenderer, text: string) =>
+    tree.root.findAll((n) => typeof n.type === 'string' && n.props.children === text).length > 0;
+
+  it('shows only when the reply offers it, and sends her to Plan to hold the week or slow the pace, or hides it', async () => {
+    expect(shows(renderTodayScreen({ ...completedReply(1, 4), easeOffer: false }), OFFER)).toBe(false);
+
+    mockNavigate.mockClear();
+    mockDismissEaseOffer.mockClear();
+    const tree = renderTodayScreen({ ...completedReply(1, 4), easeOffer: true });
+    expect(shows(tree, OFFER)).toBe(true);
+
+    act(() => button(tree, 'Hold next week')[0].props.onPress());
+    expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'hold' } });
+    act(() => button(tree, 'Slow the pace')[0].props.onPress());
+    expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'pace' } });
+
+    // "Not now" saves the dismissal, then reloads Today so the server's reply hides the card.
+    await act(async () => button(tree, 'Not now')[0].props.onPress());
+    expect(mockDismissEaseOffer).toHaveBeenCalledTimes(1);
+    expect(mockStore.loadToday).toHaveBeenCalled();
   });
 });

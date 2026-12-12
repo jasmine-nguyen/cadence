@@ -1,15 +1,16 @@
 """The Today screen's reply: today's run with its WHY TODAY, today's strength day with its exercises, this week's
 strip and totals, today's result once it's done (with the coach's post-run line), where she left off while paused,
-whether a missed-runs check-in is due, or 'empty'.
+whether a missed-runs check-in is due, whether to offer to ease the plan, or 'empty'.
 
-Read-only, and imports only the database, planned-workout, plan-week, strength-day, feedback and post-run-line
-helpers so the app server's cold start stays free of COROS and Claude.
+Read-only, and imports only the database, planned-workout, plan-week, strength-day, feedback, ease-offer and
+post-run-line helpers so the app server's cold start stays free of COROS and Claude.
 """
 
 from datetime import date, datetime, timedelta
 
 from backend.check_in import check_in_state
 from backend.db import Database
+from backend.ease_offer import ease_offer_due
 from backend.planned_workouts import (
     EASY_SESSION_TYPES,
     display_blocks,
@@ -166,4 +167,5 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         reply["paused"] = _paused(database, user_id, plan, today)
     else:
         reply["checkIn"] = check_in_state(database, user_id, today, now)  # {due, missedInARow}: the bell's badge
+        reply["easeOffer"] = ease_offer_due(database, user_id, plan, today)  # the "ease the plan?" card
     return reply

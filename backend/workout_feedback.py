@@ -46,6 +46,28 @@ def next_planned_workout(database: Database, user_id: str, today: date) -> dict 
             "minutes": round(minutes) if minutes is not None else None}
 
 
+def read_latest_ratings(database: Database, user_id: str, first_day: str, last_day: str, count: int) -> list[str]:
+    """The ratings (`felt` only, never the note) of her newest `count` rated done runs scheduled
+    `first_day`..`last_day` (one-offs too), newest first."""
+    rows = database.execute(
+        "SELECT f.felt FROM feedback f JOIN workouts w ON w.id = f.workout_id WHERE f.user_id = ?"
+        " AND w.status = 'done' AND w.scheduled_date BETWEEN ? AND ?"
+        " ORDER BY w.scheduled_date DESC, w.actual_started_at DESC, w.id DESC LIMIT ?",
+        (user_id, first_day, last_day, count),
+    )
+    return [row["felt"] for row in rows]
+
+
+def count_hard_ratings(database: Database, user_id: str) -> int:
+    """How many of her done runs she has rated hard, ever."""
+    rows = database.execute(
+        "SELECT COUNT(*) AS n FROM feedback f JOIN workouts w ON w.id = f.workout_id"
+        " WHERE f.user_id = ? AND w.status = 'done' AND f.felt = 'hard'",
+        (user_id,),
+    )
+    return rows[0]["n"]
+
+
 def read_recent_feedback(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """Her ratings for done runs scheduled `first_day`..`last_day` (one-offs too), in date order."""
     return database.execute(

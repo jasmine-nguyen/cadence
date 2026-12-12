@@ -4,9 +4,10 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, Columns, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
-import { markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
+import { dismissEaseOffer, markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
+import { EaseOfferCard } from '@/features/today/EaseOfferCard';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import {
   PlannedWorkoutCard,
@@ -117,6 +118,17 @@ export default function Today() {
     );
   };
 
+  // "Not now" on the ease-the-plan card: saved, then Today reloads and the server's reply hides it.
+  const { run: runEaseDismiss, busy: dismissingEase } = useServerChange();
+  const dismissEase = () =>
+    void runEaseDismiss(
+      async () => {
+        await dismissEaseOffer();
+      },
+      "Couldn't hide this. Try again.",
+      "Couldn't hide this. Try again.",
+    );
+
   useFocusOrForegroundEffect(
     useCallback(() => {
       void loadToday();
@@ -148,6 +160,15 @@ export default function Today() {
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
+  // Hold and Slow the pace open Plan, which asks to hold or opens its pace sheet.
+  const easeOffer = view.easeOffer ? (
+    <EaseOfferCard
+      onHold={() => router.navigate({ pathname: '/plan', params: { ease: 'hold' } })}
+      onSlowPace={() => router.navigate({ pathname: '/plan', params: { ease: 'pace' } })}
+      onDismiss={dismissEase}
+      busy={dismissingEase}
+    />
+  ) : null;
   // A real error with no earlier reply knows no run.
   const errorWorkout = real && !hasPlan ? null : view.workout;
   // Only a real reply with a plan knows the last watch sync; the seed preview never warns.
@@ -199,6 +220,7 @@ export default function Today() {
                       onMarkDone={markStrengthDay}
                     />
                   ) : null}
+                  {easeOffer}
                 </>
               }
               side={
@@ -274,6 +296,7 @@ export default function Today() {
                   {view.workout && view.result ? (
                     <CompletedWorkoutCard workout={view.workout} result={view.result} />
                   ) : null}
+                  {easeOffer}
                 </>
               }
               side={

@@ -724,6 +724,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
+| `POST /today/ease-offer/dismiss` (no body → 200 `{easeOffer: false}`; Today's `easeOffer` flag, `backend/ease_offer.py`, `ease_offer_dismissals` table, migration 0029) | `dismissEaseOffer`, `TodayReply.easeOffer` (`src/api/server.ts`) | CAD-135 (built) |
 | `POST /plan/pace` (`{"progression", "maxRunMin"}`), `GET /plan/pace`, `POST /plan/pace/estimate` (see Pace change below) | `PaceChangeReply` (`src/api/server.ts`) | CAD-134 (built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204), `POST /me/push-token/forget` (`{"token": "ExponentPushToken[...]"}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |

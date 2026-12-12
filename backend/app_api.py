@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from backend import account_logins
-from backend import (activity_history, check_in, hold_week, menstrual_cycle, pace_change, plan_generation_runs,
+from backend import (activity_history, check_in, ease_offer, hold_week, menstrual_cycle, pace_change, plan_generation_runs,
                      running_shoes, strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
 from backend.daily_reminder import user_zone
@@ -383,6 +383,15 @@ def _watch_update(now: datetime) -> str:
     return "tomorrow_night" if nightly_check_done(now) else "tonight"
 
 
+def _quiet_ease_offer(database: Database, user_id: str, now: datetime) -> None:
+    """She eased the plan (a hold, or a started pace change): Today's "ease the plan?" card stays away until 2 more
+    hard ratings. A failure here never fails the change, which is already saved."""
+    try:
+        ease_offer.dismiss_ease_offer(database, user_id, now)
+    except Exception as error:  # the type only
+        print(f"ease offer: couldn't save the dismissal ({type(error).__name__})", file=sys.stderr)
+
+
 def post_plan_hold_week(database: Database, request: Request) -> Response:
     """Hold her active plan's next week at this week's level (no body). Replies with
     `holdWeek` {weekStart, shortened, alreadyHeld} and `watchUpdate` ("tonight", or "tomorrow_night" from 22:00
@@ -393,6 +402,7 @@ def post_plan_hold_week(database: Database, request: Request) -> Response:
         held = hold_week.hold_next_week(database, user_id, _user_today(database, user_id), now)
     except hold_week.HoldWeekError as error:
         return Response(409, {"error": "can't hold next week", "code": error.code})
+    _quiet_ease_offer(database, user_id, now)
     return Response(200, {"holdWeek": held, "watchUpdate": _watch_update(now)})
 
 
@@ -597,6 +607,7 @@ def post_plan_pace(database: Database, request: Request) -> Response:
     except Exception:
         pace_change.finish_pace_change(database, pace_change_id, "failed", datetime.now(timezone.utc))
         return Response(503, {"error": "couldn't start the pace change"})
+    _quiet_ease_offer(database, user_id, now)
     return Response(202, {"id": pace_change_id, "status": "running"})
 
 
@@ -634,6 +645,12 @@ def post_check_in_dismiss(database: Database, request: Request) -> Response:
     user_id = request.user_id
     state = check_in.dismiss_check_in(database, user_id, _user_today(database, user_id), datetime.now(timezone.utc))
     return Response(200, {"checkIn": state})
+
+
+def post_today_ease_offer_dismiss(database: Database, request: Request) -> Response:
+    """"Not now" on Today's "ease the plan?" card: hidden until 2 more hard ratings. Replies {easeOffer: false}."""
+    ease_offer.dismiss_ease_offer(database, request.user_id, datetime.now(timezone.utc))
+    return Response(200, {"easeOffer": False})
 
 
 PERIOD_START_MAX_DAYS_BACK = 365
@@ -816,6 +833,7 @@ ROUTES: dict[str, Handler] = {
     "GET /check-in": get_check_in,
     "POST /check-in": post_check_in,
     "POST /check-in/dismiss": post_check_in_dismiss,
+    "POST /today/ease-offer/dismiss": post_today_ease_offer_dismiss,
     "GET /period-starts": get_period_starts,
     "POST /period-starts": post_period_start,
     "PUT /period-starts/{id}": put_period_start,

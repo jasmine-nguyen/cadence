@@ -90,12 +90,29 @@ export default function Plan() {
 
   // Today's week card opens Plan on its week (`week` = the plan week number). The param is
   // cleared once used, so tapping it again works and a week chosen here isn't overridden.
-  const { week } = useLocalSearchParams<{ week?: string }>();
+  const { week, ease } = useLocalSearchParams<{ week?: string; ease?: 'hold' | 'pace' }>();
   useEffect(() => {
     if (!week || !view) return;
     setTab(weekTabIndex(view.weeks, Number(week))); // null: the week holding today
     router.setParams({ week: undefined });
   }, [week, view, router]);
+
+  // "This is too much": asks first, then holds next week (the header pill and Today's ease card).
+  const confirmHold = () =>
+    Alert.alert(HOLD_CONFIRM.title, undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: HOLD_CONFIRM.action, onPress: () => void holdWeek.hold() },
+    ]);
+  // Today's ease card opens Plan with `ease`: once the plan has loaded, ask to hold or open the pace sheet (only on
+  // an active plan), then clear it so it acts once.
+  useEffect(() => {
+    if (!ease || !data) return;
+    if (plan && !paused) {
+      if (ease === 'hold') confirmHold();
+      else setPaceOpen(true);
+    }
+    router.setParams({ ease: undefined });
+  }, [ease, data, plan, paused, router]); // not confirmHold: rebuilt each render, and `ease` gates it
 
   const selected = !view
     ? 0
@@ -230,12 +247,7 @@ export default function Plan() {
                 <HeaderPill
                   label="This is too much"
                   disabled={holdWeek.busy}
-                  onPress={() =>
-                    Alert.alert(HOLD_CONFIRM.title, undefined, [
-                      { text: 'Cancel', style: 'cancel' },
-                      { text: HOLD_CONFIRM.action, onPress: () => void holdWeek.hold() },
-                    ])
-                  }
+                  onPress={confirmHold}
                 />
               </>
             ) : null}
