@@ -3552,6 +3552,17 @@ def _failing_starter(calls=None):
     return start
 
 
+def _four_week_plan_from_30_nov(sub, minutes=(30, 30, 30)):
+    """Her 4-week plan from Monday 30 Nov with one planned easy run in each later week (Tuesdays 8, 15 and 22 Dec, of
+    `minutes`), so there's a week to change. Returns (plan_id, the first run's steps_json, rows for `database.batch`)."""
+    plan_id = new_id()
+    steps = [json.dumps([{"name": "Easy run", "duration_minutes": length}]) for length in minutes]
+    rows = [plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
+        workout_row(sub, plan_id, day=day, steps_json=run_steps, planned_duration_s=length * 60)
+        for day, run_steps, length in zip(("2026-12-08", "2026-12-15", "2026-12-22"), steps, minutes)]
+    return plan_id, steps[0], rows
+
+
 def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_only_when_days_need_them(
         backend_db, monkeypatch):
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (runs on Tuesdays): the earliest change day is Tuesday 8 Dec.
@@ -3559,9 +3570,8 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     database = backend_db[0]
     monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
     sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
-    plan_id = new_id()
-    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
-        workout_row(sub, plan_id, day=day) for day in ("2026-12-08", "2026-12-15", "2026-12-22")])
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub)
+    database.batch(rows)
     started = []
 
     def call(body, starter=started.append):
@@ -3748,10 +3758,8 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4. The module's own tests cover the hold's rules.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
-    plan_id = new_id()
-    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
-        workout_row(sub, plan_id, day=day, steps_json=json.dumps([{"name": "Easy run", "duration_minutes": minutes}]))
-        for day, minutes in (("2026-12-08", 20), ("2026-12-15", 30), ("2026-12-22", 30))])
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub, minutes=(20, 30, 30))
+    database.batch(rows)
 
     held = handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
 
@@ -3763,17 +3771,6 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
 
 
 EASE_OFFER_DISMISS = "/today" + "/ease-offer/dismiss"
-
-
-def _four_week_plan_from_30_nov(sub):
-    """Her 4-week plan from Monday 30 Nov with one planned 30-min run in each later week (so there's a week to
-    ease). Returns (plan_id, steps_json, rows for `database.batch`)."""
-    plan_id = new_id()
-    steps = json.dumps([{"name": "Easy run", "duration_minutes": 30}])
-    rows = [plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
-        workout_row(sub, plan_id, day=day, steps_json=steps, planned_duration_s=1800)
-        for day in ("2026-12-08", "2026-12-15", "2026-12-22")]
-    return plan_id, steps, rows
 
 
 def test_today_offers_to_ease_the_plan_when_2_of_her_last_3_ratings_were_hard_until_she_dismisses_or_holds(

@@ -167,5 +167,6 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         reply["paused"] = _paused(database, user_id, plan, today)
     else:
         reply["checkIn"] = check_in_state(database, user_id, today, now)  # {due, missedInARow}: the bell's badge
-        reply["easeOffer"] = ease_offer_due(database, user_id, plan, today)  # the "ease the plan?" card
+        last_day = date.fromisoformat(plan["start_date"]) + timedelta(weeks=weeks, days=-1)  # as plan_last_day
+        reply["easeOffer"] = ease_offer_due(database, user_id, plan, today, last_day)  # the "ease the plan?" card
     return reply

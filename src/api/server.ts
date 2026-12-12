@@ -322,23 +322,17 @@ export type CheckInState = { due: boolean; missedInARow: number } | null;
  * An active plan's reply also says whether the missed-runs check-in is due, and whether to show the
  * "ease the plan?" card (`easeOffer`).
  */
+/** What `GET /today` adds on an active plan (planned and completed days). */
+type TodayActivePlanReply = TodayWeekReply & {
+  checkIn: CheckInState;
+  /** Show the "ease the plan?" card: 2 of her last 3 rated runs felt hard. */
+  easeOffer?: boolean;
+};
+
 export type TodayReply =
   | { state: "empty" }
-  | (TodayWeekReply & {
-      state: "planned";
-      workout: TodayWorkout | null;
-      checkIn: CheckInState;
-      /** Show the "ease the plan?" card: 2 of her last 3 rated runs felt hard. */
-      easeOffer?: boolean;
-    })
-  | (TodayWeekReply & {
-      state: "completed";
-      workout: TodayWorkout;
-      result: TodayResult;
-      checkIn: CheckInState;
-      /** Show the "ease the plan?" card: 2 of her last 3 rated runs felt hard. */
-      easeOffer?: boolean;
-    })
+  | (TodayActivePlanReply & { state: "planned"; workout: TodayWorkout | null })
+  | (TodayActivePlanReply & { state: "completed"; workout: TodayWorkout; result: TodayResult })
   | (TodayWeekReply & { state: "paused"; workout: null; paused: TodayPaused });
 
 export function fetchToday(): Promise<TodayReply> {

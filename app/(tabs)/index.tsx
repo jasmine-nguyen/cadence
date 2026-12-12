@@ -7,9 +7,9 @@ import { User, CalendarPlus } from '@/components/icons';
 import { dismissEaseOffer, markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
-import { EaseOfferCard } from '@/features/today/EaseOfferCard';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import {
+  EaseOfferCard,
   PlannedWorkoutCard,
   CompletedWorkoutCard,
   ErrorWorkoutCard,
@@ -163,8 +163,7 @@ export default function Today() {
   // Hold and Slow the pace open Plan, which asks to hold or opens its pace sheet.
   const easeOffer = view.easeOffer ? (
     <EaseOfferCard
-      onHold={() => router.navigate({ pathname: '/plan', params: { ease: 'hold' } })}
-      onSlowPace={() => router.navigate({ pathname: '/plan', params: { ease: 'pace' } })}
+      onEase={(ease) => router.navigate({ pathname: '/plan', params: { ease } })}
       onDismiss={dismissEase}
       busy={dismissingEase}
     />

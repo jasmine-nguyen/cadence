@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BriefingHeader, BriefingPanel, Text, Button } from '@/components';
 import { Lightbulb, AlignLeft, ArrowRight, ChevronRight, Check, Clock, Dumbbell, Trophy } from '@/components/icons';
 import { Workout } from '@/state/types';
-import type { StrengthCard, TodayCard } from './todayView';
+import type { EaseAction, StrengthCard, TodayCard } from './todayView';
 import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
 import { colors, radius as radii, alpha } from '@/theme';
 
@@ -251,6 +251,39 @@ export function NiceWorkCard({
 }
 
 /**
+ * Today's offer to ease the plan, shown when 2 of her last 3 rated runs felt hard: hold next week or slow the pace
+ * (both on Plan, through `onEase`), or "Not now" to hide it until 2 more hard ratings.
+ */
+export function EaseOfferCard({
+  onEase,
+  onDismiss,
+  busy,
+}: {
+  onEase: (action: EaseAction) => void;
+  onDismiss: () => void;
+  busy: boolean;
+}) {
+  return (
+    <View style={styles.niceCard}>
+      <Text variant="cardTitle" style={styles.niceCopy}>
+        Runs have felt tough lately. Ease the plan?
+      </Text>
+      <View style={[styles.niceActions, styles.easeActions]}>
+        <Button label="Hold next week" full={false} onPress={() => onEase('hold')} style={styles.feelBtn} />
+        <Button
+          label="Slow the pace"
+          variant="secondary"
+          full={false}
+          onPress={() => onEase('pace')}
+          style={styles.feelBtn}
+        />
+      </View>
+      <Button label="Not now" variant="outline" onPress={onDismiss} disabled={busy} loading={busy} />
+    </View>
+  );
+}
+
+/**
  * Today · Finished — replaces "Nice work" once the plan's final session is
  * done. Gold marks the achievement; the action stays cyan.
  */
@@ -352,6 +385,7 @@ const styles = StyleSheet.create({
   niceCopy: { marginBottom: 14 },
   niceActions: { flexDirection: 'row', gap: 10 },
   feelBtn: { flex: 1, paddingVertical: 13, borderRadius: 12 },
+  easeActions: { marginBottom: 10 },
   summaryBtn: { paddingVertical: 13, paddingHorizontal: 16, borderRadius: 12 },
   goalHeader: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 10 },
   trophyTile: {

@@ -34,7 +34,7 @@ import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { StrengthSheet } from '@/features/plan/StrengthSheet';
-import { HOLD_CONFIRM } from '@/features/plan/holdWeekView';
+import type { EaseAction } from '@/features/today/todayView';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
 import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { usePaceChange } from '@/features/plan/usePaceChange';
@@ -90,29 +90,23 @@ export default function Plan() {
 
   // Today's week card opens Plan on its week (`week` = the plan week number). The param is
   // cleared once used, so tapping it again works and a week chosen here isn't overridden.
-  const { week, ease } = useLocalSearchParams<{ week?: string; ease?: 'hold' | 'pace' }>();
+  const { week, ease } = useLocalSearchParams<{ week?: string; ease?: EaseAction }>();
   useEffect(() => {
     if (!week || !view) return;
     setTab(weekTabIndex(view.weeks, Number(week))); // null: the week holding today
     router.setParams({ week: undefined });
   }, [week, view, router]);
 
-  // "This is too much": asks first, then holds next week (the header pill and Today's ease card).
-  const confirmHold = () =>
-    Alert.alert(HOLD_CONFIRM.title, undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: HOLD_CONFIRM.action, onPress: () => void holdWeek.hold() },
-    ]);
   // Today's ease card opens Plan with `ease`: once the plan has loaded, ask to hold or open the pace sheet (only on
   // an active plan), then clear it so it acts once.
   useEffect(() => {
     if (!ease || !data) return;
     if (plan && !paused) {
-      if (ease === 'hold') confirmHold();
+      if (ease === 'hold') holdWeek.confirm();
       else setPaceOpen(true);
     }
     router.setParams({ ease: undefined });
-  }, [ease, data, plan, paused, router]); // not confirmHold: rebuilt each render, and `ease` gates it
+  }, [ease, data, plan, paused, router]); // not holdWeek: rebuilt each render, and `ease` gates it
 
   const selected = !view
     ? 0
@@ -247,7 +241,7 @@ export default function Plan() {
                 <HeaderPill
                   label="This is too much"
                   disabled={holdWeek.busy}
-                  onPress={confirmHold}
+                  onPress={holdWeek.confirm}
                 />
               </>
             ) : null}

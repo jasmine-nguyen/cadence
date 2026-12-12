@@ -6,6 +6,9 @@ import { formatClock, formatDistance, formatPace } from '@/state/units';
 import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
+/** What Today's "ease the plan?" card asks Plan to open: the hold confirm or the pace sheet (Plan's `ease` param). */
+export type EaseAction = 'hold' | 'pace';
+
 export interface TodayView {
   strip: WeekDay[];
   weekLabel: string;

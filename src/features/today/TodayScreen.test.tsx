@@ -46,6 +46,9 @@ function completedReply(done: number, total: number): Extract<TodayReply, { stat
   };
 }
 
+const button = (tree: TestRenderer.ReactTestRenderer, label: string) =>
+  tree.root.findAll((n) => n.type === Button && n.props.label === label);
+
 function renderTodayScreen(reply: TodayReply) {
   mockStore = {
     todayState: reply.state,
@@ -79,7 +82,7 @@ describe("Today screen's Nice work card on a finished day", () => {
   it("opens the done run's Activity page from Summary", () => {
     mockPush.mockClear();
     const tree = renderTodayScreen(completedReply(4, 4));
-    const summary = tree.root.findAll((n) => n.type === Button && n.props.label === 'Summary');
+    const summary = button(tree, 'Summary');
     expect(summary).toHaveLength(1);
     expect(summary[0].props.onPress).toEqual(expect.any(Function));
     act(() => summary[0].props.onPress());
@@ -91,14 +94,12 @@ describe("Today screen's Nice work card on a finished day", () => {
     const tree = renderTodayScreen(completedReply(4, 4));
     mockStore.today = { ...completedReply(4, 4), state: 'planned' };
     act(() => tree.update(<Today />));
-    expect(tree.root.findAll((n) => n.type === Button && n.props.label === 'Summary')).toHaveLength(0);
+    expect(button(tree, 'Summary')).toHaveLength(0);
   });
 });
 
 describe("Today screen's offer to ease the plan", () => {
   const OFFER = 'Runs have felt tough lately. Ease the plan?';
-  const button = (tree: TestRenderer.ReactTestRenderer, label: string) =>
-    tree.root.findAll((n) => n.type === Button && n.props.label === label);
   const shows = (tree: TestRenderer.ReactTestRenderer, text: string) =>
     tree.root.findAll((n) => typeof n.type === 'string' && n.props.children === text).length > 0;
 
