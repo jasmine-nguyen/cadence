@@ -15,9 +15,10 @@ RATINGS_LOOKED_AT = 3
 HARD_TO_OFFER = 2  # 2 of 2 counts too: coaching leans towards holding back
 HARD_TO_RETURN = 2  # more hard ratings since the dismissal before it shows again
 
-# Her hard ratings on done runs, ever: what a dismissal saves and the offer compares against.
-_HARD_RATINGS_SQL = ("SELECT COUNT(*) FROM feedback f JOIN workouts w ON w.id = f.workout_id"
-                     " WHERE f.user_id = ? AND w.status = 'done' AND f.felt = 'hard'")
+# Her hard ratings, ever: what a dismissal saves and the offer compares against. Read from the
+# feedback_by_user_felt index alone: a rating is only saved on a done run (`save_feedback`), and a done run is
+# never replaced (only planned ones are), so no join to workouts is needed.
+_HARD_RATINGS_SQL = "SELECT COUNT(*) FROM feedback WHERE user_id = ? AND felt = 'hard'"
 
 
 def ease_offer_due(database: Database, user_id: str, plan: dict, today: date, last_day: date) -> bool:

@@ -1,5 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import { textIn } from '@/test-support/rendered';
 import { Modal } from 'react-native';
 // How did it feel (Expo Router owns app/, so its test lives here).
 import Feedback from '../../../app/feedback';
@@ -18,12 +19,6 @@ beforeEach(() => {
   mockBack.mockClear();
 });
 afterEach(() => jest.useRealTimers());
-
-const textIn = (node: TestRenderer.ReactTestInstance) =>
-  node
-    .findAll((n) => typeof n.props.children === 'string')
-    .map((n) => n.props.children as string)
-    .join(' ');
 
 function renderOpenFeedback() {
   let tree!: TestRenderer.ReactTestRenderer;

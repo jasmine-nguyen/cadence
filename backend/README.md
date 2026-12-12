@@ -402,7 +402,7 @@ both back ends.
   its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
 - `ease_offer_dismissals` (`0029_create_ease_offer_dismissals.sql`): her hard-rating count when she last dismissed
   Today's "ease the plan?" card (or held next week, or started a pace change), one row per user. The same migration
-  adds `feedback_by_user_felt` on `feedback(user_id, felt)` for the offer's read on every Today load.
+  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` for the offer's read on every Today load.
 
 ### Weekly split (`weekly_split.py`)
 

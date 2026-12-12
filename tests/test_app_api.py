@@ -3773,19 +3773,25 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
 EASE_OFFER_DISMISS = "/today" + "/ease-offer/dismiss"
 
 
+def _four_week_plan_with_2_hard_runs(sub, note=None):
+    """`_four_week_plan_from_30_nov` plus two done runs (Thu 3 and Sat 5 Dec) she rated hard (with `note`), so the
+    ease card shows on Monday 7 Dec. Returns (plan_id, rows for `database.batch`)."""
+    plan_id, steps, rows = _four_week_plan_from_30_nov(sub)
+    for day in ("2026-12-03", "2026-12-05"):
+        workout_id = new_id()
+        rows += [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="done", steps_json=steps),
+                 feedback_row(sub, workout_id, "hard", note=note)]
+    return plan_id, rows
+
+
 def test_today_offers_to_ease_the_plan_without_any_note_until_she_dismisses_or_holds_and_never_while_paused(
         backend_db, monkeypatch):
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (a later week to ease). The rule itself is tested in
     # test_ease_offer.py; this covers Today's reply, the dismiss route and a hold quieting it.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
-    plan_id, steps, plan_rows = _four_week_plan_from_30_nov(sub)
-    rated = {day: new_id() for day in ("2026-12-03", "2026-12-05")}
-    database.batch(
-        plan_rows
-        + [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="done", steps_json=steps)
-           for day, workout_id in rated.items()]
-        + [feedback_row(sub, workout_id, "hard", note="calf sore all week") for workout_id in rated.values()])
+    plan_id, rows = _four_week_plan_with_2_hard_runs(sub, note="calf sore all week")
+    database.batch(rows)
 
     def offer():
         body = _today(database, sub)
@@ -3814,13 +3820,8 @@ def test_a_started_pace_change_quiets_the_ease_offer_and_a_failed_quieting_never
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4, her last 2 rated runs hard: the card shows.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
-    plan_id, steps, plan_rows = _four_week_plan_from_30_nov(sub)
-    rated = [new_id(), new_id()]
-    database.batch(
-        plan_rows
-        + [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="done", steps_json=steps)
-           for day, workout_id in zip(("2026-12-01", "2026-12-03"), rated)]
-        + [feedback_row(sub, workout_id, "hard") for workout_id in rated])
+    plan_id, rows = _four_week_plan_with_2_hard_runs(sub)
+    database.batch(rows)
     started = []
 
     def pace(body):

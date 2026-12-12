@@ -3,7 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { Alert } from 'react-native';
 import { ServerError, type TodayReply } from '@/api/server';
 import { ProgressRing } from '@/components';
-import { buttonsLabelled } from '@/test-support/buttons';
+import { buttonsLabelled, textIn } from '@/test-support/rendered';
 import { seedSettings } from '@/state/data';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
 import Today from '../../../app/(tabs)/index';
@@ -99,8 +99,7 @@ describe("Today screen's Nice work card on a finished day", () => {
 
 describe("Today screen's offer to ease the plan", () => {
   const OFFER = 'Runs have felt tough lately. Ease the plan?';
-  const shows = (tree: TestRenderer.ReactTestRenderer, text: string) =>
-    tree.root.findAll((n) => typeof n.type === 'string' && n.props.children === text).length > 0;
+  const shows = (tree: TestRenderer.ReactTestRenderer, text: string) => textIn(tree.root).includes(text);
 
   it('shows only when the reply offers it, and sends her to Plan to hold the week or slow the pace, or hides it', async () => {
     expect(shows(renderTodayScreen({ ...completedReply(1, 4), easeOffer: false }), OFFER)).toBe(false);

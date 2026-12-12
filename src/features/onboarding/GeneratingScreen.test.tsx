@@ -1,7 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { ServerLoadState } from '@/components';
-import { buttonsLabelled } from '@/test-support/buttons';
+import { buttonsLabelled } from '@/test-support/rendered';
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
 // The Generating screen (Expo Router owns app/, so its test lives here with its hook).
 import Generating from '../../../app/generating';
