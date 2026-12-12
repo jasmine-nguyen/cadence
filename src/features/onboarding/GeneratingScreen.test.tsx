@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { Button, ServerLoadState } from '@/components';
+import { ServerLoadState } from '@/components';
+import { buttonsLabelled } from '@/test-support/buttons';
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
 // The Generating screen (Expo Router owns app/, so its test lives here with its hook).
 import Generating from '../../../app/generating';
@@ -38,7 +39,7 @@ function renderGenerating(): TestRenderer.ReactTestRenderer {
 
 test("a failed first build offers a way to Today, not only another (paid) build", async () => {
   const tree = renderGenerating();
-  const leave = tree.root.findAll((n) => n.type === Button && n.props.label === 'Go to Today');
+  const leave = buttonsLabelled(tree, 'Go to Today');
   expect(leave).toHaveLength(1);
 
   await act(async () => leave[0].props.onPress());

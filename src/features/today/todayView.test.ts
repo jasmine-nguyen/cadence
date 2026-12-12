@@ -20,7 +20,7 @@ describe('todayViewFromReply', () => {
         why: null,
         status: 'planned',
       },
-      checkIn: null,
+      checkIn: null, easeOffer: false,
       targetDate: null,
     };
     expect(todayViewFromReply(reply, 'km').workout).toMatchObject({ id: 'run-42', title: 'Easy run' });
@@ -38,6 +38,7 @@ describe('todayViewFromReply', () => {
       strip: [{ date: '2026-11-25', isToday: true, dot: null }],
       workout: null,
       checkIn,
+      easeOffer: false,
       targetDate: null,
     });
 
@@ -53,7 +54,7 @@ describe('todayViewFromReply', () => {
       week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 0, minutesDone: 0, minutesPlanned: 0 },
       strip: [{ date: '2026-11-25', isToday: true, dot: null }],
       workout: null,
-      checkIn: null,
+      checkIn: null, easeOffer: false,
       targetDate: null,
     };
     expect(todayViewFromReply(reply, 'km').progress).toBe(0);
@@ -66,7 +67,7 @@ describe('todayViewFromReply', () => {
       week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 1, minutesDone: 0, minutesPlanned: 30 },
       strip: [{ date: '2026-11-25', isToday: true, dot: null }],
       workout: null,
-      checkIn: null,
+      checkIn: null, easeOffer: false,
       targetDate: null,
       strength: {
         id: 'legs-1', title: 'Legs and glutes', status: 'today',
@@ -95,7 +96,7 @@ describe('todayViewFromReply', () => {
     const week = { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 2, minutesDone: 0, minutesPlanned: 60 };
     const strip = [{ date: '2026-11-25', isToday: true, dot: null as null }];
     const planned = (targetDate: string | null): Extract<TodayReply, { state: 'planned' }> => ({
-      state: 'planned', week, strip, workout: null, checkIn: null, targetDate,
+      state: 'planned', week, strip, workout: null, checkIn: null, easeOffer: false, targetDate,
     });
     const paused: Extract<TodayReply, { state: 'paused' }> = {
       state: 'paused',
@@ -126,7 +127,7 @@ describe('todayViewFromReply', () => {
       status: 'done',
     },
     result,
-    checkIn: null,
+    checkIn: null, easeOffer: false,
     targetDate: null,
   });
 
@@ -151,7 +152,7 @@ describe('todayViewFromReply', () => {
         status: 'planned',
         adHoc: true,
       },
-      checkIn: null,
+      checkIn: null, easeOffer: false,
       targetDate: null,
     };
     expect(todayViewFromReply(reply, units).workout?.metaLabel).toBe(expected);
@@ -186,7 +187,7 @@ describe('todayViewFromReply', () => {
         id: 'run-1', title: 'Walk/run', sessionType: 'walk_run', date: '2026-11-25', minutes: 34,
         distanceKm: null, why: null, status: 'planned', blocks: walkRunBlocks(), easySession: true, ...workout,
       },
-      checkIn: null,
+      checkIn: null, easeOffer: false,
       targetDate: null,
     });
     const card = (workout: Partial<TodayWorkout>) => todayViewFromReply(reply(workout), 'km').workout!;

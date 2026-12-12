@@ -34,7 +34,7 @@ import { AddRunSheet } from '@/features/plan/AddRunSheet';
 import { DayRow } from '@/features/plan/DayRow';
 import { MultiWeek } from '@/features/plan/MultiWeek';
 import { StrengthSheet } from '@/features/plan/StrengthSheet';
-import type { EaseAction } from '@/features/today/todayView';
+import type { EaseAction } from '@/features/plan/easeAction';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
 import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { usePaceChange } from '@/features/plan/usePaceChange';

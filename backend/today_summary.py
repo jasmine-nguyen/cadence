@@ -21,7 +21,7 @@ from backend.planned_workouts import (
     read_current_plan,
     read_plan_workouts,
 )
-from backend.plan_overview import plan_week_and_count
+from backend.plan_overview import last_day_of_weeks, plan_week_and_count
 from backend.post_run_message import post_run_message
 from backend.strength_days import read_strength_days, strength_reply
 from backend.workout_feedback import next_planned_workout
@@ -167,6 +167,6 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         reply["paused"] = _paused(database, user_id, plan, today)
     else:
         reply["checkIn"] = check_in_state(database, user_id, today, now)  # {due, missedInARow}: the bell's badge
-        last_day = date.fromisoformat(plan["start_date"]) + timedelta(weeks=weeks, days=-1)  # as plan_last_day
+        last_day = last_day_of_weeks(plan["start_date"], weeks)
         reply["easeOffer"] = ease_offer_due(database, user_id, plan, today, last_day)  # the "ease the plan?" card
     return reply

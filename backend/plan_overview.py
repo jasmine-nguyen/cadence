@@ -96,9 +96,14 @@ def plan_week_and_count(database: Database, plan_id: str, start_date: str, weeks
     return plan_week_number(start_date, weeks, day), weeks
 
 
+def last_day_of_weeks(start_date: str, weeks: int) -> date:
+    """The Sunday ending a plan of `weeks` weeks from `start_date` (`plan_week_and_count`'s count)."""
+    return date.fromisoformat(start_date) + timedelta(weeks=weeks, days=-1)
+
+
 def plan_last_day(start_date: str, weeks_total: int, last_run_day: str | None) -> date:
     """The last day of the plan's last week, from its latest run day (`last_run_day_sql`)."""
-    return date.fromisoformat(start_date) + timedelta(weeks=_plan_weeks(start_date, weeks_total, last_run_day), days=-1)
+    return last_day_of_weeks(start_date, _plan_weeks(start_date, weeks_total, last_run_day))
 
 
 def last_plan_day(database: Database, plan: dict) -> date:

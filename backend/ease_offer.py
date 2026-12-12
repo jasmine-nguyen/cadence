@@ -22,7 +22,7 @@ _HARD_RATINGS_SQL = ("SELECT COUNT(*) FROM feedback f JOIN workouts w ON w.id = 
 
 def ease_offer_due(database: Database, user_id: str, plan: dict, today: date, last_day: date) -> bool:
     """Whether Today offers to ease her active `plan` (from `read_current_plan`) on her local `today`: only when next
-    plan week could be held (`last_day` is the plan's last day, as `plan_last_day` gives it), with enough hard ratings
+    plan week could be held (`last_day` is the plan's last day, `plan_overview.last_day_of_weeks`), with enough hard ratings
     since its start and since her last dismissal. One database read."""
     if hold_refusal(date.fromisoformat(plan["start_date"]), today, last_day):
         return False
@@ -43,8 +43,8 @@ def ease_offer_due(database: Database, user_id: str, plan: dict, today: date, la
 def dismiss_ease_offer(database: Database, user_id: str, now: datetime) -> None:
     """Hide the offer until 2 more hard ratings come in. Safe to repeat."""
     database.execute(
-        f"INSERT INTO ease_offer_dismissals (user_id, hard_ratings, dismissed_at) SELECT ?, ({_HARD_RATINGS_SQL}), ?"
-        " WHERE true ON CONFLICT(user_id) DO UPDATE SET hard_ratings = excluded.hard_ratings,"
+        f"INSERT INTO ease_offer_dismissals (user_id, hard_ratings, dismissed_at) VALUES (?, ({_HARD_RATINGS_SQL}), ?)"
+        " ON CONFLICT(user_id) DO UPDATE SET hard_ratings = excluded.hard_ratings,"
         " dismissed_at = excluded.dismissed_at",
         (user_id, user_id, now.isoformat()),
     )

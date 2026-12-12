@@ -4,7 +4,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BriefingHeader, BriefingPanel, Text, Button } from '@/components';
 import { Lightbulb, AlignLeft, ArrowRight, ChevronRight, Check, Clock, Dumbbell, Trophy } from '@/components/icons';
 import { Workout } from '@/state/types';
-import type { EaseAction, StrengthCard, TodayCard } from './todayView';
+import type { StrengthCard, TodayCard } from './todayView';
+import type { EaseAction } from '@/features/plan/easeAction';
 import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
 import { colors, radius as radii, alpha } from '@/theme';
 

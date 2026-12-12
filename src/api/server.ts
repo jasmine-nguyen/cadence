@@ -317,18 +317,18 @@ interface TodayWeekReply {
 /** Whether the missed-runs check-in is due (the bell's badge); null without an active plan. */
 export type CheckInState = { due: boolean; missedInARow: number } | null;
 
+/** What `GET /today` adds on an active plan (planned and completed days). */
+type TodayActivePlanReply = TodayWeekReply & {
+  checkIn: CheckInState;
+  /** Show the "ease the plan?" card: 2 of her last 3 rated runs felt hard. */
+  easeOffer: boolean;
+};
+
 /**
  * `GET /today`: 'empty' without a plan, else this Mon–Sun week and today's run (null on a rest day).
  * An active plan's reply also says whether the missed-runs check-in is due, and whether to show the
  * "ease the plan?" card (`easeOffer`).
  */
-/** What `GET /today` adds on an active plan (planned and completed days). */
-type TodayActivePlanReply = TodayWeekReply & {
-  checkIn: CheckInState;
-  /** Show the "ease the plan?" card: 2 of her last 3 rated runs felt hard. */
-  easeOffer?: boolean;
-};
-
 export type TodayReply =
   | { state: "empty" }
   | (TodayActivePlanReply & { state: "planned"; workout: TodayWorkout | null })

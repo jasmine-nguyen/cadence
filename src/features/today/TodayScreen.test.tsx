@@ -1,7 +1,8 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import type { TodayReply } from '@/api/server';
-import { Button, ProgressRing } from '@/components';
+import { ProgressRing } from '@/components';
+import { buttonsLabelled } from '@/test-support/buttons';
 import { seedSettings } from '@/state/data';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
 import Today from '../../../app/(tabs)/index';
@@ -41,13 +42,10 @@ function completedReply(done: number, total: number): Extract<TodayReply, { stat
       status: 'done',
     },
     result: { distanceKm: 3.1, durationS: 1800, avgPaceSPerKm: 580 },
-    checkIn: null,
+    checkIn: null, easeOffer: false,
     targetDate: null,
   };
 }
-
-const button = (tree: TestRenderer.ReactTestRenderer, label: string) =>
-  tree.root.findAll((n) => n.type === Button && n.props.label === label);
 
 function renderTodayScreen(reply: TodayReply) {
   mockStore = {
@@ -82,7 +80,7 @@ describe("Today screen's Nice work card on a finished day", () => {
   it("opens the done run's Activity page from Summary", () => {
     mockPush.mockClear();
     const tree = renderTodayScreen(completedReply(4, 4));
-    const summary = button(tree, 'Summary');
+    const summary = buttonsLabelled(tree, 'Summary');
     expect(summary).toHaveLength(1);
     expect(summary[0].props.onPress).toEqual(expect.any(Function));
     act(() => summary[0].props.onPress());
@@ -94,7 +92,7 @@ describe("Today screen's Nice work card on a finished day", () => {
     const tree = renderTodayScreen(completedReply(4, 4));
     mockStore.today = { ...completedReply(4, 4), state: 'planned' };
     act(() => tree.update(<Today />));
-    expect(button(tree, 'Summary')).toHaveLength(0);
+    expect(buttonsLabelled(tree, 'Summary')).toHaveLength(0);
   });
 });
 
@@ -111,13 +109,13 @@ describe("Today screen's offer to ease the plan", () => {
     const tree = renderTodayScreen({ ...completedReply(1, 4), easeOffer: true });
     expect(shows(tree, OFFER)).toBe(true);
 
-    act(() => button(tree, 'Hold next week')[0].props.onPress());
+    act(() => buttonsLabelled(tree, 'Hold next week')[0].props.onPress());
     expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'hold' } });
-    act(() => button(tree, 'Slow the pace')[0].props.onPress());
+    act(() => buttonsLabelled(tree, 'Slow the pace')[0].props.onPress());
     expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'pace' } });
 
     // "Not now" saves the dismissal, then reloads Today so the server's reply hides the card.
-    await act(async () => button(tree, 'Not now')[0].props.onPress());
+    await act(async () => buttonsLabelled(tree, 'Not now')[0].props.onPress());
     expect(mockDismissEaseOffer).toHaveBeenCalledTimes(1);
     expect(mockStore.loadToday).toHaveBeenCalled();
   });

@@ -6,9 +6,6 @@ import { formatClock, formatDistance, formatPace } from '@/state/units';
 import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
-/** What Today's "ease the plan?" card asks Plan to open: the hold confirm or the pace sheet (Plan's `ease` param). */
-export type EaseAction = 'hold' | 'pace';
-
 export interface TodayView {
   strip: WeekDay[];
   weekLabel: string;
@@ -154,7 +151,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     briefing: (reply.state === 'completed' && reply.result.coachMessage) || DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
     checkInDue: reply.state !== 'paused' && !!reply.checkIn?.due,
-    easeOffer: reply.state !== 'paused' && !!reply.easeOffer,
+    easeOffer: reply.state !== 'paused' && reply.easeOffer,
     goalLabel: goalDateLabel(reply.targetDate),
   };
 }

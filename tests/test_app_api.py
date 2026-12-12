@@ -3773,56 +3773,38 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
 EASE_OFFER_DISMISS = "/today" + "/ease-offer/dismiss"
 
 
-def test_today_offers_to_ease_the_plan_when_2_of_her_last_3_ratings_were_hard_until_she_dismisses_or_holds(
+def test_today_offers_to_ease_the_plan_without_any_note_until_she_dismisses_or_holds_and_never_while_paused(
         backend_db, monkeypatch):
-    # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (a later week to ease). Ratings are read, notes never.
+    # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (a later week to ease). The rule itself is tested in
+    # test_ease_offer.py; this covers Today's reply, the dismiss route and a hold quieting it.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
     plan_id, steps, plan_rows = _four_week_plan_from_30_nov(sub)
-    rated = {day: new_id() for day in ("2026-12-01", "2026-12-03", "2026-12-05", "2026-12-06")}
-    done = {"status": "done", "steps_json": steps, "planned_duration_s": 1800, "actual_duration_s": 1800,
-            "actual_distance_km": 3.0}
+    rated = {day: new_id() for day in ("2026-12-03", "2026-12-05")}
     database.batch(
         plan_rows
-        # Sunday's is a run she added (a one-off): it counts too.
-        + [workout_row(sub, None if day == "2026-12-06" else plan_id, day=day, workout_id=workout_id, **done)
+        + [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="done", steps_json=steps)
            for day, workout_id in rated.items()]
-        + [feedback_row(sub, rated["2026-12-01"], "hard", note="calf sore all week"),
-           feedback_row(sub, rated["2026-12-03"], "hard"),
-           feedback_row(sub, rated["2026-12-05"], "easy", note="sore but fine"),
-           feedback_row(sub, rated["2026-12-06"], "easy")])
+        + [feedback_row(sub, workout_id, "hard", note="calf sore all week") for workout_id in rated.values()])
 
     def offer():
         body = _today(database, sub)
         assert "sore" not in json.dumps(body), body  # never a note
         return body.get("easeOffer")
 
-    def rate(day, felt):
-        database.execute("UPDATE feedback SET felt = ? WHERE workout_id = ?", (felt, rated[day]))
-
-    # Only the newest 3 ratings count: 1 of them hard (Wednesday's), so no offer.
-    assert offer() is False
-    rate("2026-12-05", "hard")
-    assert offer() is True  # 2 of the last 3
-
+    assert offer() is True
     dismissed = handle_request(database, "POST", EASE_OFFER_DISMISS, _claims(sub), None, INVITED)
-    assert dismissed.status == 200
+    assert (dismissed.status, dismissed.body) == (200, {"easeOffer": False})
     assert offer() is False
-    rate("2026-12-06", "hard")
-    assert offer() is False  # 1 more hard rating since the dismissal isn't enough
-    today_id = new_id()
-    database.batch([workout_row(sub, plan_id, day="2026-12-07", workout_id=today_id, **done),
-                    feedback_row(sub, today_id, "hard")])
-    assert _today(database, sub)["state"] == "completed"
-    assert offer() is True  # 2 more hard ratings: it's back
 
     # Holding next week quiets it, as a dismissal does.
+    database.execute("DELETE FROM ease_offer_dismissals")
+    assert offer() is True
     assert handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED).status == 200
     assert offer() is False
 
     # A paused plan has no offer at all.
     database.execute("DELETE FROM ease_offer_dismissals")
-    assert offer() is True
     database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
     assert "easeOffer" not in _today(database, sub)
 

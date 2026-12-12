@@ -47,6 +47,8 @@ import { centredColumn, colors, contentWidth, radius as radii, screenPadding } f
  */
 const SIDE_UNDER_HEADER = 47;
 const SIDE_BESIDE_BANNER = 6;
+// "Not now" on the ease-the-plan card failed (the route never refuses, so one text for both).
+const EASE_DISMISS_FAILED = "Couldn't hide this. Try again.";
 
 /** Section header "Today's workout" + weather. */
 function SectionHeader({ temp, condition = 'cloudy' }: { temp?: string; condition?: WeatherCondition }) {
@@ -125,8 +127,8 @@ export default function Today() {
       async () => {
         await dismissEaseOffer();
       },
-      "Couldn't hide this. Try again.",
-      "Couldn't hide this. Try again.",
+      EASE_DISMISS_FAILED,
+      EASE_DISMISS_FAILED,
     );
 
   useFocusOrForegroundEffect(
