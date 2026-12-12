@@ -120,9 +120,9 @@ def run_seconds(workout: dict) -> int:
 
 
 def _whole_minutes(seconds: float) -> int:
-    """Seconds as whole minutes, rounded as every minute in the situation is (`round`, in plan_adjustment): each
-    minute cap or planned value is compared with the reply's minutes rounded this way, never with its raw seconds,
-    so a copy of the run a cap came from always passes."""
+    """Seconds as whole minutes, rounded as every minute in the situation is (`round`, in
+    `planned_workouts.whole_minutes`): each minute cap or planned value is compared with the reply's minutes rounded
+    this way, never with its raw seconds, so a copy of the run a cap came from always passes."""
     return round(seconds / 60)
 
 
@@ -720,8 +720,9 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         if not _run_dates(days):
             problems.append(f"{name}: no runs; a restart week needs at least one")
         runs = [w for w in days if w["session_type"] not in NON_RUN_SESSION_TYPES]
-        week_min = _whole_minutes(sum(block_seconds(w["blocks"]) for w in runs))
-        week_run_min = _whole_minutes(sum(run_seconds(w) for w in runs))
+        # Whole minutes per run, then added up, as the baseline counts this week (`planned_workouts.week_level`).
+        week_min = sum(_whole_minutes(block_seconds(w["blocks"])) for w in runs)
+        week_run_min = sum(_run_minutes(w) for w in runs)
         if week_min * 60 > _volume_limit(baseline_min * 60, progression):
             problems.append(f"{name}: {week_min} min after {baseline_min} this week; over {_rule_name(progression)}")
         if week_run_min * 60 > _volume_limit(baseline_run_min * 60, progression):

@@ -72,6 +72,11 @@ def easy_run_steps(minutes=30):
     return [{"name": "Easy run", "duration_minutes": minutes, "intensity_low": 100, "intensity_high": 135}]
 
 
+def walk_then_run_steps(walk_minutes, run_minutes):
+    """A warm-up walk, then one easy run (`easy_run_steps`)."""
+    return [{"name": "Easy walk", "duration_minutes": walk_minutes}, *easy_run_steps(run_minutes)]
+
+
 def walk_run_steps(repeats=6):
     """A beginner walk-run: 5 min walk, `repeats` × (1 min run, 2 min walk), 5 min walk."""
     walk = {"intensity_low": 90, "intensity_high": 120}

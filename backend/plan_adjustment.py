@@ -27,9 +27,9 @@ from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
     WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
-    next_plan_week_start, plan_week, plan_week_start, planned_minutes, planned_run_minutes, planner_workout_insert,
+    next_plan_week_start, plan_week, plan_week_start, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_planned_workouts,
-    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update,
+    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, whole_minutes,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
@@ -158,12 +158,15 @@ def adjust_plan(creds: dict, situation: dict, client=None) -> dict:
 def workout_item(row: dict, start: date) -> dict:
     """A saved run as the coach sees it: {workout_id, date, week (from the plan's `start`), session_type, title,
     duration_min, run_min}, in whole minutes."""
-    minutes, run_minutes = planned_minutes(row), planned_run_minutes(row)
     return {"workout_id": row["id"], "date": row["scheduled_date"],
             "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
-            "session_type": row["session_type"] or row["type"], "title": row["title"],
-            "duration_min": round(minutes) if minutes is not None else 0,
-            "run_min": round(run_minutes) if run_minutes is not None else 0}
+            "session_type": row["session_type"] or row["type"], "title": row["title"], **_minute_fields(row)}
+
+
+def _minute_fields(row: dict) -> dict:
+    """A saved run's whole {duration_min, run_min}, as the coach sees them."""
+    minutes = whole_minutes(row)
+    return {"duration_min": minutes.total, "run_min": minutes.running}
 
 
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
@@ -326,8 +329,7 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
         "restart_rules": {"run_days": run_days, **{key: baseline[key] for key in WEEK_BASELINE_KEYS}},
         "skipped_dates_in_restart": sorted({row["scheduled_date"] for row in skipped if row["plan_id"] == plan["id"]}),
         "runs_before_restart": baseline["runs_before"],
-        "runs_from_restart": [{"date": row["scheduled_date"], "duration_min": round(planned_minutes(row) or 0),
-                               "run_min": round(planned_run_minutes(row) or 0)}
+        "runs_from_restart": [{"date": row["scheduled_date"], **_minute_fields(row)}
                               for row in moving if row["plan_id"] == plan["id"]
                               and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
     }

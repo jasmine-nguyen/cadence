@@ -794,7 +794,9 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   coach's rule: the plan weeks a shift touches (the rest of this one, each restart week) hold no more after it
   (restart runs in, the runs from `restart_from` moved out, changes applied) than those same dates had planned
   before, a minute allowed for rounding (`runs_from_restart` carries each moved run's `duration_min` and `run_min`;
-  each cap above holds in running minutes too: `restart_rules` `longest_run_run_min`, `week_total_run_min`). A shift doesn't move strength days, so one whose
+  each cap above holds in running minutes too: `restart_rules` `longest_run_run_min`, `week_total_run_min`). This
+  week and each restart week count whole minutes per run, then add them up (`planned_workouts.week_level`, shared with
+  the hold week and the pace change). A shift doesn't move strength days, so one whose
   moved runs would land on a strength day or next to a leg day is refused (the coach retries with another shift,
   or 0). Its `changes` then
   stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later

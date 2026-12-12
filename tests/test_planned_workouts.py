@@ -14,10 +14,11 @@ import pytest
 
 from backend import db
 from backend.planned_workouts import (
-    guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_skipped_workouts, read_workout_for_copy,
-    replace_all_or_fail, save_app_change,
+    guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_skipped_workouts, read_week_baseline,
+    WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail, save_app_change, week_level,
 )
 from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
+from tests.support.fake_coros_api import walk_then_run_steps
 
 START = date(2026, 11, 23)  # a Monday
 
@@ -107,6 +108,67 @@ def test_distance_steps_parse_with_no_minutes_so_the_run_is_measured_on_its_plan
     if parsed:
         assert parsed[0] == steps
     assert planned_minutes({"steps_json": steps_json, "planned_duration_s": None}) == minutes
+
+
+def _walk_run_steps(walk_minutes, run_minutes):
+    return json.dumps(walk_then_run_steps(walk_minutes, run_minutes))
+
+
+PART_MINUTE_RUN = {"steps_json": _walk_run_steps(2, 10.4), "planned_duration_s": None}  # 12.4 min, 10.4 running
+WEEK_LEVEL_CASES = {
+    # Each run counts in whole minutes (12 and 10), then they're added: 36 and 30, not round(37.2) and round(31.2).
+    "part_minutes_round_per_run_then_add": (
+        [PART_MINUTE_RUN] * 3,
+        {"longest_run_min": 12, "week_total_min": 36, "longest_run_run_min": 10, "week_total_run_min": 30}),
+    # Two runs tie on 30 minutes: the longest run takes the fewer running minutes (the walk-run's 20).
+    "longest_run_tie_takes_the_fewer_running_minutes": (
+        [{"steps_json": _walk_run_steps(10, 20), "planned_duration_s": None},
+         {"steps_json": None, "planned_duration_s": 1800}],
+        {"longest_run_min": 30, "week_total_min": 60, "longest_run_run_min": 20, "week_total_run_min": 50}),
+    "nothing_planned_is_all_zero": (
+        [],
+        {"longest_run_min": 0, "week_total_min": 0, "longest_run_run_min": 0, "week_total_run_min": 0}),
+}
+
+
+@pytest.mark.parametrize("rows, level", WEEK_LEVEL_CASES.values(), ids=WEEK_LEVEL_CASES)
+def test_a_plan_weeks_level_counts_each_run_in_whole_minutes_then_adds_them(rows, level):
+    assert week_level(rows) == level
+
+
+def test_the_restart_and_pace_baseline_on_part_minute_runs_counts_whole_minutes_per_run(backend_db):
+    """The limit moved by a minute or so: the baseline used to add the raw minutes, then round (37 and 31 here).
+    It now counts as the hold week and the coach's checks do, whole minutes per run, then added (36 and 30)."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(
+        database, *[dict(day=day, steps_json=PART_MINUTE_RUN["steps_json"])
+                    for day in ("2026-11-16", "2026-11-18", "2026-11-20")])
+    plan = {"id": plan_id, "start_date": "2026-11-16"}
+
+    baseline = read_week_baseline(database, user_id, plan, date(2026, 11, 16), date(2026, 11, 23))
+
+    assert {key: baseline[key] for key in WEEK_BASELINE_KEYS} == {
+        "longest_run_min": 12, "week_total_min": 36, "longest_run_run_min": 10, "week_total_run_min": 30}
+
+
+EMPTY_WEEK_FALLBACK_CASES = {
+    # [A3] A run under 30 s rounds to 0 whole minutes: it's passed over, never a 0- (or 1-) minute cap.
+    "a_run_under_30_s_is_passed_over": ([20, 1500, 2400], 25),
+    # [A4] No planned minutes anywhere in the plan: the fixed fallback stands in.
+    "no_minutes_in_the_plan": ([None], 20),
+}
+
+
+@pytest.mark.parametrize("plan_runs_s, minutes", EMPTY_WEEK_FALLBACK_CASES.values(), ids=EMPTY_WEEK_FALLBACK_CASES)
+def test_an_empty_week_baseline_is_her_shortest_whole_minute_run_in_the_plan(backend_db, plan_runs_s, minutes):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(
+        database, *[dict(day=f"2026-12-{1 + i:02d}", planned_duration_s=s) for i, s in enumerate(plan_runs_s)])
+
+    baseline = read_week_baseline(database, user_id, {"id": plan_id, "start_date": "2026-11-16"},
+                                  date(2026, 11, 16), date(2026, 11, 23))
+
+    assert {key: baseline[key] for key in WEEK_BASELINE_KEYS} == dict.fromkeys(WEEK_BASELINE_KEYS, minutes)
 
 
 def test_the_skipped_read_returns_only_live_skips_in_range_with_their_reason(backend_db):

@@ -1141,9 +1141,9 @@ def _run_of(total_s, run_s, session_type="walk_run"):
 
 def _restart_caps_from(total_s, run_s):
     """A check-in whose longest run this week (and each of its 4 planned runs, from restart week 1 on) is
-    `total_s` with `run_s` running: every minute rounded as plan_adjustment's `_restart_facts` rounds it."""
+    `total_s` with `run_s` running: every minute rounded as `planned_workouts.whole_minutes` rounds it, per run."""
     return _restart_night(longest=round(total_s / 60), longest_running=round(run_s / 60),
-                          week_total=round(4 * total_s / 60), week_running=round(4 * run_s / 60),
+                          week_total=4 * round(total_s / 60), week_running=4 * round(run_s / 60),
                           moving={day: round(total_s / 60) for day in PLANNED_FROM_RESTART},
                           moving_running=round(run_s / 60))
 
@@ -1170,6 +1170,21 @@ def test_a_restart_run_copying_this_weeks_longest_passes_its_whole_minute_caps(l
         assert problems == []
     else:
         assert any(problem in found for found in problems), problems
+
+
+# [A5] A restart week's totals count each run in whole minutes, then add them, as this week's baseline does: four
+# runs of 30.4 min (10.4 running) are 120 (40 running), not 122 (42), so they fit a week of 109 (33 running).
+RESTART_WEEK_TOTAL_CASES = {
+    "running_minutes": ((1800, 624), dict(week_total=120, week_running=33)),
+    "total_minutes": ((1824, 624), dict(week_total=109, week_running=40)),
+}
+
+
+@pytest.mark.parametrize("restart, baseline", RESTART_WEEK_TOTAL_CASES.values(), ids=RESTART_WEEK_TOTAL_CASES)
+def test_a_restart_weeks_totals_count_whole_minutes_per_run_like_the_baseline(restart, baseline):
+    reply = _restart_weeks(*((day, _run_of(*restart)) for day in _MON_WED_FRI_SUN))
+
+    assert check_check_in(reply, _restart_night(longest=30, longest_running=10, moving_running=10, **baseline)) == []
 
 
 @pytest.mark.parametrize("check, reply, situation, problem", RUNNING_MINUTES_CASES.values(),
