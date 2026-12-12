@@ -205,6 +205,22 @@ def test_a_changed_run_whose_add_fails_after_its_removal_is_added_once_on_the_re
     assert [call["steps"] for call in coros.add_calls] == [json.loads(new_steps)]
 
 
+def test_a_plan_change_that_copies_a_run_with_the_same_steps_writes_nothing(backend_db, monkeypatch):
+    # Every plan change replaces rows, and the copy has no coros_name: the record is by day and name, so it still matches.
+    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
+    database, user_id, _, coros = _setup(backend_db, monkeypatch, [
+        dict(day=pair[0], steps_json=_steps(30), status="replaced", coros_name=pair[1]),
+        dict(day=pair[0], steps_json=_steps(30)),
+    ], existing=[(1, pair[1], 1800)])
+    database.execute(*watch_entry_row(user_id, pair[0], pair[1], _steps(30)))
+    from backend.calendar_sync import sync_calendar
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    assert (changes.remove, changes.add, changes.keep) == ([], [], [pair])
+    assert coros.calls == []
+
+
 def test_another_persons_record_of_the_same_run_never_keeps_her_unrecorded_entry(backend_db, monkeypatch):
     # [A2] Records are hers alone: someone else's fingerprint for the same day and name says nothing about her watch.
     pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
