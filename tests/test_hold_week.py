@@ -12,6 +12,7 @@ from backend.planned_workouts import parse_steps
 from backend.workout_steps import run_step_minutes
 from tests.support.core_rows import WEEK_2_MONDAY, WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan
 from tests.support.database import RacingDatabase
+from tests.support.fake_coros_api import walk_then_run_steps
 
 TODAY, MONDAY_10AM = WEEK_2_MONDAY, WEEK_2_MONDAY_10AM
 MELBOURNE = ZoneInfo("Australia/Melbourne")
@@ -147,8 +148,8 @@ def test_plan_hold_shortens_only_changeable_running_time(this_week, next_week, c
 def test_plan_hold_caps_each_run_at_the_most_running_minutes_of_any_run_this_week_not_the_longest_runs():
     # [A1] This week's longest run is a 35-min walk/run with 15 running; an easy run (30 min) has 20 running. The run
     # cap is 20, not the longest run's 15: next week's 22-minute run is cut to 20.
-    walk_run = {"id": "wr", "status": "planned", "session_type": "walk_run", "steps_json": json.dumps(
-        [{"name": "Easy walk", "duration_minutes": 20}, {"name": "Easy run", "duration_minutes": 15, **BAND}])}
+    walk_run = {"id": "wr", "status": "planned", "session_type": "walk_run",
+                "steps_json": json.dumps(walk_then_run_steps(20, 15))}
 
     shortened = plan_hold([walk_run, _row("a", 20)], [_row("n", 22)], {"n"})["shortened"]
 

@@ -794,7 +794,9 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   coach's rule: the plan weeks a shift touches (the rest of this one, each restart week) hold no more after it
   (restart runs in, the runs from `restart_from` moved out, changes applied) than those same dates had planned
   before, a minute allowed for rounding (`runs_from_restart` carries each moved run's `duration_min` and `run_min`;
-  each cap above holds in running minutes too: `restart_rules` `longest_run_run_min`, `week_total_run_min`). A shift doesn't move strength days, so one whose
+  each cap above holds in running minutes too: `restart_rules` `longest_run_run_min`, `week_total_run_min`). This
+  week and each restart week count whole minutes per run, then add them up (`planned_workouts.week_level`, shared with
+  the hold week and the pace change). A shift doesn't move strength days, so one whose
   moved runs would land on a strength day or next to a leg day is refused (the coach retries with another shift,
   or 0). Its `changes` then
   stay before `restart_from`. One transaction: every planned run from `restart_from` moves that many days later
@@ -829,8 +831,7 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
   makes the goal date. 200 `{hasGoalDate: false}`, or `{hasGoalDate: true, fits, weeksLate, readyBy}` (a Sunday,
   null past 26 weeks); 400 `bad pace`; 409 `no_active_plan`. `pace_change.estimate_pace` runs
   `goal_date_estimate.estimate_pace_change`: `weeks_to_goal` from the re-planned week's plan week number, rising from
-  this week's planned running minutes (`read_week_baseline`: whole minutes per run, then added up, through
-  `planned_workouts.week_level`, which the hold week and check-in restarts share). Plain code, read-only, no Claude. The worker gives the
+  this week's planned running minutes (`read_week_baseline`). Plain code, read-only, no Claude. The worker gives the
   coach the same `{fits, weeks_late}` as `goal_date_estimate`, a hint for `goal_shift_days` only, never checked.
 - While one runs, `POST /check-in` and `POST /plan/strength-days` are refused with code `pace_change_running` and
   `POST /plan/generate` with `pace change running`. Pausing isn't: the worker then saves nothing.

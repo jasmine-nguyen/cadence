@@ -48,8 +48,8 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
     shortest steps still leave it over.
     """
-    level = week_level(this_week)
-    cap_week, cap_run = level["week_total_run_min"], level["most_running_min"]
+    cap_week = week_level(this_week)["week_total_run_min"]
+    cap_run = max((whole_minutes(row).running for row in this_week), default=0)  # her most running in one run
     planned = [row for row in next_week if row["status"] == "planned"]
     fixed, steps, keep = [], {}, {}
     for row in planned:
@@ -57,7 +57,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         if row["id"] in changeable_ids and parsed is not None and parsed[1] > 0:
             steps[row["id"]], keep[row["id"]] = parsed[0], row.get("session_type") == BENCHMARK_SESSION_TYPE
         else:
-            fixed.append(whole_minutes(row)[1])
+            fixed.append(whole_minutes(row).running)
 
     def over(candidate: dict) -> bool:
         runs = fixed + [round(run_step_minutes(run)) for run in candidate.values()]
@@ -65,9 +65,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
 
     if not over(steps):
         return {"shortened": {}, "already_held": True}
-    # The hold's own rule (it never borrows the restart's shortest-run fallback): no running time this week, and
-    # holding at 0 would cut every run to a token 30 s.
-    if cap_run == 0:
+    if cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
         raise HoldWeekError("cant_hold")
 
     def scaled(run_id: str, run: list[dict], target_s: float) -> list[dict]:
