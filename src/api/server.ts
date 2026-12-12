@@ -317,23 +317,22 @@ interface TodayWeekReply {
 /** Whether the missed-runs check-in is due (the bell's badge); null without an active plan. */
 export type CheckInState = { due: boolean; missedInARow: number } | null;
 
+/** What `GET /today` adds on an active plan (planned and completed days). */
+type TodayActivePlanReply = TodayWeekReply & {
+  checkIn: CheckInState;
+  /** Show the "ease the plan?" card: 2 of her last 3 rated runs felt hard. */
+  easeOffer: boolean;
+};
+
 /**
  * `GET /today`: 'empty' without a plan, else this Mon–Sun week and today's run (null on a rest day).
- * An active plan's reply also says whether the missed-runs check-in is due.
+ * An active plan's reply also says whether the missed-runs check-in is due, and whether to show the
+ * "ease the plan?" card (`easeOffer`).
  */
 export type TodayReply =
   | { state: "empty" }
-  | (TodayWeekReply & {
-      state: "planned";
-      workout: TodayWorkout | null;
-      checkIn: CheckInState;
-    })
-  | (TodayWeekReply & {
-      state: "completed";
-      workout: TodayWorkout;
-      result: TodayResult;
-      checkIn: CheckInState;
-    })
+  | (TodayActivePlanReply & { state: "planned"; workout: TodayWorkout | null })
+  | (TodayActivePlanReply & { state: "completed"; workout: TodayWorkout; result: TodayResult })
   | (TodayWeekReply & { state: "paused"; workout: null; paused: TodayPaused });
 
 export function fetchToday(): Promise<TodayReply> {
@@ -930,6 +929,13 @@ export function fetchPaceEstimate(progression: Progression): Promise<PaceEstimat
 /** "I'm fine — keep it as is": these misses no longer bring up the check-in. */
 export function dismissCheckIn(): Promise<{ checkIn: CheckInState }> {
   return serverFetch<{ checkIn: CheckInState }>("/check-in/dismiss", {
+    method: "POST",
+  });
+}
+
+/** "Not now" on Today's "ease the plan?" card: hidden until 2 more hard ratings. */
+export function dismissEaseOffer(): Promise<{ easeOffer: boolean }> {
+  return serverFetch<{ easeOffer: boolean }>("/today/ease-offer/dismiss", {
     method: "POST",
   });
 }

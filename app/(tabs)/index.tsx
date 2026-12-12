@@ -7,8 +7,10 @@ import { User, CalendarPlus } from '@/components/icons';
 import { markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
+import { useEaseOfferDismiss } from '@/features/today/useEaseOfferDismiss';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import {
+  EaseOfferCard,
   PlannedWorkoutCard,
   CompletedWorkoutCard,
   ErrorWorkoutCard,
@@ -117,6 +119,8 @@ export default function Today() {
     );
   };
 
+  const easeDismiss = useEaseOfferDismiss(today);
+
   useFocusOrForegroundEffect(
     useCallback(() => {
       void loadToday();
@@ -148,6 +152,14 @@ export default function Today() {
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
+  // Hold and Slow the pace open Plan, which asks to hold or opens its pace sheet.
+  const easeOffer = view.easeOffer && !easeDismiss.hidden ? (
+    <EaseOfferCard
+      onEase={(ease) => router.navigate({ pathname: '/plan', params: { ease } })}
+      onDismiss={easeDismiss.dismiss}
+      busy={easeDismiss.busy}
+    />
+  ) : null;
   // A real error with no earlier reply knows no run.
   const errorWorkout = real && !hasPlan ? null : view.workout;
   // Only a real reply with a plan knows the last watch sync; the seed preview never warns.
@@ -199,6 +211,7 @@ export default function Today() {
                       onMarkDone={markStrengthDay}
                     />
                   ) : null}
+                  {easeOffer}
                 </>
               }
               side={
@@ -274,6 +287,7 @@ export default function Today() {
                   {view.workout && view.result ? (
                     <CompletedWorkoutCard workout={view.workout} result={view.result} />
                   ) : null}
+                  {easeOffer}
                 </>
               }
               side={

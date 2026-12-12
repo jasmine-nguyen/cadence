@@ -23,6 +23,8 @@ export interface TodayView {
   briefing: string;
   /** The missed-runs check-in is due: the bell shows a badge. */
   checkInDue: boolean;
+  /** Show the "ease the plan?" card. */
+  easeOffer: boolean;
   /** "Goal · 20 Dec"; null without a goal date. */
   goalLabel: string | null;
   /** Where she left off; null unless the plan is paused. */
@@ -149,6 +151,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     briefing: (reply.state === 'completed' && reply.result.coachMessage) || DONE_BRIEFING,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
     checkInDue: reply.state !== 'paused' && !!reply.checkIn?.due,
+    easeOffer: reply.state !== 'paused' && reply.easeOffer,
     goalLabel: goalDateLabel(reply.targetDate),
   };
 }
@@ -195,6 +198,7 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       streak: seedPlan.progress.streak,
     },
     checkInDue: false,
+    easeOffer: false,
     goalLabel: null,
   };
 }

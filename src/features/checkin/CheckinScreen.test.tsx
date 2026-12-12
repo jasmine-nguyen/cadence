@@ -1,5 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import { textIn } from '@/test-support/rendered';
 import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
 import { ServerError } from '@/api/server';
 import { Button, ServerLoadState } from '@/components';
@@ -25,12 +26,6 @@ jest.mock('@/api/server', () => ({
   dismissCheckIn: () => mockDismissCheckIn(),
   startCheckIn: () => mockStartCheckIn(),
 }));
-
-const textIn = (node: TestRenderer.ReactTestInstance) =>
-  node
-    .findAll((n) => typeof n.props.children === 'string')
-    .map((n) => n.props.children as string)
-    .join(' ');
 
 let tree: TestRenderer.ReactTestRenderer | undefined;
 // Unmounted after each test, so a screen still following a re-plan stops polling.

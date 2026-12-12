@@ -3552,6 +3552,17 @@ def _failing_starter(calls=None):
     return start
 
 
+def _four_week_plan_from_30_nov(sub, minutes=(30, 30, 30)):
+    """Her 4-week plan from Monday 30 Nov with one planned easy run in each later week (Tuesdays 8, 15 and 22 Dec, of
+    `minutes`), so there's a week to change. Returns (plan_id, the first run's steps_json, rows for `database.batch`)."""
+    plan_id = new_id()
+    steps = [json.dumps([{"name": "Easy run", "duration_minutes": length}]) for length in minutes]
+    rows = [plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
+        workout_row(sub, plan_id, day=day, steps_json=run_steps, planned_duration_s=length * 60)
+        for day, run_steps, length in zip(("2026-12-08", "2026-12-15", "2026-12-22"), steps, minutes)]
+    return plan_id, steps[0], rows
+
+
 def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_only_when_days_need_them(
         backend_db, monkeypatch):
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (runs on Tuesdays): the earliest change day is Tuesday 8 Dec.
@@ -3559,9 +3570,8 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     database = backend_db[0]
     monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
     sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
-    plan_id = new_id()
-    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
-        workout_row(sub, plan_id, day=day) for day in ("2026-12-08", "2026-12-15", "2026-12-22")])
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub)
+    database.batch(rows)
     started = []
 
     def call(body, starter=started.append):
@@ -3748,10 +3758,8 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4. The module's own tests cover the hold's rules.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
-    plan_id = new_id()
-    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
-        workout_row(sub, plan_id, day=day, steps_json=json.dumps([{"name": "Easy run", "duration_minutes": minutes}]))
-        for day, minutes in (("2026-12-08", 20), ("2026-12-15", 30), ("2026-12-22", 30))])
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub, minutes=(20, 30, 30))
+    database.batch(rows)
 
     held = handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
 
@@ -3760,3 +3768,80 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
     database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
     refused = handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
     assert (refused.status, refused.body) == (409, {"error": "can't hold next week", "code": "no_active_plan"})
+
+
+EASE_OFFER_DISMISS = "/today" + "/ease-offer/dismiss"
+
+
+def _four_week_plan_with_2_hard_runs(sub, note=None):
+    """`_four_week_plan_from_30_nov` plus two done runs (Thu 3 and Sat 5 Dec) she rated hard (with `note`), so the
+    ease card shows on Monday 7 Dec. Returns (plan_id, rows for `database.batch`)."""
+    plan_id, steps, rows = _four_week_plan_from_30_nov(sub)
+    for day in ("2026-12-03", "2026-12-05"):
+        workout_id = new_id()
+        rows += [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="done", steps_json=steps),
+                 feedback_row(sub, workout_id, "hard", note=note)]
+    return plan_id, rows
+
+
+def test_today_offers_to_ease_the_plan_without_any_note_until_she_dismisses_or_holds_and_never_while_paused(
+        backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (a later week to ease). The rule itself is tested in
+    # test_ease_offer.py; this covers Today's reply, the dismiss route and a hold quieting it.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
+    plan_id, rows = _four_week_plan_with_2_hard_runs(sub, note="calf sore all week")
+    database.batch(rows)
+
+    def offer():
+        body = _today(database, sub)
+        assert "sore" not in json.dumps(body), body  # never a note
+        return body.get("easeOffer")
+
+    assert offer() is True
+    dismissed = handle_request(database, "POST", EASE_OFFER_DISMISS, _claims(sub), None, INVITED)
+    assert (dismissed.status, dismissed.body) == (200, {"easeOffer": False})
+    assert offer() is False
+
+    # Holding next week quiets it, as a dismissal does.
+    database.execute("DELETE FROM ease_offer_dismissals")
+    assert offer() is True
+    assert handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED).status == 200
+    assert offer() is False
+
+    # A paused plan has no offer at all.
+    database.execute("DELETE FROM ease_offer_dismissals")
+    database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
+    assert "easeOffer" not in _today(database, sub)
+
+
+def test_a_started_pace_change_quiets_the_ease_offer_and_a_failed_quieting_never_fails_the_hold_or_the_pace_start(
+        backend_db, monkeypatch):
+    # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4, her last 2 rated runs hard: the card shows.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
+    plan_id, rows = _four_week_plan_with_2_hard_runs(sub)
+    database.batch(rows)
+    started = []
+
+    def pace(body):
+        return handle_request(database, "POST", PLAN_PACE, _claims(sub), body, INVITED,
+                              start_pace_change=started.append)
+
+    assert _today(database, sub)["easeOffer"] is True
+    assert pace({"progression": "balanced", "maxRunMin": None}).status == 409  # unchanged: refused
+    assert _today(database, sub)["easeOffer"] is True
+    assert pace({"progression": "habit", "maxRunMin": 40}).status == 202
+    assert _today(database, sub)["easeOffer"] is False
+
+    # The change is saved before the card is quieted: a failed quieting still answers as the change did.
+    database.execute("DELETE FROM ease_offer_dismissals")
+    database.execute("UPDATE pace_changes SET status = 'done'")
+
+    def broken(*_args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(app_api.ease_offer, "dismiss_ease_offer", broken)
+    assert pace({"progression": "goal_date", "maxRunMin": None}).status == 202
+    database.execute("UPDATE pace_changes SET status = 'done'")
+    assert handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED).status == 200

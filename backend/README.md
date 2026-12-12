@@ -400,6 +400,9 @@ both back ends.
   recorded before it's sent; one per day per version. See "Nightly push to the GM2".
 - `push_tokens` (`0024_create_push_tokens.sql`): each phone the daily reminder goes to (Expo push token, the key;
   its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
+- `ease_offer_dismissals` (`0029_create_ease_offer_dismissals.sql`): her hard-rating count when she last dismissed
+  Today's "ease the plan?" card (or held next week, or started a pace change), one row per user. The same migration
+  adds `feedback_by_user_felt` on `feedback(user_id, felt, workout_id)` for the offer's read on every Today load.
 
 ### Weekly split (`weekly_split.py`)
 
@@ -724,6 +727,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | `GET /insights` | `InsightsData` | CAD-9 |
 | `POST /workouts/{id}/feedback` | `FeedbackReply` (`src/api/server.ts`) | CAD-38 (built) |
 | `GET /check-in`, `POST /check-in` (`{"reason": "busy" \| "low-energy" \| "injury"}`), `POST /check-in/dismiss` | `CheckInReply`, `CheckInState` (`src/api/server.ts`), `CheckinReason` | CAD-44 (built) |
+| `POST /today/ease-offer/dismiss` (no body → 200 `{easeOffer: false}`) | `dismissEaseOffer`, `TodayReply.easeOffer` (`src/api/server.ts`) | CAD-135 (built) |
 | `POST /plan/pace` (`{"progression", "maxRunMin"}`), `GET /plan/pace`, `POST /plan/pace/estimate` (see Pace change below) | `PaceChangeReply` (`src/api/server.ts`) | CAD-134 (built) |
 | `POST /workouts` (`{"id": uuid, "date": ISO}` + `"minutes": n` or `"distanceKm": n`) | `AddedRun` (`src/api/server.ts`) | CAD-2 (built) |
 | `PUT /me/push-token` (`{"token": "ExponentPushToken[...]" \| null}` → 204), `POST /me/push-token/forget` (`{"token": "ExponentPushToken[...]"}` → 204) | `savePushToken` (`src/api/server.ts`) | CAD-18 (built) |

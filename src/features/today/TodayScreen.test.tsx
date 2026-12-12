@@ -1,7 +1,9 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import type { TodayReply } from '@/api/server';
-import { Button, ProgressRing } from '@/components';
+import { Alert } from 'react-native';
+import { ServerError, type TodayReply } from '@/api/server';
+import { ProgressRing } from '@/components';
+import { buttonsLabelled, textIn } from '@/test-support/rendered';
 import { seedSettings } from '@/state/data';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
 import Today from '../../../app/(tabs)/index';
@@ -9,7 +11,14 @@ import Today from '../../../app/(tabs)/index';
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockPush = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }));
+const mockNavigate = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }) }));
+// The network call only: the rest of the server module stays real.
+const mockDismissEaseOffer = jest.fn(() => Promise.resolve({ easeOffer: false }));
+jest.mock('@/api/server', () => ({
+  ...jest.requireActual('@/api/server'),
+  dismissEaseOffer: () => mockDismissEaseOffer(),
+}));
 jest.mock('@/features/useFocusOrForegroundEffect', () => ({ useFocusOrForegroundEffect: () => {} }));
 jest.mock('@/features/useWeather', () => ({ useWeather: () => null }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ resume: jest.fn(), busy: false }) }));
@@ -18,7 +27,7 @@ jest.mock('@/state/store', () => ({ useStore: () => mockStore }));
 let mockStore: Record<string, unknown>;
 
 /** A finished day: today's run done, and every run of the week (`done` of `total`) done or not. */
-function completedReply(done: number, total: number): TodayReply {
+function completedReply(done: number, total: number): Extract<TodayReply, { state: 'completed' }> {
   return {
     state: 'completed',
     week: { number: 2, total: 8, workoutsDone: done, workoutsTotal: total, minutesDone: 120, minutesPlanned: 120 },
@@ -34,7 +43,7 @@ function completedReply(done: number, total: number): TodayReply {
       status: 'done',
     },
     result: { distanceKm: 3.1, durationS: 1800, avgPaceSPerKm: 580 },
-    checkIn: null,
+    checkIn: null, easeOffer: false,
     targetDate: null,
   };
 }
@@ -72,7 +81,7 @@ describe("Today screen's Nice work card on a finished day", () => {
   it("opens the done run's Activity page from Summary", () => {
     mockPush.mockClear();
     const tree = renderTodayScreen(completedReply(4, 4));
-    const summary = tree.root.findAll((n) => n.type === Button && n.props.label === 'Summary');
+    const summary = buttonsLabelled(tree, 'Summary');
     expect(summary).toHaveLength(1);
     expect(summary[0].props.onPress).toEqual(expect.any(Function));
     act(() => summary[0].props.onPress());
@@ -84,6 +93,49 @@ describe("Today screen's Nice work card on a finished day", () => {
     const tree = renderTodayScreen(completedReply(4, 4));
     mockStore.today = { ...completedReply(4, 4), state: 'planned' };
     act(() => tree.update(<Today />));
-    expect(tree.root.findAll((n) => n.type === Button && n.props.label === 'Summary')).toHaveLength(0);
+    expect(buttonsLabelled(tree, 'Summary')).toHaveLength(0);
+  });
+});
+
+describe("Today screen's offer to ease the plan", () => {
+  const OFFER = 'Runs have felt tough lately. Ease the plan?';
+  const shows = (tree: TestRenderer.ReactTestRenderer, text: string) => textIn(tree.root).includes(text);
+
+  it('shows only when the reply offers it, and sends her to Plan to hold the week or slow the pace, or hides it', async () => {
+    expect(shows(renderTodayScreen({ ...completedReply(1, 4), easeOffer: false }), OFFER)).toBe(false);
+
+    mockNavigate.mockClear();
+    mockDismissEaseOffer.mockClear();
+    const tree = renderTodayScreen({ ...completedReply(1, 4), easeOffer: true });
+    expect(shows(tree, OFFER)).toBe(true);
+
+    act(() => buttonsLabelled(tree, 'Hold next week')[0].props.onPress());
+    expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'hold' } });
+    act(() => buttonsLabelled(tree, 'Slow the pace')[0].props.onPress());
+    expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'pace' } });
+
+    // "Not now" saves the dismissal and hides the card at once, with no reload of Today.
+    await act(async () => buttonsLabelled(tree, 'Not now')[0].props.onPress());
+    expect(mockDismissEaseOffer).toHaveBeenCalledTimes(1);
+    expect(shows(tree, OFFER)).toBe(false);
+    expect(mockStore.loadToday).not.toHaveBeenCalled();
+
+    // A later reply that offers it again (2 more hard ratings) shows it again.
+    mockStore.today = { ...completedReply(1, 4), easeOffer: true };
+    act(() => tree.update(<Today />));
+    expect(shows(tree, OFFER)).toBe(true);
+  });
+
+  it('keeps the card and reloads Today when "Not now" fails, as the save may have landed with its reply lost', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockDismissEaseOffer.mockImplementationOnce(() => Promise.reject(new ServerError(503)));
+    const tree = renderTodayScreen({ ...completedReply(1, 4), easeOffer: true });
+
+    await act(async () => buttonsLabelled(tree, 'Not now')[0].props.onPress());
+
+    expect(alert).toHaveBeenCalledWith("Couldn't hide this. Try again.");
+    expect(shows(tree, OFFER)).toBe(true);
+    expect(mockStore.loadToday).toHaveBeenCalledTimes(1);
+    alert.mockRestore();
   });
 });

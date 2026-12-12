@@ -116,6 +116,16 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     raise HoldWeekError("cant_hold")
 
 
+def hold_refusal(start: date, today: date, last_day: date) -> str | None:
+    """Why next plan week can't be held on `today` (plan from `start` to `last_day`): `not_started`, `last_week` (no
+    next plan week), else None. Today's "ease the plan?" card asks the same, so it only offers a hold that can work."""
+    if today < start:
+        return "not_started"
+    if next_plan_week_start(start, today) > last_day:
+        return "last_week"
+    return None
+
+
 def hold_next_week(database: Database, user_id: str, today: date, now: datetime) -> dict:
     """Turn her active plan's next plan week into a hold week (`plan_hold`), saved in one batch.
 
@@ -127,11 +137,9 @@ def hold_next_week(database: Database, user_id: str, today: date, now: datetime)
     if code := busy_plan_refusal(plan):
         raise HoldWeekError(code)
     start = date.fromisoformat(plan["start_date"])
-    if today < start:
-        raise HoldWeekError("not_started")
+    if code := hold_refusal(start, today, plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])):
+        raise HoldWeekError(code)
     next_monday = next_plan_week_start(start, today)
-    if next_monday > plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"]):
-        raise HoldWeekError("last_week")
 
     week_start = next_monday.isoformat()
     rows = read_plan_workouts(database, user_id, plan["id"], (next_monday - timedelta(weeks=1)).isoformat(),
