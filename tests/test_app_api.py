@@ -3765,27 +3765,35 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
 EASE_OFFER_DISMISS = "/today" + "/ease-offer/dismiss"
 
 
+def _four_week_plan_from_30_nov(sub):
+    """Her 4-week plan from Monday 30 Nov with one planned 30-min run in each later week (so there's a week to
+    ease). Returns (plan_id, steps_json, rows for `database.batch`)."""
+    plan_id = new_id()
+    steps = json.dumps([{"name": "Easy run", "duration_minutes": 30}])
+    rows = [plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
+        workout_row(sub, plan_id, day=day, steps_json=steps, planned_duration_s=1800)
+        for day in ("2026-12-08", "2026-12-15", "2026-12-22")]
+    return plan_id, steps, rows
+
+
 def test_today_offers_to_ease_the_plan_when_2_of_her_last_3_ratings_were_hard_until_she_dismisses_or_holds(
         backend_db, monkeypatch):
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4 (a later week to ease). Ratings are read, notes never.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
-    plan_id = new_id()
+    plan_id, steps, plan_rows = _four_week_plan_from_30_nov(sub)
     rated = {day: new_id() for day in ("2026-12-01", "2026-12-03", "2026-12-05", "2026-12-06")}
-    steps = json.dumps([{"name": "Easy run", "duration_minutes": 30}])
     done = {"status": "done", "steps_json": steps, "planned_duration_s": 1800, "actual_duration_s": 1800,
             "actual_distance_km": 3.0}
     database.batch(
-        [plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)]
+        plan_rows
         # Sunday's is a run she added (a one-off): it counts too.
         + [workout_row(sub, None if day == "2026-12-06" else plan_id, day=day, workout_id=workout_id, **done)
            for day, workout_id in rated.items()]
         + [feedback_row(sub, rated["2026-12-01"], "hard", note="calf sore all week"),
            feedback_row(sub, rated["2026-12-03"], "hard"),
            feedback_row(sub, rated["2026-12-05"], "easy", note="sore but fine"),
-           feedback_row(sub, rated["2026-12-06"], "easy")]
-        + [workout_row(sub, plan_id, day=day, steps_json=steps, planned_duration_s=1800)
-           for day in ("2026-12-08", "2026-12-15", "2026-12-22")])
+           feedback_row(sub, rated["2026-12-06"], "easy")])
 
     def offer():
         body = _today(database, sub)
@@ -3827,16 +3835,13 @@ def test_a_started_pace_change_quiets_the_ease_offer_and_a_failed_quieting_never
     # Monday 7 Dec, 10:00 Melbourne, plan week 2 of 4, her last 2 rated runs hard: the card shows.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc))
-    plan_id = new_id()
+    plan_id, steps, plan_rows = _four_week_plan_from_30_nov(sub)
     rated = [new_id(), new_id()]
-    steps = json.dumps([{"name": "Easy run", "duration_minutes": 30}])
     database.batch(
-        [plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)]
+        plan_rows
         + [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="done", steps_json=steps)
            for day, workout_id in zip(("2026-12-01", "2026-12-03"), rated)]
-        + [feedback_row(sub, workout_id, "hard") for workout_id in rated]
-        + [workout_row(sub, plan_id, day=day, steps_json=steps, planned_duration_s=1800)
-           for day in ("2026-12-08", "2026-12-15", "2026-12-22")])
+        + [feedback_row(sub, workout_id, "hard") for workout_id in rated])
     started = []
 
     def pace(body):
