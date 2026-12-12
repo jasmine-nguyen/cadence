@@ -6,3 +6,7 @@ CREATE TABLE ease_offer_dismissals (
     hard_ratings INTEGER NOT NULL CHECK (hard_ratings >= 0),
     dismissed_at TEXT NOT NULL
 );
+
+-- The offer's read on every Today load (backend/ease_offer.py): her ratings by user, and her hard ones counted from
+-- the index alone. The newest-first order is by the joined run's date (workouts), reached by its primary key.
+CREATE INDEX feedback_by_user_felt ON feedback(user_id, felt);

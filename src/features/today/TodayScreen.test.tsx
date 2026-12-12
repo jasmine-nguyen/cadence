@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import type { TodayReply } from '@/api/server';
+import { Alert } from 'react-native';
+import { ServerError, type TodayReply } from '@/api/server';
 import { ProgressRing } from '@/components';
 import { buttonsLabelled } from '@/test-support/buttons';
 import { seedSettings } from '@/state/data';
@@ -114,9 +115,28 @@ describe("Today screen's offer to ease the plan", () => {
     act(() => buttonsLabelled(tree, 'Slow the pace')[0].props.onPress());
     expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'pace' } });
 
-    // "Not now" saves the dismissal, then reloads Today so the server's reply hides the card.
+    // "Not now" saves the dismissal and hides the card at once, with no reload of Today.
     await act(async () => buttonsLabelled(tree, 'Not now')[0].props.onPress());
     expect(mockDismissEaseOffer).toHaveBeenCalledTimes(1);
-    expect(mockStore.loadToday).toHaveBeenCalled();
+    expect(shows(tree, OFFER)).toBe(false);
+    expect(mockStore.loadToday).not.toHaveBeenCalled();
+
+    // A later reply that offers it again (2 more hard ratings) shows it again.
+    mockStore.today = { ...completedReply(1, 4), easeOffer: true };
+    act(() => tree.update(<Today />));
+    expect(shows(tree, OFFER)).toBe(true);
+  });
+
+  it('keeps the card and reloads Today when "Not now" fails, as the save may have landed with its reply lost', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockDismissEaseOffer.mockImplementationOnce(() => Promise.reject(new ServerError(503)));
+    const tree = renderTodayScreen({ ...completedReply(1, 4), easeOffer: true });
+
+    await act(async () => buttonsLabelled(tree, 'Not now')[0].props.onPress());
+
+    expect(alert).toHaveBeenCalledWith("Couldn't hide this. Try again.");
+    expect(shows(tree, OFFER)).toBe(true);
+    expect(mockStore.loadToday).toHaveBeenCalledTimes(1);
+    alert.mockRestore();
   });
 });

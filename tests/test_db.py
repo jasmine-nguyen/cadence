@@ -447,6 +447,8 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert CORE_TABLES <= tables
+    # Today's ease-the-plan read finds her ratings by user (migration 0029).
+    assert database.execute("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'feedback_by_user_felt'")
 
     user_id, plan_id = _new_id(), _new_id()
     first_id, done_id = _new_id(), _new_id()

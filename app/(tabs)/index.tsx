@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, Columns, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
-import { dismissEaseOffer, markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
+import { dismissEaseOffer, markStrengthDone, skipStrengthDay, type TodayReply, type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
@@ -120,16 +120,21 @@ export default function Today() {
     );
   };
 
-  // "Not now" on the ease-the-plan card: saved, then Today reloads and the server's reply hides it.
-  const { run: runEaseDismiss, busy: dismissingEase } = useServerChange();
-  const dismissEase = () =>
+  // "Not now" on the ease-the-plan card: once saved, the card goes at once for the reply on screen (no reload; the
+  // next reply already says no). A failure reloads Today, as the save may have landed with its reply lost.
+  const [easeHiddenFor, setEaseHiddenFor] = useState<TodayReply | null>(null);
+  const { run: runEaseDismiss, busy: dismissingEase } = useServerChange(undefined, { reloadOn: 'failure' });
+  const dismissEase = () => {
+    const shown = today;
     void runEaseDismiss(
       async () => {
         await dismissEaseOffer();
+        setEaseHiddenFor(shown);
       },
       EASE_DISMISS_FAILED,
       EASE_DISMISS_FAILED,
     );
+  };
 
   useFocusOrForegroundEffect(
     useCallback(() => {
@@ -163,7 +168,7 @@ export default function Today() {
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
   // Hold and Slow the pace open Plan, which asks to hold or opens its pace sheet.
-  const easeOffer = view.easeOffer ? (
+  const easeOffer = view.easeOffer && today !== easeHiddenFor ? (
     <EaseOfferCard
       onEase={(ease) => router.navigate({ pathname: '/plan', params: { ease } })}
       onDismiss={dismissEase}
