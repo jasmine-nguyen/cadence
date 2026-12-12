@@ -2,11 +2,12 @@
 `new_user` (migrate, then save a user with no plan), `seed_user_with_plan` (migrate, then save a user with a plan),
 small readers for what tests check after a pause or resume, and `freeze_plan_read` (a stale paused read)."""
 
+import json
 import uuid
 from datetime import date, datetime, timezone
 
 from backend import db, plan_generation_runs
-from backend.fingerprints import plan_hash
+from backend.fingerprints import content_hash
 from backend.plan_generation_runs import utc_stamp
 from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from backend.workout_steps import heart_rate_bands
@@ -265,6 +266,6 @@ def save_pace_change(database, user_id, plan_id, created_at, status="running"):
 def watch_entry_row(user_id, day, coros_name, steps_json):
     """A `watch_entries` record: the watch's `coros_name` entry on `day` holds these steps, so a sync keeps it."""
     return (
-        "INSERT INTO watch_entries (user_id, scheduled_date, coros_name, steps_hash, synced_at) VALUES (?, ?, ?, ?, ?)",
-        (user_id, day, coros_name, plan_hash(steps_json), CREATED_AT),
+        "INSERT INTO watch_entries (user_id, scheduled_date, coros_name, steps_hash) VALUES (?, ?, ?, ?)",
+        (user_id, day, coros_name, content_hash(json.loads(steps_json))),
     )

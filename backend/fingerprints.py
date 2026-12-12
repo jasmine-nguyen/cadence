@@ -4,7 +4,7 @@ import hashlib
 import json
 
 
-def plan_hash(plan_json: str) -> str:
-    """A workout's fingerprint: the same content gives the same hash, whatever the key order or spacing."""
-    canonical = json.dumps(json.loads(plan_json), sort_keys=True, separators=(",", ":"))
+def content_hash(value) -> str:
+    """The fingerprint of JSON-shaped data: the same content gives the same hash, whatever the key order."""
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()

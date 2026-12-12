@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend.coros_client import CADENCE_WORKOUT_PREFIX
 from backend.db import Database
-from backend.fingerprints import plan_hash
+from backend.fingerprints import content_hash
 from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper/Core"}
@@ -70,7 +70,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     if unsendable:  # fails the night like a failed send, so the alarm emails
         raise StrengthPushError(f"strength push failed ({unsendable})")
 
-    workout_hash = plan_hash(row["plan_json"])
+    workout_hash = content_hash(json.loads(row["plan_json"]))
     earlier = database.execute(
         "SELECT name, plan_hash, status, version FROM strength_pushes WHERE user_id = ? AND scheduled_date = ?"
         " ORDER BY version", (user_id, tomorrow.isoformat()))
