@@ -190,8 +190,8 @@ def test_plan_hold_never_cuts_next_week_to_token_runs_when_this_week_has_no_runn
     assert refused.value.code == "cant_hold"
 
 
-# [A9] Every shortened run reaches the watch: the nightly sync matches entries by name (title + whole minutes), so
-# a run cut by under 30 s total would keep its old name and its old, longer steps on the watch.
+# [A9] Every shortened run reaches the watch, even one cut by under 30 s total, whose name (title + whole minutes)
+# stays the same: the sync spots its changed steps.
 def test_every_shortened_run_already_on_the_watch_is_updated_by_the_next_sync(backend_db, monkeypatch):
     from backend.calendar_sync import sync_calendar
     from tests.support.account_logins import SECRET_WITH_OLD_LOGINS

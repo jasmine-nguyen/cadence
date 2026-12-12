@@ -10,7 +10,6 @@ exercise catalogue's refresh (they read the settings file at import). Status lin
 workout's name: never the exercises or the tool's output.
 """
 
-import hashlib
 import json
 import subprocess
 import uuid
@@ -18,6 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend.coros_client import CADENCE_WORKOUT_PREFIX
 from backend.db import Database
+from backend.fingerprints import content_hash
 from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper/Core"}
@@ -35,12 +35,6 @@ def push_name(day: date, focus: str, version: int = 1) -> str:
     """The workout's name on the GM2: `Cadence · YYYY-MM-DD · Legs|Upper/Core`, plus ` · vN` from version 2."""
     name = f"{CADENCE_WORKOUT_PREFIX}{day.isoformat()} · {FOCUS_NAMES[focus]}"
     return name if version == 1 else f"{name} · v{version}"
-
-
-def plan_hash(plan_json: str) -> str:
-    """A workout's fingerprint: the same exercises give the same hash, whatever the key order or spacing."""
-    canonical = json.dumps(json.loads(plan_json), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def push_strength_workouts(database: Database, creds: dict, user_id: str, today: date, dry_run: bool = False,
@@ -76,7 +70,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     if unsendable:  # fails the night like a failed send, so the alarm emails
         raise StrengthPushError(f"strength push failed ({unsendable})")
 
-    workout_hash = plan_hash(row["plan_json"])
+    workout_hash = content_hash(json.loads(row["plan_json"]))
     earlier = database.execute(
         "SELECT name, plan_hash, status, version FROM strength_pushes WHERE user_id = ? AND scheduled_date = ?"
         " ORDER BY version", (user_id, tomorrow.isoformat()))
