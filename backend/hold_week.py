@@ -42,12 +42,12 @@ class HoldWeekError(PlanChangeError):
 
 def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[str]) -> dict:
     """Which of next week's runs to shorten so its running minutes are at most this week's and none is over this
-    week's longest, all in whole minutes, trimmed 15 seconds at a time, longest runs first, as close to that level as
-    the trims allow. Rows: {id, steps_json, session_type, status}; only next week's planned rows count, and only
+    week's longest, all in whole minutes: as close to that level as 15-second trims allow and, among equal totals, the
+    longest runs evened down first. Rows: {id, steps_json, session_type, status}; only next week's planned rows count, and only
     `changeable_ids` with timed steps may shorten (the rest count at full length).
 
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
-    shortest steps still leave it over.
+    shortest steps still leave it over (or nothing ran this week).
     """
     levels = [whole_minutes(row) for row in this_week]
     cap_week = week_level_of(levels)["week_total_run_min"]
@@ -84,19 +84,20 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     # so a run under the level is only cut when that's what lands the week closest. A search over every whole-minute
     # total (a few hundred), one run at a time, keeping the best lengths for each total.
     budget = cap_week - sum(fixed)
+    if budget < 0 or any(run > cap_run for run in fixed):
+        raise HoldWeekError("cant_hold")
     best: dict[int, tuple[tuple[int, ...], dict]] = {0: ((), {})}  # total → (lengths longest first, chosen runs)
     for run_id in steps:
         options = {minutes: run for minutes, run in lengths(run_id).items() if minutes <= cap_run}
         reached: dict[int, tuple[tuple[int, ...], dict]] = {}
         for total, (sorted_lengths, chosen) in best.items():
             for minutes, run in options.items():
-                if total + minutes > budget:
-                    continue
-                candidate = (tuple(sorted(sorted_lengths + (minutes,), reverse=True)), {**chosen, run_id: run})
-                if total + minutes not in reached or candidate[0] < reached[total + minutes][0]:
-                    reached[total + minutes] = candidate
+                new_total = total + minutes
+                key = tuple(sorted(sorted_lengths + (minutes,), reverse=True))
+                if new_total <= budget and (new_total not in reached or key < reached[new_total][0]):
+                    reached[new_total] = (key, {**chosen, run_id: run})
         best = reached
-    if budget < 0 or not best or any(run > cap_run for run in fixed):
+    if not best:
         raise HoldWeekError("cant_hold")
     runs = best[max(best)][1]
     return {"shortened": {run_id: run for run_id, run in runs.items() if run != steps[run_id]}, "already_held": False}

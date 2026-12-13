@@ -89,7 +89,7 @@ def run_step_minutes(steps: list[dict]) -> float:
     return total
 
 
-_MIN_SHORTENED_S, _SHORTEN_STEP_S = 30, 15
+_MIN_TRIMMED_S, _TRIM_STEP_S = 30, 15
 BENCHMARK_SESSION_TYPE = "benchmark"
 BENCHMARK_EFFORT_S = 300  # the 5-minute effort: its result needs the step whole
 BENCHMARK_EFFORT_STEP_NAME = "Steady run"  # how a steady run step is named
@@ -114,35 +114,39 @@ def _benchmark_step(steps: list[dict], keep_benchmark_step: bool) -> dict | None
     return found[0] if len(found) == 1 else None
 
 
-def _scalable(step: dict, kept: dict | None) -> bool:
-    """A timed run step Cadence wrote (a known effort) that isn't the kept benchmark step: one that may shorten."""
+def _trimmable(step: dict, kept: dict | None) -> bool:
+    """A timed run step Cadence wrote (a known effort) that isn't the kept benchmark step: one that may be trimmed."""
     kind, effort = _step_kind_effort(str(step.get("name") or ""))
     return step is not kept and "duration_minutes" in step and kind == "run" and effort is not None
 
 
+def _step_seconds(step: dict) -> int:
+    """A timed step's whole seconds."""
+    return round(step["duration_minutes"] * 60)
+
+
 def trim_run_step(steps: list[dict], keep_benchmark_step: bool) -> list[dict] | None:
     """A new step list with 15 s off one run step, or None when none can lose 15 s without going under 30 s (a step
-    already under 30 s stays). The hold trims a run with it one step at a time: the smallest cut first (a step in a
-    repeat group loses 15 s per repeat), then the longest step, then the first. Walks, distance steps, names Cadence
-    didn't write and, with `keep_benchmark_step`, the benchmark's 5-minute steady step keep their length; heart-rate
-    keys and names stay."""
+    already under 30 s stays). Which step: the smallest cut first (a step in a repeat group loses 15 s per repeat),
+    then the longest step, then the first. Walks, distance steps, names Cadence didn't write and, with
+    `keep_benchmark_step`, the benchmark's 5-minute steady step keep their length; heart-rate keys and names stay."""
     kept = _benchmark_step(steps, keep_benchmark_step)
-    candidates = []  # (seconds cut, -step seconds, order, step)
+    candidates = []  # (seconds cut, -step seconds, order, step); the order is unique, so steps are never compared
 
     def collect(items: list[dict], repeats: int) -> None:
         for item in items:
             if "repeat" in item:
                 collect(item["steps"], repeats * item["repeat"])
-            elif _scalable(item, kept) and round(item["duration_minutes"] * 60) - _SHORTEN_STEP_S >= _MIN_SHORTENED_S:
-                candidates.append((_SHORTEN_STEP_S * repeats, -item["duration_minutes"], len(candidates), item))
+            elif _trimmable(item, kept) and _step_seconds(item) >= _MIN_TRIMMED_S + _TRIM_STEP_S:
+                candidates.append((_TRIM_STEP_S * repeats, -_step_seconds(item), len(candidates), item))
     collect(steps, 1)
     if not candidates:
         return None
-    target = min(candidates, key=lambda candidate: candidate[:3])[3]
+    target = min(candidates)[-1]
 
     def trim(items: list[dict]) -> list[dict]:
         return [{**item, "steps": trim(item["steps"])} if "repeat" in item
-                else {**item, "duration_minutes": (round(item["duration_minutes"] * 60) - _SHORTEN_STEP_S) / 60}
+                else {**item, "duration_minutes": (_step_seconds(item) - _TRIM_STEP_S) / 60}
                 if item is target else dict(item) for item in items]
     return trim(steps)
 

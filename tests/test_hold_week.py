@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from backend.hold_week import HoldWeekError, hold_next_week, plan_hold
-from backend.planned_workouts import parse_steps
+from backend.planned_workouts import parse_steps, week_level_of, whole_minutes
 from backend.workout_steps import flat_steps, run_step_minutes
 from tests.support.core_rows import WEEK_2_MONDAY, WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan
 from tests.support.database import RacingDatabase
@@ -177,18 +177,18 @@ def _walk_run_row(row_id, repeat, run_minutes=1):
     # the 22-minute runs are already under the level and stay whole.
     ([_row("a", 20), _row("b", 25), _row("c", 20), _row("d", 30)],
      [_row("n1", 22), _row("n2", 28), _row("n3", 22), _row("n4", 30)], 95, {"n1", "n3"}, None),
-    # [A1] Over by one minute, with the longest run an 8 × 1-min walk-run (its smallest cut is 2 minutes): the 6-minute
+    # Over by one minute, with the longest run an 8 × 1-min walk-run (its smallest cut is 2 minutes): the 6-minute
     # easy run takes the one minute and the walk-run, already at this week's longest, stays whole (15, not 14).
     ([_row("a", 8), _row("b", 7)], [_walk_run_row("w", 8), _row("e", 6), _row("s", 2)], 15, {"w", "s"}, [5]),
-    # [A3] Over by three, with the longest run an 8 × 2-min walk-run (cuts of 2) and the other a 12 × 1-min walk-run
+    # Over by three, with the longest run an 8 × 2-min walk-run (cuts of 2) and the other a 12 × 1-min walk-run
     # (a cut of 3): the 12 × 1 alone lands exactly on 25 and the 16, already at this week's longest, stays whole.
     ([_walk_run_row("a", 8, run_minutes=2), _row("b", 9)],
      [_walk_run_row("w16", 8, run_minutes=2), _walk_run_row("w12", 12)], 25, {"w16"}, [9]),
 ])
 def test_plan_hold_trims_the_longest_runs_in_15_second_steps_until_the_week_fits(
         this_week, next_week, week_total, kept, cut_to):
-    cap_week = sum(round(run_step_minutes(parse_steps(row["steps_json"])[0])) for row in this_week)
-    cap_run = max(round(run_step_minutes(parse_steps(row["steps_json"])[0])) for row in this_week)
+    levels = [whole_minutes(row) for row in this_week]
+    cap_week, cap_run = week_level_of(levels)["week_total_run_min"], max(level.running for level in levels)
 
     shortened = plan_hold(this_week, next_week, {row["id"] for row in next_week})["shortened"]
 
@@ -205,8 +205,8 @@ def test_plan_hold_trims_the_longest_runs_in_15_second_steps_until_the_week_fits
                    if step["name"].endswith("run") and "duration_minutes" in step), steps
 
 
-# [A2] A run that can't lose a whole running minute is left exactly as planned (no pointless 15-second cuts), and
-# another run takes the cut; when only such runs are left, the hold is refused.
+# A run that can't lose a whole running minute is left exactly as planned (no pointless 15-second cuts), and another
+# run takes the cut.
 def test_plan_hold_leaves_a_run_that_cant_lose_a_whole_minute_untouched():
     # 8 min of strides (a step Cadence didn't write) + 3 × 45 s easy running = 10.25 → 10: trimming to 3 × 30 s still
     # rounds to 10, so it stays as planned and the 3-minute run is cut instead.
@@ -219,19 +219,17 @@ def test_plan_hold_leaves_a_run_that_cant_lose_a_whole_minute_untouched():
     assert set(shortened) == {"n"}
     assert round(run_step_minutes(shortened["n"])) == 0
 
-    with pytest.raises(HoldWeekError) as refused:  # 9 fixed + an 8 × 1-min walk-run at its 30 s floor (4) > 10
-        plan_hold([_row("a", 10)], [_row("f", 9), _walk_run_row("w", 8)], {"w"})
-    assert refused.value.code == "cant_hold"
-
 
 @pytest.mark.parametrize("this_week, next_week, changeable", [
     # A run it can't change is over this week's longest.
     ([_row("a", 20)], [_row("early", 25), _row("n", 10)], {"n"}),
-    # [B1] No run it can change, and the runs it can't (each under this week's longest) add up to more than this week.
+    # No run it can change, and the runs it can't (each under this week's longest) add up to more than this week.
     ([_row("a", 10), _row("b", 10)], [_row("x", 10), _row("y", 10), _row("z", 10)], set()),
     ([_row("a", 20)], [_row("x", 15), _row("y", 15)], set()),
+    # Its only changeable run at its 30-second steps still leaves it over: 9 fixed + an 8 × 1-min walk-run at 4 > 10.
+    ([_row("a", 10)], [_row("f", 9), _walk_run_row("w", 8)], {"w"}),
 ])
-def test_plan_hold_refuses_when_runs_it_cant_change_are_already_over(this_week, next_week, changeable):
+def test_plan_hold_refuses_a_week_that_cant_fit_even_at_its_shortest_steps(this_week, next_week, changeable):
     with pytest.raises(HoldWeekError) as refused:
         plan_hold(this_week, next_week, changeable)
     assert refused.value.code == "cant_hold"
