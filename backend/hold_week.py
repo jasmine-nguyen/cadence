@@ -70,24 +70,33 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     if cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
         raise HoldWeekError("cant_hold")
 
-    # Take a whole running minute off the longest run (ties: more running seconds, then the later run), in 15-second
-    # trims, until the week fits. A run that can't lose a whole minute more is left as it was and passed over, so a
-    # run already under the level is only cut when the longer ones can't fit the week.
-    runs, stuck = dict(steps), set()
-    order = {run_id: index for index, run_id in enumerate(steps)}
-    while over(runs):
-        open_ids = [run_id for run_id in runs if run_id not in stuck]
-        if not open_ids:
-            raise HoldWeekError("cant_hold")
-        run_id = max(open_ids, key=lambda run_id: (round_minutes(run_step_minutes(runs[run_id])),
-                                                   run_step_minutes(runs[run_id]), order[run_id]))
-        minutes, run = round_minutes(run_step_minutes(runs[run_id])), runs[run_id]
+    def next_cut(run_id: str) -> list[dict] | None:
+        """`runs[run_id]` trimmed 15 s at a time until it loses at least a whole running minute; None when it can't."""
+        run, minutes = runs[run_id], round_minutes(run_step_minutes(runs[run_id]))
         while run is not None and round_minutes(run_step_minutes(run)) >= minutes:
             run = trim_run_step(run, keep[run_id])
-        if run is None:
-            stuck.add(run_id)
-        else:
-            runs[run_id] = run
+        return run
+
+    # One whole-minute cut at a time, in 15-second trims, until the week fits. A run over this week's longest must
+    # be cut; otherwise the longest run whose cut doesn't take the week under its level (a walk-run's cut is 15 s per
+    # repeat), else the smallest cut. A run that can't lose a whole minute stays as planned.
+    # shortcut: greedy, one cut at a time; it can end a minute under where another order lands exactly. A small
+    # search over cut combinations if that matters.
+    runs = dict(steps)
+    order = {run_id: index for index, run_id in enumerate(steps)}
+    while over(runs):
+        whole = {run_id: round_minutes(run_step_minutes(run)) for run_id, run in runs.items()}
+        cuts = {run_id: cut for run_id in runs if (cut := next_cut(run_id)) is not None}
+        if not cuts:
+            raise HoldWeekError("cant_hold")
+        drop = {run_id: whole[run_id] - round_minutes(run_step_minutes(cut)) for run_id, cut in cuts.items()}
+        excess = sum(fixed) + sum(whole.values()) - cap_week
+        longest = lambda run_id: (whole[run_id], run_step_minutes(runs[run_id]), order[run_id])
+        choices = ([run_id for run_id in cuts if whole[run_id] > cap_run]
+                   or [run_id for run_id in cuts if drop[run_id] <= excess])
+        run_id = (max(choices, key=longest) if choices
+                  else min(cuts, key=lambda run_id: (drop[run_id], [-part for part in longest(run_id)])))
+        runs[run_id] = cuts[run_id]
     return {"shortened": {run_id: run for run_id, run in runs.items() if run != steps[run_id]}, "already_held": False}
 
 

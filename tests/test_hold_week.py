@@ -177,6 +177,9 @@ def _walk_run_row(row_id, repeat, run_minutes=1):
     # the 22-minute runs are already under the level and stay whole.
     ([_row("a", 20), _row("b", 25), _row("c", 20), _row("d", 30)],
      [_row("n1", 22), _row("n2", 28), _row("n3", 22), _row("n4", 30)], 95, {"n1", "n3"}, None),
+    # [A1] Over by one minute, with the longest run an 8 × 1-min walk-run (its smallest cut is 2 minutes): the 6-minute
+    # easy run takes the one minute and the walk-run, already at this week's longest, stays whole (15, not 14).
+    ([_row("a", 8), _row("b", 7)], [_walk_run_row("w", 8), _row("e", 6), _row("s", 2)], 15, {"w", "s"}, [5]),
 ])
 def test_plan_hold_trims_the_longest_runs_in_15_second_steps_until_the_week_fits(
         this_week, next_week, week_total, kept, cut_to):
@@ -196,6 +199,25 @@ def test_plan_hold_trims_the_longest_runs_in_15_second_steps_until_the_week_fits
     for steps in shortened.values():  # every running step keeps at least 30 s
         assert all(step["duration_minutes"] * 60 >= 30 for step in flat_steps(steps)
                    if step["name"].endswith("run") and "duration_minutes" in step), steps
+
+
+# [A2] A run that can't lose a whole running minute is left exactly as planned (no pointless 15-second cuts), and
+# another run takes the cut; when only such runs are left, the hold is refused.
+def test_plan_hold_leaves_a_run_that_cant_lose_a_whole_minute_untouched():
+    # 8 min of strides (a step Cadence didn't write) + 3 × 45 s easy running = 10.25 → 10: trimming to 3 × 30 s still
+    # rounds to 10, so it stays as planned and the 3-minute run is cut instead.
+    stuck = {"id": "s", "session_type": "easy_run", "status": "planned", "steps_json": json.dumps(
+        [{"name": "Strides", "duration_minutes": 8},
+         {"repeat": 3, "steps": [{"name": "Easy run", "duration_minutes": 0.75}, {"name": "Easy walk", "duration_minutes": 1}]}])}
+
+    shortened = plan_hold([_row("a", 10)], [stuck, _row("n", 3)], {"s", "n"})["shortened"]
+
+    assert set(shortened) == {"n"}
+    assert round(run_step_minutes(shortened["n"])) == 0
+
+    with pytest.raises(HoldWeekError) as refused:  # 9 fixed + an 8 × 1-min walk-run at its 30 s floor (4) > 10
+        plan_hold([_row("a", 10)], [_row("f", 9), _walk_run_row("w", 8)], {"w"})
+    assert refused.value.code == "cant_hold"
 
 
 def test_plan_hold_refuses_when_runs_it_cant_change_are_already_over():
@@ -254,10 +276,11 @@ def test_every_shortened_run_already_on_the_watch_is_updated_by_the_next_sync(ba
     today = melbourne_today()
     this_monday = today - timedelta(days=today.weekday())
     day = lambda offset: (this_monday + timedelta(days=offset)).isoformat()
-    # 95 running minutes this week (longest 30); next week 96 (22, 24, 22, 28): only the 28 takes the minute's cut.
+    # 95 running minutes this week (longest 30); next week 96 (28, 22, 24, 22): only the 28 takes the minute's cut,
+    # on next Monday, which is on the watch whatever weekday today is.
     user_id, plan_id = seed_user_with_plan(
         database, *_week([day(0), day(1), day(2), day(3)], [20, 25, 20, 30]),
-        *_week([day(7), day(8), day(9), day(10)], [22, 24, 22, 28]),
+        *_week([day(7), day(8), day(9), day(10)], [28, 22, 24, 22]),
         start_date=day(-7), weeks_total=4)
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
@@ -270,6 +293,6 @@ def test_every_shortened_run_already_on_the_watch_is_updated_by_the_next_sync(ba
     window = {(today + timedelta(days=offset)).isoformat() for offset in range(1, 8)}
     on_watch = {str(entry["happenDay"]): entry["duration"] for entry in coros.entries}
     held = [row for row in _live(_rows(database, plan_id), day(7), day(13)) if row["scheduled_date"] in window]
-    assert held
+    assert [row["scheduled_date"] for row in held if row["adjustment_id"]] == [day(7)]  # the shortened run
     assert {row["scheduled_date"]: on_watch[row["scheduled_date"].replace("-", "")] for row in held} == {
         row["scheduled_date"]: round(parse_steps(row["steps_json"])[1] * 60) for row in held}
