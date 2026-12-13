@@ -224,9 +224,16 @@ def test_plan_hold_leaves_a_run_that_cant_lose_a_whole_minute_untouched():
     assert refused.value.code == "cant_hold"
 
 
-def test_plan_hold_refuses_when_runs_it_cant_change_are_already_over():
+@pytest.mark.parametrize("this_week, next_week, changeable", [
+    # A run it can't change is over this week's longest.
+    ([_row("a", 20)], [_row("early", 25), _row("n", 10)], {"n"}),
+    # [B1] No run it can change, and the runs it can't (each under this week's longest) add up to more than this week.
+    ([_row("a", 10), _row("b", 10)], [_row("x", 10), _row("y", 10), _row("z", 10)], set()),
+    ([_row("a", 20)], [_row("x", 15), _row("y", 15)], set()),
+])
+def test_plan_hold_refuses_when_runs_it_cant_change_are_already_over(this_week, next_week, changeable):
     with pytest.raises(HoldWeekError) as refused:
-        plan_hold([_row("a", 20)], [_row("early", 25), _row("n", 10)], {"n"})
+        plan_hold(this_week, next_week, changeable)
     assert refused.value.code == "cant_hold"
 
 

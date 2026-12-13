@@ -96,7 +96,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
                 if total + minutes not in reached or candidate[0] < reached[total + minutes][0]:
                     reached[total + minutes] = candidate
         best = reached
-    if not best or any(run > cap_run for run in fixed):
+    if budget < 0 or not best or any(run > cap_run for run in fixed):
         raise HoldWeekError("cant_hold")
     runs = best[max(best)][1]
     return {"shortened": {run_id: run for run_id, run in runs.items() if run != steps[run_id]}, "already_held": False}
