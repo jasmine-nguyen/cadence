@@ -127,27 +127,35 @@ def _run(minutes, effort="Easy", **band):
     return {"name": f"{effort} run", "duration_minutes": minutes, **band}
 
 
-@pytest.mark.parametrize("steps, factor, keep_benchmark_step, expected", [
-    # Run steps scale with their heart-rate keys kept; the warm-up and cool-down walks keep their length.
-    ([_walk(5), _run(20, intensity_low=100, intensity_high=135), _walk(5)], 0.5, False,
-     [_walk(5), _run(10, intensity_low=100, intensity_high=135), _walk(5)]),
-    # A repeat group's run steps scale, its walks don't.
-    ([_walk(5), {"repeat": 4, "steps": [_run(2), _walk(1)]}, _walk(5)], 0.5, False,
-     [_walk(5), {"repeat": 4, "steps": [_run(1), _walk(1)]}, _walk(5)]),
-    # Rounded down to whole 15 s (198 s → 195 s), never under 30 s; a step already under 30 s stays.
-    ([_run(10), _run(1), _run(0.25)], 0.33, False, [_run(3.25), _run(0.5), _run(0.25)]),
-    # The benchmark's single 5-minute steady step is kept; only its easy steps shorten.
-    ([_walk(5), _run(10), _run(5, "Steady"), _run(10), _walk(5)], 0.5, True,
-     [_walk(5), _run(5), _run(5, "Steady"), _run(5), _walk(5)]),
+@pytest.mark.parametrize("steps, keep_benchmark_step, expected", [
+    # A run step loses 15 s with its heart-rate keys kept; the warm-up and cool-down walks keep their length.
+    ([_walk(5), _run(20, intensity_low=100, intensity_high=135), _walk(5)], False,
+     [_walk(5), _run(19.75, intensity_low=100, intensity_high=135), _walk(5)]),
+    # The longest run step goes first.
+    ([_run(1), _run(10), _run(0.25)], False, [_run(1), _run(9.75), _run(0.25)]),
+    # A repeat group's run step is trimmed inside the group; its walks stay.
+    ([_walk(5), {"repeat": 4, "steps": [_run(2), _walk(1)]}, _walk(5)], False,
+     [_walk(5), {"repeat": 4, "steps": [_run(1.75), _walk(1)]}, _walk(5)]),
+    # The smallest cut first: a single step's 15 s before a repeated step's 8 × 15 s.
+    ([_run(10), {"repeat": 8, "steps": [_run(1), _walk(2)]}], False,
+     [_run(9.75), {"repeat": 8, "steps": [_run(1), _walk(2)]}]),
+    ([{"repeat": 8, "steps": [_run(2), _walk(1)]}, _run(1)], False,
+     [{"repeat": 8, "steps": [_run(2), _walk(1)]}, _run(0.75)]),
+    # The benchmark's single 5-minute steady step is kept; only its easy running shortens. Not kept, it's the longest.
+    ([_walk(5), _run(4), _run(5, "Steady"), _walk(5)], True, [_walk(5), _run(3.75), _run(5, "Steady"), _walk(5)]),
+    ([_walk(5), _run(4), _run(5, "Steady"), _walk(5)], False, [_walk(5), _run(4), _run(4.75, "Steady"), _walk(5)]),
     # A distance step and a step name Cadence didn't write keep their length.
-    ([{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(20)], 0.5, False,
-     [{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(10)]),
+    ([{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(1)], False,
+     [{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(0.75)]),
+    # Nothing can lose 15 s without going under 30 s (a step already under 30 s stays): None.
+    ([_walk(5), _run(0.5), _run(0.25), {"repeat": 3, "steps": [_run(0.5), _walk(1)]}], False, None),
+    ([_walk(5), _run(5, "Steady"), _walk(5)], True, None),
 ])
-def test_shorten_run_steps_shortens_only_run_steps_keeping_walks_and_the_benchmark_step(
-        steps, factor, keep_benchmark_step, expected):
-    from backend.workout_steps import shorten_run_steps
+def test_trim_run_step_takes_15_seconds_off_one_run_step_keeping_walks_and_the_benchmark_step(
+        steps, keep_benchmark_step, expected):
+    from backend.workout_steps import trim_run_step
 
     before = copy.deepcopy(steps)
 
-    assert shorten_run_steps(steps, factor, keep_benchmark_step) == expected
+    assert trim_run_step(steps, keep_benchmark_step) == expected
     assert steps == before  # a new list: the saved steps it read are never changed

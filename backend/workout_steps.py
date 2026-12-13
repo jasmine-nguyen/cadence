@@ -120,36 +120,31 @@ def _scalable(step: dict, kept: dict | None) -> bool:
     return step is not kept and "duration_minutes" in step and kind == "run" and effort is not None
 
 
-def scalable_run_seconds(steps: list[dict], keep_benchmark_step: bool) -> float:
-    """Running seconds `shorten_run_steps` may shorten, counting each repeat (the rest of `run_step_minutes` stays)."""
+def trim_run_step(steps: list[dict], keep_benchmark_step: bool) -> list[dict] | None:
+    """A new step list with 15 s off one run step, or None when none can lose 15 s without going under 30 s (a step
+    already under 30 s stays). The hold trims a run with it one step at a time: the smallest cut first (a step in a
+    repeat group loses 15 s per repeat), then the longest step, then the first. Walks, distance steps, names Cadence
+    didn't write and, with `keep_benchmark_step`, the benchmark's 5-minute steady step keep their length; heart-rate
+    keys and names stay."""
     kept = _benchmark_step(steps, keep_benchmark_step)
+    candidates = []  # (seconds cut, -step seconds, order, step)
 
-    def total(items: list[dict]) -> float:
-        return sum(item["repeat"] * total(item["steps"]) if "repeat" in item
-                   else item["duration_minutes"] * 60 if _scalable(item, kept) else 0 for item in items)
-    return total(steps)
-
-
-def shorten_run_steps(steps: list[dict], factor: float, keep_benchmark_step: bool) -> list[dict]:
-    """A new step list with each run step's minutes × `factor`, rounded down to whole 15 s and never under 30 s (a step
-    already under 30 s stays). Walks, distance steps, names Cadence didn't write and, with `keep_benchmark_step`,
-    the benchmark's 5-minute steady step keep their length; heart-rate keys and names stay."""
-    kept = _benchmark_step(steps, keep_benchmark_step)
-
-    def shorten(items: list[dict]) -> list[dict]:
-        result = []
+    def collect(items: list[dict], repeats: int) -> None:
         for item in items:
             if "repeat" in item:
-                result.append({**item, "steps": shorten(item["steps"])})
-            elif _scalable(item, kept):
-                seconds = item["duration_minutes"] * 60
-                # 1e-6: float maths (e.g. 600 × 0.3 = 179.99…) never drops a whole 15 s.
-                shortened = int(seconds * factor / _SHORTEN_STEP_S + 1e-6) * _SHORTEN_STEP_S
-                result.append({**item, "duration_minutes": min(seconds, max(shortened, _MIN_SHORTENED_S)) / 60})
-            else:
-                result.append(dict(item))
-        return result
-    return shorten(steps)
+                collect(item["steps"], repeats * item["repeat"])
+            elif _scalable(item, kept) and round(item["duration_minutes"] * 60) - _SHORTEN_STEP_S >= _MIN_SHORTENED_S:
+                candidates.append((_SHORTEN_STEP_S * repeats, -item["duration_minutes"], len(candidates), item))
+    collect(steps, 1)
+    if not candidates:
+        return None
+    target = min(candidates, key=lambda candidate: candidate[:3])[3]
+
+    def trim(items: list[dict]) -> list[dict]:
+        return [{**item, "steps": trim(item["steps"])} if "repeat" in item
+                else {**item, "duration_minutes": (round(item["duration_minutes"] * 60) - _SHORTEN_STEP_S) / 60}
+                if item is target else dict(item) for item in items]
+    return trim(steps)
 
 
 def _display_step(step: dict) -> dict:
