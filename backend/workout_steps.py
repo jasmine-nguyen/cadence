@@ -71,6 +71,12 @@ def _step_kind_effort(name: str) -> tuple[str, str | None]:
     return words[-1], words[0]
 
 
+def round_minutes(minutes: float | None) -> int:
+    """Minutes as whole minutes: the one rounding every planned value, cap and coach-reply minute is compared in, so
+    a copy of the run a cap came from always passes. None (a distance-only run) is 0."""
+    return round(minutes or 0)
+
+
 def run_step_minutes(steps: list[dict]) -> float:
     """Running minutes of saved coros-mcp steps: run steps only (walks left out), counting each repeat; a distance
     step counts 0. What a coach change's running-minutes rules measure a planned run by."""

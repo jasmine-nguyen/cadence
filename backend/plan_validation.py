@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 from backend.planned_workouts import plan_week
-from backend.workout_steps import block_seconds
+from backend.workout_steps import block_seconds, round_minutes
 from backend.workout_planner import (
     ADJUSTMENT_JSON_SCHEMA, CHECK_IN_JSON_SCHEMA, NEW_PLAN_JSON_SCHEMA, PACE_CHANGE_JSON_SCHEMA, STRENGTH_MODES,
     STRENGTH_WORKOUT_JSON_SCHEMA,
@@ -120,10 +120,9 @@ def run_seconds(workout: dict) -> int:
 
 
 def _whole_minutes(seconds: float) -> int:
-    """Seconds as whole minutes, rounded as every minute in the situation is (`round`, in
-    `planned_workouts.whole_minutes`): each minute cap or planned value is compared with the reply's minutes rounded
-    this way, never with its raw seconds, so a copy of the run a cap came from always passes."""
-    return round(seconds / 60)
+    """Seconds as whole minutes (`round_minutes`, as every minute in the situation is): each cap or planned value is
+    compared with the reply's minutes rounded this way, never with its raw seconds."""
+    return round_minutes(seconds / 60)
 
 
 def _total_minutes(workout: dict) -> int:
@@ -131,7 +130,7 @@ def _total_minutes(workout: dict) -> int:
     return _whole_minutes(block_seconds(workout["blocks"]))
 
 
-def _run_minutes(workout: dict) -> int:
+def run_whole_minutes(workout: dict) -> int:
     """A planner workout's running minutes (`run_seconds`), rounded as the saved run's `run_min` is."""
     return _whole_minutes(run_seconds(workout))
 
@@ -187,7 +186,7 @@ def _habit_problems(workouts: list[dict], last_week: int, deload: dict, run_s: d
         if workout["session_type"] in NON_RUN_SESSION_TYPES:
             continue
         week = workout["week"]
-        longest["running min"][week] = max(longest["running min"][week], _run_minutes(workout))
+        longest["running min"][week] = max(longest["running min"][week], run_whole_minutes(workout))
         if workout["session_type"] not in HARD_SESSION_TYPES:
             longest["min"][week] = max(longest["min"][week], _total_minutes(workout))
     problems = [f"week {week}: {run_s[week] // 60} run min; a hold week, at most the week before's "
@@ -220,11 +219,11 @@ def _weekly_volume_problems(workouts: list[dict], weeks: list[dict], last_week: 
     habit: the 5% rule, hold weeks and the long-run step, `_habit_problems`). A re-plan's `this_week` (the situation's:
     week_total_run_min, longest_run_min, longest_run_run_min; the plan's current week, with no deload rebound) is its
     first baseline."""
-    run_s = defaultdict(int)
+    run_s = defaultdict(int)  # whole minutes per run, then added (as `planned_workouts.week_level`), in seconds
     if this_week is not None:
         run_s[from_week - 1] = this_week["week_total_run_min"] * 60
     for workout in workouts:
-        run_s[workout["week"]] += run_seconds(workout)
+        run_s[workout["week"]] += run_whole_minutes(workout) * 60
     deload = {week["week"]: week["deload"] for week in weeks}
     problems = [f"week {week}: {run_s[week] // 60} run min after {baseline // 60}; over {_rule_name(progression)}"
                 for week, baseline in rebound_baselines(run_s, last_week, deload, from_week).items()
@@ -430,7 +429,7 @@ def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None 
             moved_from_today.add(workout_id)
         elif action != "move" and workout is not None:
             after[workout_id or f"new-{index}"] = dict(workout, duration_min=_saved_minutes(workout),
-                                                       run_min=_run_minutes(workout))
+                                                       run_min=run_whole_minutes(workout))
     return after, moved_from_today
 
 
@@ -478,7 +477,7 @@ def _longer_than_week_problems(changes: list[dict], before: list[dict], original
     for index, change in enumerate(changes):
         workout, original = change["workout"], originals.get(change["workout_id"])
         if change["action"] in ("add", "modify") and workout is not None:
-            run = dict(workout, duration_min=_saved_minutes(workout), run_min=_run_minutes(workout))
+            run = dict(workout, duration_min=_saved_minutes(workout), run_min=run_whole_minutes(workout))
             landing = weeks(run)
         elif change["action"] == "move" and original is not None:
             run = dict(original, date=change["date"])
@@ -707,7 +706,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         minutes, cap = _total_minutes(workout), rules["longest_run_min"]
         if minutes > cap:
             problems.append(f"{where}: {minutes} min; at most {cap}, this week's longest run")
-        run_minutes, run_cap = _run_minutes(workout), rules["longest_run_run_min"]
+        run_minutes, run_cap = run_whole_minutes(workout), rules["longest_run_run_min"]
         if run_minutes > run_cap:
             problems.append(f"{where}: {run_minutes} running min; at most {run_cap}, this week's longest run's")
     moved = [{"date": (_date(run["date"]) + timedelta(days=shift)).isoformat(), "session_type": "run",
@@ -727,7 +726,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
         runs = [w for w in days if w["session_type"] not in NON_RUN_SESSION_TYPES]
         # Whole minutes per run, then added up, as the baseline counts this week (`planned_workouts.week_level`).
         week_min = sum(_total_minutes(w) for w in runs)
-        week_run_min = sum(_run_minutes(w) for w in runs)
+        week_run_min = sum(run_whole_minutes(w) for w in runs)
         if week_min * 60 > _volume_limit(baseline_min * 60, progression):
             problems.append(f"{name}: {week_min} min after {baseline_min} this week; over {_rule_name(progression)}")
         if week_run_min * 60 > _volume_limit(baseline_run_min * 60, progression):
@@ -760,7 +759,7 @@ def _planned_window_problems(reply: dict, situation: dict, shift: int, moved: li
     upcoming = {item["workout_id"]: item for item in situation["upcoming"]}
     after, moved_from_today = _week_after(reply["changes"], upcoming, _movable_today(situation))
 
-    restart = [dict(workout, duration_min=_saved_minutes(workout), run_min=_run_minutes(workout))
+    restart = [dict(workout, duration_min=_saved_minutes(workout), run_min=run_whole_minutes(workout))
                for workout in reply["restart_workouts"]]
     windows = [("this plan week", today + timedelta(days=1), first - timedelta(days=1))]
     windows += [(f"restart week {offset // 7 + 1}", first + timedelta(days=offset), first + timedelta(days=offset + 6))
@@ -879,7 +878,7 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
                 problems.append(f"{where}: {why}, no {workout['session_type']} sessions")
             if action == "modify" and workout_id in upcoming:
                 planned = upcoming[workout_id]
-                minutes, run_minutes = _saved_minutes(workout), _run_minutes(workout)
+                minutes, run_minutes = _saved_minutes(workout), run_whole_minutes(workout)
                 if minutes > planned["duration_min"]:
                     problems.append(f"{where}: {why}, keep minutes the same or lower "
                                     f"({minutes} after {planned['duration_min']})")

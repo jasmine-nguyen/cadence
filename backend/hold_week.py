@@ -28,10 +28,12 @@ from backend.planned_workouts import (
     replace_all_or_fail,
     save_app_change,
     step_minutes,
-    week_level,
+    week_level_of,
     whole_minutes,
 )
-from backend.workout_steps import BENCHMARK_SESSION_TYPE, run_step_minutes, scalable_run_seconds, shorten_run_steps
+from backend.workout_steps import (
+    BENCHMARK_SESSION_TYPE, round_minutes, run_step_minutes, scalable_run_seconds, shorten_run_steps,
+)
 
 REASON = "Next week held at this week's level in the app."
 
@@ -48,8 +50,9 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
     shortest steps still leave it over.
     """
-    cap_week = week_level(this_week)["week_total_run_min"]
-    cap_run = max((whole_minutes(row).running for row in this_week), default=0)  # her most running in one run
+    levels = [whole_minutes(row) for row in this_week]
+    cap_week = week_level_of(levels)["week_total_run_min"]
+    cap_run = max((run.running for run in levels), default=0)  # her most running in one run
     planned = [row for row in next_week if row["status"] == "planned"]
     fixed, steps, keep = [], {}, {}
     for row in planned:
@@ -57,10 +60,10 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         if row["id"] in changeable_ids and parsed is not None and parsed[1] > 0:
             steps[row["id"]], keep[row["id"]] = parsed[0], row.get("session_type") == BENCHMARK_SESSION_TYPE
         else:
-            fixed.append(whole_minutes(row).running)
+            fixed.append(whole_minutes(row, parsed).running)
 
     def over(candidate: dict) -> bool:
-        runs = fixed + [round(run_step_minutes(run)) for run in candidate.values()]
+        runs = fixed + [round_minutes(run_step_minutes(run)) for run in candidate.values()]
         return sum(runs) > cap_week or any(run > cap_run for run in runs)
 
     if not over(steps):
@@ -93,7 +96,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         return original
 
     # First, no run over this week's longest.
-    capped = {run_id: (scaled(run_id, run, cap_run * 60) if round(run_step_minutes(run)) > cap_run else run)
+    capped = {run_id: (scaled(run_id, run, cap_run * 60) if round_minutes(run_step_minutes(run)) > cap_run else run)
               for run_id, run in steps.items()}
     # Then one shared factor over the week. Whole-minute rounding per run can tip the sum over by a minute or two, so
     # each try aims a minute lower (at most one per run).

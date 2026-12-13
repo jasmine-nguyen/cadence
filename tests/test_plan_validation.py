@@ -1678,6 +1678,10 @@ PACE_CASES = {
     # Speeding up to balanced: at most 10% on this week's 120 (132), then 10% a week.
     "faster_within_10_percent_of_this_week": (pace_change_reply(run_min=(33, 36)),
                                               dict(PACE_SITUATION, progression=BALANCED), True),
+    # Each run counts in whole minutes, then they're added, as this week's 120 was: four runs of 33.4 running minutes
+    # are 132 (at 10% over 120), not the raw 133.6.
+    "part_minute_runs_count_whole_minutes_per_run": (pace_change_reply(run_min=(33.4, 36)),
+                                                     dict(PACE_SITUATION, progression=BALANCED), True),
     "faster_over_10_percent_of_this_week": (pace_change_reply(run_min=(35, 35)), dict(PACE_SITUATION, progression=BALANCED),
                                             "week 3: 140 run min after 120; over the 10% rule"),
     # [A7] Habit's long run grows at most 5 min on this week's longest (30 running, 40 in all), not from nothing.

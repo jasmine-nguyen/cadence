@@ -839,7 +839,8 @@ pace (`progression`) and run cap (`max_run_min`) from Plan; the coach re-plans t
   `pace_change.md`; one retry), and checks the reply (`check_pace_change`): runs only, from next Monday to the goal
   date (or the plan's last Sunday), the plan's own week numbers, the split, her strength, skipped and added-run days
   left alone, the new cap, and the new progression's weekly rise from this plan week's planned running minutes (no
-  deload rebound; habit's hold weeks are the plan's weeks 3, 6, 9…), so speeding up never jumps. On a plan with a
+  deload rebound; habit's hold weeks are the plan's weeks 3, 6, 9…), so speeding up never jumps. Every week's running
+  minutes, new plans' included, count whole minutes per run, then add up, as this week's do. On a plan with a
   goal date the coach may move it 7 or 14 days when the slower pace can't reach it; the added weeks get her
   strength days (below).
 - One transaction: the day's guard (`not_adjusted_tonight_guard`), every planned run from next Monday replaced

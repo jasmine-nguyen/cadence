@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from typing import NamedTuple
 
 from backend.db import Database, TursoError, TursoSqlError
-from backend.workout_steps import block_seconds, coros_steps, run_step_minutes, step_blocks
+from backend.workout_steps import block_seconds, coros_steps, round_minutes, run_step_minutes, step_blocks
 
 # The share of its planned minutes that makes a run count as done in full: the nightly check's
 # "completed" vs "partial", and the Today line's "as planned" vs "shorter".
@@ -375,21 +375,22 @@ class WholeMinutes(NamedTuple):
     running: int
 
 
-def whole_minutes(row: dict) -> WholeMinutes:
-    """A planned workout's total and running minutes, each whole (`round`, per run, as the coach's checks count
-    them); 0 for a distance-only run."""
-    parsed = parse_steps(row.get("steps_json"))
-    return WholeMinutes(round(planned_minutes(row, parsed) or 0), round(planned_run_minutes(row, parsed) or 0))
+def whole_minutes(row: dict, parsed=_NOT_PARSED) -> WholeMinutes:
+    """A planned workout's total and running minutes, each whole (`round_minutes`, per run, as the coach's checks
+    count them); 0 for a distance-only run. `parsed`: as `planned_minutes`."""
+    if parsed is _NOT_PARSED:
+        parsed = parse_steps(row.get("steps_json"))
+    return WholeMinutes(round_minutes(planned_minutes(row, parsed)), round_minutes(planned_run_minutes(row, parsed)))
 
 
 def week_level(rows: list[dict]) -> dict:
     """A plan week's `WEEK_BASELINE_KEYS` in whole minutes per run, then added up: the longest run by total (ties to
     the fewer running minutes) and the week's totals. An empty week is all 0: no fallback here."""
-    return _level_of([whole_minutes(row) for row in rows])
+    return week_level_of([whole_minutes(row) for row in rows])
 
 
-def _level_of(levels: list[WholeMinutes]) -> dict:
-    """`week_level` from runs already in whole minutes."""
+def week_level_of(levels: list[WholeMinutes]) -> dict:
+    """`week_level` from runs already in whole minutes (`whole_minutes`)."""
     longest = max(levels, key=lambda run: (run.total, -run.running), default=WholeMinutes(0, 0))
     return {"longest_run_min": longest.total, "week_total_min": sum(run.total for run in levels),
             "longest_run_run_min": longest.running, "week_total_run_min": sum(run.running for run in levels)}
@@ -464,7 +465,7 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
     if not level["longest_run_min"]:  # nothing planned this week: one run, her shortest in the plan, is the week
         levels = [run for run in map(whole_minutes, read_plan_workouts(
             database, user_id, plan["id"], plan["start_date"], "9999-12-31")) if run.total > 0]
-        level = _level_of([min(levels)]) if levels else dict.fromkeys(WEEK_BASELINE_KEYS, RESTART_RUN_FALLBACK_MIN)
+        level = week_level_of([min(levels)]) if levels else dict.fromkeys(WEEK_BASELINE_KEYS, RESTART_RUN_FALLBACK_MIN)
     before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
                                 (before_day - timedelta(days=1)).isoformat())
     return {
