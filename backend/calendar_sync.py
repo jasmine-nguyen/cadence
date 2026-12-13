@@ -57,6 +57,8 @@ class _Desired:
     protected: set[Pair] = field(default_factory=set)  # skipped runs' names: keep, never add
     row_ids: dict[Pair, list[str]] = field(default_factory=dict)  # rows to store coros_name on
     skipped: list[str] = field(default_factory=list)
+    hashes: dict[Pair, str] = field(default_factory=dict)  # each run's steps fingerprint
+    changed: set[Pair] = field(default_factory=set)  # runs whose fingerprint isn't the one recorded on the watch
 
 
 def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
@@ -77,6 +79,14 @@ def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
         pair = (day, row["coros_name"] or cadence_name(f"{row['title']} · {length}"))
         desired.steps.setdefault(pair, steps)
         desired.row_ids.setdefault(pair, []).append(row["id"])
+    recorded = {
+        (row["scheduled_date"], row["coros_name"]): row["steps_hash"]
+        for row in database.execute(
+            "SELECT scheduled_date, coros_name, steps_hash FROM watch_entries"
+            " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?", (user_id, dates[0], dates[-1]))
+    }
+    desired.hashes = {pair: content_hash(steps) for pair, steps in desired.steps.items()}
+    desired.changed = {pair for pair, steps_hash in desired.hashes.items() if recorded.get(pair) != steps_hash}
     return desired
 
 
@@ -167,16 +177,8 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
     desired = _desired(database, user_id, dates)
     coros = coros or CorosSession(creds)
     actual = coros.list_cadence_workouts(date.fromisoformat(dates[0]), date.fromisoformat(dates[-1]))
-    recorded = {
-        (row["scheduled_date"], row["coros_name"]): row["steps_hash"]
-        for row in database.execute(
-            "SELECT scheduled_date, coros_name, steps_hash FROM watch_entries"
-            " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?", (user_id, dates[0], dates[-1]))
-    }
-    hashes = {pair: content_hash(steps) for pair, steps in desired.steps.items()}
-    changed = {pair for pair, steps_hash in hashes.items() if recorded.get(pair) != steps_hash}
     changes = plan_calendar_changes(
-        set(desired.steps), [(entry["date"], entry["name"]) for entry in actual], desired.protected, changed
+        set(desired.steps), [(entry["date"], entry["name"]) for entry in actual], desired.protected, desired.changed
     )
     changes.skipped = desired.skipped
 
@@ -213,7 +215,7 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
         database.batch(name_updates([(day, name)]) + [(
             "INSERT INTO watch_entries (user_id, scheduled_date, coros_name, steps_hash) VALUES (?, ?, ?, ?)"
             " ON CONFLICT (user_id, scheduled_date, coros_name) DO UPDATE SET steps_hash = excluded.steps_hash",
-            (user_id, day, name, hashes[(day, name)]),
+            (user_id, day, name, desired.hashes[(day, name)]),
         )])
         print(f"added {day} {name}")
 

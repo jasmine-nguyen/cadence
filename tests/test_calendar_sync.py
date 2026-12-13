@@ -146,7 +146,7 @@ def _new_heart_rate_targets(steps):
 
 
 def _same_length_step_swapped(steps):
-    return [{**step, "name": "Steady run", "intensity_low": 140, "intensity_high": 150} for step in steps]
+    return [{**step, "name": "Steady run"} for step in steps]
 
 
 def _cut_by_20_seconds(steps):
