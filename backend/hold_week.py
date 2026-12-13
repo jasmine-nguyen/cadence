@@ -79,39 +79,24 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         factor = (target_s - (run_step_minutes(run) * 60 - scalable)) / scalable
         return shorten_run_steps(run, max(factor, 0), keep[run_id]) if factor < 1 else run
 
-    def on_watch(run_id: str, run: list[dict]) -> list[dict]:
-        """`run`, cut further if needed so its whole total minutes drop: the nightly sync matches watch entries by
-        title and whole minutes, so a cut that keeps them would leave the old, longer run on the watch. When that
-        can't be done (30 s floors), the run stays as planned."""
-        original = steps[run_id]
-        whole = round(step_minutes(original))
-        if run == original or round(step_minutes(run)) < whole:
-            return run
-        scalable = scalable_run_seconds(original, keep[run_id])
-        cut = step_minutes(original) * 60 - ((whole - 1) * 60 + 15)  # 15 s past a whole minute rounds down to it
-        if 0 < cut < scalable:
-            shorter = shorten_run_steps(original, (scalable - cut) / scalable, keep[run_id])
-            if round(step_minutes(shorter)) < whole:
-                return shorter
-        return original
-
     # First, no run over this week's longest.
     capped = {run_id: (scaled(run_id, run, cap_run * 60) if round_minutes(run_step_minutes(run)) > cap_run else run)
               for run_id, run in steps.items()}
+    def held(candidate: dict) -> dict:
+        shortened = {run_id: run for run_id, run in candidate.items() if run != steps[run_id]}
+        return {"shortened": shortened, "already_held": False}
+
+    if not over(capped):
+        return held(capped)
     # Then one shared factor over the week. Whole-minute rounding per run can tip the sum over by a minute or two, so
     # each try aims a minute lower (at most one per run).
-    candidate = {run_id: on_watch(run_id, run) for run_id, run in capped.items()}
     scalable = sum(scalable_run_seconds(run, keep[run_id]) for run_id, run in capped.items())
     fixed_s = sum(fixed) * 60 + sum(run_step_minutes(run) * 60 for run in capped.values()) - scalable
-    for slack in range(len(capped) + 1):
-        if not over(candidate):
-            shortened = {run_id: run for run_id, run in candidate.items() if run != steps[run_id]}
-            return {"shortened": shortened, "already_held": False}
-        if scalable <= 0:
-            break
+    for slack in range(len(capped) if scalable > 0 else 0):
         factor = ((cap_week - slack) * 60 - fixed_s) / scalable
-        candidate = {run_id: on_watch(run_id, shorten_run_steps(run, max(factor, 0), keep[run_id]))
-                     for run_id, run in capped.items()}
+        candidate = {run_id: shorten_run_steps(run, max(factor, 0), keep[run_id]) for run_id, run in capped.items()}
+        if not over(candidate):
+            return held(candidate)
     raise HoldWeekError("cant_hold")
 
 
