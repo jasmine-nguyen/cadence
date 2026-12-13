@@ -173,7 +173,8 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
             "SELECT scheduled_date, coros_name, steps_hash FROM watch_entries"
             " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?", (user_id, dates[0], dates[-1]))
     }
-    changed = {pair for pair, steps in desired.steps.items() if recorded.get(pair) != content_hash(steps)}
+    hashes = {pair: content_hash(steps) for pair, steps in desired.steps.items()}
+    changed = {pair for pair, steps_hash in hashes.items() if recorded.get(pair) != steps_hash}
     changes = plan_calendar_changes(
         set(desired.steps), [(entry["date"], entry["name"]) for entry in actual], desired.protected, changed
     )
@@ -199,27 +200,28 @@ def _sync(database: Database, creds: dict, user_id: str, today: date, dry_run: b
             for row_id in desired.row_ids.get(pair, [])
         ]
 
-    # Records before the sync's first day are never read again.
-    database.batch([("DELETE FROM watch_entries WHERE user_id = ? AND scheduled_date < ?", (user_id, dates[0]))]
-                   + name_updates(changes.keep))
+    if kept := name_updates(changes.keep):
+        database.batch(kept)
     for day, name in changes.remove:
         keep_lock()
         coros.remove_scheduled_workout(date.fromisoformat(day), name)
         print(f"removed {day} {name}")
     for day, name in changes.add:
         keep_lock()
-        steps = desired.steps[(day, name)]
-        coros.schedule_run(date.fromisoformat(day), name, steps)
+        coros.schedule_run(date.fromisoformat(day), name, desired.steps[(day, name)])
         # The name and the steps' fingerprint together: a record lost after the add only means one more replace.
         database.batch(name_updates([(day, name)]) + [(
             "INSERT INTO watch_entries (user_id, scheduled_date, coros_name, steps_hash) VALUES (?, ?, ?, ?)"
             " ON CONFLICT (user_id, scheduled_date, coros_name) DO UPDATE SET steps_hash = excluded.steps_hash",
-            (user_id, day, name, content_hash(steps)),
+            (user_id, day, name, hashes[(day, name)]),
         )])
         print(f"added {day} {name}")
 
-    database.execute("UPDATE users SET coros_synced_at = ? WHERE id = ?",
-                     ((now or datetime.now(timezone.utc)).isoformat(), user_id))
+    database.batch([
+        ("UPDATE users SET coros_synced_at = ? WHERE id = ?", ((now or datetime.now(timezone.utc)).isoformat(), user_id)),
+        # Records before the sync's first day are never read again.
+        ("DELETE FROM watch_entries WHERE user_id = ? AND scheduled_date < ?", (user_id, dates[0])),
+    ])
     return changes
 
 

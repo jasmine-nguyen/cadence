@@ -113,6 +113,34 @@ def _setup(backend_db, monkeypatch, workouts, existing=(), copies=1):
     return database, user_id, plan_id, coros
 
 
+def _synced_run(backend_db, monkeypatch, steps_json, recorded_steps_json=None, rows=None):
+    """Tomorrow's 30-min easy run already on the watch, planned with `steps_json` (or `rows`); with
+    `recorded_steps_json`, the sync's record says the watch holds those steps. Returns (database, user_id, coros, pair)."""
+    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
+    database, user_id, _, coros = _setup(
+        backend_db, monkeypatch, rows or [dict(day=pair[0], steps_json=steps_json, coros_name=pair[1])],
+        existing=[(1, pair[1], 1800)])
+    if recorded_steps_json:
+        database.execute(*watch_entry_row(user_id, pair[0], pair[1], recorded_steps_json))
+    return database, user_id, coros, pair
+
+
+def _session_whose_add_fails(monkeypatch, fails=lambda session: True):
+    """A COROS session whose `schedule_run` raises a write error whenever `fails(session)`, else adds as usual."""
+    from backend.coros_client import CorosSession, CorosWriteError
+
+    session = CorosSession(CREDS)
+    schedule_run = session.schedule_run
+
+    def failing_schedule_run(day, name, steps):
+        if fails(session):
+            raise CorosWriteError("schedule failed")
+        schedule_run(day, name, steps)
+
+    monkeypatch.setattr(session, "schedule_run", failing_schedule_run)
+    return session
+
+
 def _new_heart_rate_targets(steps):
     return [{**step, "intensity_low": 110, "intensity_high": 140} for step in steps]
 
@@ -165,10 +193,7 @@ def test_a_run_whose_steps_change_under_the_same_name_is_replaced_on_the_watch_a
 
 def test_an_entry_synced_before_its_steps_were_recorded_is_replaced_once_then_kept(backend_db, monkeypatch):
     # The first sync can't know which steps an older entry holds, so it sends them again once.
-    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
-    database, user_id, _, coros = _setup(
-        backend_db, monkeypatch, [dict(day=pair[0], steps_json=_steps(30), coros_name=pair[1])],
-        existing=[(1, pair[1], 1800)])
+    database, user_id, coros, pair = _synced_run(backend_db, monkeypatch, _steps(30))
     from backend.calendar_sync import sync_calendar
 
     first = sync_calendar(database, CREDS, user_id, melbourne_today())
@@ -181,22 +206,13 @@ def test_an_entry_synced_before_its_steps_were_recorded_is_replaced_once_then_ke
 
 
 def test_a_changed_run_whose_add_fails_after_its_removal_is_added_once_on_the_rerun(backend_db, monkeypatch):
-    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
     new_steps = json.dumps(_new_heart_rate_targets(easy_run_steps(30)))
-    database, user_id, _, coros = _setup(
-        backend_db, monkeypatch, [dict(day=pair[0], steps_json=new_steps, coros_name=pair[1])],
-        existing=[(1, pair[1], 1800)])
-    database.execute(*watch_entry_row(user_id, pair[0], pair[1], _steps(30)))  # the watch holds the old steps
+    database, user_id, coros, pair = _synced_run(backend_db, monkeypatch, new_steps, recorded_steps_json=_steps(30))
     from backend.calendar_sync import sync_calendar
-    from backend.coros_client import CorosSession, CorosWriteError
+    from backend.coros_client import CorosWriteError
 
-    def add_fails(day, name, steps):
-        raise CorosWriteError("schedule failed")
-
-    session = CorosSession(CREDS)
-    monkeypatch.setattr(session, "schedule_run", add_fails)
     with pytest.raises(CorosWriteError):
-        sync_calendar(database, CREDS, user_id, melbourne_today(), coros=session)
+        sync_calendar(database, CREDS, user_id, melbourne_today(), coros=_session_whose_add_fails(monkeypatch))
     assert coros.names() == []
 
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())
@@ -207,12 +223,10 @@ def test_a_changed_run_whose_add_fails_after_its_removal_is_added_once_on_the_re
 
 def test_a_plan_change_that_copies_a_run_with_the_same_steps_writes_nothing(backend_db, monkeypatch):
     # Every plan change replaces rows, and the copy has no coros_name: the record is by day and name, so it still matches.
-    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
-    database, user_id, _, coros = _setup(backend_db, monkeypatch, [
-        dict(day=pair[0], steps_json=_steps(30), status="replaced", coros_name=pair[1]),
-        dict(day=pair[0], steps_json=_steps(30)),
-    ], existing=[(1, pair[1], 1800)])
-    database.execute(*watch_entry_row(user_id, pair[0], pair[1], _steps(30)))
+    database, user_id, coros, pair = _synced_run(backend_db, monkeypatch, None, recorded_steps_json=_steps(30), rows=[
+        dict(day=melbourne_day(1), steps_json=_steps(30), status="replaced", coros_name="Cadence · Easy run · 30 min"),
+        dict(day=melbourne_day(1), steps_json=_steps(30)),
+    ])
     from backend.calendar_sync import sync_calendar
 
     changes = sync_calendar(database, CREDS, user_id, melbourne_today())
@@ -223,10 +237,7 @@ def test_a_plan_change_that_copies_a_run_with_the_same_steps_writes_nothing(back
 
 def test_another_persons_record_of_the_same_run_never_keeps_her_unrecorded_entry(backend_db, monkeypatch):
     # [A2] Records are hers alone: someone else's fingerprint for the same day and name says nothing about her watch.
-    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
-    database, user_id, _, coros = _setup(
-        backend_db, monkeypatch, [dict(day=pair[0], steps_json=_steps(30), coros_name=pair[1])],
-        existing=[(1, pair[1], 1800)])
+    database, user_id, _, pair = _synced_run(backend_db, monkeypatch, _steps(30))
     other_user = new_id()
     database.batch([user_row(other_user), watch_entry_row(other_user, pair[0], pair[1], _steps(30))])
     from backend.calendar_sync import sync_calendar
@@ -238,22 +249,17 @@ def test_another_persons_record_of_the_same_run_never_keeps_her_unrecorded_entry
 
 def test_a_dry_run_reports_a_run_whose_steps_changed_under_the_same_name_and_writes_nothing(backend_db, monkeypatch):
     # [A3]
-    pair = (melbourne_day(1), "Cadence · Easy run · 30 min")
     new_steps = json.dumps(_new_heart_rate_targets(easy_run_steps(30)))
-    database, user_id, _, coros = _setup(
-        backend_db, monkeypatch, [dict(day=pair[0], steps_json=new_steps, coros_name=pair[1])],
-        existing=[(1, pair[1], 1800)])
-    database.execute(*watch_entry_row(user_id, pair[0], pair[1], _steps(30)))  # the watch holds the old steps
+    database, user_id, coros, pair = _synced_run(backend_db, monkeypatch, new_steps, recorded_steps_json=_steps(30))
     from backend.calendar_sync import sync_calendar
+    record = "SELECT steps_hash FROM watch_entries WHERE user_id = ?"
+    before = database.execute(record, (user_id,))
 
     planned = sync_calendar(database, CREDS, user_id, melbourne_today(), dry_run=True)
 
     assert (planned.remove, planned.add) == ([pair], [pair])
     assert coros.calls == []
-    # The dry run left the old record, so the real sync still replaces the entry.
-    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
-    assert (changes.remove, changes.add) == ([pair], [pair])
-    assert [call["steps"] for call in coros.add_calls] == [json.loads(new_steps)]
+    assert database.execute(record, (user_id,)) == before
 
 
 @pytest.mark.parametrize("actual, changed, remove, add, keep", [
@@ -363,20 +369,13 @@ def test_a_failed_add_raises_and_a_rerun_finishes_the_sync(backend_db, monkeypat
 def test_an_added_entry_keeps_its_name_when_a_later_write_in_the_sync_fails(backend_db, monkeypatch):
     # Else the next night can't match her run to tomorrow's entry and saves it missed.
     from backend.calendar_sync import sync_calendar
-    from backend.coros_client import CorosSession, CorosWriteError
+    from backend.coros_client import CorosWriteError
 
     database = backend_db[0]
     user_id = _two_runs(database)
     FakeCorosCalendar().install(monkeypatch)
-    session = CorosSession(CREDS)
-    schedule_run = session.schedule_run
-
-    def second_add_fails(day, name, steps):
-        if session.list_cadence_workouts(melbourne_today(), melbourne_today() + timedelta(days=7)):
-            raise CorosWriteError("schedule failed")
-        schedule_run(day, name, steps)
-
-    monkeypatch.setattr(session, "schedule_run", second_add_fails)
+    session = _session_whose_add_fails(  # the second add: the first is already on the calendar
+        monkeypatch, lambda session: session.list_cadence_workouts(melbourne_today(), melbourne_today() + timedelta(days=7)))
 
     with pytest.raises(CorosWriteError):
         sync_calendar(database, CREDS, user_id, melbourne_today(), coros=session)
