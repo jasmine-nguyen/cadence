@@ -180,6 +180,10 @@ def _walk_run_row(row_id, repeat, run_minutes=1):
     # [A1] Over by one minute, with the longest run an 8 × 1-min walk-run (its smallest cut is 2 minutes): the 6-minute
     # easy run takes the one minute and the walk-run, already at this week's longest, stays whole (15, not 14).
     ([_row("a", 8), _row("b", 7)], [_walk_run_row("w", 8), _row("e", 6), _row("s", 2)], 15, {"w", "s"}, [5]),
+    # [A3] Over by three, with the longest run an 8 × 2-min walk-run (cuts of 2) and the other a 12 × 1-min walk-run
+    # (a cut of 3): the 12 × 1 alone lands exactly on 25 and the 16, already at this week's longest, stays whole.
+    ([_walk_run_row("a", 8, run_minutes=2), _row("b", 9)],
+     [_walk_run_row("w16", 8, run_minutes=2), _walk_run_row("w12", 12)], 25, {"w16"}, [9]),
 ])
 def test_plan_hold_trims_the_longest_runs_in_15_second_steps_until_the_week_fits(
         this_week, next_week, week_total, kept, cut_to):
