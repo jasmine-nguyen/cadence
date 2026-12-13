@@ -110,11 +110,8 @@ def test_distance_steps_parse_with_no_minutes_so_the_run_is_measured_on_its_plan
     assert planned_minutes({"steps_json": steps_json, "planned_duration_s": None}) == minutes
 
 
-def _walk_run_steps(walk_minutes, run_minutes):
-    return json.dumps(walk_then_run_steps(walk_minutes, run_minutes))
-
-
-PART_MINUTE_RUN = {"steps_json": _walk_run_steps(2, 10.4), "planned_duration_s": None}  # 12.4 min, 10.4 running
+# 12.4 min, 10.4 running
+PART_MINUTE_RUN = {"steps_json": json.dumps(walk_then_run_steps(2, 10.4)), "planned_duration_s": None}
 WEEK_LEVEL_CASES = {
     # Each run counts in whole minutes (12 and 10), then they're added: 36 and 30, not round(37.2) and round(31.2).
     "part_minutes_round_per_run_then_add": (
@@ -122,7 +119,7 @@ WEEK_LEVEL_CASES = {
         {"longest_run_min": 12, "week_total_min": 36, "longest_run_run_min": 10, "week_total_run_min": 30}),
     # Two runs tie on 30 minutes: the longest run takes the fewer running minutes (the walk-run's 20).
     "longest_run_tie_takes_the_fewer_running_minutes": (
-        [{"steps_json": _walk_run_steps(10, 20), "planned_duration_s": None},
+        [{"steps_json": json.dumps(walk_then_run_steps(10, 20)), "planned_duration_s": None},
          {"steps_json": None, "planned_duration_s": 1800}],
         {"longest_run_min": 30, "week_total_min": 60, "longest_run_run_min": 20, "week_total_run_min": 50}),
     "nothing_planned_is_all_zero": (
@@ -137,8 +134,8 @@ def test_a_plan_weeks_level_counts_each_run_in_whole_minutes_then_adds_them(rows
 
 
 def test_the_restart_and_pace_baseline_on_part_minute_runs_counts_whole_minutes_per_run(backend_db):
-    """The limit moved by a minute or so: the baseline used to add the raw minutes, then round (37 and 31 here).
-    It now counts as the hold week and the coach's checks do, whole minutes per run, then added (36 and 30)."""
+    """Whole minutes per run, then added, as the hold week and the coach's checks count: 36 and 30, not the 37 and
+    31 that rounding the raw sum would give."""
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(
         database, *[dict(day=day, steps_json=PART_MINUTE_RUN["steps_json"])

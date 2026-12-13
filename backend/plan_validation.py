@@ -126,6 +126,11 @@ def _whole_minutes(seconds: float) -> int:
     return round(seconds / 60)
 
 
+def _total_minutes(workout: dict) -> int:
+    """A planner workout's minutes from its blocks, rounded as the saved run's `duration_min` is."""
+    return _whole_minutes(block_seconds(workout["blocks"]))
+
+
 def _run_minutes(workout: dict) -> int:
     """A planner workout's running minutes (`run_seconds`), rounded as the saved run's `run_min` is."""
     return _whole_minutes(run_seconds(workout))
@@ -184,7 +189,7 @@ def _habit_problems(workouts: list[dict], last_week: int, deload: dict, run_s: d
         week = workout["week"]
         longest["running min"][week] = max(longest["running min"][week], _run_minutes(workout))
         if workout["session_type"] not in HARD_SESSION_TYPES:
-            longest["min"][week] = max(longest["min"][week], _whole_minutes(block_seconds(workout["blocks"])))
+            longest["min"][week] = max(longest["min"][week], _total_minutes(workout))
     problems = [f"week {week}: {run_s[week] // 60} run min; a hold week, at most the week before's "
                 f"{run_s[week - 1] // 60}"
                 for week in range(from_week, last_week + 1)
@@ -405,7 +410,7 @@ def check_new_plan(reply, goal: dict) -> list[str]:
 def _saved_minutes(workout: dict) -> int:
     """The run's minutes as saved: the saved run takes its length from the blocks, so a short `duration_min` can't
     hide longer blocks."""
-    return max(workout["duration_min"], _whole_minutes(block_seconds(workout["blocks"])))
+    return max(workout["duration_min"], _total_minutes(workout))
 
 
 def _week_after(changes: list[dict], upcoming: dict, movable_today: dict | None = None) -> tuple[dict, set]:
@@ -699,7 +704,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{where}: was skipped; leave it free")
         if workout["session_type"] in (*_EASY_ONLY_REFUSED_TYPES, "strength"):
             problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
-        minutes, cap = _whole_minutes(block_seconds(workout["blocks"])), rules["longest_run_min"]
+        minutes, cap = _total_minutes(workout), rules["longest_run_min"]
         if minutes > cap:
             problems.append(f"{where}: {minutes} min; at most {cap}, this week's longest run")
         run_minutes, run_cap = _run_minutes(workout), rules["longest_run_run_min"]
@@ -721,7 +726,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{name}: no runs; a restart week needs at least one")
         runs = [w for w in days if w["session_type"] not in NON_RUN_SESSION_TYPES]
         # Whole minutes per run, then added up, as the baseline counts this week (`planned_workouts.week_level`).
-        week_min = sum(_whole_minutes(block_seconds(w["blocks"])) for w in runs)
+        week_min = sum(_total_minutes(w) for w in runs)
         week_run_min = sum(_run_minutes(w) for w in runs)
         if week_min * 60 > _volume_limit(baseline_min * 60, progression):
             problems.append(f"{name}: {week_min} min after {baseline_min} this week; over {_rule_name(progression)}")

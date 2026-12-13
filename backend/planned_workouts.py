@@ -385,7 +385,11 @@ def whole_minutes(row: dict) -> WholeMinutes:
 def week_level(rows: list[dict]) -> dict:
     """A plan week's `WEEK_BASELINE_KEYS` in whole minutes per run, then added up: the longest run by total (ties to
     the fewer running minutes) and the week's totals. An empty week is all 0: no fallback here."""
-    levels = [whole_minutes(row) for row in rows]
+    return _level_of([whole_minutes(row) for row in rows])
+
+
+def _level_of(levels: list[WholeMinutes]) -> dict:
+    """`week_level` from runs already in whole minutes."""
     longest = max(levels, key=lambda run: (run.total, -run.running), default=WholeMinutes(0, 0))
     return {"longest_run_min": longest.total, "week_total_min": sum(run.total for run in levels),
             "longest_run_run_min": longest.running, "week_total_run_min": sum(run.running for run in levels)}
@@ -458,10 +462,9 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
     level = week_level(read_plan_workouts(database, user_id, plan["id"], measured_week_start.isoformat(),
                                           (measured_week_start + timedelta(days=6)).isoformat()))
     if not level["longest_run_min"]:  # nothing planned this week: one run, her shortest in the plan, is the week
-        rows = [row for row in read_plan_workouts(database, user_id, plan["id"], plan["start_date"], "9999-12-31")
-                if whole_minutes(row).total > 0]
-        level = (week_level([min(rows, key=whole_minutes)]) if rows
-                 else dict.fromkeys(WEEK_BASELINE_KEYS, RESTART_RUN_FALLBACK_MIN))
+        levels = [run for run in map(whole_minutes, read_plan_workouts(
+            database, user_id, plan["id"], plan["start_date"], "9999-12-31")) if run.total > 0]
+        level = _level_of([min(levels)]) if levels else dict.fromkeys(WEEK_BASELINE_KEYS, RESTART_RUN_FALLBACK_MIN)
     before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
                                 (before_day - timedelta(days=1)).isoformat())
     return {
