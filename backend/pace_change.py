@@ -28,7 +28,7 @@ from backend.planned_workouts import (
     planner_workout_insert, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
     WEEK_BASELINE_KEYS, read_week_baseline, replace_all_or_fail,
 )
-from backend.plan_validation import RULE_REACH_DAYS, run_seconds
+from backend.plan_validation import RULE_REACH_DAYS, run_whole_minutes
 from backend.strength_days import strength_clash_guard, strength_rule_items
 from backend.strength_schedule import added_weeks_strength_statements
 from backend.workout_planner import GOAL_SHIFT_DAYS
@@ -256,11 +256,11 @@ def _added_run_guard(user_id: str, plan_id: str, run_days: list[str], seen: list
 def _summary(situation: dict, reply: dict) -> dict:
     """This week's and the first re-planned week's planned running minutes, the goal shift and any new goal date."""
     first_week = situation["first_week"]
-    after_s = sum(run_seconds(w) for w in reply["workouts"] if w["week"] == first_week)
+    after_min = sum(run_whole_minutes(w) for w in reply["workouts"] if w["week"] == first_week)
     shift = reply["goal_shift_days"]
     summary = {"fromDate": situation["replan_from"],
                "before": {"weekRunMin": situation["this_week"]["week_total_run_min"]},
-               "after": {"weekRunMin": round(after_s / 60)}, "goalShiftDays": shift}
+               "after": {"weekRunMin": after_min}, "goalShiftDays": shift}
     if shift and situation["target_date"]:
         summary["newTargetDate"] = _shifted_last_day(situation, shift)
     return summary

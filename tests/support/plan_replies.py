@@ -32,7 +32,7 @@ def _workout(day, week, session_type, title, run_s, blocks):
 
 
 def _run_workout(day, week, session_type, run_min):
-    run_s = run_min * 60
+    run_s = round(run_min * 60)  # whole seconds, so a part-minute run (33.4) stays a valid reply
     if session_type == "intervals":
         middle = {"repeat": 4, "steps": [{"kind": "run", "effort": "hard", "duration_s": run_s // 4},
                                          {"kind": "walk", "effort": "easy", "duration_s": 120}]}
@@ -43,7 +43,7 @@ def _run_workout(day, week, session_type, run_min):
     return _workout(day, week, session_type, title, run_s, [_walk(300), middle, _walk(300)])
 
 
-def easy_run_workout(day: date, week: int, run_min: int) -> dict:
+def easy_run_workout(day: date, week: int, run_min: float) -> dict:
     """One planner easy run (a 5-min walk either side, so `run_min + 10` minutes in all), as in a new plan."""
     return _run_workout(day, week, "easy_run", run_min)
 
@@ -66,7 +66,8 @@ def pace_change_reply(run_min=(25, 25), shift=0, drop=()) -> dict:
                 for index, (monday, minutes) in enumerate(zip(mondays, run_min)) for day in run_days(monday)
                 if day not in drop]
     weeks = [{"week": index + 3, "title": f"Gentle week {index + 3}", "phase": "build", "deload": False,
-              "weekly_run_min": minutes * 4, "focus": "Settle into the habit"} for index, minutes in enumerate(run_min)]
+              "weekly_run_min": round(minutes * 4), "focus": "Settle into the habit"}
+             for index, minutes in enumerate(run_min)]
     return {"weeks": weeks, "workouts": workouts, "goal_shift_days": shift, "summary": "Gentler weeks from Monday."}
 
 
