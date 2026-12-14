@@ -1,6 +1,6 @@
 """Changing a plan's pace midway (`backend/pace_change.py`): the background re-plan at a new progression and run cap.
 
-Seam: `start_pace_change(database, user_id, progression, max_run_min, today, now)` records a running pace change,
+Seam: `start_pace_change(database, user_id, progression, max_run_min, now)` records a running pace change,
 then `run_pace_change(database, secrets, pace_change_id, today, client=...)` asks the coach and saves its weeks.
 Only the system boundaries are faked: the Claude client and coros-mcp. The app's addresses are covered in
 tests/test_app_api.py.
@@ -68,7 +68,7 @@ def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_a
     coros_fake.install(monkeypatch)
     client = FakeClient(text=json.dumps(_gentler_reply()))
 
-    pace_change_id, refusal = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, refusal = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     assert (refusal, bool(pace_change_id)) == (None, True)
     assert pace_change.latest_pace_change(database, user_id, WEDNESDAY_NOON)["status"] == "running"
 
@@ -129,7 +129,7 @@ def test_a_pace_change_that_moves_the_goal_date_gives_the_added_week_her_strengt
     client = FakeClient(texts=[json.dumps(_gentler_reply())])
     fills = []
 
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client,
                                 start_strength_fill=fills.append)
 
@@ -161,7 +161,7 @@ def _nothing_saved(database, plan_id, ids):
 REFUSALS = {
     "unchanged": lambda database, user_id, plan_id: None,  # asked for the plan's own pace below
     "pace_change_running": lambda database, user_id, plan_id: pace_change.start_pace_change(
-        database, user_id, "goal_date", None, WEDNESDAY, WEDNESDAY_NOON),
+        database, user_id, "goal_date", None, WEDNESDAY_NOON),
     "no_active_plan": lambda database, user_id, plan_id: pause_plan(database, plan_id),
     "adjusted_tonight": lambda database, user_id, plan_id: save_adjustment(
         database, user_id, plan_id, "nightly", WEDNESDAY_NOON - timedelta(hours=1)),
@@ -181,7 +181,7 @@ def test_a_pace_change_is_refused_with_its_code_and_nothing_started(backend_db, 
     before = database.execute("SELECT id FROM pace_changes")
     pace = ("balanced", None) if code == "unchanged" else ("habit", 40)
 
-    assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY, WEDNESDAY_NOON) == (None, code)
+    assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY_NOON) == (None, code)
     assert database.execute("SELECT id FROM pace_changes") == before
 
 
@@ -199,14 +199,14 @@ def test_when_two_refusals_hold_a_pace_change_gets_the_same_one_as_before(backen
     REFUSALS[second](database, user_id, plan_id)
     pace = ("balanced", None) if "unchanged" in (first, second) else ("habit", 40)
 
-    assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY, WEDNESDAY_NOON) == (None, first)
+    assert pace_change.start_pace_change(database, user_id, *pace, WEDNESDAY_NOON) == (None, first)
 
 
 def test_a_pace_change_starts_in_five_database_trips(backend_db):
     database, user_id, plan_id, _, _ = _seeded(backend_db)
     counting = CountingDatabase(database)
 
-    pace_change_id, refusal = pace_change.start_pace_change(counting, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, refusal = pace_change.start_pace_change(counting, user_id, "habit", 40, WEDNESDAY_NOON)
 
     assert refusal is None
     # ending stopped jobs, the plan with every job's flag and its last run day, already adjusted today,
@@ -218,11 +218,11 @@ def test_a_pace_change_starts_in_five_database_trips(backend_db):
 
 def test_a_pace_change_still_running_past_the_worker_limit_has_stopped_and_frees_the_next_start(backend_db):
     database, user_id, _, _, _ = _seeded(backend_db)
-    stopped, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    stopped, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     later = WEDNESDAY_NOON + plan_generation_runs.STALE_AFTER + timedelta(minutes=1)
 
     assert pace_change.latest_pace_change(database, user_id, later)["status"] == "failed"
-    assert pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, later)[1] is None
+    assert pace_change.start_pace_change(database, user_id, "habit", 40, later)[1] is None
 
 
 def _skip_a_run_ahead(database, user_id, plan_id):
@@ -257,7 +257,7 @@ def test_a_pace_change_saves_nothing_when_the_plan_changes_while_the_coach_answe
     # Her edit (or the night's change) is the newer decision: the re-plan isn't saved over it.
     database, user_id, plan_id, _, _ = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     client = RunsDuringCall(lambda: edit(database, user_id, plan_id), json.dumps(_gentler_reply()))
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
@@ -271,7 +271,7 @@ def test_a_pace_change_saves_nothing_when_the_plan_changes_while_the_coach_answe
 def test_a_pace_change_saves_nothing_when_the_coachs_reply_fails_its_checks(backend_db, monkeypatch):
     database, user_id, plan_id, ids, _ = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     too_long = dict(_gentler_reply(), workouts=[dict(w, blocks=w["blocks"] * 2) for w in _gentler_reply()["workouts"]])
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=FakeClient(text=json.dumps(too_long)))
@@ -283,7 +283,7 @@ def test_a_pace_change_saves_nothing_when_the_coachs_reply_fails_its_checks(back
 def test_a_pace_change_event_delivered_twice_asks_the_coach_once(backend_db, monkeypatch):
     database, user_id, _, _, _ = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     client = FakeClient(text=json.dumps(_gentler_reply()))
 
     for _ in range(2):
@@ -298,7 +298,7 @@ def test_a_pace_change_whose_watch_update_fails_still_ends_done_with_its_weeks_s
     database, user_id, plan_id, _, _ = _seeded(backend_db)
 
     coros_sync_down(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply())))
@@ -310,12 +310,12 @@ def test_a_pace_change_whose_watch_update_fails_still_ends_done_with_its_weeks_s
 def test_a_pace_change_saved_today_stops_another_one_starting_that_day(backend_db, monkeypatch):
     database, user_id, _, _, _ = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply())))
     later = datetime.now(timezone.utc)
 
-    assert pace_change.start_pace_change(database, user_id, "goal_date", None, WEDNESDAY, later) == (
+    assert pace_change.start_pace_change(database, user_id, "goal_date", None, later) == (
         None, "adjusted_tonight")
 
 
@@ -325,7 +325,7 @@ def test_a_pace_change_on_a_plan_without_a_goal_date_keeps_its_length_and_sums_u
     # minutes with the first re-planned week's.
     database, user_id, plan_id, _, _ = _seeded(backend_db, target_date=None)
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply(shift=0))))
@@ -343,7 +343,7 @@ def test_a_pace_change_on_a_plan_without_a_goal_date_never_adds_weeks(backend_db
     # [A3] Without a goal date the coach can't add weeks: a reply that does is refused (after its retry).
     database, user_id, plan_id, _, _ = _seeded(backend_db, target_date=None)
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply(shift=7))))
@@ -357,7 +357,7 @@ def test_a_pace_change_asks_nothing_when_a_check_in_saved_before_its_worker_star
     # [A4] The plan already changed today between her tap and the worker: no paid call, nothing saved.
     database, user_id, plan_id, _, _ = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     save_adjustment(database, user_id, plan_id, "check_in", datetime.now(timezone.utc))
     client = FakeClient(text=json.dumps(_gentler_reply()))
 
@@ -372,8 +372,8 @@ def test_only_one_of_two_pace_changes_started_at_the_same_moment_runs(backend_db
     database, user_id, _, _, _ = _seeded(backend_db)
     no_job_seen_running(monkeypatch, pace_change)
 
-    first = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
-    second = pace_change.start_pace_change(database, user_id, "goal_date", None, WEDNESDAY, WEDNESDAY_NOON)
+    first = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
+    second = pace_change.start_pace_change(database, user_id, "goal_date", None, WEDNESDAY_NOON)
 
     assert (first[1], second) == (None, (None, "pace_change_running"))
     assert len(database.execute("SELECT id FROM pace_changes")) == 1
@@ -407,7 +407,7 @@ def test_a_run_she_added_before_the_pace_change_on_the_sunday_before_it_never_bl
     database.execute(*workout_row(user_id, None, day="2026-11-29", title="Added run", session_type="easy_run",
                                   steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800))
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
                                 client=FakeClient(text=json.dumps(_gentler_reply())))
@@ -424,7 +424,7 @@ def test_a_run_she_adds_while_the_coach_answers_on_an_empty_sunday_before_its_mo
     database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE plan_id = ?"
                      " AND scheduled_date = '2026-11-29'", (plan_id,))
     FakeCorosCalendar().install(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY, WEDNESDAY_NOON)
+    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
     client = RunsDuringCall(lambda: database.execute(*workout_row(
         user_id, None, day="2026-11-29", title="Added run", session_type="easy_run",
         steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800)), json.dumps(_gentler_reply()))

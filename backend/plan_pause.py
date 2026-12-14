@@ -25,7 +25,6 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_generation_runs import utc_stamp
@@ -34,8 +33,11 @@ from backend.planned_workouts import guarded_adjustment_insert, shift_planned_wo
 from backend.planned_workouts import read_active_plan
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
+from backend.user_time_zone import user_zone
 
-_MELBOURNE = ZoneInfo("Australia/Melbourne")  # not coros_client's: the app server mustn't load COROS code
+# The nightly Scheduler's zone (Melbourne, the users table's default); not coros_client's: the app server mustn't
+# load COROS code.
+_MELBOURNE = user_zone(None)
 NIGHTLY_CHECK_HOUR = 22  # the nightly Scheduler's Melbourne hour (infra/main); change both together
 # A plan build (or a strength-days change) started now may finish its GM2 workouts after tonight's 22:00 nightly check.
 BUILD_ALLOWANCE = timedelta(hours=1)

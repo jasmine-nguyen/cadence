@@ -64,7 +64,7 @@ def pace_change_running(database: Database, user_id: str, now: datetime) -> bool
     return plan_generation_runs.job_running(database, "pace_changes", user_id, now)
 
 
-def start_pace_change(database: Database, user_id: str, progression: str, max_run_min: int | None, today: date,
+def start_pace_change(database: Database, user_id: str, progression: str, max_run_min: int | None,
                       now: datetime) -> tuple[str | None, str | None]:
     """Record a running pace change for the worker: (id, None), or (None, refusal) with nothing saved. Refusals:
     'pace_change_running', 'no_active_plan' (none, or paused), 'unchanged' (the plan's own pace and cap),
@@ -85,7 +85,7 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
         return None, "adjusted_tonight"
     if code := coach_job_refusal(state["jobs"], ("plan_building", "check_in_running")):
         return None, code
-    replan_from = _replan_from(plan, today)
+    replan_from = _replan_from(plan, state["today"])
     if replan_from > _last_day(database, plan) or not database.execute(
             "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
             " LIMIT 1", (user_id, plan["id"], replan_from.isoformat())):

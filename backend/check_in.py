@@ -88,8 +88,7 @@ def dismiss_check_in(database: Database, user_id: str, today: date, now: datetim
     return check_in_state(database, user_id, today, now)
 
 
-def start_check_in(database: Database, user_id: str, reason: str, today: date,
-                   now: datetime) -> tuple[str | None, str | None]:
+def start_check_in(database: Database, user_id: str, reason: str, now: datetime) -> tuple[str | None, str | None]:
     """Record a running check-in for the worker: (id, None), or (None, refusal) with nothing saved. Refusals:
     'running' (one already is), 'not_due', 'adjusted_tonight' (the plan already changed since Melbourne midnight),
     'plan_building' (a new plan is being built) and 'pace_change_running' (the coach is changing the plan's pace)."""
@@ -100,7 +99,7 @@ def start_check_in(database: Database, user_id: str, reason: str, today: date,
     if coach_job_refusal(state["jobs"], ("check_in_running",)):
         return None, "running"
     plan = state["plan"]
-    missed = _missed_runs(database, user_id, plan["id"], today, now) if plan else []
+    missed = _missed_runs(database, user_id, plan["id"], state["today"], now) if plan else []
     if len(missed) < CHECK_IN_THRESHOLD:
         return None, "not_due"
     if adjusted_tonight(database, user_id, now):

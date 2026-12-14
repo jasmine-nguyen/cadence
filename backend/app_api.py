@@ -563,8 +563,7 @@ def post_check_in(database: Database, request: Request) -> Response:
     if not isinstance(body, dict) or body.get("reason") not in check_in.REASONS:
         return Response(400, {"error": "bad reason"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    check_in_id, refusal = check_in.start_check_in(
-        database, user_id, body["reason"], _user_today(database, user_id), now)
+    check_in_id, refusal = check_in.start_check_in(database, user_id, body["reason"], now)
     if refusal:
         return Response(409, {"error": "can't check in", "code": refusal})
     try:
@@ -588,8 +587,7 @@ def post_plan_pace(database: Database, request: Request) -> Response:
     if cap is not None and not valid_run_cap(cap):
         return Response(400, {"error": "bad pace"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    pace_change_id, refusal = pace_change.start_pace_change(
-        database, user_id, body["progression"], cap, _user_today(database, user_id), now)
+    pace_change_id, refusal = pace_change.start_pace_change(database, user_id, body["progression"], cap, now)
     if refusal:
         return Response(409, {"error": "can't change pace", "code": refusal})
     try:
