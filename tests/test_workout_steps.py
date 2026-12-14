@@ -10,7 +10,7 @@ import copy
 import pytest
 
 from backend.workout_steps import (
-    block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate, step_blocks,
+    block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate, step_blocks, trim_run_step,
 )
 from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, new_user, set_heart_rate
 
@@ -153,7 +153,6 @@ def _run(minutes, effort="Easy", **band):
 ])
 def test_trim_run_step_takes_15_seconds_off_one_run_step_keeping_walks_and_the_benchmark_step(
         steps, keep_benchmark_step, expected):
-    from backend.workout_steps import trim_run_step
 
     before = copy.deepcopy(steps)
 

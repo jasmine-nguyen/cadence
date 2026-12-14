@@ -156,7 +156,7 @@ def _display_step(step: dict) -> dict:
     if "duration_meters" in step:  # a distance step: metres, no time
         length = {"durationS": None, "distanceM": round(step["duration_meters"])}
     else:
-        length = {"durationS": round(step["duration_minutes"] * 60)}
+        length = {"durationS": _step_seconds(step)}
     return {"kind": kind, "effort": effort, **length,
             "hrLow": step.get("intensity_low"), "hrHigh": step.get("intensity_high")}
 

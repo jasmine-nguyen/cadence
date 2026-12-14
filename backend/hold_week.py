@@ -42,9 +42,9 @@ class HoldWeekError(PlanChangeError):
 
 def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[str]) -> dict:
     """Which of next week's runs to shorten so its running minutes are at most this week's and none is over this
-    week's longest, all in whole minutes: as close to that level as 15-second trims allow and, among equal totals, the
-    longest runs evened down first. Rows: {id, steps_json, session_type, status}; only next week's planned rows count, and only
-    `changeable_ids` with timed steps may shorten (the rest count at full length).
+    week's longest, all in whole minutes: as close to that level as 15-second trims allow and, among equal totals,
+    the longest runs evened down first. Rows: {id, steps_json, session_type, status}; only next week's planned rows
+    count, and only `changeable_ids` with timed steps may shorten (the rest count at full length).
 
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
     shortest steps still leave it over (or nothing ran this week).
@@ -52,55 +52,50 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     levels = [whole_minutes(row) for row in this_week]
     cap_week = week_level_of(levels)["week_total_run_min"]
     cap_run = max((run.running for run in levels), default=0)  # her most running in one run
-    planned = [row for row in next_week if row["status"] == "planned"]
-    fixed, steps, keep = [], {}, {}
-    for row in planned:
+    planned, options = {}, {}  # id → steps as planned; id → {whole running minutes: steps}, none over `cap_run`
+    for row in next_week:
+        if row["status"] != "planned":
+            continue
         parsed = parse_steps(row.get("steps_json"))
         if row["id"] in changeable_ids and parsed is not None and parsed[1] > 0:
-            steps[row["id"]], keep[row["id"]] = parsed[0], row.get("session_type") == BENCHMARK_SESSION_TYPE
-        else:
-            fixed.append(whole_minutes(row, parsed).running)
+            planned[row["id"]] = parsed[0]
+            options[row["id"]] = _lengths(parsed[0], row.get("session_type") == BENCHMARK_SESSION_TYPE, cap_run)
+        else:  # counts at its full length
+            running = whole_minutes(row, parsed).running
+            options[row["id"]] = {running: None} if running <= cap_run else {}
 
-    def over(candidate: dict) -> bool:
-        runs = fixed + [round_minutes(run_step_minutes(run)) for run in candidate.values()]
-        return sum(runs) > cap_week or any(run > cap_run for run in runs)
-
-    if not over(steps):
-        return {"shortened": {}, "already_held": True}
-    if cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
-        raise HoldWeekError("cant_hold")
-
-    def lengths(run_id: str) -> dict[int, list[dict]]:
-        """Each whole running minute the run can be held at, from as planned down, with the fewest 15-second trims
-        that reach it (a walk-run's trim is 15 s per repeat, so some minutes are skipped)."""
-        run, found = steps[run_id], {}
-        while run is not None:
-            found.setdefault(round_minutes(run_step_minutes(run)), run)
-            run = trim_run_step(run, keep[run_id])
-        return found
-
-    # Pick one length per run: the week's total as close to this week's level as the trims allow, never over and no run
-    # over this week's longest; among those, the longest runs evened down first (the lowest lengths, longest first),
-    # so a run under the level is only cut when that's what lands the week closest. A search over every whole-minute
-    # total (a few hundred), one run at a time, keeping the best lengths for each total.
-    budget = cap_week - sum(fixed)
-    if budget < 0 or any(run > cap_run for run in fixed):
-        raise HoldWeekError("cant_hold")
-    best: dict[int, tuple[tuple[int, ...], dict]] = {0: ((), {})}  # total → (lengths longest first, chosen runs)
-    for run_id in steps:
-        options = {minutes: run for minutes, run in lengths(run_id).items() if minutes <= cap_run}
+    # Pick one length per run: the week's total as close to this week's level as the trims allow, never over; among
+    # those, the longest runs evened down first (the lowest lengths, longest first), so a run under the level is only
+    # cut when that's what lands the week closest, and a week that already fits stays as planned. A search over every
+    # whole-minute total (a few hundred), one run at a time, keeping the best lengths for each total.
+    best: dict[int, tuple[tuple[int, ...], dict]] = {0: ((), {})}  # total → (lengths longest first, chosen steps)
+    for run_id, lengths in options.items():
         reached: dict[int, tuple[tuple[int, ...], dict]] = {}
         for total, (sorted_lengths, chosen) in best.items():
-            for minutes, run in options.items():
+            for minutes, run in lengths.items():
                 new_total = total + minutes
                 key = tuple(sorted(sorted_lengths + (minutes,), reverse=True))
-                if new_total <= budget and (new_total not in reached or key < reached[new_total][0]):
+                if new_total <= cap_week and (new_total not in reached or key < reached[new_total][0]):
                     reached[new_total] = (key, {**chosen, run_id: run})
         best = reached
     if not best:
         raise HoldWeekError("cant_hold")
     runs = best[max(best)][1]
-    return {"shortened": {run_id: run for run_id, run in runs.items() if run != steps[run_id]}, "already_held": False}
+    shortened = {run_id: runs[run_id] for run_id in planned if runs[run_id] != planned[run_id]}
+    if shortened and cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
+        raise HoldWeekError("cant_hold")
+    return {"shortened": shortened, "already_held": not shortened}
+
+
+def _lengths(steps: list[dict], keep_benchmark_step: bool, cap_run: int) -> dict[int, list[dict]]:
+    """Each whole running minute up to `cap_run` the run can be held at, from as planned down, with the fewest
+    15-second trims that reach it (a walk-run's trim is 15 s per repeat, so some minutes are skipped)."""
+    found = {}
+    while steps is not None:
+        if (minutes := round_minutes(run_step_minutes(steps))) <= cap_run:
+            found.setdefault(minutes, steps)
+        steps = trim_run_step(steps, keep_benchmark_step)
+    return found
 
 
 def hold_refusal(start: date, today: date, last_day: date) -> str | None:

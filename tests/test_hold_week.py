@@ -212,7 +212,8 @@ def test_plan_hold_leaves_a_run_that_cant_lose_a_whole_minute_untouched():
     # rounds to 10, so it stays as planned and the 3-minute run is cut instead.
     stuck = {"id": "s", "session_type": "easy_run", "status": "planned", "steps_json": json.dumps(
         [{"name": "Strides", "duration_minutes": 8},
-         {"repeat": 3, "steps": [{"name": "Easy run", "duration_minutes": 0.75}, {"name": "Easy walk", "duration_minutes": 1}]}])}
+         {"repeat": 3, "steps": [{"name": "Easy run", "duration_minutes": 0.75},
+                                 {"name": "Easy walk", "duration_minutes": 1}]}])}
 
     shortened = plan_hold([_row("a", 10)], [stuck, _row("n", 3)], {"s", "n"})["shortened"]
 
