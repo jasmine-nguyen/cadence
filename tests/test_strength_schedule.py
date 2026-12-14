@@ -162,6 +162,22 @@ def test_new_strength_days_start_from_the_day_after_tomorrow_from_21_00_melbourn
     assert this_week == [first_day]  # the earliest free day, never one before it
 
 
+# Her local date comes from her saved time zone, read with the plan: at 20:30 Monday 7 June Melbourne (before the
+# 21:00 cut-off) it's already 00:30 Tuesday on Kiritimati (UTC+14), so her earliest change day is Wednesday there.
+# An unknown zone counts as Melbourne.
+@pytest.mark.parametrize("zone, first_day", [
+    ("Pacific/Kiritimati", "2027-06-09"), ("Australia/Melbourne", "2027-06-08"), ("Not/AZone", "2027-06-08")])
+def test_new_strength_days_start_after_her_local_today_in_her_saved_time_zone(backend_db, zone, first_day):
+    from zoneinfo import ZoneInfo
+
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database, start_date="2027-05-31", weeks_total=4)
+    database.execute("UPDATE users SET timezone = ? WHERE id = ?", (zone, user_id))
+    now = datetime(2027, 6, 7, 20, 30, tzinfo=ZoneInfo("Australia/Melbourne"))
+
+    assert change_strength_days(database, user_id, 1, now)["firstDay"] == first_day
+
+
 def _placed(run_days, rows=(), strength_days=1, first_day="2026-12-07"):
     """`plan_strength_change` for one plan week, Mon 7 to Sun 13 Dec."""
     from backend.strength_schedule import plan_strength_change
