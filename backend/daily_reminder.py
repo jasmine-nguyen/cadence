@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import db
@@ -40,6 +40,11 @@ def user_zone(timezone_name: str | None) -> ZoneInfo:
         return ZoneInfo(timezone_name or DEFAULT_TIMEZONE)
     except (ZoneInfoNotFoundError, ValueError):
         return ZoneInfo(DEFAULT_TIMEZONE)
+
+
+def local_today(timezone_name: str | None, now: datetime) -> date:
+    """Her local date at `now` (aware; Melbourne when her zone is unset or unknown)."""
+    return now.astimezone(user_zone(timezone_name)).date()
 
 
 def read_due_reminder(database: Database, user_id: str, now: datetime) -> dict | None:

@@ -11,6 +11,7 @@ and Claude.
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from backend.daily_reminder import local_today
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
@@ -126,7 +127,7 @@ def added_weeks_strength_statements(database: Database, user_id: str, plan: dict
             for item in change["inserts"]]
 
 
-def change_strength_days(database: Database, user_id: str, strength_days: int, today: date, now: datetime,
+def change_strength_days(database: Database, user_id: str, strength_days: int, now: datetime,
                          session_minutes: int | None = None) -> dict:
     """Set her active plan's strength days a week (and, when given, its session length) and place or remove days to
     match, saved in one batch.
@@ -135,7 +136,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `plan_building`,
     `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
     New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the
-    plan with its refusals, its runs and strength days, and the save (which also reads `fillNeeded`). Returns
+    plan with her time zone and its refusals, its runs and strength days, and the save (which also reads `fillNeeded`). Returns
     {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}: `fillNeeded` while any
     planned day still has no exercises (a focus the plan has none for), or a day from firstDay on not yet sent to the
     GM2 holds a workout for another length (it keeps it until `plan_generation.fill_strength_days` rewrites it).
@@ -143,6 +144,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, t
     plan = read_plan_state(database, user_id, now)
     if plan is None:
         raise StrengthDaysError("no_active_plan")
+    today = local_today(plan["timezone"], now)
     try:
         check_weekly_split(plan["days_per_week"], strength_days)
     except WeeklySplitError:

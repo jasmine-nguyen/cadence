@@ -23,7 +23,7 @@ from backend import account_logins
 from backend import (activity_history, check_in, ease_offer, hold_week, menstrual_cycle, pace_change, plan_generation_runs,
                      running_shoes, strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
-from backend.daily_reminder import user_zone
+from backend.daily_reminder import local_today
 from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
@@ -217,7 +217,7 @@ def get_activity(database: Database, request: Request) -> Response:
 def _user_today(database: Database, user_id: str) -> date:
     """Today in her time zone (Melbourne when unset or unknown)."""
     rows = database.execute("SELECT timezone FROM users WHERE id = ?", (user_id,))
-    return datetime.now(user_zone(rows[0]["timezone"] if rows else None)).date()
+    return local_today(rows[0]["timezone"] if rows else None, datetime.now(timezone.utc))
 
 
 def get_today(database: Database, request: Request) -> Response:
@@ -356,9 +356,8 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     if not isinstance(count, int) or isinstance(count, bool):
         return Response(400, {"error": "bad strength days"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    today = _user_today(database, user_id)
     try:
-        change = strength_schedule.change_strength_days(database, user_id, count, today, now,
+        change = strength_schedule.change_strength_days(database, user_id, count, now,
                                                         session_minutes=body.get("sessionMinutes"))
     except strength_schedule.StrengthDaysError as error:
         if error.code in ("bad_count", "bad_minutes"):
@@ -390,7 +389,7 @@ def post_plan_hold_week(database: Database, request: Request) -> Response:
     """
     user_id, now = request.user_id, datetime.now(timezone.utc)
     try:
-        held = hold_week.hold_next_week(database, user_id, _user_today(database, user_id), now)
+        held = hold_week.hold_next_week(database, user_id, now)
     except hold_week.HoldWeekError as error:
         return Response(409, {"error": "can't hold next week", "code": error.code})
     ease_offer.quiet_after_easing(database, user_id, now)

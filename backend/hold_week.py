@@ -17,6 +17,7 @@ import json
 import uuid
 from datetime import date, datetime, timedelta
 
+from backend.daily_reminder import local_today
 from backend.db import Database
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import earliest_change_day
@@ -110,16 +111,19 @@ def hold_refusal(start: date, today: date, last_day: date) -> str | None:
     return None
 
 
-def hold_next_week(database: Database, user_id: str, today: date, now: datetime) -> dict:
+def hold_next_week(database: Database, user_id: str, now: datetime) -> dict:
     """Turn her active plan's next plan week into a hold week (`plan_hold`), saved in one batch.
 
-    `today` is her local date and `now` the aware time. Raises HoldWeekError (nothing saved): `no_active_plan` (none,
-    or paused), `plan_building`, `check_in_running`, `pace_change_running`, `not_started`, `last_week` (no next plan
-    week), `cant_hold`, or `plan_changed` (the nightly check saved one of the runs meanwhile). Returns {weekStart, shortened, alreadyHeld}.
+    `now` is the aware time; her local date comes from the time zone the plan read returns. Three database calls: the
+    plan with her time zone and its refusals, the two weeks' runs, and the save. Raises HoldWeekError (nothing saved):
+    `no_active_plan` (none, or paused), `plan_building`, `check_in_running`, `pace_change_running`, `not_started`,
+    `last_week` (no next plan week), `cant_hold`, or `plan_changed` (the nightly check saved one of the runs
+    meanwhile). Returns {weekStart, shortened, alreadyHeld}.
     """
     plan = read_plan_state(database, user_id, now)
     if code := busy_plan_refusal(plan):
         raise HoldWeekError(code)
+    today = local_today(plan["timezone"], now)
     start = date.fromisoformat(plan["start_date"])
     if code := hold_refusal(start, today, plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])):
         raise HoldWeekError(code)
