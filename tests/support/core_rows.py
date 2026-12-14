@@ -42,6 +42,11 @@ def set_heart_rate(database, user_id, heart_rate=JAS_HEART_RATE):
                      (heart_rate["lthr_bpm"], heart_rate["max_hr_bpm"], user_id))
 
 
+def set_timezone(database, user_id, zone):
+    """Save `zone` (an IANA name, or any text for an unknown one) as the user's `users.timezone`."""
+    database.execute("UPDATE users SET timezone = ? WHERE id = ?", (zone, user_id))
+
+
 def push_tokens(database, user_id):
     """The user's registered phones (push tokens), sorted."""
     return [row["token"] for row in database.execute(

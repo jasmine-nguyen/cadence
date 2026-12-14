@@ -13,7 +13,7 @@ import pytest
 
 from backend import daily_reminder
 from backend.daily_reminder import send_due_reminder
-from tests.support.core_rows import push_tokens, register_push_tokens, seed_user_with_plan
+from tests.support.core_rows import push_tokens, register_push_tokens, seed_user_with_plan, set_timezone
 
 TOKEN = "ExponentPushToken[abcDEF123_-xyz]"
 HEALTH_LINE = "Period started yesterday, so keep it gentle"  # a why-today line that must never leave Cadence
@@ -134,7 +134,7 @@ def test_the_reminder_uses_her_saved_time_zone_and_names_the_run_she_has_that_da
     for case, workouts, zone, now, title in cases:
         user_id = _seed(database, workouts)
         if zone:
-            database.execute("UPDATE users SET timezone = ? WHERE id = ?", (zone, user_id))
+            set_timezone(database, user_id, zone)
         sent = []
         assert send_due_reminder(database, user_id, now, lambda *message: sent.append(message)) is True, case
         assert sent == [(TOKEN, title, "Tap for why today")], case

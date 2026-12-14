@@ -67,6 +67,7 @@ cadence/
 │   ├── menstrual_cycle.py    # her period starts, logged in the app (dates only)
 │   ├── running_shoes.py      # her current shoes (GET /shoes/current, POST /shoes) and their km
 │   ├── daily_reminder.py     # the run-day push (reminder_handler, every 15 min) through Expo
+│   ├── user_time_zone.py     # her time zone (users.timezone, Melbourne when unset) and her local date in it
 │   ├── coros_client.py
 │   ├── speediance_client.py  # runs speediance-cli (bundled at bin/ in the zip) with the secret's Speediance keys
 │   ├── exercise_catalog.py   # her GM2 exercise shortlist (owned accessories), refreshed from the Mac

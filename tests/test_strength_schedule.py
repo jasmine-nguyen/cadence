@@ -2,6 +2,7 @@
 a week, placed on free days from the earliest change day on and removed from then on, checked in the database."""
 
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -11,9 +12,10 @@ from backend.planned_workouts import read_active_plan
 from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
-                                     strength_workout_row, workout_row)
+                                     set_timezone, strength_workout_row, workout_row)
 from tests.support.database import CountingDatabase
 
+MELBOURNE = ZoneInfo("Australia/Melbourne")
 MONDAY_10AM = WEEK_2_MONDAY_10AM
 FIRST_DAY, LAST_DAY = "2026-12-08", "2026-12-27"  # the plan's last week ends Sunday 27 Dec
 WEEK_STARTS = [date(2026, 11, 30) + timedelta(weeks=week) for week in range(4)]
@@ -149,11 +151,9 @@ def test_a_plan_not_started_yet_gets_strength_days_only_from_its_first_day(backe
     ((20, 59), "2026-12-08"), ((21, 0), "2026-12-09"), ((22, 30), "2026-12-09"), ((23, 30), "2026-12-09")])
 def test_new_strength_days_start_from_the_day_after_tomorrow_from_21_00_melbourne(backend_db, melbourne_time,
                                                                                   first_day):
-    from zoneinfo import ZoneInfo
-
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", weeks_total=4)
-    now = datetime(2026, 12, 7, *melbourne_time, tzinfo=ZoneInfo("Australia/Melbourne"))
+    now = datetime(2026, 12, 7, *melbourne_time, tzinfo=MELBOURNE)
 
     change = change_strength_days(database, user_id, 1, now)
 
@@ -168,12 +168,10 @@ def test_new_strength_days_start_from_the_day_after_tomorrow_from_21_00_melbourn
 @pytest.mark.parametrize("zone, first_day", [
     ("Pacific/Kiritimati", "2027-06-09"), ("Australia/Melbourne", "2027-06-08"), ("Not/AZone", "2027-06-08")])
 def test_new_strength_days_start_after_her_local_today_in_her_saved_time_zone(backend_db, zone, first_day):
-    from zoneinfo import ZoneInfo
-
     database = backend_db[0]
     user_id, _ = seed_user_with_plan(database, start_date="2027-05-31", weeks_total=4)
-    database.execute("UPDATE users SET timezone = ? WHERE id = ?", (zone, user_id))
-    now = datetime(2027, 6, 7, 20, 30, tzinfo=ZoneInfo("Australia/Melbourne"))
+    set_timezone(database, user_id, zone)
+    now = datetime(2027, 6, 7, 20, 30, tzinfo=MELBOURNE)
 
     assert change_strength_days(database, user_id, 1, now)["firstDay"] == first_day
 

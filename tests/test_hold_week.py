@@ -11,7 +11,7 @@ import pytest
 from backend.hold_week import HoldWeekError, hold_next_week, plan_hold
 from backend.planned_workouts import parse_steps, week_level_of, whole_minutes
 from backend.workout_steps import flat_steps, run_step_minutes
-from tests.support.core_rows import WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan
+from tests.support.core_rows import WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan, set_timezone
 from tests.support.database import CountingDatabase, RacingDatabase
 from tests.support.fake_coros_api import walk_then_run_steps
 
@@ -124,19 +124,20 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
     assert _rows(database, plan_id) == saved
 
 
-
 # Her local date comes from her saved time zone: at 21:30 Sunday 13 Dec in Melbourne it's already 00:30 Monday 14 Dec
 # on Kiritimati (UTC+14), so "next week" there is the plan's last week, not the week of 14 Dec.
-@pytest.mark.parametrize("zone, week_start", [("Australia/Melbourne", "2026-12-14"), ("Pacific/Kiritimati", "2026-12-21")])
+@pytest.mark.parametrize("zone, week_start", [
+    ("Australia/Melbourne", "2026-12-14"), ("Pacific/Kiritimati", "2026-12-21")])
 def test_next_week_is_the_one_after_her_local_date_in_her_saved_time_zone(backend_db, zone, week_start):
     database = backend_db[0]
     user_id, _ = _seed(database)
-    database.execute("UPDATE users SET timezone = ? WHERE id = ?", (zone, user_id))
-    sunday_9_30pm_melbourne = datetime(2026, 12, 13, 10, 30, tzinfo=timezone.utc)
+    set_timezone(database, user_id, zone)
+    now = datetime(2026, 12, 13, 21, 30, tzinfo=MELBOURNE)
 
-    held = hold_next_week(database, user_id, sunday_9_30pm_melbourne)
+    held = hold_next_week(database, user_id, now)
 
     assert (held["weekStart"], held["alreadyHeld"]) == (week_start, False)
+
 
 def _row(row_id, run_minutes, session_type="easy_run", status="planned"):
     return {"id": row_id, "steps_json": _steps(run_minutes), "session_type": session_type, "status": status}

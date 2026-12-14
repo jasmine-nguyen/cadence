@@ -11,7 +11,6 @@ and Claude.
 import sqlite3
 from datetime import date, datetime, timedelta
 
-from backend.daily_reminder import local_today
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
@@ -19,6 +18,7 @@ from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
+from backend.user_time_zone import local_today
 from backend.weekly_split import WeeklySplitError, check_weekly_split, is_session_minutes
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
@@ -136,10 +136,11 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `plan_building`,
     `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
     New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the
-    plan with her time zone and its refusals, its runs and strength days, and the save (which also reads `fillNeeded`). Returns
-    {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}: `fillNeeded` while any
-    planned day still has no exercises (a focus the plan has none for), or a day from firstDay on not yet sent to the
-    GM2 holds a workout for another length (it keeps it until `plan_generation.fill_strength_days` rewrites it).
+    plan with her time zone and its refusals, its runs and strength days, and the save (which also reads
+    `fillNeeded`). Returns {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}:
+    `fillNeeded` while any planned day still has no exercises (a focus the plan has none for), or a day from firstDay
+    on not yet sent to the GM2 holds a workout for another length (it keeps it until
+    `plan_generation.fill_strength_days` rewrites it).
     """
     plan = read_plan_state(database, user_id, now)
     if plan is None:

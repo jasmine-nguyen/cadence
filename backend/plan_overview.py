@@ -58,8 +58,9 @@ def coach_job_refusal(jobs: dict, codes) -> str | None:
 
 def read_coach_state(database: Database, user_id: str, now: datetime) -> dict:
     """{jobs: {code: running} for each of `COACH_JOBS`, plan: her active plan (`read_active_plan`'s keys plus
-    `last_run_day`) or None, timezone: her saved time zone (`users.timezone`, None when unset)}, in one read-only call: every start path's check of which coach job is running. A job
-    past `STALE_AFTER` has stopped; it's left for `fail_stale_runs`."""
+    `last_run_day`) or None, timezone: her saved `users.timezone` (None when unset)}, in one read-only call: every
+    start path's check of which coach job is running. A job past `STALE_AFTER` has stopped; it's left for
+    `fail_stale_runs`."""
     job_sql = {code: running_job_sql(table, user_id, now) for code, table in COACH_JOBS.items()}
     # One row even without an active plan, so the job flags always come back.
     [row] = database.execute(

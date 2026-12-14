@@ -23,7 +23,6 @@ from backend import account_logins
 from backend import (activity_history, check_in, ease_offer, hold_week, menstrual_cycle, pace_change, plan_generation_runs,
                      running_shoes, strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
-from backend.daily_reminder import local_today
 from backend.db import Database, TursoSqlError
 from backend.distance_units import read_units
 from backend.insights_summary import build_insights
@@ -32,6 +31,7 @@ from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
+from backend.user_time_zone import local_today
 from backend.workout_detail import build_workout, mark_workout_done, skip_workout
 
 def _no_plan_generation_starter(run_id: str) -> None:

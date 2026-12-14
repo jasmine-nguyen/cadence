@@ -17,7 +17,6 @@ import json
 import uuid
 from datetime import date, datetime, timedelta
 
-from backend.daily_reminder import local_today
 from backend.db import Database
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import earliest_change_day
@@ -32,6 +31,7 @@ from backend.planned_workouts import (
     week_level_of,
     whole_minutes,
 )
+from backend.user_time_zone import local_today
 from backend.workout_steps import BENCHMARK_SESSION_TYPE, round_minutes, run_step_minutes, run_step_trims
 
 REASON = "Next week held at this week's level in the app."
