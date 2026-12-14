@@ -1,6 +1,8 @@
 """Planner blocks (kind, effort, seconds) as coros-mcp watch steps, with heart-rate targets from the person's
 own LTHR and max HR when both are saved."""
 
+from collections.abc import Iterator
+
 from backend.db import Database
 from backend.workout_planner import STEP_EFFORTS
 
@@ -125,30 +127,42 @@ def _step_seconds(step: dict) -> int:
     return round(step["duration_minutes"] * 60)
 
 
-def trim_run_step(steps: list[dict], keep_benchmark_step: bool) -> list[dict] | None:
-    """A new step list with 15 s off one run step, or None when none can lose 15 s without going under 30 s (a step
-    already under 30 s stays). Which step: the smallest cut first (a step in a repeat group loses 15 s per repeat),
-    then the longest step, then the first. Walks, distance steps, names Cadence didn't write and, with
-    `keep_benchmark_step`, the benchmark's 5-minute steady step keep their length; heart-rate keys and names stay."""
-    kept = _benchmark_step(steps, keep_benchmark_step)
-    candidates = []  # (seconds cut, -step seconds, order, step); the order is unique, so steps are never compared
+def run_step_trims(steps: list[dict], keep_benchmark_step: bool) -> Iterator[list[dict]]:
+    """`steps` as planned, then each new step list with 15 s more off one run step, until none can lose 15 s without
+    going under 30 s (a step already under 30 s stays). Which step: the smallest cut first (a step in a repeat group
+    loses 15 s per repeat), then the longest step, then the first. Walks, distance steps, names Cadence didn't write
+    and, with `keep_benchmark_step`, the benchmark's 5-minute steady step keep their length; heart-rate keys and names
+    stay, and the steps it reads are never changed."""
+    kept = _benchmark_step(steps, keep_benchmark_step)  # found once, then followed through each copy
+    while True:
+        yield steps
+        candidates = []  # (seconds cut, -step seconds, order, step); the order is unique, so steps are never compared
 
-    def collect(items: list[dict], repeats: int) -> None:
-        for item in items:
-            if "repeat" in item:
-                collect(item["steps"], repeats * item["repeat"])
-            elif _trimmable(item, kept) and _step_seconds(item) >= _MIN_TRIMMED_S + _TRIM_STEP_S:
-                candidates.append((_TRIM_STEP_S * repeats, -_step_seconds(item), len(candidates), item))
-    collect(steps, 1)
-    if not candidates:
-        return None
-    target = min(candidates)[-1]
+        def collect(items: list[dict], repeats: int) -> None:
+            for item in items:
+                if "repeat" in item:
+                    collect(item["steps"], repeats * item["repeat"])
+                elif _trimmable(item, kept) and _step_seconds(item) >= _MIN_TRIMMED_S + _TRIM_STEP_S:
+                    candidates.append((_TRIM_STEP_S * repeats, -_step_seconds(item), len(candidates), item))
+        collect(steps, 1)
+        if not candidates:
+            return
+        target, kept_copy = min(candidates)[-1], None
 
-    def trim(items: list[dict]) -> list[dict]:
-        return [{**item, "steps": trim(item["steps"])} if "repeat" in item
-                else {**item, "duration_minutes": (_step_seconds(item) - _TRIM_STEP_S) / 60}
-                if item is target else dict(item) for item in items]
-    return trim(steps)
+        def trim(items: list[dict]) -> list[dict]:
+            nonlocal kept_copy
+            result = []
+            for item in items:
+                if "repeat" in item:
+                    result.append({**item, "steps": trim(item["steps"])})
+                elif item is target:
+                    result.append({**item, "duration_minutes": (_step_seconds(item) - _TRIM_STEP_S) / 60})
+                else:
+                    result.append(dict(item))
+                    if item is kept:
+                        kept_copy = result[-1]
+            return result
+        steps, kept = trim(steps), kept_copy
 
 
 def _display_step(step: dict) -> dict:

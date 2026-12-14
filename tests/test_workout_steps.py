@@ -10,7 +10,7 @@ import copy
 import pytest
 
 from backend.workout_steps import (
-    block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate, step_blocks, trim_run_step,
+    block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate, run_step_trims, step_blocks,
 )
 from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, new_user, set_heart_rate
 
@@ -151,10 +151,13 @@ def _run(minutes, effort="Easy", **band):
     ([_walk(5), _run(0.5), _run(0.25), {"repeat": 3, "steps": [_run(0.5), _walk(1)]}], False, None),
     ([_walk(5), _run(5, "Steady"), _walk(5)], True, None),
 ])
-def test_trim_run_step_takes_15_seconds_off_one_run_step_keeping_walks_and_the_benchmark_step(
+def test_run_step_trims_takes_15_seconds_off_one_run_step_keeping_walks_and_the_benchmark_step(
         steps, keep_benchmark_step, expected):
 
     before = copy.deepcopy(steps)
 
-    assert trim_run_step(steps, keep_benchmark_step) == expected
+    trims = run_step_trims(steps, keep_benchmark_step)
+
+    assert next(trims) is steps  # as planned first
+    assert next(trims, None) == expected
     assert steps == before  # a new list: the saved steps it read are never changed

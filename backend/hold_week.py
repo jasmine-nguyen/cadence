@@ -31,7 +31,7 @@ from backend.planned_workouts import (
     week_level_of,
     whole_minutes,
 )
-from backend.workout_steps import BENCHMARK_SESSION_TYPE, round_minutes, run_step_minutes, trim_run_step
+from backend.workout_steps import BENCHMARK_SESSION_TYPE, round_minutes, run_step_minutes, run_step_trims
 
 REASON = "Next week held at this week's level in the app."
 
@@ -47,7 +47,7 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     count, and only `changeable_ids` with timed steps may shorten (the rest count at full length).
 
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
-    shortest steps still leave it over (or nothing ran this week).
+    shortest steps that keep each run's running above 0 minutes still leave it over (or nothing ran this week).
     """
     levels = [whole_minutes(row) for row in this_week]
     cap_week = week_level_of(levels)["week_total_run_min"]
@@ -74,27 +74,29 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
         for total, (sorted_lengths, chosen) in best.items():
             for minutes, run in lengths.items():
                 new_total = total + minutes
+                if new_total > cap_week:
+                    continue
                 key = tuple(sorted(sorted_lengths + (minutes,), reverse=True))
-                if new_total <= cap_week and (new_total not in reached or key < reached[new_total][0]):
+                if new_total not in reached or key < reached[new_total][0]:
                     reached[new_total] = (key, {**chosen, run_id: run})
         best = reached
     if not best:
         raise HoldWeekError("cant_hold")
     runs = best[max(best)][1]
     shortened = {run_id: runs[run_id] for run_id in planned if runs[run_id] != planned[run_id]}
-    if shortened and cap_run == 0:  # no running time this week: holding at 0 would cut every run to a token 30 s
-        raise HoldWeekError("cant_hold")
     return {"shortened": shortened, "already_held": not shortened}
 
 
 def _lengths(steps: list[dict], keep_benchmark_step: bool, cap_run: int) -> dict[int, list[dict]]:
     """Each whole running minute up to `cap_run` the run can be held at, from as planned down, with the fewest
-    15-second trims that reach it (a walk-run's trim is 15 s per repeat, so some minutes are skipped)."""
+    15-second trims that reach it (a walk-run's trim is 15 s per repeat, so some minutes are skipped). Never 0 for a
+    run planned with running in it: a run cut to 30-second steps that only round to 0 would be a token run."""
+    planned = round_minutes(run_step_minutes(steps))
     found = {}
-    while steps is not None:
-        if (minutes := round_minutes(run_step_minutes(steps))) <= cap_run:
-            found.setdefault(minutes, steps)
-        steps = trim_run_step(steps, keep_benchmark_step)
+    for trimmed in run_step_trims(steps, keep_benchmark_step):
+        minutes = round_minutes(run_step_minutes(trimmed))
+        if minutes <= cap_run and (minutes > 0 or planned == 0):
+            found.setdefault(minutes, trimmed)
     return found
 
 

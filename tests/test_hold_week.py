@@ -171,8 +171,9 @@ def _walk_run_row(row_id, repeat, run_minutes=1):
     # repeat (8 → 6) and the week ends at 22, not a step back to 18.
     ([_walk_run_row("a", 8), _walk_run_row("b", 8), _walk_run_row("c", 7)],
      [_walk_run_row("x", 8), _walk_run_row("y", 8), _walk_run_row("z", 8)], 22, None, [6]),
-    # Fits only once every run is at its 30-second steps: 13-min run → 0, 7 × 2 → 4, 8 × 1 → 4 (8 = this week's 8).
-    ([_row("a", 8)], [_row("e", 13), _walk_run_row("w7", 7, run_minutes=2), _walk_run_row("w8", 8)], 8, None, None),
+    # Fits only on the last cuts: 13-min run → 1 (its last whole minute), 7 × 2 → 4 and 8 × 1 → 4 at their 30-second
+    # steps (9 = this week's 9).
+    ([_row("a", 9)], [_row("e", 13), _walk_run_row("w7", 7, run_minutes=2), _walk_run_row("w8", 8)], 9, None, None),
     # 95 this week (longest 30), next week 22/28/22/30 (102): the longest runs take the 7-minute cut, longest first;
     # the 22-minute runs are already under the level and stay whole.
     ([_row("a", 20), _row("b", 25), _row("c", 20), _row("d", 30)],
@@ -209,16 +210,16 @@ def test_plan_hold_trims_the_longest_runs_in_15_second_steps_until_the_week_fits
 # run takes the cut.
 def test_plan_hold_leaves_a_run_that_cant_lose_a_whole_minute_untouched():
     # 8 min of strides (a step Cadence didn't write) + 3 × 45 s easy running = 10.25 → 10: trimming to 3 × 30 s still
-    # rounds to 10, so it stays as planned and the 3-minute run is cut instead.
+    # rounds to 10, so it stays as planned and the 3-minute run is cut to 1 instead.
     stuck = {"id": "s", "session_type": "easy_run", "status": "planned", "steps_json": json.dumps(
         [{"name": "Strides", "duration_minutes": 8},
          {"repeat": 3, "steps": [{"name": "Easy run", "duration_minutes": 0.75},
                                  {"name": "Easy walk", "duration_minutes": 1}]}])}
 
-    shortened = plan_hold([_row("a", 10)], [stuck, _row("n", 3)], {"s", "n"})["shortened"]
+    shortened = plan_hold([_row("a", 11)], [stuck, _row("n", 3)], {"s", "n"})["shortened"]
 
     assert set(shortened) == {"n"}
-    assert round(run_step_minutes(shortened["n"])) == 0
+    assert round(run_step_minutes(shortened["n"])) == 1
 
 
 @pytest.mark.parametrize("this_week, next_week, changeable", [
@@ -229,6 +230,8 @@ def test_plan_hold_leaves_a_run_that_cant_lose_a_whole_minute_untouched():
     ([_row("a", 20)], [_row("x", 15), _row("y", 15)], set()),
     # Its only changeable run at its 30-second steps still leaves it over: 9 fixed + an 8 × 1-min walk-run at 4 > 10.
     ([_row("a", 10)], [_row("f", 9), _walk_run_row("w", 8)], {"w"}),
+    # Only cutting the 3-minute run to a 30-second token run (0 whole minutes) would fit: refused instead.
+    ([_row("a", 10)], [_row("f", 10), _row("n", 3)], {"n"}),
 ])
 def test_plan_hold_refuses_a_week_that_cant_fit_even_at_its_shortest_steps(this_week, next_week, changeable):
     with pytest.raises(HoldWeekError) as refused:
