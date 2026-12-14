@@ -4,7 +4,6 @@ local date comes from her saved time zone."""
 
 import json
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -13,10 +12,9 @@ from backend.planned_workouts import parse_steps, week_level_of, whole_minutes
 from backend.workout_steps import flat_steps, run_step_minutes
 from tests.support.core_rows import WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan, set_timezone
 from tests.support.database import CountingDatabase, RacingDatabase
-from tests.support.fake_coros_api import walk_then_run_steps
+from tests.support.fake_coros_api import MELBOURNE, walk_then_run_steps
 
 MONDAY_10AM = WEEK_2_MONDAY_10AM
-MELBOURNE = ZoneInfo("Australia/Melbourne")
 BAND = {"intensity_low": 100, "intensity_high": 135}
 
 

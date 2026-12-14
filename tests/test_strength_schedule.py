@@ -2,7 +2,6 @@
 a week, placed on free days from the earliest change day on and removed from then on, checked in the database."""
 
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -14,8 +13,8 @@ from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
                                      set_timezone, strength_workout_row, workout_row)
 from tests.support.database import CountingDatabase
+from tests.support.fake_coros_api import MELBOURNE
 
-MELBOURNE = ZoneInfo("Australia/Melbourne")
 MONDAY_10AM = WEEK_2_MONDAY_10AM
 FIRST_DAY, LAST_DAY = "2026-12-08", "2026-12-27"  # the plan's last week ends Sunday 27 Dec
 WEEK_STARTS = [date(2026, 11, 30) + timedelta(weeks=week) for week in range(4)]

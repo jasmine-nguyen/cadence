@@ -31,7 +31,6 @@ from backend.planned_workouts import (
     week_level_of,
     whole_minutes,
 )
-from backend.user_time_zone import local_today
 from backend.workout_steps import BENCHMARK_SESSION_TYPE, round_minutes, run_step_minutes, run_step_trims
 
 REASON = "Next week held at this week's level in the app."
@@ -114,7 +113,7 @@ def hold_refusal(start: date, today: date, last_day: date) -> str | None:
 def hold_next_week(database: Database, user_id: str, now: datetime) -> dict:
     """Turn her active plan's next plan week into a hold week (`plan_hold`), saved in one batch.
 
-    `now` is the aware time; her local date comes from the time zone the plan read returns. Three database calls: the
+    `now` is the aware time; her local date comes with the plan read. Three database calls: the
     plan with her time zone and its refusals, the two weeks' runs, and the save. Raises HoldWeekError (nothing saved):
     `no_active_plan` (none, or paused), `plan_building`, `check_in_running`, `pace_change_running`, `not_started`,
     `last_week` (no next plan week), `cant_hold`, or `plan_changed` (the nightly check saved one of the runs
@@ -123,7 +122,7 @@ def hold_next_week(database: Database, user_id: str, now: datetime) -> dict:
     plan = read_plan_state(database, user_id, now)
     if code := busy_plan_refusal(plan):
         raise HoldWeekError(code)
-    today = local_today(plan["timezone"], now)
+    today = plan["today"]
     start = date.fromisoformat(plan["start_date"])
     if code := hold_refusal(start, today, plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])):
         raise HoldWeekError(code)

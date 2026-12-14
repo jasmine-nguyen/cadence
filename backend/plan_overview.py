@@ -23,6 +23,7 @@ from backend.planned_workouts import (
     read_plan_workouts,
 )
 from backend.strength_days import MARK_DONE_DAYS, read_strength_days, strength_reply
+from backend.user_time_zone import local_today
 
 # Older plans saved no week names: the phase stands in when one was saved.
 _PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
@@ -75,10 +76,12 @@ def read_coach_state(database: Database, user_id: str, now: datetime) -> dict:
 
 def read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
     """Her active plan (`read_active_plan`'s keys) with whether each coach job is running (`plan_building`,
-    `check_in_running`, `pace_change_running`), `last_run_day` and her saved `timezone`, in one read-only call, or None
-    without one."""
+    `check_in_running`, `pace_change_running`), `last_run_day` and `today` (her local date at `now`, from her saved time
+    zone), in one read-only call, or None without one."""
     state = read_coach_state(database, user_id, now)
-    return None if state["plan"] is None else dict(state["plan"], **state["jobs"], timezone=state["timezone"])
+    if state["plan"] is None:
+        return None
+    return dict(state["plan"], **state["jobs"], today=local_today(state["timezone"], now))
 
 
 def _read_last_run_day(database: Database, plan_id: str) -> str | None:

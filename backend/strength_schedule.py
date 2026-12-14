@@ -18,7 +18,6 @@ from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
-from backend.user_time_zone import local_today
 from backend.weekly_split import WeeklySplitError, check_weekly_split, is_session_minutes
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
@@ -145,7 +144,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     plan = read_plan_state(database, user_id, now)
     if plan is None:
         raise StrengthDaysError("no_active_plan")
-    today = local_today(plan["timezone"], now)
+    today = plan["today"]
     try:
         check_weekly_split(plan["days_per_week"], strength_days)
     except WeeklySplitError:
