@@ -1,21 +1,20 @@
-"""Seam: `hold_next_week(database, user_id, today, now)`: "This is too much" turns next plan week into a hold week
-(running minutes no more than this week's, no run longer than this week's longest), checked in the database."""
+"""Seam: `hold_next_week(database, user_id, now)`: "This is too much" turns next plan week into a hold week
+(running minutes no more than this week's, no run longer than this week's longest), checked in the database. Her
+local date comes from her saved time zone."""
 
 import json
-from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from backend.hold_week import HoldWeekError, hold_next_week, plan_hold
 from backend.planned_workouts import parse_steps, week_level_of, whole_minutes
 from backend.workout_steps import flat_steps, run_step_minutes
-from tests.support.core_rows import WEEK_2_MONDAY, WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan
-from tests.support.database import RacingDatabase
-from tests.support.fake_coros_api import walk_then_run_steps
+from tests.support.core_rows import WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan, set_timezone
+from tests.support.database import CountingDatabase, RacingDatabase
+from tests.support.fake_coros_api import MELBOURNE, walk_then_run_steps
 
-TODAY, MONDAY_10AM = WEEK_2_MONDAY, WEEK_2_MONDAY_10AM
-MELBOURNE = ZoneInfo("Australia/Melbourne")
+MONDAY_10AM = WEEK_2_MONDAY_10AM
 BAND = {"intensity_low": 100, "intensity_high": 135}
 
 
@@ -59,9 +58,11 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
     database = backend_db[0]
     user_id, plan_id = _seed(database)
     before = _rows(database, plan_id)
+    counting = CountingDatabase(database)
 
-    held = hold_next_week(database, user_id, TODAY, MONDAY_10AM)
+    held = hold_next_week(counting, user_id, MONDAY_10AM)
 
+    assert counting.calls == 3  # the plan with her time zone and its refusals, the two weeks' runs, the save
     # The 28 and 36 take the cut, longest first; the 22s are already under this week's level and stay whole.
     assert held == {"weekStart": "2026-12-14", "shortened": 2, "alreadyHeld": False}
     shortened_days = {"2026-12-16", "2026-12-18"}
@@ -88,7 +89,7 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
 
     # Pressed again: already at this week's level, nothing written.
     saved = _rows(database, plan_id)
-    assert hold_next_week(database, user_id, TODAY, MONDAY_10AM) == {
+    assert hold_next_week(database, user_id, MONDAY_10AM) == {
         "weekStart": "2026-12-14", "shortened": 0, "alreadyHeld": True}
     assert _rows(database, plan_id) == saved
 
@@ -98,7 +99,7 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
                                             if row["scheduled_date"] == "2026-12-18"))
     unchanged = _rows(database, other_plan)
     with pytest.raises(HoldWeekError) as refused:
-        hold_next_week(racing, other_user, TODAY, MONDAY_10AM)
+        hold_next_week(racing, other_user, MONDAY_10AM)
     assert refused.value.code == "plan_changed"
     assert [row for row in _rows(database, other_plan) if row["status"] == "replaced"] == []
     assert len(_rows(database, other_plan)) == len(unchanged)
@@ -108,17 +109,32 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
     not_started_user, _ = _seed(database, start_date="2026-12-14")
     last_week_user, _ = _seed(database)
     refusals = [
-        (not_started_user, TODAY, "not_started", lambda: None),
-        (last_week_user, date(2026, 12, 21), "last_week", lambda: None),
+        (not_started_user, MONDAY_10AM, "not_started", lambda: None),
+        (last_week_user, MONDAY_10AM + timedelta(weeks=2), "last_week", lambda: None),
     ]
-    refusals += [(user_id, TODAY, code, set_up)
+    refusals += [(user_id, MONDAY_10AM, code, set_up)
                  for code, set_up in busy_plan_refusals(database, user_id, plan_id, MONDAY_10AM)]
-    for who, today, code, set_up in refusals:
+    for who, now, code, set_up in refusals:
         set_up()
         with pytest.raises(HoldWeekError) as refused:
-            hold_next_week(database, who, today, MONDAY_10AM)
+            hold_next_week(database, who, now)
         assert refused.value.code == code
     assert _rows(database, plan_id) == saved
+
+
+# Her local date comes from her saved time zone: at 21:30 Sunday 13 Dec in Melbourne it's already 00:30 Monday 14 Dec
+# on Kiritimati (UTC+14), so "next week" there is the plan's last week, not the week of 14 Dec.
+@pytest.mark.parametrize("zone, week_start", [
+    ("Australia/Melbourne", "2026-12-14"), ("Pacific/Kiritimati", "2026-12-21")])
+def test_next_week_is_the_one_after_her_local_date_in_her_saved_time_zone(backend_db, zone, week_start):
+    database = backend_db[0]
+    user_id, _ = _seed(database)
+    set_timezone(database, user_id, zone)
+    now = datetime(2026, 12, 13, 21, 30, tzinfo=MELBOURNE)
+
+    held = hold_next_week(database, user_id, now)
+
+    assert (held["weekStart"], held["alreadyHeld"]) == (week_start, False)
 
 
 def _row(row_id, run_minutes, session_type="easy_run", status="planned"):
@@ -248,7 +264,7 @@ def test_from_22_00_next_mondays_run_stays_and_counts_while_the_later_ones_take_
     [kept] = [row for row in _rows(database, plan_id) if row["scheduled_date"] == "2026-12-14"]
     sunday_10_30pm = datetime(2026, 12, 13, 11, 30, tzinfo=timezone.utc)
 
-    held = hold_next_week(database, user_id, date(2026, 12, 13), sunday_10_30pm)
+    held = hold_next_week(database, user_id, sunday_10_30pm)
 
     assert held == {"weekStart": "2026-12-14", "shortened": 4, "alreadyHeld": False}
     next_week = _live(_rows(database, plan_id), "2026-12-14", "2026-12-20")
@@ -300,7 +316,7 @@ def test_every_shortened_run_already_on_the_watch_is_updated_by_the_next_sync(ba
     sync_calendar(database, SECRET_WITH_OLD_LOGINS, user_id, today)  # next week's runs in reach go on the watch
     ten_am = datetime.combine(today, datetime.min.time(), MELBOURNE).replace(hour=10)
 
-    assert hold_next_week(database, user_id, today, ten_am)["shortened"] == 1
+    assert hold_next_week(database, user_id, ten_am)["shortened"] == 1
     sync_calendar(database, SECRET_WITH_OLD_LOGINS, user_id, today)
 
     window = {(today + timedelta(days=offset)).isoformat() for offset in range(1, 8)}

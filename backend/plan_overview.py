@@ -23,6 +23,7 @@ from backend.planned_workouts import (
     read_plan_workouts,
 )
 from backend.strength_days import MARK_DONE_DAYS, read_strength_days, strength_reply
+from backend.user_time_zone import local_today
 
 # Older plans saved no week names: the phase stands in when one was saved.
 _PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
@@ -58,23 +59,27 @@ def coach_job_refusal(jobs: dict, codes) -> str | None:
 
 def read_coach_state(database: Database, user_id: str, now: datetime) -> dict:
     """{jobs: {code: running} for each of `COACH_JOBS`, plan: her active plan (`read_active_plan`'s keys plus
-    `last_run_day`) or None}, in one read-only call: every start path's check of which coach job is running. A job
-    past `STALE_AFTER` has stopped; it's left for `fail_stale_runs`."""
+    `last_run_day`) or None, today: her local date at `now` (from her saved `users.timezone`)}, in one read-only call:
+    every start path's check of which coach job is running. A job past `STALE_AFTER` has stopped; it's left for
+    `fail_stale_runs`."""
     job_sql = {code: running_job_sql(table, user_id, now) for code, table in COACH_JOBS.items()}
     # One row even without an active plan, so the job flags always come back.
     [row] = database.execute(
         f"SELECT {', '.join(f'{sql} AS {code}' for code, (sql, _) in job_sql.items())}, {ACTIVE_PLAN_COLUMNS},"
-        f" {last_run_day_sql('plans.id')} AS last_run_day FROM (SELECT 1) LEFT JOIN plans ON {ACTIVE_PLAN_WHERE}",
-        (*(arg for _, args in job_sql.values() for arg in args), user_id))
+        f" {last_run_day_sql('plans.id')} AS last_run_day, (SELECT timezone FROM users WHERE id = ?) AS timezone"
+        f" FROM (SELECT 1) LEFT JOIN plans ON {ACTIVE_PLAN_WHERE}",
+        (*(arg for _, args in job_sql.values() for arg in args), user_id, user_id))
     jobs = {code: bool(row.pop(code)) for code in COACH_JOBS}
-    return {"jobs": jobs, "plan": row if row["id"] is not None else None}
+    today = local_today(row.pop("timezone"), now)
+    return {"jobs": jobs, "plan": row if row["id"] is not None else None, "today": today}
 
 
 def read_plan_state(database: Database, user_id: str, now: datetime) -> dict | None:
     """Her active plan (`read_active_plan`'s keys) with whether each coach job is running (`plan_building`,
-    `check_in_running`, `pace_change_running`) and `last_run_day`, in one read-only call, or None without one."""
+    `check_in_running`, `pace_change_running`), `last_run_day` and `today` (`read_coach_state`'s), in one read-only
+    call, or None without one."""
     state = read_coach_state(database, user_id, now)
-    return None if state["plan"] is None else dict(state["plan"], **state["jobs"])
+    return None if state["plan"] is None else dict(state["plan"], **state["jobs"], today=state["today"])
 
 
 def _read_last_run_day(database: Database, plan_id: str) -> str | None:

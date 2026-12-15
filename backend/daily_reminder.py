@@ -11,13 +11,12 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend import db
 from backend.db import Database
 from backend.planned_workouts import pick_day_workout, planned_minutes, read_active_plan, read_day_workouts
+from backend.user_time_zone import user_zone
 
-DEFAULT_TIMEZONE = "Australia/Melbourne"  # the users table's default
 REMINDER_BODY = "Tap for why today"
 WINDOW = timedelta(minutes=15)  # the schedule's period: each reminder time falls in exactly one run's window
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
@@ -32,14 +31,6 @@ class PushError(Exception):
 
 class DeviceNotRegistered(PushError):
     """The token no longer reaches a phone (app deleted, notifications revoked): forget it."""
-
-
-def user_zone(timezone_name: str | None) -> ZoneInfo:
-    """Her time zone (Melbourne when unset or unknown)."""
-    try:
-        return ZoneInfo(timezone_name or DEFAULT_TIMEZONE)
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo(DEFAULT_TIMEZONE)
 
 
 def read_due_reminder(database: Database, user_id: str, now: datetime) -> dict | None:

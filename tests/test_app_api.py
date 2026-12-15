@@ -23,7 +23,7 @@ from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
 from tests.support.core_rows import plan_week_row, push_tokens
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
-from tests.support.core_rows import JAS_BANDS, set_heart_rate, user_row, workout_row
+from tests.support.core_rows import JAS_BANDS, set_heart_rate, set_timezone, user_row, workout_row
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
@@ -529,7 +529,7 @@ def test_today_with_an_unknown_time_zone_on_her_profile_uses_melbourne(backend_d
     database = backend_db[0]
     # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
-    database.execute("UPDATE users SET timezone = 'Not/AZone' WHERE id = ?", (sub,))
+    set_timezone(database, sub, "Not/AZone")
     database.execute(*plan_row(new_id(), sub))
 
     strip = _today(database, sub)["strip"]
@@ -696,7 +696,7 @@ def test_today_uses_her_saved_time_zone_for_her_date(backend_db, monkeypatch):
     # [A4] users.timezone decides her date: 14:30 UTC on Tue 24 Nov is still Tuesday in UTC.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
-    database.execute("UPDATE users SET timezone = 'UTC' WHERE id = ?", (sub,))
+    set_timezone(database, sub, "UTC")
     database.execute(*plan_row(new_id(), sub))
 
     body = _today(database, sub)
