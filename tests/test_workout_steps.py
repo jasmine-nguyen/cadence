@@ -171,7 +171,7 @@ def test_run_step_trims_takes_15_seconds_off_one_run_step_keeping_walks_and_the_
 
 
 def test_run_step_trims_keeps_a_benchmark_to_one_5_minute_effort_through_every_trim_until_none_is_left():
-    # [A1] Longer steady steps (single and repeated) shrink past many trims, never onto 5:00; the rest trims on.
+    # Longer steady steps (single and repeated) shrink past many trims, never onto 5:00; the rest trims on.
     steps = [_walk(5), _run(6, "Steady"), _run(5, "Steady"), {"repeat": 2, "steps": [_run(5.5, "Steady"), _walk(1)]},
              _run(3), _walk(5)]
 
