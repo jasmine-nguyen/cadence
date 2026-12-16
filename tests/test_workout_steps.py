@@ -10,7 +10,8 @@ import copy
 import pytest
 
 from backend.workout_steps import (
-    block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate, run_step_trims, step_blocks,
+    benchmark_effort_index, block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate,
+    run_step_trims, step_blocks,
 )
 from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, new_user, set_heart_rate
 
@@ -167,3 +168,15 @@ def test_run_step_trims_takes_15_seconds_off_one_run_step_keeping_walks_and_the_
     assert next(trims) is steps  # as planned first
     assert next(trims, None) == expected
     assert steps == before  # a new list: the saved steps it read are never changed
+
+
+def test_run_step_trims_keeps_a_benchmark_to_one_5_minute_effort_through_every_trim_until_none_is_left():
+    # [A1] Longer steady steps (single and repeated) shrink past many trims, never onto 5:00; the rest trims on.
+    steps = [_walk(5), _run(6, "Steady"), _run(5, "Steady"), {"repeat": 2, "steps": [_run(5.5, "Steady"), _walk(1)]},
+             _run(3), _walk(5)]
+
+    trims = list(run_step_trims(steps, True))
+
+    assert all(benchmark_effort_index(trimmed) == 2 for trimmed in trims)
+    assert trims[-1] == [_walk(5), _run(5.25, "Steady"), _run(5, "Steady"),
+                         {"repeat": 2, "steps": [_run(5.25, "Steady"), _walk(1)]}, _run(0.5), _walk(5)]
