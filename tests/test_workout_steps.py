@@ -150,6 +150,12 @@ def _run(minutes, effort="Easy", **band):
     # Nothing can lose 15 s without going under 30 s (a step already under 30 s stays): None.
     ([_walk(5), _run(0.5), _run(0.25), {"repeat": 3, "steps": [_run(0.5), _walk(1)]}], False, None),
     ([_walk(5), _run(5, "Steady"), _walk(5)], True, None),
+    # A second steady step is never trimmed onto 5:00: that would leave the benchmark two 5-minute efforts, no result.
+    ([_walk(5), _run(4), _run(5.25, "Steady"), _run(5, "Steady"), _walk(5)], True,
+     [_walk(5), _run(3.75), _run(5.25, "Steady"), _run(5, "Steady"), _walk(5)]),
+    ([_walk(5), _run(5.25, "Steady"), _run(5, "Steady"), _walk(5)], True, None),
+    ([_walk(5), _run(4), _run(5.25, "Steady"), _run(5, "Steady"), _walk(5)], False,
+     [_walk(5), _run(4), _run(5, "Steady"), _run(5, "Steady"), _walk(5)]),
 ])
 def test_run_step_trims_takes_15_seconds_off_one_run_step_keeping_walks_and_the_benchmark_step(
         steps, keep_benchmark_step, expected):

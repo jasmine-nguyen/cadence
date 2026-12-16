@@ -110,10 +110,17 @@ def is_benchmark_effort_step(step: dict) -> bool:
     return step.get("name") == BENCHMARK_EFFORT_STEP_NAME and step.get("duration_minutes") == BENCHMARK_EFFORT_S / 60
 
 
+def benchmark_effort_index(steps: list[dict]) -> int | None:
+    """The place of the single 5-minute steady step among `flat_steps(steps)`, or None unless exactly one: the
+    benchmark result's rule."""
+    efforts = [i for i, step in enumerate(flat_steps(steps)) if is_benchmark_effort_step(step)]
+    return efforts[0] if len(efforts) == 1 else None
+
+
 def _benchmark_step(steps: list[dict], keep_benchmark_step: bool) -> dict | None:
     """The benchmark's single 5-minute steady step when it's kept, else None (it may sit in a repeat group)."""
-    found = [step for step in flat_steps(steps) if is_benchmark_effort_step(step)] if keep_benchmark_step else []
-    return found[0] if len(found) == 1 else None
+    index = benchmark_effort_index(steps) if keep_benchmark_step else None
+    return None if index is None else flat_steps(steps)[index]
 
 
 def _trimmable(step: dict, kept: dict | None) -> bool:
@@ -131,8 +138,9 @@ def run_step_trims(steps: list[dict], keep_benchmark_step: bool) -> Iterator[lis
     """`steps` as planned, then each new step list with 15 s more off one run step, until none can lose 15 s without
     going under 30 s (a step already under 30 s stays). Which step: the smallest cut first (a step in a repeat group
     loses 15 s per repeat), then the longest step, then the first. Walks, distance steps, names Cadence didn't write
-    and, with `keep_benchmark_step`, the benchmark's 5-minute steady step keep their length; heart-rate keys and names
-    stay, and the steps it reads are never changed."""
+    and, with `keep_benchmark_step`, the benchmark's 5-minute steady step keep their length, and a benchmark never
+    loses its single 5-minute steady step to another step trimmed onto 5:00; heart-rate keys and names stay, and the
+    steps it reads are never changed."""
     kept = _benchmark_step(steps, keep_benchmark_step)  # found once, then followed through each copy
     while True:
         yield steps
@@ -147,14 +155,14 @@ def run_step_trims(steps: list[dict], keep_benchmark_step: bool) -> Iterator[lis
         collect(steps, 1)
         if not candidates:
             return
-        target, kept_copy = min(candidates)[-1], None
+        kept_copy = None
 
-        def trim(items: list[dict]) -> list[dict]:
+        def trim(items: list[dict], target: dict) -> list[dict]:
             nonlocal kept_copy
             result = []
             for item in items:
                 if "repeat" in item:
-                    result.append({**item, "steps": trim(item["steps"])})
+                    result.append({**item, "steps": trim(item["steps"], target)})
                 elif item is target:
                     result.append({**item, "duration_minutes": (_step_seconds(item) - _TRIM_STEP_S) / 60})
                 else:
@@ -162,7 +170,14 @@ def run_step_trims(steps: list[dict], keep_benchmark_step: bool) -> Iterator[lis
                     if item is kept:
                         kept_copy = result[-1]
             return result
-        steps, kept = trim(steps), kept_copy
+        for candidate in sorted(candidates):
+            kept_copy = None
+            trimmed = trim(steps, candidate[-1])
+            if kept is None or benchmark_effort_index(trimmed) is not None:
+                break
+        else:
+            return
+        steps, kept = trimmed, kept_copy
 
 
 def _display_step(step: dict) -> dict:
