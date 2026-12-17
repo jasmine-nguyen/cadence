@@ -24,6 +24,7 @@ from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_re
 from tests.support.core_rows import plan_week_row, push_tokens
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
 from tests.support.core_rows import JAS_BANDS, set_heart_rate, set_timezone, user_row, workout_row
+from tests.support.database import CountingDatabase
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
@@ -2913,8 +2914,8 @@ def test_two_missed_runs_in_a_row_bring_up_the_check_in_which_she_can_dismiss_or
     ])
     started = []
 
-    def call(method, path, body=None):
-        return handle_request(database, method, path, _claims(sub), body, INVITED, start_check_in=started.append)
+    def call(method, path, body=None, on=database):
+        return handle_request(on, method, path, _claims(sub), body, INVITED, start_check_in=started.append)
 
     assert _today(database, sub)["checkIn"] == {"due": True, "missedInARow": 2}
 
@@ -2939,8 +2940,12 @@ def test_two_missed_runs_in_a_row_bring_up_the_check_in_which_she_can_dismiss_or
     assert database.execute("SELECT id FROM check_ins WHERE status = 'running'") == []
     database.execute("DELETE FROM adjustments WHERE user_id = ?", (sub,))
 
-    first = call("POST", CHECK_IN, {"reason": "injury"})
+    counting = CountingDatabase(database)
+    first = call("POST", CHECK_IN, {"reason": "injury"}, on=counting)
     assert first.status == 202
+    # ending stopped check-ins, the plan with every job's flag, the misses (last check-in, runs outside the plan, the
+    # plan's runs), already adjusted today, the insert that returns its id: the route reads nothing more
+    assert counting.calls == 7
     assert first.body == {"id": first.body["id"], "status": "running"}
     assert started == [first.body["id"]]
 
@@ -3574,8 +3579,8 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     database.batch(rows)
     started = []
 
-    def call(body, starter=started.append):
-        return handle_request(database, "POST", STRENGTH_DAYS, _claims(sub), body, INVITED,
+    def call(body, starter=started.append, on=database):
+        return handle_request(on, "POST", STRENGTH_DAYS, _claims(sub), body, INVITED,
                               start_strength_fill=starter)
 
     for body in ({"strengthDays": "2-secret"}, {"strengthDays": True}, {"strengthDays": 1.5}, {}, None,
@@ -3591,9 +3596,12 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     plan_generation_runs.finish_run(database, build_id, "done", monday_10am)
     assert started == []
 
-    saved = call({"strengthDays": 1})
+    counting = CountingDatabase(database)
+    saved = call({"strengthDays": 1}, on=counting)
 
     assert saved.status == 200
+    # the plan with her time zone and its refusals, its runs and strength days, the save: the route reads nothing more
+    assert counting.calls == 3
     assert saved.body == {"strengthDaysPerWeek": 1, "strengthSessionMinutes": 30, "strengthChange": {
         "added": 3, "removed": 0, "weeksShort": 0, "firstDay": "2026-12-08", "lengthChanged": False,
         "exercisesPending": True}}
@@ -3633,8 +3641,8 @@ def test_a_pace_change_starts_the_coach_in_the_background_and_refuses_check_ins_
     store_logins_from(database, STORED_LOGIN_KEYS, sub)
     started = []
 
-    def call(method, path, body=None):
-        return handle_request(database, method, path, _claims(sub), body, INVITED, start_pace_change=started.append)
+    def call(method, path, body=None, on=database):
+        return handle_request(on, method, path, _claims(sub), body, INVITED, start_pace_change=started.append)
 
     for body in ({"progression": "sprint-secret", "maxRunMin": 30}, {"progression": "habit", "maxRunMin": 15},
                  {"progression": "habit", "maxRunMin": True}, {"maxRunMin": 30}, None):
@@ -3644,8 +3652,12 @@ def test_a_pace_change_starts_the_coach_in_the_background_and_refuses_check_ins_
     assert (unchanged.status, unchanged.body["code"]) == (409, "unchanged")
     assert started == []
 
-    first = call("POST", PLAN_PACE, {"progression": "habit", "maxRunMin": 40})
+    counting = CountingDatabase(database)
+    first = call("POST", PLAN_PACE, {"progression": "habit", "maxRunMin": 40}, on=counting)
     assert first.status == 202
+    # ending stopped jobs, the plan with every job's flag and its last run day, already adjusted today, a planned run
+    # ahead, the insert that returns its id, quieting the ease offer
+    assert counting.calls == 6
     assert first.body == {"id": first.body["id"], "status": "running"}
     assert started == [first.body["id"]]
     status = call("GET", PLAN_PACE)
@@ -3761,10 +3773,13 @@ def test_post_plan_hold_week_replies_with_the_hold_and_when_the_watch_catches_up
     plan_id, _, rows = _four_week_plan_from_30_nov(sub, minutes=(20, 30, 30))
     database.batch(rows)
 
-    held = handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
+    counting = CountingDatabase(database)
+    held = handle_request(counting, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
 
     assert (held.status, held.body) == (200, {"holdWeek": {"weekStart": "2026-12-14", "shortened": 1,
                                                            "alreadyHeld": False}, "watchUpdate": "tonight"})
+    # the plan with her time zone and its refusals, the two weeks' runs, the save, quieting the ease offer
+    assert counting.calls == 4
     database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (plan_id,))
     refused = handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED)
     assert (refused.status, refused.body) == (409, {"error": "can't hold next week", "code": "no_active_plan"})
