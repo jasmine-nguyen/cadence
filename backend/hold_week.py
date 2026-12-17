@@ -4,8 +4,9 @@ growing for one week without changing its whole pace.
 Next week's running minutes (walks left out, `run_step_minutes`) become no more than this week's, and no run longer
 than this week's longest. This week's level is every one of its runs at its planned length, skipped and missed ones
 too, so pressing twice gives the same answer. Next week's still-planned runs from the earliest change day on are
-shortened (run steps only: warm-ups, cool-downs, walks and the benchmark's 5-minute steady step keep their length),
-never removed; its days and kinds of run stay. Later weeks are untouched. Plain code, no Claude (ADR-009).
+shortened (run steps only: warm-ups, cool-downs, walks and the benchmark's 5-minute steady step keep their length,
+and no other steady step is trimmed onto 5:00), never removed; its days and kinds of run stay. Later weeks are
+untouched. Plain code, no Claude (ADR-009).
 
 Saved like every plan change: the old rows become 'replaced' and copies carry one 'app_edit' 'fatigue' adjustment,
 all or nothing (`replace_all_or_fail`), so a run the nightly check saves meanwhile is never changed.

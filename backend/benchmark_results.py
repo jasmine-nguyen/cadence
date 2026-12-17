@@ -27,7 +27,7 @@ from backend.db import Database, backend_name, connect
 from backend.planned_workouts import parse_steps
 from backend.secrets import get_secrets
 from backend.workout_comparison import DayComparison
-from backend.workout_steps import BENCHMARK_EFFORT_S, BENCHMARK_SESSION_TYPE, flat_steps, is_benchmark_effort_step
+from backend.workout_steps import BENCHMARK_EFFORT_S, BENCHMARK_SESSION_TYPE, benchmark_effort_index, flat_steps
 
 LAP_TOLERANCE_S = 2  # a watch lap closes a second or two either side of the step's end
 
@@ -62,9 +62,8 @@ def _effort_index(steps_json) -> tuple[int, int] | None:
     parsed = parse_steps(steps_json)
     if parsed is None:
         return None
-    flat = flat_steps(parsed[0])
-    efforts = [i for i, step in enumerate(flat) if is_benchmark_effort_step(step)]
-    return (efforts[0], len(flat)) if len(efforts) == 1 else None
+    index = benchmark_effort_index(parsed[0])
+    return None if index is None else (index, len(flat_steps(parsed[0])))
 
 
 def benchmark_distance_m(lap_groups: list[dict], steps_json) -> int | None:
