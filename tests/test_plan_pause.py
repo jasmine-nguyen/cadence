@@ -472,11 +472,13 @@ def test_the_earliest_change_day_is_the_resume_day_but_never_before_tomorrow_in_
         ("2026-11-09", False, "2026-11-21", None, None),
         (None, True, "2026-11-20", None, {"days_off": 52, "first_run_back": "2026-11-22"}),
         ("2026-10-25", True, "2026-11-22", None, None),
-        ("2026-10-25", True, "2026-11-20", "nightly", None),
-        ("2026-10-25", True, "2026-11-20", "check_in", None),
+        ("2026-10-25", True, "2026-11-20", ("nightly", True), None),
+        ("2026-10-25", True, "2026-11-20", ("check_in", True), None),
+        ("2026-10-25", True, "2026-11-20", ("nightly", False), {"days_off": 28, "first_run_back": "2026-11-22"}),
     ],
     ids=["28 days without a run", "14 days, a one-off run during the pause", "13 days", "no run: from the plan start",
-         "the night of the first run back", "the coach already eased it", "a check-in already changed it"],
+         "the night of the first run back", "the coach already eased it", "a check-in already changed it",
+         "a plain-code move of a missed run isn't the coach"],
 )
 def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_until_the_coach_acts(
     backend_db, last_run, plan_run, night, coach_source, expected
@@ -491,9 +493,10 @@ def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_
     if last_run:
         database.batch([workout_row(user_id, plan_id if plan_run else None, day=last_run, status="done")])
     resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
-    if coach_source:  # the coach's own `pause`-kind change, a minute after the resume: never taken for the resume
+    if coach_source:  # a nightly or check-in change a minute after the resume (`pause` kind: never taken for it)
+        source, used_ai = coach_source
         later = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(timespec="seconds")
-        database.batch([adjustment_insert(new_id(), user_id, plan_id, coach_source, "pause", "Eased.", True, later)])
+        database.batch([adjustment_insert(new_id(), user_id, plan_id, source, "pause", "Eased.", used_ai, later)])
 
     assert read_return_from_break(database, user_id, date.fromisoformat(night)) == expected
 

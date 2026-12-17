@@ -8,12 +8,15 @@ without splits), saves a done benchmark's 5-minute distance (`save_benchmark_res
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
-never printed), and decides whether the planner is needed (a Sunday, a missed run, a plan run she skipped today in the app,
+never printed), and decides whether the planner is needed (a Sunday, a plan run done only partly, an unplanned run,
 poor recovery with a hard session, benchmark or long run in the next 3 days, late luteal or her period's first days
 with a hard session or benchmark in the next 3 days), or a night
 before her first run back from a resume after 14+ days without a run
 (`read_return_from_break`). On a flagged night with an active plan it
-asks the planner and saves its checked changes (not again once it changed the plan that night). Every night then syncs the COROS
+asks the planner and saves its checked changes (not again once it changed the plan that night). A missed run, or a
+plan run she skipped today, never flags the night on its own: on an unflagged night with an active plan, plain code
+lets it go or moves a key run within its plan week (`handle_missed_run`; the skip reason is never printed); on a
+flagged night the planner sees it as before. Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
 COROS login, so this is where the watch catches up). A paused night never asks the planner; the night a return
@@ -45,6 +48,7 @@ from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_c
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import cycle_needs_coach, read_period_starts, summarise_cycle
+from backend.missed_run_moves import handle_missed_run
 from backend.plan_adjustment import PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
 from backend.planned_workouts import finish_past_plan, read_day_workouts, read_skipped_workouts
@@ -140,8 +144,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         recovery = summarise_recovery(daily_signals, today)  # never printed: health data
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
-        # Added runs (plan_id NULL) are removed by skipping and the coach never sees them: only plan runs flag.
-        flagged = needs_planner(comparison, today, skipped_today=any(row["plan_id"] is not None for row in skipped),
+        flagged = needs_planner(comparison, today,
                                 poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery),
                                 period_ease=cycle_needs_coach(database, user_id, today, cycle))
         result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
@@ -167,7 +170,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         elif pause.paused:
             print("run_nightly: no planner call")
         elif not result.needs_planner:
-            print("run_nightly: everything matches, no planner call")
+            _handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle, result, practice)
         if result.needs_planner and practice:
             _preview_planner(database, user_id)
         elif result.needs_planner:
@@ -204,6 +207,29 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     if push_failure:
         raise push_failure
     return result
+
+
+def _handle_missed_run(database: Database, user_id: str, today: date, comparison: DayComparison, skipped: list[dict],
+                       recovery: dict, cycle: dict | None, result: NightlyResult, practice: bool) -> None:
+    """Today's missed or skipped plan run on an unflagged night, in plain code, and its one line: never the skip
+    reason, recovery or cycle, so a let-go line doesn't say why."""
+    outcome = handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle,
+                                datetime.now(MELBOURNE), dry_run=practice)
+    run = f"{outcome.status} run"
+    if outcome.action == "none":
+        print("run_nightly: everything matches, no planner call")
+    elif outcome.action == "let_go":
+        print(f"run_nightly: {'would let the ' + run + ' go' if practice else run + ' let go'}, no planner call")
+    elif outcome.action == "no_day":
+        print(f"run_nightly: {outcome.status} key run has no day left this week,"
+              f" {'would let it go' if practice else 'let go'}, no planner call")
+    elif outcome.action == "changed_meanwhile":
+        print("run_nightly: the plan changed meanwhile; nothing saved")
+    else:
+        verb = "would move" if practice else "moved"
+        print(f"run_nightly: {outcome.status} key run {verb} {outcome.from_date} → {outcome.to_date}, no planner call")
+        if not practice:
+            result.changes = 1
 
 
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,

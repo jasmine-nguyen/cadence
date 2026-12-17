@@ -479,6 +479,12 @@ def not_adjusted_tonight_guard(user_id: str, now: datetime) -> tuple[str, tuple]
     return _fails_if_adjusted_since(user_id, dict.fromkeys(_DAYTIME_SOURCES, _melbourne_midnight(now)))
 
 
+def nightly_not_adjusted_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
+    """`nightly_adjusted_tonight` inside a nightly save's batch: put it first, and it rolls the batch back when the
+    nightly check already saved an adjustment since Melbourne midnight of `now`'s day (a rerun, or two at once)."""
+    return _fails_if_adjusted_since(user_id, {"nightly": _melbourne_midnight(now)})
+
+
 def _melbourne_midnight(now: datetime) -> datetime:
     return datetime.combine(now.astimezone(MELBOURNE).date(), time.min, tzinfo=MELBOURNE)
 

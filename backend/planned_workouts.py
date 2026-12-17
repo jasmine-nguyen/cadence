@@ -240,6 +240,25 @@ def fail_batch_if_exists(user_id: str, plan_id: str, exists_sql: str, params: tu
             (str(uuid.uuid4()), user_id, plan_id, *params))
 
 
+# A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped plan run:
+# no run may be moved there. The one-live-workout-per-day index covers only planned and done plan rows.
+_TAKEN_DAY_WHERE = ("user_id = ? AND scheduled_date BETWEEN ? AND ?"
+                    " AND (status IN ('planned', 'done') OR (plan_id IS NOT NULL AND status IN ('missed', 'skipped')))")
+
+
+def read_taken_days(database: Database, user_id: str, first_day: str, last_day: str) -> set[str]:
+    """The days (ISO) from first_day to last_day no run may be moved to (`_TAKEN_DAY_WHERE`)."""
+    return {row["scheduled_date"] for row in database.execute(
+        f"SELECT scheduled_date FROM workouts WHERE {_TAKEN_DAY_WHERE}", (user_id, first_day, last_day))}
+
+
+def fail_batch_if_day_taken(user_id: str, plan_id: str, day: str) -> tuple[str, tuple]:
+    """A statement that fails its whole `database.batch` when `day` (ISO) is taken (`_TAKEN_DAY_WHERE`), through
+    `fail_batch_if_exists`."""
+    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM workouts WHERE {_TAKEN_DAY_WHERE}",
+                                (user_id, day, day))
+
+
 def plan_week_upsert(plan_id: str, week: dict) -> tuple[str, tuple]:
     """Save one of a planner reply's week names (`week`, `title`, `phase`, `deload`, `focus`), replacing the saved one."""
     return ("INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)"
@@ -421,9 +440,10 @@ def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: st
 
 
 def save_app_change(database: Database, statements: list[tuple[str, tuple]], adjustment_id: str,
-                    new_days: dict[str, str]) -> bool:
+                    new_days: dict[str, str], old_statuses: tuple[str, ...] = ("replaced",)) -> bool:
     """Run an app change's `replace_all_or_fail` batch: whether it saved. `new_days` maps each replaced workout id to
-    the day (ISO) its copy under `adjustment_id` lands on.
+    the day (ISO) its copy under `adjustment_id` lands on; each old row must read back in one of `old_statuses` (a
+    missed or skipped run the nightly check moves keeps its status).
 
     False when a row changed under it (the batch rolled back) or the rows don't read back as saved. A TursoError with
     no clear answer (e.g. the reply was lost) counts as saved only if the adjustment is there; else it's raised.
@@ -443,7 +463,7 @@ def save_app_change(database: Database, statements: list[tuple[str, tuple]], adj
         rows = database.execute(*read_back)
     old = [row for row in rows if row["is_old"]]
     copies = [row["scheduled_date"] for row in rows if not row["is_old"]]
-    return (len(old) == len(new_days) and all(row["status"] == "replaced" for row in old)
+    return (len(old) == len(new_days) and all(row["status"] in old_statuses for row in old)
             and sorted(copies) == sorted(new_days.values()))
 
 

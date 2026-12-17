@@ -476,12 +476,19 @@ and the night still reports the earlier one.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
-- **Planner:** needed on Sundays, or when anything is partial or missed, an
-  unplanned run was done, or she skipped today's run in the app (the `saved:` line adds
-  `, N skipped`; never the reason), or with poor recovery when the active plan holds an intervals,
+- **Planner:** needed on Sundays, or when a plan run is partial, an
+  unplanned run was done, or with poor recovery when the active plan holds an intervals,
   fartlek, benchmark or long run in the next 3 days (no reason printed). Unplanned walks and strength
   are listed but don't trigger it.
-  Otherwise it prints `run_nightly: everything matches, no planner call`.
+  A missed plan run, or one she skipped today in the app (the `saved:` line adds `, N skipped`; never the
+  reason), never asks it on its own. On a night that doesn't ask, plain code handles it
+  (`missed_run_moves.py`): an easy run is let go, a key run missed or skipped as too busy moves to the first
+  free day later in its plan week that keeps the week's rules (from tomorrow, outside poor recovery's or her cycle's
+  easy days), any other skip is let go. It prints one line, never the reason or why it was let go:
+  `run_nightly: missed run let go, no planner call`, `run_nightly: missed key run moved <from> → <to>, no planner
+  call`, `run_nightly: missed key run has no day left this week, let go, no planner call` or
+  `run_nightly: the plan changed meanwhile; nothing saved` (`skipped` for a skip; `would …` in a practice run).
+  With nothing to handle it prints `run_nightly: everything matches, no planner call`.
   The coach's save is all or nothing: a run she skipped or moved in the app while it answered (or moved onto a day it uses) wins,
   nothing is saved (`run_nightly: the plan changed while the coach answered; nothing saved`, or
   `run_nightly: the plan was paused while the coach answered; nothing saved`) and the watch still syncs.

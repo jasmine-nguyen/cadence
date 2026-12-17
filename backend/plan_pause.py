@@ -243,9 +243,9 @@ def read_return_from_break(database: Database, user_id: str, today: date) -> dic
     if first["day"] is None or today.isoformat() >= first["day"]:
         return None
     if database.execute(
-            "SELECT id FROM adjustments WHERE plan_id = ? AND source IN ('nightly', 'check_in') AND created_at > ?"
-            " LIMIT 1", (plan["id"], resume["created_at"])):
-        return None  # the coach has already acted
+            "SELECT id FROM adjustments WHERE plan_id = ? AND source IN ('nightly', 'check_in') AND used_ai = 1"
+            " AND created_at > ? LIMIT 1", (plan["id"], resume["created_at"])):
+        return None  # the coach has already acted (a plain-code move of a missed run isn't the coach)
     [last] = database.execute(
         "SELECT MAX(scheduled_date) AS day FROM workouts WHERE user_id = ? AND status = 'done' AND scheduled_date < ?",
         (user_id, first["day"]))

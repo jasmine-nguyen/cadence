@@ -185,7 +185,8 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
         database,
         dict(day=day, workout_id="easy", steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
              coros_name="Cadence · Easy run · 30 min"),
-        dict(day=day, workout_id="skipped", status="skipped", skip_reason="too-busy", planned_duration_s=2400),
+        # Not up to it: plain code lets it go, so no moved copy joins the saved results.
+        dict(day=day, workout_id="skipped", status="skipped", skip_reason="not-up-to-it", planned_duration_s=2400),
     )
     database.batch([  # ad-hoc rows: one plan workout per day is live at a time
         workout_row(user_id, None, day=day, workout_id="tempo", planned_duration_s=2400,
@@ -211,7 +212,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
         "strides": ("missed", None, None, None, None),
         "skipped": ("skipped", None, None, None, None),
     }, backend_name
-    assert database.execute("SELECT skip_reason FROM workouts WHERE id = 'skipped'")[0]["skip_reason"] == "too-busy"
+    assert database.execute("SELECT skip_reason FROM workouts WHERE id = 'skipped'")[0]["skip_reason"] == "not-up-to-it"
 
     # Running it again on the same data gives the same rows and the same decision.
     second = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
@@ -915,18 +916,28 @@ MOVED_REASON = change("move")["reason"]
 
 
 def _missed_today_and_a_run_in_three_days(database):
-    """Today's 30-min easy run is on the watch but was never started (missed); another waits 3 days out. The plan
-    started a week ago, so today begins a plan week and the next 6 days are all in it, whatever today's weekday."""
+    """Today's 30-min easy run is on the watch but was never started (missed); a long easy run waits 3 days out. The
+    plan started a week ago, so today begins a plan week and the next 6 days are all in it, whatever today's weekday.
+    A miss alone no longer asks the coach: the last 3 nights' low HRV (from COROS, and saved on earlier nights for a
+    failed read) with that long run ahead does, and the coach still sees today's miss."""
+    from backend.recovery_signals import save_daily_signals
+
     steps = json.dumps(easy_run_steps(30))
     user_id, plan_id = seed_user_with_plan(
         database,
         dict(day=melbourne_day(0), workout_id="today", title="Easy run", steps_json=steps, planned_duration_s=1800,
              session_type="easy_run", coros_name="Cadence · Easy run · 30 min"),
         dict(day=melbourne_day(3), workout_id="later", title="Easy run", steps_json=steps, planned_duration_s=1800,
-             session_type="easy_run"),
+             session_type="long_easy_run"),
         start_date=melbourne_day(-7),
     )
+    today = melbourne_today()
+    save_daily_signals(database, user_id, [
+        {"date": (today - timedelta(days=back)).isoformat(), "sleep_hrv": 21.3, "hrv_baseline": 30.4}
+        for back in (2, 1, 0)], datetime.now(MELBOURNE))
     coros = FakeCorosCalendar()
+    coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
+                           for index, values in enumerate([{}] * 4 + [_POOR_HRV] * 3)]
     coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)
     return user_id, plan_id, coros
 
@@ -1111,6 +1122,111 @@ def test_a_practice_run_on_a_missed_run_night_prints_every_change_but_saves_noth
     assert out[0] == "PRACTICE RUN: nothing is saved and COROS isn't changed"
     assert _all_rows(database) == before
     assert (coros.add_calls, coros.remove_calls, coros.calls) == ([], [], [])
+
+
+_INTERVALS_30 = dict(title="Intervals", session_type="intervals", planned_duration_s=1800,
+                     steps_json=json.dumps(easy_run_steps(30)))
+_EASY_30 = dict(title="Easy run", session_type="easy_run", planned_duration_s=1800,
+                steps_json=json.dumps(easy_run_steps(30)))
+_EASY_45 = dict(title="Easy run", session_type="easy_run", planned_duration_s=2700,
+                steps_json=json.dumps(easy_run_steps(45)))
+_MISSED = dict(status="planned")  # on the watch, never started: the night saves it missed
+MISSED_OR_SKIPPED_NIGHTS = {
+    # (today's plan run, extra plan runs as {days ahead: run}, a skip 3 days ago's reason (None: no such skip),
+    #  poor recovery, the day it moves to (None: let go), the adjustment's kind)
+    "missed_intervals_move_to_tomorrow": (dict(_INTERVALS_30, **_MISSED), {}, None, False, 1, "missed"),
+    "too_busy_skip_of_intervals_moves_like_a_miss": (
+        dict(_INTERVALS_30, status="skipped", skip_reason="too-busy"), {}, None, False, 1, "skip"),
+    "injury_skip_of_intervals_is_let_go": (
+        dict(_INTERVALS_30, status="skipped", skip_reason="injury"), {}, None, False, None, None),
+    "not_up_to_it_skip_of_intervals_is_let_go": (
+        dict(_INTERVALS_30, status="skipped", skip_reason="not-up-to-it"), {}, None, False, None, None),
+    "skip_with_no_reason_is_let_go": (
+        dict(_INTERVALS_30, status="skipped", skip_reason=None), {}, None, False, None, None),
+    "missed_easy_run_shorter_than_the_weeks_longest_is_let_go": (dict(_EASY_30, **_MISSED), {}, None, False,
+                                                                 None, None),
+    "missed_easy_run_tied_for_the_weeks_longest_is_key": (dict(_EASY_45, **_MISSED), {}, None, False, 1, "missed"),
+    "days_that_make_three_runs_in_a_row_are_passed_over": (
+        dict(_INTERVALS_30, **_MISSED), {2: dict(_EASY_30, title="Short run")}, None, False, 5, "missed"),
+    "poor_recovery_keeps_its_easy_days_free": (dict(_INTERVALS_30, **_MISSED), {}, None, True, 4, "missed"),
+    "a_key_run_after_a_recent_injury_skip_is_let_go": (
+        dict(_INTERVALS_30, **_MISSED), {}, "injury", False, None, None),
+}
+
+
+@pytest.mark.parametrize("today_run, extra_runs, earlier_skip, poor_recovery, moved_to, kind",
+                         MISSED_OR_SKIPPED_NIGHTS.values(), ids=MISSED_OR_SKIPPED_NIGHTS)
+def test_a_missed_or_skipped_plan_run_is_handled_in_plain_code_without_the_coach_and_a_key_run_moves_within_its_week(
+    backend_db, monkeypatch, capsys, today_run, extra_runs, earlier_skip, poor_recovery, moved_to, kind
+):
+    # A miss or skip alone never asks the coach. An easy run is let go; a key run (hard, or the week's longest)
+    # missed or skipped as too busy moves to the first later day this plan week that keeps the week's rules and
+    # stays out of poor recovery's easy days, saved (copy, not edit) as a no-AI nightly adjustment before the
+    # watch sync. Other skip reasons let it go. The skip reason is never printed or copied.
+    database, backend_name, _, _ = backend_db
+    _without_the_sunday_review(monkeypatch)
+    today = melbourne_today()
+    # The plan started a week ago, so today begins a plan week: today + 1 … today + 6 are this week.
+    runs = [dict(today_run, day=melbourne_day(0), workout_id="today",
+                 coros_name=f"Cadence · {today_run['title']} · {today_run['planned_duration_s'] // 60} min"),
+            dict(_EASY_45, day=melbourne_day(3), workout_id="long")]
+    runs += [dict(run, day=melbourne_day(offset)) for offset, run in extra_runs.items()]
+    if earlier_skip is not None:
+        runs.append(dict(_EASY_30, day=melbourne_day(-3), status="skipped", skip_reason=earlier_skip))
+    user_id, plan_id = seed_user_with_plan(database, *runs, start_date=melbourne_day(-7))
+    coros = FakeCorosCalendar()
+    coros.add_existing(0, runs[0]["coros_name"], today_run["planned_duration_s"])
+    if poor_recovery:  # only easy runs in the next 3 days, so poor recovery alone doesn't ask the coach
+        coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
+                               for index, values in enumerate([{}] * 4 + [_POOR_HRV] * 3)]
+    coros.install(monkeypatch)
+    client = _no_change_coach()
+    creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
+    from backend.nightly import run_nightly
+
+    # A practice run first: decides the same way, asks no one, writes nothing.
+    before = _all_rows(database)
+    run_nightly(database, creds, user_id, today, client=client, practice=True)
+    practice_out = capsys.readouterr().out.splitlines()
+    assert _all_rows(database) == before, backend_name
+    assert not any(line.startswith("would ask the planner") for line in practice_out)
+
+    result = run_nightly(database, creds, user_id, today, client=client)
+
+    out = capsys.readouterr().out
+    assert (result.needs_planner, client.calls) == (False, []), backend_name
+    for reason in ("too-busy", "not-up-to-it", "injury"):
+        assert reason not in out, reason
+    [original] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = 'today'")
+    assert original == {"status": today_run["status"] if today_run["status"] == "skipped" else "missed",
+                        "skip_reason": today_run.get("skip_reason")}
+    copies = database.execute(
+        "SELECT scheduled_date, status, title, steps_json, skip_reason, why_today, adjustment_id FROM workouts"
+        " WHERE user_id = ? AND adjustment_id IS NOT NULL", (user_id,))
+    adjustments = database.execute(
+        "SELECT id, plan_id, source, kind, reason, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
+    if moved_to is None:
+        assert (copies, adjustments) == ([], [])
+    else:
+        [copy] = copies
+        [adjustment] = adjustments
+        assert (copy["scheduled_date"], copy["status"], copy["title"], copy["steps_json"], copy["skip_reason"]) == (
+            melbourne_day(moved_to), "planned", today_run["title"], today_run["steps_json"], None)
+        assert (adjustment["id"], adjustment["plan_id"], adjustment["source"], adjustment["kind"],
+                adjustment["used_ai"]) == (copy["adjustment_id"], plan_id, "nightly", kind, 0)
+        for reason in ("too-busy", "not-up-to-it", "injury"):
+            assert reason not in (copy["why_today"] or "") + (adjustment["reason"] or ""), reason
+        # Saved before the sync: the watch already has it on its new day.
+        assert (melbourne_happen_day(moved_to), runs[0]["coros_name"]) in [
+            (entry["happenDay"], entry["name"]) for entry in coros.entries]
+    rows = len(database.execute("SELECT id FROM workouts WHERE user_id = ?", (user_id,)))
+
+    # A rerun the same night moves nothing again.
+    run_nightly(database, creds, user_id, today, client=client)
+
+    assert client.calls == []
+    assert len(database.execute("SELECT id FROM workouts WHERE user_id = ?", (user_id,))) == rows
+    assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == len(adjustments)
 
 
 def test_a_practice_run_on_a_done_run_night_reports_would_save_one_done_and_reads_no_splits(backend_db, monkeypatch, capsys):
@@ -1997,12 +2113,11 @@ def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_dec
 
 @pytest.mark.parametrize("added_run_skipped_too", [False, True],
                          ids=["only the plan run", "an added run skipped the same day too"])
-def test_a_night_whose_only_run_she_skipped_asks_the_coach_once_and_never_logs_the_reason(
+def test_a_night_whose_only_run_she_skipped_lets_it_go_in_plain_code_and_never_logs_the_reason(
     backend_db, monkeypatch, capsys, added_run_skipped_too
 ):
-    # A skip isn't a silent miss: nothing is missed and the row stays skipped, but the coach hears about it
-    # that night, with its reason. The reason goes to the coach only, never to stdout. An added run she
-    # removed the same day doesn't hide the plan run's skip.
+    # A skip alone never asks the coach: an injury skip is let go (never moved) and the row stays skipped with its
+    # reason. The reason never reaches stdout. An added run she removed the same day changes nothing.
     database, backend_name, _, _ = backend_db
     reason = "injury"
     today = _weekday_today()
@@ -2021,28 +2136,24 @@ def test_a_night_whose_only_run_she_skipped_asks_the_coach_once_and_never_logs_t
 
     result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client)
 
-    assert result.needs_planner is True, backend_name
-    assert len(client.calls) == 1, backend_name
+    assert (result.needs_planner, client.calls) == (False, []), backend_name
     assert result.comparison.outcomes == []
-    data = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "nightly_data"))
-    [skipped] = [o for o in data["today_outcomes"] if o["workout_id"] == "skipped"]
-    assert (skipped["status"], skipped["skip_reason"]) == ("skipped", reason)
     out = capsys.readouterr().out
-    assert "everything matches" not in out
+    assert "run_nightly: skipped run let go, no planner call" in out.splitlines()
     for logged in ("injury", "too-busy", "not-up-to-it"):
         assert logged not in out, logged
     [row] = database.execute("SELECT status, skip_reason FROM workouts WHERE id = 'skipped'")
     assert row == {"status": "skipped", "skip_reason": reason}
-
+    assert database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,)) == []
 
 
 @pytest.mark.parametrize("case", ["ahead", "finished plan", "added run"],
                          ids=["a skip made ahead, for tomorrow", "today's skip of a finished plan",
                               "today's skip of a run she added"])
-def test_only_a_skip_of_todays_run_in_the_active_plan_flags_the_night(backend_db, monkeypatch, capsys, case):
-    # [A2] A skip reaches the coach on its own night only, and only the active plan's: otherwise a night with
-    # nothing planned still matches and nobody is asked. Skipping is how she removes a run she added (no plan),
-    # and the coach never sees those, so that skip doesn't flag the night either.
+def test_a_skip_made_ahead_of_a_finished_plan_or_of_an_added_run_is_left_alone_tonight(
+        backend_db, monkeypatch, capsys, case):
+    # [A2] Only today's skip of an active plan's run is handled tonight: otherwise a night with nothing planned still
+    # matches and nobody is asked. Skipping is how she removes a run she added (no plan), and that's never made up.
     database, backend_name, _, _ = backend_db
     today = _weekday_today()
     user_id, plan_id = seed_user_with_plan(database)
