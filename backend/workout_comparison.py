@@ -47,7 +47,7 @@ class DayComparison:
         return [a for a in self.extras if a["sport_type"] in RUN_SPORT_TYPES]
 
     @property
-    def off_plan_beyond_misses(self) -> bool:
+    def went_off_plan(self) -> bool:
         """A plan workout done only partly, or an unplanned run. Misses (plain code handles them), runs she added,
         and unplanned walks or strength don't count."""
         return any(o.status == "partial" and not o.ad_hoc for o in self.outcomes) or bool(self.unplanned_runs)
@@ -115,4 +115,4 @@ def needs_planner(comparison: DayComparison, today: date, poor_recovery: bool = 
     with poor recovery and something to ease in the coming days (`poor_recovery_needs_coach`), and around her period
     with a hard session or benchmark in the coming days (`cycle_needs_coach`). A missed or skipped run alone never
     is: the nightly check handles it in plain code (`missed_run_moves`)."""
-    return today.weekday() == 6 or comparison.off_plan_beyond_misses or poor_recovery or period_ease
+    return today.weekday() == 6 or comparison.went_off_plan or poor_recovery or period_ease

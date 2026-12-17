@@ -170,7 +170,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         elif pause.paused:
             print("run_nightly: no planner call")
         elif not result.needs_planner:
-            _handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle, result, practice)
+            _apply_missed_run_rule(database, user_id, today, comparison, skipped, recovery, cycle, result,
+                                   practice)
         if result.needs_planner and practice:
             _preview_planner(database, user_id)
         elif result.needs_planner:
@@ -209,25 +210,27 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     return result
 
 
-def _handle_missed_run(database: Database, user_id: str, today: date, comparison: DayComparison, skipped: list[dict],
-                       recovery: dict, cycle: dict | None, result: NightlyResult, practice: bool) -> None:
-    """Today's missed or skipped plan run on an unflagged night, in plain code, and its one line: never the skip
-    reason, recovery or cycle, so a let-go line doesn't say why."""
+def _apply_missed_run_rule(database: Database, user_id: str, today: date, comparison: DayComparison,
+                           skipped: list[dict], recovery: dict | None, cycle: dict | None, result: NightlyResult,
+                           practice: bool) -> None:
+    """Today's missed or skipped plan run on an unflagged night, in plain code (`handle_missed_run`), and its one
+    line: never the skip reason, recovery or cycle, so a let-go line doesn't say why."""
     outcome = handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle,
                                 datetime.now(MELBOURNE), dry_run=practice)
-    run = f"{outcome.status} run"
+    would = "would " if practice else ""
     if outcome.action == "none":
         print("run_nightly: everything matches, no planner call")
     elif outcome.action == "let_go":
-        print(f"run_nightly: {'would let the ' + run + ' go' if practice else run + ' let go'}, no planner call")
+        let_go = f"would let the {outcome.status} run go" if practice else f"{outcome.status} run let go"
+        print(f"run_nightly: {let_go}, no planner call")
     elif outcome.action == "no_day":
         print(f"run_nightly: {outcome.status} key run has no day left this week,"
-              f" {'would let it go' if practice else 'let go'}, no planner call")
+              f" {would}let {'it ' if practice else ''}go, no planner call")
     elif outcome.action == "changed_meanwhile":
         print("run_nightly: the plan changed meanwhile; nothing saved")
     else:
-        verb = "would move" if practice else "moved"
-        print(f"run_nightly: {outcome.status} key run {verb} {outcome.from_date} → {outcome.to_date}, no planner call")
+        print(f"run_nightly: {outcome.status} key run {would}{'move' if practice else 'moved'}"
+              f" {today} → {outcome.to_date}, no planner call")
         if not practice:
             result.changes = 1
 

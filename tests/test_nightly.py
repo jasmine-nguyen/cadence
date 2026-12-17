@@ -23,6 +23,9 @@ from tests.support.fake_coros_api import (
     BENCHMARK_EFFORT_M,
     BENCHMARK_LAP_DETAIL,
     BENCHMARK_STEPS_JSON,
+    EASY_30,
+    EASY_45,
+    INTERVALS_30,
     MELBOURNE,
     RUN_LAP_DETAIL,
     RUN_LAP_SPLITS,
@@ -1124,33 +1127,27 @@ def test_a_practice_run_on_a_missed_run_night_prints_every_change_but_saves_noth
     assert (coros.add_calls, coros.remove_calls, coros.calls) == ([], [], [])
 
 
-_INTERVALS_30 = dict(title="Intervals", session_type="intervals", planned_duration_s=1800,
-                     steps_json=json.dumps(easy_run_steps(30)))
-_EASY_30 = dict(title="Easy run", session_type="easy_run", planned_duration_s=1800,
-                steps_json=json.dumps(easy_run_steps(30)))
-_EASY_45 = dict(title="Easy run", session_type="easy_run", planned_duration_s=2700,
-                steps_json=json.dumps(easy_run_steps(45)))
 _MISSED = dict(status="planned")  # on the watch, never started: the night saves it missed
 MISSED_OR_SKIPPED_NIGHTS = {
     # (today's plan run, extra plan runs as {days ahead: run}, a skip 3 days ago's reason (None: no such skip),
     #  poor recovery, the day it moves to (None: let go), the adjustment's kind)
-    "missed_intervals_move_to_tomorrow": (dict(_INTERVALS_30, **_MISSED), {}, None, False, 1, "missed"),
+    "missed_intervals_move_to_tomorrow": (dict(INTERVALS_30, **_MISSED), {}, None, False, 1, "missed"),
     "too_busy_skip_of_intervals_moves_like_a_miss": (
-        dict(_INTERVALS_30, status="skipped", skip_reason="too-busy"), {}, None, False, 1, "skip"),
+        dict(INTERVALS_30, status="skipped", skip_reason="too-busy"), {}, None, False, 1, "skip"),
     "injury_skip_of_intervals_is_let_go": (
-        dict(_INTERVALS_30, status="skipped", skip_reason="injury"), {}, None, False, None, None),
+        dict(INTERVALS_30, status="skipped", skip_reason="injury"), {}, None, False, None, None),
     "not_up_to_it_skip_of_intervals_is_let_go": (
-        dict(_INTERVALS_30, status="skipped", skip_reason="not-up-to-it"), {}, None, False, None, None),
+        dict(INTERVALS_30, status="skipped", skip_reason="not-up-to-it"), {}, None, False, None, None),
     "skip_with_no_reason_is_let_go": (
-        dict(_INTERVALS_30, status="skipped", skip_reason=None), {}, None, False, None, None),
-    "missed_easy_run_shorter_than_the_weeks_longest_is_let_go": (dict(_EASY_30, **_MISSED), {}, None, False,
+        dict(INTERVALS_30, status="skipped", skip_reason=None), {}, None, False, None, None),
+    "missed_easy_run_shorter_than_the_weeks_longest_is_let_go": (dict(EASY_30, **_MISSED), {}, None, False,
                                                                  None, None),
-    "missed_easy_run_tied_for_the_weeks_longest_is_key": (dict(_EASY_45, **_MISSED), {}, None, False, 1, "missed"),
+    "missed_easy_run_tied_for_the_weeks_longest_is_key": (dict(EASY_45, **_MISSED), {}, None, False, 1, "missed"),
     "days_that_make_three_runs_in_a_row_are_passed_over": (
-        dict(_INTERVALS_30, **_MISSED), {2: dict(_EASY_30, title="Short run")}, None, False, 5, "missed"),
-    "poor_recovery_keeps_its_easy_days_free": (dict(_INTERVALS_30, **_MISSED), {}, None, True, 4, "missed"),
+        dict(INTERVALS_30, **_MISSED), {2: dict(EASY_30, title="Short run")}, None, False, 5, "missed"),
+    "poor_recovery_keeps_its_easy_days_free": (dict(INTERVALS_30, **_MISSED), {}, None, True, 4, "missed"),
     "a_key_run_after_a_recent_injury_skip_is_let_go": (
-        dict(_INTERVALS_30, **_MISSED), {}, "injury", False, None, None),
+        dict(INTERVALS_30, **_MISSED), {}, "injury", False, None, None),
 }
 
 
@@ -1169,10 +1166,10 @@ def test_a_missed_or_skipped_plan_run_is_handled_in_plain_code_without_the_coach
     # The plan started a week ago, so today begins a plan week: today + 1 … today + 6 are this week.
     runs = [dict(today_run, day=melbourne_day(0), workout_id="today",
                  coros_name=f"Cadence · {today_run['title']} · {today_run['planned_duration_s'] // 60} min"),
-            dict(_EASY_45, day=melbourne_day(3), workout_id="long")]
+            dict(EASY_45, day=melbourne_day(3), workout_id="long")]
     runs += [dict(run, day=melbourne_day(offset)) for offset, run in extra_runs.items()]
     if earlier_skip is not None:
-        runs.append(dict(_EASY_30, day=melbourne_day(-3), status="skipped", skip_reason=earlier_skip))
+        runs.append(dict(EASY_30, day=melbourne_day(-3), status="skipped", skip_reason=earlier_skip))
     user_id, plan_id = seed_user_with_plan(database, *runs, start_date=melbourne_day(-7))
     coros = FakeCorosCalendar()
     coros.add_existing(0, runs[0]["coros_name"], today_run["planned_duration_s"])

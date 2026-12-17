@@ -66,7 +66,8 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
     }
 
 
-SKIP_REASONS = ("not-up-to-it", "too-busy", "injury")  # the workouts.skip_reason CHECK
+TOO_BUSY_SKIP_REASON = "too-busy"  # the one skip the nightly check makes up like a miss (`missed_run_moves`)
+SKIP_REASONS = ("not-up-to-it", TOO_BUSY_SKIP_REASON, "injury")  # the workouts.skip_reason CHECK
 _CANT_SKIP = {"error": "can't skip this run"}
 
 
