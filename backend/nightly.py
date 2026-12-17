@@ -220,6 +220,8 @@ def _apply_missed_run_rule(database: Database, user_id: str, today: date, compar
     would = "would " if practice else ""
     if outcome.action == "none":
         print("run_nightly: everything matches, no planner call")
+    elif outcome.action == "already_adjusted":
+        print("run_nightly: already adjusted tonight, no planner call")
     elif outcome.action == "let_go":
         let_go = f"would let the {outcome.status} run go" if practice else f"{outcome.status} run let go"
         print(f"run_nightly: {let_go}, no planner call")

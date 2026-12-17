@@ -427,8 +427,7 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
     Returns each change's {action, kind, from_date, date}."""
     statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today, seen_strength_days)
     if statements:
-        database.batch([_fails_if_adjusted_since(
-            user_id, {"nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now}), *statements])
+        database.batch([nightly_not_adjusted_guard(user_id, now), *statements])
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
@@ -480,9 +479,10 @@ def not_adjusted_tonight_guard(user_id: str, now: datetime) -> tuple[str, tuple]
 
 
 def nightly_not_adjusted_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
-    """`nightly_adjusted_tonight` inside a nightly save's batch: put it first, and it rolls the batch back when the
-    nightly check already saved an adjustment since Melbourne midnight of `now`'s day (a rerun, or two at once)."""
-    return _fails_if_adjusted_since(user_id, {"nightly": _melbourne_midnight(now)})
+    """The first statement of a nightly save's batch (the coach's or plain code's): it rolls the batch back when the
+    nightly check already saved an adjustment since Melbourne midnight of `now`'s day (a rerun, or two at once), or a
+    check-in or pace change saved one since `now` (taken before the save read the week)."""
+    return _fails_if_adjusted_since(user_id, {"nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now})
 
 
 def _melbourne_midnight(now: datetime) -> datetime:

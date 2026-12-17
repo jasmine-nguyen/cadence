@@ -488,7 +488,8 @@ and the night still reports the earlier one.
   `run_nightly: missed run let go, no planner call`, `run_nightly: missed key run moved <from> → <to>, no planner
   call`, `run_nightly: missed key run has no day left this week, let go, no planner call` or
   `run_nightly: the plan changed meanwhile; nothing saved` (`skipped` for a skip; `would …` in a practice run).
-  With nothing to handle it prints `run_nightly: everything matches, no planner call`.
+  With nothing to handle it prints `run_nightly: everything matches, no planner call`; a rerun after a move prints
+  `run_nightly: already adjusted tonight, no planner call`.
   The coach's save is all or nothing: a run she skipped or moved in the app while it answered (or moved onto a day it uses) wins,
   nothing is saved (`run_nightly: the plan changed while the coach answered; nothing saved`, or
   `run_nightly: the plan was paused while the coach answered; nothing saved`) and the watch still syncs.

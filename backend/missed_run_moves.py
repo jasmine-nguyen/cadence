@@ -43,7 +43,7 @@ HOLD_BACK_SKIP_DAYS = 6  # after a hold-back skip in these days before today, a 
 
 @dataclass
 class MissedRunOutcome:
-    action: str  # "none" (nothing to handle), "let_go", "moved", "no_day" or "changed_meanwhile"
+    action: str  # "none" (nothing to handle), "already_adjusted", "let_go", "moved", "no_day" or "changed_meanwhile"
     status: str | None = None  # "missed" or "skipped": today's run
     to_date: date | None = None  # "moved" only (with dry_run: where it would move)
 
@@ -78,8 +78,10 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     if not missed_ids and not plan_skips:  # most nights: no read at all
         return MissedRunOutcome("none")
     plan = read_active_plan(database, user_id)
-    if plan is None or nightly_adjusted_tonight(database, user_id, now):  # a rerun: tonight is already handled
+    if plan is None:
         return MissedRunOutcome("none")
+    if nightly_adjusted_tonight(database, user_id, now):  # a rerun: tonight is already handled
+        return MissedRunOutcome("already_adjusted")
     start = date.fromisoformat(plan["start_date"])
     week_start = plan_week_start(start, today)
     week_end = week_start + timedelta(days=6)

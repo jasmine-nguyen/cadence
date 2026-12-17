@@ -84,9 +84,16 @@ def _another_nightly_change_saved(database, user_id, plan_id):  # [A7] two night
                                       "2026-11-23T11:01:00+00:00")])
 
 
+def _a_check_in_saved_after_the_week_was_read(database, user_id, plan_id):  # its restart runs may break the move
+    from backend.planned_workouts import adjustment_insert
+
+    database.batch([adjustment_insert("other", user_id, plan_id, "check_in", "missed", "Restart.", True,
+                                      "2026-11-23T11:06:00+00:00")])
+
+
 @pytest.mark.parametrize("meanwhile", [_her_added_run_on_the_chosen_day, _todays_run_saved_done,
-                                       _another_nightly_change_saved],
-                         ids=["her added run", "today's run saved done", "another nightly change"])
+                                       _another_nightly_change_saved, _a_check_in_saved_after_the_week_was_read],
+                         ids=["her added run", "today's run saved done", "another nightly change", "a check-in"])
 def test_a_change_saved_just_before_the_move_wins_and_nothing_is_saved(backend_db, monkeypatch, meanwhile):
     # The day was free and the night unadjusted when picked; a change lands before the batch: the move rolls back whole.
     from backend import missed_run_moves
@@ -169,6 +176,20 @@ def test_a_key_run_is_held_back_by_recent_skips_taken_days_and_poor_recovery(
     assert (outcome.action, outcome.to_date and outcome.to_date.isoformat()) == (action, to_date), backend_name
     copies = database.execute("SELECT scheduled_date FROM workouts WHERE adjustment_id IS NOT NULL")
     assert [row["scheduled_date"] for row in copies] == ([to_date] if to_date else [])
+
+
+def test_a_rerun_after_a_move_says_tonight_is_already_adjusted_and_moves_nothing_twice(backend_db):
+    from backend.missed_run_moves import handle_missed_run
+
+    database, backend_name, _, _ = backend_db
+    user_id, _, comparison = _missed_tonight(database, MONDAY)
+    now = _ten_pm(MONDAY)
+
+    first = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, now)
+    rerun = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, now.replace(minute=30))
+
+    assert (first.action, rerun.action) == ("moved", "already_adjusted"), backend_name
+    assert len(database.execute("SELECT id FROM workouts WHERE adjustment_id IS NOT NULL")) == 1
 
 
 def test_a_moved_key_run_missed_again_moves_again_within_its_week_until_none_is_left(backend_db):
