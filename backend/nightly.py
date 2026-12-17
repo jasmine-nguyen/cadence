@@ -16,7 +16,7 @@ before her first run back from a resume after 14+ days without a run
 asks the planner and saves its checked changes (not again once it changed the plan that night). A missed run, or a
 plan run she skipped today, never flags the night on its own: on an unflagged night with an active plan, plain code
 lets it go or moves a key run within its plan week (`handle_missed_run`; the skip reason is never printed); on a
-flagged night the planner sees it as before. Every night then syncs the COROS
+flagged night the planner sees it (a skip with its reason). Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
 COROS login, so this is where the watch catches up). A paused night never asks the planner; the night a return
@@ -75,7 +75,8 @@ class NightlyResult:
     comparison: DayComparison
     needs_planner: bool
     weekly_split: WeeklySplit | None
-    changes: int | None = None  # saved plan changes; None when the planner wasn't asked
+    # Saved plan changes (the coach's, or a plain-code missed-run move); None when neither saved.
+    changes: int | None = None
     practice: bool = False  # a practice run: nothing saved, COROS unchanged
 
     def summary(self) -> str:
@@ -217,24 +218,22 @@ def _apply_missed_run_rule(database: Database, user_id: str, today: date, compar
     line: never the skip reason, recovery or cycle, so a let-go line doesn't say why."""
     outcome = handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle,
                                 datetime.now(MELBOURNE), dry_run=practice)
-    would = "would " if practice else ""
-    if outcome.action == "none":
-        print("run_nightly: everything matches, no planner call")
-    elif outcome.action == "already_adjusted":
-        print("run_nightly: already adjusted tonight, no planner call")
-    elif outcome.action == "let_go":
-        let_go = f"would let the {outcome.status} run go" if practice else f"{outcome.status} run let go"
-        print(f"run_nightly: {let_go}, no planner call")
-    elif outcome.action == "no_day":
-        print(f"run_nightly: {outcome.status} key run has no day left this week,"
-              f" {would}let {'it ' if practice else ''}go, no planner call")
-    elif outcome.action == "changed_meanwhile":
-        print("run_nightly: the plan changed meanwhile; nothing saved")
-    else:
-        print(f"run_nightly: {outcome.status} key run {would}{'move' if practice else 'moved'}"
-              f" {today} → {outcome.to_date}, no planner call")
-        if not practice:
-            result.changes = 1
+    if outcome.action == "changed_meanwhile":
+        print("run_nightly: the plan changed meanwhile (another change saved first); nothing saved")
+        return
+    status, to_date = outcome.status, outcome.to_date
+    real, practice_line = {
+        "none": ("everything matches", "everything matches"),
+        "already_adjusted": ("already adjusted tonight", "already adjusted tonight"),
+        "let_go": (f"{status} run let go", f"would let the {status} run go"),
+        "no_day": (f"{status} key run has no day left this week, let go",
+                   f"{status} key run has no day left this week, would let it go"),
+        "moved": (f"{status} key run moved {today} → {to_date}",
+                  f"{status} key run would move {today} → {to_date}"),
+    }[outcome.action]
+    print(f"run_nightly: {practice_line if practice else real}, no planner call")
+    if outcome.action == "moved" and not practice:
+        result.changes = 1
 
 
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,

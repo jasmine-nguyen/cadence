@@ -923,24 +923,16 @@ def _missed_today_and_a_run_in_three_days(database):
     plan started a week ago, so today begins a plan week and the next 6 days are all in it, whatever today's weekday.
     A miss alone no longer asks the coach: the last 3 nights' low HRV (from COROS, and saved on earlier nights for a
     failed read) with that long run ahead does, and the coach still sees today's miss."""
-    from backend.recovery_signals import save_daily_signals
-
-    steps = json.dumps(easy_run_steps(30))
     user_id, plan_id = seed_user_with_plan(
         database,
-        dict(day=melbourne_day(0), workout_id="today", title="Easy run", steps_json=steps, planned_duration_s=1800,
-             session_type="easy_run", coros_name="Cadence · Easy run · 30 min"),
-        dict(day=melbourne_day(3), workout_id="later", title="Easy run", steps_json=steps, planned_duration_s=1800,
-             session_type="long_easy_run"),
+        dict(EASY_30, day=melbourne_day(0), workout_id="today", coros_name="Cadence · Easy run · 30 min"),
+        dict(EASY_30, day=melbourne_day(3), workout_id="later", session_type="long_easy_run"),
         start_date=melbourne_day(-7),
     )
     today = melbourne_today()
-    save_daily_signals(database, user_id, [
-        {"date": (today - timedelta(days=back)).isoformat(), "sleep_hrv": 21.3, "hrv_baseline": 30.4}
-        for back in (2, 1, 0)], datetime.now(MELBOURNE))
+    _save_poor_hrv_nights(database, user_id, today)
     coros = FakeCorosCalendar()
-    coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
-                           for index, values in enumerate([{}] * 4 + [_POOR_HRV] * 3)]
+    coros.daily_records = _week_of_daily_records(today, _POOR_HRV_WEEK)
     coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)
     return user_id, plan_id, coros
 
@@ -1174,8 +1166,7 @@ def test_a_missed_or_skipped_plan_run_is_handled_in_plain_code_without_the_coach
     coros = FakeCorosCalendar()
     coros.add_existing(0, runs[0]["coros_name"], today_run["planned_duration_s"])
     if poor_recovery:  # only easy runs in the next 3 days, so poor recovery alone doesn't ask the coach
-        coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
-                               for index, values in enumerate([{}] * 4 + [_POOR_HRV] * 3)]
+        coros.daily_records = _week_of_daily_records(today, _POOR_HRV_WEEK)
     coros.install(monkeypatch)
     client = _no_change_coach()
     creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
@@ -2149,7 +2140,7 @@ def test_a_night_whose_only_run_she_skipped_lets_it_go_in_plain_code_and_never_l
                               "today's skip of a run she added"])
 def test_a_skip_made_ahead_of_a_finished_plan_or_of_an_added_run_is_left_alone_tonight(
         backend_db, monkeypatch, capsys, case):
-    # [A2] Only today's skip of an active plan's run is handled tonight: otherwise a night with nothing planned still
+    # Only today's skip of an active plan's run is handled tonight: otherwise a night with nothing planned still
     # matches and nobody is asked. Skipping is how she removes a run she added (no plan), and that's never made up.
     database, backend_name, _, _ = backend_db
     today = _weekday_today()
@@ -2176,18 +2167,34 @@ def test_a_skip_made_ahead_of_a_finished_plan_or_of_an_added_run_is_left_alone_t
 
 
 _POOR_HRV = dict(sleep_hrv=21.3, baseline=30.4)  # more than 10% under her own baseline
+_POOR_HRV_WEEK = [{}] * 4 + [_POOR_HRV] * 3  # the last 3 of 7 nights low
+
+
+def _week_of_daily_records(today, nights):
+    """COROS daily records for the 7 days to `today`, one per entry of `nights` (oldest first)."""
+    return [daily_record(today - timedelta(days=6 - index), **values) for index, values in enumerate(nights)]
+
+
+def _save_poor_hrv_nights(database, user_id, today):
+    """Low HRV saved for the last 3 nights to `today`, as earlier nights' checks would have saved it."""
+    from backend.recovery_signals import save_daily_signals
+
+    save_daily_signals(database, user_id, [
+        {"date": (today - timedelta(days=back)).isoformat(), "sleep_hrv": _POOR_HRV["sleep_hrv"],
+         "hrv_baseline": _POOR_HRV["baseline"]} for back in (2, 1, 0)], datetime.now(MELBOURNE))
+
 _NO_WATCH = dict(sleep_hrv=None, baseline=None, interval_list=None, rhr=None, training_load=None,
                  training_load_ratio=None)
 RECOVERY_NIGHTS = {
     # (each of the last 7 days' numbers, oldest first; the plan's workout to ease: days ahead and session type
     #  (a None plan makes it her own added run); whether the coach is asked)
-    "hrv_low_3_nights_with_intervals_in_2_days": ([{}] * 4 + [_POOR_HRV] * 3, (2, "intervals", True), True),
-    "hrv_low_with_a_long_run_in_3_days": ([{}] * 4 + [_POOR_HRV] * 3, (3, "long_easy_run", True), True),
+    "hrv_low_3_nights_with_intervals_in_2_days": (_POOR_HRV_WEEK, (2, "intervals", True), True),
+    "hrv_low_with_a_long_run_in_3_days": (_POOR_HRV_WEEK, (3, "long_easy_run", True), True),
     "load_ratio_high_with_a_benchmark_tomorrow": ([{}] * 6 + [dict(training_load_ratio=1.6)],
                                                   (1, "benchmark", True), True),
-    "hrv_low_with_only_an_easy_run_ahead": ([{}] * 4 + [_POOR_HRV] * 3, (1, "easy_run", True), False),
-    "hrv_low_with_intervals_4_days_away": ([{}] * 4 + [_POOR_HRV] * 3, (4, "intervals", True), False),
-    "hrv_low_with_only_her_own_added_run_ahead": ([{}] * 4 + [_POOR_HRV] * 3, (1, "intervals", False), False),
+    "hrv_low_with_only_an_easy_run_ahead": (_POOR_HRV_WEEK, (1, "easy_run", True), False),
+    "hrv_low_with_intervals_4_days_away": (_POOR_HRV_WEEK, (4, "intervals", True), False),
+    "hrv_low_with_only_her_own_added_run_ahead": (_POOR_HRV_WEEK, (1, "intervals", False), False),
     "her_normal_numbers_with_intervals_tomorrow": ([{}] * 7, (1, "intervals", True), False),
     "no_watch_all_week_with_intervals_tomorrow": ([_NO_WATCH] * 7, (1, "intervals", True), False),
 }
@@ -2203,8 +2210,7 @@ def _poor_recovery_night(database, monkeypatch, nights, ahead):
         day=hard_day, workout_id="hard", title="Hard run", session_type=session_type, planned_duration_s=1800,
         steps_json=json.dumps(easy_run_steps(30)), **({} if in_plan else {"plan_id": None})))
     coros = FakeCorosCalendar()
-    coros.daily_records = [daily_record(today - timedelta(days=6 - index), **values)
-                           for index, values in enumerate(nights)]
+    coros.daily_records = _week_of_daily_records(today, nights)
     coros.install(monkeypatch)
     return today, hard_day, user_id, plan_id
 
@@ -2254,17 +2260,13 @@ def test_a_morning_check_in_doesnt_stop_that_nights_poor_recovery_easing(backend
 def test_a_failed_daily_read_judges_recovery_from_the_days_saved_on_earlier_nights(backend_db, monkeypatch, capsys):
     # [A1] Tonight's COROS read fails, but the last nights saved low HRV: with intervals tomorrow the coach is
     # still asked (from the saved days), and the read's text (the account email) never shows.
-    from backend.recovery_signals import save_daily_signals
-
     database = backend_db[0]
     today = _weekday_today()
     tomorrow = (today + timedelta(days=1)).isoformat()
     user_id, _ = seed_user_with_plan(database, dict(
         day=tomorrow, workout_id="hard", title="Intervals", session_type="intervals", planned_duration_s=1800,
         steps_json=json.dumps(easy_run_steps(30))))
-    save_daily_signals(database, user_id, [
-        {"date": (today - timedelta(days=back)).isoformat(), "sleep_hrv": 21.3, "hrv_baseline": 30.4}
-        for back in (2, 1, 0)], datetime.now(MELBOURNE))
+    _save_poor_hrv_nights(database, user_id, today)
     FakeCorosCalendar().install(monkeypatch)
     _fail_the_daily_read(monkeypatch)
     from backend.nightly import run_nightly

@@ -119,6 +119,10 @@ def read_held_workouts(database: Database, user_id: str, first_day: str, last_da
     return database.execute(_LIVE_HELD_SQL, (user_id, first_day, last_day))
 
 
+TOO_BUSY_SKIP_REASON = "too-busy"  # the one skip the nightly check makes up like a miss (`missed_run_moves`)
+SKIP_REASONS = ("not-up-to-it", TOO_BUSY_SKIP_REASON, "injury")  # the workouts.skip_reason CHECK
+
+
 def read_skipped_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live skipped workouts from first_day to last_day (ISO dates), by date, with their `skip_reason`."""
     return database.execute(_LIVE_SKIPPED_SQL, (user_id, first_day, last_day))
