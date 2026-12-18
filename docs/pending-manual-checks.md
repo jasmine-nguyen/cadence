@@ -448,3 +448,38 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 
 1. [ ] **The time estimate holds.** Do the first real 20-min GM2 session with a stopwatch, from the first exercise's set-up to the last set's rest. If it's well off 20 min, tune `STRENGTH_SECONDS_PER_REP` and `STRENGTH_SETUP_S_PER_EXERCISE` in `backend/plan_validation.py` (the coach gets the same figures).
 2. [ ] **Changing it on Plan.** On an iPhone and the Duo outer screen, the `Strength · N · M min` pill fits beside Pause without squeezing the goal title. Open it, pick another length, Save: Plan's note says `Sessions are M min from <day>.`, and a few minutes later `SELECT scheduled_date, session_minutes FROM strength_workouts WHERE user_id = '<her user id>' AND status = 'planned' ORDER BY scheduled_date` shows the new length from that day on (tomorrow's day stays as it was once it was sent at 22:00).
+
+## Plan pace, goal date and strength length in onboarding (CAD-130, CAD-131, CAD-133)
+
+1. [ ] **Pace choice.** Onboarding step 3's "What matters most right now?" offers Go gently, Balanced and Goal date, plus a longest-run cap. Build a plan on Go gently: no week rises faster than its gentler limit, and no run is longer than the cap.
+2. [ ] **Goal date.** Pick a Sunday that's too soon: the note says "ready around …" with Move the date, Go faster and Keep the date. Each does what it says. A reachable date shows no warning.
+3. [ ] **Strength length.** Pick 20, 30 or 45 min: the plan's GM2 workouts fit that length (time the first one, see "Strength session length").
+
+## Changing the plan midway (CAD-132, CAD-134, CAD-135, CAD-137, CAD-138)
+
+1. [ ] **This is too much.** Plan → "This is too much" → confirm: next week's runs get shorter (longest runs first), none removed, and the week is at or under this week's level. Press it again: it says the week is already held.
+2. [ ] **Benchmark kept.** Hold a week that has a benchmark: its run page still shows exactly one 5:00 steady step.
+3. [ ] **Pace sheet.** Plan → Pace → pick another pace: on a goal-date plan it says whether you'll still make it. Start it: "Your coach is adjusting your plan…", then a note with the new pace.
+4. [ ] **Ease card.** Rate 2 of 3 runs "hard": Today shows "Runs have felt tough lately. Ease the plan?". Hold next week, Slow the pace and Not now each work; the card comes back after 2 more hard ratings.
+5. [ ] **Still start normally.** The Strength pill saves, Today's "Adjust my plan" check-in starts, and the Pace sheet starts, each with the same note as before.
+
+## The watch picks up changed steps (CAD-136)
+
+1. [ ] **First night after the release.** The 22:00 run replaces the coming week's runs on the watch once (they had no saved fingerprint).
+2. [ ] **Second night.** Nothing changes on the watch ("nothing to change").
+3. [ ] **A held week.** After "This is too much", the next 22:00 sync shows the shorter runs on the watch.
+
+## Missed and skipped runs without the coach (PR #215)
+
+1. [ ] **Missed key run moves.** Miss a long run, intervals, fartlek or benchmark on an otherwise quiet night: the log says `missed key run moved <from> → <to>, no planner call`, and the next morning the watch shows it on its new day.
+2. [ ] **Missed easy run let go.** Miss an easy run: nothing moves.
+3. [ ] **Too busy.** Skip a key run with "Too busy": it moves the same way.
+4. [ ] **Injury or not up to it.** Skip with "Injury" or "Not up to it": the log says `skipped run let go` and never shows the reason.
+5. [ ] **Later.** The moved run's WHY TODAY on Plan reads sensibly; a practice night (`--practice`) prints `would move`.
+
+## Other to-dos
+
+- [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
+- [ ] **ADR-009** in the vault: a missed or skipped run is handled in plain code; the nightly coach is asked only for the Sunday review once plain-code easing lands.
+- [ ] **Linear.** Archive the Done cards (Done filter, ⌘A, Archive) so new cards can be filed; optionally turn on auto-archive.
+- [ ] **Spare branch.** Delete `claude/CAD-133-goal-date-estimate` on GitHub's Branches page.
