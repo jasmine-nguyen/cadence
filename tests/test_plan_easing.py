@@ -94,7 +94,11 @@ def test_intervals_become_an_easy_run_of_the_same_shape_with_her_easy_band_or_no
                    {"name": "Easy walk", "duration_minutes": 5}], [], 15 * 60),
     # Never longer than planned, even when the week's easy run is longer.
     ("intervals", easy_run_steps(20), [_run("easy_run", easy_run_steps(40), day="2026-12-06")], 20 * 60),
-], ids=["long run cut to the week's easy run", "benchmark", "never longer than planned"])
+    # [A7] The cap counts running minutes too: the week's longest easy run is a walk-run with 10 min of running.
+    ("intervals", [{"name": "Hard run", "duration_minutes": 30}],
+     [_run("walk_run", [{"name": "Easy walk", "duration_minutes": 30}, {"name": "Easy run", "duration_minutes": 10}],
+           day="2026-12-06")], 10 * 60),
+], ids=["long run cut to the week's easy run", "benchmark", "never longer than planned", "running minutes capped"])
 def test_an_eased_run_is_never_longer_than_planned_nor_than_the_weeks_longest_easy_run(session_type, steps, week,
                                                                                        seconds):
     eased = eased_run(_run(session_type, steps), week, None)

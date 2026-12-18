@@ -520,7 +520,7 @@ and the night still reports the earlier one.
   `adjusted: <action> <kind> <from> → <date>` line per change, or `run_nightly: no change`;
   reasons never go to the logs. Once a night: after the coach's saved nightly adjustment the same
   (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
-  (a no-change night asks again; tonight's plain-code ease doesn't count). A failed planner call saves
+  (a no-change night asks again; tonight's plain-code ease doesn't count, a plain-code move of today's run does). A failed planner call saves
   nothing, prints `run_nightly: planner failed (status=…)` at once (so a later sync or push failure can't
   hide it), still syncs the unchanged week, then exits 1 with it so the failure alarm emails.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)

@@ -117,8 +117,3 @@ def summarise_recovery(days: list[dict], today: date) -> dict:
 
     return {"poor": bool(signs), "signs": signs, "hrv_low_nights": low_nights, "hrv_nights_with_data": len(with_hrv),
             "rhr_above_average_bpm": rhr_rise, "load_ratio": load_ratio, "easy_days": RECOVERY_EASY_DAYS}
-
-
-def has_session_to_ease(workouts: list[dict], session_types: tuple[str, ...] = EASABLE_SESSION_TYPES) -> bool:
-    """Whether any workout is one of `session_types` (by default a hard session, a benchmark or a long run)."""
-    return any((workout.get("session_type") or workout.get("type")) in session_types for workout in workouts)

@@ -2382,6 +2382,12 @@ EASED_NIGHTS = {
         dict(INTERVALS_30, status="skipped", skip_reason="injury"), False, None, {"intervals"}, "fatigue"),
     "a_too_busy_skip_of_an_easy_run_eases_nothing": (
         dict(EASY_30, status="skipped", skip_reason="too-busy"), False, None, set(), None),
+    # [A4] the cycle isn't the only reason, so the change isn't filed as `period`
+    "the_cycle_window_and_a_not_up_to_it_skip_save_as_fatigue": (
+        dict(INTERVALS_30, status="skipped", skip_reason="not-up-to-it"), False, 25, {"intervals"}, "fatigue"),
+    # [A5] only a skip of a plan run eases: her own added run skipped as injured doesn't
+    "her_own_added_run_skipped_as_injured_eases_nothing": (
+        dict(EASY_30, plan_id=None, status="skipped", skip_reason="injury"), False, None, set(), None),
 }
 
 
@@ -2519,3 +2525,93 @@ def test_the_night_after_the_last_run_of_a_plan_past_its_target_marks_it_finishe
 
     assert plan_status() == "finished"
     assert "run_nightly: marked the plan finished (past its target date)" in capsys.readouterr().out.splitlines()
+
+
+def test_a_rerun_the_same_night_never_lets_the_coach_move_a_missed_run_plain_code_already_moved(
+    backend_db, monkeypatch
+):
+    # [A1] 22:00: today's 45-min easy run (tied for the week's longest, so a key run) was missed on a quiet weeknight,
+    # so plain code moved it to tomorrow. A manual rerun later that night sees a run she did outside the plan (synced
+    # late), so the night is now flagged. The coach must not get to move today's missed run again: it would be made up
+    # twice.
+    from backend.nightly import run_nightly
+
+    database, backend_name, _, _ = backend_db
+    _without_the_sunday_review(monkeypatch)
+    today = melbourne_today()
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(EASY_45, day=melbourne_day(0), workout_id="today", coros_name="Cadence · Easy run · 45 min"),
+        dict(EASY_45, day=melbourne_day(3), workout_id="long"), start_date=melbourne_day(-7))
+    coros = FakeCorosCalendar()
+    coros.add_existing(0, "Cadence · Easy run · 45 min", 2700)
+    coros.install(monkeypatch)
+    creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
+    run_nightly(database, creds, user_id, today, client=_no_change_coach())
+    assert planned_dates(database, plan_id) == [melbourne_day(1), melbourne_day(3)], backend_name
+
+    coros.add_activity(0, sport_type=100, minutes=20, distance_km=3.1, hour=21)  # synced after 22:00
+    client = FakeClient(text=json.dumps(sample_adjustment(
+        change("move", workout_id="today", from_date=melbourne_day(0), date=melbourne_day(5)))))
+    run_nightly(database, creds, user_id, today, client=client)
+
+    assert planned_dates(database, plan_id) == [melbourne_day(1), melbourne_day(3)]
+
+
+def test_a_rerun_after_an_eased_night_eases_and_saves_nothing_again(backend_db, monkeypatch, capsys):
+    # [A2] Poor recovery eased tomorrow's intervals and the long run in 3 days at 22:00; a rerun the same night
+    # changes no row and saves no second adjustment (and the coach is still never asked).
+    from backend.nightly import run_nightly
+
+    database, backend_name, _, _ = backend_db
+    _without_the_sunday_review(monkeypatch)
+    today = melbourne_today()
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(_INTERVALS_TOMORROW, day=melbourne_day(1)), dict(_LONG_RUN_IN_3_DAYS, day=melbourne_day(3)),
+        dict(EASY_30, day=melbourne_day(5), workout_id="easy"), start_date=melbourne_day(-7))
+    coros = FakeCorosCalendar()
+    coros.daily_records = _week_of_daily_records(today, _POOR_HRV_WEEK)
+    coros.install(monkeypatch)
+    client = _no_change_coach()
+    run_nightly(database, CREDS, user_id, today, client=client)
+    assert "run_nightly: eased 2 run(s) to easy runs" in capsys.readouterr().out.splitlines(), backend_name
+    rows = _all_rows(database)
+
+    run_nightly(database, CREDS, user_id, today, client=client)
+
+    assert client.calls == []
+    assert _all_rows(database) == rows
+    assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
+
+
+@pytest.mark.parametrize("last_day_off, eased", [(0, True), (1, False)], ids=["resumed tonight", "still paused"])
+def test_a_resume_night_eases_the_resumed_plan_and_a_paused_night_eases_nothing(
+    backend_db, monkeypatch, last_day_off, eased
+):
+    # [A3] With poor recovery, the night a short pause ends eases the resumed plan's intervals in the next 3 days in
+    # plain code (no long break: she ran just before the pause, so the coach isn't asked). A night still paused
+    # changes nothing.
+    from backend.nightly import run_nightly
+
+    database, backend_name, _, _ = backend_db
+    _without_the_sunday_review(monkeypatch)
+    today = melbourne_today()
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(EASY_30, day=melbourne_day(-3), workout_id="before", status="done"),
+        dict(_INTERVALS_TOMORROW, day=melbourne_day(1)), start_date=melbourne_day(-14))
+    database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
+                     (melbourne_day(-1), melbourne_day(last_day_off), plan_id))
+    coros = FakeCorosCalendar()
+    coros.daily_records = _week_of_daily_records(today, _POOR_HRV_WEEK)
+    coros.install(monkeypatch)
+    client = _no_change_coach()
+
+    run_nightly(database, CREDS, user_id, today, client=client)
+
+    assert client.calls == [], backend_name
+    [live] = database.execute("SELECT scheduled_date, session_type FROM workouts WHERE plan_id = ?"
+                              " AND status = 'planned'", (plan_id,))
+    assert live["scheduled_date"] <= melbourne_day(3)  # inside the 3 eased days after the resume
+    assert live["session_type"] == ("easy_run" if eased else "intervals")
+    assert [row["kind"] for row in database.execute(
+        "SELECT kind FROM adjustments WHERE plan_id = ? AND source = 'nightly'", (plan_id,))] == (
+        ["fatigue"] if eased else [])

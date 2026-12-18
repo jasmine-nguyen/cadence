@@ -423,7 +423,7 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
                      now: datetime, today: str, seen_strength_days: list[dict]) -> list[dict]:
     """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing), rolled back when the
     nightly coach saved one since Melbourne midnight or a check-in or pace change did since `now` (when the coach read
-    the week). Tonight's plain-code change, saved before the coach was asked, doesn't count.
+    the week). Tonight's plain-code ease, saved before the coach was asked, doesn't count.
     Returns each change's {action, kind, from_date, date}."""
     statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today, seen_strength_days)
     if statements:
@@ -434,8 +434,9 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
 # A pace change's adjustment is an 'app_edit' (the only sources the table allows), told apart from her own app edits
 # by its link from `pace_changes`, saved in the same transaction as it.
 _PACE_CHANGE = "pace_change"
-# The nightly coach's own change ('nightly' with AI), told apart from the night's plain-code change (no AI), which is
-# saved before the coach is asked and doesn't hold it.
+# What holds the nightly coach: its own change ('nightly' with AI), or plain code's move of today's missed or skipped
+# run (no AI, kind 'missed' or 'skip'), so that run is never made up twice. Plain code's ease (no AI, 'fatigue' or
+# 'period') is saved before the coach is asked and doesn't hold it.
 _NIGHTLY_COACH = "nightly_coach"
 
 
@@ -449,7 +450,7 @@ def _adjusted_since_where(user_id: str, since_by_source: dict[str, datetime]) ->
                            " WHERE user_id = ? AND adjustment_id IS NOT NULL))")
             params += [utc_stamp(since), user_id]
         elif source == _NIGHTLY_COACH:
-            clauses.append("(source = 'nightly' AND used_ai = 1 AND created_at >= ?)")
+            clauses.append("(source = 'nightly' AND (used_ai = 1 OR kind IN ('missed', 'skip')) AND created_at >= ?)")
             params.append(utc_stamp(since))
         else:
             clauses.append("(source = ? AND created_at >= ?)")
@@ -493,7 +494,7 @@ def nightly_not_adjusted_guard(user_id: str, now: datetime) -> tuple[str, tuple]
 
 def _coach_not_adjusted_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
     """`nightly_not_adjusted_guard` for the nightly coach's save: only the coach's own change since Melbourne midnight
-    counts, not the plain-code change saved before it was asked."""
+    and a plain-code move of today's run count (`_NIGHTLY_COACH`), not the plain-code ease saved before it was asked."""
     return _fails_if_adjusted_since(user_id, {_NIGHTLY_COACH: _melbourne_midnight(now), "check_in": now,
                                               _PACE_CHANGE: now})
 
@@ -521,8 +522,8 @@ def nightly_adjusted_tonight(database: Database, user_id: str, now: datetime) ->
 
 def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
     """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. Only the
-    nightly coach's own change holds the night: tonight's plain-code change and a check-in earlier today don't (the
-    coach sees the changed plan).
+    nightly coach's own change or a plain-code move of today's run holds the night: tonight's plain-code ease and a
+    check-in earlier today don't (the coach sees the changed plan).
     A check-in still running doesn't either: it may fail, and the first change saved wins (`adjust_tonight`).
     Read-only."""
     now = now or datetime.now(timezone.utc)

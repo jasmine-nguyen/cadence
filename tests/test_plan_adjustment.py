@@ -15,7 +15,7 @@ import pytest
 
 from backend import db, plan_adjustment, plan_validation
 from backend.plan_validation import check_adjustment
-from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, save_daily_signals
+from backend.recovery_signals import EASABLE_SESSION_TYPES, RECOVERY_EASY_DAYS, save_daily_signals
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
@@ -107,7 +107,8 @@ def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():
 def _eases_soon(night: dict) -> bool:
     """Whether the night holds something poor recovery eases within the nightly check's easy days."""
     last = date.fromisoformat(night["today"]) + timedelta(days=RECOVERY_EASY_DAYS)
-    return has_session_to_ease([item for item in night["upcoming"] if date.fromisoformat(item["date"]) <= last])
+    return any(item["session_type"] in EASABLE_SESSION_TYPES for item in night["upcoming"]
+               if date.fromisoformat(item["date"]) <= last)
 
 
 @pytest.mark.parametrize("today", [date(2026, 11, 23) + timedelta(days=offset) for offset in range(7)],
