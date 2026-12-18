@@ -1038,6 +1038,23 @@ def test_poor_recovery_stands_in_for_the_period_check_only_when_it_holds_as_many
 
     assert any("in the eased days" in problem for problem in problems) == cycle_checked, problems
 
+
+@pytest.mark.parametrize("session_type, refused", [("easy_run", False), ("intervals", True)],
+                         ids=["kept_easy_passes", "made_intervals_again_is_refused"])
+def test_the_sunday_coach_never_makes_a_run_eased_tonight_hard_again(session_type, refused):
+    # Tonight's plain code eased tomorrow's intervals to an easy run (`eased_until`, with no recovery or cycle reason
+    # left in the situation): the Sunday coach may change it, never back into a hard session.
+    situation = _poor_recovery_night(poor=False)
+    situation["upcoming"][0] = _upcoming("w-3", "2026-11-25", 1, "easy_run")
+    situation["eased_until"] = "2026-11-27"
+    reply = sample_adjustment(change("modify", "w-3", "2026-11-25", "2026-11-25", kind="skip",
+                                     workout=dict(EASY_RUN, date="2026-11-25", session_type=session_type)))
+
+    problems = check_adjustment(reply, situation)
+
+    assert any("in the eased days" in problem for problem in problems) is refused, problems
+
+
 def _walk_run(situation, workout_id="w-2"):
     """`situation` with its coming `workout_id` a 30-min walk/run: 6 of its minutes running."""
     return dict(situation, upcoming=[dict(item, run_min=6) if item["workout_id"] == workout_id else item

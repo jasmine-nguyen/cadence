@@ -148,10 +148,6 @@ def test_each_planned_workout_is_completed_partial_or_missed_and_only_a_clean_we
     assert needs_planner(comparison, WEDNESDAY) is planner_on_wednesday
     # Sunday always asks the planner, even when everything matched.
     assert needs_planner(comparison, SUNDAY) is True
-    # Poor recovery with something to ease in the coming days always asks the planner.
-    assert needs_planner(comparison, WEDNESDAY, poor_recovery=True) is True
-    # So does a hard session to ease around her period.
-    assert needs_planner(comparison, WEDNESDAY, period_ease=True) is True
 
 
 # (case, planned, activities, linked, {workout_id: paired activity_id or None}, extra activity ids)

@@ -54,6 +54,23 @@ def easy_distance_steps(km: float, bands: dict | None) -> list[dict]:
     return [{"name": "Easy run", "duration_meters": round(km * 1000), **_heart_rate_target(bands, "easy")}]
 
 
+def easy_steps(steps: list[dict], bands: dict | None) -> list[dict]:
+    """Saved coros-mcp steps with every run step Cadence wrote (timed or distance) made an "Easy run" with the easy
+    band from `heart_rate_bands` (None: no heart-rate keys); walks, names it didn't write, lengths and repeat groups
+    stay as they are."""
+    eased = []
+    for step in steps:
+        kind, effort = _step_kind_effort(str(step.get("name") or ""))
+        if "repeat" in step:
+            eased.append({**step, "steps": easy_steps(step["steps"], bands)})
+        elif kind == "run" and effort is not None:
+            length = {key: step[key] for key in ("duration_minutes", "duration_meters") if key in step}
+            eased.append({"name": "Easy run", **length, **_heart_rate_target(bands, "easy")})
+        else:
+            eased.append(dict(step))
+    return eased
+
+
 def coros_steps(blocks: list[dict], bands: dict | None) -> list[dict]:
     """coros-mcp steps with `heart_rate_bands` targets: a block done once is flattened, a repeated one becomes
     {"repeat": n, "steps": [...]}."""

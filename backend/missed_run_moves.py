@@ -3,9 +3,9 @@
 A miss, or a skip she marked too busy: an easy run is let go; a key run (any run that isn't easy, or the plan week's
 longest, ties included) moves to the first later day of its plan week, from tomorrow, that's free and keeps the
 week's rules (`week_rules.read_week_rules`, the app's move rules). Never into next week; with no such day it's let
-go. Any other skip (not up to it, injury, no reason) is let go, whatever the run. When unsure, hold back: no day
-inside poor recovery's or her cycle's easy days is used, and a key run is let go after such a skip in the 6 days
-before today.
+go. Any other skip (not up to it, injury, no reason) is let go, whatever the run, and so is any run on a night that
+eases runs (`nightly_plan_changes`). When unsure, hold back: no day inside poor recovery's or her cycle's easy days
+is used, and a key run is let go after such a skip in the 6 days before today.
 
 A move is saved like every plan change: today's row stays missed or skipped, and a planned copy on the new day
 carries one 'nightly' adjustment with no AI (`used_ai` 0), all or nothing, before the COROS sync. The skip reason is
@@ -73,9 +73,10 @@ def _is_key_run(row: dict, week_rows: list[dict]) -> bool:
 
 def handle_missed_run(database: Database, user_id: str, today: date, comparison: DayComparison,
                       skipped: list[dict], recovery: dict | None, cycle: dict | None, now: datetime,
-                      dry_run: bool = False) -> MissedRunOutcome:
+                      dry_run: bool = False, easing_tonight: bool = False) -> MissedRunOutcome:
     """Let go or move today's missed or skipped plan run (module docstring). `skipped` is today's skipped rows with
     their `skip_reason` (only the active plan's carry a `plan_id`); `recovery` and `cycle` the coach's summaries.
+    `easing_tonight`: the night eases runs in plain code (`nightly_plan_changes`), so any run is let go.
     With `dry_run`, decides and saves nothing."""
     missed_ids = [o.workout_id for o in comparison.outcomes if o.status == "missed" and not o.ad_hoc]
     skip_reasons = {row["id"]: row["skip_reason"] for row in skipped if row["plan_id"] is not None}
@@ -101,7 +102,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     else:
         return MissedRunOutcome("none")
     let_go = MissedRunOutcome("let_go", status)
-    if not made_up or not _is_key_run(row, week_rows):
+    if easing_tonight or not made_up or not _is_key_run(row, week_rows):
         return let_go
     if nightly_adjusted_tonight(database, user_id, now):  # a rerun: tonight is already handled
         return MissedRunOutcome("already_adjusted", status)

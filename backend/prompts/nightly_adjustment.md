@@ -22,6 +22,7 @@ The `<nightly_data>` block holds:
 - `skipped_runs`: other runs she skipped in the app, in the last 6 days and the coming week (on a check-in, today's too), which you can't change. Each has `date`, `week`, `session_type` and `reason` (`too-busy`, `not-up-to-it` or `injury`).
 - `recent_feedback`: how she said her recent done runs felt, one per run: `date`, `session_type`, `felt` (`easy`, `just_right` or `hard`) and an optional `note` in her words.
 - `return_from_break` (optional): she's coming back after a long break. `days_off` is the days without a run up to `first_run_back` (YYYY-MM-DD), her first planned run back.
+- `eased_until` (optional): tonight the plan was already eased up to this date (YYYY-MM-DD). Keep every run from tomorrow to then an easy run (no intervals, fartlek or benchmark), and never make one longer.
 
 ## Default: no change
 
@@ -29,7 +30,7 @@ When every workout today was done and the signals are normal, reply `no_change: 
 
 ## Missed workout
 
-A missed or skipped run alone never asks you: you see one only on a night something else needs you (Sunday, poor recovery, her cycle, a long break, a run done only partly or outside the plan). Handle it as below.
+A missed or skipped run alone never asks you: you see one only on a night something else needs you (Sunday, a long break, a run done only partly or outside the plan). Handle it as below.
 
 If a workout today is missed but `unplanned_runs` holds a run of about the same length, she ran anyway: treat it as done and don't move, drop or swap it.
 

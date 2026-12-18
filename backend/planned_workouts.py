@@ -420,9 +420,11 @@ def week_level_of(levels: list[WholeMinutes]) -> dict:
 
 
 def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str, plan_id: str, kind: str,
-                        reason: str, created_at: str, used_ai: bool = False) -> list[tuple[str, tuple]]:
-    """Two statements for `database.batch`: mark every one of `workout_ids` replaced, then save one 'app_edit'
-    adjustment: her own edit, or (`used_ai`) a coach change she asked for in the app, e.g. a pace change.
+                        reason: str, created_at: str, used_ai: bool = False,
+                        source: str = "app_edit") -> list[tuple[str, tuple]]:
+    """Two statements for `database.batch`: mark every one of `workout_ids` replaced, then save one adjustment from
+    `source`: 'app_edit' (her own edit, or with `used_ai` a coach change she asked for in the app, e.g. a pace change)
+    or 'nightly' (the nightly check's plain-code ease).
 
     All or nothing: if any of them is no longer planned (the nightly check saved it done or missed meanwhile),
     `changes()` (the rows the update just changed) falls short, the adjustment's `kind` becomes NULL, its NOT NULL
@@ -431,7 +433,7 @@ def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str
     marks = ", ".join("?" * len(workout_ids))
     return [
         (f"UPDATE workouts SET status = 'replaced' WHERE id IN ({marks}) AND status = 'planned'", tuple(workout_ids)),
-        guarded_adjustment_insert(adjustment_id, user_id, plan_id, "app_edit", kind, reason, used_ai, created_at,
+        guarded_adjustment_insert(adjustment_id, user_id, plan_id, source, kind, reason, used_ai, created_at,
                                   len(workout_ids)),
     ]
 

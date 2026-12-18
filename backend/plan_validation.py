@@ -505,7 +505,7 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, saved strength days included; hard sessions,
     the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); no added or changed run over the plan's run cap (`progression.max_run_min`), and on a habit plan none longer than its plan week's longest (`_longer_than_week_problems`); easy-only after a long
-    break; with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
+    break and up to tonight's plain-code `eased_until`; with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
     checked unless poor recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
     in the next `easy_days`; no new title naming her cycle). Today's
     done workouts, this plan week so far and the rest of a plan week past the coming 7 days count too. With a
@@ -526,6 +526,8 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     back = situation.get("return_from_break")
     if back:  # the whole first week back, which may end after the coming 7 days
         last = max(last, _date(back["first_run_back"]) + timedelta(days=6))
+    if situation.get("eased_until"):  # tonight's plain-code ease, which may end after the coming 7 days
+        last = max(last, _date(situation["eased_until"]))
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
     problems += [f"{workout_id}: changed more than once" for workout_id, count in ids.items() if count > 1]
 
@@ -624,6 +626,9 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
             _plan_week_minutes(upcoming, after, moved_from_today, movable_today, week_of, key), key, progression)]
     if situation.get("return_from_break"):
         problems += _easy_only_problems(applied, upcoming, after, "after a long break")
+    if situation.get("eased_until"):  # never undo tonight's plain-code ease; neutral wording, never the reason
+        easy_until = _date(situation["eased_until"]) + timedelta(days=1)
+        problems += _easy_only_problems(applied, upcoming, after, "in the eased days", easy_until.isoformat())
     recovery = situation.get("recovery") or {}
     # Not on a check-in: its own injury and restart checks hold the runs its goal shift moves away.
     if recovery.get("poor") and "check_in" not in situation:

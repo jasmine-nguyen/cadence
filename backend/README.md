@@ -458,10 +458,9 @@ and the night still reports the earlier one.
   (`period`, `follicular`, `luteal`) and the days to her next period, from her own cycle length (the
   mean of her latest gaps of 21-45 days; 28 until she has one), every limit in the constants block at
   the top of the file. Her period expected in 3 days or fewer (up to 5 days late), or its first 2 days,
-  adds `easy_days` and flags the night when the plan holds intervals, fartlek or a benchmark in the
-  next 3 days. The coach gets the summary only (never a date; not on a check-in), eases with
-  `kind: period`, and its reply must keep those days easy or rest. Health data: nothing about the
-  cycle is printed, and a `period` change prints as `ease`.
+  adds `easy_days`: the night eases the plan's intervals, fartlek and benchmarks in the next 3 days in plain
+  code (**Easing** below). The Sunday coach gets the summary only (never a date; not on a check-in), and its
+  reply must keep those days easy or rest. Health data: nothing about the cycle is printed.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
@@ -476,10 +475,20 @@ and the night still reports the earlier one.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
-- **Planner:** needed on Sundays, or when a plan run is partial, an
-  unplanned run was done, or with poor recovery when the active plan holds an intervals,
-  fartlek, benchmark or long run in the next 3 days (no reason printed). Unplanned walks and strength
-  are listed but don't trigger it.
+- **Easing** (`plan_easing.py`, `nightly_plan_changes.py`; plain code, no Claude): on an active plan (a resume
+  night too) poor recovery eases the plan's intervals, fartlek, benchmarks and long runs in the next 3 days; her
+  cycle's easing window, and today's plan run skipped as not up to it or injured, ease intervals, fartlek and
+  benchmarks in the next 3 days. Each stays on its day as an easy run (`Easy run`, run steps renamed with her easy
+  band, none without her heart-rate values; walks and repeats kept), never longer than planned nor than its plan
+  week's longest easy run (long runs left out when easing one; a week with no easy run caps at the run's own
+  length), cut in 15-second trims of its run steps. Nothing is removed, moved or added. All of them are one
+  `nightly` adjustment with no AI, all or nothing, before the sync (kind `period` when the cycle is the only
+  reason, else `fatigue`), WHY TODAY `Eased to an easy run tonight.` (never the reason). It prints
+  `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
+  let go (a move never shares a night with an ease). The Sunday coach still sees the eased week; after a skip it
+  gets `eased_until` and its reply must keep those days easy.
+- **Planner:** needed on Sundays, or when a plan run is partial or an
+  unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
   A missed plan run, or one she skipped today in the app (the `saved:` line adds `, N skipped`; never the
   reason), never asks it on its own. On a night that doesn't ask, plain code handles it
   (`missed_run_moves.py`): an easy run is let go, a key run missed or skipped as too busy moves to the first
@@ -498,7 +507,7 @@ and the night still reports the earlier one.
   today's outcomes, this plan week so far (and yesterday), the coming 7 days, the rest of that plan
   week plus at least the 2 days after them (`later_in_plan_week`), her strength days, the recovery summary of the saved
   last 7 days (never the raw days; with poor recovery the checks keep the next 3 days easy or rest,
-  nothing added or made longer, kind `fatigue`),
+  nothing added or made longer),
   today's life events, today's unplanned runs (date, sport, minutes only) and her skips with
   their reasons: today's as a movable outcome, the last 6 days' and coming week's as
   `skipped_runs`. Only this nightly coach may move today's skipped or missed run (a check-in gets today's skip in
@@ -509,9 +518,9 @@ and the night still reports the earlier one.
   transaction (old rows `replaced`, one `nightly` adjustment per change with its kind and reason,
   the reason becoming the new row's WHY TODAY), then the sync puts them on COROS. It prints one
   `adjusted: <action> <kind> <from> → <date>` line per change, or `run_nightly: no change`;
-  reasons never go to the logs. Once a night: after a saved nightly adjustment the same
+  reasons never go to the logs. Once a night: after the coach's saved nightly adjustment the same
   (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
-  (a no-change night asks again). A failed planner call saves
+  (a no-change night asks again; tonight's plain-code ease doesn't count). A failed planner call saves
   nothing, prints `run_nightly: planner failed (status=…)` at once (so a later sync or push failure can't
   hide it), still syncs the unchanged week, then exits 1 with it so the failure alarm emails.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)

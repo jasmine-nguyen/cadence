@@ -109,10 +109,8 @@ def compare_day_with_coros(coros, planned: list[dict], day: date) -> DayComparis
     return compare_day(planned, coros.list_activities(day), coros.list_linked_activity_ids(day))
 
 
-def needs_planner(comparison: DayComparison, today: date, poor_recovery: bool = False,
-                  period_ease: bool = False) -> bool:
-    """True on Sundays (the weekly review), when a plan run was done only partly or she ran outside the plan,
-    with poor recovery and something to ease in the coming days (`poor_recovery_needs_coach`), and around her period
-    with a hard session or benchmark in the coming days (`cycle_needs_coach`). A missed or skipped run alone never
-    is: the nightly check handles it in plain code (`missed_run_moves`)."""
-    return today.weekday() == 6 or comparison.went_off_plan or poor_recovery or period_ease
+def needs_planner(comparison: DayComparison, today: date) -> bool:
+    """True on Sundays (the weekly review) and when a plan run was done only partly or she ran outside the plan. A
+    missed or skipped run, poor recovery or her cycle never is: the nightly check handles them in plain code
+    (`nightly_plan_changes`)."""
+    return today.weekday() == 6 or comparison.went_off_plan
