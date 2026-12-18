@@ -119,6 +119,7 @@ def test_a_break_ease_beaten_by_her_skip_isnt_marked_handled_so_the_next_night_e
                                          missed_run=False)
 
     assert outcome.changes is None, backend_name
+    assert not any("long break" in line for line in outcome.lines)  # nothing eased, so no "eased" line
     assert _week_back(database, plan_id) == {"2026-11-22": ("intervals", 40)}
     next_night = BREAK_NIGHT + timedelta(days=1)
     assert read_return_from_break(database, user_id, next_night) is not None
@@ -126,8 +127,27 @@ def test_a_break_ease_beaten_by_her_skip_isnt_marked_handled_so_the_next_night_e
                                          now + timedelta(days=1, minutes=1), missed_run=False)
 
     assert outcome.changes == 1
+    assert "run_nightly: back after a long break, the first week back eased" in outcome.lines
     assert _week_back(database, plan_id) == {"2026-11-22": ("easy_run", 25)}
     assert read_return_from_break(database, user_id, next_night) is None
+
+
+def test_a_practice_run_on_a_break_night_says_it_would_ease_and_saves_and_marks_nothing(backend_db):
+    # [A9] A practice run prints "would ease", never the "eased" line, saves nothing and leaves the resume unhandled.
+    database, backend_name, _, _ = backend_db
+    from backend.plan_pause import read_return_from_break
+
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "done"),
+                                              ("2026-10-28", 30, "easy_run", "done"))
+
+    outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None, None,
+                                         datetime.now(MELBOURNE), dry_run=True, missed_run=False)
+
+    assert "run_nightly: back after a long break, would ease the first week back" in outcome.lines, backend_name
+    assert not any("first week back eased" in line for line in outcome.lines)
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _week_back(database, plan_id) == {"2026-11-22": ("intervals", 40), "2026-11-24": ("long_easy_run", 45)}
+    assert read_return_from_break(database, user_id, BREAK_NIGHT) is not None
 
 
 def test_a_week_back_already_within_the_cap_saves_nothing_and_is_marked_handled(backend_db):
