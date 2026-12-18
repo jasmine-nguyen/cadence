@@ -10,7 +10,14 @@ from datetime import date, datetime
 from backend.db import Database
 from backend.plan_pause import still_on_watch
 from backend.plan_overview import plan_week_and_count
-from backend.planned_workouts import EASY_SESSION_TYPES, NO_ONE_OFFS_SQL, display_blocks, parse_steps, planned_minutes
+from backend.planned_workouts import (
+    EASY_SESSION_TYPES,
+    NO_ONE_OFFS_SQL,
+    SKIP_REASONS,
+    display_blocks,
+    parse_steps,
+    planned_minutes,
+)
 from backend.strength_days import mark_strength_done, skip_strength_day
 
 _WORKOUT_SQL = (
@@ -66,7 +73,6 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
     }
 
 
-SKIP_REASONS = ("not-up-to-it", "too-busy", "injury")  # the workouts.skip_reason CHECK
 _CANT_SKIP = {"error": "can't skip this run"}
 
 

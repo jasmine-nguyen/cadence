@@ -68,8 +68,9 @@ CASES = [
      [_activity("a1", minutes=15)], A1, {"w1": ("partial", "a1")}, [], True),
     ("just under 80% is partial", [_planned("w1", minutes=40)],
      [_activity("a1", minutes=31)], A1, {"w1": ("partial", "a1")}, [], True),
-    ("no activity is missed", [_planned("w1", minutes=30)],
-     [], {}, {"w1": ("missed", None)}, [], True),
+    # A miss alone never asks the planner: the nightly check handles it in plain code.
+    ("no activity is missed, no planner", [_planned("w1", minutes=30)],
+     [], {}, {"w1": ("missed", None)}, [], False),
     ("an unlinked run is an extra and the workout is missed", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=30)], {}, {"w1": ("missed", None)}, ["a1"], True),
     ("two runs: the linked one wins even though it's the shorter", [_planned("w1", minutes=30)],
@@ -105,9 +106,9 @@ CASES = [
      [_activity("a1", minutes=None)], A1, {"w1": ("partial", "a1")}, [], True),
     ("distance plan, linked activity with no distance is partial", [_planned("w1", distance_km=5.0)],
      [_activity("a1", minutes=40, distance_km=None)], A1, {"w1": ("partial", "a1")}, [], True),
-    ("two rows share one calendar name: the first gets the link, the other is missed",
+    ("two rows share one calendar name: the first gets the link, the other is missed, no planner",
      [_planned("first", minutes=30), _planned("second", minutes=30)],
-     [_activity("a1", minutes=30)], A1, {"first": ("completed", "a1"), "second": ("missed", None)}, [], True),
+     [_activity("a1", minutes=30)], A1, {"first": ("completed", "a1"), "second": ("missed", None)}, [], False),
     ("a link to an activity not in today's list is missed, nothing borrowed", [_planned("w1", minutes=30)],
      [_activity("a2", minutes=30)], A1, {"w1": ("missed", None)}, ["a2"], True),
     ("a row never synced to the watch is missed, the run is an extra", [_planned("w1", minutes=30, coros_name=None)],
@@ -147,8 +148,6 @@ def test_each_planned_workout_is_completed_partial_or_missed_and_only_a_clean_we
     assert needs_planner(comparison, WEDNESDAY) is planner_on_wednesday
     # Sunday always asks the planner, even when everything matched.
     assert needs_planner(comparison, SUNDAY) is True
-    # A run she skipped today always asks the planner.
-    assert needs_planner(comparison, WEDNESDAY, skipped_today=True) is True
     # Poor recovery with something to ease in the coming days always asks the planner.
     assert needs_planner(comparison, WEDNESDAY, poor_recovery=True) is True
     # So does a hard session to ease around her period.

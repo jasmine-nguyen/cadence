@@ -29,6 +29,8 @@ When every workout today was done and the signals are normal, reply `no_change: 
 
 ## Missed workout
 
+A missed or skipped run alone never asks you: you see one only on a night something else needs you (Sunday, poor recovery, her cycle, a long break, a run done only partly or outside the plan). Handle it as below.
+
 If a workout today is missed but `unplanned_runs` holds a run of about the same length, she ran anyway: treat it as done and don't move, drop or swap it.
 
 Otherwise choose the one option that keeps the week sensible:
@@ -86,9 +88,9 @@ When `return_from_break` is present, ease her back in:
 - Never add runs and never make a run longer (in total or running minutes).
 - Use `kind: pause` for these changes. When unsure, ease more.
 
-## Sunday, after a missed or skipped run, or after a long break
+## Sunday, after a long break, or with a missed or skipped run
 
-On Sunday, after a missed or skipped run, or after a long break, review all of `upcoming`, not only tomorrow, and make sure the coming week still fits the rules above.
+On Sunday, after a long break, or when today holds a missed or skipped run, review all of `upcoming`, not only tomorrow, and make sure the coming week still fits the rules above.
 
 ## Which dates you may change
 

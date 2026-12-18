@@ -72,6 +72,17 @@ def easy_run_steps(minutes=30):
     return [{"name": "Easy run", "duration_minutes": minutes, "intensity_low": 100, "intensity_high": 135}]
 
 
+def timed_run(title, session_type, minutes):
+    """A plan run's columns (for `workout_row` / `seed_user_with_plan`): `minutes` of one easy-run step."""
+    return dict(title=title, session_type=session_type, planned_duration_s=minutes * 60,
+                steps_json=json.dumps(easy_run_steps(minutes)))
+
+
+INTERVALS_30 = timed_run("Intervals", "intervals", 30)
+EASY_30 = timed_run("Easy run", "easy_run", 30)
+EASY_45 = timed_run("Easy run", "easy_run", 45)
+
+
 def walk_then_run_steps(walk_minutes, run_minutes):
     """A warm-up walk, then one easy run (`easy_run_steps`)."""
     return [{"name": "Easy walk", "duration_minutes": walk_minutes}, *easy_run_steps(run_minutes)]

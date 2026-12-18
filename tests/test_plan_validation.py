@@ -15,7 +15,7 @@ from backend.plan_validation import (
     strength_focus,
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
-from backend.workout_detail import SKIP_REASONS
+from backend.planned_workouts import SKIP_REASONS
 from backend.weekly_split import WeeklySplit
 from tests.support.plan_goals import sample_goal
 from tests.support.strength_replies import (

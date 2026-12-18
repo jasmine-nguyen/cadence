@@ -4,7 +4,8 @@ A drop on a rest day moves the run; a drop on another planned run's day swaps th
 and count for the week's rules: a run can't land on one, or next to a leg day. Every resulting date is on or
 after the earliest move day (`plan_pause.earliest_change_day`): tomorrow, or the day after from 22:00 Melbourne, since
 the watch only catches up at the nightly calendar sync. The week's rules are checked in plain code (no AI): a move
-that breaks one is refused and nothing is saved.
+that breaks one is refused and nothing is saved. The check is `week_rules.read_week_rules`, shared with the nightly
+check's move of a missed key run (`missed_run_moves`).
 
 Saved like every plan change: the old rows become 'replaced' and copies on the new dates carry one 'app_edit'
 'reschedule' adjustment, all or nothing (`replace_all_or_fail`), so a run the nightly check saves done at the same
@@ -15,23 +16,20 @@ Claude.
 """
 
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from backend.db import Database
 from backend.iso_dates import parse_iso_date
 from backend.plan_pause import earliest_change_day, still_on_watch
-from backend.plan_validation import RULE_REACH_DAYS, check_reschedule
 from backend.planned_workouts import (
     guarded_copy_insert,
     plan_week,
-    plan_week_start,
-    read_held_workouts,
     read_plan_workouts,
     read_workout_for_copy,
     replace_all_or_fail,
     save_app_change,
 )
-from backend.strength_days import strength_rule_items
+from backend.week_rules import read_week_rules
 from backend.weekly_split import read_weekly_split
 
 _CANT_MOVE = {"error": "can't move this run"}
@@ -41,28 +39,6 @@ _SOURCE_SQL = (
     " FROM workouts w JOIN plans p ON p.id = w.plan_id"
     " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'done', 'missed', 'skipped')"
 )
-
-
-def _breaks_rules(database: Database, user_id: str, plan_id: str, start: date, origin: date,
-                  moves: dict[str, date]) -> str | None:
-    """The code of the first week rule the moves newly break, or None. The week's planned and done runs and the
-    plan's strength days count, plus two days either side (three runs in a row and leg days across the edges)."""
-    monday = plan_week_start(start, origin)
-    first = (monday - timedelta(days=RULE_REACH_DAYS)).isoformat()
-    last = (monday + timedelta(days=6 + RULE_REACH_DAYS)).isoformat()
-    held = read_held_workouts(database, user_id, first, last)
-    strength = strength_rule_items(database, user_id, plan_id, start, first, last)
-
-    def items(moved: dict[str, date]) -> list[dict]:
-        result = []
-        for row in held:
-            day = moved.get(row["id"], date.fromisoformat(row["scheduled_date"]))
-            result.append({"date": day.isoformat(), "week": plan_week(start, day),
-                           "session_type": row["session_type"], "title": row["title"] or ""})
-        return result + strength
-
-    broken = check_reschedule(items({}), items(moves), read_weekly_split(database, user_id))
-    return broken[0][0] if broken else None
 
 
 def reschedule_workout(database: Database, user_id: str, workout_id: str, new_date: str, today: date,
@@ -98,7 +74,8 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
             return 409, _CANT_MOVE
         moves[on_target[0]["id"]] = origin
 
-    rule = _breaks_rules(database, user_id, plan_id, start, origin, moves)
+    rule = read_week_rules(database, user_id, plan_id, start, origin,
+                           read_weekly_split(database, user_id)).broken_by_moves(moves)
     if rule is not None:
         return 409, {"error": "breaks the week's rules", "rule": rule}
 
