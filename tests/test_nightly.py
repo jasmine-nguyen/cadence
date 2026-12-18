@@ -1662,130 +1662,144 @@ def test_a_return_date_night_after_the_apps_resume_ends_normally_with_the_runs_m
 
 
 @pytest.mark.parametrize(
-    "resumed_by, days_paused, coach_asked",
-    [("app", 20, True), ("app", 3, False), ("return date", 20, True), ("return date", 3, False)],
-    ids=["app resume after a long break", "app resume after a short break",
-         "return date resumes on a Sunday after a long break", "return date resumes on a Sunday after a short break"],
+    "resumed_by, days_paused, eased",
+    [("app", 20, True), ("return date", 20, True), ("app", 3, False)],
+    ids=["app resume after a long break", "return date resumes tonight after a long break",
+         "app resume after a short break"],
 )
-def test_the_coach_is_asked_before_the_first_run_back_only_after_14_or_more_days_without_a_run(
-    backend_db, monkeypatch, capsys, resumed_by, days_paused, coach_asked
+def test_the_first_week_back_after_a_long_break_is_eased_in_plain_code_once_and_capped_by_the_week_before_it(
+    backend_db, monkeypatch, capsys, resumed_by, days_paused, eased
 ):
     # Her last run was 5 days before the pause; the first run back is 2 days after tonight, so the break is
-    # days_paused + 7 days: 27 (long) or 10 (short). The return-date night is a Sunday, which alone mustn't ask.
+    # days_paused + 7 days: 27 (long) or 10 (short). The break starts the day after that last run, in plan week 4;
+    # the plan week before it (week 3) had a 25-min longest run, so every run in the first week back (the first run
+    # back + 6 days) becomes easy and no longer than 25 min. Week 4's own 40-min run is not the cap. One nightly
+    # change with no AI, saved before the watch sync; the coach is never asked, tonight or the next night.
     database, backend_name, _, _ = backend_db
+    from backend.nightly import run_nightly
     from backend.plan_pause import resume_plan
 
     now = datetime.now(MELBOURNE).date()
-    if resumed_by == "app":  # Mon-Fri, so neither tonight nor the next night is a Sunday
-        today = now - timedelta(days=max(0, now.weekday() - 4))
-    else:
-        today = now + timedelta(days=(6 - now.weekday()) % 7)
+    today = now - timedelta(days=max(0, now.weekday() - 4))  # Mon-Fri, so neither tonight nor the next is a Sunday
     paused_on = today - timedelta(days=days_paused)
-    steps = json.dumps(easy_run_steps(30))
+    start = paused_on - timedelta(days=28)
+    first_back = today + timedelta(days=2)
+
+    def run(offset, minutes, session_type, **columns):
+        return dict(timed_run("Easy run" if "easy" in session_type else "Intervals", session_type, minutes),
+                    day=(start + timedelta(days=offset)).isoformat(), **columns)
+
     user_id, plan_id = seed_user_with_plan(
         database,
-        dict(day=(paused_on - timedelta(days=5)).isoformat(), workout_id="before", status="done",
-             planned_duration_s=1800, steps_json=steps),
-        # An easy first run back: the no-change coach's reply then passes (intervals would have to be eased).
-        dict(day=(paused_on + timedelta(days=1)).isoformat(), workout_id="first back", title="Easy run",
-             session_type="easy_run", planned_duration_s=1800, steps_json=steps),
-        # Moves to the first week back's last day, past the coming 7 days: the coach must still see it.
-        dict(day=(paused_on + timedelta(days=7)).isoformat(), workout_id="week back ends", title="Easy run",
-             session_type="easy_run", planned_duration_s=1800, steps_json=steps),
-        start_date=(paused_on - timedelta(days=28)).isoformat(), weeks_total=16,
+        run(15, 25, "easy_run", status="done"),  # week 3: the week before the break, longest 25 min
+        run(17, 20, "intervals", status="missed"),
+        run(23, 40, "long_easy_run", status="done"),  # week 4: her last run, the break starts the next day
+        # After the pause: each moves days_paused + 1 days later on the resume.
+        run(28 + 1, 30, "intervals", workout_id="first back"),  # → first_back
+        run(28 + 5, 45, "long_easy_run", workout_id="long"),  # → first_back + 4
+        run(28 + 7, 20, "easy_run", workout_id="short easy"),  # → first_back + 6: the week back's last day
+        run(28 + 8, 45, "long_easy_run", workout_id="after"),  # → first_back + 7: past the week back
+        start_date=start.isoformat(), weeks_total=16, status="paused", paused_on=paused_on.isoformat(),
+        paused_until=today.isoformat() if resumed_by == "return date" else None,
     )
-    paused_until = today.isoformat() if resumed_by == "return date" else None
-    database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
-                     (paused_on.isoformat(), paused_until, plan_id))
     if resumed_by == "app":
         resume_plan(database, user_id, today, today + timedelta(days=1))
-    FakeCorosCalendar().install(monkeypatch)
-    from backend.nightly import run_nightly
+    coros = FakeCorosCalendar()
+    coros.install(monkeypatch)
+    creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
 
-    if resumed_by == "app":  # a practice run first: it previews the ask, never calls the coach and records nothing
+    if resumed_by == "app":  # a practice run first: never asks the coach and saves nothing
         practice_client = _no_change_coach()
-        run_nightly(database, CREDS, user_id, today, client=practice_client, practice=True)
+        run_nightly(database, creds, user_id, today, client=practice_client, practice=True)
 
-        practice_out = capsys.readouterr().out.splitlines()
-        assert practice_client.calls == []
-        assert ("run_nightly: back after a long break, planner needed" in practice_out) is coach_asked
-        assert any(line.startswith("would ask the planner") for line in practice_out) is coach_asked
-        assert database.execute("SELECT id FROM adjustments WHERE coach_asked_at IS NOT NULL") == []
+        assert practice_client.calls == [], backend_name
+        assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
 
     client = _no_change_coach()
-    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client)
+    result = run_nightly(database, creds, user_id, today, client=client)
 
-    out = capsys.readouterr().out
     assert pause_state(database, plan_id)[0] == "active", backend_name
-    assert result.needs_planner is coach_asked
-    assert len(client.calls) == (1 if coach_asked else 0)
-    assert ("run_nightly: back after a long break, planner needed" in out.splitlines()) is coach_asked
-    if coach_asked:
-        data = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "nightly_data"))
-        first_run_back = (today + timedelta(days=2)).isoformat()
-        assert data["return_from_break"] == {"days_off": days_paused + 7, "first_run_back": first_run_back}
-        assert [item["date"] for item in data["upcoming"]] == [first_run_back, (today + timedelta(days=8)).isoformat()]
+    assert (result.needs_planner, client.calls) == (False, [])
+    live = {row["scheduled_date"]: row for row in database.execute(
+        "SELECT scheduled_date, session_type, planned_duration_s, steps_json, adjustment_id FROM workouts"
+        " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
+    week_back = {first_back: 30, first_back + timedelta(days=4): 45}
+    unchanged = {first_back + timedelta(days=6): ("easy_run", 20), first_back + timedelta(days=7): ("long_easy_run", 45)}
+    adjustments = database.execute(
+        "SELECT id, used_ai FROM adjustments WHERE plan_id = ? AND source = 'nightly'", (plan_id,))
+    if not eased:
+        assert adjustments == []
+        assert live[first_back.isoformat()]["session_type"] == "intervals"
+        assert live[(first_back + timedelta(days=4)).isoformat()]["planned_duration_s"] == 45 * 60
+        return
+    [adjustment] = adjustments
+    assert adjustment["used_ai"] == 0
+    for day in week_back:
+        row = live[day.isoformat()]
+        assert row["session_type"] in ("easy_run", "long_easy_run"), day
+        assert row["adjustment_id"] == adjustment["id"], day
+        assert row["planned_duration_s"] == 25 * 60, day  # capped by week 3's longest run, never week 4's 40 min
+        assert [step["name"] for step in json.loads(row["steps_json"])] == ["Easy run"]
+    for day, (session_type, minutes) in unchanged.items():
+        row = live[day.isoformat()]
+        assert (row["session_type"], row["planned_duration_s"]) == (session_type, minutes * 60), day
+        assert row["adjustment_id"] != adjustment["id"], day  # still the resume's copy
+    # Saved before the sync: the first run back is already the eased run on the watch.
+    assert (first_back.strftime("%Y%m%d"), "Cadence · Easy run · 25 min") in [
+        (str(entry["happenDay"]), entry["name"]) for entry in coros.entries]
 
-    # Once per resume: after a valid "no change", the next night before the first run back asks no coach.
+    # Once per resume: the next night before the first run back changes nothing more and asks no coach.
     next_client = _no_change_coach()
-    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id,
-                         today + timedelta(days=1), client=next_client)
+    result = run_nightly(database, creds, user_id, today + timedelta(days=1), client=next_client)
 
-    assert next_client.calls == []
-    assert "run_nightly: back after a long break, planner needed" not in capsys.readouterr().out.splitlines()
+    assert (result.needs_planner, next_client.calls) == (False, [])
+    assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND source = 'nightly'",
+                                (plan_id,))) == 1
 
 
-def test_after_a_long_break_the_coach_must_ease_intervals_first_run_back_and_isnt_asked_again_once_it_has(
-    backend_db, monkeypatch, capsys
-):
-    # Intervals are her first run back after 27 days without a run: "no change" fails the night and saves
-    # nothing; an eased run (kind `pause`) is saved, and the next night before that run asks no coach.
-    database = backend_db[0]
+def test_the_sunday_coach_cant_turn_a_first_week_back_eased_tonight_into_intervals_again(backend_db, monkeypatch):
+    # Resumed after 27 days without a run, first run back in 2 days: plain code eases it, then the weekly review's
+    # coach (every night judged like a Sunday) sees the whole week back as eased and its intervals reply is refused.
+    database, backend_name, _, _ = backend_db
     from backend.nightly import PlannerError, run_nightly
     from backend.plan_pause import resume_plan
     from tests.support.plan_replies import easy_run_workout
 
+    _with_the_sunday_review(monkeypatch)
     now = datetime.now(MELBOURNE).date()
-    today = now - timedelta(days=max(0, now.weekday() - 4))  # Mon-Fri, so neither night is a Sunday
-    paused_on = today - timedelta(days=20)
+    today = now - timedelta(days=max(0, now.weekday() - 4))
+    paused_on, first_back = today - timedelta(days=20), today + timedelta(days=2)
     start = paused_on - timedelta(days=28)
-    first_back = today + timedelta(days=2)
-    steps = json.dumps(easy_run_steps(30))
     user_id, plan_id = seed_user_with_plan(
-        database,
-        dict(day=(paused_on - timedelta(days=5)).isoformat(), status="done", planned_duration_s=1800, steps_json=steps),
-        dict(day=(paused_on + timedelta(days=1)).isoformat(), workout_id="first back", title="Intervals",
-             session_type="intervals", planned_duration_s=1800, steps_json=steps),
-        start_date=start.isoformat(), weeks_total=16, status="paused", paused_on=paused_on.isoformat(),
-    )
+        database, dict(timed_run("Easy run", "easy_run", 25), day=(paused_on - timedelta(days=5)).isoformat(),
+                       status="done"),
+        dict(timed_run("Intervals", "intervals", 30), day=(paused_on + timedelta(days=1)).isoformat()),
+        start_date=start.isoformat(), weeks_total=16, status="paused", paused_on=paused_on.isoformat())
     resume_plan(database, user_id, today, today + timedelta(days=1))
     FakeCorosCalendar().install(monkeypatch)
-    creds = dict(CREDS, CLAUDE_API_KEY="sk-test-not-real")
+    client = FakeClient()
+    ask = client.beta.messages.create
+
+    def reply_with_intervals(**kwargs):  # the eased run's id exists only once plain code has saved it
+        [eased] = database.execute("SELECT id FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
+                                   (first_back.isoformat(),))
+        intervals = dict(easy_run_workout(first_back, (first_back - start).days // 7 + 1, 15),
+                         session_type="intervals", title="Intervals")
+        client.text = json.dumps(sample_adjustment(change(
+            "modify", eased["id"], first_back.isoformat(), first_back.isoformat(), workout=intervals, kind="fatigue")))
+        return ask(**kwargs)
+
+    client.beta.messages.create = reply_with_intervals
 
     with pytest.raises(PlannerError):
-        run_nightly(database, creds, user_id, today, client=_no_change_coach())
-    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+        run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client)
 
-    [moved] = database.execute("SELECT id FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
-                               (first_back.isoformat(),))  # the resume's copy of "first back"
-    eased = easy_run_workout(first_back, (first_back - start).days // 7 + 1, 15)  # 25 min, from 30
-    coach = FakeClient(text=json.dumps(sample_adjustment(change(
-        "modify", moved["id"], first_back.isoformat(), first_back.isoformat(), workout=eased, kind="pause"))))
-    result = run_nightly(database, creds, user_id, today, client=coach)
-
-    assert result.changes == 1
-    assert [row["kind"] for row in database.execute("SELECT kind FROM adjustments WHERE source = 'nightly'")] == [
-        "pause"]
+    data = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "nightly_data"))
+    assert data["eased_until"] == (first_back + timedelta(days=6)).isoformat(), backend_name
+    assert "in the eased days, no intervals sessions" in json.dumps(client.calls[1]["messages"])  # the retry's problems
     [live] = database.execute("SELECT session_type FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
                               (first_back.isoformat(),))
-    assert live["session_type"] == "easy_run"
-
-    capsys.readouterr()
-    next_coach = _no_change_coach()
-    result = run_nightly(database, creds, user_id, today + timedelta(days=1), client=next_coach)
-
-    assert result.needs_planner is False and next_coach.calls == []
-    assert "run_nightly: back after a long break, planner needed" not in capsys.readouterr().out.splitlines()
+    assert live["session_type"] == "easy_run"  # the plain-code ease stands
 
 
 @pytest.mark.parametrize(

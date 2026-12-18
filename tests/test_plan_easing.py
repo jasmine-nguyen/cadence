@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from backend.plan_easing import ease_windows, eased_run, needs_easing
+from backend.plan_easing import break_window, ease_rule, ease_windows, eased_run, needs_easing
 from tests.support.core_rows import JAS_HEART_RATE
 from tests.support.fake_coros_api import easy_run_steps
 from backend.workout_steps import heart_rate_bands
@@ -109,3 +109,29 @@ def test_an_eased_run_is_never_longer_than_planned_nor_than_the_weeks_longest_ea
 
 def test_a_run_whose_steps_cant_be_read_isnt_eased():
     assert eased_run(dict(_run("intervals", []), steps_json="not json"), [], None) is None
+
+
+# The first week back from Fri 4 Dec, held to a 25-min longest run (20 min running) from the week before the break.
+BREAK_LEVEL = {"longest_run_min": 25, "longest_run_run_min": 20}
+WALK_RUN_40 = [{"name": "Easy walk", "duration_minutes": 10}, {"name": "Easy run", "duration_minutes": 30}]
+
+
+@pytest.mark.parametrize("session_type, steps, day, expected", [
+    # Made easy and held to the cap: all running here, so the 20-min running cap is what binds.
+    ("intervals", easy_run_steps(30), "2026-12-04", ("easy_run", "Easy run", 20 * 60)),
+    # An easy run too long keeps its type, title and 10-min walk: only its run step is trimmed, to 25 min in all.
+    ("walk_run", WALK_RUN_40, "2026-12-10", ("walk_run", "Planned", 25 * 60)),
+    ("easy_run", easy_run_steps(20), "2026-12-10", None),  # within the cap: untouched
+    ("intervals", easy_run_steps(30), "2026-12-11", None),  # the day after the week back
+], ids=["hard session", "too long an easy run", "easy run within the cap", "after the week back"])
+def test_the_first_week_back_is_made_easy_and_held_to_the_longest_run_of_the_week_before_the_break(
+        session_type, steps, day, expected):
+    windows = {"break": break_window(date(2026, 12, 4), BREAK_LEVEL)}
+    row = _run(session_type, steps, day=day)
+
+    if expected is None:
+        assert needs_easing(row, TODAY, windows) is False
+        return
+    assert needs_easing(row, TODAY, windows) is True
+    eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
+    assert (eased["session_type"], eased["title"], eased["planned_duration_s"]) == expected

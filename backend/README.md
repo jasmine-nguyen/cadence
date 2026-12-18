@@ -478,15 +478,16 @@ and the night still reports the earlier one.
 - **Easing** (`plan_easing.py`, `nightly_plan_changes.py`; plain code, no Claude): on an active plan (a resume
   night too) poor recovery eases the plan's intervals, fartlek, benchmarks and long runs in the next 3 days; her
   cycle's easing window, and today's plan run skipped as not up to it or injured, ease intervals, fartlek and
-  benchmarks in the next 3 days. Each stays on its day as an easy run (`Easy run`, run steps renamed with her easy
+  benchmarks in the next 3 days; a long break's first week back likewise, and held to a cap (**Back after a long
+  break** below). Each stays on its day as an easy run (`Easy run`, run steps renamed with her easy
   band, none without her heart-rate values; walks and repeats kept), never longer than planned nor than its plan
   week's longest easy run (long runs left out when easing one; a week with no easy run caps at the run's own
   length), cut in 15-second trims of its run steps. Nothing is removed, moved or added. All of them are one
   `nightly` adjustment with no AI, all or nothing, before the sync (kind `period` when the cycle is the only
   reason, else `fatigue`), WHY TODAY `Eased to an easy run tonight.` (never the reason). It prints
   `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
-  let go (a move never shares a night with an ease). The Sunday coach still sees the eased week; after a skip it
-  gets `eased_until` and its reply must keep those days easy.
+  let go (a move never shares a night with an ease). The Sunday coach still sees the eased week; after a skip or a
+  long break's ease it gets `eased_until` and its reply must keep those days easy.
 - **Planner:** needed on Sundays, or when a plan run is partial or an
   unplanned run was done. Unplanned walks and strength are listed but don't trigger it.
   A missed plan run, or one she skipped today in the app (the `saved:` line adds `, N skipped`; never the
@@ -537,11 +538,17 @@ and the night still reports the earlier one.
   and goes on as normal.
 - **Back after a long break:** after a resume that follows 14+ days without a run
   (`plan_pause.read_return_from_break`), a night before the first run back prints
-  `run_nightly: back after a long break, planner needed` and asks the coach to ease the first
-  week back (easy runs only, none added or longer). It asks once per resume: any valid reply,
-  "no change" included, sets `coach_asked_at` on the resume's adjustment row. The coach sees the
-  whole first week back, which can end after tomorrow + 6: a run it eases past that reaches the
-  watch on a later night's sync.
+  `run_nightly: back after a long break, the first week back eased` and eases it in plain code
+  (`nightly_plan_changes`, no coach): every planned plan run from the first run back to 6 days
+  later is held to the longest run (total and running whole minutes) of the plan week before the
+  one the break started in (the day after her last done run; with no done run, or a break in week 1,
+  `read_week_baseline`'s fallback: her shortest planned run). Intervals, fartlek and benchmarks
+  there become easy runs; easy and long runs over the cap keep their type and are only trimmed.
+  Saved in the night's one no-AI adjustment before the sync, so a week back past tomorrow + 6
+  reaches the watch on a later night's sync. Once per resume: `coach_asked_at` on the resume's
+  adjustment row is set once saved, or when nothing needs changing (a conflict tries again the
+  next night). A Sunday coach that night gets `eased_until` (the week back's last day) and
+  can't put a hard session back.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   planner gets asked.
@@ -1141,7 +1148,7 @@ of the days a reply may change, on both edges: the 2 days before tomorrow (today
 and yesterday; on a check-in, which runs during the day, today's planned or done
 runs and today's COROS runs from outside a Cadence entry, which the 22:00 check
 hasn't saved yet), the 2 days after the last changeable day even when it ends a plan week (a
-Sunday review, a Sunday check-in, a long break's first week back), the runs and
+Sunday review, a Sunday check-in, tonight's eased days past the coming 7), the runs and
 leg days either side of a check-in's restart weeks, and for a new plan her done
 runs, added runs and done leg day just before its first Monday
 (`held_before_start`, read at build time, plus today's COROS runs when today is

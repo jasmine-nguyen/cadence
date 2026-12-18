@@ -1,12 +1,14 @@
 """The nightly check's plain-code plan changes, before the coach and the COROS sync: no Claude (ADR-009).
 
 Tonight's eases (`plan_easing`: poor recovery, her cycle's easing window, today's run skipped as not up to it or
-injured) are saved as one 'nightly' adjustment with no AI (`used_ai` 0), all or nothing: kind 'period' when her
+injured, and on a night before her first run back from a resume after a long break (`read_return_from_break`), the
+first week back held to the longest run of the plan week before the break) are saved as one 'nightly' adjustment with no AI (`used_ai` 0), all or nothing: kind 'period' when her
 cycle is the only reason, else 'fatigue'. Its reason and the eased runs' WHY TODAY are neutral, never the reason.
 Then today's missed or skipped plan run (`handle_missed_run`): let go on a night that eases runs, so a move never
 shares a night with an ease. On a night the coach is asked, the coach handles today's run instead.
 
-A rerun the same night saves nothing again (the guard, and the eased runs are already easy). Lines are print-safe:
+The first week back is eased once per resume: marked handled (`mark_break_eased`) once saved, or when nothing in
+it needs changing. A rerun the same night saves nothing again (the guard, and the eased runs are already easy). Lines are print-safe:
 counts and dates only, never a reason or health data.
 """
 
@@ -17,10 +19,12 @@ from datetime import date, datetime, timedelta
 from backend.db import Database
 from backend.missed_run_moves import MissedRunOutcome, handle_missed_run
 from backend.plan_adjustment import nightly_adjusted_tonight, nightly_not_adjusted_guard
-from backend.plan_easing import EASED_WHY_TODAY, ease_windows, eased_run, needs_easing
+from backend.plan_easing import EASED_WHY_TODAY, break_window, ease_rule, ease_windows, eased_run, needs_easing
 from backend.plan_generation_runs import utc_stamp
+from backend.plan_pause import mark_break_eased, read_return_from_break
 from backend.planned_workouts import (
-    guarded_copy_insert, plan_week_start, read_active_plan, read_plan_workouts, replace_all_or_fail, save_app_change,
+    guarded_copy_insert, plan_week_start, read_active_plan, read_plan_workouts, read_week_baseline,
+    replace_all_or_fail, save_app_change,
 )
 from backend.workout_comparison import DayComparison
 from backend.workout_steps import heart_rate_bands, read_heart_rate
@@ -32,7 +36,8 @@ _CHANGED_MEANWHILE_LINE = "run_nightly: the plan changed meanwhile (another chan
 class NightlyPlanChanges:
     lines: list[str] = field(default_factory=list)  # print-safe
     changes: int | None = None  # runs saved changed (eased, or the one moved); None when nothing saved
-    eased_until: date | None = None  # after a not-up-to-it or injury skip: the coach keeps these days easy too
+    eased_until: date | None = None  # after a not-up-to-it or injury skip or a long break: the coach keeps these
+    # days easy too
 
 
 def apply_nightly_plan_changes(database: Database, user_id: str, today: date, comparison: DayComparison,
@@ -45,9 +50,14 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
     plan = read_active_plan(database, user_id)
     windows = {} if plan is None else ease_windows(
         today, recovery, cycle, [row["skip_reason"] for row in skipped if row["plan_id"] == plan["id"]])
+    back = None if plan is None else read_return_from_break(database, user_id, today)
+    if back is not None:
+        windows["break"] = break_window(date.fromisoformat(back["first_run_back"]),
+                                        _week_before_break(database, user_id, plan, back))
+        result.lines.append("run_nightly: back after a long break, the first week back eased")
     eases = _eases(database, user_id, plan, today, windows) if windows else []
-    if "skip" in windows:
-        result.eased_until = windows["skip"]["last_day"]
+    held = [windows[name]["last_day"] for name in ("skip", "break") if name in windows]
+    result.eased_until = max(held, default=None)
     if eases and dry_run:
         result.lines.append(f"run_nightly: would ease {len(eases)} run(s) to easy runs")
     elif eases and nightly_adjusted_tonight(database, user_id, now):
@@ -57,8 +67,12 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
         if _save_eases(database, user_id, plan["id"], eases, kind, now):
             result.lines.append(f"run_nightly: eased {len(eases)} run(s) to easy runs")
             result.changes = len(eases)
+            if back is not None:
+                mark_break_eased(database, user_id, now)
         else:
             result.lines.append(_CHANGED_MEANWHILE_LINE)
+    elif back is not None and not dry_run:  # the first week back is already easy and within the cap
+        mark_break_eased(database, user_id, now)
     if missed_run:
         outcome = handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle, now,
                                     dry_run=dry_run, easing_tonight=bool(eases))
@@ -66,6 +80,14 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
         if outcome.action == "moved" and not dry_run:
             result.changes = 1
     return result
+
+
+def _week_before_break(database: Database, user_id: str, plan: dict, back: dict) -> dict:
+    """The level (`read_week_baseline`) of the plan week before the one her break started in: the day after her last
+    done run (`days_off` before the first run back; the plan's start without one, so the baseline's fallback)."""
+    first_day_off = date.fromisoformat(back["first_run_back"]) - timedelta(days=back["days_off"] - 1)
+    week_before = plan_week_start(date.fromisoformat(plan["start_date"]), first_day_off) - timedelta(weeks=1)
+    return read_week_baseline(database, user_id, plan, week_before, date.fromisoformat(back["first_run_back"]))
 
 
 def _eases(database: Database, user_id: str, plan: dict, today: date, windows: dict) -> list[dict]:
@@ -83,7 +105,9 @@ def _eases(database: Database, user_id: str, plan: dict, today: date, windows: d
     for row in to_ease:
         week_start = plan_week_start(start, date.fromisoformat(row["scheduled_date"]))
         week = (week_start.isoformat(), (week_start + timedelta(days=6)).isoformat())
-        eased = eased_run(row, [other for other in rows if week[0] <= other["scheduled_date"] <= week[1]], bands)
+        convert, cap = ease_rule(row, today, windows)
+        eased = eased_run(row, [other for other in rows if week[0] <= other["scheduled_date"] <= week[1]], bands,
+                          convert, cap)
         if eased is not None:
             eases.append(eased)
     return eases

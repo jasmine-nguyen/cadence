@@ -519,17 +519,17 @@ def test_a_long_break_is_read_from_the_latest_resume_not_an_earlier_short_one(ba
         "days_off": 23, "first_run_back": "2026-11-22"}
 
 
-def test_a_long_break_is_flagged_once_per_resume_once_the_coach_has_answered(backend_db):
-    # A valid "no change" saves no adjustment, so the resume itself records that the coach was asked.
+def test_a_long_break_is_flagged_once_per_resume_once_its_first_week_back_is_eased(backend_db):
+    # A week back already easy saves no adjustment, so the resume itself records that it was handled.
     database = backend_db[0]
-    from backend.plan_pause import mark_break_coach_asked, read_return_from_break, resume_plan
+    from backend.plan_pause import mark_break_eased, read_return_from_break, resume_plan
 
     user_id, _ = seed_user_with_plan(database, dict(day="2026-11-02", workout_id="first back"),
                                      status="paused", paused_on="2026-11-01", start_date="2026-10-01")
     resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
     assert read_return_from_break(database, user_id, date(2026, 11, 20)) is not None
 
-    mark_break_coach_asked(database, user_id, datetime.now(timezone.utc))
+    mark_break_eased(database, user_id, datetime.now(timezone.utc))
 
     assert read_return_from_break(database, user_id, date(2026, 11, 20)) is None
     assert read_return_from_break(database, user_id, date(2026, 11, 21)) is None

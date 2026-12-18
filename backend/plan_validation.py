@@ -504,8 +504,8 @@ def _movable_today(situation: dict) -> dict:
 def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, saved strength days included; hard sessions,
-    the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); no added or changed run over the plan's run cap (`progression.max_run_min`), and on a habit plan none longer than its plan week's longest (`_longer_than_week_problems`); easy-only after a long
-    break and up to tonight's plain-code `eased_until`; with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
+    the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); no added or changed run over the plan's run cap (`progression.max_run_min`), and on a habit plan none longer than its plan week's longest (`_longer_than_week_problems`); easy-only up to tonight's plain-code
+    `eased_until` (a skip's or a long break's ease); with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
     checked unless poor recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
     in the next `easy_days`; no new title naming her cycle). Today's
     done workouts, this plan week so far and the rest of a plan week past the coming 7 days count too. With a
@@ -523,9 +523,6 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
                      | {run["date"] for run in situation["skipped_runs"]})
     done_today = [o for o in situation["today_outcomes"] if o["status"] == "done"]
     first, last = _date(today) + timedelta(days=1), _date(today) + timedelta(days=7)
-    back = situation.get("return_from_break")
-    if back:  # the whole first week back, which may end after the coming 7 days
-        last = max(last, _date(back["first_run_back"]) + timedelta(days=6))
     if situation.get("eased_until"):  # tonight's plain-code ease, which may end after the coming 7 days
         last = max(last, _date(situation["eased_until"]))
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
@@ -624,8 +621,6 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     if not goal_shift_days:
         problems += [problem for key in _MINUTE_KEYS for problem in _added_time_problems(
             _plan_week_minutes(upcoming, after, moved_from_today, movable_today, week_of, key), key, progression)]
-    if situation.get("return_from_break"):
-        problems += _easy_only_problems(applied, upcoming, after, "after a long break")
     if situation.get("eased_until"):  # never undo tonight's plain-code ease; neutral wording, never the reason
         easy_until = _date(situation["eased_until"]) + timedelta(days=1)
         problems += _easy_only_problems(applied, upcoming, after, "in the eased days", easy_until.isoformat())
@@ -648,7 +643,7 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     return problems
 
 
-# Never after an injury or a long break: hard sessions, and the benchmark (a best effort).
+# Never after an injury or in eased days: hard sessions, and the benchmark (a best effort).
 _EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
 
 
@@ -867,8 +862,7 @@ def check_pace_change(reply, situation: dict) -> list[str]:
 
 def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: str,
                         moving_from: str | None = None) -> list[str]:
-    """An easy-only coming week (`why`: "after an injury", "after a long break", "with poor recovery", "in the eased
-    days"): no added
+    """An easy-only coming week (`why`: "after an injury", "with poor recovery", "in the eased days"): no added
     run, no hard session or benchmark put in, no run made longer in total or running minutes (an eased walk/run stays
     walk/run), and none left in `after` (the week once the
     changes apply) before `moving_from` (the first date that moves away or may stay hard, or None)."""

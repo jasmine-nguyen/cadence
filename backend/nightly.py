@@ -8,10 +8,10 @@ without splits), saves a done benchmark's 5-minute distance (`save_benchmark_res
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
-never printed), and decides whether the planner is needed (a Sunday, a plan run done only partly, an unplanned run,
-or a night before her first run back from a resume after 14+ days without a run, `read_return_from_break`). On an
-active plan (a resume night too) plain code first eases runs for poor recovery, her cycle's easing window or a
-not-up-to-it or injury skip today, saved before the planner reads the week (`apply_nightly_plan_changes`, no
+never printed), and decides whether the planner is needed (a Sunday, a plan run done only partly, an unplanned
+run). On an active plan (a resume night too) plain code first eases runs for poor recovery, her cycle's easing
+window, a not-up-to-it or injury skip today or, on a night before her first run back from a resume after 14+ days
+without a run (`read_return_from_break`), the first week back, saved before the planner reads the week (`apply_nightly_plan_changes`, no
 reason printed). On a flagged night it then asks the planner and saves its checked changes (not again once the
 coach changed the plan that night). A missed run, or a plan run she skipped today, never flags the night on its own:
 on an unflagged night plain code lets it go or moves a key run within its plan week (`handle_missed_run`, let go on
@@ -19,8 +19,8 @@ a night that eases; the skip reason is never printed); on a flagged night the pl
 reason). Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
-COROS login, so this is where the watch catches up). A paused night never asks the planner; the night a return
-date resumes the plan asks only after a long break. A failed planner call still
+COROS login, so this is where the watch catches up). A paused night never asks the planner, nor does the night a
+return date resumes the plan. A failed planner call still
 syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
 one; skipped after an error reading COROS, asking the planner or saving its change, which then fails the
 night) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
@@ -50,7 +50,7 @@ from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.plan_adjustment import PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason
-from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
+from backend.plan_pause import read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import finish_past_plan, read_day_workouts, read_skipped_workouts
 from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
@@ -161,12 +161,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
                 if resumed.past_target:
                     print("warning: the plan now ends after its target date")
             # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).
-        back = None if pause.paused and not resumed else read_return_from_break(database, user_id, today)
-        # A resume night asks only after a long break: `flagged` was decided while the plan was paused.
-        result.needs_planner = back is not None if pause.paused else flagged or back is not None
-        if back is not None:
-            print("run_nightly: back after a long break, planner needed")
-        elif pause.paused:
+        if pause.paused:  # a resume night never asks: `flagged` was decided while the plan was paused
             print("run_nightly: no planner call")
         eased_until = None
         if not pause.paused or resumed:  # plain code first, saved before the coach reads the week
