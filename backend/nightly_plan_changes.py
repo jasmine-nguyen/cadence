@@ -29,6 +29,7 @@ from backend.planned_workouts import (
 from backend.workout_comparison import DayComparison
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
+_BREAK_EASED_LINE = "run_nightly: back after a long break, the first week back eased"
 _CHANGED_MEANWHILE_LINE = "run_nightly: the plan changed meanwhile (another change saved first); nothing saved"
 
 
@@ -54,10 +55,11 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
     if back is not None:
         windows["break"] = break_window(date.fromisoformat(back["first_run_back"]),
                                         _week_before_break(database, user_id, plan, back))
-        result.lines.append("run_nightly: back after a long break, the first week back eased")
     eases = _eases(database, user_id, plan, today, windows) if windows else []
     held = [windows[name]["last_day"] for name in ("skip", "break") if name in windows]
     result.eased_until = max(held, default=None)
+    if back is not None and dry_run:
+        result.lines.append("run_nightly: back after a long break, would ease the first week back")
     if eases and dry_run:
         result.lines.append(f"run_nightly: would ease {len(eases)} run(s) to easy runs")
     elif eases and nightly_adjusted_tonight(database, user_id, now):
@@ -69,10 +71,12 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
             result.changes = len(eases)
             if back is not None:
                 mark_break_eased(database, user_id, now)
+                result.lines.append(_BREAK_EASED_LINE)
         else:
             result.lines.append(_CHANGED_MEANWHILE_LINE)
     elif back is not None and not dry_run:  # the first week back is already easy and within the cap
         mark_break_eased(database, user_id, now)
+        result.lines.append(_BREAK_EASED_LINE)
     if missed_run:
         outcome = handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle, now,
                                     dry_run=dry_run, easing_tonight=bool(eases))

@@ -538,12 +538,16 @@ and the night still reports the earlier one.
   and goes on as normal.
 - **Back after a long break:** after a resume that follows 14+ days without a run
   (`plan_pause.read_return_from_break`), a night before the first run back prints
-  `run_nightly: back after a long break, the first week back eased` and eases it in plain code
+  `run_nightly: back after a long break, the first week back eased` once it's saved (or nothing needed
+  changing; `would ease the first week back` in a practice run) and eases it in plain code
   (`nightly_plan_changes`, no coach): every planned plan run from the first run back to 6 days
   later is held to the longest run (total and running whole minutes) of the plan week before the
   one the break started in (the day after her last done run; with no done run, or a break in week 1,
   `read_week_baseline`'s fallback: her shortest planned run). Intervals, fartlek and benchmarks
-  there become easy runs; easy and long runs over the cap keep their type and are only trimmed.
+  there become easy runs; easy and long runs over the cap keep their session type and are only
+  shortened (run steps trimmed, else fewer rounds), titled `Walk/run` or `Easy run`, WHY TODAY
+  `Shortened tonight.` Walks outside repeats never shorten, so a run whose walks alone pass the cap
+  stays over it at its shortest (a known limit).
   Saved in the night's one no-AI adjustment before the sync, so a week back past tomorrow + 6
   reaches the watch on a later night's sync. Once per resume: `coach_asked_at` on the resume's
   adjustment row is set once saved, or when nothing needs changing (a conflict tries again the
@@ -1164,10 +1168,10 @@ unchanged week and fails, so the alarm emails.
 
 ## Plan adjustment preview
 
-Asks Claude whether tonight's plan needs changing for twelve fixed example nights
+Asks Claude whether tonight's plan needs changing for eleven fixed example nights
 (`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`,
 `skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`,
-`back_after_break`, `missed_hard_friday`, `period_soon_low_hrv`,
+`missed_hard_friday`, `period_soon_low_hrv`,
 `low_sleep_hrv_two_nights`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly

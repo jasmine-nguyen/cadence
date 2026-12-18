@@ -4,7 +4,7 @@ The whole night (the ease saved before the sync, the coach never asked) is cover
 tests/test_nightly.py; this file covers the save's all-or-nothing guard directly.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -12,7 +12,7 @@ from backend.coros_client import MELBOURNE
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.workout_comparison import DayComparison
 from tests.support.core_rows import save_adjustment, seed_user_with_plan
-from tests.support.fake_coros_api import INTERVALS_30, melbourne_day, melbourne_today
+from tests.support.fake_coros_api import INTERVALS_30, melbourne_day, melbourne_today, timed_run
 
 
 def test_a_check_in_saved_while_the_night_eased_wins_and_the_ease_saves_nothing(backend_db):
@@ -34,14 +34,16 @@ def test_a_check_in_saved_while_the_night_eased_wins_and_the_ease_saves_nothing(
     assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
 
 
-def _skip_intervals_meanwhile(monkeypatch, database):
-    """She skips tomorrow's intervals after the night read the week, just before its save."""
+def _skip_intervals_meanwhile(monkeypatch, database, where="id = 'intervals'"):
+    """She skips tomorrow's intervals (or the planned run `where` picks) after the night read the week, just before
+    its save."""
     from backend import nightly_plan_changes
 
     real = nightly_plan_changes.nightly_adjusted_tonight
 
     def skip_then_check(*args):
-        database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = 'intervals'")
+        database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy'"
+                         f" WHERE {where} AND status = 'planned'")
         return real(*args)
 
     monkeypatch.setattr(nightly_plan_changes, "nightly_adjusted_tonight", skip_then_check)
@@ -72,3 +74,112 @@ def test_the_ease_saves_once_a_night_and_never_over_her_edit(backend_db, monkeyp
     [row] = database.execute("SELECT status, session_type FROM workouts WHERE id = 'intervals'")
     assert (row["status"], row["session_type"]) == (status, "intervals")
     assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == nightly_saved
+
+
+# A long break: the plan starts Mon 5 Oct, is paused 1 Nov and resumed on the night of Fri 20 Nov from 21 Nov, so
+# the runs planned for 2 and 4 Nov move to 22 and 24 Nov; tonight (20 Nov) is before the first run back (22 Nov).
+BREAK_START, BREAK_NIGHT = "2026-10-05", date(2026, 11, 20)
+
+
+def _resumed_after_a_break(database, *before_pause):
+    """Seed `before_pause` runs (day, minutes, session type, status), then 40-min intervals on 2 Nov and a 45-min
+    long run on 4 Nov, pause on 1 Nov and resume on 20 Nov. Returns (user_id, plan_id)."""
+    from backend.plan_pause import resume_plan
+
+    runs = [dict(timed_run("Easy run", session_type, minutes), day=day, status=status)
+            for day, minutes, session_type, status in before_pause]
+    user_id, plan_id = seed_user_with_plan(
+        database, *runs, dict(timed_run("Intervals", "intervals", 40), day="2026-11-02"),
+        dict(timed_run("Long run", "long_easy_run", 45), day="2026-11-04"),
+        start_date=BREAK_START, weeks_total=16, status="paused", paused_on="2026-11-01")
+    resume_plan(database, user_id, BREAK_NIGHT, BREAK_NIGHT + timedelta(days=1))
+    return user_id, plan_id
+
+
+def _week_back(database, plan_id):
+    """The first week back's planned runs: {date: (session_type, planned minutes)}."""
+    return {row["scheduled_date"]: (row["session_type"], round(row["planned_duration_s"] / 60))
+            for row in database.execute(
+                "SELECT scheduled_date, session_type, planned_duration_s FROM workouts WHERE plan_id = ?"
+                " AND status = 'planned' AND scheduled_date BETWEEN '2026-11-22' AND '2026-11-28'", (plan_id,))}
+
+
+def test_a_break_ease_beaten_by_her_skip_isnt_marked_handled_so_the_next_night_eases_it(backend_db, monkeypatch):
+    # [A1] She skips the 24 Nov long run after the night read the week: nothing is eased, and the resume isn't marked
+    # handled, so the next night before the first run back still eases it (capped by week 3's 25-min longest run).
+    database, backend_name, _, _ = backend_db
+    from backend.plan_pause import read_return_from_break
+
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "done"),
+                                              ("2026-10-28", 30, "easy_run", "done"))
+    _skip_intervals_meanwhile(monkeypatch, database, "scheduled_date = '2026-11-24'")
+    now = datetime.now(MELBOURNE)
+
+    outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None, None, now,
+                                         missed_run=False)
+
+    assert outcome.changes is None, backend_name
+    assert _week_back(database, plan_id) == {"2026-11-22": ("intervals", 40)}
+    next_night = BREAK_NIGHT + timedelta(days=1)
+    assert read_return_from_break(database, user_id, next_night) is not None
+    outcome = apply_nightly_plan_changes(database, user_id, next_night, DayComparison([], []), [], None, None,
+                                         now + timedelta(days=1, minutes=1), missed_run=False)
+
+    assert outcome.changes == 1
+    assert _week_back(database, plan_id) == {"2026-11-22": ("easy_run", 25)}
+    assert read_return_from_break(database, user_id, next_night) is None
+
+
+def test_a_week_back_already_within_the_cap_saves_nothing_and_is_marked_handled(backend_db):
+    # [A2] Week 3 (the week before the break) had a 50-min longest run, and she skipped the first run back's
+    # intervals, so the week back holds only the 45-min long run: nothing to change, no adjustment, and the resume
+    # is marked handled so later nights don't look again.
+    database, backend_name, _, _ = backend_db
+    from backend.plan_pause import read_return_from_break
+
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 50, "long_easy_run", "done"),
+                                              ("2026-10-28", 30, "easy_run", "done"))
+    database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE plan_id = ?"
+                     " AND scheduled_date = '2026-11-22' AND status = 'planned'", (plan_id,))
+    assert read_return_from_break(database, user_id, BREAK_NIGHT) is not None  # 24 Nov is now the first run back
+
+    outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None, None,
+                                         datetime.now(MELBOURNE), missed_run=False)
+
+    assert outcome.changes is None, backend_name
+    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
+    assert _week_back(database, plan_id) == {"2026-11-24": ("long_easy_run", 45)}
+    assert read_return_from_break(database, user_id, BREAK_NIGHT) is None
+
+
+def test_a_break_with_no_plan_week_before_it_is_capped_by_her_shortest_planned_run(backend_db):
+    # [A3] Her last run was Tue 6 Oct, in plan week 1, so no plan week comes before the break: the baseline's
+    # fallback (her shortest planned run in the plan, the 35-min done run) caps the week back, never the break
+    # week's own 50-min missed run.
+    database, backend_name, _, _ = backend_db
+
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-06", 35, "easy_run", "done"),
+                                              ("2026-10-08", 50, "long_easy_run", "missed"))
+
+    outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None, None,
+                                         datetime.now(MELBOURNE), missed_run=False)
+
+    assert outcome.changes == 2, backend_name
+    assert _week_back(database, plan_id) == {"2026-11-22": ("easy_run", 35), "2026-11-24": ("long_easy_run", 35)}
+
+
+def test_a_break_night_in_her_cycle_window_saves_one_fatigue_change_held_easy_to_the_week_backs_end(backend_db):
+    # [A4] Her cycle's window and the break both ease tonight: kind `fatigue` (the cycle isn't the only reason), one
+    # adjustment, and the coach is held easy to the week back's last day (28 Nov), the later window's end.
+    database, backend_name, _, _ = backend_db
+
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "done"),
+                                              ("2026-10-28", 30, "easy_run", "done"))
+
+    outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None,
+                                         {"phase": "luteal", "easy_days": 3}, datetime.now(MELBOURNE),
+                                         missed_run=False)
+
+    assert (outcome.changes, outcome.eased_until) == (2, date(2026, 11, 28)), backend_name
+    assert [row["kind"] for row in database.execute(
+        "SELECT kind FROM adjustments WHERE source = 'nightly' AND used_ai = 0")] == ["fatigue"]

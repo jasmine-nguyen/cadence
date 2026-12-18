@@ -8,12 +8,14 @@ the first week back after a long break (`break_window`: the same, and every run 
 An eased run stays on its day as an easy run: its run steps become "Easy run" steps with her easy heart-rate band
 (none without her values), walks and repeats stay. It's never longer than planned, nor than its plan week's longest
 easy run (long runs left out when easing a long run), in total and running seconds: the longest 15-second trim of
-its run steps that fits, else the shortest one. A run the break window holds only by its cap (an easy or long run
-too long) keeps its type, title and steps and is only trimmed. Never removed, moved or added. A benchmark comes back two weeks
+its run steps that fits, else fewer rounds of its repeats (then trimmed too), else the shortest of those. A run the
+break window holds only by its cap (an easy or long run too long) keeps its session type and is only shortened, its
+title made plain ("Walk/run" or "Easy run") as the old one may name its rounds. Never removed, moved or added. A benchmark comes back two weeks
 later as usual. Pure: rows in, steps out.
 """
 
 import json
+from collections.abc import Iterator
 from datetime import date, timedelta
 
 from backend.menstrual_cycle import CYCLE_EASED_SESSION_TYPES
@@ -30,6 +32,8 @@ BREAK_EASE_DAYS = 7  # the first week back after a long break: the first run bac
 EASED_TITLE = "Easy run"
 EASED_SESSION_TYPE = "easy_run"
 EASED_WHY_TODAY = "Eased to an easy run tonight."  # neutral: never the reason (health data)
+SHORTENED_WHY_TODAY = "Shortened tonight."  # an easy run only trimmed to a cap; neutral likewise
+_TRIMMED_TITLES = {"walk_run": "Walk/run"}  # a trimmed run's new title by session type, else EASED_TITLE
 _LONG_RUN_TYPES = ("long_easy_run", "long")  # `long`: the database type of older rows with no session type
 _EASY_RUN_TYPES = (*EASY_SESSION_TYPES, "long", "walk")
 
@@ -98,8 +102,8 @@ def eased_run(row: dict, week_rows: list[dict], bands: dict | None, convert: boo
               cap: WholeMinutes | None = None) -> dict | None:
     """`row` as an easy run (module docstring): the row with its new type, title, session type, steps, planned
     seconds and WHY TODAY, or None when its steps can't be read. `week_rows`: its plan week's runs (any status), whose
-    planned easy runs cap it; `bands`: `heart_rate_bands`. `convert` False: only trimmed to `cap` (`ease_rule`), its
-    type, title and steps kept."""
+    planned easy runs cap it; `bands`: `heart_rate_bands`. `convert` False: only shortened to `cap` (`ease_rule`),
+    its session type and step names kept."""
     parsed = parse_steps(row.get("steps_json"))
     if parsed is None:
         return None
@@ -113,13 +117,30 @@ def eased_run(row: dict, week_rows: list[dict], bands: dict | None, convert: boo
         caps += [max(easy, key=lambda run: (run[0], -run[1]))] if easy else []
     cap_total, cap_running = min(cap[0] for cap in caps), min(cap[1] for cap in caps)
     chosen = None
-    for trimmed in run_step_trims(easy_steps(parsed[0], bands) if convert else parsed[0], keep_benchmark_step=False):
-        chosen = trimmed
-        total, running = _seconds(row, (trimmed, step_minutes(trimmed)))
+    for shorter in _shortenings(easy_steps(parsed[0], bands) if convert else parsed[0]):
+        chosen = shorter
+        total, running = _seconds(row, (shorter, step_minutes(shorter)))
         if total <= cap_total and running <= cap_running:
             break
     seconds = round(step_minutes(chosen) * 60) or row.get("planned_duration_s")
-    eased = {**row, "steps_json": json.dumps(chosen), "planned_duration_s": seconds, "why_today": EASED_WHY_TODAY}
     if convert:
-        eased.update(type="run", title=EASED_TITLE, session_type=EASED_SESSION_TYPE)
-    return eased
+        return {**row, "steps_json": json.dumps(chosen), "planned_duration_s": seconds, "why_today": EASED_WHY_TODAY,
+                "type": "run", "title": EASED_TITLE, "session_type": EASED_SESSION_TYPE}
+    return {**row, "steps_json": json.dumps(chosen), "planned_duration_s": seconds, "why_today": SHORTENED_WHY_TODAY,
+            "title": _TRIMMED_TITLES.get(_kind(row), EASED_TITLE)}
+
+
+def _shortenings(steps: list[dict]) -> Iterator[list[dict]]:
+    """`steps`, then shorter versions, longest-kept first: its run steps' 15 s trims (`run_step_trims`), then one
+    round fewer of its repeats at a time (down to 1 each), then those with their run steps trimmed. Shortcut: walks
+    outside repeats never shorten, so a run whose walks alone pass a cap stays over it at its shortest."""
+    yield from run_step_trims(steps, keep_benchmark_step=False)
+    fewer = []
+    while any("repeat" in step and step["repeat"] > 1 for step in (fewer[-1] if fewer else steps)):
+        last = fewer[-1] if fewer else steps
+        most = max((step["repeat"] for step in last if "repeat" in step))
+        index = next(i for i, step in enumerate(last) if step.get("repeat") == most)
+        fewer.append([*last[:index], {**last[index], "repeat": most - 1}, *last[index + 1:]])
+    yield from fewer
+    for base in fewer:
+        yield from run_step_trims(base, keep_benchmark_step=False)

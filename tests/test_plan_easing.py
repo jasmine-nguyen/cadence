@@ -118,12 +118,15 @@ WALK_RUN_40 = [{"name": "Easy walk", "duration_minutes": 10}, {"name": "Easy run
 
 @pytest.mark.parametrize("session_type, steps, day, expected", [
     # Made easy and held to the cap: all running here, so the 20-min running cap is what binds.
-    ("intervals", easy_run_steps(30), "2026-12-04", ("easy_run", "Easy run", 20 * 60)),
-    # An easy run too long keeps its type, title and 10-min walk: only its run step is trimmed, to 25 min in all.
-    ("walk_run", WALK_RUN_40, "2026-12-10", ("walk_run", "Planned", 25 * 60)),
+    ("intervals", easy_run_steps(30), "2026-12-04", ("easy_run", "Easy run", 20 * 60, "Eased to an easy run tonight.")),
+    # An easy run too long keeps its type and 10-min walk: only its run step is trimmed, to 25 min in all, and its
+    # title no longer names the old length.
+    ("walk_run", WALK_RUN_40, "2026-12-10", ("walk_run", "Walk/run", 25 * 60, "Shortened tonight.")),
+    ("long_easy_run", easy_run_steps(45), "2026-12-10", ("long_easy_run", "Easy run", 20 * 60, "Shortened tonight.")),
     ("easy_run", easy_run_steps(20), "2026-12-10", None),  # within the cap: untouched
     ("intervals", easy_run_steps(30), "2026-12-11", None),  # the day after the week back
-], ids=["hard session", "too long an easy run", "easy run within the cap", "after the week back"])
+], ids=["hard session", "too long a walk-run", "too long a long run", "easy run within the cap",
+        "after the week back"])
 def test_the_first_week_back_is_made_easy_and_held_to_the_longest_run_of_the_week_before_the_break(
         session_type, steps, day, expected):
     windows = {"break": break_window(date(2026, 12, 4), BREAK_LEVEL)}
@@ -134,4 +137,19 @@ def test_the_first_week_back_is_made_easy_and_held_to_the_longest_run_of_the_wee
         return
     assert needs_easing(row, TODAY, windows) is True
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
-    assert (eased["session_type"], eased["title"], eased["planned_duration_s"]) == expected
+    assert (eased["session_type"], eased["title"], eased["planned_duration_s"], eased["why_today"]) == expected
+
+
+def test_a_walk_run_in_the_first_week_back_is_never_left_longer_than_the_week_before_the_breaks_longest_run():
+    # [A5] The week before the break (a deload) had a 25-min longest run, 5 min of it running. The week back's walk
+    # run is 34 min (8 × 1-min runs, 26 min of walks): trimming its run steps alone can't reach 25 min, yet the card
+    # says no run in the first week back is longer than that week's longest run.
+    walk = {"name": "Easy walk", "duration_minutes": 5}
+    steps = [walk, {"repeat": 8, "steps": [{"name": "Easy run", "duration_minutes": 1},
+                                           {"name": "Easy walk", "duration_minutes": 2}]}, walk]
+    row = _run("walk_run", steps)
+    windows = {"break": break_window(date(2026, 12, 4), {"longest_run_min": 25, "longest_run_run_min": 5})}
+
+    eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
+
+    assert eased["planned_duration_s"] <= 25 * 60
