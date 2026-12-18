@@ -276,9 +276,16 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)
 
 
+# `moved_copy`: the row is the planned copy of a nightly plain-code move ('nightly', no AI, kind 'missed' or 'skip',
+# which leaves the original missed or skipped; only a move saves that kind with no AI, as it never shares a night
+# with an ease or a hold), or replaced one on its day (an ease or hold keeps the day). A copy moved to another day by
+# the app or the coach loses it: no column links a copy to its original.
 _SCREEN_ROWS_SQL = (
     "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
-    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
+    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km,"
+    " w.plan_id IS NOT NULL AND EXISTS (SELECT 1 FROM workouts o JOIN adjustments oa ON oa.id = o.adjustment_id"
+    " WHERE o.plan_id = w.plan_id AND o.scheduled_date = w.scheduled_date AND (o.id = w.id OR o.status = 'replaced')"
+    " AND oa.source = 'nightly' AND oa.used_ai = 0 AND oa.kind IN ('missed', 'skip')) AS moved_copy"
     " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
     " ORDER BY w.scheduled_date, w.created_at, w.id"
@@ -406,10 +413,17 @@ def whole_minutes(row: dict, parsed=_NOT_PARSED) -> WholeMinutes:
     return WholeMinutes(round_minutes(planned_minutes(row, parsed)), round_minutes(planned_run_minutes(row, parsed)))
 
 
+def level_rows(rows: list[dict]) -> list[dict]:
+    """`read_plan_workouts` rows as a week's level counts them: a run the nightly check moved (`moved_copy`) counts
+    once, as its missed or skipped original."""
+    return [row for row in rows if not row.get("moved_copy")]
+
+
 def week_level(rows: list[dict]) -> dict:
-    """A plan week's `WEEK_BASELINE_KEYS` in whole minutes per run, then added up: the longest run by total (ties to
-    the fewer running minutes) and the week's totals. An empty week is all 0: no fallback here."""
-    return week_level_of([whole_minutes(row) for row in rows])
+    """A plan week's `WEEK_BASELINE_KEYS` in whole minutes per run (`level_rows`: a moved run once), then added up: the
+    longest run by total (ties to the fewer running minutes) and the week's totals. An empty week is all 0: no
+    fallback here."""
+    return week_level_of([whole_minutes(row) for row in level_rows(rows)])
 
 
 def week_level_of(levels: list[WholeMinutes]) -> dict:
@@ -489,8 +503,8 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
     level = week_level(read_plan_workouts(database, user_id, plan["id"], measured_week_start.isoformat(),
                                           (measured_week_start + timedelta(days=6)).isoformat()))
     if not level["longest_run_min"]:  # nothing planned this week: one run, her shortest in the plan, is the week
-        levels = [run for run in map(whole_minutes, read_plan_workouts(
-            database, user_id, plan["id"], plan["start_date"], "9999-12-31")) if run.total > 0]
+        levels = [run for run in map(whole_minutes, level_rows(read_plan_workouts(
+            database, user_id, plan["id"], plan["start_date"], "9999-12-31"))) if run.total > 0]
         level = week_level_of([min(levels)]) if levels else dict.fromkeys(WEEK_BASELINE_KEYS, RESTART_RUN_FALLBACK_MIN)
     before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
                                 (before_day - timedelta(days=1)).isoformat())

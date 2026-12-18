@@ -14,8 +14,8 @@ import pytest
 
 from backend import db
 from backend.planned_workouts import (
-    guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_skipped_workouts, read_week_baseline,
-    WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail, save_app_change, week_level,
+    guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_plan_workouts, read_skipped_workouts,
+    read_week_baseline, WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail, save_app_change, week_level,
 )
 from tests.support.core_rows import new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.fake_coros_api import walk_then_run_steps
@@ -146,6 +146,54 @@ def test_the_restart_and_pace_baseline_on_part_minute_runs_counts_whole_minutes_
 
     assert {key: baseline[key] for key in WEEK_BASELINE_KEYS} == {
         "longest_run_min": 12, "week_total_min": 36, "longest_run_run_min": 10, "week_total_run_min": 30}
+
+
+def test_a_run_the_missed_run_rule_moved_counts_once_in_its_weeks_level(backend_db):
+    """The nightly check's plain-code move (a 'nightly' no-AI 'missed' or 'skip' adjustment) leaves the original
+    missed or skipped and adds a planned copy: the week's level counts that run once, for the hold week, restart
+    weeks and pace changes alike. Three 30-min runs, two of them moved (one missed, one skipped): 90 minutes, not 150."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    moves = [(new_id(), kind) for kind in ("missed", "skip")]
+    run = dict(planned_duration_s=1800)
+    database.batch([
+        *[("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+           " VALUES (?, ?, ?, 'nightly', ?, 'Moved within its week', 0, '2026-11-17T11:00:00+00:00')",
+           (adjustment_id, user_id, plan_id, kind)) for adjustment_id, kind in moves],
+        workout_row(user_id, plan_id, day="2026-11-16", status="missed", **run),
+        workout_row(user_id, plan_id, day="2026-11-17", status="skipped", **run),
+        workout_row(user_id, plan_id, day="2026-11-18", adjustment_id=moves[0][0], **run),
+        workout_row(user_id, plan_id, day="2026-11-19", adjustment_id=moves[1][0], **run),
+        workout_row(user_id, plan_id, day="2026-11-21", **run),
+    ])
+    plan = {"id": plan_id, "start_date": "2026-11-16"}
+    once = {"longest_run_min": 30, "week_total_min": 90, "longest_run_run_min": 30, "week_total_run_min": 90}
+
+    baseline = read_week_baseline(database, user_id, plan, date(2026, 11, 16), date(2026, 11, 23))
+    rows = read_plan_workouts(database, user_id, plan_id, "2026-11-16", "2026-11-22")
+
+    assert {key: baseline[key] for key in WEEK_BASELINE_KEYS} == once
+    assert week_level(rows) == once
+
+
+def test_a_moved_run_the_nightly_check_later_eases_on_its_day_still_counts_once(backend_db):
+    """An ease or hold keeps a moved run on its day: its new copy still counts once, as the missed original."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    move, ease = new_id(), new_id()
+    database.batch([
+        *[("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+           " VALUES (?, ?, ?, 'nightly', ?, 'Changed tonight', 0, '2026-11-17T11:00:00+00:00')",
+           (adjustment_id, user_id, plan_id, kind)) for adjustment_id, kind in ((move, "missed"), (ease, "fatigue"))],
+        workout_row(user_id, plan_id, day="2026-11-16", status="missed", planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=move, planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-18", adjustment_id=ease, planned_duration_s=1200),
+        workout_row(user_id, plan_id, day="2026-11-21", planned_duration_s=1800),
+    ])
+
+    level = week_level(read_plan_workouts(database, user_id, plan_id, "2026-11-16", "2026-11-22"))
+
+    assert (level["week_total_min"], level["week_total_run_min"]) == (60, 60)
 
 
 EMPTY_WEEK_FALLBACK_CASES = {

@@ -4,6 +4,7 @@ The whole night (the ease saved before the sync, the coach never asked) is cover
 tests/test_nightly.py; this file covers the save's all-or-nothing guard directly.
 """
 
+import json
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -12,7 +13,9 @@ from backend.coros_client import MELBOURNE
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.workout_comparison import DayComparison
 from tests.support.core_rows import save_adjustment, seed_user_with_plan
-from tests.support.fake_coros_api import INTERVALS_30, melbourne_day, melbourne_today, timed_run
+from tests.support.fake_coros_api import (
+    INTERVALS_30, melbourne_day, melbourne_today, timed_run, walk_then_run_steps,
+)
 
 
 def test_a_check_in_saved_while_the_night_eased_wins_and_the_ease_saves_nothing(backend_db):
@@ -203,3 +206,27 @@ def test_a_break_night_in_her_cycle_window_saves_one_fatigue_change_held_easy_to
     assert (outcome.changes, outcome.eased_until) == (2, date(2026, 11, 28)), backend_name
     assert [row["kind"] for row in database.execute(
         "SELECT kind FROM adjustments WHERE source = 'nightly' AND used_ai = 0")] == ["fatigue"]
+
+
+@pytest.mark.parametrize("unplanned_min, held", [(10, False), (21, True)], ids=["under the level", "over it"])
+def test_an_unplanned_run_is_weighed_by_the_weeks_planned_running_minutes_never_its_walks(backend_db, unplanned_min,
+                                                                                          held):
+    # The plan week (from 2 days ago): a 20-min run missed, today's walk-then-run done as planned (28 min on the
+    # watch, 8 of them running) and another to come: a level of 36 running minutes. Today's run counts its 8 planned
+    # running minutes, never its 28 on the watch (28 + 8 + 10 = 46 would be over): 8 + 8 + 10 = 26 fits,
+    # 8 + 8 + 21 = 37 doesn't.
+    database, backend_name, _, _ = backend_db
+    walk_run = dict(title="Walk/run", session_type="walk_run", planned_duration_s=28 * 60,
+                    steps_json=json.dumps(walk_then_run_steps(20, 8)))
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(timed_run("Easy run", "easy_run", 20), day=melbourne_day(-2), status="missed"),
+        dict(walk_run, day=melbourne_day(0), status="done", actual_duration_s=28 * 60),
+        dict(walk_run, day=melbourne_day(2), workout_id="ahead"), start_date=melbourne_day(-9))
+    unplanned = {"activity_id": "u1", "sport_type": 100, "minutes": unplanned_min}
+
+    outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], [unplanned]), [],
+                                         None, None, datetime.now(MELBOURNE), missed_run=False)
+
+    saved = database.execute("SELECT kind, used_ai FROM adjustments WHERE source = 'nightly'")
+    assert saved == ([{"kind": "fatigue", "used_ai": 0}] if held else []), backend_name
+    assert outcome.changes == (1 if held else None)

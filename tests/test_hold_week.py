@@ -155,6 +155,9 @@ BENCHMARK = {"id": "b", "session_type": "benchmark", "status": "planned", "steps
     ([_row("a", 20), _row("b", 20)], [_row("early", 20), _row("n", 30)], {"n"}, {"n": 20}),
     # The benchmark's 5-minute steady step stays whole: only its easy running shortens (15 → 12 minutes).
     ([_row("a", 12)], [BENCHMARK], {"b"}, {"b": 12}),
+    # A run the nightly check moved counts once (its missed original): this week is 40, not 60.
+    ([_row("a", 20), _row("m", 20, status="missed"), {**_row("copy", 20), "moved_copy": 1}],
+     [_row("n1", 25), _row("n2", 25)], {"n1", "n2"}, {"n1": 20, "n2": 20}),
 ])
 def test_plan_hold_shortens_only_changeable_running_time(this_week, next_week, changeable, expected):
     shortened = plan_hold(this_week, next_week, changeable)["shortened"]

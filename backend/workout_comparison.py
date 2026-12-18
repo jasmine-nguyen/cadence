@@ -10,9 +10,8 @@ workout never synced to the watch (no `coros_name`) can't be linked, so it reads
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
 
-A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other, but a
-missed or partial one doesn't make the day go off plan, so it never wakes the planner. A missed plan run doesn't
-either: the nightly check handles it in plain code (`missed_run_moves`); a partial one or an unplanned run does.
+A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other. Only Sundays wake the
+planner (`needs_planner`): a missed, partial or unplanned run is handled in plain code (`nightly_plan_changes`).
 """
 
 from dataclasses import dataclass
@@ -45,12 +44,6 @@ class DayComparison:
     def unplanned_runs(self) -> list[CompletedActivity]:
         """Extras that are runs (any RUN_SPORT_TYPES). Walks and strength aren't."""
         return [a for a in self.extras if a["sport_type"] in RUN_SPORT_TYPES]
-
-    @property
-    def went_off_plan(self) -> bool:
-        """A plan workout done only partly, or an unplanned run. Misses (plain code handles them), runs she added,
-        and unplanned walks or strength don't count."""
-        return any(o.status == "partial" and not o.ad_hoc for o in self.outcomes) or bool(self.unplanned_runs)
 
 
 def _target(row: dict) -> tuple[str, float] | None:
@@ -109,8 +102,8 @@ def compare_day_with_coros(coros, planned: list[dict], day: date) -> DayComparis
     return compare_day(planned, coros.list_activities(day), coros.list_linked_activity_ids(day))
 
 
-def needs_planner(comparison: DayComparison, today: date) -> bool:
-    """True on Sundays (the weekly review) and when a plan run was done only partly or she ran outside the plan. A
-    missed or skipped run, poor recovery or her cycle never is: the nightly check handles them in plain code
+def needs_planner(today: date) -> bool:
+    """True on Sundays only (the weekly review): the nightly check's one Claude call (ADR-009). Everything else (a
+    missed, skipped, partial or unplanned run, poor recovery, her cycle, a long break's return) is plain code
     (`nightly_plan_changes`)."""
-    return today.weekday() == 6 or comparison.went_off_plan
+    return today.weekday() == 6

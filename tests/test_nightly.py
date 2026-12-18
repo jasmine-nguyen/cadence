@@ -134,7 +134,7 @@ def _without_the_sunday_review(monkeypatch):
 
     real = nightly.needs_planner
     monkeypatch.setattr(nightly, "needs_planner",
-                        lambda comparison, today: real(comparison, _weekday(today)))
+                        lambda today: real(_weekday(today)))
 
 
 @pytest.mark.parametrize(
@@ -240,7 +240,8 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
 
 def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db, monkeypatch):
     # The unplanned run is saved as a done one-off (no plan); the walk isn't. A rerun adds no row and
-    # still sees the run as an unplanned extra, so the planner decision and the log line don't change.
+    # still sees the run as an unplanned extra, so the planner decision (no coach on a weekday) and the log line don't
+    # change.
     database, backend_name, _, _ = backend_db
     today = _weekday_today()
     base = (today - datetime.now(MELBOURNE).date()).days
@@ -259,7 +260,7 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
 
     first = run_nightly(database, CREDS, user_id, today, client=_no_change_coach())
 
-    assert first.needs_planner is True, backend_name
+    assert first.needs_planner is False, backend_name
     saved = _saved_results(database, user_id)
     [one_off_id] = [i for i in saved if i != "easy"]
     assert saved == {
@@ -925,7 +926,7 @@ def _with_the_sunday_review(monkeypatch):
 
     real = nightly.needs_planner
     sunday = melbourne_today() + timedelta(days=6 - melbourne_today().weekday())
-    monkeypatch.setattr(nightly, "needs_planner", lambda comparison, today: real(comparison, sunday))
+    monkeypatch.setattr(nightly, "needs_planner", lambda today: real(sunday))
 
 
 def _missed_today_and_a_run_in_three_days(database, monkeypatch):
@@ -1411,8 +1412,9 @@ def test_a_no_change_night_still_syncs_and_asks_again_next_run_and_a_drop_takes_
 
 
 def test_a_flagged_night_with_no_active_plan_asks_no_coach_and_doesnt_fail(backend_db, monkeypatch, capsys):
-    # A finished plan and an unplanned run today: the planner is flagged, but there's nothing to adjust.
+    # A finished plan and an unplanned run on a Sunday: the planner is flagged, but there's nothing to adjust.
     database = backend_db[0]
+    _with_the_sunday_review(monkeypatch)
 
     user_id, plan_id = seed_user_with_plan(database)
     database.execute("UPDATE plans SET status = 'finished' WHERE id = ?", (plan_id,))
@@ -2629,3 +2631,64 @@ def test_a_resume_night_eases_the_resumed_plan_and_a_paused_night_eases_nothing(
     assert [row["kind"] for row in database.execute(
         "SELECT kind FROM adjustments WHERE plan_id = ? AND source = 'nightly'", (plan_id,))] == (
         ["fatigue"] if eased else [])
+
+
+OFF_PLAN_NIGHTS = {
+    # (today's planned 30-min easy run done for these minutes, an unplanned run's minutes or None, whether the rest
+    #  of the plan week is held). The plan week: a 30-min run missed 2 days ago, today's, and two still to come
+    #  (level 120 running minutes; done and still-planned plan runs count their planned 30 each).
+    "a_run_done_only_partly_changes_nothing": (10, None, False),
+    "an_unplanned_run_inside_the_missed_runs_minutes_changes_nothing": (30, 20, False),  # 30 + 60 + 20 = 110
+    "an_unplanned_run_taking_the_week_over_its_level_holds_the_rest": (30, 40, True),  # 30 + 60 + 40 = 130
+}
+
+
+@pytest.mark.parametrize("done_min, unplanned_min, held", OFF_PLAN_NIGHTS.values(), ids=OFF_PLAN_NIGHTS)
+def test_a_partly_done_or_unplanned_run_never_asks_the_coach_and_a_week_over_its_level_holds_the_rest_of_it(
+    backend_db, monkeypatch, done_min, unplanned_min, held
+):
+    # Only Sundays ask the coach at night. A run done partly changes nothing; an unplanned run changes nothing unless
+    # the plan week's running goes over its planned level: then the plan's still-planned runs from tomorrow are held
+    # so the week lands back on its level, as one nightly no-AI change saved before the watch sync.
+    from backend.nightly import run_nightly
+
+    database, backend_name, _, _ = backend_db
+    _without_the_sunday_review(monkeypatch)
+    today = melbourne_today()
+    # The plan started 9 days ago, so this plan week runs from 2 days ago to 4 days ahead.
+    user_id, plan_id = seed_user_with_plan(
+        database,
+        dict(EASY_30, day=melbourne_day(-2), workout_id="missed", status="missed"),
+        dict(EASY_30, day=melbourne_day(0), workout_id="today", coros_name="Cadence · Easy run · 30 min"),
+        dict(EASY_30, day=melbourne_day(2), workout_id="later"),
+        dict(EASY_30, day=melbourne_day(4), workout_id="last"),
+        start_date=melbourne_day(-9))
+    coros = FakeCorosCalendar()
+    done = coros.add_activity(0, minutes=done_min, hour=7)
+    coros.add_existing(0, "Cadence · Easy run · 30 min", 1800, activity_id=done)
+    if unplanned_min:
+        coros.add_activity(0, sport_type=100, minutes=unplanned_min, hour=17)
+    coros.install(monkeypatch)
+    client = _no_change_coach()
+
+    result = run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, today, client=client)
+
+    assert (result.needs_planner, client.calls) == (False, []), backend_name
+    adjustments = database.execute(
+        "SELECT id, source, kind, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
+    live = {row["scheduled_date"]: row for row in database.execute(
+        "SELECT scheduled_date, steps_json, adjustment_id FROM workouts"
+        " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
+    assert sorted(live) == [melbourne_day(2), melbourne_day(4)]  # nothing removed, added or moved
+    if not held:
+        assert adjustments == []
+        assert all(row["adjustment_id"] is None for row in live.values())
+        return
+    [adjustment] = adjustments
+    assert (adjustment["source"], adjustment["kind"], adjustment["used_ai"]) == ("nightly", "fatigue", 0)
+    assert {row["adjustment_id"] for row in live.values()} == {adjustment["id"]}
+    from backend.planned_workouts import whole_minutes
+
+    # 30 done today + 40 unplanned leaves 50 of the week's 120 for the two runs still to come.
+    assert sum(whole_minutes(row).running for row in live.values()) == 50
+    assert all(whole_minutes(row).running > 0 for row in live.values())

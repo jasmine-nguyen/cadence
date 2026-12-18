@@ -219,7 +219,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         if row["plan_id"] != plan["id"]:
             continue
         # Only the nightly coach may move today's skip: a move leaves this row skipped, so a check-in moving it too
-        # would make that night's coach (flagged by the skip) offer it again and make it up twice.
+        # would make that night's coach or missed-run rule offer it again and make it up twice.
         if row["scheduled_date"] == today.isoformat() and check_in is None:
             today_outcomes.append(dict(item(row), status="skipped", actual_min=None, skip_reason=row["skip_reason"]))
         else:

@@ -8,15 +8,15 @@ without splits), saves a done benchmark's 5-minute distance (`save_benchmark_res
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
-never printed), and decides whether the planner is needed (a Sunday, a plan run done only partly, an unplanned
-run). On an active plan (a resume night too) plain code first eases runs for poor recovery, her cycle's easing
-window, a not-up-to-it or injury skip today or, on a night before her first run back from a resume after 14+ days
-without a run (`read_return_from_break`), the first week back, saved before the planner reads the week (`apply_nightly_plan_changes`, no
-reason printed). On a flagged night it then asks the planner and saves its checked changes (not again once the
-coach changed the plan that night). A missed run, or a plan run she skipped today, never flags the night on its own:
-on an unflagged night plain code lets it go or moves a key run within its plan week (`handle_missed_run`, let go on
-a night that eases; the skip reason is never printed); on a flagged night the planner sees it (a skip with its
-reason). Every night then syncs the COROS
+never printed), and decides whether the planner is needed: Sundays only (the weekly review). On an active plan (a
+resume night too) plain code first eases runs for poor recovery, her cycle's easing window, a not-up-to-it or injury
+skip today or, on a night before her first run back from a resume after 14+ days without a run
+(`read_return_from_break`), the first week back, and after an unplanned run that takes the plan week over its level
+holds the rest of the week to it, saved before the planner reads the week (`apply_nightly_plan_changes`, no reason
+printed). A run done only partly changes nothing. On a Sunday it then asks the planner and saves its checked changes
+(not again once the coach changed the plan that night). On other nights plain code lets today's missed or skipped
+run go or moves a key run within its plan week (`handle_missed_run`, let go on a night that eases or holds; the skip
+reason is never printed); on a Sunday the planner sees it (a skip with its reason). Every night then syncs the COROS
 calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
 night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
 COROS login, so this is where the watch catches up). A paused night never asks the planner, nor does the night a
@@ -145,7 +145,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         recovery = summarise_recovery(daily_signals, today)  # never printed: health data
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
-        flagged = needs_planner(comparison, today)
+        flagged = needs_planner(today)
         result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
         resumed = None
         if pause.paused:
