@@ -31,6 +31,12 @@ def _missed_tonight(database, today, ad_hoc=False):
     return user_id, plan_id, DayComparison([outcome], [])
 
 
+def _moved_copy_days(database):
+    """The days the night's moved copies (rows with an adjustment) landed on."""
+    return [row["scheduled_date"] for row in database.execute(
+        "SELECT scheduled_date FROM workouts WHERE adjustment_id IS NOT NULL ORDER BY scheduled_date")]
+
+
 def _ten_pm(day):
     return datetime.combine(day, time(NIGHTLY_CHECK_HOUR), tzinfo=MELBOURNE)
 
@@ -41,23 +47,22 @@ def _strength_day_tuesday(database, user_id, plan_id):
 
 
 CASES = {
-    # (today, her missed run is one she added, extra rows, cycle summary, expected action, day it moves to)
-    "a_strength_day_tomorrow_is_passed_over": (MONDAY, False, _strength_day_tuesday, None, "moved", "2026-11-25"),
-    "her_cycle_easy_window_keeps_its_days_free": (MONDAY, False, None, {"phase": "luteal", "easy_days": 3},
+    # (today, extra rows, cycle summary, expected action, day it moves to)
+    "a_strength_day_tomorrow_is_passed_over": (MONDAY, _strength_day_tuesday, None, "moved", "2026-11-25"),
+    "her_cycle_easy_window_keeps_its_days_free": (MONDAY, None, {"phase": "luteal", "easy_days": 3},
                                                   "moved", "2026-11-27"),
-    "missed_on_the_plan_weeks_last_day_has_no_day_left": (date(2026, 11, 29), False, None, None, "no_day", None),
-    "a_run_she_added_is_never_made_up": (MONDAY, True, None, None, "none", None),
+    "missed_on_the_plan_weeks_last_day_has_no_day_left": (date(2026, 11, 29), None, None, "no_day", None),
 }
 
 
-@pytest.mark.parametrize("today, ad_hoc, extra_rows, cycle, action, to_date", CASES.values(), ids=CASES)
+@pytest.mark.parametrize("today, extra_rows, cycle, action, to_date", CASES.values(), ids=CASES)
 def test_a_missed_key_run_moves_only_to_a_free_allowed_day_later_in_its_plan_week(
-    backend_db, today, ad_hoc, extra_rows, cycle, action, to_date
+    backend_db, today, extra_rows, cycle, action, to_date
 ):
     from backend.missed_run_moves import handle_missed_run
 
     database, backend_name, _, _ = backend_db
-    user_id, plan_id, comparison = _missed_tonight(database, today, ad_hoc)
+    user_id, plan_id, comparison = _missed_tonight(database, today)
     if extra_rows:
         extra_rows(database, user_id, plan_id)
     now = _ten_pm(today)
@@ -65,8 +70,19 @@ def test_a_missed_key_run_moves_only_to_a_free_allowed_day_later_in_its_plan_wee
     outcome = handle_missed_run(database, user_id, today, comparison, [], CALM, cycle, now)
 
     assert (outcome.action, outcome.to_date and outcome.to_date.isoformat()) == (action, to_date), backend_name
-    copies = database.execute("SELECT scheduled_date FROM workouts WHERE adjustment_id IS NOT NULL")
-    assert [row["scheduled_date"] for row in copies] == ([to_date] if to_date else [])
+    assert _moved_copy_days(database) == ([to_date] if to_date else [])
+
+
+def test_a_missed_run_she_added_is_never_made_up(backend_db):
+    from backend.missed_run_moves import handle_missed_run
+
+    database, backend_name, _, _ = backend_db
+    user_id, _, comparison = _missed_tonight(database, MONDAY, ad_hoc=True)
+
+    outcome = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, _ten_pm(MONDAY))
+
+    assert outcome.action == "none", backend_name
+    assert _moved_copy_days(database) == []
 
 
 def _her_added_run_on_the_chosen_day(database, user_id, plan_id):
@@ -77,23 +93,22 @@ def _todays_run_saved_done(database, user_id, plan_id):  # e.g. a second night s
     database.execute("UPDATE workouts SET status = 'done' WHERE id = 'today'")
 
 
-def _another_nightly_change_saved(database, user_id, plan_id):  # two nights at once: only one saves
-    from backend.planned_workouts import adjustment_insert
+def _adjustment_saved(source, created_at, used_ai):
+    """A `meanwhile` change: another adjustment from `source` saved at `created_at` (UTC ISO)."""
+    def save(database, user_id, plan_id):
+        from backend.planned_workouts import adjustment_insert
 
-    database.batch([adjustment_insert("other", user_id, plan_id, "nightly", "missed", "Moved.", False,
-                                      "2026-11-23T11:01:00+00:00")])
-
-
-def _a_check_in_saved_after_the_week_was_read(database, user_id, plan_id):  # its restart runs may break the move
-    from backend.planned_workouts import adjustment_insert
-
-    database.batch([adjustment_insert("other", user_id, plan_id, "check_in", "missed", "Restart.", True,
-                                      "2026-11-23T11:06:00+00:00")])
+        database.batch([adjustment_insert("other", user_id, plan_id, source, "missed", "Changed.", used_ai,
+                                          created_at)])
+    return save
 
 
-@pytest.mark.parametrize("meanwhile", [_her_added_run_on_the_chosen_day, _todays_run_saved_done,
-                                       _another_nightly_change_saved, _a_check_in_saved_after_the_week_was_read],
-                         ids=["her added run", "today's run saved done", "another nightly change", "a check-in"])
+@pytest.mark.parametrize("meanwhile", [
+    _her_added_run_on_the_chosen_day,
+    _todays_run_saved_done,
+    _adjustment_saved("nightly", "2026-11-23T11:01:00+00:00", False),  # two nights at once: only one saves
+    _adjustment_saved("check_in", "2026-11-23T11:06:00+00:00", True),  # its restart runs may break the move
+], ids=["her added run", "today's run saved done", "another nightly change", "a check-in"])
 def test_a_change_saved_just_before_the_move_wins_and_nothing_is_saved(backend_db, monkeypatch, meanwhile):
     # The day was free and the night unadjusted when picked; a change lands before the batch: the move rolls back whole.
     from backend import missed_run_moves
@@ -113,7 +128,7 @@ def test_a_change_saved_just_before_the_move_wins_and_nothing_is_saved(backend_d
 
     assert outcome.action == "changed_meanwhile", backend_name
     assert database.execute("SELECT id FROM adjustments WHERE user_id = ? AND id != 'other'", (user_id,)) == []
-    assert database.execute("SELECT id FROM workouts WHERE adjustment_id IS NOT NULL") == []
+    assert _moved_copy_days(database) == []
 
 
 POOR = {"poor": True, "easy_days": 3}
@@ -182,8 +197,7 @@ def test_a_key_run_is_held_back_by_recent_skips_taken_days_and_poor_recovery(
     outcome = handle_missed_run(database, user_id, today, DayComparison(outcomes, []), skipped, recovery, None, now)
 
     assert (outcome.action, outcome.to_date and outcome.to_date.isoformat()) == (action, to_date), backend_name
-    copies = database.execute("SELECT scheduled_date FROM workouts WHERE adjustment_id IS NOT NULL")
-    assert [row["scheduled_date"] for row in copies] == ([to_date] if to_date else [])
+    assert _moved_copy_days(database) == ([to_date] if to_date else [])
 
 
 def test_a_rerun_after_a_move_says_tonight_is_already_adjusted_and_moves_nothing_twice(backend_db):
@@ -197,7 +211,7 @@ def test_a_rerun_after_a_move_says_tonight_is_already_adjusted_and_moves_nothing
     rerun = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, now.replace(minute=30))
 
     assert (first.action, rerun.action) == ("moved", "already_adjusted"), backend_name
-    assert len(database.execute("SELECT id FROM workouts WHERE adjustment_id IS NOT NULL")) == 1
+    assert _moved_copy_days(database) == ["2026-11-24"]
 
 
 def test_a_moved_key_run_missed_again_moves_again_within_its_week_until_none_is_left(backend_db):

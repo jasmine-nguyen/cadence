@@ -75,7 +75,7 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
         moves[on_target[0]["id"]] = origin
 
     rule = read_week_rules(database, user_id, plan_id, start, origin,
-                           read_weekly_split(database, user_id)).broken(moves)
+                           read_weekly_split(database, user_id)).broken_by_moves(moves)
     if rule is not None:
         return 409, {"error": "breaks the week's rules", "rule": rule}
 

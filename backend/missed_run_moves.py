@@ -16,6 +16,7 @@ count.
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Literal
 
 from backend.db import Database
 from backend.plan_adjustment import nightly_adjusted_tonight, nightly_not_adjusted_guard
@@ -44,9 +45,14 @@ from backend.workout_comparison import DayComparison
 HOLD_BACK_SKIP_DAYS = 6  # after a hold-back skip in these days before today, a key run is let go
 
 
+# "none": nothing to handle; "already_adjusted": a rerun after tonight's change; "changed_meanwhile": another change
+# saved first, nothing saved.
+MissedRunAction = Literal["none", "already_adjusted", "let_go", "moved", "no_day", "changed_meanwhile"]
+
+
 @dataclass
 class MissedRunOutcome:
-    action: str  # "none" (nothing to handle), "already_adjusted", "let_go", "moved", "no_day" or "changed_meanwhile"
+    action: MissedRunAction
     status: str | None = None  # "missed" or "skipped": today's run
     to_date: date | None = None  # "moved" only (with dry_run: where it would move)
 
@@ -72,8 +78,8 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     their `skip_reason` (only the active plan's carry a `plan_id`); `recovery` and `cycle` the coach's summaries.
     With `dry_run`, decides and saves nothing."""
     missed_ids = [o.workout_id for o in comparison.outcomes if o.status == "missed" and not o.ad_hoc]
-    skips = [row for row in skipped if row["plan_id"] is not None]
-    if not missed_ids and not skips:  # most nights: no read at all
+    skip_reasons = {row["id"]: row["skip_reason"] for row in skipped if row["plan_id"] is not None}
+    if not missed_ids and not skip_reasons:  # most nights: no read at all
         return MissedRunOutcome("none")
     plan = read_active_plan(database, user_id)
     if plan is None:
@@ -85,15 +91,17 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     # A run saved done stays done even when COROS returns nothing on a rerun; a practice night hasn't saved it missed.
     still_missed = ("missed", "planned") if dry_run else ("missed",)
     missed = [row for row in week_rows if row["id"] in missed_ids and row["status"] in still_missed]
+    # A skip undone in the app since the nightly read is no longer skipped: nothing to handle.
+    skips = [row for row in week_rows if row["id"] in skip_reasons and row["status"] == "skipped"]
     if missed:
         row, status, made_up = missed[0], "missed", True
     elif skips:
-        row = next((r for r in week_rows if r["id"] == skips[0]["id"]), None)  # None only if it changed meanwhile
-        status, made_up = "skipped", _skip_is_made_up(skips[0]["skip_reason"])
+        row, status = skips[0], "skipped"
+        made_up = _skip_is_made_up(skip_reasons[row["id"]])
     else:
         return MissedRunOutcome("none")
     let_go = MissedRunOutcome("let_go", status)
-    if row is None or not made_up or not _is_key_run(row, week_rows):
+    if not made_up or not _is_key_run(row, week_rows):
         return let_go
     if nightly_adjusted_tonight(database, user_id, now):  # a rerun: tonight is already handled
         return MissedRunOutcome("already_adjusted", status)
@@ -112,7 +120,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
                             exclude_ids={row["id"]})
     first_day = today + timedelta(days=avoid_days + 1)
     days = (first_day + timedelta(days=offset) for offset in range((week_end - first_day).days + 1))
-    to_date = next((day for day in days if day not in taken and rules.broken({}, [(row, day)]) is None), None)
+    to_date = next((day for day in days if day not in taken and rules.broken_by_added_run(row, day) is None), None)
     if to_date is None:
         return MissedRunOutcome("no_day", status)
     moved = MissedRunOutcome("moved", status, to_date)

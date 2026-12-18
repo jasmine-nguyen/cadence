@@ -6,7 +6,7 @@ no run on a strength day or next to a leg day, no hard days back to back, no thr
 the plan's weekly split (`plan_validation.check_reschedule`). Only rules the change newly breaks count.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -29,10 +29,16 @@ class WeekRules:
     strength: list[dict]
     split: WeeklySplit | None
 
-    def broken(self, moves: dict[str, date], added: Sequence[tuple[dict, date]] = ()) -> str | None:
-        """The code of the first week rule the change newly breaks, or None. The change moves held runs (`moves`:
-        workout id → new day) and adds runs only in the "after" week (`added`: (row with `session_type` and `title`,
-        day), e.g. a missed run the nightly check moves)."""
+    def broken_by_moves(self, moves: dict[str, date]) -> str | None:
+        """The code of the first week rule moving held runs (`moves`: workout id → new day) newly breaks, or None."""
+        return self._first_broken(moves, [])
+
+    def broken_by_added_run(self, row: dict, day: date) -> str | None:
+        """The code of the first week rule adding `row` (with `session_type` and `title`) on `day` newly breaks, or
+        None: e.g. a missed run the nightly check moves (the held runs leave out missed and skipped rows)."""
+        return self._first_broken({}, [(row, day)])
+
+    def _first_broken(self, moves: dict[str, date], added: list[tuple[dict, date]]) -> str | None:
         def item(row: dict, day: date) -> dict:
             return {"date": day.isoformat(), "week": plan_week(self.start, day), "session_type": row["session_type"],
                     "title": row["title"] or ""}

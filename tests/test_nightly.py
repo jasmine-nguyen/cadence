@@ -142,7 +142,7 @@ def _without_the_sunday_review(monkeypatch):
     ids=["paused through today", "past its last day off: paused until resumed"],
 )
 def test_a_paused_plans_run_and_a_replaced_row_are_not_missed(backend_db, monkeypatch, paused_until_offset, expected):
-    # [A1] Only live planned rows count: a run of a plan paused through today and a replaced row aren't today's plan.
+    # Only live planned rows count: a run of a plan paused through today and a replaced row aren't today's plan.
     database = backend_db[0]
     today = _weekday_today()
     day = today.isoformat()
@@ -361,8 +361,8 @@ def test_done_and_unplanned_runs_get_their_per_km_splits_and_a_failed_lap_read_n
 def test_one_runs_failed_lap_read_keeps_the_other_runs_splits_and_a_run_without_km_laps_keeps_saved_ones(
     backend_db, monkeypatch, capsys
 ):
-    # [A2] Each run's lap read stands alone: one failing doesn't drop the other's splits.
-    # [A3] A rerun that finds no 1 km laps (empty splits) never clears splits saved before.
+    # Each run's lap read stands alone: one failing doesn't drop the other's splits.
+    # A rerun that finds no 1 km laps (empty splits) never clears splits saved before.
     database, backend_name, _, _ = backend_db
     user_id, today, coros, easy, extra_run = _a_planned_and_an_unplanned_run_today(database, monkeypatch)
     from backend.nightly import run_nightly
@@ -448,9 +448,9 @@ def test_a_done_benchmark_gets_its_5_minute_distance_saved_once_and_a_failed_lap
 @pytest.mark.parametrize(
     "lap_detail, expected_lines",
     [
-        (None, []),  # [A4] no activity: the benchmark is missed, no lap read, no benchmark line
-        ("ordinary", ["benchmark: no 5-minute lap"]),  # [A4] an ordinary run's laps: nothing saved
-        # [A5] a lap reply COROS shaped unexpectedly: the night still goes on, the failure named by its type only
+        (None, []),  # no activity: the benchmark is missed, no lap read, no benchmark line
+        ("ordinary", ["benchmark: no 5-minute lap"]),  # an ordinary run's laps: nothing saved
+        # a lap reply COROS shaped unexpectedly: the night still goes on, the failure named by its type only
         ({"lapList": [None]}, ["benchmark: not available (AttributeError)"]),
     ],
     ids=["missed benchmark", "mismatching layout", "malformed lap reply"],
@@ -988,7 +988,7 @@ def test_a_missed_run_night_asks_the_coach_saves_its_move_then_puts_it_on_coros_
     assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == 1
     assert (len(coros.add_calls), len(coros.remove_calls)) == writes
 
-    # [A5] A practice run after tonight's adjustment prints the same skip a real run would, not "would ask".
+    # A practice run after tonight's adjustment prints the same skip a real run would, not "would ask".
     run_nightly(database, CREDS, user_id, melbourne_today(), client=client, practice=True)
 
     out = capsys.readouterr().out.splitlines()
@@ -1058,7 +1058,7 @@ def test_after_a_morning_check_in_the_night_still_asks_the_coach_about_todays_mi
     client = FakeClient(text=json.dumps(sample_adjustment(no_change=True)))
     from backend.nightly import run_nightly
 
-    # [A3] A practice run first previews the same ask a real run makes.
+    # A practice run first previews the same ask a real run makes.
     run_nightly(database, CREDS, user_id, melbourne_today(), client=client, practice=True)
     practice_out = capsys.readouterr().out.splitlines()
     assert any(line.startswith("would ask the planner") for line in practice_out)
@@ -1337,7 +1337,7 @@ def test_cli_coach_save_refused_after_she_edits_meanwhile_saves_nothing_and_stil
 def test_cli_unreadable_coros_daily_records_still_asks_the_coach_and_syncs_the_week(
     backend_db, monkeypatch, capsys, sync_fails
 ):
-    # [A1] The daily read's text may hold the account email: it's noted by its type only, and the night carries on
+    # The daily read's text may hold the account email: it's noted by its type only, and the night carries on
     # (coach asked, week on COROS). Only a sync failure fails the night.
     import anthropic
 
@@ -1373,7 +1373,7 @@ def test_cli_unreadable_coros_daily_records_still_asks_the_coach_and_syncs_the_w
 def test_a_no_change_night_still_syncs_and_asks_again_next_run_and_a_drop_takes_the_run_off_coros(
     backend_db, monkeypatch, capsys
 ):
-    # [A2] No change saves nothing (so a rerun may ask again); a remove replaces the row and the sync removes
+    # No change saves nothing (so a rerun may ask again); a remove replaces the row and the sync removes
     # its watch entry the same night.
     database = backend_db[0]
 
@@ -1403,7 +1403,7 @@ def test_a_no_change_night_still_syncs_and_asks_again_next_run_and_a_drop_takes_
 
 
 def test_a_flagged_night_with_no_active_plan_asks_no_coach_and_doesnt_fail(backend_db, monkeypatch, capsys):
-    # [A3] A finished plan and an unplanned run today: the planner is flagged, but there's nothing to adjust.
+    # A finished plan and an unplanned run today: the planner is flagged, but there's nothing to adjust.
     database = backend_db[0]
 
     user_id, plan_id = seed_user_with_plan(database)
@@ -1424,7 +1424,7 @@ def test_a_flagged_night_with_no_active_plan_asks_no_coach_and_doesnt_fail(backe
 
 
 def test_cli_database_failure_while_saving_the_changes_saves_nothing_and_exits_1(backend_db, monkeypatch, capsys):
-    # [A4] The changes go in one transaction: a refused new row leaves no adjustment and no replaced row behind.
+    # The changes go in one transaction: a refused new row leaves no adjustment and no replaced row behind.
     import anthropic
 
     database = backend_db[0]
@@ -1452,7 +1452,7 @@ def test_cli_database_failure_while_saving_the_changes_saves_nothing_and_exits_1
 
 
 def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monkeypatch, capsys):
-    # [A2] run_nightly reads the `today` it's given and applies the Sunday rule to it.
+    # run_nightly reads the `today` it's given and applies the Sunday rule to it.
     database = backend_db[0]
     now = datetime.now(MELBOURNE).date()
     offset = (6 - now.weekday()) % 7
@@ -1499,7 +1499,7 @@ def test_a_paused_plan_never_asks_the_planner_and_its_runs_leave_the_watch(
 
     result = run_nightly(database, CREDS, user_id, sunday)
 
-    # [A4] A paused night still saves the recovery signals: every night, not only planned ones.
+    # A paused night still saves the recovery signals: every night, not only planned ones.
     assert [row["date"] for row in _saved_daily_signals(database, user_id)] == [sunday.isoformat()]
 
     assert result.needs_planner is False
@@ -1571,8 +1571,8 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
 
 
 def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothing(backend_db, monkeypatch, capsys):
-    # [A1] The stored return date and the nightly's due check agree: back tomorrow → resumed tonight, 1 day later.
-    # [A2] A retried run that night finds the plan active: no second move, adjustment or COROS entry.
+    # The stored return date and the nightly's due check agree: back tomorrow → resumed tonight, 1 day later.
+    # A retried run that night finds the plan active: no second move, adjustment or COROS entry.
     database = backend_db[0]
     from backend.plan_pause import pause_plan
 
@@ -1730,7 +1730,7 @@ def test_the_coach_is_asked_before_the_first_run_back_only_after_14_or_more_days
 def test_after_a_long_break_the_coach_must_ease_intervals_first_run_back_and_isnt_asked_again_once_it_has(
     backend_db, monkeypatch, capsys
 ):
-    # [A1] Intervals are her first run back after 27 days without a run: "no change" fails the night and saves
+    # Intervals are her first run back after 27 days without a run: "no change" fails the night and saves
     # nothing; an eased run (kind `pause`) is saved, and the next night before that run asks no coach.
     database = backend_db[0]
     from backend.nightly import PlannerError, run_nightly
@@ -1857,7 +1857,7 @@ def _install_cli(monkeypatch, database, store_logins=True):
 
 
 def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_db, monkeypatch, capsys):
-    # [A3] `python -m backend.nightly`: the only user, Melbourne's today.
+    # `python -m backend.nightly`: the only user, Melbourne's today.
     database, backend_name, _, _ = backend_db
     today = datetime.now(MELBOURNE).date()
     seed_user_with_plan(database, dict(day=today.isoformat(), title="Easy run", planned_duration_s=1800,
@@ -1909,7 +1909,7 @@ def test_cli_signs_in_to_coros_only_with_her_stored_login_and_exits_1_without_on
 
 @pytest.mark.parametrize("stored", [True, False], ids=["her GM2 login is stored", "no GM2 login stored"])
 def test_cli_gives_the_night_her_stored_speediance_login_never_the_secrets(backend_db, monkeypatch, stored):
-    # [A3] the GM2 push and the machine read use the night's creds: a shared GM2 must never reach Jas's account
+    # the GM2 push and the machine read use the night's creds: a shared GM2 must never reach Jas's account
     from tests.support.account_logins import STORED_COROS, STORED_SPEEDIANCE, store_login
 
     database = backend_db[0]
@@ -1935,7 +1935,7 @@ def test_cli_gives_the_night_her_stored_speediance_login_never_the_secrets(backe
 
 @pytest.mark.parametrize("two_users", [False, True], ids=["no users", "two users"])
 def test_cli_without_exactly_one_user_exits_1_before_reading_coros(backend_db, monkeypatch, capsys, two_users):
-    # [A4]
+    #
     database = backend_db[0]
     seed_user_with_plan(database)
     if two_users:
@@ -1999,7 +1999,7 @@ def test_nightly_reads_the_current_plans_weekly_split_and_stops_on_a_week_with_n
 
 
 def test_cli_coros_failure_exits_1_without_showing_the_error_text(backend_db, monkeypatch, capsys):
-    # [A5] coros-mcp errors may carry credentials: only the stage and the error type are shown.
+    # coros-mcp errors may carry credentials: only the stage and the error type are shown.
     database = backend_db[0]
     seed_user_with_plan(database)
     FakeCorosCalendar().install(monkeypatch)
@@ -2020,7 +2020,7 @@ def test_cli_coros_failure_exits_1_without_showing_the_error_text(backend_db, mo
 
 
 def test_cli_database_failure_exits_1_with_a_fixed_message(backend_db, monkeypatch, capsys):
-    # [A6] An unmigrated database makes the first query fail.
+    # An unmigrated database makes the first query fail.
     database = backend_db[0]
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
@@ -2082,9 +2082,9 @@ def _outcome(status):
 @pytest.mark.parametrize(
     ("statuses", "extras", "planner", "expected"),
     [
-        # [A1] an empty day the planner skips
+        # an empty day the planner skips
         ([], 0, False, "0 completed, 0 partial, 0 missed, 0 extra; planner not needed"),
-        # [A2] repeated statuses are counted, not just seen
+        # repeated statuses are counted, not just seen
         (["completed", "missed", "completed", "partial", "completed"], 2, True,
          "3 completed, 1 partial, 1 missed, 2 extra; planner needed"),
     ],
@@ -2258,7 +2258,7 @@ def test_a_morning_check_in_doesnt_stop_that_nights_poor_recovery_easing(backend
 
 
 def test_a_failed_daily_read_judges_recovery_from_the_days_saved_on_earlier_nights(backend_db, monkeypatch, capsys):
-    # [A1] Tonight's COROS read fails, but the last nights saved low HRV: with intervals tomorrow the coach is
+    # Tonight's COROS read fails, but the last nights saved low HRV: with intervals tomorrow the coach is
     # still asked (from the saved days), and the read's text (the account email) never shows.
     database = backend_db[0]
     today = _weekday_today()
@@ -2351,7 +2351,7 @@ def test_late_luteal_or_period_days_1_2_ask_the_coach_to_ease_a_hard_session_in_
 def test_a_practice_run_in_the_easing_window_previews_the_ask_but_asks_no_one_saves_nothing_and_prints_no_cycle_data(
     backend_db, monkeypatch, capsys
 ):
-    # [A3] A practice run on a flagged period night says it would ask the planner, never calls it, writes no
+    # A practice run on a flagged period night says it would ask the planner, never calls it, writes no
     # adjustment and prints nothing about her cycle.
     from backend.nightly import run_nightly
 
