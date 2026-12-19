@@ -9,9 +9,10 @@ import Generating from '../../../app/generating';
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockDismissTo = jest.fn();
+let mockParams: { runsOnly?: string } = {};
 jest.mock('expo-router', () => ({
   useRouter: () => ({ dismissTo: mockDismissTo, replace: jest.fn() }),
-  useLocalSearchParams: () => ({}),
+  useLocalSearchParams: () => mockParams,
 }));
 const mockLoadToday = jest.fn(async () => {});
 jest.mock('@/state/store', () => ({
@@ -23,13 +24,19 @@ jest.mock('@/state/store', () => ({
 }));
 const mockRetry = jest.fn();
 let mockState = 'failed';
+const mockUsePlanGeneration = jest.fn();
 beforeEach(() => {
   mockState = 'failed';
+  mockParams = {};
   mockRetry.mockClear();
+  mockUsePlanGeneration.mockClear();
 });
 jest.mock('@/features/onboarding/planGeneration', () => ({
   ...jest.requireActual('@/features/onboarding/planGeneration'),
-  usePlanGeneration: () => ({ state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry }),
+  usePlanGeneration: (...args: unknown[]) => {
+    mockUsePlanGeneration(...args);
+    return { state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry };
+  },
 }));
 
 function renderGenerating(): TestRenderer.ReactTestRenderer {
@@ -66,3 +73,15 @@ test.each(['checkInRunning', 'paceChangeRunning'] as const)(
     expect(mockRetry).toHaveBeenCalled();
   },
 );
+
+// [A4] Step 4 opens Generating with runsOnly=1 when Speediance isn't connected: only then does the build ask for
+// no strength days (her step-3 choice is sent otherwise).
+test.each([
+  [{ runsOnly: '1' }, true],
+  [{}, false],
+])('Generating opened with %j builds runs only: %s', (params, runsOnly) => {
+  mockParams = params;
+  renderGenerating();
+  expect(mockUsePlanGeneration).toHaveBeenCalled();
+  expect(mockUsePlanGeneration.mock.calls.every(([arg]) => arg === runsOnly)).toBe(true);
+});

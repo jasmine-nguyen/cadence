@@ -2642,6 +2642,34 @@ def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_
     assert database.execute("SELECT id FROM plan_generation_runs") == []
 
 
+def test_a_plan_build_with_strength_days_starts_with_her_own_speediance_login_only(backend_db):
+    # [A1] A Gym Monster owner keeps her strength days; [A2] a partner's Speediance login doesn't count as hers.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, partner = new_id(), new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
+    database.execute(*user_row(partner))
+    store_login(database, sub, "coros", STORED_COROS)
+    store_login(database, partner, "speediance", STORED_SPEEDIANCE)
+    started = []
+    with_strength = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "strengthDays": 2}}
+
+    def post():
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), with_strength, INVITED,
+                              start_plan_generation=started.append)
+
+    refused = post()
+    assert (refused.status, refused.body) == (409, {"error": "gym not connected"})
+    assert started == []
+
+    store_login(database, sub, "speediance", STORED_SPEEDIANCE)
+    built = post()
+    assert built.status == 202
+    assert started == [built.body["id"]]
+    [run] = database.execute("SELECT goal_json FROM plan_generation_runs")
+    assert json.loads(run["goal_json"])["strength_days"] == 2
+
+
 BUILD_JOB_ROWS = {
     "check_in": ("INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count,"
                  " created_at, updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)"),

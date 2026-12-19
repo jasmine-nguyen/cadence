@@ -481,3 +481,22 @@ def test_weeks_a_goal_date_move_adds_get_her_strength_days_away_from_its_runs_wi
     added = [row for row in _strength(database, plan_id) if row["scheduled_date"] >= "2026-12-28"]
     assert [(row["scheduled_date"], row["focus"], row["plan_json"]) for row in added] == expected
     assert {(row["status"], strength_focus(row["title"]) == row["focus"]) for row in added} <= {("planned", True)}
+
+
+def test_strength_days_without_her_own_speediance_login_are_refused_but_none_is_always_allowed(backend_db):
+    # [A3] No Gym Monster: another person's Speediance login (a partner on the same GM2) doesn't count as hers.
+    database = backend_db[0]
+    runs = [{"day": day, "status": "done" if day < "2026-12-07" else "planned"} for day in _run_days()]
+    user_id, plan_id = seed_user_with_plan(database, *runs, start_date="2026-11-30", weeks_total=4)
+    store_login(database, new_user(database), "speediance", STORED_SPEEDIANCE)
+
+    for session_minutes in (None, 20):
+        with pytest.raises(StrengthDaysError) as refused:
+            change_strength_days(database, user_id, 1, MONDAY_10AM, session_minutes)
+        assert refused.value.code == "gym_not_connected"
+    assert (_strength(database, plan_id), _saved_count(database, plan_id)) == ([], 0)
+
+    none = change_strength_days(database, user_id, 0, MONDAY_10AM, 20)
+    assert (none["added"], none["removed"]) == (0, 0)
+    assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_session_minutes": 20}]
