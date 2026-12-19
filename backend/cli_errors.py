@@ -23,11 +23,19 @@ class CliError(Exception):
     """A fixed message that holds no secrets; cli_failures shows it."""
 
 
+class NoSingleUserError(CliError):
+    """No `--user-id` and not exactly one user."""
+
+
+class CorosLoginMissingError(CliError):
+    """The person has no stored COROS login."""
+
+
 def resolve_user_id(database: Database, user_id_arg: str | None, *, hint: str | None = "pass --user-id") -> str:
     """`--user-id` if given, else the only user. Call inside `cli_failures`: it raises CliError otherwise."""
     user_id = user_id_arg or only_user_id(database)
     if user_id is None:
-        raise CliError("expected exactly one user" + (f"; {hint}" if hint else ""))
+        raise NoSingleUserError("expected exactly one user" + (f"; {hint}" if hint else ""))
     return user_id
 
 
@@ -35,7 +43,7 @@ def stored_coros_credentials(database: Database, secrets: dict, user_id: str) ->
     """`user_id`'s stored logins (`user_credentials`); CliError before any COROS sign-in when COROS isn't connected."""
     creds = user_credentials(database, secrets, user_id)
     if not (creds.get("COROS_EMAIL") and creds.get("COROS_PASSWORD")):
-        raise CliError("COROS credentials missing")
+        raise CorosLoginMissingError("COROS credentials missing")
     return creds
 
 
