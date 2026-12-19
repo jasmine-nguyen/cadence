@@ -10,7 +10,7 @@ export interface WatchSyncStatus {
 
 const HOUR_MS = 60 * 60 * 1000;
 /** A build ends before its watch sync: for this long after, a never-synced watch is "on its way", not an error. */
-export const SENDING_AFTER_BUILD_MS = 5 * 60 * 1000;
+const SENDING_AFTER_BUILD_MS = 5 * 60 * 1000;
 
 /** Calendar days from `then` to `now` in phone-local time (DST-safe). */
 function daysBetween(then: Date, now: Date): number {

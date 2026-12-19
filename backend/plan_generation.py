@@ -27,7 +27,8 @@ strength call per focus the plan uses (two each on a retry). The prompts are
 
 import argparse
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 import math
 import sys
 import time
@@ -281,18 +282,25 @@ def _print_step(label: str, step: str, seconds: float, detail: str = "") -> None
     print(f"{label}: {step} {round(seconds)} s{detail}")
 
 
+@contextmanager
+def _timed(label: str, step: str):
+    """Print the step's timing line when it ends, failed or not."""
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        _print_step(label, step, time.monotonic() - started)
+
+
 def _describe_attempts(result: dict) -> str:
     """A Claude call's tries for its timing line, e.g. ` (tries: 120 s invalid: run_cap; 95 s ok)`, or "" for one
-    try that passed. Only outcomes and rule labels (`failed_rules`), never a problem's text (it quotes her plan)."""
+    try that passed. Only outcomes and rule labels, never a problem's text (it quotes her plan)."""
     attempts = result.get("attempts") or []
-    if [attempt["outcome"] for attempt in attempts] == ["ok"]:
+    if [attempt["outcome"] for attempt in attempts] in ([], ["ok"]):
         return ""
-    checked = iter(result.get("failed_rules") or [])
-    tries = []
-    for attempt in attempts:
-        rules = next(checked, []) if attempt["outcome"] in ("ok", "invalid") else []
-        tries.append(f"{attempt['seconds']} s {attempt['outcome']}" + (f": {', '.join(rules)}" if rules else ""))
-    return f" (tries: {'; '.join(tries)})" if tries else ""
+    tries = [f"{attempt['seconds']} s {attempt['outcome']}"
+             + (f": {', '.join(attempt['rules'])}" if attempt.get("rules") else "") for attempt in attempts]
+    return f" (tries: {'; '.join(tries)})"
 
 
 def write_strength_workouts(database: Database, secrets: dict, user_id: str, plan_id: str, today: date,
@@ -319,43 +327,41 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
         (f"SELECT DISTINCT focus, {plan_session_minutes_sql('?')} AS session_minutes FROM strength_workouts"
          f" WHERE {needs_sql} ORDER BY focus", (plan_id, *needs_args)),
     ])
-    asks = {}  # focus → (session minutes, its request, or the reason it isn't asked)
+    requests, failed = {}, {}  # focus → (session minutes, its request); focus → why it got no workout
     for focus, session_minutes in ((row["focus"], row["session_minutes"]) for row in rows):
         try:  # the database reads stay on this thread
-            asks[focus] = (session_minutes, build_strength_request(
-                database, user_id, focus, today, for_whole_plan=True, session_minutes=session_minutes), None)
+            requests[focus] = (session_minutes, build_strength_request(
+                database, user_id, focus, today, for_whole_plan=True, session_minutes=session_minutes))
         except Exception as error:  # the type only: a message could quote her data
-            asks[focus] = (session_minutes, None, type(error).__name__)
+            failed[focus] = type(error).__name__
     left_s = ends - time.monotonic()
-    asked = {focus: ask for focus, ask in asks.items() if ask[1] is not None and left_s >= MIN_RETRY_S}
-    all_written = True
-    # Only the Claude calls run on threads (no database there); each waits at most what's left of the shared budget.
-    with ThreadPoolExecutor(max_workers=max(len(asked), 1)) as pool:
-        calls = {focus: pool.submit(generate_strength_workout, secrets, request, client, left_s)
-                 for focus, (_, request, _) in asked.items()}
-        for focus, (session_minutes, _, reason) in asks.items():
-            try:
-                if focus not in calls:
-                    reason = reason or "no time left"
-                else:
-                    result = calls[focus].result()
-                    # Its own call's time (ask_claude's), not how long it waited to be read behind another focus.
+    if left_s < MIN_RETRY_S:
+        failed.update((focus, "no time left") for focus in requests)
+    elif requests:
+        # Only the Claude calls run on threads (no database there); each waits at most what's left of the budget.
+        # Each workout is saved as soon as it's back, so a Lambda stopped meanwhile keeps the ones already in.
+        with ThreadPoolExecutor(max_workers=len(requests)) as pool:
+            calls = {pool.submit(generate_strength_workout, secrets, request, client, left_s): focus
+                     for focus, (_, request) in requests.items()}
+            for call in as_completed(calls):
+                focus, session_minutes = calls[call], requests[calls[call]][0]
+                try:
+                    result = call.result()
                     _print_step(label, f"{focus} strength call", result.get("duration_ms", 0) / 1000,
                                 _describe_attempts(result))
-                    if result["ok"]:
-                        database.execute(  # only while the plan still has the length asked for
-                            f"UPDATE strength_workouts SET plan_json = ?, session_minutes = ? WHERE {needs_sql}"
-                            f" AND focus = ? AND {plan_session_minutes_sql('strength_workouts.plan_id')} = ?",
-                            (json.dumps(to_speediance_plan(result["workout"])), session_minutes, *needs_args,
-                             focus, session_minutes))
+                    if not result["ok"]:
+                        failed[focus] = f"planner {result['status']}"
                         continue
-                    reason = f"planner {result['status']}"
-            except Exception as error:  # the type only: a message could quote her data
-                reason = type(error).__name__
-            all_written = False
-            print(f"{label}: {focus} strength workout failed ({reason}); its days keep what they had",
-                  file=sys.stderr)
-    return all_written
+                    database.execute(  # only while the plan still has the length asked for
+                        f"UPDATE strength_workouts SET plan_json = ?, session_minutes = ? WHERE {needs_sql}"
+                        f" AND focus = ? AND {plan_session_minutes_sql('strength_workouts.plan_id')} = ?",
+                        (json.dumps(to_speediance_plan(result["workout"])), session_minutes, *needs_args,
+                         focus, session_minutes))
+                except Exception as error:  # the type only: a message could quote her data
+                    failed[focus] = type(error).__name__
+    for focus, reason in sorted(failed.items()):
+        print(f"{label}: {focus} strength workout failed ({reason}); its days keep what they had", file=sys.stderr)
+    return not failed
 
 
 def fill_strength_days(database: Database, secrets: dict, plan_id: str, today: date, client=None) -> None:
@@ -406,25 +412,23 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         return
     user_id, goal = found
     try:
-        step_at = time.monotonic()
-        check_no_current_plan(database, user_id, goal["start_date"], today)
-        secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
-        coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
-        goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"], today, coros),
-                    heart_rate=read_heart_rate(database, user_id))
-        _print_step(label, "checks and COROS read", time.monotonic() - step_at)
+        with _timed(label, "checks and COROS read"):
+            check_no_current_plan(database, user_id, goal["start_date"], today)
+            secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
+            coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
+            goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"], today,
+                                                                       coros), heart_rate=read_heart_rate(database, user_id))
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
         strength_budget_s = CLIENT_TIMEOUT_S - (time.monotonic() - asked_at)  # the plan call's 540 s, shared
-        _print_step(label, "plan call", time.monotonic() - asked_at, _describe_attempts(result))
+        _print_step(label, "plan call", result.get("duration_ms", 0) / 1000, _describe_attempts(result))
         if not result["ok"]:
             plan_generation_runs.finish_run(database, run_id, "failed", now())
             print(f"{label}: failed (planner {result['status']}); nothing was saved", file=sys.stderr)
             return
         plan_generation_runs.set_step(database, run_id, "scheduling", now())
-        step_at = time.monotonic()
-        plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], now())
-        _print_step(label, "save", time.monotonic() - step_at)
+        with _timed(label, "save"):
+            plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], now())
     except Exception as error:  # the type only: a message could quote her goal
         plan_generation_runs.finish_run(database, run_id, "failed", now())
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)
@@ -435,22 +439,15 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     _print_step(label, "done after", time.monotonic() - started)
     # After done: neither a failed sync nor a Lambda timeout during these steps turns the saved plan into failed.
     # sync_calendar starts the day after the one it's given: never after the plan's first day.
-    _sync_watch(database, secrets, user_id, min(today, date.fromisoformat(goal["start_date"]) - timedelta(days=1)),
-                coros, label)
-    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client, strength_budget_s)
-    _print_step(label, "total", time.monotonic() - started)
-
-
-def _sync_watch(database: Database, secrets: dict, user_id: str, sync_from: date, coros: CorosSession,
-                label: str) -> None:
-    """A new plan's COROS sync, timed. A failure prints its type only: the nightly check adds the week."""
-    step_at = time.monotonic()
+    sync_from = min(today, date.fromisoformat(goal["start_date"]) - timedelta(days=1))
     try:
-        sync_calendar(database, secrets, user_id, sync_from, coros=coros)
+        with _timed(label, "COROS sync"):
+            sync_calendar(database, secrets, user_id, sync_from, coros=coros)
     except Exception as error:
         print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check adds the week",
               file=sys.stderr)
-    _print_step(label, "COROS sync", time.monotonic() - step_at)
+    write_strength_workouts(database, secrets, user_id, plan_id, today, label, client, strength_budget_s)
+    _print_step(label, "total", time.monotonic() - started)
 
 
 def format_workout_lines(workout: dict) -> list[str]:
@@ -513,27 +510,25 @@ def main(argv: list[str] | None = None) -> int:
             goal = dict(goal, held_before_start=read_held_before_start(
                 database, user_id, goal["start_date"], today, coros), heart_rate=read_heart_rate(database, user_id))
         stage.name = "plan generation"
-        asked_at = time.monotonic()
         result = generate_plan(secrets, goal)
         print(format_plan(result))
-        _print_step("plan generation", "plan call", time.monotonic() - asked_at, _describe_attempts(result))
+        _print_step("plan generation", "plan call", result.get("duration_ms", 0) / 1000, _describe_attempts(result))
         if not result["ok"]:
             return 1
         if args.dry_run:
             print("Dry run: nothing was saved.")
             return 0
         stage.name = "database"
-        step_at = time.monotonic()
-        plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], datetime.now(timezone.utc))
-        _print_step("plan generation", "save", time.monotonic() - step_at)
+        with _timed("plan generation", "save"):
+            plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"],
+                                                       datetime.now(timezone.utc))
         print(f"saved: {goal['weeks_total']} weeks, {saved} runs, {strength_saved} strength days")
         print("saved; if the COROS sync fails, the nightly check (or python -m backend.calendar_sync) adds the week")
         stage.name = "COROS sync"
-        step_at = time.monotonic()
         try:
-            sync_calendar(database, secrets, user_id, today, coros=coros)
+            with _timed("plan generation", "COROS sync"):
+                sync_calendar(database, secrets, user_id, today, coros=coros)
         finally:  # the app build's order: sync, then strength, which runs (and never raises) even if the sync failed
-            _print_step("plan generation", "COROS sync", time.monotonic() - step_at)
             write_strength_workouts(database, secrets, user_id, plan_id, today, "strength")
         return 0
 

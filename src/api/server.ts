@@ -806,8 +806,6 @@ export interface PlanGenerationReply {
   id?: string;
   status: "none" | "running" | "done" | "failed";
   step?: PlanGenerationStep;
-  /** False when the plan saved but COROS didn't take it; the nightly check adds the week. */
-  watchSynced?: boolean;
 }
 
 /** Starts building a plan in the background. Refused with a 409 coded 'plan exists' or 'already building'. */

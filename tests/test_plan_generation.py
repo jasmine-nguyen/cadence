@@ -21,9 +21,10 @@ from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
 from tests.support.core_rows import strength_push_row, workout_row
-from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_strength_request
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
+from tests.support.database import local_connection
 from tests.support.plan_goals import ONBOARDING_BODY, sample_goal
 from tests.support.plan_replies import (
     HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
@@ -736,9 +737,7 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
 
     monkeypatch.setattr(plan_generation, "sync_calendar", fake_sync)
     strength_ran = []
-    write = plan_generation.write_strength_workouts
-    monkeypatch.setattr(plan_generation, "write_strength_workouts",
-                        lambda *args, **kwargs: (strength_ran.append(True), write(*args, **kwargs))[1])
+    _before_strength(monkeypatch, lambda: strength_ran.append(True))
     secret = dict(CREDS, COROS_EMAIL="old.shared@example.com", **KEY_SECRETS)  # the old shared login: never used
 
     plan_generation.run_generation(database, secret, run_id, date(2026, 11, 18), client=client)
@@ -1075,6 +1074,17 @@ def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_da
     assert ("legs strength workout failed" in err) == (expected_names["2026-11-24"] is None)
 
 
+def _before_strength(monkeypatch, record):
+    """Call `record()` each time the build starts its strength workouts, then write them as usual."""
+    write = plan_generation.write_strength_workouts
+
+    def recorded(*args, **kwargs):
+        record()
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(plan_generation, "write_strength_workouts", recorded)
+
+
 class _FocusClient(FakeClient):
     """Replies by the focus in the strength request, and holds each call until `together` calls are in flight
     (a `threading.Barrier`: broken, so the call raises, if they never are). `replies` gives a focus its reply texts
@@ -1082,23 +1092,21 @@ class _FocusClient(FakeClient):
     that many seconds."""
 
     def __init__(self, together: int = 1, replies: dict | None = None, delays_s: dict | None = None):
-        super().__init__()
+        super().__init__(reply_for=self._reply)
         self._delays_s = delays_s or {}
         self._barrier = threading.Barrier(together, timeout=5)
         self._lock = threading.Lock()
         self._replies = {focus: list(texts) for focus, texts in (replies or {}).items()}
 
-    def _create(self, **kwargs):
-        focus = json.loads(tagged_block(kwargs["messages"][0]["content"][0]["text"]
-                                        if isinstance(kwargs["messages"][0]["content"], list)
-                                        else kwargs["messages"][0]["content"], "strength_request"))["focus"]
+    def _reply(self, kwargs):
+        focus = sent_strength_request(kwargs)["focus"]
         self._barrier.wait()
         time.sleep(self._delays_s.get(focus, 0))
         with self._lock:
             texts = self._replies.get(focus)
-            self.text = (texts.pop(0) if len(texts) > 1 else texts[0]) if texts else json.dumps(
-                sample_strength_reply() if focus == "legs" else sample_upper_core_reply())
-            return super()._create(**kwargs)
+            if not texts:
+                return json.dumps(sample_strength_reply() if focus == "legs" else sample_upper_core_reply())
+            return texts.pop(0) if len(texts) > 1 else texts[0]
 
 
 # The strength coach is asked for every focus at the same time, not one after the other, and each focus's workout
@@ -1180,7 +1188,7 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_session_minutes": 20}], backend_name
     [call] = client.calls
-    assert json.loads(tagged_block(call["messages"][0]["content"], "strength_request"))["session_minutes"] == 20
+    assert sent_strength_request(call)["session_minutes"] == 20
     rows = _strength_lengths(database, plan_id)
     assert rows["2026-11-24"] == (thirty_min_workout, 30)
     assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
@@ -1215,7 +1223,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
 
     assert len(client.calls) == len(texts), backend_name
-    assert json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "strength_request"))[
+    assert sent_strength_request(client.calls[0])[
         "session_minutes"] == 20
     rows = _strength_lengths(database, plan_id)
     for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
@@ -1296,8 +1304,7 @@ def test_fill_strength_days_drops_a_reply_for_a_length_she_changed_while_the_coa
                     strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old)])
 
     def change_length_from_the_app():  # the app's server has its own connection (the coach call runs on a thread)
-        app_db = database if backend_name == "turso" else db.connect(
-            {"TURSO_DATABASE_URL": "", "TURSO_AUTH_TOKEN": ""}, local_path=local_file)
+        app_db = database if backend_name == "turso" else local_connection(local_file)
         app_db.execute("UPDATE plans SET strength_session_minutes = 45 WHERE id = ?", (plan_id,))
 
     client = RunsDuringCall(change_length_from_the_app, json.dumps(sample_strength_reply(sets_per_exercise=2)))
@@ -1430,11 +1437,8 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
         sorted(row["focus"] for row in database.execute(
             "SELECT focus FROM strength_workouts WHERE user_id = ? AND plan_json IS NOT NULL", (user_id,)))))
     client = _FocusClient()
-    write = plan_generation.write_strength_workouts
-    monkeypatch.setattr(plan_generation, "write_strength_workouts", lambda *args, **kwargs: (
-        status_at_strength.append(database.execute(
-            "SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"]),
-        write(*args, **kwargs)))
+    _before_strength(monkeypatch, lambda: status_at_strength.append(database.execute(
+        "SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"]))
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
 

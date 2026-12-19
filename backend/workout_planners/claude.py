@@ -149,35 +149,40 @@ class ClaudePlanner:
         return None, text, usage, None
 
     def _check_reply(self, request: dict, text: str, check):
-        """Decode and check a reply. Returns (reply, status, problems); status is None when it passes."""
+        """Decode and check a reply. Returns (reply, status, problems, rules); status is None when it passes.
+        `check` returns the problems, or them by rule label (`rules`: the labels that have any, safe to log)."""
         try:
             reply = json.loads(text)
         except ValueError:  # json.JSONDecodeError is a ValueError
             reply = None
         if not isinstance(reply, dict):
-            return None, "malformed", ["reply is not a JSON object"]
+            return None, "malformed", ["reply is not a JSON object"], []
         problems = plan_validation.check_shape(reply, request["output_config"]["format"]["schema"])
         if problems:
-            return None, "malformed", problems
-        problems = check(reply)
-        return (None, "invalid", problems) if problems else (reply, None, [])
+            return None, "malformed", problems, []
+        problems, rules = check(reply), []
+        if isinstance(problems, dict):
+            rules = sorted(rule for rule, found in problems.items() if found)
+            problems = [problem for found in problems.values() for problem in found]
+        return (None, "invalid", problems, rules) if problems else (reply, None, [], [])
 
     def _ask_json(self, request: dict, key: str, check, budget_s: float) -> dict:
         """Send the request, decode a JSON object reply and `check` it. A reply that fails is sent back once
         with its problems, if at least MIN_RETRY_S of `budget_s` (both calls' time) is left; the retry waits at most
         what's left. Returns {ok, status, <key>?, error_type?, problems?, usage, attempts}; no <key> unless ok.
-        `attempts` is one {seconds, outcome} per try (whole seconds; outcome `ok`, `malformed`, `invalid` or the
-        call's failed status): safe to log."""
+        `attempts` is one {seconds, outcome, rules} per try (whole seconds; outcome `ok`, `malformed`, `invalid` or
+        the call's failed status; `rules`: the broken rules' labels when `check` gives them): safe to log."""
         attempts = []
 
         def attempt(sent: dict, started: float):
-            """One try: (status, text, usage, error_type, reply, problems, when it ended)."""
+            """One try from `started`, recorded in `attempts`: (status, text, usage, error_type, reply, problems,
+            when it ended)."""
             status, text, usage, error_type = self._call(sent)
-            reply, problems = None, []
+            reply, problems, rules = None, [], []
             if not status:
-                reply, status, problems = self._check_reply(request, text, check)
+                reply, status, problems, rules = self._check_reply(request, text, check)
             ended = time.monotonic()
-            attempts.append({"seconds": round(ended - started), "outcome": status or "ok"})
+            attempts.append({"seconds": round(ended - started), "outcome": status or "ok", "rules": rules})
             return status, text, usage, error_type, reply, problems, ended
 
         started = time.monotonic()
@@ -196,20 +201,12 @@ class ClaudePlanner:
         return {"ok": True, "status": "ok", key: reply, "usage": usage, "attempts": attempts}
 
     def generate_plan(self, goal: dict) -> dict:
-        """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage, attempts, failed_rules}.
+        """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage, attempts}.
 
-        The plan has passed `plan_validation.check_new_plan`, after at most one retry. `failed_rules` holds, per
-        checked reply, the sorted labels of the rules it broke (`plan_validation.new_plan_problems_by_rule`): safe
-        to log, unlike the problems."""
-        failed_rules = []
-
-        def check(reply):
-            by_rule = plan_validation.new_plan_problems_by_rule(reply, goal)
-            failed_rules.append(sorted(rule for rule, problems in by_rule.items() if problems))
-            return [problem for problems in by_rule.values() for problem in problems]
-
-        result = self._ask_json(self.build_plan_request(goal), "plan", check, CLIENT_TIMEOUT_S)
-        return dict(result, failed_rules=failed_rules)
+        The plan has passed `plan_validation.check_new_plan`, after at most one retry. Each attempt names the
+        rules its reply broke (`plan_validation.new_plan_problems_by_rule`'s labels)."""
+        return self._ask_json(self.build_plan_request(goal), "plan",
+                              lambda reply: plan_validation.new_plan_problems_by_rule(reply, goal), CLIENT_TIMEOUT_S)
 
     def adjust_plan(self, situation: dict) -> dict:
         """Ask whether tonight's plan needs changing. Returns {ok, status, adjustment?, error_type?, problems?, usage}.
