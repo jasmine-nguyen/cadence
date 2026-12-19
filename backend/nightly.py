@@ -8,20 +8,14 @@ without splits), saves a done benchmark's 5-minute distance (`save_benchmark_res
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
-never printed), and decides whether the planner is needed (a Sunday, a plan run done only partly, an unplanned run,
-poor recovery with a hard session, benchmark or long run in the next 3 days, late luteal or her period's first days
-with a hard session or benchmark in the next 3 days), or a night
-before her first run back from a resume after 14+ days without a run
-(`read_return_from_break`). On a flagged night with an active plan it
-asks the planner and saves its checked changes (not again once it changed the plan that night). A missed run, or a
-plan run she skipped today, never flags the night on its own: on an unflagged night with an active plan, plain code
-lets it go or moves a key run within its plan week (`handle_missed_run`; the skip reason is never printed); on a
-flagged night the planner sees it (a skip with its reason). Every night then syncs the COROS
-calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
-night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
-COROS login, so this is where the watch catches up). A paused night never asks the planner; the night a return
-date resumes the plan asks only after a long break. A failed planner call still
-syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
+never printed), then makes the night's plain-code changes on an active plan (`apply_nightly_plan_changes`: eases,
+the first week back from a break, a hold after an unplanned run, today's missed or skipped run; no reason printed).
+On a Sunday it then asks the planner for the weekly review (`needs_planner`) and saves its checked changes (not
+again once the coach changed the plan that night); the planner sees today's miss or skip, a skip with its reason.
+Every night then syncs the COROS calendar for tomorrow plus 6 days: on the night a pause ends after resuming the
+plan, and on a paused night by taking the paused plan's runs off the watch (the app's server pauses and resumes
+without a COROS login, so this is where the watch catches up). A paused night never asks the planner, nor does the
+night a return date resumes the plan. A failed planner call still syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
 one; skipped after an error reading COROS, asking the planner or saving its change, which then fails the
 night) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
 `strength_pushes`); a failed send, or tomorrow's strength day without exercises or with one off her shortlist,
@@ -47,19 +41,26 @@ from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
-from backend.menstrual_cycle import cycle_needs_coach, read_period_starts, summarise_cycle
-from backend.missed_run_moves import handle_missed_run
+from backend.menstrual_cycle import read_period_starts, summarise_cycle
+from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.plan_adjustment import PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason
-from backend.plan_pause import read_pause_state, read_return_from_break, resume_due, resume_if_due
+from backend.plan_pause import read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import finish_past_plan, read_day_workouts, read_skipped_workouts
 from backend.recovery_signals import (
-    RECOVERY_WINDOW_DAYS, dated_days, poor_recovery_needs_coach, read_daily_signals, save_daily_signals, summarise_recovery,
+    RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
 )
 from backend.secrets import get_secrets
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
-from backend.workout_comparison import DayComparison, compare_day_with_coros, needs_planner
+from backend.workout_comparison import DayComparison, compare_day_with_coros
 from backend.workout_results import save_day_results
+
+
+def needs_planner(today: date) -> bool:
+    """True on Sundays only (the weekly review): the nightly check's one Claude call (ADR-009). Everything else (a
+    missed, skipped, partial or unplanned run, poor recovery, her cycle, a long break's return) is plain code
+    (`nightly_plan_changes`)."""
+    return today.weekday() == 6
 
 
 class CorosSyncError(Exception):
@@ -75,7 +76,8 @@ class NightlyResult:
     comparison: DayComparison
     needs_planner: bool
     weekly_split: WeeklySplit | None
-    # Saved plan changes (the coach's, or a plain-code missed-run move); None when neither saved.
+    # Saved plan changes: tonight's plain-code ones (eases, a hold, a missed-run move) plus the Sunday coach's; None
+    # when nothing saved.
     changes: int | None = None
     practice: bool = False  # a practice run: nothing saved, COROS unchanged
 
@@ -145,10 +147,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         recovery = summarise_recovery(daily_signals, today)  # never printed: health data
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
-        flagged = needs_planner(comparison, today,
-                                poor_recovery=poor_recovery_needs_coach(database, user_id, today, recovery),
-                                period_ease=cycle_needs_coach(database, user_id, today, cycle))
-        result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
+        result = NightlyResult(comparison, not pause.paused and needs_planner(today), split, practice=practice)
         resumed = None
         if pause.paused:
             print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}")
@@ -163,23 +162,24 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
                 if resumed.past_target:
                     print("warning: the plan now ends after its target date")
             # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).
-        back = None if pause.paused and not resumed else read_return_from_break(database, user_id, today)
-        # A resume night asks only after a long break: `flagged` was decided while the plan was paused.
-        result.needs_planner = back is not None if pause.paused else flagged or back is not None
-        if back is not None:
-            print("run_nightly: back after a long break, planner needed")
-        elif pause.paused:
-            print("run_nightly: no planner call")
-        elif not result.needs_planner:
-            _apply_missed_run_rule(database, user_id, today, comparison, skipped, recovery, cycle, result,
-                                   practice)
+            print("run_nightly: no planner call")  # a resume night never asks: it was paused when the night began
+        eased_until = None
+        if not pause.paused or resumed:  # plain code first, saved before the coach reads the week
+            # Today's missed or skipped run: plain code's on a night without the coach, else the coach's.
+            plain = apply_nightly_plan_changes(database, user_id, today, comparison, skipped, recovery, cycle,
+                                               datetime.now(MELBOURNE), dry_run=practice,
+                                               missed_run=not pause.paused and not result.needs_planner)
+            for line in plain.lines:
+                print(line)
+            result.changes, eased_until = plain.changes, plain.eased_until
         if result.needs_planner and practice:
             _preview_planner(database, user_id)
         elif result.needs_planner:
             print("run_nightly: planner needed")
             if stage is not None:
                 stage.name = "planner"
-            planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result)
+            planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result,
+                                              eased_until)
     except Exception as error:  # the GM2 still gets tomorrow's workout
         if practice:
             raise
@@ -211,31 +211,6 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     return result
 
 
-def _apply_missed_run_rule(database: Database, user_id: str, today: date, comparison: DayComparison,
-                           skipped: list[dict], recovery: dict | None, cycle: dict | None, result: NightlyResult,
-                           practice: bool) -> None:
-    """Today's missed or skipped plan run on an unflagged night, in plain code (`handle_missed_run`), and its one
-    line: never the skip reason, recovery or cycle, so a let-go line doesn't say why."""
-    outcome = handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle,
-                                datetime.now(MELBOURNE), dry_run=practice)
-    if outcome.action == "changed_meanwhile":
-        print("run_nightly: the plan changed meanwhile (another change saved first); nothing saved")
-        return
-    status, to_date = outcome.status, outcome.to_date
-    real, practice_line = {
-        "none": ("everything matches", "everything matches"),
-        "already_adjusted": ("already adjusted tonight", "already adjusted tonight"),
-        "let_go": (f"{status} run let go", f"would let the {status} run go"),
-        "no_day": (f"{status} key run has no day left this week, let go",
-                   f"{status} key run has no day left this week, would let it go"),
-        "moved": (f"{status} key run moved {today} → {to_date}",
-                  f"{status} key run would move {today} → {to_date}"),
-    }[outcome.action]
-    print(f"run_nightly: {practice_line if practice else real}, no planner call")
-    if outcome.action == "moved" and not practice:
-        result.changes = 1
-
-
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,
                    practice: bool) -> StrengthPushError | None:
     """Send tomorrow's strength workout to the GM2 and print its lines; the failure, raised after the sync."""
@@ -260,10 +235,10 @@ def _preview_planner(database: Database, user_id: str) -> None:
 
 
 def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
-                    client, result: NightlyResult) -> str | None:
+                    client, result: NightlyResult, eased_until: date | None) -> str | None:
     """Ask the planner and print what it changed (no reasons; a cycle change prints as `ease`, so nothing about her
     cycle reaches the logs). Returns the failure status, or None."""
-    outcome = adjust_tonight(database, creds, user_id, today, comparison, client)
+    outcome = adjust_tonight(database, creds, user_id, today, comparison, client, eased_until=eased_until)
     if not outcome.ok:  # printed now: a sync or push failure raised later would hide it
         print(f"run_nightly: planner failed (status={outcome.status})")
         return outcome.status
@@ -273,7 +248,7 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
     if outcome.skipped_reason:
         print(f"run_nightly: {outcome.skipped_reason}, no planner call")
         return None
-    result.changes = len(outcome.changes)
+    result.changes = (result.changes or 0) + len(outcome.changes)
     if not outcome.changes:
         print("run_nightly: no change")
     for change in outcome.changes:

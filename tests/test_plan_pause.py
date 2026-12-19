@@ -464,6 +464,11 @@ def test_the_earliest_change_day_is_the_resume_day_but_never_before_tomorrow_in_
         assert earliest_change_day(now, today) == earliest, (now, today)
 
 
+def _without_resume_id(back):
+    """`read_return_from_break`'s reply without the resume's id (a fresh uuid each run)."""
+    return back and {key: value for key, value in back.items() if key != "resume_id"}
+
+
 @pytest.mark.parametrize(
     "last_run, plan_run, night, coach_source, expected",
     [
@@ -498,7 +503,7 @@ def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_
         later = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat(timespec="seconds")
         database.batch([adjustment_insert(new_id(), user_id, plan_id, source, "pause", "Eased.", used_ai, later)])
 
-    assert read_return_from_break(database, user_id, date.fromisoformat(night)) == expected
+    assert _without_resume_id(read_return_from_break(database, user_id, date.fromisoformat(night))) == expected
 
 
 def test_a_long_break_is_read_from_the_latest_resume_not_an_earlier_short_one(backend_db):
@@ -515,21 +520,22 @@ def test_a_long_break_is_read_from_the_latest_resume_not_an_earlier_short_one(ba
     pause_plan(database, user_id, date(2026, 11, 2))
     resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
 
-    assert read_return_from_break(database, user_id, date(2026, 11, 20)) == {
+    assert _without_resume_id(read_return_from_break(database, user_id, date(2026, 11, 20))) == {
         "days_off": 23, "first_run_back": "2026-11-22"}
 
 
-def test_a_long_break_is_flagged_once_per_resume_once_the_coach_has_answered(backend_db):
-    # A valid "no change" saves no adjustment, so the resume itself records that the coach was asked.
+def test_a_long_break_is_flagged_once_per_resume_once_its_first_week_back_is_eased(backend_db):
+    # A week back already easy saves no adjustment, so the resume itself records that it was handled.
     database = backend_db[0]
-    from backend.plan_pause import mark_break_coach_asked, read_return_from_break, resume_plan
+    from backend.plan_pause import mark_break_eased, read_return_from_break, resume_plan
 
     user_id, _ = seed_user_with_plan(database, dict(day="2026-11-02", workout_id="first back"),
                                      status="paused", paused_on="2026-11-01", start_date="2026-10-01")
     resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
-    assert read_return_from_break(database, user_id, date(2026, 11, 20)) is not None
+    back = read_return_from_break(database, user_id, date(2026, 11, 20))
+    assert back is not None
 
-    mark_break_coach_asked(database, user_id, datetime.now(timezone.utc))
+    mark_break_eased(database, back["resume_id"], datetime.now(timezone.utc))
 
     assert read_return_from_break(database, user_id, date(2026, 11, 20)) is None
     assert read_return_from_break(database, user_id, date(2026, 11, 21)) is None
@@ -551,7 +557,7 @@ def test_the_first_run_back_is_her_earliest_planned_run_from_the_resume_so_a_ski
     database.execute("UPDATE workouts SET status = ? WHERE plan_id = ? AND scheduled_date = '2026-11-22'"
                      " AND status = 'planned'", (change, plan_id))
 
-    assert read_return_from_break(database, user_id, date(2026, 11, 22)) == {
+    assert _without_resume_id(read_return_from_break(database, user_id, date(2026, 11, 22))) == {
         "days_off": 54, "first_run_back": "2026-11-24"}
 
 

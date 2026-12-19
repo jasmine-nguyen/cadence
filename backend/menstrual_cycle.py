@@ -1,8 +1,8 @@
 """Her period starts, logged in the app (ADR-010: cycle data isn't read from COROS), and the cycle maths.
 
 Only the start days are saved, per user. `summarise_cycle` turns them into what the coach sees: the phase, the days
-to her next period and, inside the easing window, `easy_days`; never a date. `cycle_needs_coach` flags a night in
-that window with a hard session or benchmark in the active plan's next `CYCLE_EASY_DAYS` days.
+to her next period and, inside the easing window, `easy_days`; never a date. In that window the nightly check eases
+hard sessions and benchmarks in the active plan's next `CYCLE_EASY_DAYS` days in plain code (`plan_easing`).
 
 Health data: never print or log the starts or the summary, and keep them out of errors.
 """
@@ -11,8 +11,6 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
-from backend.plan_validation import HARD_SESSION_TYPES
-from backend.recovery_signals import plan_has_session_to_ease
 
 LISTED_STARTS = 12  # the newest starts the app lists (and the nightly check reads)
 
@@ -27,7 +25,6 @@ EASE_BEFORE_DAYS = 3  # eased when her period is expected in this many days or f
 EASE_PERIOD_DAYS = 2  # ...or on its first days
 OVERDUE_DAYS = 5  # more days late than this, the prediction is too unsure: no summary
 CYCLE_EASY_DAYS = 3  # inside the window, tomorrow and the next 2 days stay easy or rest
-CYCLE_EASED_SESSION_TYPES = (*HARD_SESSION_TYPES, "benchmark")  # what the window eases (never long easy runs)
 
 
 def read_period_starts(database: Database, user_id: str) -> list[dict]:
@@ -86,9 +83,3 @@ def summarise_cycle(starts: list[dict], today: date) -> dict | None:
     if expected_in <= EASE_BEFORE_DAYS or cycle_day <= EASE_PERIOD_DAYS:
         cycle["easy_days"] = CYCLE_EASY_DAYS
     return cycle
-
-
-def cycle_needs_coach(database: Database, user_id: str, today: date, cycle: dict | None) -> bool:
-    """Inside the easing window with a hard session or benchmark in the active plan's next `CYCLE_EASY_DAYS` days."""
-    return bool(cycle and "easy_days" in cycle and plan_has_session_to_ease(
-        database, user_id, today, CYCLE_EASY_DAYS, CYCLE_EASED_SESSION_TYPES))

@@ -15,7 +15,8 @@ Pause can take a return date (`--back`, the first day back): it's stored as `pau
 last day off), and the nightly check resumes the plan from that day the same way (`resume_if_due`).
 
 After a resume that follows `LONG_BREAK_DAYS`+ days without a run, `read_return_from_break` flags the nights before
-the first run back (once per resume: `mark_break_coach_asked`), so the nightly check asks the coach to ease it.
+the first run back (once per resume: `mark_break_eased`), so the nightly check eases the first week back in plain
+code (`backend/nightly_plan_changes.py`).
 
 Run from the repo root:  python -m backend.plan_pause pause [--back YYYY-MM-DD] | resume [--from YYYY-MM-DD] [--user-id ID]
 """
@@ -219,15 +220,15 @@ def resume_if_due(database: Database, user_id: str, today: date, state: PauseSta
         return None
 
 
-def read_return_from_break(database: Database, user_id: str, today: date) -> dict | None:
-    """`{days_off, first_run_back}` on a night before the first run back from the active plan's latest resume, when
+def read_return_from_break(database: Database, user_id: str, today: date, plan: dict | None = None) -> dict | None:
+    """`{days_off, first_run_back, resume_id}` on a night before the first run back from the active plan's latest resume, when
     she'll have gone `LONG_BREAK_DAYS`+ days without a run by then (counted from her last done run, or the plan's
-    start without one), the coach hasn't answered a long-break night for this resume yet (`mark_break_coach_asked`)
-    and hasn't changed the plan since the resume; else None. Read-only, no health data.
+    start without one), the first week back hasn't been eased for this resume yet (`mark_break_eased`) and the coach
+    hasn't changed the plan since the resume; else None. Read-only, no health data.
 
     The first run back is her earliest planned run on or after the resume's first day, so a skipped or moved run
-    passes the flag on to the next one."""
-    plan = read_active_plan(database, user_id)
+    passes the flag on to the next one. `plan`: her active plan when the caller already read it."""
+    plan = plan or read_active_plan(database, user_id)
     resume = plan and _latest_resume(database, plan["id"])
     if not resume or resume["coach_asked_at"]:
         return None
@@ -252,17 +253,14 @@ def read_return_from_break(database: Database, user_id: str, today: date) -> dic
     days_off = (date.fromisoformat(first["day"]) - date.fromisoformat(last["day"] or plan["start_date"])).days
     if days_off < LONG_BREAK_DAYS:
         return None
-    return {"days_off": days_off, "first_run_back": first["day"]}
+    return {"days_off": days_off, "first_run_back": first["day"], "resume_id": resume["id"]}
 
 
-def mark_break_coach_asked(database: Database, user_id: str, now: datetime) -> None:
-    """Record that the coach answered a long-break night for the active plan's latest resume, so a valid
-    "no change" isn't asked (and paid for) again every night before the first run back."""
-    plan = read_active_plan(database, user_id)
-    resume = plan and _latest_resume(database, plan["id"])
-    if resume:
-        database.execute("UPDATE adjustments SET coach_asked_at = ? WHERE id = ?",
-                         (utc_stamp(now), resume["id"]))
+def mark_break_eased(database: Database, resume_id: str, now: datetime) -> None:
+    """Record that the nightly check eased the first week back for the resume `resume_id` (`read_return_from_break`'s,
+    or found it already easy), so it isn't eased again on the nights before the first run back. The column keeps its
+    old name."""
+    database.execute("UPDATE adjustments SET coach_asked_at = ? WHERE id = ?", (utc_stamp(now), resume_id))
 
 
 def _latest_resume(database: Database, plan_id: str) -> dict | None:

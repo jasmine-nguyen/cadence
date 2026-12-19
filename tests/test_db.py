@@ -641,7 +641,6 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
 
     database.batch([finished(1), finished(7)])
 
-    adj_sql, adj_params = _adjustment(_new_id(), user_id, plan_id)
     refused = {
         "days_per_week 0": finished(0),
         "days_per_week 8": finished(8),
@@ -656,9 +655,9 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
         "workout status cancelled": _workout(user_id, None, status="cancelled"),
         "skip_reason lazy": _workout(user_id, None, skip_reason="lazy"),
         "life event kind cold": _life_event(user_id, kind="cold"),
-        "adjustment source manual": (adj_sql.replace("'app_edit'", "'manual'"), adj_params),
-        "adjustment kind holiday": (adj_sql.replace("'reschedule'", "'holiday'"), adj_params),
-        "used_ai 2": (adj_sql.replace(" 0, ?)", " 2, ?)"), adj_params),
+        "adjustment source manual": _adjustment(_new_id(), user_id, plan_id, source="manual"),
+        "adjustment kind holiday": _adjustment(_new_id(), user_id, plan_id, kind="holiday"),
+        "used_ai 2": _adjustment(_new_id(), user_id, plan_id, used_ai=2),
         "units m": (
             "INSERT INTO users (id, email, units, created_at) VALUES (?, ?, 'm', ?)",
             (_new_id(), "units@example.test", CREATED_AT),

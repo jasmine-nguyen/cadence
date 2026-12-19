@@ -18,8 +18,9 @@ from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.planned_workouts import SKIP_REASONS
 from backend.weekly_split import WeeklySplit
 from tests.support.plan_goals import sample_goal
+from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.strength_replies import (
-    LUTEAL_CYCLE, POOR_RECOVERY, sample_strength_reply, sample_upper_core_reply, strength_request,
+    sample_strength_reply, sample_upper_core_reply, strength_request,
 )
 from tests.support.plan_replies import (
     HABIT_RUN_MINUTES, RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, change, plan_with, plan_with_strength, plan_with_workout,
@@ -778,16 +779,17 @@ def test_a_check_in_reply_keeps_the_goal_shift_allowed_and_eases_off_after_an_in
         assert any(problem in found for found in problems), problems
 
 
-def _back_after_break(return_from_break=True, late_intervals=False):
-    """sample_situation() (Tue 24 Nov, an easy 30 min run on Thu 26) with intervals on Sat 28: the nights before
-    her first run back (Thu 26) after 20 days without a run, or the same night without a break. `late_intervals`
-    adds intervals on Wed 2 Dec: the first week back's last day, past the coming 7 days."""
+def _back_after_break(eased_tonight=True, late_intervals=False):
+    """sample_situation() (Tue 24 Nov, an easy 30 min run on Thu 26) with intervals on Sat 28: a night before her
+    first run back (Thu 26) after a long break, whose first week back tonight's plain code eased (`eased_until`, Wed
+    2 Dec), or the same night without a break. `late_intervals` adds intervals on Wed 2 Dec: the first week back's
+    last day, past the coming 7 days."""
     situation = sample_situation()
     situation["upcoming"] = situation["upcoming"] + [_upcoming("w-3", "2026-11-28", 1, "intervals")]
     if late_intervals:
         situation["upcoming"].append(_upcoming("w-4", "2026-12-02", 2, "intervals"))
-    if return_from_break:
-        situation["return_from_break"] = {"days_off": 20, "first_run_back": "2026-11-26"}
+    if eased_tonight:
+        situation["eased_until"] = "2026-12-02"
     return situation
 
 
@@ -798,37 +800,37 @@ BACK_AFTER_BREAK_CASES = {
     "eased_first_run_and_hard_session_turned_easy_passes": (sample_adjustment(*_EASED), _back_after_break(), None),
     "add": (sample_adjustment(*_EASED, change("add", date="2026-11-29", workout=dict(EASY_RUN, date="2026-11-29"),
                                               kind="pause")),
-            _back_after_break(), "after a long break, add no runs"),
+            _back_after_break(), "in the eased days, add no runs"),
     "longer_first_run": (
         sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause",
                                  workout=dict(SHORTER_EASY_RUN, duration_min=35)), _EASED[1]),
-        _back_after_break(), "after a long break, keep minutes the same or lower"),
+        _back_after_break(), "in the eased days, keep minutes the same or lower"),
     # The saved run's length comes from its blocks (`planner_workout_insert`), not its `duration_min`.
     "first_run_blocks_longer_than_its_minutes_say": (
         sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause", workout=dict(
             SHORTER_EASY_RUN, blocks=[{"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": 2700}]}],
         )), _EASED[1]),
-        _back_after_break(), "after a long break, keep minutes the same or lower"),
+        _back_after_break(), "in the eased days, keep minutes the same or lower"),
     "first_run_made_the_benchmark": (
         sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", kind="pause",
                                  workout=dict(SHORTER_EASY_RUN, session_type="benchmark")), _EASED[1]),
-        _back_after_break(), "after a long break, no benchmark sessions"),
+        _back_after_break(), "in the eased days, no benchmark sessions"),
     "leaves_the_intervals": (sample_adjustment(_EASED[0]), _back_after_break(),
-                             "after a long break, turn this intervals session into an easy run or rest"),
+                             "in the eased days, turn this intervals session into an easy run or rest"),
     "leaves_intervals_on_the_first_weeks_last_day": (
         sample_adjustment(*_EASED), _back_after_break(late_intervals=True),
-        "2026-12-02: after a long break, turn this intervals session into an easy run or rest"),
+        "2026-12-02: in the eased days, turn this intervals session into an easy run or rest"),
     "eases_intervals_on_the_first_weeks_last_day_passes": (
         sample_adjustment(*_EASED, change("modify", "w-4", "2026-12-02", "2026-12-02", kind="pause",
                                           workout=dict(EASY_RUN, date="2026-12-02"))),
         _back_after_break(late_intervals=True), None),
     "no_break_may_keep_the_intervals": (sample_adjustment(change("remove", "w-2", "2026-11-26", "2026-11-26")),
-                                        _back_after_break(return_from_break=False), None),
+                                        _back_after_break(eased_tonight=False), None),
 }
 
 
 @pytest.mark.parametrize("reply, situation, problem", BACK_AFTER_BREAK_CASES.values(), ids=BACK_AFTER_BREAK_CASES)
-def test_after_a_long_break_the_coming_week_must_be_easy_runs_no_longer_than_planned_and_no_added_runs(
+def test_in_a_first_week_back_eased_tonight_the_coach_keeps_easy_runs_no_longer_than_planned_and_adds_none(
     reply, situation, problem
 ):
     problems = check_adjustment(reply, situation)
@@ -995,15 +997,14 @@ def test_with_poor_recovery_the_next_3_days_must_be_eased_and_no_run_added_or_ma
 
 
 _EASED_FOR_PERIOD = dict(_EASED_FOR_FATIGUE, kind="period")
-_CYCLE_EASED = {"phase": "luteal", "period_expected_in_days": 2, "easy_days": 3}
 CYCLE_CASES = {
     # (reply, cycle, refused)
-    "intervals_tomorrow_turned_easy_passes": (sample_adjustment(_EASED_FOR_PERIOD), _CYCLE_EASED, False),
-    "intervals_tomorrow_left_in_place": (sample_adjustment(no_change=True), _CYCLE_EASED, True),
+    "intervals_tomorrow_turned_easy_passes": (sample_adjustment(_EASED_FOR_PERIOD), LUTEAL_CYCLE, False),
+    "intervals_tomorrow_left_in_place": (sample_adjustment(no_change=True), LUTEAL_CYCLE, True),
     "easy_run_made_longer": (
         sample_adjustment(_EASED_FOR_PERIOD, change("modify", "w-2", "2026-11-26", "2026-11-26", kind="period",
                                                     workout=easy_run_workout(date(2026, 11, 26), 1, 35))),
-        _CYCLE_EASED, True),
+        LUTEAL_CYCLE, True),
     "outside_the_eased_days_the_intervals_may_stay": (
         sample_adjustment(no_change=True), {"phase": "luteal", "period_expected_in_days": 8}, False),
 }
@@ -1031,12 +1032,29 @@ def test_around_her_period_the_next_3_days_must_be_eased_and_no_run_made_longer_
 def test_poor_recovery_stands_in_for_the_period_check_only_when_it_holds_as_many_easy_days(
     recovery_easy_days, cycle_checked
 ):
-    situation = dict(_poor_recovery_night(), cycle=_CYCLE_EASED)
+    situation = dict(_poor_recovery_night(), cycle=LUTEAL_CYCLE)
     situation["recovery"]["easy_days"] = recovery_easy_days
 
     problems = check_adjustment(sample_adjustment(no_change=True), situation)
 
     assert any("in the eased days" in problem for problem in problems) == cycle_checked, problems
+
+
+@pytest.mark.parametrize("session_type, refused", [("easy_run", False), ("intervals", True)],
+                         ids=["kept_easy_passes", "made_intervals_again_is_refused"])
+def test_the_sunday_coach_never_makes_a_run_eased_tonight_hard_again(session_type, refused):
+    # Tonight's plain code eased tomorrow's intervals to an easy run (`eased_until`, with no recovery or cycle reason
+    # left in the situation): the Sunday coach may change it, never back into a hard session.
+    situation = _poor_recovery_night(poor=False)
+    situation["upcoming"][0] = _upcoming("w-3", "2026-11-25", 1, "easy_run")
+    situation["eased_until"] = "2026-11-27"
+    reply = sample_adjustment(change("modify", "w-3", "2026-11-25", "2026-11-25", kind="skip",
+                                     workout=dict(EASY_RUN, date="2026-11-25", session_type=session_type)))
+
+    problems = check_adjustment(reply, situation)
+
+    assert any("in the eased days" in problem for problem in problems) is refused, problems
+
 
 def _walk_run(situation, workout_id="w-2"):
     """`situation` with its coming `workout_id` a 30-min walk/run: 6 of its minutes running."""
@@ -1080,14 +1098,14 @@ RUNNING_MINUTES_CASES = {
         _walk_run(_poor_recovery_night()), None),
     "period_walk_run_made_easy_run": (
         check_adjustment, sample_adjustment(_EASED_FOR_PERIOD, _thursday(_EASY_30, "period")),
-        dict(_walk_run(_poor_recovery_night(poor=False)), cycle=_CYCLE_EASED),
+        dict(_walk_run(_poor_recovery_night(poor=False)), cycle=LUTEAL_CYCLE),
         "in the eased days, keep running minutes the same or lower (20 after 6"),
     "period_walk_run_kept_passes": (
         check_adjustment, sample_adjustment(_EASED_FOR_PERIOD, _thursday(_WALK_RUN_30, "period")),
-        dict(_walk_run(_poor_recovery_night(poor=False)), cycle=_CYCLE_EASED), None),
+        dict(_walk_run(_poor_recovery_night(poor=False)), cycle=LUTEAL_CYCLE), None),
     "back_from_break_first_run_made_easy_run": (
         check_adjustment, sample_adjustment(_thursday(_EASY_30, "pause"), _EASED[1]), _walk_run(_back_after_break()),
-        "after a long break, keep running minutes the same or lower (20 after 6"),
+        "in the eased days, keep running minutes the same or lower (20 after 6"),
     "back_from_break_first_run_kept_walk_run_passes": (
         check_adjustment, sample_adjustment(_thursday(_WALK_RUN_30, "pause"), _EASED[1]),
         _walk_run(_back_after_break()), None),
@@ -1200,11 +1218,11 @@ def test_a_coach_change_never_adds_running_minutes_even_at_the_same_total(check,
 
 CYCLE_TITLES = {
     # [A4] (new title, the night's cycle summary or None for none): every adjustment, in the eased days or not.
-    "period": ("Period easy run 30 min", _CYCLE_EASED),
-    "luteal": ("Luteal easy run", _CYCLE_EASED),
-    "cycle": ("Easy cycle run", _CYCLE_EASED),
-    "menstrual": ("Menstrual phase easy", _CYCLE_EASED),
-    "pms_whole_word": ("PMS-friendly jog", _CYCLE_EASED),
+    "period": ("Period easy run 30 min", LUTEAL_CYCLE),
+    "luteal": ("Luteal easy run", LUTEAL_CYCLE),
+    "cycle": ("Easy cycle run", LUTEAL_CYCLE),
+    "menstrual": ("Menstrual phase easy", LUTEAL_CYCLE),
+    "pms_whole_word": ("PMS-friendly jog", LUTEAL_CYCLE),
     "ovulation_outside_the_eased_days": ("Ovulation easy run", {"phase": "follicular", "period_expected_in_days": 14}),
     "follicular_with_no_cycle_summary": ("Follicular easy run", None),
 }
@@ -1228,7 +1246,7 @@ def test_a_title_that_only_contains_cycle_or_period_inside_another_word_passes(t
     # A false match would fail the night, so cycle and period count only as whole words.
     reply = sample_adjustment(dict(_EASED_FOR_PERIOD, workout=dict(_EASED_FOR_PERIOD["workout"], title=title)))
 
-    assert check_adjustment(reply, dict(_poor_recovery_night(poor=False), cycle=_CYCLE_EASED)) == []
+    assert check_adjustment(reply, dict(_poor_recovery_night(poor=False), cycle=LUTEAL_CYCLE)) == []
 
 def test_a_check_in_reply_whose_title_names_her_cycle_is_refused():
     # [A5] A check-in's changes go to the push and the watch too: the same title rule holds there.

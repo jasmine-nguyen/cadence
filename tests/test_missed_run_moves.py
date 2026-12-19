@@ -13,11 +13,11 @@ from backend.coros_client import MELBOURNE
 from backend.plan_pause import NIGHTLY_CHECK_HOUR
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row, workout_row
-from tests.support.fake_coros_api import EASY_30, EASY_45, INTERVALS_30
+from tests.support.fake_coros_api import EASY_30, EASY_45, INTERVALS_30, unplanned_run
+from tests.support.health_summaries import CALM_RECOVERY, LUTEAL_CYCLE, POOR_RECOVERY
 
 # The plan starts Mon 16 Nov, so Mon 23 Nov begins plan week 2 (to Sun 29 Nov).
 MONDAY = date(2026, 11, 23)
-CALM = {"poor": False, "easy_days": 3}
 
 
 def _missed_tonight(database, today, ad_hoc=False):
@@ -49,7 +49,7 @@ def _strength_day_tuesday(database, user_id, plan_id):
 CASES = {
     # (today, extra rows, cycle summary, expected action, day it moves to)
     "a_strength_day_tomorrow_is_passed_over": (MONDAY, _strength_day_tuesday, None, "moved", "2026-11-25"),
-    "her_cycle_easy_window_keeps_its_days_free": (MONDAY, None, {"phase": "luteal", "easy_days": 3},
+    "her_cycle_easy_window_keeps_its_days_free": (MONDAY, None, LUTEAL_CYCLE,
                                                   "moved", "2026-11-27"),
     "missed_on_the_plan_weeks_last_day_has_no_day_left": (date(2026, 11, 29), None, None, "no_day", None),
 }
@@ -67,7 +67,7 @@ def test_a_missed_key_run_moves_only_to_a_free_allowed_day_later_in_its_plan_wee
         extra_rows(database, user_id, plan_id)
     now = _ten_pm(today)
 
-    outcome = handle_missed_run(database, user_id, today, comparison, [], CALM, cycle, now)
+    outcome = handle_missed_run(database, user_id, today, comparison, [], CALM_RECOVERY, cycle, now)
 
     assert (outcome.action, outcome.to_date and outcome.to_date.isoformat()) == (action, to_date), backend_name
     assert _moved_copy_days(database) == ([to_date] if to_date else [])
@@ -79,10 +79,25 @@ def test_a_missed_run_she_added_is_never_made_up(backend_db):
     database, backend_name, _, _ = backend_db
     user_id, _, comparison = _missed_tonight(database, MONDAY, ad_hoc=True)
 
-    outcome = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, _ten_pm(MONDAY))
+    outcome = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, _ten_pm(MONDAY))
 
     assert outcome.action == "none", backend_name
     assert _moved_copy_days(database) == []
+
+
+def test_a_missed_key_run_on_a_day_she_ran_outside_the_plan_is_let_go_never_moved_to_be_run_twice(backend_db):
+    # She ran today's intervals without starting the watch entry: it reads missed beside an unplanned run.
+    from backend.missed_run_moves import handle_missed_run
+
+    database, backend_name, _, _ = backend_db
+    user_id, _, comparison = _missed_tonight(database, MONDAY)
+    comparison.extras.append(unplanned_run(30))
+
+    outcome = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, _ten_pm(MONDAY))
+
+    assert outcome.action == "let_go", backend_name
+    assert _moved_copy_days(database) == []
+    assert database.execute("SELECT id FROM adjustments") == []
 
 
 def _her_added_run_on_the_chosen_day(database, user_id, plan_id):
@@ -124,14 +139,13 @@ def test_a_change_saved_just_before_the_move_wins_and_nothing_is_saved(backend_d
     monkeypatch.setattr(missed_run_moves, "save_app_change", change_first)
     now = datetime(2026, 11, 23, 22, 5, tzinfo=MELBOURNE)
 
-    outcome = missed_run_moves.handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, now)
+    outcome = missed_run_moves.handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, now)
 
     assert outcome.action == "changed_meanwhile", backend_name
     assert database.execute("SELECT id FROM adjustments WHERE user_id = ? AND id != 'other'", (user_id,)) == []
     assert _moved_copy_days(database) == []
 
 
-POOR = {"poor": True, "easy_days": 3}
 
 LONG_RUN = dict(EASY_45, session_type="long_easy_run")
 LONG_RUN_THU, LONG_RUN_MON = ("2026-11-26", LONG_RUN), ("2026-11-23", LONG_RUN)  # Monday's for a Thursday night
@@ -140,39 +154,39 @@ HOLD_BACK_CASES = {
     #  moves to)
     # A too-busy skip of an easy run that isn't the week's longest is let go, like a miss.
     "too_busy_skip_of_an_easy_run_is_let_go": (
-        dict(EASY_30, status="skipped", skip_reason="too-busy"), [LONG_RUN_THU], CALM, MONDAY, "let_go", None),
+        dict(EASY_30, status="skipped", skip_reason="too-busy"), [LONG_RUN_THU], CALM_RECOVERY, MONDAY, "let_go", None),
     # The hold-back window: a no-reason skip 6 days before holds a key run back; an injury skip 7 days before,
     # a too-busy skip, or an injury skip of a run she added don't.
     "a_no_reason_skip_six_days_before_holds_a_key_run_back": (
         dict(INTERVALS_30, status="missed"),
         [LONG_RUN_THU, ("2026-11-17", dict(EASY_30, status="skipped", skip_reason=None))],
-        CALM, MONDAY, "let_go", None),
+        CALM_RECOVERY, MONDAY, "let_go", None),
     "an_injury_skip_seven_days_before_is_past_the_window": (
         dict(INTERVALS_30, status="missed"),
         [LONG_RUN_THU, ("2026-11-16", dict(EASY_30, status="skipped", skip_reason="injury"))],
-        CALM, MONDAY, "moved", "2026-11-24"),
+        CALM_RECOVERY, MONDAY, "moved", "2026-11-24"),
     "a_recent_too_busy_skip_doesnt_hold_back": (
         dict(INTERVALS_30, status="missed"),
         [LONG_RUN_THU, ("2026-11-21", dict(EASY_30, status="skipped", skip_reason="too-busy"))],
-        CALM, MONDAY, "moved", "2026-11-24"),
+        CALM_RECOVERY, MONDAY, "moved", "2026-11-24"),
     "an_injury_skip_of_a_run_she_added_doesnt_hold_back": (
         dict(INTERVALS_30, status="missed"),
         [LONG_RUN_THU, ("2026-11-21", dict(EASY_30, status="skipped", skip_reason="injury", plan_id=None))],
-        CALM, MONDAY, "moved", "2026-11-24"),
+        CALM_RECOVERY, MONDAY, "moved", "2026-11-24"),
     # Taken days are passed over: a skipped plan run, a run she added, done or still planned.
     "a_skipped_day_tomorrow_is_passed_over": (
         dict(INTERVALS_30, status="missed"),
         [LONG_RUN_THU, ("2026-11-24", dict(EASY_30, status="skipped", skip_reason="injury"))],
-        CALM, MONDAY, "moved", "2026-11-25"),
+        CALM_RECOVERY, MONDAY, "moved", "2026-11-25"),
     "her_added_run_tomorrow_is_passed_over": (
         dict(INTERVALS_30, status="missed"),
         [LONG_RUN_THU, ("2026-11-24", dict(EASY_30, title="Added run", plan_id=None))],
-        CALM, MONDAY, "moved", "2026-11-27"),  # Wed would make Tue-Wed-Thu three in a row; Thu is the long run
+        CALM_RECOVERY, MONDAY, "moved", "2026-11-27"),  # Wed would make Tue-Wed-Thu three in a row; Thu is the long run
     # Poor recovery late in the week: its easy days reach the week's end, so there's no day left.
     "poor_recovery_late_in_the_week_leaves_no_day": (
-        dict(INTERVALS_30, status="missed"), [LONG_RUN_MON], POOR, date(2026, 11, 26), "no_day", None),
+        dict(INTERVALS_30, status="missed"), [LONG_RUN_MON], POOR_RECOVERY, date(2026, 11, 26), "no_day", None),
     # Poor recovery that isn't poor keeps tomorrow: only a poor summary holds days back.
-    "recovery_that_isnt_poor_keeps_tomorrow": (dict(INTERVALS_30, status="missed"), [LONG_RUN_MON], CALM,
+    "recovery_that_isnt_poor_keeps_tomorrow": (dict(INTERVALS_30, status="missed"), [LONG_RUN_MON], CALM_RECOVERY,
                                                date(2026, 11, 26),
                                                "moved", "2026-11-27"),
 }
@@ -207,8 +221,8 @@ def test_a_rerun_after_a_move_says_tonight_is_already_adjusted_and_moves_nothing
     user_id, _, comparison = _missed_tonight(database, MONDAY)
     now = _ten_pm(MONDAY)
 
-    first = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, now)
-    rerun = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, now.replace(minute=30))
+    first = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, now)
+    rerun = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None, now.replace(minute=30))
 
     assert (first.action, rerun.action) == ("moved", "already_adjusted"), backend_name
     assert _moved_copy_days(database) == ["2026-11-24"]
@@ -226,7 +240,7 @@ def test_a_moved_key_run_missed_again_moves_again_within_its_week_until_none_is_
     for _ in range(3):
         now = _ten_pm(day)
         comparison = DayComparison([WorkoutOutcome(workout_id, "Intervals", "missed", None, 30, None, None)], [])
-        outcome = handle_missed_run(database, user_id, day, comparison, [], CALM, None, now)
+        outcome = handle_missed_run(database, user_id, day, comparison, [], CALM_RECOVERY, None, now)
         moves.append((outcome.action, outcome.to_date and outcome.to_date.isoformat()))
         if outcome.action != "moved":
             break
