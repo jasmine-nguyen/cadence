@@ -118,9 +118,29 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     assert database.execute("SELECT status FROM workouts WHERE id = ?", (strides,)) == [{"status": "missed"}]
 
 
+def test_only_sunday_asks_the_planner():
+    # The weekly review is the nightly check's only coach call: a partial or unplanned run is plain code too.
+    from backend.nightly import needs_planner
+
+    wednesday = datetime(2026, 11, 18).date()
+    week = [wednesday + timedelta(days=offset) for offset in range(7)]
+    assert [day.weekday() for day in week if needs_planner(day)] == [6]
+
+
 def _weekday(day):
     """The day, or the Saturday before if it's a Sunday, so the Sunday rule doesn't apply."""
     return day - timedelta(days=1 if day.weekday() == 6 else 0)
+
+
+def _monday_to_friday(day):
+    """The day, or the Friday before on a weekend, so neither that night nor the next is a Sunday."""
+    return day - timedelta(days=max(0, day.weekday() - 4))
+
+
+def _live_session_type(database, day):
+    [live] = database.execute("SELECT session_type FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
+                              (day,))
+    return live["session_type"]
 
 
 def _weekday_today():
@@ -1681,8 +1701,7 @@ def test_the_first_week_back_after_a_long_break_is_eased_in_plain_code_once_and_
     from backend.nightly import run_nightly
     from backend.plan_pause import resume_plan
 
-    now = datetime.now(MELBOURNE).date()
-    today = now - timedelta(days=max(0, now.weekday() - 4))  # Mon-Fri, so neither tonight nor the next is a Sunday
+    today = _monday_to_friday(datetime.now(MELBOURNE).date())
     paused_on = today - timedelta(days=days_paused)
     start = paused_on - timedelta(days=28)
     first_back = today + timedelta(days=2)
@@ -1768,8 +1787,7 @@ def test_the_sunday_coach_cant_turn_a_first_week_back_eased_tonight_into_interva
     from tests.support.plan_replies import easy_run_workout
 
     _with_the_sunday_review(monkeypatch)
-    now = datetime.now(MELBOURNE).date()
-    today = now - timedelta(days=max(0, now.weekday() - 4))
+    today = _monday_to_friday(datetime.now(MELBOURNE).date())
     paused_on, first_back = today - timedelta(days=20), today + timedelta(days=2)
     start = paused_on - timedelta(days=28)
     user_id, plan_id = seed_user_with_plan(
@@ -1799,9 +1817,7 @@ def test_the_sunday_coach_cant_turn_a_first_week_back_eased_tonight_into_interva
     data = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "nightly_data"))
     assert data["eased_until"] == (first_back + timedelta(days=6)).isoformat(), backend_name
     assert "in the eased days, no intervals sessions" in json.dumps(client.calls[1]["messages"])  # the retry's problems
-    [live] = database.execute("SELECT session_type FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
-                              (first_back.isoformat(),))
-    assert live["session_type"] == "easy_run"  # the plain-code ease stands
+    assert _live_session_type(database, first_back.isoformat()) == "easy_run"  # the plain-code ease stands
 
 
 @pytest.mark.parametrize(
@@ -2237,12 +2253,6 @@ def _poor_recovery_night(database, monkeypatch, nights, ahead):
     coros.daily_records = _week_of_daily_records(today, nights)
     coros.install(monkeypatch)
     return today, hard_day, user_id, plan_id
-
-
-def _live_session_type(database, day):
-    [live] = database.execute("SELECT session_type FROM workouts WHERE scheduled_date = ? AND status = 'planned'",
-                              (day,))
-    return live["session_type"]
 
 
 @pytest.mark.parametrize("nights, ahead, eased", RECOVERY_NIGHTS.values(), ids=RECOVERY_NIGHTS)

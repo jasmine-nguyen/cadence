@@ -283,10 +283,8 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
 # rowid breaking a same-second tie) was replaced there too (it may be the one the ease took over from: her real run,
 # which counts); one that left the day before the move never was. Any other row on that day still counts. A
 # copy moved to another day by the app or the coach loses it: no column links a copy to its original.
-_SCREEN_ROWS_SQL = (
-    "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
-    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km,"
-    " w.plan_id IS NOT NULL AND EXISTS (SELECT 1 FROM workouts o JOIN adjustments oa ON oa.id = o.adjustment_id"
+_MOVED_COPY_SQL = (
+    ", w.plan_id IS NOT NULL AND EXISTS (SELECT 1 FROM workouts o JOIN adjustments oa ON oa.id = o.adjustment_id"
     " WHERE o.plan_id = w.plan_id AND o.scheduled_date = w.scheduled_date AND (o.id = w.id OR (o.status = 'replaced'"
     " AND a.source = 'nightly' AND a.used_ai = 0 AND a.kind IN ('fatigue', 'period')"
     " AND NOT EXISTS (SELECT 1 FROM workouts p JOIN adjustments pa ON pa.id = p.adjustment_id"
@@ -294,18 +292,29 @@ _SCREEN_ROWS_SQL = (
     " AND (pa.source <> 'nightly' OR pa.used_ai = 1)"
     " AND (p.created_at > o.created_at OR (p.created_at = o.created_at AND p.rowid > o.rowid)))))"
     " AND oa.source = 'nightly' AND oa.used_ai = 0 AND oa.kind IN ('missed', 'skip')) AS moved_copy"
+)
+_SCREEN_ROWS_SQL = (
+    "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
+    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
+    "{moved_copy}"
     " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
     " ORDER BY w.scheduled_date, w.created_at, w.id"
 )
-_PLAN_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id = ?", statuses="'planned', 'done', 'missed', 'skipped'")
-_AD_HOC_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id IS NULL", statuses="'planned', 'done'")
+_PLAN_STATUSES = "'planned', 'done', 'missed', 'skipped'"
+_PLAN_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id = ?", statuses=_PLAN_STATUSES, moved_copy="")
+_LEVEL_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id = ?", statuses=_PLAN_STATUSES, moved_copy=_MOVED_COPY_SQL)
+_AD_HOC_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id IS NULL", statuses="'planned', 'done'", moved_copy="")
 
 
-def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str) -> list[dict]:
+def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str,
+                       with_moved_copy: bool = False) -> list[dict]:
     """The plan's runs from first_day to last_day (ISO dates) that aren't replaced, with their WHY TODAY
-    (`why_today`, else the linked adjustment's `reason`) and actuals; by date, oldest row first."""
-    return database.execute(_PLAN_ROWS_SQL, (user_id, plan_id, first_day, last_day))
+    (`why_today`, else the linked adjustment's `reason`) and actuals; by date, oldest row first. `with_moved_copy`:
+    each row's `moved_copy` too, which a week's level needs (`level_rows`); screens leave it out, as it costs a
+    lookup per row."""
+    sql = _LEVEL_ROWS_SQL if with_moved_copy else _PLAN_ROWS_SQL
+    return database.execute(sql, (user_id, plan_id, first_day, last_day))
 
 
 def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
@@ -422,8 +431,8 @@ def whole_minutes(row: dict, parsed=_NOT_PARSED) -> WholeMinutes:
 
 
 def level_rows(rows: list[dict]) -> list[dict]:
-    """`read_plan_workouts` rows as a week's level counts them: a run the nightly check moved (`moved_copy`) counts
-    once, as its missed or skipped original."""
+    """`read_plan_workouts(..., with_moved_copy=True)` rows as a week's level counts them: a run the nightly check
+    moved (`moved_copy`) counts once, as its missed or skipped original."""
     return [row for row in rows if not row.get("moved_copy")]
 
 
@@ -495,6 +504,29 @@ def save_app_change(database: Database, statements: list[tuple[str, tuple]], adj
             and sorted(copies) == sorted(new_days.values()))
 
 
+def with_steps(row: dict, steps: list[dict]) -> dict:
+    """`row` with new watch steps and their planned seconds (its old planned seconds when the steps have no time)."""
+    return {**row, "steps_json": json.dumps(steps),
+            "planned_duration_s": round(step_minutes(steps) * 60) or row.get("planned_duration_s")}
+
+
+def save_replaced_rows(database: Database, rows: list[dict], user_id: str, plan_id: str, kind: str, reason: str,
+                       created_at: str, source: str = "app_edit",
+                       guards: tuple[tuple[str, tuple], ...] = ()) -> bool:
+    """Replace each planned run in `rows` by its changed row (same id, same day, its own `why_today`) under one new
+    adjustment, all or nothing (`replace_all_or_fail`, `save_app_change`): whether it saved. `guards` run first in
+    the batch (e.g. `nightly_not_adjusted_guard`)."""
+    adjustment_id = str(uuid.uuid4())
+    days = {row["id"]: row["scheduled_date"] for row in rows}
+    statements = [
+        *guards,
+        *replace_all_or_fail(list(days), adjustment_id, user_id, plan_id, kind, reason, created_at, source=source),
+        *[guarded_copy_insert(row, user_id, plan_id, adjustment_id, row["scheduled_date"], row["why_today"],
+                              created_at) for row in rows],
+    ]
+    return save_app_change(database, statements, adjustment_id, days)
+
+
 RESTART_RUN_FALLBACK_MIN = 20  # a restart run's cap on a plan with no planned minutes at all
 WEEK_BASELINE_KEYS = ("longest_run_min", "week_total_min", "longest_run_run_min", "week_total_run_min")
 
@@ -509,10 +541,11 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
     from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS  # here: it imports this module
 
     level = week_level(read_plan_workouts(database, user_id, plan["id"], measured_week_start.isoformat(),
-                                          (measured_week_start + timedelta(days=6)).isoformat()))
+                                          (measured_week_start + timedelta(days=6)).isoformat(),
+                                          with_moved_copy=True))
     if not level["longest_run_min"]:  # nothing planned this week: one run, her shortest in the plan, is the week
         levels = [run for run in map(whole_minutes, level_rows(read_plan_workouts(
-            database, user_id, plan["id"], plan["start_date"], "9999-12-31"))) if run.total > 0]
+            database, user_id, plan["id"], plan["start_date"], "9999-12-31", with_moved_copy=True))) if run.total > 0]
         level = week_level_of([min(levels)]) if levels else dict.fromkeys(WEEK_BASELINE_KEYS, RESTART_RUN_FALLBACK_MIN)
     before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
                                 (before_day - timedelta(days=1)).isoformat())

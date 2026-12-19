@@ -114,10 +114,9 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
 
 
 def example_situations(today: date) -> dict[str, dict]:
-    """The example nights, one per rule. Each is a night the nightly check would send to the planner
-    (a Sunday, a day that didn't go to plan, a skipped run, or poor recovery with a hard session or long run in the
-    next 3 days), except `normal`, which checks
-    the default. Cycle data here is made up: the real nightly check sends none yet.
+    """The example nights, one per prompt rule, and `normal`, which checks the default. Only a Sunday reaches the
+    planner at night now (the weekly review); the weekday nights test one rule each, as a Sunday review would meet
+    them (today's miss or skip, poor recovery, her cycle). Cycle data here is made up: the real nightly check sends none yet.
     Add more nights as one entry each."""
     sunday = today + timedelta(days=(6 - today.weekday()) % 7)
     friday = today + timedelta(days=(4 - today.weekday()) % 7)

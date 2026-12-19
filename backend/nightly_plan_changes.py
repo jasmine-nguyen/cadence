@@ -15,24 +15,19 @@ it needs changing. A rerun the same night saves nothing again (the guard, and th
 counts and dates only, never a reason or health data.
 """
 
-import json
-import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
 from backend.missed_run_moves import MissedRunOutcome, handle_missed_run
 from backend.plan_adjustment import nightly_adjusted_tonight, nightly_not_adjusted_guard
-from backend.hold_week import hold_to_level
-from backend.plan_easing import (
-    EASED_WHY_TODAY, SHORTENED_WHY_TODAY, break_window, ease_rule, ease_windows, eased_run, needs_easing,
-)
+from backend.hold_week import hold_caps, hold_to_level
+from backend.plan_easing import EASED_WHY_TODAY, SHORTENED_WHY_TODAY, break_window, ease_rule, ease_windows, eased_run
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_eased, read_return_from_break
 from backend.planned_workouts import (
-    guarded_copy_insert, level_rows, parse_steps, plan_week_start, read_active_plan, read_ad_hoc_workouts,
-    read_plan_workouts, read_week_baseline, replace_all_or_fail, save_app_change, step_minutes, week_level,
-    whole_minutes,
+    parse_steps, plan_week_start, read_active_plan, read_ad_hoc_workouts, read_plan_workouts, read_week_baseline,
+    save_replaced_rows, whole_minutes, with_steps,
 )
 from backend.workout_comparison import DayComparison
 from backend.workout_steps import heart_rate_bands, read_heart_rate, round_minutes
@@ -71,6 +66,7 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
     result.eased_until = max(kept_easy_until, default=None)
     if back is not None and dry_run:
         result.lines.append("run_nightly: back after a long break, would ease the first week back")
+    saved = not changed  # with nothing to change, the first week back is already easy and within the cap
     if changed and dry_run:
         result.lines += _change_lines(eases, held, "would ease", "would hold")
     elif changed and nightly_adjusted_tonight(database, user_id, now):
@@ -78,15 +74,14 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
     elif changed:
         kind = "period" if set(windows) == {"cycle"} and not held else "fatigue"
         reason = EASED_WHY_TODAY if eases else SHORTENED_WHY_TODAY
-        if _save_changes(database, user_id, plan["id"], changed, kind, reason, now):
+        saved = save_replaced_rows(database, changed, user_id, plan["id"], kind, reason, utc_stamp(now),
+                                   source="nightly", guards=(nightly_not_adjusted_guard(user_id, now),))
+        if saved:
             result.lines += _change_lines(eases, held, "eased", "held")
             result.changes = len(changed)
-            if back is not None:
-                mark_break_eased(database, user_id, now)
-                result.lines.append(_BREAK_EASED_LINE)
         else:
             result.lines.append(_CHANGED_MEANWHILE_LINE)
-    elif back is not None and not dry_run:  # the first week back is already easy and within the cap
+    if back is not None and saved and not dry_run:
         mark_break_eased(database, user_id, now)
         result.lines.append(_BREAK_EASED_LINE)
     if missed_run:
@@ -113,15 +108,14 @@ def _eases(database: Database, user_id: str, plan: dict, today: date, windows: d
     first_week = plan_week_start(start, today + timedelta(days=1))
     rows = read_plan_workouts(database, user_id, plan["id"], first_week.isoformat(),
                               (plan_week_start(start, last_day) + timedelta(days=6)).isoformat())
-    to_ease = [row for row in rows if needs_easing(row, today, windows)]
+    to_ease = [(row, rule) for row in rows if (rule := ease_rule(row, today, windows)) is not None]
     if not to_ease:
         return []
     bands = heart_rate_bands(read_heart_rate(database, user_id))
     eases = []
-    for row in to_ease:
+    for row, (convert, cap) in to_ease:
         week_start = plan_week_start(start, date.fromisoformat(row["scheduled_date"]))
         week = (week_start.isoformat(), (week_start + timedelta(days=6)).isoformat())
-        convert, cap = ease_rule(row, today, windows)
         eased = eased_run(row, [other for other in rows if week[0] <= other["scheduled_date"] <= week[1]], bands,
                           convert, cap)
         if eased is not None:
@@ -132,7 +126,7 @@ def _eases(database: Database, user_id: str, plan: dict, today: date, windows: d
 def _held_runs(database: Database, user_id: str, plan: dict, today: date, comparison: DayComparison,
                eased: dict[str, dict]) -> list[dict]:
     """After an unplanned run today: when her running this plan week (`_week_running` and the runs still to come) is
-    over its planned level (`week_level`: every plan run at its planned length, a moved one once), the week's
+    over its planned level (`hold_caps`: every plan run at its planned length, a moved one once), the week's
     still-planned plan runs from tomorrow (as tonight eases them, `eased`) held so the week lands back on its level
     (`hold_to_level`, at their shortest when it can't), each as its shortened row. Else []."""
     start = date.fromisoformat(plan["start_date"])
@@ -140,17 +134,15 @@ def _held_runs(database: Database, user_id: str, plan: dict, today: date, compar
         return []
     week_start = plan_week_start(start, today)
     first, last = week_start.isoformat(), (week_start + timedelta(days=6)).isoformat()
-    rows = read_plan_workouts(database, user_id, plan["id"], first, last)
-    level = week_level(rows)["week_total_run_min"]
+    rows = read_plan_workouts(database, user_id, plan["id"], first, last, with_moved_copy=True)
+    level, cap_run = hold_caps(rows)
     ahead = [eased.get(row["id"], row) for row in rows
              if row["status"] == "planned" and row["scheduled_date"] > today.isoformat()]
     so_far = _week_running(database, user_id, rows, first, today, comparison)
     if so_far + sum(whole_minutes(row).running for row in ahead) <= level:
         return []
-    cap_run = max((run.running for run in map(whole_minutes, level_rows(rows))), default=0)
     shortened = hold_to_level(ahead, {row["id"] for row in ahead}, level - so_far, cap_run, keep_closest=True)
-    return [{**row, "steps_json": json.dumps(steps), "planned_duration_s": round(step_minutes(steps) * 60),
-             "why_today": row["why_today"] if row["id"] in eased else SHORTENED_WHY_TODAY}
+    return [{**with_steps(row, steps), "why_today": row["why_today"] if row["id"] in eased else SHORTENED_WHY_TODAY}
             for row in ahead if (steps := shortened.get(row["id"])) is not None]
 
 
@@ -183,21 +175,6 @@ def _change_lines(eases: list[dict], held: list[dict], eased: str, holds: str) -
     return ([f"run_nightly: {eased} {len(eases)} run(s) to easy runs"] if eases else []) + (
         [f"run_nightly: an unplanned run took the week over its level, {holds} {len(held)} run(s) to it"]
         if held else [])
-
-
-def _save_changes(database: Database, user_id: str, plan_id: str, changed: list[dict], kind: str, reason: str,
-                  now: datetime) -> bool:
-    """Save tonight's changed runs as one nightly no-AI adjustment, all or nothing: whether it saved."""
-    adjustment_id, created_at = str(uuid.uuid4()), utc_stamp(now)
-    days = {row["id"]: row["scheduled_date"] for row in changed}
-    statements = [
-        nightly_not_adjusted_guard(user_id, now),
-        *replace_all_or_fail(list(days), adjustment_id, user_id, plan_id, kind, reason, created_at,
-                             source="nightly"),
-        *[guarded_copy_insert(row, user_id, plan_id, adjustment_id, row["scheduled_date"], row["why_today"],
-                              created_at) for row in changed],
-    ]
-    return save_app_change(database, statements, adjustment_id, days)
 
 
 def _missed_run_line(outcome: MissedRunOutcome, today: date, dry_run: bool) -> str:

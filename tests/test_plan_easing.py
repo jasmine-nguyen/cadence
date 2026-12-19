@@ -1,6 +1,6 @@
 """Which runs the nightly check eases and how (`backend/plan_easing.py`).
 
-Seams: `ease_windows` + `needs_easing` (tonight's reasons and a run → eased or not) and `eased_run` (a run and its
+Seams: `ease_windows` + `ease_rule` (tonight's reasons and a run → eased or not) and `eased_run` (a run and its
 plan week → the easy run), all pure. The whole night (the save, the coach never asked) is covered through
 `run_nightly` in tests/test_nightly.py.
 """
@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from backend.plan_easing import break_window, ease_rule, ease_windows, eased_run, needs_easing
+from backend.plan_easing import break_window, ease_rule, ease_windows, eased_run
 from tests.support.core_rows import JAS_HEART_RATE
 from tests.support.fake_coros_api import easy_run_steps
 from backend.workout_steps import heart_rate_bands
@@ -48,7 +48,7 @@ def test_each_reason_eases_only_its_sessions_in_the_next_3_days(recovery, cycle,
     row = {"scheduled_date": (TODAY + timedelta(days=days_ahead)).isoformat(), "session_type": session_type,
            "status": status}
 
-    assert needs_easing(row, TODAY, ease_windows(TODAY, recovery, cycle, skip_reasons)) is eased
+    assert (ease_rule(row, TODAY, ease_windows(TODAY, recovery, cycle, skip_reasons)) is not None) is eased
 
 
 def _run(session_type, steps, day="2026-12-04"):
@@ -137,9 +137,9 @@ def test_the_first_week_back_is_made_easy_and_held_to_the_longest_run_of_the_wee
     row = _run(session_type, steps, day=day)
 
     if expected is None:
-        assert needs_easing(row, TODAY, windows) is False
+        assert ease_rule(row, TODAY, windows) is None
         return
-    assert needs_easing(row, TODAY, windows) is True
+    assert ease_rule(row, TODAY, windows) is not None
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
     assert (eased["session_type"], eased["title"], eased["planned_duration_s"], eased["why_today"]) == expected
 

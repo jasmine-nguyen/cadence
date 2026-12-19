@@ -10,8 +10,7 @@ workout never synced to the watch (no `coros_name`) can't be linked, so it reads
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
 
-A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other. Only Sundays wake the
-planner (`needs_planner`): a missed, partial or unplanned run is handled in plain code (`nightly_plan_changes`).
+A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other.
 """
 
 from dataclasses import dataclass
@@ -101,9 +100,3 @@ def compare_day_with_coros(coros, planned: list[dict], day: date) -> DayComparis
     for both reads, on the `CorosSession` given)."""
     return compare_day(planned, coros.list_activities(day), coros.list_linked_activity_ids(day))
 
-
-def needs_planner(today: date) -> bool:
-    """True on Sundays only (the weekly review): the nightly check's one Claude call (ADR-009). Everything else (a
-    missed, skipped, partial or unplanned run, poor recovery, her cycle, a long break's return) is plain code
-    (`nightly_plan_changes`)."""
-    return today.weekday() == 6

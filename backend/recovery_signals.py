@@ -11,7 +11,6 @@ import json
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
-from backend.plan_validation import HARD_SESSION_TYPES
 
 # Every recovery limit lives here. A missing value is never a sign: a rule without its data doesn't fire.
 RECOVERY_WINDOW_DAYS = 7  # the days summarised, today included
@@ -23,9 +22,6 @@ RHR_MIN_HISTORY_DAYS = 3  # ...which needs at least this many earlier days with 
 LOAD_RATIO_HIGH = 1.5  # COROS's load ratio at or over this is a sign
 LATEST_VALUE_DAYS = 2  # resting HR and load ratio: today's, else yesterday's (a daytime check-in's rows end yesterday)
 RECOVERY_EASY_DAYS = 3  # with poor recovery, tomorrow and the next 2 days stay easy or rest
-# What poor recovery eases: hard sessions, the best-effort benchmark and long runs (`long` is the database type of
-# older rows with no session type).
-EASABLE_SESSION_TYPES = (*HARD_SESSION_TYPES, "benchmark", "long_easy_run", "long")
 
 
 def dated_days(days: list[dict]) -> list[dict]:

@@ -88,7 +88,8 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     start = date.fromisoformat(plan["start_date"])
     week_start = plan_week_start(start, today)
     week_end = week_start + timedelta(days=6)
-    week_rows = read_plan_workouts(database, user_id, plan["id"], week_start.isoformat(), week_end.isoformat())
+    week_rows = read_plan_workouts(database, user_id, plan["id"], week_start.isoformat(), week_end.isoformat(),
+                                   with_moved_copy=True)
     # A run saved done stays done even when COROS returns nothing on a rerun; a practice night hasn't saved it missed.
     still_missed = ("missed", "planned") if dry_run else ("missed",)
     missed = [row for row in week_rows if row["id"] in missed_ids and row["status"] in still_missed]

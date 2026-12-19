@@ -1191,7 +1191,8 @@ Asks Claude whether tonight's plan needs changing for eleven fixed example night
 `low_sleep_hrv_two_nights`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
-check asks the same prompt with real data (see Nightly check). The example
+check asks the same prompt with real data on Sundays only (see Nightly check);
+the weekday nights test one prompt rule each, as a Sunday review would meet it. The example
 nights' cycle data is made up: the real nightly check sends her summary from
 logged period starts (`cycle`, never dates).
 

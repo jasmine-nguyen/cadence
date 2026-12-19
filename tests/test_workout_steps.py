@@ -10,8 +10,8 @@ import copy
 import pytest
 
 from backend.workout_steps import (
-    benchmark_effort_index, block_seconds, coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate,
-    run_step_trims, step_blocks,
+    benchmark_effort_index, block_seconds, coros_steps, easy_distance_steps, easy_steps, heart_rate_bands,
+    read_heart_rate, run_step_trims, step_blocks,
 )
 from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, new_user, set_heart_rate
 
@@ -180,3 +180,26 @@ def test_run_step_trims_keeps_a_benchmark_to_one_5_minute_effort_through_every_t
     assert all(benchmark_effort_index(trimmed) == 2 for trimmed in trims)
     assert trims[-1] == [_walk(5), _run(5.25, "Steady"), _run(5, "Steady"),
                          {"repeat": 2, "steps": [_run(5.25, "Steady"), _walk(1)]}, _run(0.5), _walk(5)]
+
+
+INTERVALS_STEPS = [
+    {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 90, "intensity_high": 120},
+    {"repeat": 4, "steps": [{"name": "Hard run", "duration_minutes": 2, "intensity_low": 148, "intensity_high": 162},
+                            {"name": "Easy walk", "duration_minutes": 1}]},
+    {"name": "Steady run", "duration_meters": 1000},
+]
+
+
+@pytest.mark.parametrize("bands, target", [
+    (JAS_BANDS, {"intensity_low": 100, "intensity_high": 135}),
+    (None, {}),  # no heart-rate values: an effort target, no heart-rate keys
+])
+def test_easy_steps_make_every_run_step_an_easy_run_on_her_easy_band_and_keep_walks_lengths_and_repeats(bands, target):
+    eased = easy_steps(copy.deepcopy(INTERVALS_STEPS), bands)
+
+    assert eased == [
+        INTERVALS_STEPS[0],
+        {"repeat": 4, "steps": [{"name": "Easy run", "duration_minutes": 2, **target},
+                                {"name": "Easy walk", "duration_minutes": 1}]},
+        {"name": "Easy run", "duration_meters": 1000, **target},
+    ]

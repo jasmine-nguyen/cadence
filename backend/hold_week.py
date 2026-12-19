@@ -14,24 +14,20 @@ all or nothing (`replace_all_or_fail`), so a run the nightly check saves meanwhi
 Imports only the database and plan helpers, so the app server's cold start stays free of COROS and Claude.
 """
 
-import json
-import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import (
-    guarded_copy_insert,
     level_rows,
     parse_steps,
     next_plan_week_start,
     read_plan_workouts,
-    replace_all_or_fail,
-    save_app_change,
-    step_minutes,
+    save_replaced_rows,
     week_level_of,
     whole_minutes,
+    with_steps,
 )
 from backend.workout_steps import BENCHMARK_SESSION_TYPE, round_minutes, run_step_minutes, run_step_trims
 
@@ -50,10 +46,15 @@ def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
     shortest steps that keep each run's running above 0 minutes still leave it over (or nothing ran this week).
     """
-    levels = [whole_minutes(row) for row in level_rows(this_week)]
-    cap_run = max((run.running for run in levels), default=0)  # her most running in one run
-    shortened = hold_to_level(next_week, changeable_ids, week_level_of(levels)["week_total_run_min"], cap_run)
+    shortened = hold_to_level(next_week, changeable_ids, *hold_caps(this_week))
     return {"shortened": shortened, "already_held": not shortened}
+
+
+def hold_caps(week_rows: list[dict]) -> tuple[int, int]:
+    """A plan week's level as a hold's caps, in whole minutes: (its running minutes, her most running in one run),
+    every run at its planned length and a moved run once (`level_rows`)."""
+    levels = [whole_minutes(row) for row in level_rows(week_rows)]
+    return week_level_of(levels)["week_total_run_min"], max((run.running for run in levels), default=0)
 
 
 def hold_to_level(runs: list[dict], changeable_ids: set[str], cap_week: int, cap_run: int,
@@ -147,7 +148,7 @@ def hold_next_week(database: Database, user_id: str, now: datetime) -> dict:
 
     week_start = next_monday.isoformat()
     rows = read_plan_workouts(database, user_id, plan["id"], (next_monday - timedelta(weeks=1)).isoformat(),
-                              (next_monday + timedelta(days=6)).isoformat())
+                              (next_monday + timedelta(days=6)).isoformat(), with_moved_copy=True)
     this_week = [row for row in rows if row["scheduled_date"] < week_start]
     next_week = [row for row in rows if row["scheduled_date"] >= week_start]
     earliest = earliest_change_day(now, today).isoformat()
@@ -158,16 +159,8 @@ def hold_next_week(database: Database, user_id: str, now: datetime) -> dict:
     if not hold["shortened"]:
         return result
 
-    adjustment_id, created_at = str(uuid.uuid4()), now.isoformat()
     # The plan rows already hold every copied column (`why_today` as saved); the batch's guard catches a stale one.
-    held_rows = [row for row in next_week if row["id"] in hold["shortened"]]
-    days = {row["id"]: row["scheduled_date"] for row in held_rows}
-    statements = replace_all_or_fail(list(days), adjustment_id, user_id, plan["id"], "fatigue", REASON, created_at)
-    for row in held_rows:
-        steps = hold["shortened"][row["id"]]
-        shorter = {**row, "steps_json": json.dumps(steps), "planned_duration_s": round(step_minutes(steps) * 60)}
-        statements.append(guarded_copy_insert(shorter, user_id, plan["id"], adjustment_id, row["scheduled_date"],
-                                              row["why_today"], created_at))
-    if not save_app_change(database, statements, adjustment_id, days):
+    held_rows = [with_steps(row, hold["shortened"][row["id"]]) for row in next_week if row["id"] in hold["shortened"]]
+    if not save_replaced_rows(database, held_rows, user_id, plan["id"], "fatigue", REASON, now.isoformat()):
         raise HoldWeekError("plan_changed")
     return result

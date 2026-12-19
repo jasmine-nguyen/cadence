@@ -58,8 +58,15 @@ from backend.recovery_signals import (
 from backend.secrets import get_secrets
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_strength_workouts
 from backend.weekly_split import WeeklySplit, WeeklySplitError, read_weekly_split
-from backend.workout_comparison import DayComparison, compare_day_with_coros, needs_planner
+from backend.workout_comparison import DayComparison, compare_day_with_coros
 from backend.workout_results import save_day_results
+
+
+def needs_planner(today: date) -> bool:
+    """True on Sundays only (the weekly review): the nightly check's one Claude call (ADR-009). Everything else (a
+    missed, skipped, partial or unplanned run, poor recovery, her cycle, a long break's return) is plain code
+    (`nightly_plan_changes`)."""
+    return today.weekday() == 6
 
 
 class CorosSyncError(Exception):
@@ -145,8 +152,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         recovery = summarise_recovery(daily_signals, today)  # never printed: health data
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
-        flagged = needs_planner(today)
-        result = NightlyResult(comparison, not pause.paused and flagged, split, practice=practice)
+        result = NightlyResult(comparison, not pause.paused and needs_planner(today), split, practice=practice)
         resumed = None
         if pause.paused:
             print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}")
@@ -161,8 +167,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
                 if resumed.past_target:
                     print("warning: the plan now ends after its target date")
             # Not resumed: the sync below takes the paused plan's runs off the watch (an app pause has no COROS login).
-        if pause.paused:  # a resume night never asks: `flagged` was decided while the plan was paused
-            print("run_nightly: no planner call")
+            print("run_nightly: no planner call")  # a resume night never asks: it was paused when the night began
         eased_until = None
         if not pause.paused or resumed:  # plain code first, saved before the coach reads the week
             # Today's missed or skipped run: plain code's on a night without the coach, else the coach's.

@@ -1,22 +1,20 @@
 """Today's planned workouts vs completed COROS activities (`backend/workout_comparison.py`).
 
-Seams: `compare_day(planned, activities, linked)` and `needs_planner(today)`. Pure input → output:
+Seams: `compare_day(planned, activities, linked)`. Pure input → output:
 planned rows are shaped like `read_planned_workouts`'s, activities like `CompletedActivity`, and `linked`
 maps a Cadence calendar name to the activity id COROS tied to that entry.
 """
 
 import json
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 
-from backend.workout_comparison import compare_day, needs_planner
+from backend.workout_comparison import compare_day
 from backend.workout_steps import easy_distance_steps
 from tests.support.fake_coros_api import SPORT_NAMES, easy_run_steps, walk_run_steps
 
 DAY = "2026-11-18"
-WEDNESDAY = date(2026, 11, 18)
-SUNDAY = date(2026, 11, 22)
 
 RUN, INDOOR, HIKE, WALK, STRENGTH = 100, 101, 104, 900, 402
 EASY = "Cadence · Easy run · 30 min"
@@ -143,12 +141,6 @@ def test_each_planned_workout_is_completed_partial_or_missed_and_unpaired_activi
 
     assert {o.workout_id: (o.status, o.activity_id) for o in comparison.outcomes} == expected
     assert sorted(a["activity_id"] for a in comparison.extras) == extras
-
-
-def test_only_sunday_asks_the_planner():
-    # The weekly review is the nightly check's only coach call: a partial or unplanned run is plain code too.
-    week = [WEDNESDAY + timedelta(days=offset) for offset in range(7)]
-    assert [day for day in week if needs_planner(day)] == [SUNDAY]
 
 
 # (case, planned, activities, linked, {workout_id: paired activity_id or None}, extra activity ids)

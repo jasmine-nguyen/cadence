@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from backend.hold_week import HoldWeekError, hold_next_week, plan_hold
+from backend.hold_week import HoldWeekError, hold_next_week, hold_to_level, plan_hold
 from backend.planned_workouts import parse_steps, week_level_of, whole_minutes
 from backend.workout_steps import flat_steps, run_step_minutes
 from tests.support.core_rows import WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan, set_timezone
@@ -256,6 +256,17 @@ def test_plan_hold_refuses_a_week_that_cant_fit_even_at_its_shortest_steps(this_
     with pytest.raises(HoldWeekError) as refused:
         plan_hold(this_week, next_week, changeable)
     assert refused.value.code == "cant_hold"
+
+
+def test_hold_to_level_keeping_the_closest_cuts_each_changeable_run_to_its_shortest_when_nothing_fits():
+    # The nightly hold after an unplanned run never fails: the same week `plan_hold` refuses lands as near as it can.
+    # Its 8 × 1-min walk-run at its 30-second steps is 4 running minutes; the fixed run stays as planned.
+    runs = [_row("f", 9), _walk_run_row("w", 8)]
+
+    shortened = hold_to_level(runs, {"w"}, 10, 10, keep_closest=True)
+
+    assert set(shortened) == {"w"}
+    assert round(run_step_minutes(shortened["w"])) == 4
 
 
 # [A6] A run before the earliest change day (from 22:00 Melbourne: the day after tomorrow) stays as planned but counts.

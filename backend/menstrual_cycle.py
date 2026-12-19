@@ -11,7 +11,6 @@ import uuid
 from datetime import date, datetime, timedelta
 
 from backend.db import Database
-from backend.plan_validation import HARD_SESSION_TYPES
 
 LISTED_STARTS = 12  # the newest starts the app lists (and the nightly check reads)
 
@@ -26,7 +25,6 @@ EASE_BEFORE_DAYS = 3  # eased when her period is expected in this many days or f
 EASE_PERIOD_DAYS = 2  # ...or on its first days
 OVERDUE_DAYS = 5  # more days late than this, the prediction is too unsure: no summary
 CYCLE_EASY_DAYS = 3  # inside the window, tomorrow and the next 2 days stay easy or rest
-CYCLE_EASED_SESSION_TYPES = (*HARD_SESSION_TYPES, "benchmark")  # what the window eases (never long easy runs)
 
 
 def read_period_starts(database: Database, user_id: str) -> list[dict]:
