@@ -13,8 +13,9 @@ from backend.coros_client import MELBOURNE
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.workout_comparison import DayComparison
 from tests.support.core_rows import save_adjustment, seed_user_with_plan
+from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.fake_coros_api import (
-    INTERVALS_30, melbourne_day, melbourne_today, timed_run, walk_then_run_steps,
+    INTERVALS_30, melbourne_day, melbourne_today, timed_run, unplanned_run, walk_then_run_steps,
 )
 
 
@@ -28,7 +29,7 @@ def test_a_check_in_saved_while_the_night_eased_wins_and_the_ease_saves_nothing(
     save_adjustment(database, user_id, plan_id, "check_in", now + timedelta(seconds=1))
 
     outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], []), [],
-                                         {"poor": True, "easy_days": 3}, None, now, missed_run=False)
+                                         POOR_RECOVERY, None, now, missed_run=False)
 
     assert outcome.changes is None, backend_name
     assert outcome.lines == ["run_nightly: the plan changed meanwhile (another change saved first); nothing saved"]
@@ -42,14 +43,14 @@ def _skip_intervals_meanwhile(monkeypatch, database, where="id = 'intervals'"):
     its save."""
     from backend import nightly_plan_changes
 
-    real = nightly_plan_changes.nightly_adjusted_tonight
+    real = nightly_plan_changes.save_replaced_rows
 
-    def skip_then_check(*args):
+    def skip_then_save(*args, **kwargs):
         database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy'"
                          f" WHERE {where} AND status = 'planned'")
-        return real(*args)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(nightly_plan_changes, "nightly_adjusted_tonight", skip_then_check)
+    monkeypatch.setattr(nightly_plan_changes, "save_replaced_rows", skip_then_save)
 
 
 @pytest.mark.parametrize("meanwhile, line, status, nightly_saved", [
@@ -71,7 +72,7 @@ def test_the_ease_saves_once_a_night_and_never_over_her_edit(backend_db, monkeyp
         save_adjustment(database, user_id, plan_id, "nightly", now)
 
     outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], []), [],
-                                         {"poor": True, "easy_days": 3}, None, now, missed_run=False)
+                                         POOR_RECOVERY, None, now, missed_run=False)
 
     assert (outcome.changes, outcome.lines) == (None, [line]), backend_name
     [row] = database.execute("SELECT status, session_type FROM workouts WHERE id = 'intervals'")
@@ -200,7 +201,7 @@ def test_a_break_night_in_her_cycle_window_saves_one_fatigue_change_held_easy_to
                                               ("2026-10-28", 30, "easy_run", "done"))
 
     outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None,
-                                         {"phase": "luteal", "easy_days": 3}, datetime.now(MELBOURNE),
+                                         LUTEAL_CYCLE, datetime.now(MELBOURNE),
                                          missed_run=False)
 
     assert (outcome.changes, outcome.eased_until) == (2, date(2026, 11, 28)), backend_name
@@ -222,7 +223,7 @@ def test_an_unplanned_run_is_weighed_by_the_weeks_planned_running_minutes_never_
         database, dict(timed_run("Easy run", "easy_run", 20), day=melbourne_day(-2), status="missed"),
         dict(walk_run, day=melbourne_day(0), status="done", actual_duration_s=28 * 60),
         dict(walk_run, day=melbourne_day(2), workout_id="ahead"), start_date=melbourne_day(-9))
-    unplanned = {"activity_id": "u1", "sport_type": 100, "minutes": unplanned_min}
+    unplanned = unplanned_run(unplanned_min)
 
     outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], [unplanned]), [],
                                          None, None, datetime.now(MELBOURNE), missed_run=False)
@@ -249,7 +250,7 @@ def _week_with_an_unplanned_run(database):
 @pytest.mark.parametrize("cycle, dry_run, verb", [
     (None, False, "held"),
     # Her cycle's window has nothing hard to ease: the hold is still a hold (kind fatigue), never a 'period' change.
-    ({"phase": "luteal", "easy_days": 3}, False, "held"),
+    (LUTEAL_CYCLE, False, "held"),
     (None, True, "would hold"),
 ], ids=["a hold", "a hold in her cycle window", "a practice run"])
 def test_a_night_that_holds_the_week_after_an_unplanned_run_says_so_and_saves_one_fatigue_change(
@@ -258,7 +259,7 @@ def test_a_night_that_holds_the_week_after_an_unplanned_run_says_so_and_saves_on
     # [A1] 30 done + 40 unplanned + 60 still to come = 130 > 120: the two runs ahead are held (2 runs changed).
     database, backend_name, _, _ = backend_db
     user_id, plan_id = _week_with_an_unplanned_run(database)
-    unplanned = {"activity_id": "u1", "sport_type": 100, "minutes": 40}
+    unplanned = unplanned_run(40)
     now = datetime.now(MELBOURNE)
 
     outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], [unplanned]), [],
@@ -297,7 +298,7 @@ def test_an_unplanned_run_past_the_whole_weeks_level_keeps_every_run_ahead_at_it
 
     database, backend_name, _, _ = backend_db
     user_id, plan_id = _week_with_an_unplanned_run(database)
-    unplanned = {"activity_id": "u1", "sport_type": 100, "minutes": 200}
+    unplanned = unplanned_run(200)
 
     outcome = apply_nightly_plan_changes(database, user_id, melbourne_today(), DayComparison([], [unplanned]), [],
                                          None, None, datetime.now(MELBOURNE), missed_run=False)
@@ -307,26 +308,3 @@ def test_an_unplanned_run_past_the_whole_weeks_level_keeps_every_run_ahead_at_it
                             " WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,))
     assert [row["scheduled_date"] for row in live] == [melbourne_day(2), melbourne_day(4)]
     assert all(0 < whole_minutes(row).running < 30 for row in live)
-
-
-def test_a_key_run_she_did_outside_the_plan_today_is_never_moved_to_be_run_again(backend_db):
-    # [A4] She ran today's 30-min intervals without starting the watch entry: the plan run reads missed and a 30-min
-    # unplanned run is the extra. She already ran it, so plain code must not move it to a later day (she'd run it
-    # twice); the coach used to be told the same ("treat it as done and don't move").
-    from backend.workout_comparison import WorkoutOutcome
-    from tests.support.fake_coros_api import EASY_30
-
-    database, backend_name, _, _ = backend_db
-    user_id, plan_id = seed_user_with_plan(
-        database, dict(INTERVALS_30, day=melbourne_day(0), workout_id="today", status="missed"),
-        dict(EASY_30, day=melbourne_day(2)), dict(EASY_30, day=melbourne_day(4)), start_date=melbourne_day(-9))
-    comparison = DayComparison([WorkoutOutcome("today", "Intervals", "missed", None, 30, None, None)],
-                               [{"activity_id": "u1", "sport_type": 100, "minutes": 30}])
-
-    apply_nightly_plan_changes(database, user_id, melbourne_today(), comparison, [], None, None,
-                               datetime.now(MELBOURNE))
-
-    planned = database.execute("SELECT scheduled_date, session_type FROM workouts"
-                               " WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,))
-    assert [(row["scheduled_date"], row["session_type"]) for row in planned] == [
-        (melbourne_day(2), "easy_run"), (melbourne_day(4), "easy_run")], backend_name

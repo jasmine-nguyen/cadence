@@ -644,7 +644,7 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
 
 
 # Never after an injury or in eased days: hard sessions, and the benchmark (a best effort).
-_EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
+EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")  # hard sessions and the best-effort benchmark
 
 
 def _plan_week_minutes(upcoming: dict, after: dict, moved_from_today: set, movable_today: dict,
@@ -701,7 +701,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{where}: is in week {plan_week(start, day)}, not week {workout['week']}")
         if workout["date"] in skipped:
             problems.append(f"{where}: was skipped; leave it free")
-        if workout["session_type"] in (*_EASY_ONLY_REFUSED_TYPES, "strength"):
+        if workout["session_type"] in (*EASY_ONLY_REFUSED_TYPES, "strength"):
             problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
         minutes, cap = _total_minutes(workout), rules["longest_run_min"]
         if minutes > cap:
@@ -873,7 +873,7 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
         if action == "add":
             problems.append(f"{where}: {why}, add no runs")
         if action in ("add", "modify") and workout is not None:
-            if workout["session_type"] in _EASY_ONLY_REFUSED_TYPES:
+            if workout["session_type"] in EASY_ONLY_REFUSED_TYPES:
                 problems.append(f"{where}: {why}, no {workout['session_type']} sessions")
             if action == "modify" and workout_id in upcoming:
                 planned = upcoming[workout_id]
@@ -885,7 +885,7 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
                     problems.append(f"{where}: {why}, keep running minutes the same or lower ({run_minutes} after "
                                     f"{planned['run_min']}; an eased walk/run stays walk/run)")
     problems += [f"{item['date']}: {why}, turn this {item['session_type']} session into an easy run or rest"
-                 for item in after.values() if item["session_type"] in _EASY_ONLY_REFUSED_TYPES
+                 for item in after.values() if item["session_type"] in EASY_ONLY_REFUSED_TYPES
                  and (moving_from is None or item["date"] < moving_from)]
     return problems
 

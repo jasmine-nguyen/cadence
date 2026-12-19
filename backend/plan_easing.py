@@ -17,17 +17,18 @@ later as usual. Pure: rows in, steps out.
 from collections.abc import Iterator
 from datetime import date, timedelta
 
-from backend.plan_validation import HARD_SESSION_TYPES
+from backend.plan_validation import EASY_ONLY_REFUSED_TYPES
 from backend.planned_workouts import (
     EASY_SESSION_TYPES, WholeMinutes, parse_steps, planned_minutes, planned_run_minutes, step_minutes, whole_minutes,
     with_steps,
 )
 from backend.workout_steps import easy_steps, run_step_trims
 
-# What a window eases: hard sessions and the best-effort benchmark (her cycle, a skip, a long break), plus long runs
-# on poor recovery (`long` is the database type of older rows with no session type).
-HARD_EASED_SESSION_TYPES = (*HARD_SESSION_TYPES, "benchmark")
-RECOVERY_EASED_SESSION_TYPES = (*HARD_EASED_SESSION_TYPES, "long_easy_run", "long")
+_LONG_RUN_TYPES = ("long_easy_run", "long")  # `long`: the database type of older rows with no session type
+# What a window eases: hard sessions and the best-effort benchmark (her cycle, a skip, a long break: what the coach's
+# easy-only check refuses too), plus long runs on poor recovery.
+HARD_EASED_SESSION_TYPES = EASY_ONLY_REFUSED_TYPES
+RECOVERY_EASED_SESSION_TYPES = (*HARD_EASED_SESSION_TYPES, *_LONG_RUN_TYPES)
 SKIP_EASE_DAYS = 3  # after today's skip as not up to it or injured, tomorrow and the next 2 days are eased
 SKIP_EASE_REASONS = ("not-up-to-it", "injury")
 BREAK_EASE_DAYS = 7  # the first week back after a long break: the first run back and the 6 days after it
@@ -35,8 +36,6 @@ EASED_TITLE = "Easy run"
 EASED_SESSION_TYPE = "easy_run"
 EASED_WHY_TODAY = "Eased to an easy run tonight."  # neutral: never the reason (health data)
 SHORTENED_WHY_TODAY = "Shortened tonight."  # an easy run only trimmed to a cap; neutral likewise
-_TRIMMED_TITLES = {"walk_run": "Walk/run"}  # a trimmed run's new title by session type, else EASED_TITLE
-_LONG_RUN_TYPES = ("long_easy_run", "long")  # `long`: the database type of older rows with no session type
 _EASY_RUN_TYPES = (*EASY_SESSION_TYPES, "long", "walk")
 
 
@@ -58,7 +57,7 @@ def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_re
 
 def break_window(first_run_back: date, level: dict) -> dict:
     """The first week back after a long break as an ease window: hard sessions and the benchmark made easy, and every
-    run held to `cap`, the longest run (total and running whole minutes) of `level` (`read_week_baseline` of the plan
+    run held to `cap`, the longest run (total and running whole minutes) of `level` (`read_week_level` of the plan
     week before the break)."""
     return {"last_day": first_run_back + timedelta(days=BREAK_EASE_DAYS - 1),
             "session_types": HARD_EASED_SESSION_TYPES,
@@ -69,17 +68,13 @@ def _kind(row: dict) -> str | None:
     return row.get("session_type") or row.get("type")
 
 
-def _windows_on(row: dict, today: date, windows: dict) -> list[dict]:
-    day = date.fromisoformat(row["scheduled_date"])
-    return [window for window in windows.values() if today < day <= window["last_day"]]
-
-
 def ease_rule(row: dict, today: date, windows: dict) -> tuple[bool, WholeMinutes | None] | None:
     """How `windows` ease a run: None when it isn't eased (not still planned, in no window after `today`, or neither
     a session a window eases nor longer than a window's `cap`), else (made an easy run, the tightest cap or None)."""
     if row["status"] != "planned":
         return None
-    on = _windows_on(row, today, windows)
+    day = date.fromisoformat(row["scheduled_date"])
+    on = [window for window in windows.values() if today < day <= window["last_day"]]
     caps = [window["cap"] for window in on if "cap" in window]
     cap = WholeMinutes(min(c.total for c in caps), min(c.running for c in caps)) if caps else None
     convert = any(_kind(row) in window["session_types"] for window in on)
@@ -120,11 +115,10 @@ def eased_run(row: dict, week_rows: list[dict], bands: dict | None, convert: boo
         total, running = _seconds(row, (shorter, step_minutes(shorter)))
         if total <= cap_total and running <= cap_running:
             break
-    if convert:
-        return {**with_steps(row, chosen), "why_today": EASED_WHY_TODAY, "type": "run", "title": EASED_TITLE,
-                "session_type": EASED_SESSION_TYPE}
-    return {**with_steps(row, chosen), "why_today": SHORTENED_WHY_TODAY,
-            "title": _TRIMMED_TITLES.get(_kind(row), EASED_TITLE)}
+    changed = ({"why_today": EASED_WHY_TODAY, "type": "run", "title": EASED_TITLE, "session_type": EASED_SESSION_TYPE}
+               if convert else  # trimmed only: a plain title, as the old one may name its rounds
+               {"why_today": SHORTENED_WHY_TODAY, "title": "Walk/run" if _kind(row) == "walk_run" else EASED_TITLE})
+    return {**with_steps(row, chosen), **changed}
 
 
 def _shortenings(steps: list[dict]) -> Iterator[list[dict]]:
@@ -132,12 +126,11 @@ def _shortenings(steps: list[dict]) -> Iterator[list[dict]]:
     round fewer of its repeats at a time (down to 1 each), then those with their run steps trimmed. Shortcut: walks
     outside repeats never shorten, so a run whose walks alone pass a cap stays over it at its shortest."""
     yield from run_step_trims(steps, keep_benchmark_step=False)
-    fewer = []
-    while any("repeat" in step and step["repeat"] > 1 for step in (fewer[-1] if fewer else steps)):
-        last = fewer[-1] if fewer else steps
-        most = max((step["repeat"] for step in last if "repeat" in step))
+    fewer, last = [], steps
+    while (most := max((step["repeat"] for step in last if "repeat" in step), default=0)) > 1:
         index = next(i for i, step in enumerate(last) if step.get("repeat") == most)
-        fewer.append([*last[:index], {**last[index], "repeat": most - 1}, *last[index + 1:]])
+        last = [*last[:index], {**last[index], "repeat": most - 1}, *last[index + 1:]]
+        fewer.append(last)
     yield from fewer
     for base in fewer:
         yield from run_step_trims(base, keep_benchmark_step=False)

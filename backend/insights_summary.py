@@ -8,14 +8,14 @@ Health data: values go into the reply only, never into logs or errors.
 from datetime import date, timedelta
 
 from backend.db import Database
-from backend.plan_validation import HARD_SESSION_TYPES
+from backend.plan_validation import EASY_ONLY_REFUSED_TYPES
 from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts
 from backend.recovery_signals import read_daily_signals, summarise_recovery
 from backend.running_shoes import read_current_shoe, shoe_km
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 RECOVERY_MIN_NIGHTS = 3  # saved days with resting HR or HRV before the recovery card unlocks
-_NOT_EASY_INTENT = (*HARD_SESSION_TYPES, "benchmark")  # meant to be hard: left out of the easy share
+_NOT_EASY_INTENT = EASY_ONLY_REFUSED_TYPES  # meant to be hard: left out of the easy share
 _LOCKED = {"dataReady": False}
 
 

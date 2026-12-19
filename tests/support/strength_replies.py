@@ -15,6 +15,7 @@ from backend.plan_validation import STRENGTH_SESSION_ESTIMATE
 from backend.strength_generation import STARTING_WEIGHTS_KG, to_speediance_plan
 from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from tests.support.core_rows import strength_workout_row
+from tests.support.health_summaries import CALM_RECOVERY
 
 # Her saved shortlist, in `read_exercise_catalog`'s shape. The accessory follows the equipment word in the name;
 # the upper-body and core muscles use the catalogue's names (`plan_validation.UPPER_CORE_MUSCLES`).
@@ -36,12 +37,6 @@ LIBRARY = [{"id": row["exercise_id"], "name": row["name"], "muscle": row["muscle
            for row in SHORTLIST]
 OWNED = frozenset({"barbell", "single_handle", "dual_handles", "bodyweight"})
 
-
-CALM_RECOVERY = {"poor": False, "signs": [], "hrv_low_nights": 0, "hrv_nights_with_data": 3,
-                 "rhr_above_average_bpm": 0.4, "load_ratio": 0.9, "easy_days": 3}
-POOR_RECOVERY = {"poor": True, "signs": ["hrv_low", "load_ratio_high"], "hrv_low_nights": 2,
-                 "hrv_nights_with_data": 3, "rhr_above_average_bpm": 6.3, "load_ratio": 1.87, "easy_days": 3}
-LUTEAL_CYCLE = {"phase": "luteal", "period_expected_in_days": 2, "easy_days": 3}
 
 
 def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle=None,

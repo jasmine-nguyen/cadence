@@ -8,20 +8,14 @@ without splits), saves a done benchmark's 5-minute distance (`save_benchmark_res
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
-never printed), and decides whether the planner is needed: Sundays only (the weekly review). On an active plan (a
-resume night too) plain code first eases runs for poor recovery, her cycle's easing window, a not-up-to-it or injury
-skip today or, on a night before her first run back from a resume after 14+ days without a run
-(`read_return_from_break`), the first week back, and after an unplanned run that takes the plan week over its level
-holds the rest of the week to it, saved before the planner reads the week (`apply_nightly_plan_changes`, no reason
-printed). A run done only partly changes nothing. On a Sunday it then asks the planner and saves its checked changes
-(not again once the coach changed the plan that night). On other nights plain code lets today's missed or skipped
-run go or moves a key run within its plan week (`handle_missed_run`, let go on a night that eases or holds; the skip
-reason is never printed); on a Sunday the planner sees it (a skip with its reason). Every night then syncs the COROS
-calendar for tomorrow plus 6 days: on the night a pause ends after resuming the plan, and on a paused
-night by taking the paused plan's runs off the watch (the app's server pauses and resumes without a
-COROS login, so this is where the watch catches up). A paused night never asks the planner, nor does the night a
-return date resumes the plan. A failed planner call still
-syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
+never printed), then makes the night's plain-code changes on an active plan (`apply_nightly_plan_changes`: eases,
+the first week back from a break, a hold after an unplanned run, today's missed or skipped run; no reason printed).
+On a Sunday it then asks the planner for the weekly review (`needs_planner`) and saves its checked changes (not
+again once the coach changed the plan that night); the planner sees today's miss or skip, a skip with its reason.
+Every night then syncs the COROS calendar for tomorrow plus 6 days: on the night a pause ends after resuming the
+plan, and on a paused night by taking the paused plan's runs off the watch (the app's server pauses and resumes
+without a COROS login, so this is where the watch catches up). A paused night never asks the planner, nor does the
+night a return date resumes the plan. A failed planner call still syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
 one; skipped after an error reading COROS, asking the planner or saving its change, which then fails the
 night) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
 `strength_pushes`); a failed send, or tomorrow's strength day without exercises or with one off her shortlist,
@@ -82,7 +76,8 @@ class NightlyResult:
     comparison: DayComparison
     needs_planner: bool
     weekly_split: WeeklySplit | None
-    # Saved plan changes (the coach's, or a plain-code missed-run move); None when neither saved.
+    # Saved plan changes: tonight's plain-code ones (eases, a hold, a missed-run move) plus the Sunday coach's; None
+    # when nothing saved.
     changes: int | None = None
     practice: bool = False  # a practice run: nothing saved, COROS unchanged
 

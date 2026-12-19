@@ -466,7 +466,7 @@ and the night still reports the earlier one.
   watch, never by length or name. Unpaired activities are extras (printed).
   Indoor runs count as runs. Until Runna is disconnected, a run started from Runna's entry (or a
   workout never synced) is saved `missed` and stays missed; the run is saved as a one-off, and
-  each night flags the planner.
+  the night lets the missed run go (**Planner** below) rather than move it.
 - **Unplanned runs:** each extra that's a run is saved once as a `done` one-off workout
   (`plan_id` NULL, no `coros_name`) with its activity and actuals. The day read leaves these out,
   so a rerun sees the run as an extra again and decides the same. Walks and strength aren't saved.
@@ -559,7 +559,7 @@ and the night still reports the earlier one.
   (`nightly_plan_changes`, no coach): every planned plan run from the first run back to 6 days
   later is held to the longest run (total and running whole minutes) of the plan week before the
   one the break started in (the day after her last done run; with no done run, or a break in week 1,
-  `read_week_baseline`'s fallback: her shortest planned run). Intervals, fartlek and benchmarks
+  `read_week_level`'s fallback: her shortest planned run). Intervals, fartlek and benchmarks
   there become easy runs; easy and long runs over the cap keep their session type and are only
   shortened (run steps trimmed, else fewer rounds), titled `Walk/run` or `Easy run`, WHY TODAY
   `Shortened tonight.` Walks outside repeats never shorten, so a run whose walks alone pass the cap
@@ -571,7 +571,7 @@ and the night still reports the earlier one.
   can't put a hard session back.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
-  planner gets asked.
+  night lets the run go or moves it in plain code, never adding running time.
 
 ### Practice run
 
@@ -1192,8 +1192,8 @@ Asks Claude whether tonight's plan needs changing for eleven fixed example night
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
 check asks the same prompt with real data on Sundays only (see Nightly check);
-the weekday nights test one prompt rule each, as a Sunday review would meet it. The example
-nights' cycle data is made up: the real nightly check sends her summary from
+most example nights fall on other days, each testing one prompt rule a Sunday review
+can meet, not a night the check would ask. The example nights' cycle data is made up: the real nightly check sends her summary from
 logged period starts (`cycle`, never dates).
 
 ```sh
@@ -1202,7 +1202,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 Give one night's name instead of `all` to run just that one; with no name it
 lists them and calls nothing. **Cost:** one paid Claude Opus call per night,
-two if the first reply fails the checks, so `all` is twelve to twenty-four.
+two if the first reply fails the checks, so `all` is eleven to twenty-two.
 
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;

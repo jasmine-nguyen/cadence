@@ -73,18 +73,23 @@ def _is_key_run(row: dict, week_rows: list[dict]) -> bool:
 
 def handle_missed_run(database: Database, user_id: str, today: date, comparison: DayComparison,
                       skipped: list[dict], recovery: dict | None, cycle: dict | None, now: datetime,
-                      dry_run: bool = False, easing_tonight: bool = False) -> MissedRunOutcome:
+                      dry_run: bool = False, easing_tonight: bool = False,
+                      plan: dict | None = None) -> MissedRunOutcome:
     """Let go or move today's missed or skipped plan run (module docstring). `skipped` is today's skipped rows with
     their `skip_reason` (only the active plan's carry a `plan_id`); `recovery` and `cycle` the coach's summaries.
-    `easing_tonight`: the night eases runs in plain code (`nightly_plan_changes`), so any run is let go.
-    With `dry_run`, decides and saves nothing."""
+    `easing_tonight`: the night eases runs in plain code (`nightly_plan_changes`), so any run is let go. `plan`: her
+    active plan when the caller already read it. With `dry_run`, decides and saves nothing."""
     missed_ids = [o.workout_id for o in comparison.outcomes if o.status == "missed" and not o.ad_hoc]
     skip_reasons = {row["id"]: row["skip_reason"] for row in skipped if row["plan_id"] is not None}
     if not missed_ids and not skip_reasons:  # most nights: no read at all
         return MissedRunOutcome("none")
-    plan = read_active_plan(database, user_id)
+    plan = plan or read_active_plan(database, user_id)
     if plan is None:
         return MissedRunOutcome("none")
+    # She ran outside the plan today (e.g. without starting the entry), or tonight eases runs: never move it to be
+    # run again. Decided before reading the week (a rerun whose run is already done says "let go" too: nothing saved).
+    if easing_tonight or comparison.unplanned_runs:
+        return MissedRunOutcome("let_go", "missed" if missed_ids else "skipped")
     start = date.fromisoformat(plan["start_date"])
     week_start = plan_week_start(start, today)
     week_end = week_start + timedelta(days=6)
@@ -103,8 +108,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     else:
         return MissedRunOutcome("none")
     let_go = MissedRunOutcome("let_go", status)
-    # She ran outside the plan today (e.g. without starting the entry): never move it to be run again.
-    if easing_tonight or comparison.unplanned_runs or not made_up or not _is_key_run(row, week_rows):
+    if not made_up or not _is_key_run(row, week_rows):
         return let_go
     if nightly_adjusted_tonight(database, user_id, now):  # a rerun: tonight is already handled
         return MissedRunOutcome("already_adjusted", status)

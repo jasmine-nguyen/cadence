@@ -276,6 +276,17 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
     return min(max(plan_week(date.fromisoformat(start_date), day), 1), weeks_total)
 
 
+# The nightly check's plain-code adjustments (source 'nightly', no AI) by kind: a move of today's missed or skipped
+# run, or an ease or hold (which keeps each run's day). Only a move saves a move kind with no AI.
+PLAIN_MOVE_KINDS = ("missed", "skip")
+PLAIN_EASE_KINDS = ("fatigue", "period")
+
+
+def sql_values(values: tuple[str, ...]) -> str:
+    """Fixed values as an SQL list for `IN (...)`: only for constants, never for input."""
+    return ", ".join(f"'{value}'" for value in values)
+
+
 # `moved_copy`: the row is the planned copy of a nightly plain-code move ('nightly', no AI, kind 'missed' or 'skip',
 # which leaves the original missed or skipped; only a move saves that kind with no AI, as it never shares a night
 # with an ease or a hold), or a nightly no-AI ease or hold's row ('fatigue' or 'period') that replaced one on its day
@@ -286,12 +297,12 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
 _MOVED_COPY_SQL = (
     ", w.plan_id IS NOT NULL AND EXISTS (SELECT 1 FROM workouts o JOIN adjustments oa ON oa.id = o.adjustment_id"
     " WHERE o.plan_id = w.plan_id AND o.scheduled_date = w.scheduled_date AND (o.id = w.id OR (o.status = 'replaced'"
-    " AND a.source = 'nightly' AND a.used_ai = 0 AND a.kind IN ('fatigue', 'period')"
+    f" AND a.source = 'nightly' AND a.used_ai = 0 AND a.kind IN ({sql_values(PLAIN_EASE_KINDS)})"
     " AND NOT EXISTS (SELECT 1 FROM workouts p JOIN adjustments pa ON pa.id = p.adjustment_id"
     " WHERE p.plan_id = w.plan_id AND p.scheduled_date = w.scheduled_date AND p.status = 'replaced'"
     " AND (pa.source <> 'nightly' OR pa.used_ai = 1)"
     " AND (p.created_at > o.created_at OR (p.created_at = o.created_at AND p.rowid > o.rowid)))))"
-    " AND oa.source = 'nightly' AND oa.used_ai = 0 AND oa.kind IN ('missed', 'skip')) AS moved_copy"
+    f" AND oa.source = 'nightly' AND oa.used_ai = 0 AND oa.kind IN ({sql_values(PLAIN_MOVE_KINDS)})) AS moved_copy"
 )
 _SCREEN_ROWS_SQL = (
     "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
@@ -533,13 +544,26 @@ WEEK_BASELINE_KEYS = ("longest_run_min", "week_total_min", "longest_run_run_min"
 
 def read_week_baseline(database: Database, user_id: str, plan: dict, measured_week_start: date,
                        before_day: date) -> dict:
-    """A plan week's level, what restart weeks and a pace change start from: `week_level` for the 7 days from
+    """A plan week's level, what restart weeks and a pace change start from: `read_week_level` for the 7 days from
     `measured_week_start`, and `runs_before`: her runs (the plan's and her own, {workout_id, date}) in the
-    `RULE_REACH_DAYS` before `before_day`. With nothing planned that week, her shortest planned run in the plan (else
-    `RESTART_RUN_FALLBACK_MIN`) stands in for the longest run and the total, for both features: when unsure, hold
-    back."""
+    `RULE_REACH_DAYS` before `before_day`."""
     from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS  # here: it imports this module
 
+    level = read_week_level(database, user_id, plan, measured_week_start)
+    before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
+                                (before_day - timedelta(days=1)).isoformat())
+    return {
+        **level,
+        "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
+                        if row["plan_id"] in (plan["id"], None)
+                        and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+    }
+
+
+def read_week_level(database: Database, user_id: str, plan: dict, measured_week_start: date) -> dict:
+    """`week_level` for the plan's 7 days from `measured_week_start` (a moved run once), its longest run and total at
+    least 1 minute. With nothing planned that week, her shortest planned run in the plan (else
+    `RESTART_RUN_FALLBACK_MIN`) stands in for the longest run and the total: when unsure, hold back."""
     level = week_level(read_plan_workouts(database, user_id, plan["id"], measured_week_start.isoformat(),
                                           (measured_week_start + timedelta(days=6)).isoformat(),
                                           with_moved_copy=True))
@@ -547,11 +571,5 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
         levels = [run for run in map(whole_minutes, level_rows(read_plan_workouts(
             database, user_id, plan["id"], plan["start_date"], "9999-12-31", with_moved_copy=True))) if run.total > 0]
         level = week_level_of([min(levels)]) if levels else dict.fromkeys(WEEK_BASELINE_KEYS, RESTART_RUN_FALLBACK_MIN)
-    before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
-                                (before_day - timedelta(days=1)).isoformat())
-    return {
-        **level, "longest_run_min": max(level["longest_run_min"], 1), "week_total_min": max(level["week_total_min"], 1),
-        "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
-                        if row["plan_id"] in (plan["id"], None)
-                        and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
-    }
+    return {**level, "longest_run_min": max(level["longest_run_min"], 1),
+            "week_total_min": max(level["week_total_min"], 1)}

@@ -12,33 +12,31 @@ import pytest
 
 from backend.plan_easing import break_window, ease_rule, ease_windows, eased_run
 from tests.support.core_rows import JAS_HEART_RATE
-from tests.support.fake_coros_api import easy_run_steps
+from tests.support.fake_coros_api import easy_run_steps, intervals_steps
+from tests.support.health_summaries import CALM_RECOVERY, LUTEAL_CYCLE, POOR_RECOVERY
 from backend.workout_steps import heart_rate_bands
 
 TODAY = date(2026, 12, 3)
-POOR = {"poor": True, "easy_days": 3}
-CALM = {"poor": False, "easy_days": 3}
-CYCLE_EASED = {"phase": "luteal", "period_expected_in_days": 2, "easy_days": 3}
 CYCLE_NOT_YET = {"phase": "luteal", "period_expected_in_days": 5}
 
 WINDOW_CASES = {
     # (recovery, cycle, today's skip reasons, the run: days ahead, session type, status; eased)
-    "cycle_eases_intervals_tomorrow": (CALM, CYCLE_EASED, [], (1, "intervals", "planned"), True),
-    "cycle_eases_fartlek_in_3_days": (CALM, CYCLE_EASED, [], (3, "fartlek", "planned"), True),
-    "cycle_eases_a_benchmark": (CALM, CYCLE_EASED, [], (1, "benchmark", "planned"), True),
-    "intervals_in_4_days_are_past_the_window": (CALM, CYCLE_EASED, [], (4, "intervals", "planned"), False),
-    "intervals_today_are_already_run": (CALM, CYCLE_EASED, [], (0, "intervals", "planned"), False),
-    "cycle_never_eases_a_long_run": (CALM, CYCLE_EASED, [], (1, "long_easy_run", "planned"), False),
-    "luteal_outside_the_window_eases_nothing": (CALM, CYCLE_NOT_YET, [], (1, "intervals", "planned"), False),
-    "no_cycle_summary_eases_nothing": (CALM, None, [], (1, "intervals", "planned"), False),
-    "poor_recovery_eases_a_long_run": (POOR, None, [], (3, "long_easy_run", "planned"), True),
-    "poor_recovery_never_eases_an_easy_run": (POOR, None, [], (1, "easy_run", "planned"), False),
-    "not_up_to_it_eases_intervals": (CALM, None, ["not-up-to-it"], (2, "intervals", "planned"), True),
-    "injury_eases_a_benchmark": (CALM, None, ["injury"], (3, "benchmark", "planned"), True),
-    "a_skip_never_eases_a_long_run": (CALM, None, ["injury"], (1, "long_easy_run", "planned"), False),
-    "too_busy_eases_nothing": (CALM, None, ["too-busy"], (1, "intervals", "planned"), False),
-    "a_skip_with_no_reason_eases_nothing": (CALM, None, [None], (1, "intervals", "planned"), False),
-    "a_run_already_done_stays": (POOR, None, [], (1, "intervals", "done"), False),
+    "cycle_eases_intervals_tomorrow": (CALM_RECOVERY, LUTEAL_CYCLE, [], (1, "intervals", "planned"), True),
+    "cycle_eases_fartlek_in_3_days": (CALM_RECOVERY, LUTEAL_CYCLE, [], (3, "fartlek", "planned"), True),
+    "cycle_eases_a_benchmark": (CALM_RECOVERY, LUTEAL_CYCLE, [], (1, "benchmark", "planned"), True),
+    "intervals_in_4_days_are_past_the_window": (CALM_RECOVERY, LUTEAL_CYCLE, [], (4, "intervals", "planned"), False),
+    "intervals_today_are_already_run": (CALM_RECOVERY, LUTEAL_CYCLE, [], (0, "intervals", "planned"), False),
+    "cycle_never_eases_a_long_run": (CALM_RECOVERY, LUTEAL_CYCLE, [], (1, "long_easy_run", "planned"), False),
+    "luteal_outside_the_window_eases_nothing": (CALM_RECOVERY, CYCLE_NOT_YET, [], (1, "intervals", "planned"), False),
+    "no_cycle_summary_eases_nothing": (CALM_RECOVERY, None, [], (1, "intervals", "planned"), False),
+    "poor_recovery_eases_a_long_run": (POOR_RECOVERY, None, [], (3, "long_easy_run", "planned"), True),
+    "poor_recovery_never_eases_an_easy_run": (POOR_RECOVERY, None, [], (1, "easy_run", "planned"), False),
+    "not_up_to_it_eases_intervals": (CALM_RECOVERY, None, ["not-up-to-it"], (2, "intervals", "planned"), True),
+    "injury_eases_a_benchmark": (CALM_RECOVERY, None, ["injury"], (3, "benchmark", "planned"), True),
+    "a_skip_never_eases_a_long_run": (CALM_RECOVERY, None, ["injury"], (1, "long_easy_run", "planned"), False),
+    "too_busy_eases_nothing": (CALM_RECOVERY, None, ["too-busy"], (1, "intervals", "planned"), False),
+    "a_skip_with_no_reason_eases_nothing": (CALM_RECOVERY, None, [None], (1, "intervals", "planned"), False),
+    "a_run_already_done_stays": (POOR_RECOVERY, None, [], (1, "intervals", "done"), False),
 }
 
 
@@ -57,12 +55,7 @@ def _run(session_type, steps, day="2026-12-04"):
             "planned_distance_km": None, "why_today": "As planned."}
 
 
-HARD_INTERVALS = [
-    {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 90, "intensity_high": 120},
-    {"repeat": 4, "steps": [{"name": "Hard run", "duration_minutes": 2, "intensity_low": 148, "intensity_high": 162},
-                            {"name": "Easy walk", "duration_minutes": 1, "intensity_low": 90, "intensity_high": 120}]},
-    {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 90, "intensity_high": 120},
-]
+HARD_INTERVALS = intervals_steps()
 
 
 @pytest.mark.parametrize("heart_rate, run_band", [(JAS_HEART_RATE, {"intensity_low": 100, "intensity_high": 135}),

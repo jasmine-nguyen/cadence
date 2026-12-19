@@ -14,6 +14,7 @@ from backend.workout_steps import (
     read_heart_rate, run_step_trims, step_blocks,
 )
 from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, new_user, set_heart_rate
+from tests.support.fake_coros_api import intervals_steps
 
 
 def test_heart_rate_bands_from_jas_values_are_the_bands_her_watch_always_had():
@@ -182,12 +183,7 @@ def test_run_step_trims_keeps_a_benchmark_to_one_5_minute_effort_through_every_t
                          {"repeat": 2, "steps": [_run(5.25, "Steady"), _walk(1)]}, _run(0.5), _walk(5)]
 
 
-INTERVALS_STEPS = [
-    {"name": "Easy walk", "duration_minutes": 5, "intensity_low": 90, "intensity_high": 120},
-    {"repeat": 4, "steps": [{"name": "Hard run", "duration_minutes": 2, "intensity_low": 148, "intensity_high": 162},
-                            {"name": "Easy walk", "duration_minutes": 1}]},
-    {"name": "Steady run", "duration_meters": 1000},
-]
+INTERVALS_STEPS = [*intervals_steps()[:2], {"name": "Steady run", "duration_meters": 1000}]
 
 
 @pytest.mark.parametrize("bands, target", [
@@ -200,6 +196,6 @@ def test_easy_steps_make_every_run_step_an_easy_run_on_her_easy_band_and_keep_wa
     assert eased == [
         INTERVALS_STEPS[0],
         {"repeat": 4, "steps": [{"name": "Easy run", "duration_minutes": 2, **target},
-                                {"name": "Easy walk", "duration_minutes": 1}]},
+                                INTERVALS_STEPS[1]["steps"][1]]},
         {"name": "Easy run", "duration_meters": 1000, **target},
     ]

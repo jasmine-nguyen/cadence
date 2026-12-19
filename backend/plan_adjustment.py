@@ -9,7 +9,7 @@ Run from the repo root with one example name, or `all`:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
 
 With no name it lists the examples and calls nothing. Cost: one paid Claude call (Opus) per example night,
-two if the first reply fails the checks, so `all` is twelve to twenty-four calls. The prompts are
+two if the first reply fails the checks, so `all` is eleven to twenty-two calls. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`.
 """
 
@@ -25,10 +25,11 @@ from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import (
-    WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
+    PLAIN_MOVE_KINDS, WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
     next_plan_week_start, plan_week, plan_week_start, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_planned_workouts,
-    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, whole_minutes,
+    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, sql_values,
+    whole_minutes,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
@@ -115,9 +116,9 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
 
 def example_situations(today: date) -> dict[str, dict]:
     """The example nights, one per prompt rule, and `normal`, which checks the default. Only a Sunday reaches the
-    planner at night now (the weekly review); the weekday nights test one rule each, as a Sunday review would meet
-    them (today's miss or skip, poor recovery, her cycle). Cycle data here is made up: the real nightly check sends none yet.
-    Add more nights as one entry each."""
+    planner at night now (the weekly review), but most nights here fall on other days: each tests one prompt rule a
+    Sunday review can meet (today's miss or skip, poor recovery, her cycle), not a night the check would ask. Cycle
+    data here is made up: the real check sends her summary from logged period starts. Add a night as one entry."""
     sunday = today + timedelta(days=(6 - today.weekday()) % 7)
     friday = today + timedelta(days=(4 - today.weekday()) % 7)
     wednesday = today + timedelta(days=(2 - today.weekday()) % 7)
@@ -441,7 +442,8 @@ def _adjusted_since_where(user_id: str, since_by_source: dict[str, datetime]) ->
                            " WHERE user_id = ? AND adjustment_id IS NOT NULL))")
             params += [utc_stamp(since), user_id]
         elif source == _NIGHTLY_COACH:
-            clauses.append("(source = 'nightly' AND (used_ai = 1 OR kind IN ('missed', 'skip')) AND created_at >= ?)")
+            clauses.append(f"(source = 'nightly' AND (used_ai = 1 OR kind IN ({sql_values(PLAIN_MOVE_KINDS)}))"
+                           " AND created_at >= ?)")
             params.append(utc_stamp(since))
         else:
             clauses.append("(source = ? AND created_at >= ?)")
@@ -451,7 +453,12 @@ def _adjusted_since_where(user_id: str, since_by_source: dict[str, datetime]) ->
 
 def _adjustment_saved_since(database: Database, user_id: str, since: datetime, sources: tuple[str, ...]) -> bool:
     """Whether an adjustment from one of `sources` (`_adjusted_since_where`'s) was saved at or after `since`."""
-    where, params = _adjusted_since_where(user_id, dict.fromkeys(sources, since))
+    return _saved_since_any(database, user_id, dict.fromkeys(sources, since))
+
+
+def _saved_since_any(database: Database, user_id: str, since_by_source: dict[str, datetime]) -> bool:
+    """Whether an adjustment from a source in `since_by_source` was saved at or after that source's time."""
+    where, params = _adjusted_since_where(user_id, since_by_source)
     return bool(database.execute(f"SELECT id FROM adjustments WHERE {where} LIMIT 1", params))
 
 
@@ -482,8 +489,12 @@ def nightly_not_adjusted_guard(user_id: str, now: datetime, coach: bool = False)
     one since `now` (taken before the save read the week). With `coach` (the nightly coach's save), only the coach's
     own change and a plain-code move of today's run count from the nightly check (`_NIGHTLY_COACH`), not the
     plain-code ease saved before it was asked."""
-    nightly = _NIGHTLY_COACH if coach else "nightly"
-    return _fails_if_adjusted_since(user_id, {nightly: _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now})
+    return _fails_if_adjusted_since(user_id, _nightly_save_conflicts(now, coach))
+
+
+def _nightly_save_conflicts(now: datetime, coach: bool) -> dict[str, datetime]:
+    """What rolls a nightly save back, by source and since when (`nightly_not_adjusted_guard`)."""
+    return {_NIGHTLY_COACH if coach else "nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now}
 
 
 def _coach_adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
@@ -559,9 +570,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     # A check-in or pace change can save while the coach answers (minutes): the first one saved wins. `now` was taken
     # before build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
     # second counts as a mid-answer conflict: the cautious choice. A check-in from earlier today doesn't.
-    def adjusted_meanwhile() -> bool:
-        return _coach_adjusted_tonight(database, user_id, now) or _adjustment_saved_since(
-            database, user_id, now, ("check_in", _PACE_CHANGE))
+    def adjusted_meanwhile() -> bool:  # what the save's guard checks, read first to say why
+        return _saved_since_any(database, user_id, _nightly_save_conflicts(now, coach=True))
 
     if adjusted_meanwhile():
         return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")

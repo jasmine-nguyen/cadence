@@ -56,9 +56,9 @@ A recent `injury` or `not-up-to-it` skip in `skipped_runs` still counts: keep ho
 
 ## Cycle
 
-When `cycle.easy_days` is present, ease the next `easy_days` days (from tomorrow):
+When `cycle.easy_days` is present, tonight's plan was already eased for it in the next `easy_days` days (from tomorrow; `eased_until`). Keep those days easy:
 
-- Turn every intervals, fartlek and benchmark session there into an easy run with total and running minutes no higher (an eased walk/run stays walk/run), or a rest day.
+- Leave every intervals, fartlek and benchmark session there as an easy run with total and running minutes no higher (an eased walk/run stays walk/run), or a rest day.
 - Never add a run and never make a run longer (in total or running minutes), anywhere in `upcoming`.
 - Use `kind: period`. The workout's `title` never mentions her cycle (it shows in notifications), e.g. "Easy run 30 min". Keep the reason warm and short, with no dates and no medical claims, e.g. "Your body's working harder than usual right now. We swapped Friday's tempo for an easy effort. The intensity comes back next week."
 
@@ -66,10 +66,10 @@ Without `easy_days`, the cycle is background only: never a reason to change the 
 
 ## Recovery
 
-When `recovery.poor` is true, ease the next `easy_days` days (from tomorrow):
+When `recovery.poor` is true, tonight's plan was already eased for it in the next `easy_days` days (from tomorrow; `eased_until`), long runs included. Keep those days easy:
 
-- Turn every intervals, fartlek and benchmark session there into an easy run with total and running minutes no higher (an eased walk/run stays walk/run), or a rest day.
-- Shorten a long run there, or make it a rest day, when the signs are strong (more than one sign, or every recent night low).
+- Leave every intervals, fartlek and benchmark session there as an easy run with total and running minutes no higher (an eased walk/run stays walk/run), or a rest day.
+- You may still make a run there a rest day when the signs are strong (more than one sign, or every recent night low).
 - Never add a run and never make a run longer (in total or running minutes), anywhere in `upcoming`.
 - Use `kind: fatigue` and say in the reason that recovery looks low.
 
