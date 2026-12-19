@@ -9,7 +9,10 @@ import Generating from '../../../app/generating';
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockDismissTo = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo, replace: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ dismissTo: mockDismissTo, replace: jest.fn() }),
+  useLocalSearchParams: () => ({}),
+}));
 const mockLoadToday = jest.fn(async () => {});
 jest.mock('@/state/store', () => ({
   useStore: () => ({

@@ -125,13 +125,13 @@ export default function OnboardingStep3() {
           />
           {!goalDate.reply && goalDate.error ? (
             <Pressable accessibilityRole="button" onPress={goalDate.reload}>
-              <Text variant="meta" weight="500" color="textSecondary" style={styles.dateNote}>
+              <Text variant="meta" weight="500" color="textSecondary" style={styles.note}>
                 Couldn't load the dates. Tap to try again.
               </Text>
             </Pressable>
           ) : null}
           {goalDate.note ? (
-            <View style={styles.dateNote}>
+            <View style={styles.note}>
               <Text variant="meta" weight="500" color="textSecondary">
                 {goalDate.note.message}
               </Text>
@@ -158,6 +158,9 @@ export default function OnboardingStep3() {
             value={String(strengthDays)}
             onChange={(v) => setStrengthDays(Number(v))}
           />
+          <Text variant="meta" weight="500" color="textMuted" style={styles.note}>
+            Strength days need a Speediance Gym Monster.
+          </Text>
         </View>
         {strengthDays > 0 && (
           <View>
@@ -189,6 +192,6 @@ const styles = StyleSheet.create({
   choices: { gap: 11 },
   section: { marginTop: spacing.xl },
   fields: { gap: 14, marginTop: spacing.xl },
-  dateNote: { marginTop: 8 },
+  note: { marginTop: 8 },
   dateChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
 });

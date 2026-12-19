@@ -6,8 +6,9 @@ import { ChevronRight, Dumbbell, Watch } from '@/components/icons';
 import { fetchAccounts, type AccountService } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { ConnectedAccountSheet } from '@/features/ConnectedAccountSheet';
-import { connectionLabel, SERVICE_NAMES } from '@/features/connectedAccounts';
+import { connectionLabel, onboardingAccountsState, SERVICE_NAMES } from '@/features/connectedAccounts';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
+import { useStore } from '@/state/store';
 import { colors, radius as radii } from '@/theme';
 
 const SERVICES: { service: AccountService; Icon: typeof Watch }[] = [
@@ -16,23 +17,26 @@ const SERVICES: { service: AccountService; Icon: typeof Watch }[] = [
 ];
 
 /**
- * Onboarding · Step 4 — Connect your accounts. Both logins are signed in to and saved by the server before the
- * plan build (which refuses to start without them); already connected ones show as such, so she can go straight on.
+ * Onboarding · Step 4 — Connect your accounts. Logins are signed in to and saved by the server before the plan build,
+ * which needs COROS; Speediance (a Gym Monster) is optional: without it the plan is runs only. Already connected
+ * ones show as such, so she can go straight on.
  */
 export default function OnboardingAccounts() {
   const router = useRouter();
+  const { onboarding } = useStore();
   const accounts = useServerData(fetchAccounts);
   const [open, setOpen] = useState<AccountService | null>(null);
-  const bothConnected = !!accounts.data?.coros.connected && !!accounts.data?.speediance.connected;
+  const { canBuild, runsOnly } = onboardingAccountsState(accounts.data);
+  const strengthDropped = !!accounts.data && runsOnly && (onboarding.goal.strengthDaysPerWeek ?? 0) > 0;
 
   return (
     <OnboardingChrome
       step={4}
       title="Connect your accounts"
-      subtitle="Cadence puts your runs on your COROS watch and your strength workouts on your Gym Monster."
+      subtitle="Cadence puts your runs on your COROS watch, and your strength workouts on your Gym Monster if you have one."
       ctaLabel="Build my plan"
-      ctaDisabled={!bothConnected}
-      onContinue={() => router.replace('/generating')}
+      ctaDisabled={!canBuild}
+      onContinue={() => router.replace({ pathname: '/generating', params: runsOnly ? { runsOnly: '1' } : {} })}
     >
       {accounts.error && !accounts.data ? (
         <ErrorBanner {...SERVER_ERROR} onRetry={accounts.reload} />
@@ -47,9 +51,16 @@ export default function OnboardingAccounts() {
               style={({ pressed }) => [styles.card, pressed && styles.pressed]}
             >
               <Icon size={22} color={colors.accentGreen} strokeWidth={1.8} />
-              <Text variant="cardTitle" weight="600" style={styles.name}>
-                {SERVICE_NAMES[service]}
-              </Text>
+              <View style={styles.name}>
+                <Text variant="cardTitle" weight="600">
+                  {SERVICE_NAMES[service]}
+                </Text>
+                {service === 'speediance' ? (
+                  <Text variant="meta" weight="500" color="textMuted">
+                    Optional · for strength days
+                  </Text>
+                ) : null}
+              </View>
               <Text variant="body" weight="500" color="textSecondary">
                 {accounts.data ? connectionLabel(accounts.data[service]) : ''}
               </Text>
@@ -58,6 +69,11 @@ export default function OnboardingAccounts() {
           ))}
         </View>
       )}
+      {strengthDropped ? (
+        <Text variant="meta" weight="500" color="textSecondary" style={styles.note}>
+          No Gym Monster connected: your plan will be runs only. You can add strength days later from Plan.
+        </Text>
+      ) : null}
       <ConnectedAccountSheet
         service={open}
         connected={open !== null && !!accounts.data?.[open].connected}
@@ -83,5 +99,6 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   name: { flex: 1 },
+  note: { marginTop: 14 },
   pressed: { opacity: 0.85 },
 });

@@ -27,6 +27,7 @@ describe('strengthRefusalMessage', () => {
     // [the 409's code, what the message explains]
     ['no_active_plan', /resume your plan/i],
     ['plan_changed', /changed/i],
+    ['gym_not_connected', /connect your gym monster/i],
   ])('a %s refusal explains why in plain words', (code, explains) => {
     expect(strengthRefusalMessage(code)).toMatch(explains);
   });

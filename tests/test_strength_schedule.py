@@ -9,6 +9,7 @@ from backend import plan_generation_runs, strength_schedule
 from backend.plan_validation import strength_focus
 from backend.planned_workouts import read_active_plan
 from backend.strength_schedule import StrengthDaysError, change_strength_days
+from tests.support.account_logins import STORED_SPEEDIANCE, store_login
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
                                      set_timezone, strength_workout_row, workout_row)
@@ -21,6 +22,14 @@ WEEK_STARTS = [date(2026, 11, 30) + timedelta(weeks=week) for week in range(4)]
 UPPER = "Upper body & core strength"
 
 
+def _seed_gym_owner(database, *workouts, **plan_overrides):
+    """`seed_user_with_plan` for a person with a Gym Monster: her Speediance login is stored, so strength days are
+    hers to change."""
+    user_id, plan_id = seed_user_with_plan(database, *workouts, **plan_overrides)
+    store_login(database, user_id, "speediance", STORED_SPEEDIANCE)
+    return user_id, plan_id
+
+
 def _run_days():
     """Tuesday to Friday each week: week 1 done, the rest planned. Saturday to Monday are free."""
     return [(start + timedelta(days=offset)).isoformat() for start in WEEK_STARTS for offset in range(1, 5)]
@@ -28,7 +37,7 @@ def _run_days():
 
 def _seed(database):
     runs = [{"day": day, "status": "done" if day < "2026-12-07" else "planned"} for day in _run_days()]
-    user_id, plan_id = seed_user_with_plan(database, *runs, start_date="2026-11-30", weeks_total=4,
+    user_id, plan_id = _seed_gym_owner(database, *runs, start_date="2026-11-30", weeks_total=4,
                                            strength_days_per_week=1)
     database.batch([
         strength_workout_row(user_id, plan_id, day="2026-12-05", focus="upper_core", title=UPPER, status="done"),
@@ -133,7 +142,7 @@ def test_a_run_landing_on_a_new_strength_day_while_it_saves_refuses_the_change_a
 # where Plan doesn't show it but the nightly check would still send it to the GM2.
 def test_a_plan_not_started_yet_gets_strength_days_only_from_its_first_day(backend_db):
     database = backend_db[0]
-    user_id, plan_id = seed_user_with_plan(database, *[{"day": day} for day in (
+    user_id, plan_id = _seed_gym_owner(database, *[{"day": day} for day in (
         "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-22", "2026-12-23", "2026-12-24",
         "2026-12-25")], start_date="2026-12-14", weeks_total=2)
 
@@ -151,7 +160,7 @@ def test_a_plan_not_started_yet_gets_strength_days_only_from_its_first_day(backe
 def test_new_strength_days_start_from_the_day_after_tomorrow_from_21_00_melbourne(backend_db, melbourne_time,
                                                                                   first_day):
     database = backend_db[0]
-    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", weeks_total=4)
+    user_id, plan_id = _seed_gym_owner(database, start_date="2026-11-30", weeks_total=4)
     now = datetime(2026, 12, 7, *melbourne_time, tzinfo=MELBOURNE)
 
     change = change_strength_days(database, user_id, 1, now)
@@ -168,7 +177,7 @@ def test_new_strength_days_start_from_the_day_after_tomorrow_from_21_00_melbourn
     ("Pacific/Kiritimati", "2027-06-09"), ("Australia/Melbourne", "2027-06-08"), ("Not/AZone", "2027-06-08")])
 def test_new_strength_days_start_after_her_local_today_in_her_saved_time_zone(backend_db, zone, first_day):
     database = backend_db[0]
-    user_id, _ = seed_user_with_plan(database, start_date="2027-05-31", weeks_total=4)
+    user_id, _ = _seed_gym_owner(database, start_date="2027-05-31", weeks_total=4)
     set_timezone(database, user_id, zone)
     now = datetime(2027, 6, 7, 20, 30, tzinfo=MELBOURNE)
 
@@ -230,7 +239,7 @@ def test_missed_skipped_and_added_run_days_are_never_given_a_strength_day(backen
     # Mon 7 an added run, Tue 8 missed, Wed 9 skipped, Thu to Sat planned: Sunday 13 is the only free day.
     week = {"2026-12-08": "missed", "2026-12-09": "skipped", "2026-12-10": "planned", "2026-12-11": "planned",
             "2026-12-12": "planned"}
-    user_id, plan_id = seed_user_with_plan(
+    user_id, plan_id = _seed_gym_owner(
         database, {"day": "2026-12-07", "plan_id": None},
         *[{"day": day, "status": status} for day, status in week.items()], start_date="2026-12-07", weeks_total=1)
     sunday_10am = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)  # Sun 6 Dec, 10:00 Melbourne
@@ -264,7 +273,7 @@ def test_a_week_already_holding_its_strength_days_is_left_as_it_is(backend_db, s
 def _seed_with_workouts(database, upper_core=True):
     """A two-week plan (30 Nov to 13 Dec) with runs on Fri 11 and Sat 12 only, so a change to 2 a week adds a leg day
     and an upper/core day to week 2; its earlier strength days hold saved workouts (`saved_strength_workout_rows`)."""
-    user_id, plan_id = seed_user_with_plan(database, {"day": "2026-12-11"}, {"day": "2026-12-12"},
+    user_id, plan_id = _seed_gym_owner(database, {"day": "2026-12-11"}, {"day": "2026-12-12"},
                                            start_date="2026-11-30", weeks_total=2)
     database.batch(saved_strength_workout_rows(user_id, plan_id, upper_core))
     return user_id, plan_id
@@ -432,7 +441,7 @@ def test_a_job_that_is_not_hers_or_has_stopped_never_refuses_a_strength_days_cha
 # days too, while runs of her other plans never stretch this one.
 def test_strength_days_reach_a_plan_week_a_resume_moved_runs_into_but_never_another_plans_weeks(backend_db):
     database = backend_db[0]
-    user_id, plan_id = seed_user_with_plan(
+    user_id, plan_id = _seed_gym_owner(
         database, {"day": "2026-12-10"}, {"day": "2026-12-17"}, start_date="2026-12-07", weeks_total=1)
     other_plan = new_id()
     database.batch([plan_row(other_plan, user_id, status="finished", start_date="2026-12-07", weeks_total=6),
@@ -459,7 +468,7 @@ ADDED_RUNS = {date(2026, 12, 28) + timedelta(days=offset) for offset in (0, 1, 2
 def test_weeks_a_goal_date_move_adds_get_her_strength_days_away_from_its_runs_with_a_copied_workout(
         backend_db, strength_days, expected):
     database = backend_db[0]
-    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", weeks_total=4,
+    user_id, plan_id = _seed_gym_owner(database, start_date="2026-11-30", weeks_total=4,
                                            strength_days_per_week=strength_days)
     database.batch(saved_strength_workout_rows(user_id, plan_id))
     plan = read_active_plan(database, user_id)
