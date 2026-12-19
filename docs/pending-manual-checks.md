@@ -498,6 +498,14 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 4. [ ] **Duo outer screen.** Steps 3 and 4 and the Strength sheet lay out on the iPhone Duo outer screen.
 5. [ ] **CloudWatch.** A runs-only person's night exits 0 (no alarm email).
 
+## Heart-rate sheet fixes (PR #219)
+
+1. [ ] **Before your profile loads.** Settings → Heart rate shows blank and can't be tapped until your profile has loaded.
+2. [ ] **Keyboard.** The boxes and Save stay clear of the keyboard on the Duo outer screen and a regular iPhone.
+3. [ ] **Red borders.** A wrong value turns its box red with a hint, in Settings and onboarding step 1.
+4. [ ] **Note wording.** The note reads right with and without saved values.
+5. [ ] **Typing kept.** Type a value, send the app to the background, come back: the typing is still there.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
