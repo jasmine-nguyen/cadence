@@ -349,7 +349,7 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
     days written for another length, get their exercises from the plan-build Lambda (`exercisesPending`; until then a
     day keeps its old workout); if it can't start, `--strength-only` writes them. Refused with 409 and a `code`
-    (nothing saved); errors never echo the input.
+    (nothing saved; `gym_not_connected`: strength days without a Speediance login); errors never echo the input.
     """
     body = request.body
     count = body.get("strengthDays") if isinstance(body, dict) else None
@@ -464,8 +464,9 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}} (progression habit | balanced |
     goal_date, else balanced; maxRunMin a whole 20-180, or null/left out for no cap; targetDate YYYY-MM-DD from the
     plan's start up to 26 weeks on, or null/left out for the goal's default length). Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
-    Refused (nothing started) with 409 until both COROS and Speediance are connected, when a plan exists or a build
-    is already running. Errors never echo input.
+    Refused (nothing started) with 409 until COROS is connected (`accounts not connected`), when strength days are
+    asked for without a Speediance login (`gym not connected`: a runs-only plan needs none), when a plan exists or a
+    build is already running. Errors never echo input.
     """
     from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
 
@@ -480,9 +481,12 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         return Response(400, {"error": "bad plan settings"})
     if not database.execute("SELECT id FROM users WHERE id = ?", (user_id,)):
         return Response(404, {"error": "no profile"})
-    if set(account_logins.SERVICES) - account_logins.connected_services(database, user_id).keys():
+    state = read_coach_state(database, user_id, now)
+    if "coros" not in state["connected_services"]:
         return Response(409, {"error": "accounts not connected"})
-    jobs = read_coach_state(database, user_id, now)["jobs"]
+    if account_logins.gym_login_missing(state["connected_services"], goal["strength_days"]):
+        return Response(409, {"error": "gym not connected"})
+    jobs = state["jobs"]
     if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
         return Response(409, {"error": "pace change running"})
     try:

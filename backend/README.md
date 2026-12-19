@@ -159,7 +159,8 @@ then rerun the nightly check after 22:00 and before midnight Melbourne, as below
      it signs in live and saves only a login that works and no one else uses. Then check the stored login:
      `AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 0 --function-name cadence-nightly --cli-binary-format raw-in-base64-out --payload '{"speediance_login_check": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json`, then rerun (step 3).
      Only if the app can't be used, see the last resort under Stored COROS and Speediance logins.
-   - `78`: config error, e.g. no stored Speediance login (Cadence then passes the tool an empty login).
+   - `78`: config error, e.g. no stored Speediance login (Cadence then passes the tool an empty login; the
+     login check below then fails with `no Speediance login stored`).
      Connect it in the app as for `2`, run the login check above, then rerun.
    - `64`/`65`/`127`: a usage error, a refused workout or a missing tool. A rerun fails the same way: it
      needs a code fix and a release. Do the day's workout from Today.
@@ -299,6 +300,8 @@ fails with `COROS credentials missing`.
    Losing it makes every stored login unreadable (connect them again).
 2. Each person connects (or fixes) their logins in the app: Settings → Connected accounts, or onboarding
    step 4. The save signs in live and refuses a login that doesn't work or that another person uses.
+   COROS is required; Speediance only for strength days (without it a plan is runs only, and the build and
+   the strength-days change refuse strength days).
 3. Keep `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
    `SPEEDIANCE_REGION` out of the secret and `.env`.
 
