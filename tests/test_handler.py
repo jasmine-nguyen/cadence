@@ -20,7 +20,7 @@ from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support import fake_secrets_manager
 from tests.support.core_rows import new_id, plan_row, push_tokens, register_push_tokens, user_row, workout_row
 from tests.support.account_logins import KEY_SECRETS, SECRET_WITH_OLD_LOGINS as SECRET, STORED_SPEEDIANCE
-from tests.support.account_logins import STORED_LOGIN_KEYS
+from tests.support.account_logins import STORED_COROS, STORED_LOGIN_KEYS
 from tests.support.account_logins import store_login, store_logins_from
 from tests.support.fake_coros_api import COROS_CREDS, melbourne_day
 from tests.support.login_claims import login_claims
@@ -423,6 +423,29 @@ def test_a_manual_speediance_login_check_only_logs_in_and_reports_with_fixed_tex
     out, err = capsys.readouterr()
     assert (out + err).strip().splitlines()[-1] == last_line
     assert STORED_SPEEDIANCE["password"] not in out + err
+
+
+def test_a_speediance_login_check_for_a_person_with_no_gym_login_stored_fails_without_running_the_tool(
+    backend_db, monkeypatch, capsys
+):
+    # Speediance is optional (runs-only plans): with only a COROS login stored, the check says so plainly
+    from backend import speediance_client
+    from backend.handler import handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    user_id = new_id()
+    database.batch([user_row(user_id)])
+    store_login(database, user_id, "coros", STORED_COROS)
+    monkeypatch.setattr(db, "connect", lambda secrets: database)
+    fake_secrets_manager.install(monkeypatch, response=[{"SecretString": json.dumps(KEY_SECRETS)}])
+    monkeypatch.setattr(speediance_client, "check_login", lambda creds: pytest.fail("no login, no tool run"))
+    monkeypatch.setattr(nightly, "main", lambda argv=None: pytest.fail("the nightly check must not run"))
+
+    with pytest.raises(RuntimeError, match="^speediance login check failed$"):
+        handler({"speediance_login_check": True}, None)
+    out, err = capsys.readouterr()
+    assert err.strip().splitlines()[-1] == "speediance login check: failed (no Speediance login stored)"
 
 
 def test_a_speediance_login_check_whose_secret_cant_be_read_fails_with_fixed_text(monkeypatch, capsys):
@@ -937,6 +960,7 @@ def test_new_strength_days_start_their_exercises_on_the_plan_build_lambda_with_o
     assert api_handler(_api_event(claims), None)["statusCode"] == 200  # her profile row
     plan_id = new_id()
     database.batch([plan_row(plan_id, claims["sub"], start_date=melbourne_day(0), weeks_total=4)])
+    store_login(database, claims["sub"], "speediance", STORED_SPEEDIANCE)  # she has a Gym Monster
 
     changed = api_handler(_api_event(claims, "POST", "/plan/strength-days", json.dumps({"strengthDays": 1})), None)
 

@@ -10,9 +10,7 @@ workout never synced to the watch (no `coros_name`) can't be linked, so it reads
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
 
-A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other, but a
-missed or partial one doesn't make the day go off plan, so it never wakes the planner. A missed plan run doesn't
-either: the nightly check handles it in plain code (`missed_run_moves`); a partial one or an unplanned run does.
+A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other.
 """
 
 from dataclasses import dataclass
@@ -45,12 +43,6 @@ class DayComparison:
     def unplanned_runs(self) -> list[CompletedActivity]:
         """Extras that are runs (any RUN_SPORT_TYPES). Walks and strength aren't."""
         return [a for a in self.extras if a["sport_type"] in RUN_SPORT_TYPES]
-
-    @property
-    def went_off_plan(self) -> bool:
-        """A plan workout done only partly, or an unplanned run. Misses (plain code handles them), runs she added,
-        and unplanned walks or strength don't count."""
-        return any(o.status == "partial" and not o.ad_hoc for o in self.outcomes) or bool(self.unplanned_runs)
 
 
 def _target(row: dict) -> tuple[str, float] | None:
@@ -108,11 +100,3 @@ def compare_day_with_coros(coros, planned: list[dict], day: date) -> DayComparis
     for both reads, on the `CorosSession` given)."""
     return compare_day(planned, coros.list_activities(day), coros.list_linked_activity_ids(day))
 
-
-def needs_planner(comparison: DayComparison, today: date, poor_recovery: bool = False,
-                  period_ease: bool = False) -> bool:
-    """True on Sundays (the weekly review), when a plan run was done only partly or she ran outside the plan,
-    with poor recovery and something to ease in the coming days (`poor_recovery_needs_coach`), and around her period
-    with a hard session or benchmark in the coming days (`cycle_needs_coach`). A missed or skipped run alone never
-    is: the nightly check handles it in plain code (`missed_run_moves`)."""
-    return today.weekday() == 6 or comparison.went_off_plan or poor_recovery or period_ease

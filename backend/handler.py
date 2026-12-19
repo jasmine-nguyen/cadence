@@ -76,7 +76,11 @@ def _check_speediance_login(user_id: str | None) -> dict:
                   file=sys.stderr)
             raise RuntimeError("speediance login check failed")
         print(f"speediance login check [{short_user_id(user_id)}]")
-        code = speediance_client.check_login(user_credentials(database, secrets_, user_id))
+        creds = user_credentials(database, secrets_, user_id)
+        if "SPEEDIANCE_EMAIL" not in creds:
+            print("speediance login check: failed (no Speediance login stored)", file=sys.stderr)
+            raise RuntimeError("speediance login check failed")
+        code = speediance_client.check_login(creds)
     except (SecretsError, AccountLoginsError, speediance_client.SpeedianceCliError) as err:
         print(f"speediance login check: failed ({err})", file=sys.stderr)  # all carry fixed text only
         raise RuntimeError("speediance login check failed") from None

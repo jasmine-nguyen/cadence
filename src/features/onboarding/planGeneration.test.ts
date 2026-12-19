@@ -93,6 +93,12 @@ test.each([
   expect(planGenerationRequest(answers)).toEqual(expected);
 });
 
+// No Speediance login (no Gym Monster): the build asks for no strength days, whatever she chose in step 3.
+test('planGenerationRequest for a runs-only build sends 0 strength days', () => {
+  expect(planGenerationRequest(onboarding, true).goal.strengthDays).toBe(0);
+  expect(planGenerationRequest(onboarding).goal.strengthDays).toBe(2);
+});
+
 // Step 1's boxes send only what the server takes: blank, unreadable and out-of-range text is left out.
 test.each([
   ['age', '34', 34],
@@ -229,10 +235,12 @@ test('usePlanGeneration shows plan exists, accounts missing, failure with retry,
   expect(mockSignOut).toHaveBeenCalledTimes(1);
   unmount();
 
-  mockStart.mockRejectedValueOnce(new ServerError(409, 'accounts not connected'));
-  await renderGeneration();
-  expect(result.current.state).toBe('accountsMissing');
-  unmount();
+  for (const code of ['accounts not connected', 'gym not connected']) {
+    mockStart.mockRejectedValueOnce(new ServerError(409, code));
+    await renderGeneration();
+    expect(result.current.state).toBe('accountsMissing');
+    unmount();
+  }
 
   // A check-in re-plan still running says so, not "Couldn't build your plan".
   mockStart.mockRejectedValueOnce(new ServerError(409, 'check-in running'));

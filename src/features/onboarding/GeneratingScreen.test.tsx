@@ -9,7 +9,11 @@ import Generating from '../../../app/generating';
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockDismissTo = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ dismissTo: mockDismissTo, replace: jest.fn() }) }));
+let mockParams: { runsOnly?: string } = {};
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ dismissTo: mockDismissTo, replace: jest.fn() }),
+  useLocalSearchParams: () => mockParams,
+}));
 const mockLoadToday = jest.fn(async () => {});
 jest.mock('@/state/store', () => ({
   useStore: () => ({
@@ -20,13 +24,18 @@ jest.mock('@/state/store', () => ({
 }));
 const mockRetry = jest.fn();
 let mockState = 'failed';
+const mockUsePlanGeneration = jest.fn();
 beforeEach(() => {
   mockState = 'failed';
+  mockParams = {};
   mockRetry.mockClear();
+  mockUsePlanGeneration.mockReset().mockImplementation(() => ({
+    state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry,
+  }));
 });
 jest.mock('@/features/onboarding/planGeneration', () => ({
   ...jest.requireActual('@/features/onboarding/planGeneration'),
-  usePlanGeneration: () => ({ state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry }),
+  usePlanGeneration: (...args: unknown[]) => mockUsePlanGeneration(...args),
 }));
 
 function renderGenerating(): TestRenderer.ReactTestRenderer {
@@ -63,3 +72,14 @@ test.each(['checkInRunning', 'paceChangeRunning'] as const)(
     expect(mockRetry).toHaveBeenCalled();
   },
 );
+
+// [A4] Step 4 opens Generating with runsOnly=1 when Speediance isn't connected: only then does the build ask for
+// no strength days (her step-3 choice is sent otherwise).
+test.each([
+  [{ runsOnly: '1' }, true],
+  [{}, false],
+])('Generating opened with %j builds runs only: %s', (params, runsOnly) => {
+  mockParams = params;
+  renderGenerating();
+  expect(mockUsePlanGeneration).toHaveBeenLastCalledWith(runsOnly);
+});

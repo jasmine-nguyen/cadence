@@ -14,8 +14,9 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from backend import db, plan_adjustment, plan_validation
+from backend.plan_easing import RECOVERY_EASED_SESSION_TYPES
 from backend.plan_validation import check_adjustment
-from backend.recovery_signals import RECOVERY_EASY_DAYS, has_session_to_ease, save_daily_signals
+from backend.recovery_signals import RECOVERY_EASY_DAYS, save_daily_signals
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_planner import ADJUSTMENT_JSON_SCHEMA
 from backend.workout_steps import block_seconds, coros_steps
@@ -107,7 +108,8 @@ def test_adjust_plan_without_a_claude_key_is_an_api_error_not_a_crash():
 def _eases_soon(night: dict) -> bool:
     """Whether the night holds something poor recovery eases within the nightly check's easy days."""
     last = date.fromisoformat(night["today"]) + timedelta(days=RECOVERY_EASY_DAYS)
-    return has_session_to_ease([item for item in night["upcoming"] if date.fromisoformat(item["date"]) <= last])
+    return any(item["session_type"] in RECOVERY_EASED_SESSION_TYPES for item in night["upcoming"]
+               if date.fromisoformat(item["date"]) <= last)
 
 
 @pytest.mark.parametrize("today", [date(2026, 11, 23) + timedelta(days=offset) for offset in range(7)],
@@ -116,7 +118,7 @@ def test_example_situations_cover_each_rule_and_only_the_cycle_nights_carry_cycl
     nights = plan_adjustment.example_situations(today)
 
     assert set(nights) == {"normal", "missed_run", "period_soon", "low_recovery", "sunday_review",
-                           "skipped_too_busy", "skipped_not_up_to_it", "skipped_injury", "back_after_break",
+                           "skipped_too_busy", "skipped_not_up_to_it", "skipped_injury",
                            "missed_hard_friday", "period_soon_low_hrv", "low_sleep_hrv_two_nights"}
     assert {name for name, night in nights.items() if "cycle" in night} == {
         "period_soon", "period_soon_low_hrv", "missed_hard_friday"}
@@ -127,10 +129,10 @@ def test_example_situations_cover_each_rule_and_only_the_cycle_nights_carry_cycl
         # Poor recovery flags the night only with a hard session or long run to ease in the next 3 days.
         easable = night["recovery"]["poor"] and _eases_soon(night)
         assert night["is_sunday"] is sunday, name
-        # Every rule's night is one the nightly check sends to the planner: a Sunday, a miss, a skip, a long break
-        # or poor recovery with something to ease.
+        # Every rule's night is one the nightly check sends to the planner: a Sunday, a miss, a skip or poor
+        # recovery with something to ease.
         if name != "normal":
-            assert sunday or missed or easable or "return_from_break" in night, name
+            assert sunday or missed or easable, name
         assert all(night["today"] < item["date"] for item in night["upcoming"]), name
         assert all(outcome["workout_id"] for outcome in night["today_outcomes"]), name
         # [A2] The coming week is tomorrow + 6 days, each item carries its week, and it keeps a rest day.
@@ -152,8 +154,6 @@ def test_example_situations_cover_each_rule_and_only_the_cycle_nights_carry_cycl
         night = nights[f"skipped_{reason.replace('-', '_')}"]
         assert [(o["status"], o["skip_reason"]) for o in night["today_outcomes"]] == [("skipped", reason)]
         assert "intervals" in {item["session_type"] for item in night["upcoming"]}
-    back = nights["back_after_break"]
-    assert back["return_from_break"]["days_off"] >= 14 and "intervals" in {i["session_type"] for i in back["upcoming"]}
     # The low recovery night holds intervals within the days it must keep easy.
     low = nights["low_recovery"]
     assert low["recovery"]["signs"] == ["hrv_low", "load_ratio_high"]
@@ -824,36 +824,6 @@ def test_adjust_tonight_skips_when_the_plan_is_paused_while_the_coach_answers(ba
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
 
 
-def test_adjust_tonight_still_asks_after_a_long_break_next_night_when_she_skipped_the_run_it_eases_meanwhile(
-        backend_db):
-    # The coach's answer wasn't saved, so the long-break question isn't used up: it's asked again next night.
-    from backend.plan_pause import resume_plan
-
-    database = backend_db[0]
-    steps = json.dumps(easy_run_steps(30))
-    user_id, plan_id = seed_user_with_plan(
-        database,
-        dict(day="2026-10-30", workout_id=new_id(), status="done", planned_duration_s=1800, steps_json=steps),
-        dict(day="2026-11-05", workout_id=new_id(), session_type="easy_run", planned_duration_s=1800, steps_json=steps),
-        dict(day="2026-11-07", workout_id=new_id(), session_type="easy_run", planned_duration_s=1800, steps_json=steps),
-        start_date="2026-10-05", weeks_total=16)
-    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-04' WHERE id = ?", (plan_id,))
-    resume_plan(database, user_id, TUESDAY, TUESDAY + timedelta(days=1))
-    [second] = database.execute("SELECT id, scheduled_date FROM workouts WHERE status = 'planned'"
-                                " ORDER BY scheduled_date LIMIT 1 OFFSET 1")
-    ease = json.dumps(sample_adjustment(change("remove", second["id"], second["scheduled_date"],
-                                               second["scheduled_date"])))
-    client = RunsDuringCall(lambda: database.execute(
-        "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = ?", (second["id"],)), ease)
-
-    outcome = _adjust(database, user_id, DayComparison([], []), client)
-
-    assert "return_from_break" in client.calls[0]["messages"][0]["content"]
-    assert (outcome.ok, outcome.status) == (True, "skipped"), outcome
-    assert database.execute("SELECT id FROM adjustments WHERE source = 'nightly'") == []
-    assert database.execute("SELECT coach_asked_at FROM adjustments WHERE kind = 'pause'") == [{"coach_asked_at": None}]
-
-
 @pytest.mark.parametrize("action, skipped, saved", [
     ("modify", "thu", False),
     ("remove", "thu", False),
@@ -1036,18 +1006,17 @@ def test_a_sunday_move_onto_the_windows_last_day_next_to_next_weeks_monday_run_i
 
 # Every cross-day rule at both edges of the days each path's coach may change, with the neighbours the rule needs just
 # outside them (three run days in a row: RULE_REACH_DAYS = 2; a leg day: 1). A run moved onto the edge must be refused.
-# Plan weeks run Mon to Sun from Mon 16 Nov. Per path: (today, a check-in?, first run back after a long break).
+# Plan weeks run Mon to Sun from Mon 16 Nov. Per path: (today, a check-in?, tonight's plain-code `eased_until`).
 _EDGE_PATHS = {
     "nightly": (date(2026, 11, 24), False, None),  # Tue: Wed 25 Nov to Tue 1 Dec
     "nightly_sunday": (date(2026, 11, 29), False, None),  # the Sunday review: Mon 30 Nov to Sun 6 Dec, one plan week
     "check_in": (date(2026, 11, 24), True, None),  # during the day: today's run isn't a result yet
     "check_in_sunday": (date(2026, 11, 29), True, None),
-    "return_from_break": (date(2026, 11, 26), False, date(2026, 11, 30)),  # Thu, back Mon 30: Fri 27 to Sun 6 Dec
+    # Thu, a first week back eased to Sun 6 Dec (past the coming 7 days): Fri 27 to Sun 6 Dec
+    "eased_until": (date(2026, 11, 26), False, date(2026, 12, 6)),
 }
 _EDGE_CASES = [(path, rule, edge) for path in _EDGE_PATHS for rule in ("three_in_a_row", "leg_day")
-               for edge in ("first", "last")
-               # A run in the 2 days before tomorrow would end the long break: there's nothing to hold there.
-               if (path, rule, edge) != ("return_from_break", "three_in_a_row", "first")]
+               for edge in ("first", "last")]
 
 
 @pytest.mark.parametrize("path, rule, edge", _EDGE_CASES, ids=["-".join(case) for case in _EDGE_CASES])
@@ -1055,9 +1024,9 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
         backend_db, path, rule, edge):
     from backend.plan_validation import check_check_in
 
-    today, is_check_in, back = _EDGE_PATHS[path]
+    today, is_check_in, eased_until = _EDGE_PATHS[path]
     first = today + timedelta(days=1)
-    last = max(today + timedelta(days=7), back + timedelta(days=6)) if back else today + timedelta(days=7)
+    last = max(today + timedelta(days=7), eased_until or today)
     day, mover = (first, first + timedelta(days=3)) if edge == "first" else (last, last - timedelta(days=3))
     if rule == "three_in_a_row":
         outside = [today - timedelta(days=1), today] if edge == "first" else [last + timedelta(days=1),
@@ -1071,19 +1040,11 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
         return "done" if run_day < today or (run_day == today and not is_check_in) else "planned"
 
     runs = [("mover", mover.isoformat(), "planned")]
-    if back and mover != back:
-        runs.append(("back", back.isoformat(), "planned"))
     if rule == "three_in_a_row":
         runs += [(f"outside-{index}", run_day.isoformat(), status(run_day)) for index, run_day in enumerate(outside)]
     database, user_id, plan_id, ids = _seeded(backend_db, *runs)
     if rule == "leg_day":
         database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat())])
-    if back:  # resumed after the plan's first 14 days without a run: every run from the first one back moved
-        resume_id = new_id()
-        database.execute("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-                         " VALUES (?, ?, ?, 'app_edit', 'pause', 'x', 0, '2026-11-25T00:00:00+00:00')",
-                         (resume_id, user_id, plan_id))
-        database.execute("UPDATE workouts SET adjustment_id = ? WHERE scheduled_date >= ?", (resume_id, back.isoformat()))
     done_today = [WorkoutOutcome(ids[key], "Easy run", "completed", "a", 30.0, 30, None)
                   for key, run_day, run_status in runs if run_day == today.isoformat() and run_status == "done"]
     move = change("move", ids["mover"], mover.isoformat(), day.isoformat())
@@ -1093,8 +1054,8 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
             "reason": "busy", "missed_in_a_row": 2, "missed_runs": []})
         problems = check_check_in(dict(sample_adjustment(move), goal_shift_days=0, restart_workouts=[]), situation)
     else:
-        situation = plan_adjustment.build_situation(database, user_id, today, DayComparison(done_today, []))
-        assert ("return_from_break" in situation) is bool(back)
+        situation = plan_adjustment.build_situation(database, user_id, today, DayComparison(done_today, []),
+                                                    eased_until=eased_until)
         problems = check_adjustment(sample_adjustment(move), situation)
 
     assert any(problem in found for found in problems), problems

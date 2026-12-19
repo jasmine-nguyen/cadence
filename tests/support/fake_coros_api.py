@@ -101,6 +101,23 @@ def walk_run_steps(repeats=6):
     ]
 
 
+def unplanned_run(minutes):
+    """A run she did outside the plan, as the night's comparison lists it (`DayComparison` extras)."""
+    return {"activity_id": "u1", "sport_type": 100, "minutes": minutes}
+
+
+def intervals_steps():
+    """An intervals session: 5 min walk, 4 × (2 min hard run, 1 min walk), 5 min walk."""
+    walk = {"intensity_low": 90, "intensity_high": 120}
+    return [
+        {"name": "Easy walk", "duration_minutes": 5, **walk},
+        {"repeat": 4, "steps": [{"name": "Hard run", "duration_minutes": 2, "intensity_low": 148,
+                                 "intensity_high": 162},
+                                {"name": "Easy walk", "duration_minutes": 1, **walk}]},
+        {"name": "Easy walk", "duration_minutes": 5, **walk},
+    ]
+
+
 # fetch_activity_detail's laps from a real 2.2 km indoor run (sport 101, 1899 s with pauses), kept to
 # the fields Cadence reads; ids, GPS, timestamps and plan ids removed. Distances are in cm and lap times
 # in hundredths of a second, pauses left out (pauseTime). Group `type` 2 is the watch's automatic

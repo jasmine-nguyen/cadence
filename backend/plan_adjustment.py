@@ -9,7 +9,7 @@ Run from the repo root with one example name, or `all`:
     PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
 
 With no name it lists the examples and calls nothing. Cost: one paid Claude call (Opus) per example night,
-two if the first reply fails the checks, so `all` is twelve to twenty-four calls. The prompts are
+two if the first reply fails the checks, so `all` is eleven to twenty-two calls. The prompts are
 `backend/prompts/coaching_rules.md` + `backend/prompts/nightly_adjustment.md`.
 """
 
@@ -24,12 +24,12 @@ from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
-from backend.plan_pause import mark_break_coach_asked, read_return_from_break
 from backend.planned_workouts import (
-    WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
+    PLAIN_MOVE_KINDS, WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
     next_plan_week_start, plan_week, plan_week_start, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_planned_workouts,
-    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, whole_minutes,
+    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, sql_values,
+    whole_minutes,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
@@ -74,13 +74,12 @@ _EXAMPLE_WALK_MIN = 10  # an example run's warm-up and cool-down walks: its runn
 
 
 def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = None,
-           skip_reason: str | None = None, back_from_break: bool = False,
+           skip_reason: str | None = None,
            today_session: tuple[str, str, int] = ("easy_run", "Easy run 30 min", 30),
            week: list[tuple] | None = None) -> dict:
     """One example night: today's `today_session` (session type, title, minutes; an easy run by default) with
     `outcome` (done/missed/skipped, with `skip_reason`), then the coming week: `_WEEK`, all plan week 3, or a given
-    `week` split into Mon–Sun plan weeks from week 3. `back_from_break`: no run today, and tomorrow is her first
-    run back after 20 days without one."""
+    `week` split into Mon–Sun plan weeks from week 3."""
     session_type, title, minutes = today_session
     today_outcome = {"workout_id": "w-today", "date": today.isoformat(), "title": title,
                      "status": outcome, "session_type": session_type, "duration_min": minutes,
@@ -112,18 +111,14 @@ def _night(today: date, outcome: str, daily: list[dict], cycle: dict | None = No
     }
     if cycle is not None:
         night["cycle"] = cycle
-    if back_from_break:
-        night["today_outcomes"] = []
-        night["return_from_break"] = {"days_off": 20, "first_run_back": (today + timedelta(days=1)).isoformat()}
     return night
 
 
 def example_situations(today: date) -> dict[str, dict]:
-    """The example nights, one per rule. Each is a night the nightly check would send to the planner
-    (a Sunday, a day that didn't go to plan, a skipped run, the night before her first run back after a long
-    break, or poor recovery with a hard session or long run in the next 3 days), except `normal`, which checks
-    the default. Cycle data here is made up: the real nightly check sends none yet.
-    Add more nights as one entry each."""
+    """The example nights, one per prompt rule, and `normal`, which checks the default. Only a Sunday reaches the
+    planner at night now (the weekly review), but most nights here fall on other days: each tests one prompt rule a
+    Sunday review can meet (today's miss or skip, poor recovery, her cycle), not a night the check would ask. Cycle
+    data here is made up: the real check sends her summary from logged period starts. Add a night as one entry."""
     sunday = today + timedelta(days=(6 - today.weekday()) % 7)
     friday = today + timedelta(days=(4 - today.weekday()) % 7)
     wednesday = today + timedelta(days=(2 - today.weekday()) % 7)
@@ -137,7 +132,6 @@ def example_situations(today: date) -> dict[str, dict]:
         "skipped_too_busy": _night(today, "skipped", _NORMAL_DAILY, skip_reason="too-busy"),
         "skipped_not_up_to_it": _night(today, "skipped", _NORMAL_DAILY, skip_reason="not-up-to-it"),
         "skipped_injury": _night(today, "skipped", _NORMAL_DAILY, skip_reason="injury"),
-        "back_after_break": _night(today, "done", _NORMAL_DAILY, back_from_break=True),
         "missed_hard_friday": _night(friday, "missed", _NORMAL_DAILY,
                                      cycle={"phase": "follicular", "period_expected_in_days": 14},
                                      today_session=("intervals", "Intervals 5 × 1 min", 35), week=_FRIDAY_WEEK),
@@ -170,7 +164,7 @@ def _minute_fields(row: dict) -> dict:
 
 
 def build_situation(database: Database, user_id: str, today: date, comparison: DayComparison,
-                    check_in: dict | None = None) -> dict | None:
+                    check_in: dict | None = None, eased_until: date | None = None) -> dict | None:
     """Tonight's data for the planner, or None with no active plan. Only the plan's own upcoming runs (no ad-hoc ones),
     and only what the planner needs: no heart rate or activity ids for unplanned runs. Recovery is the plain-code
     summary of the saved last 7 days (`recovery`), never the raw days; her cycle likewise (`cycle`, from her logged
@@ -184,9 +178,9 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     and her ratings (and notes) of done runs in the last 7 days, one-offs included. At night, a run she skipped today
     (in the app) is a today outcome with its `skip_reason`; her other skips from the last 6 days and the coming week,
     and on a check-in today's too, are `skipped_runs`, which the planner can't change. Reasons go to the planner only. A missed-runs check-in passes
-    `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is. Otherwise, on a night
-    before her first run back after a long break, `return_from_break` (`days_off`, `first_run_back`) asks for it eased,
-    and `upcoming` runs through the first week back (`first_run_back` + 6) when that ends after the coming 7 days."""
+    `check_in` (her reason, her missed runs and the goal shifts allowed), which goes in as is. `eased_until`: the last
+    day tonight's plain-code ease holds easy (`adjust_tonight`); `upcoming` runs through it when that's after the
+    coming 7 days (the first week back after a long break may be)."""
     plan = read_active_plan(database, user_id)
     if plan is None:
         return None
@@ -217,17 +211,15 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                            actual_min=o.actual_min)
                       for o in comparison.outcomes if today_counts(o)]
     tomorrow, yesterday, window_end = today + timedelta(days=1), today - timedelta(days=1), today + timedelta(days=7)
-    # Not on a check-in: its goal shift moves hard runs from `restart_from`, which the easy-only check can't see.
-    back = read_return_from_break(database, user_id, today) if check_in is None else None
-    if back is not None:  # the coach sees (and eases) the whole first week back, even past the coming 7 days
-        window_end = max(window_end, date.fromisoformat(back["first_run_back"]) + timedelta(days=6))
+    if eased_until is not None:  # the coach sees the whole eased span, even past the coming 7 days
+        window_end = max(window_end, eased_until)
     skipped_runs = []
     for row in read_skipped_workouts(database, user_id, (today - timedelta(days=6)).isoformat(),
                                      window_end.isoformat()):
         if row["plan_id"] != plan["id"]:
             continue
         # Only the nightly coach may move today's skip: a move leaves this row skipped, so a check-in moving it too
-        # would make that night's coach (flagged by the skip) offer it again and make it up twice.
+        # would make that night's coach or missed-run rule offer it again and make it up twice.
         if row["scheduled_date"] == today.isoformat() and check_in is None:
             today_outcomes.append(dict(item(row), status="skipped", actual_min=None, skip_reason=row["skip_reason"]))
         else:
@@ -304,8 +296,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         situation["cycle"] = cycle
     if check_in is not None:
         situation["check_in"] = dict(check_in, **restart)
-    if back is not None:
-        situation["return_from_break"] = back
+    if eased_until is not None:
+        situation["eased_until"] = eased_until.isoformat()
     return situation
 
 
@@ -422,29 +414,37 @@ def adjustment_statements(database: Database, user_id: str, plan_id: str, adjust
 def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment: dict,
                      now: datetime, today: str, seen_strength_days: list[dict]) -> list[dict]:
     """Save a checked adjustment in one transaction (`adjustment_statements`, all or nothing), rolled back when the
-    nightly check saved one since Melbourne midnight or a check-in or pace change did since `now` (when the coach read
-    the week).
+    nightly coach saved one since Melbourne midnight or a check-in or pace change did since `now` (when the coach read
+    the week). Tonight's plain-code ease, saved before the coach was asked, doesn't count.
     Returns each change's {action, kind, from_date, date}."""
     statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today, seen_strength_days)
     if statements:
-        database.batch([nightly_not_adjusted_guard(user_id, now), *statements])
+        database.batch([nightly_not_adjusted_guard(user_id, now, coach=True), *statements])
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
 # A pace change's adjustment is an 'app_edit' (the only sources the table allows), told apart from her own app edits
 # by its link from `pace_changes`, saved in the same transaction as it.
 _PACE_CHANGE = "pace_change"
+# What holds the nightly coach: its own change ('nightly' with AI), or plain code's move of today's missed or skipped
+# run (no AI, kind 'missed' or 'skip'), so that run is never made up twice. Plain code's ease (no AI, 'fatigue' or
+# 'period') is saved before the coach is asked and doesn't hold it.
+_NIGHTLY_COACH = "nightly_coach"
 
 
 def _adjusted_since_where(user_id: str, since_by_source: dict[str, datetime]) -> tuple[str, tuple]:
-    """A WHERE over `adjustments`: one of the user's saved at or after its source's time (`nightly`, `check_in`, or
-    `_PACE_CHANGE`), compared as UTC ISO text, like `created_at`."""
+    """A WHERE over `adjustments`: one of the user's saved at or after its source's time (`nightly`, `check_in`,
+    `_PACE_CHANGE` or `_NIGHTLY_COACH`), compared as UTC ISO text, like `created_at`."""
     clauses, params = [], [user_id]
     for source, since in since_by_source.items():
         if source == _PACE_CHANGE:
             clauses.append("(created_at >= ? AND id IN (SELECT adjustment_id FROM pace_changes"
                            " WHERE user_id = ? AND adjustment_id IS NOT NULL))")
             params += [utc_stamp(since), user_id]
+        elif source == _NIGHTLY_COACH:
+            clauses.append(f"(source = 'nightly' AND (used_ai = 1 OR kind IN ({sql_values(PLAIN_MOVE_KINDS)}))"
+                           " AND created_at >= ?)")
+            params.append(utc_stamp(since))
         else:
             clauses.append("(source = ? AND created_at >= ?)")
             params += [source, utc_stamp(since)]
@@ -453,7 +453,12 @@ def _adjusted_since_where(user_id: str, since_by_source: dict[str, datetime]) ->
 
 def _adjustment_saved_since(database: Database, user_id: str, since: datetime, sources: tuple[str, ...]) -> bool:
     """Whether an adjustment from one of `sources` (`_adjusted_since_where`'s) was saved at or after `since`."""
-    where, params = _adjusted_since_where(user_id, dict.fromkeys(sources, since))
+    return _saved_since_any(database, user_id, dict.fromkeys(sources, since))
+
+
+def _saved_since_any(database: Database, user_id: str, since_by_source: dict[str, datetime]) -> bool:
+    """Whether an adjustment from a source in `since_by_source` was saved at or after that source's time."""
+    where, params = _adjusted_since_where(user_id, since_by_source)
     return bool(database.execute(f"SELECT id FROM adjustments WHERE {where} LIMIT 1", params))
 
 
@@ -478,11 +483,23 @@ def not_adjusted_tonight_guard(user_id: str, now: datetime) -> tuple[str, tuple]
     return _fails_if_adjusted_since(user_id, dict.fromkeys(_DAYTIME_SOURCES, _melbourne_midnight(now)))
 
 
-def nightly_not_adjusted_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
-    """The first statement of a nightly save's batch (the coach's or plain code's): it rolls the batch back when the
-    nightly check already saved an adjustment since Melbourne midnight of `now`'s day (a rerun, or two at once), or a
-    check-in or pace change saved one since `now` (taken before the save read the week)."""
-    return _fails_if_adjusted_since(user_id, {"nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now})
+def nightly_not_adjusted_guard(user_id: str, now: datetime, coach: bool = False) -> tuple[str, tuple]:
+    """The first statement of a nightly save's batch: it rolls the batch back when the nightly check already saved an
+    adjustment since Melbourne midnight of `now`'s day (a rerun, or two at once), or a check-in or pace change saved
+    one since `now` (taken before the save read the week). With `coach` (the nightly coach's save), only the coach's
+    own change and a plain-code move of today's run count from the nightly check (`_NIGHTLY_COACH`), not the
+    plain-code ease saved before it was asked."""
+    return _fails_if_adjusted_since(user_id, _nightly_save_conflicts(now, coach))
+
+
+def _nightly_save_conflicts(now: datetime, coach: bool) -> dict[str, datetime]:
+    """What rolls a nightly save back, by source and since when (`nightly_not_adjusted_guard`)."""
+    return {_NIGHTLY_COACH if coach else "nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now}
+
+
+def _coach_adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
+    """Whether the nightly coach already saved a change since midnight (Melbourne) of `now`'s day."""
+    return _adjustment_saved_since(database, user_id, _melbourne_midnight(now), (_NIGHTLY_COACH,))
 
 
 def _melbourne_midnight(now: datetime) -> datetime:
@@ -503,11 +520,12 @@ def nightly_adjusted_tonight(database: Database, user_id: str, now: datetime) ->
 
 def planner_skip_reason(database: Database, user_id: str, now: datetime | None = None) -> str | None:
     """Why tonight's planner call is skipped ('already adjusted tonight' or 'no active plan'), or None. Only the
-    nightly check's own change holds the night: a check-in earlier today doesn't (the coach sees the changed plan).
+    nightly coach's own change or a plain-code move of today's run holds the night: tonight's plain-code ease and a
+    check-in earlier today don't (the coach sees the changed plan).
     A check-in still running doesn't either: it may fail, and the first change saved wins (`adjust_tonight`).
     Read-only."""
     now = now or datetime.now(timezone.utc)
-    if nightly_adjusted_tonight(database, user_id, now):
+    if _coach_adjusted_tonight(database, user_id, now):
         return "already adjusted tonight"
     if read_active_plan(database, user_id) is None:
         return "no active plan"
@@ -524,8 +542,10 @@ class AdjustmentOutcome:
 
 
 def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
-                   client=None, now: datetime | None = None) -> AdjustmentOutcome:
+                   client=None, now: datetime | None = None, eased_until: date | None = None) -> AdjustmentOutcome:
     """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
+    `eased_until`: the last day tonight's plain-code change eased after a skip or a long break; the coach is held to
+    keep it easy.
 
     Skips (ok) when tonight was already adjusted or there's no active plan, and also when, while the coach answered,
     the plan was paused, a run it changes is no longer planned (she skipped or moved it), or she added a strength day
@@ -539,7 +559,7 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     if skip:
         return AdjustmentOutcome(True, "skipped", skipped_reason=skip)
     try:
-        situation = build_situation(database, user_id, today, comparison)
+        situation = build_situation(database, user_id, today, comparison, eased_until=eased_until)
     except Exception as error:  # the database read: the type only, its text may hold connection details
         return AdjustmentOutcome(False, "situation_error", error_type=type(error).__name__)
     if situation is None:
@@ -547,17 +567,13 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     result = adjust_plan(creds, situation, client)
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
-    asked_on_break = "return_from_break" in situation  # once per resume: a valid "no change" isn't asked again
     # A check-in or pace change can save while the coach answers (minutes): the first one saved wins. `now` was taken
     # before build_situation read the week (and is cut to the second like created_at), so a check-in saved in that same
     # second counts as a mid-answer conflict: the cautious choice. A check-in from earlier today doesn't.
-    def adjusted_meanwhile() -> bool:
-        return nightly_adjusted_tonight(database, user_id, now) or _adjustment_saved_since(
-            database, user_id, now, _DAYTIME_SOURCES)
+    def adjusted_meanwhile() -> bool:  # what the save's guard checks, read first to say why
+        return _saved_since_any(database, user_id, _nightly_save_conflicts(now, coach=True))
 
     if adjusted_meanwhile():
-        if asked_on_break:
-            mark_break_coach_asked(database, user_id, now)
         return AdjustmentOutcome(True, "skipped", skipped_reason="already adjusted tonight")
     plan = read_active_plan(database, user_id)
     if plan is None:
@@ -567,15 +583,11 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
                                    situation["strength_days"])
     except (sqlite3.IntegrityError, TursoSqlError):  # rolled back: a save meanwhile or her edit, else a real failure
         if adjusted_meanwhile():  # a check-in saved between the check above and this save
-            if asked_on_break:
-                mark_break_coach_asked(database, user_id, now)
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         if plan_changed_meanwhile(database, user_id, plan["id"], result["adjustment"]["changes"], today.isoformat(),
                                   situation):
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise
-    if asked_on_break:
-        mark_break_coach_asked(database, user_id, now)
     return AdjustmentOutcome(True, "ok", changes)
 
 

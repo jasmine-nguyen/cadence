@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend.recovery_signals import has_session_to_ease, read_daily_signals, save_daily_signals, summarise_recovery
+from backend.recovery_signals import read_daily_signals, save_daily_signals, summarise_recovery
 from tests.support.core_rows import new_user
 
 FIRST_SAVE = datetime(2026, 12, 3, 22, 0, tzinfo=timezone.utc)
@@ -108,17 +108,6 @@ def test_recovery_is_poor_on_any_one_sign_and_a_missing_value_is_never_a_sign(da
     summary = summarise_recovery(days, TODAY)
 
     assert (summary["poor"], summary["signs"], summary["easy_days"]) == (bool(signs), signs, 3)
-
-
-@pytest.mark.parametrize("workout, eases", [
-    ({"session_type": "intervals"}, True), ({"session_type": "fartlek"}, True),
-    ({"session_type": "benchmark"}, True), ({"session_type": "long_easy_run"}, True),
-    ({"session_type": None, "type": "long"}, True),  # an older row with only its database type
-    ({"session_type": "easy_run"}, False), ({"session_type": "walk_run"}, False),
-    ({"session_type": "strides"}, False), ({"session_type": "strength"}, False), ({"session_type": "rest"}, False),
-])
-def test_hard_sessions_benchmarks_and_long_runs_are_what_poor_recovery_eases(workout, eases):
-    assert has_session_to_ease([{"session_type": "easy_run"}, workout]) is eases
 
 
 def test_the_saved_days_read_back_oldest_first_within_the_dates_asked(backend_db):

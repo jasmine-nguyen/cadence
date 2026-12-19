@@ -21,9 +21,10 @@ const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncin
  * Her answers as `POST /plan/generate`'s body. Blank numbers stay undefined, so JSON leaves them out (heart rate:
  * both or neither);
  * "3+" is already 3. Her goal date (null: the goal's default length); the strength days she chose (0 if unset) and
- * their session length (30 min if unset). Also `POST /plan/estimate`'s body.
+ * their session length (30 min if unset); `runsOnly` (no Speediance login) sends 0 strength days but keeps her choice
+ * in the store, so connecting Speediance later in onboarding brings it back. Also `POST /plan/estimate`'s body.
  */
-export function planGenerationRequest(onboarding: OnboardingState): PlanGenerationStart {
+export function planGenerationRequest(onboarding: OnboardingState, runsOnly = false): PlanGenerationStart {
   const { profile, background, goal } = onboarding;
   return {
     profile: {
@@ -44,7 +45,7 @@ export function planGenerationRequest(onboarding: OnboardingState): PlanGenerati
     goal: {
       type: goal.type,
       runDays: goal.runDaysPerWeek,
-      strengthDays: goal.strengthDaysPerWeek ?? 0,
+      strengthDays: runsOnly ? 0 : goal.strengthDaysPerWeek ?? 0,
       strengthSessionMinutes: goal.strengthSessionMinutes ?? DEFAULT_STRENGTH_SESSION_MINUTES,
       progression: goal.progression ?? DEFAULT_PROGRESSION,
       maxRunMin: goal.maxRunMin ?? null,
@@ -121,8 +122,9 @@ export type PlanGenerationState =
 /**
  * Starts building her plan once, then follows the build every 2s until it's done or failed.
  * A build already running is just followed; `retry` starts again (or picks the running one back up).
+ * `runsOnly`: she has no Speediance login, so the build asks for no strength days.
  */
-export function usePlanGeneration() {
+export function usePlanGeneration(runsOnly = false) {
   const { onboarding, setOnboarding, signOut } = useStore();
   const [state, setState] = useState<PlanGenerationState>('starting');
   const [step, setStep] = useState<PlanGenerationStep>('analysing');
@@ -149,7 +151,7 @@ export function usePlanGeneration() {
     setUnreachable(false);
     setWatchSynced(undefined);
     try {
-      const reply = await startWithoutStaleDate(planGenerationRequest(onboarding), () =>
+      const reply = await startWithoutStaleDate(planGenerationRequest(onboarding, runsOnly), () =>
         setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, targetDate: undefined } })),
       );
       if (!mounted.current) return;
@@ -159,12 +161,13 @@ export function usePlanGeneration() {
       if (!mounted.current) return;
       if (e instanceof ServerError && e.code === 'already building') setState('running');
       else if (e instanceof ServerError && e.code === 'plan exists') setState('planExists');
-      else if (e instanceof ServerError && e.code === 'accounts not connected') setState('accountsMissing');
+      else if (e instanceof ServerError && (e.code === 'accounts not connected' || e.code === 'gym not connected'))
+        setState('accountsMissing');
       else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
       else if (e instanceof ServerError && e.code === 'pace change running') setState('paceChangeRunning');
       else await refused(e);
     }
-  }, [onboarding, refused, setOnboarding]);
+  }, [onboarding, runsOnly, refused, setOnboarding]);
 
   useEffect(() => {
     mounted.current = true;

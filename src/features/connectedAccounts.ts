@@ -1,4 +1,4 @@
-import { ServerError, type AccountConnection, type AccountService } from '@/api/server';
+import { ServerError, type AccountConnection, type AccountsReply, type AccountService } from '@/api/server';
 
 export const SERVICE_NAMES: Record<AccountService, string> = { coros: 'COROS', speediance: 'Speediance' };
 
@@ -25,4 +25,12 @@ export function accountErrorMessage(service: AccountService, error: unknown): st
 /** A Settings row's value. */
 export function connectionLabel(account: AccountConnection): string {
   return account.connected ? 'Connected' : 'Not connected';
+}
+
+/**
+ * Onboarding step 4's rule: COROS alone is enough to build a plan; without Speediance (no Gym Monster) the plan is
+ * runs only (the build is sent 0 strength days, as the server refuses strength days without a Speediance login).
+ */
+export function onboardingAccountsState(accounts: AccountsReply | null): { canBuild: boolean; runsOnly: boolean } {
+  return { canBuild: !!accounts?.coros.connected, runsOnly: !!accounts && !accounts.speediance.connected };
 }

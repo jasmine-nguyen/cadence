@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { View, Animated, Easing, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import Svg, { Circle } from 'react-native-svg';
 import { Button, ErrorBanner, Screen, ScreenScroll, SERVER_ERROR, ServerLoadState, Text } from '@/components';
 import { Zap, CheckDisc } from '@/components/icons';
@@ -82,7 +82,9 @@ function PulseItem({ label }: { label: string }) {
 export default function Generating() {
   const router = useRouter();
   const { onboarding, activateNewPlan, loadToday } = useStore();
-  const { state, step, unreachable, watchSynced, retry } = usePlanGeneration();
+  // Set by onboarding step 4 when Speediance isn't connected: the build asks for no strength days.
+  const { runsOnly } = useLocalSearchParams<{ runsOnly?: string }>();
+  const { state, step, unreachable, watchSynced, retry } = usePlanGeneration(runsOnly === '1');
   const goal = onboarding.goal.type ?? '5k';
   const runDays = onboarding.goal.runDaysPerWeek ?? 4;
   const steps = planChecklist(runDays, watchSynced);
@@ -140,7 +142,7 @@ export default function Generating() {
                 }
               : {
                   title: 'Connect your accounts first',
-                  message: 'Cadence needs your COROS and Speediance logins before it builds your plan.',
+                  message: 'Cadence needs your COROS login (and Speediance for strength days) before it builds your plan.',
                   action: { label: 'Connect accounts', onPress: () => router.replace('/onboarding/accounts') },
                 }
           }
