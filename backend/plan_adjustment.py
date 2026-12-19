@@ -418,7 +418,7 @@ def apply_adjustment(database: Database, user_id: str, plan_id: str, adjustment:
     Returns each change's {action, kind, from_date, date}."""
     statements = adjustment_statements(database, user_id, plan_id, adjustment, now, today, seen_strength_days)
     if statements:
-        database.batch([_coach_not_adjusted_guard(user_id, now), *statements])
+        database.batch([nightly_not_adjusted_guard(user_id, now, coach=True), *statements])
     return [{key: change[key] for key in ("action", "kind", "from_date", "date")} for change in adjustment["changes"]]
 
 
@@ -476,18 +476,14 @@ def not_adjusted_tonight_guard(user_id: str, now: datetime) -> tuple[str, tuple]
     return _fails_if_adjusted_since(user_id, dict.fromkeys(_DAYTIME_SOURCES, _melbourne_midnight(now)))
 
 
-def nightly_not_adjusted_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
-    """The first statement of a nightly save's batch (the coach's or plain code's): it rolls the batch back when the
-    nightly check already saved an adjustment since Melbourne midnight of `now`'s day (a rerun, or two at once), or a
-    check-in or pace change saved one since `now` (taken before the save read the week)."""
-    return _fails_if_adjusted_since(user_id, {"nightly": _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now})
-
-
-def _coach_not_adjusted_guard(user_id: str, now: datetime) -> tuple[str, tuple]:
-    """`nightly_not_adjusted_guard` for the nightly coach's save: only the coach's own change since Melbourne midnight
-    and a plain-code move of today's run count (`_NIGHTLY_COACH`), not the plain-code ease saved before it was asked."""
-    return _fails_if_adjusted_since(user_id, {_NIGHTLY_COACH: _melbourne_midnight(now), "check_in": now,
-                                              _PACE_CHANGE: now})
+def nightly_not_adjusted_guard(user_id: str, now: datetime, coach: bool = False) -> tuple[str, tuple]:
+    """The first statement of a nightly save's batch: it rolls the batch back when the nightly check already saved an
+    adjustment since Melbourne midnight of `now`'s day (a rerun, or two at once), or a check-in or pace change saved
+    one since `now` (taken before the save read the week). With `coach` (the nightly coach's save), only the coach's
+    own change and a plain-code move of today's run count from the nightly check (`_NIGHTLY_COACH`), not the
+    plain-code ease saved before it was asked."""
+    nightly = _NIGHTLY_COACH if coach else "nightly"
+    return _fails_if_adjusted_since(user_id, {nightly: _melbourne_midnight(now), "check_in": now, _PACE_CHANGE: now})
 
 
 def _coach_adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
