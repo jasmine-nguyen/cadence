@@ -54,6 +54,8 @@ function onboardingFromMe(me: Me, prev: OnboardingState): OnboardingState {
       weight: profile.weight ?? me.weightKg ?? undefined,
       height: profile.height ?? me.heightCm ?? undefined,
       sex: profile.sex ?? (me.sex as Sex | null) ?? undefined,
+      lthr: profile.lthr ?? me.lthrBpm ?? undefined,
+      maxHr: profile.maxHr ?? me.maxHrBpm ?? undefined,
     },
     background: {
       ability: me.runningBackground ?? background.ability,

@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
-import { TextField, SegmentedControl, FieldLabel } from '@/components';
+import { TextField, SegmentedControl, FieldLabel, Text } from '@/components';
+import { HeartRateFields } from '@/features/HeartRateFields';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { AGE_RANGE, PROFILE_NUMBER_MAX, profileNumber } from '@/features/onboarding/planGeneration';
+import { HEART_RATE_NOTE, heartRateValues } from '@/state/heartRate';
 import { useStore } from '@/state/store';
 import { Sex } from '@/state/types';
 import { spacing } from '@/theme';
@@ -56,6 +58,37 @@ function NumberField({
   );
 }
 
+/**
+ * Her threshold and max heart rate. Keeps both typed texts; the profile holds the pair only while it's valid, so a
+ * blank or half-typed pair is left out of the build (her saved values stay).
+ */
+function HeartRateBoxes() {
+  const { onboarding, setOnboarding } = useStore();
+  const [texts, setTexts] = useState(() => ({
+    lthr: String(onboarding.profile.lthr ?? ''),
+    maxHr: String(onboarding.profile.maxHr ?? ''),
+  }));
+  return (
+    <View>
+      <HeartRateFields
+        lthr={texts.lthr}
+        maxHr={texts.maxHr}
+        onChange={(lthr, maxHr) => {
+          setTexts({ lthr, maxHr });
+          const pair = heartRateValues(lthr, maxHr);
+          setOnboarding((prev) => ({
+            ...prev,
+            profile: { ...prev.profile, lthr: pair?.lthrBpm, maxHr: pair?.maxHrBpm },
+          }));
+        }}
+      />
+      <Text variant="meta" color="textMuted" style={styles.note}>
+        {HEART_RATE_NOTE}
+      </Text>
+    </View>
+  );
+}
+
 /** Onboarding · Step 1 — About you. All fields optional. */
 export default function OnboardingStep1() {
   const router = useRouter();
@@ -88,6 +121,8 @@ export default function OnboardingStep1() {
             }
           />
         </View>
+
+        <HeartRateBoxes />
       </View>
     </OnboardingChrome>
   );
@@ -97,4 +132,5 @@ const styles = StyleSheet.create({
   fields: { gap: spacing.lg },
   twoUp: { flexDirection: 'row', gap: 14 },
   half: { flex: 1 },
+  note: { marginTop: 8 },
 });

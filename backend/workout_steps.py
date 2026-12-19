@@ -14,6 +14,19 @@ _HARD_LOW_LTHR_SHARE, _HARD_HIGH_MAX_HR_SHARE = 0.97, 0.96
 # A max HR barely above LTHR (the database allows max = LTHR + 1) would put 96% of it at or under hard's low; hard's top
 # is then its low + this, which stays at or under LTHR (so under her max) for every LTHR the database allows.
 _HARD_MIN_WIDTH_BPM = 3
+# The database's ranges (migration 0023), checked before a save so a bad value is a 400, never a failed write. The
+# app's step 1 and Settings sheet use the same numbers (src/state/heartRate.ts).
+LTHR_RANGE_BPM = (100, 220)
+MAX_HR_RANGE_BPM = (120, 230)
+
+
+def valid_heart_rate_pair(lthr: object, max_hr: object) -> bool:
+    """True for both None (effort targets) or two whole bpm in range with max above threshold; bools and floats
+    are refused."""
+    if lthr is None and max_hr is None:
+        return True
+    return (type(lthr) is int and type(max_hr) is int and LTHR_RANGE_BPM[0] <= lthr <= LTHR_RANGE_BPM[1]
+            and MAX_HR_RANGE_BPM[0] <= max_hr <= MAX_HR_RANGE_BPM[1] and max_hr > lthr)
 
 
 def read_heart_rate(database: Database, user_id: str) -> dict | None:

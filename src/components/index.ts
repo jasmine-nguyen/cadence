@@ -9,7 +9,7 @@ export { Card } from './Card';
 export { Chip } from './Chip';
 export { OptionCard } from './OptionCard';
 export { SegmentedControl } from './SegmentedControl';
-export { TextField, ValueField, SelectRow, FieldLabel } from './TextField';
+export { TextField, ValueField, SelectRow, FieldLabel, FieldError } from './TextField';
 export { CodeInput } from './CodeInput';
 export { ProgressRing } from './ProgressRing';
 export { SegmentedProgress } from './SegmentedProgress';

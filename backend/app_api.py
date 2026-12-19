@@ -33,6 +33,7 @@ from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_workout, mark_workout_done, skip_workout
+from backend.workout_steps import valid_heart_rate_pair
 
 def _no_plan_generation_starter(run_id: str) -> None:
     raise RuntimeError("no plan generation starter")
@@ -100,7 +101,8 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
     row = database.execute(
         "SELECT id, email, timezone, units, reminder_on, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
-        " running_background, runs_per_week_now, injuries_json, coros_synced_at FROM users WHERE id = ?",
+        " running_background, runs_per_week_now, injuries_json, coros_synced_at, lthr_bpm, max_hr_bpm FROM users"
+        " WHERE id = ?",
         (user_id,),
     )[0]
     return {
@@ -119,15 +121,31 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "runsPerWeekNow": row["runs_per_week_now"],
         "injuries": json.loads(row["injuries_json"]) if row["injuries_json"] else None,
         "corosSyncedAt": row["coros_synced_at"],
+        "lthrBpm": row["lthr_bpm"],
+        "maxHrBpm": row["max_hr_bpm"],
     }
 
 
 # The only settings `PATCH /me` may change: reply key → column. Column names come from here, never the request.
-_SETTINGS_COLUMNS = {"units": "units", "reminderTime": "reminder_time", "shoeThresholdKm": "shoe_threshold_km"}
+_SETTINGS_COLUMNS = {"units": "units", "reminderTime": "reminder_time", "shoeThresholdKm": "shoe_threshold_km",
+                     "lthrBpm": "lthr_bpm", "maxHrBpm": "max_hr_bpm"}
+# Heart rate is saved only as a pair (checked together: the database wants max above threshold), in `PATCH /me` and
+# the plan build's profile alike.
+_HEART_RATE_KEYS = ("lthrBpm", "maxHrBpm")
 _REMINDER_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")  # ASCII digits only: \d takes any script's
 
 
+def _valid_heart_rate(change: dict) -> bool:
+    """No heart-rate key, or both as a valid pair (`valid_heart_rate_pair`)."""
+    present = [key in change for key in _HEART_RATE_KEYS]
+    if not any(present):
+        return True
+    return all(present) and valid_heart_rate_pair(*(change[key] for key in _HEART_RATE_KEYS))
+
+
 def _valid_setting(key: str, value: Any) -> bool:
+    if key in _HEART_RATE_KEYS:  # checked as a pair by `_valid_heart_rate`
+        return True
     if key == "units":
         return value in ("km", "mi")
     if key == "reminderTime":  # None turns the reminder off
@@ -137,12 +155,16 @@ def _valid_setting(key: str, value: Any) -> bool:
 
 
 def update_me(database: Database, request: Request) -> Response:
-    """Save the given settings (units, reminder time, shoe threshold) and reply with the profile."""
+    """Save the given settings (units, reminder time, shoe threshold, heart rate) and reply with the profile.
+
+    Heart rate comes as a pair, `lthrBpm` and `maxHrBpm`: two whole bpm, or both null to go back to effort targets.
+    """
     change = request.body
     if (
         not isinstance(change, dict)
         or not change
         or any(key not in _SETTINGS_COLUMNS or not _valid_setting(key, value) for key, value in change.items())
+        or not _valid_heart_rate(change)
     ):
         return Response(400, {"error": "bad settings"})  # fixed text: never echo the input
     if not database.execute("SELECT id FROM users WHERE id = ?", (request.user_id,)):
@@ -454,16 +476,17 @@ def _valid_profile(profile: dict) -> bool:
         value = profile.get(key)
         if value is not None and not (type(value) in (int, float) and 0 < value <= 1000):  # also NaN and Infinity
             return False
-    return sex is None or sex in _SEXES
+    return (sex is None or sex in _SEXES) and _valid_heart_rate(profile)
 
 
 def post_plan_generate(database: Database, request: Request) -> Response:
     """Start a new plan from her onboarding answers: save them on her profile and start the background build.
 
-    Body: {profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries},
+    Body: {profile: {age, weightKg, heightCm, sex, lthrBpm, maxHrBpm}, background: {ability, runsPerWeekNow, injuries},
     goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}} (progression habit | balanced |
     goal_date, else balanced; maxRunMin a whole 20-180, or null/left out for no cap; targetDate YYYY-MM-DD from the
-    plan's start up to 26 weeks on, or null/left out for the goal's default length). Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
+    plan's start up to 26 weeks on, or null/left out for the goal's default length). Heart rate is a pair as in
+    `PATCH /me`; left out, her saved values stay. Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
     Refused (nothing started) with 409 until COROS is connected (`accounts not connected`), when strength days are
     asked for without a Speediance login (`gym not connected`: a runs-only plan needs none), when a plan exists or a
     build is already running. Errors never echo input.
@@ -498,11 +521,14 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     run_id = plan_generation_runs.start_run(database, user_id, goal, now)
     if run_id is None:
         return Response(409, {"error": "already building"})
+    # Heart rate is both keys or neither (`_valid_profile`); left out, her saved values stay.
+    heart_rate = (profile["lthrBpm"], profile["maxHrBpm"]) if "lthrBpm" in profile else ()
     database.execute(  # only once the build is ours: a refused start leaves her profile as it was
         "UPDATE users SET age = ?, weight_kg = ?, height_cm = ?, sex = ?, running_background = ?,"
-        " runs_per_week_now = ?, injuries_json = ? WHERE id = ?",
+        " runs_per_week_now = ?, injuries_json = ?" + (", lthr_bpm = ?, max_hr_bpm = ?" if heart_rate else "")
+        + " WHERE id = ?",
         (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
-         goal["runs_per_week_now"], json.dumps(goal["injuries"]), user_id),
+         goal["runs_per_week_now"], json.dumps(goal["injuries"]), *heart_rate, user_id),
     )
     try:
         request.start_plan_generation(run_id)
