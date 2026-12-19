@@ -148,6 +148,20 @@ def test_only_tomorrows_planned_day_on_her_active_plan_is_ever_sent(
     assert _pushes(database, user_id) == []
 
 
+def test_a_runs_only_plan_with_no_speediance_login_never_calls_the_tool_and_never_fails_the_night(
+    backend_db, monkeypatch, tmp_path
+):
+    # No Gym Monster: no strength days and no SPEEDIANCE_* keys in her creds.
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id, _ = seed_user_with_plan(database, {"day": "2026-12-06"}, start_date="2026-11-30")
+    cli = FakeSpeedianceCli(stdout="null")
+
+    assert push_strength_workouts(database, {}, user_id, TODAY, run=cli) == []
+    assert mark_done_from_machine(database, {}, user_id, TODAY, run=cli) == []
+    assert cli.calls == []
+
+
 def test_an_upper_core_day_is_named_for_its_focus():
     assert [push_name(date(2026, 12, 6), "upper_core", version) for version in (1, 3)] == [
         "Cadence · 2026-12-06 · Upper/Core", "Cadence · 2026-12-06 · Upper/Core · v3"]

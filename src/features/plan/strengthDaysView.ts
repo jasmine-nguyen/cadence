@@ -21,6 +21,7 @@ export function strengthChangeNote(change: StrengthChange, sessionMinutes: numbe
 
 const REFUSALS: Record<string, string> = {
   no_active_plan: 'Resume your plan first, then change your strength days.',
+  gym_not_connected: 'Connect your Gym Monster in Settings → Connected accounts first.',
 };
 
 /** Why the server refused a strength days change (its 409 `code`), in plain words. */

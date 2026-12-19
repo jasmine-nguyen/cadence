@@ -11,6 +11,7 @@ and Claude.
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from backend.account_logins import gym_login_missing
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
@@ -132,7 +133,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     match, saved in one batch.
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
-    leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `plan_building`,
+    leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `gym_not_connected` (strength
+    days without a Speediance login; 0 is always allowed), `plan_building`,
     `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
     New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the
     plan with her time zone and its refusals, its runs and strength days, and the save (which also reads
@@ -151,6 +153,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
         raise StrengthDaysError("bad_count") from None
     if session_minutes is not None and not is_session_minutes(session_minutes):
         raise StrengthDaysError("bad_minutes")
+    if gym_login_missing(plan["connected_services"], strength_days):
+        raise StrengthDaysError("gym_not_connected")
     if code := busy_plan_refusal(plan):
         raise StrengthDaysError(code)
 

@@ -86,6 +86,22 @@ def connected_services(database: Database, user_id: str) -> dict[str, str]:
     return {row["service"]: row["connected_at"] for row in rows}
 
 
+# Which services `user_id` (the one parameter) has a login stored for, as one SQL value (comma-separated, NULL for
+# none), so a caller's existing read can carry it; `services_from_sql` reads it back.
+CONNECTED_SERVICES_SQL = "(SELECT group_concat(service) FROM account_logins WHERE user_id = ?)"
+
+
+def services_from_sql(value: str | None) -> frozenset[str]:
+    """`CONNECTED_SERVICES_SQL`'s value as a set of service names."""
+    return frozenset(value.split(",")) if value else frozenset()
+
+
+def gym_login_missing(connected, strength_days: int) -> bool:
+    """Whether `strength_days` need a Speediance login that `connected` (her stored services) lacks: strength
+    workouts go to the GM2, so a person without one gets runs only (0 strength days is always fine)."""
+    return strength_days > 0 and "speediance" not in connected
+
+
 def user_credentials(database: Database, secrets: dict, user_id: str) -> dict:
     """`secrets` with the COROS and Speediance email, password and region replaced by `user_id`'s stored logins.
 
