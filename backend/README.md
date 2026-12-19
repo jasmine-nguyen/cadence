@@ -134,7 +134,7 @@ off her shortlist sends nothing and fails the night after the sync like a failed
 after it was sent (even back to an earlier one), the new one goes as the next version (`… · v2`, `… · v3`)
 and the night prints `strength: <old name> needs removing in the Speediance app` (there's no delete
 command), or `may need removing` when that old send didn't finish as `sent`. A failed send fails the night
-after the sync (`run_nightly: strength push failed (exit N)`, so the alarm emails). When the tool certainly
+after the sync (`run_nightly: strength push failed (exit N)`, so the failure email says why). When the tool certainly
 created nothing (refused login 2, usage 64, bad plan 65, config 78, or the tool not found, 127) its record
 is deleted, so a rerun that evening sends it (see below); no later night does: each night sends only
 tomorrow's. Any other failure (exit 1, a timeout, an unreadable reply) may
@@ -148,6 +148,9 @@ then rerun the nightly check after 22:00 and before midnight Melbourne, as below
 `would send …`.
 
 #### Failed strength send: rerun that evening
+
+The failure email says whether a rerun can still send it: on the failed night, "rerun after 22:00 and before
+midnight Melbourne time tonight"; once that day has passed, "too late".
 
 1. Read the logs: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 3h`. Look
    for `run_nightly: strength push failed (exit N)`, then the `nightly run [xxxxxxxx]: failed` line in the same
@@ -542,7 +545,7 @@ and the night still reports the earlier one.
   (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
   (a no-change night asks again; tonight's plain-code ease doesn't count, a plain-code move of today's run does). A failed planner call saves
   nothing, prints `run_nightly: planner failed (status=…)` at once (so a later sync or push failure can't
-  hide it), still syncs the unchanged week, then exits 1 with it so the failure alarm emails.
+  hide it), still syncs the unchanged week, then exits 1 with it so the failure email says why.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
   the planner is never asked: it prints `run_nightly: plan paused since …, no planner call`.
   Holiday runs are listed as extras. On the pause's last day off (`paused_until`, or later
@@ -575,6 +578,21 @@ and the night still reports the earlier one.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
   night lets the run go or moves it in plain code, never adding running time.
+
+### Failure email (`nightly_failure_reasons.py`)
+
+A failed real night (not a practice run) emails why through the alarm's SNS topic
+(`CADENCE_SNS_ALERT_TOPIC_ARN`, set on the Lambda only): `Cadence nightly check failed for user ab12cd34: <reason>.
+<reason>.`, every reason in the order it happened, then the logs command. Reasons come only from the fixed list in
+`Reason` (secret, database, no COROS login stored, no single user, weekly split, stopped before the watch sync,
+Sunday coach, COROS sync, COROS write, a strength send that reached nothing or may have reached the GM2, no
+exercises for tomorrow, an exercise off her shortlist, unexpected error), with at most an error's type name, a stage
+name or the planner's status code: never health data, logins, emails, the coach's reply or error text. A person is
+named by the first 8 characters of their id. A strength send that can be rerun says until when (see "Failed
+strength send: rerun that evening"). `run_nightly` and `main` only collect the reasons (`FailureReport`);
+`handler.handler` sends the email, then ends the invocation without an error so the alarm doesn't email too. If the
+email can't go out (`nightly run [ab12cd34]: alert not sent (TypeName)`), the invocation fails and the
+`cadence-nightly-errors` alarm emails instead, as it does for a crash or a time-out.
 
 ### Practice run
 
@@ -1190,7 +1208,7 @@ nightly check fails the night (see Nightly check). The nightly adjustment and
 check-in calls wait at most 240 s each, a call and its retry share 300 s, and the SDK never retries, so the calls
 plus the COROS sync and GM2 push fit in the 900s Lambda. A timeout, 429, 5xx or
 connection error is an `api_error` (no retry): the night still syncs the
-unchanged week and fails, so the alarm emails.
+unchanged week and fails, so the failure email says why.
 
 ## Plan adjustment preview
 

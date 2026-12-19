@@ -97,13 +97,13 @@ def test_tomorrows_workout_is_not_sent_again_after_its_send_failed(backend_db, m
 
 
 # A gym day the plan build left without exercises (or with one off her shortlist) can't be sent: the night fails like
-# a failed send, so the alarm emails and the days can be refilled. A practice run only says so.
-@pytest.mark.parametrize("plan_json, reason", [
-    (None, "no exercises for tomorrow"),
-    (_off_shortlist_workout(), "an exercise isn't on the shortlist"),
+# a failed send, so the failure email says why and the days can be refilled. A practice run only says so.
+@pytest.mark.parametrize("plan_json, reason, kind", [
+    (None, "no exercises for tomorrow", "no_exercises"),
+    (_off_shortlist_workout(), "an exercise isn't on the shortlist", "off_shortlist"),
 ], ids=["no exercises", "an exercise off her shortlist"])
 def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_send_and_sends_nothing(
-    backend_db, monkeypatch, tmp_path, plan_json, reason
+    backend_db, monkeypatch, tmp_path, plan_json, reason, kind
 ):
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
@@ -113,8 +113,9 @@ def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_
 
     assert push_strength_workouts(database, CREDS, user_id, TODAY, dry_run=True, run=cli) == [
         f"strength: not sent: {reason}"]
-    with pytest.raises(StrengthPushError, match=rf"^strength push failed \({reason}\)$"):
+    with pytest.raises(StrengthPushError, match=rf"^strength push failed \({reason}\)$") as error_info:
         push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+    assert (error_info.value.kind, error_info.value.rerunnable) == (kind, True)  # the failure email says rerun
     assert cli.calls == []
     assert _pushes(database, user_id) == []
 
@@ -315,8 +316,9 @@ def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_a_rerun_the_same
         monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tmp_path / "missing")
         monkeypatch.setenv("PATH", str(tmp_path / "empty"))
 
-    with pytest.raises(StrengthPushError, match=rf"^strength push failed \(exit {returncode or 127}\)$"):
+    with pytest.raises(StrengthPushError, match=rf"^strength push failed \(exit {returncode or 127}\)$") as error_info:
         push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(returncode=returncode or 0))
+    assert error_info.value.rerunnable  # the failure email says rerun tonight
     assert _pushes(database, user_id) == []
 
     install_fake_tool(monkeypatch, tmp_path)
@@ -380,9 +382,10 @@ def test_a_send_that_may_have_reached_the_machine_stays_failed_and_is_never_sent
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database)
 
-    with pytest.raises(StrengthPushError):
+    with pytest.raises(StrengthPushError) as error_info:
         push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
 
+    assert not error_info.value.rerunnable  # the failure email says check the Speediance app instead
     assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "failed")]
     retry = FakeSpeedianceCli(stdout="null")
     assert push_strength_workouts(database, CREDS, user_id, TODAY, run=retry) == [

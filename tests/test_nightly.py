@@ -832,6 +832,42 @@ def test_cli_a_failed_planner_outranks_a_failed_strength_push_and_the_push_is_st
     assert _strength_pushes(database, user_id) == [(name, "failed")]
 
 
+@pytest.mark.parametrize("watch_or_coach", ["watch sync", "coach"])
+def test_a_failed_night_reports_every_reason_in_order_and_a_strength_send_that_created_nothing_as_rerunnable(
+    backend_db, monkeypatch, capsys, tmp_path, watch_or_coach
+):
+    # The failure email says why: every failure, not just the one raised, from the fixed reason list.
+    import anthropic
+
+    from backend.nightly import CorosSyncError, PlannerError, run_nightly
+    from backend.nightly_failure_reasons import FailureReport, Reason
+    from tests.support.fake_speediance_cli import install_fake_tool
+
+    database = backend_db[0]
+    if watch_or_coach == "coach":
+        user_id, plan_id, coros = _missed_today_and_a_run_in_three_days(database, monkeypatch)
+        client = FakeClient(text=json.dumps(dict(sample_adjustment(), no_change=True)))  # breaks the rules twice
+        monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
+        expected = ([Reason.PLANNER, Reason.STRENGTH_SEND_RERUNNABLE], PlannerError)
+    else:
+        user_id, plan_id = _a_run_in_two_days(database)
+        coros, client = FakeCorosCalendar(), None
+        expected = ([Reason.COROS_SYNC, Reason.STRENGTH_SEND_RERUNNABLE], CorosSyncError)
+    _a_legs_day_tomorrow(database, user_id, plan_id)
+    coros.install(monkeypatch)
+    if watch_or_coach == "watch sync":
+        _fail_the_calendar_week_read(monkeypatch)
+    install_fake_tool(monkeypatch, tmp_path, script="exit 2\n")  # refused before anything reached the GM2
+    report = FailureReport(user_id=user_id)
+
+    with pytest.raises(expected[1]):  # the error raised (and so the log's error line) is unchanged
+        run_nightly(database, CREDS, user_id, melbourne_today(), client=client, report=report)
+
+    assert [reason for reason, _detail in report.reasons] == expected[0]
+    for _reason, detail in report.reasons:
+        assert CREDS["COROS_PASSWORD"] not in (detail or "")
+
+
 @pytest.mark.parametrize("machine_script, expected", [
     ("echo '[{\"title\": \"%s\", \"date\": \"2026-01-01\"}]'\n", "done"),
     ("exit 1\n", "planned"),

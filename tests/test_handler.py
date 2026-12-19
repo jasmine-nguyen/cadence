@@ -34,8 +34,6 @@ CHECK_IN = "/check" + "-in"
 def _install_fake_lambda(monkeypatch, fail_for=lambda payload: False) -> list[dict]:
     """Fake `boto3.client("lambda")` (Secrets Manager stays faked as before): returns the list each `invoke`'s
     keyword arguments are appended to. An invoke whose payload `fail_for` accepts raises after being recorded."""
-    fake_boto3 = sys.modules["boto3"]
-    secrets_client = fake_boto3.client
     invokes = []
 
     class FakeLambda:
@@ -44,12 +42,18 @@ def _install_fake_lambda(monkeypatch, fail_for=lambda payload: False) -> list[di
             if fail_for(json.loads(kwargs["Payload"])):
                 raise RuntimeError("TooManyRequestsException")
 
-    monkeypatch.setattr(
-        fake_boto3, "client", lambda service, *a, **k: FakeLambda() if service == "lambda" else secrets_client(service))
+    _route_boto3_client(monkeypatch, "lambda", FakeLambda())
     return invokes
 
 
-def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_error(
+def _route_boto3_client(monkeypatch, service: str, fake) -> None:
+    """Make `boto3.client(service)` return `fake`; every other service keeps its earlier fake (Secrets Manager)."""
+    fake_boto3 = sys.modules["boto3"]
+    earlier = fake_boto3.client
+    monkeypatch.setattr(fake_boto3, "client", lambda name, *a, **k: fake if name == service else earlier(name))
+
+
+def test_each_invocation_re_reads_the_secret_and_a_failed_run_emails_why(
     backend_db, monkeypatch, capsys
 ):
     database = backend_db[0]
@@ -81,14 +85,16 @@ def test_each_invocation_re_reads_the_secret_and_a_failed_run_raises_a_fixed_err
     assert len(calls) == 2
     assert runs == [user_id, user_id]
 
-    with pytest.raises(RuntimeError) as error_info:
-        handler({}, None)
+    monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
+    publishes = _install_fake_sns(monkeypatch)
+    assert handler({}, None) == {"status": "failed"}  # the failure email went out
 
     out, err = capsys.readouterr()
     assert len(calls) == 3
-    assert str(error_info.value) == "nightly run failed"
     assert err.strip().splitlines() == ["error: run_nightly: logins key missing", "nightly run: failed"]
-    shown = out + err + str(error_info.value)
+    [publish] = publishes
+    assert publish["Message"].startswith(f"Cadence nightly check failed for user {user_id[:8]}: unexpected error")
+    shown = out + err + publish["Subject"] + publish["Message"]
     for value in (COROS_CREDS["COROS_EMAIL"], COROS_CREDS["COROS_PASSWORD"], leftover_password):
         assert value not in shown
 
@@ -128,23 +134,70 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
         assert leaked not in last_line
 
 
-def test_a_secret_that_cannot_be_read_still_logs_the_failed_line_and_raises_the_fixed_error(monkeypatch, capsys):
-    # [A3] e.g. the secret has no value yet after `terraform apply`: the log must still say the run failed.
+def _install_fake_sns(monkeypatch, fail=False) -> list[dict]:
+    """Fake `boto3.client("sns")` (Secrets Manager stays faked as before): returns the list each `publish`'s keyword
+    arguments are appended to. With `fail`, a publish raises after being recorded."""
+    publishes = []
+
+    class FakeSns:
+        def publish(self, **kwargs):
+            publishes.append(kwargs)
+            if fail:
+                raise RuntimeError("AuthorizationErrorException")
+            return {"MessageId": "m-1"}
+
+    _route_boto3_client(monkeypatch, "sns", FakeSns())
+    return publishes
+
+
+ALERT_TOPIC = "arn:aws:sns:ap-southeast-2:123456789012:cadence-nightly-alerts"
+
+
+def test_a_failed_night_emails_why_once_and_only_an_unsent_email_or_a_practice_run_fails_the_invocation(
+    monkeypatch, capsys
+):
+    # e.g. the secret has no value yet after `terraform apply`: the email says why, naming her by the short id only.
     fake_secrets_manager.install(monkeypatch, error=RuntimeError("ResourceNotFoundException"))
+    monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
+    publishes = _install_fake_sns(monkeypatch)
+    event = {"source": "schedule", "user_id": "ab12cd34-5678-person"}
 
     from backend.handler import handler
 
-    with pytest.raises(RuntimeError, match="^nightly run failed$"):
-        handler({}, None)
+    assert handler(event, None) == {"status": "failed"}  # one email: the alarm doesn't fire as well
 
-    err = capsys.readouterr().err
-    assert err.strip().splitlines() == ["error: run_nightly: could not read secret", "nightly run: failed"]
-    assert "ResourceNotFoundException" not in err
+    [publish] = publishes
+    assert publish["TopicArn"] == ALERT_TOPIC
+    assert publish["Subject"] == "Cadence nightly check failed [ab12cd34]"
+    assert publish["Message"].startswith("Cadence nightly check failed for user ab12cd34: couldn't read the secret")
+    out, err = capsys.readouterr()
+    assert err.strip().splitlines() == ["error: run_nightly: could not read secret", "nightly run [ab12cd34]: failed"]
+    assert out.strip().splitlines()[-1] == "nightly run [ab12cd34]: alert sent"
+    for leaked in ("ResourceNotFoundException", "ab12cd34-5678-person"):
+        assert leaked not in publish["Subject"] + publish["Message"] + out + err
+
+    # The email can't go out (refused, or no topic set): the fixed error makes the alarm email instead.
+    for broken in ("publish refused", "no topic"):
+        if broken == "no topic":
+            monkeypatch.delenv("CADENCE_SNS_ALERT_TOPIC_ARN")
+            publishes = _install_fake_sns(monkeypatch)
+        else:
+            publishes = _install_fake_sns(monkeypatch, fail=True)
+        with pytest.raises(RuntimeError, match="^nightly run failed$"):
+            handler(event, None)
+        assert capsys.readouterr().out.strip().splitlines()[-1].startswith("nightly run [ab12cd34]: alert not sent (")
+
+    # A practice run is manual: she sees why on screen, so it emails nothing and still fails as before.
+    monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
+    publishes = _install_fake_sns(monkeypatch)
+    with pytest.raises(RuntimeError, match="^nightly run failed$"):
+        handler({"practice_run": True}, None)
+    assert publishes == []
 
 
 def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
     # [A4] main() exiting 0 gives no result to summarise; the run still reads as ok.
-    def exit_cleanly(argv=None):
+    def exit_cleanly(argv=None, report=None):
         raise SystemExit(0)
 
     monkeypatch.setattr(nightly, "main", exit_cleanly)
@@ -184,7 +237,7 @@ def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_say
 ):
     seen = []
 
-    def fake_main(argv=None):
+    def fake_main(argv=None, report=None):
         seen.append(argv)
         return nightly.NightlyResult(DayComparison([], []), False, None)
 
@@ -201,8 +254,8 @@ def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_say
 
 
 def test_a_failed_practice_run_still_fails_the_invocation_and_logs_it_as_a_practice_run(monkeypatch, capsys):
-    # [A7] The alarm still emails, and the log tells Jas it was only a practice run.
-    def failing_main(argv=None):
+    # [A7] The alarm emails (a practice run sends no failure email), and the log says it was only a practice run.
+    def failing_main(argv=None, report=None):
         raise SystemExit(1)
 
     monkeypatch.setattr(nightly, "main", failing_main)
@@ -245,11 +298,14 @@ def test_each_scheduled_night_runs_for_its_own_person_with_their_logins_and_a_mi
             f"nightly run [{uid[:8]}]: ok · 0 completed, 0 partial, 0 missed, 0 extra; planner not needed")
     assert runs == [(first, STORED_LOGIN_KEYS["COROS_EMAIL"]), (second, COROS_CREDS["COROS_EMAIL"])]
 
-    with pytest.raises(RuntimeError, match="^nightly run failed$"):
-        handler({"source": "schedule", "user_id": unconnected}, None)
+    monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", "arn:aws:sns:ap-southeast-2:123456789012:cadence-alerts")
+    publishes = _install_fake_sns(monkeypatch)
+    assert handler({"source": "schedule", "user_id": unconnected}, None) == {"status": "failed"}
 
     out, err = capsys.readouterr()
-    shown += out + err
+    [publish] = publishes
+    assert publish["Message"].startswith(f"Cadence nightly check failed for user {unconnected[:8]}: no COROS login stored.")
+    shown += out + err + publish["Subject"] + publish["Message"]
     assert err.strip().splitlines()[-2:] == [
         "error: run_nightly: COROS credentials missing", f"nightly run [{unconnected[:8]}]: failed"]
     assert len(runs) == 2  # the unconnected person's night never started

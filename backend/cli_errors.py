@@ -2,7 +2,7 @@
 
 import sqlite3
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import NoReturn
@@ -45,16 +45,23 @@ class CliStage:
 
 
 @contextmanager
-def cli_failures(safe_errors: tuple[type[Exception], ...] = (), prefix: str = "") -> Iterator[CliStage]:
+def cli_failures(safe_errors: tuple[type[Exception], ...] = (), prefix: str = "",
+                 on_error: Callable[[Exception, str], None] | None = None) -> Iterator[CliStage]:
     """Turn errors into fixed `error: …` exits. Set the yielded stage's `name` as the tool moves on.
 
     `safe_errors` are the tool's own errors whose text holds no secrets: their message is shown.
     `prefix` starts every message, e.g. `run_nightly: `.
     Read the secret inside the block: any SecretsError shows `could not read secret`.
+    `on_error` is called with the error and the stage's name before the exit.
     """
     stage = CliStage()
     try:
-        yield stage
+        try:
+            yield stage
+        except Exception as error:
+            if on_error is not None:
+                on_error(error, stage.name)
+            raise
     except (TursoError, sqlite3.Error):
         fail(f"{prefix}database request failed")
     except CorosWriteError:
