@@ -491,6 +491,14 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 2. [ ] **Onboarding.** Step 1 shows the two optional boxes with the hint on where to find the numbers.
 3. [ ] **A new person.** An invited person who enters values gets heart-rate targets on their watch with their first plan.
 
+## Cadence without a Gym Monster (CAD-143, PR #218)
+
+1. [ ] **Onboarding, COROS only.** Step 4 with only COROS connected lets her continue and says the plan will be runs only; step 3 shows the Gym Monster line. The plan builds with no strength days.
+2. [ ] **Onboarding, both.** With COROS and Speediance connected, the build still has strength days as before.
+3. [ ] **Strength pill.** With no Speediance login, adding strength days says the gym isn't connected. Connect Speediance in Settings, then the same change works.
+4. [ ] **Duo outer screen.** Steps 3 and 4 and the Strength sheet lay out on the iPhone Duo outer screen.
+5. [ ] **CloudWatch.** A runs-only person's night exits 0 (no alarm email).
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
