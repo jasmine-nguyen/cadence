@@ -412,3 +412,35 @@ def test_a_moved_copy_the_nightly_check_eases_counts_once_on_a_day_an_earlier_ap
 
     # Monday's missed 30 min + Friday's 20 min; the eased copy on Wednesday is Monday's run again.
     assert (level["week_total_min"], level["week_total_run_min"]) == (50, 50)
+
+
+@pytest.mark.parametrize("app_row_at, copy_flagged", [
+    ("2026-11-14T03:00:00+00:00", True),  # the app's Wednesday run left the day before the missed-run move
+    ("2026-11-17T23:30:00.250000+00:00", False),  # the app moved a run there after the move, and the ease took it over
+], ids=["app_row_before_the_move", "app_row_after_the_move"])
+def test_a_moved_copys_eased_row_follows_when_rows_were_saved_not_the_order_they_were_written_in(
+        backend_db, app_row_at, copy_flagged):
+    """[A11] Real saves carry their own times (app changes with microseconds, nightly ones to the second). Rows are
+    written here newest first, so only their saved times say whether the app's Wednesday row came before the move."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    app, move, ease = new_id(), new_id(), new_id()
+    database.batch([
+        *[("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+           " VALUES (?, ?, ?, ?, ?, 'Changed', 0, ?)", (adjustment_id, user_id, plan_id, source, kind, at))
+          for adjustment_id, source, kind, at in (
+              (ease, "nightly", "fatigue", "2026-11-18T11:00:00+00:00"), (app, "app_edit", "reschedule", app_row_at),
+              (move, "nightly", "missed", "2026-11-17T11:00:00+00:00"))],
+        workout_row(user_id, plan_id, day="2026-11-18", workout_id="eased", adjustment_id=ease,
+                    planned_duration_s=1800, created_at="2026-11-18T11:00:00+00:00"),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=app,
+                    planned_duration_s=1800, created_at=app_row_at),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=move,
+                    planned_duration_s=1800, created_at="2026-11-17T11:00:00+00:00"),
+        workout_row(user_id, plan_id, day="2026-11-16", status="missed", planned_duration_s=1800),
+    ])
+
+    [eased_run] = [row for row in read_plan_workouts(database, user_id, plan_id, "2026-11-16", "2026-11-22")
+                   if row["id"] == "eased"]
+
+    assert bool(eased_run["moved_copy"]) is copy_flagged
