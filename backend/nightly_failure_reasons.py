@@ -11,18 +11,19 @@ from datetime import date, datetime
 from enum import Enum
 
 from backend.account_logins import AccountLoginsError
-from backend.cli_errors import CliError
+from backend.cli_errors import CliError, CorosLoginMissingError, NoSingleUserError
 from backend.coros_client import MELBOURNE, CorosWriteError
 from backend.db import TursoError
+from backend.plan_pause import NIGHTLY_CHECK_HOUR
 from backend.secrets import SecretsError
-from backend.strength_pushes import StrengthPushError
+from backend.strength_pushes import NOTHING_CREATED_EXITS, RERUN_FIXES_EXITS, StrengthPushError
 from backend.weekly_split import WeeklySplitError
 
 LOGS_COMMAND = "aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 1h"
 
 
 class Reason(Enum):
-    SECRET = "couldn't read the secret"
+    SECRET = "could not read secret"  # the same words as the log's `error:` line
     DATABASE = "database request failed"
     COROS_LOGIN_MISSING = "no COROS login stored"
     NO_SINGLE_USER = "no user named and more than one person"
@@ -81,15 +82,16 @@ def reason_for(error: Exception, stage_name: str | None) -> tuple[Reason, str | 
             return Reason.STRENGTH_NO_EXERCISES, None
         if error.kind == "off_shortlist":
             return Reason.STRENGTH_OFF_SHORTLIST, None
-        if error.rerunnable:
+        if error.exit_code in RERUN_FIXES_EXITS:
             return Reason.STRENGTH_SEND_RERUNNABLE, None
-        return (Reason.STRENGTH_SEND_NEEDS_FIX if error.nothing_created else Reason.STRENGTH_SEND_UNSURE), None
+        if error.exit_code in NOTHING_CREATED_EXITS:
+            return Reason.STRENGTH_SEND_NEEDS_FIX, None
+        return Reason.STRENGTH_SEND_UNSURE, None
+    if isinstance(error, CorosLoginMissingError):
+        return Reason.COROS_LOGIN_MISSING, None
+    if isinstance(error, NoSingleUserError):
+        return Reason.NO_SINGLE_USER, None
     if isinstance(error, (CliError, AccountLoginsError)):
-        text = str(error)  # matched only: never copied into the email
-        if text == "COROS credentials missing":
-            return Reason.COROS_LOGIN_MISSING, None
-        if text.startswith("expected exactly one user"):
-            return Reason.NO_SINGLE_USER, None
         return Reason.UNEXPECTED, type(error).__name__
     if stage_name == "COROS read":
         return Reason.STOPPED_BEFORE_SYNC, type(error).__name__
@@ -99,14 +101,15 @@ def reason_for(error: Exception, stage_name: str | None) -> tuple[Reason, str | 
 def alarm_message(short_id: str | None, reasons: list[tuple[Reason, str | None]], night: date | None,
                   now: datetime) -> tuple[str, str]:
     """The failure email's subject and body. A strength send that can still go says until when, on the night only."""
-    who = f"user {short_id}" if short_id else "the only user"
-    subject = f"Cadence nightly check failed [{short_id}]" if short_id else "Cadence nightly check failed"
+    who, subject = "the only user", "Cadence nightly check failed"
+    if short_id:
+        who, subject = f"user {short_id}", f"{subject} [{short_id}]"
     parts = [reason.value + (f" ({detail})" if detail else "") for reason, detail in reasons]
     lines = [f"Cadence nightly check failed for {who}: {'. '.join(parts)}."]
     if any(reason in RERUNNABLE for reason, _ in reasons):
         if night is not None and now.astimezone(MELBOURNE).date() == night:
-            lines.append("Tomorrow's strength workout can still go: rerun after 22:00 and before midnight Melbourne"
-                         " time tonight (steps: backend/README.md, 'Failed strength send: rerun that evening').")
+            lines.append(f"Tomorrow's strength workout can still go: rerun after {NIGHTLY_CHECK_HOUR}:00 and before"
+                         " midnight Melbourne time tonight (steps: backend/README.md, 'Failed strength send: rerun that evening').")
         else:
             lines.append("Too late to rerun for that strength workout: it won't reach the GM2 on its own.")
     lines.append(f"Logs: {LOGS_COMMAND}")

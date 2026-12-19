@@ -169,7 +169,7 @@ def test_a_failed_night_emails_why_once_and_only_an_unsent_email_or_a_practice_r
     [publish] = publishes
     assert publish["TopicArn"] == ALERT_TOPIC
     assert publish["Subject"] == "Cadence nightly check failed [ab12cd34]"
-    assert publish["Message"].startswith("Cadence nightly check failed for user ab12cd34: couldn't read the secret")
+    assert publish["Message"].startswith("Cadence nightly check failed for user ab12cd34: could not read secret")
     out, err = capsys.readouterr()
     assert err.strip().splitlines() == ["error: run_nightly: could not read secret", "nightly run [ab12cd34]: failed"]
     assert out.strip().splitlines()[-1] == "nightly run [ab12cd34]: alert sent"

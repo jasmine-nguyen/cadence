@@ -33,15 +33,13 @@ MACHINE_READ_TIMEOUT_S = 45  # part of the night's 900 s budget (`workout_planne
 class StrengthPushError(Exception):
     """Sending a strength workout to the GM2 failed. Fixed text and the exit code only.
 
-    `kind`: `no_exercises`, `off_shortlist` or `send`. `nothing_created`: nothing reached the GM2 and no record was
-    kept. `rerunnable`: a rerun that evening (before midnight Melbourne) can send it, once she's filled the exercises
-    or reconnected Speediance; off the shortlist, or a send exit outside `RERUN_FIXES_EXITS`, needs a code fix."""
+    `kind`: `no_exercises`, `off_shortlist` (nothing sent) or `send` (with the tool's `exit_code`, None when unknown;
+    `NOTHING_CREATED_EXITS` and `RERUN_FIXES_EXITS` say what a rerun that evening can do)."""
 
-    def __init__(self, message: str, kind: str = "send", rerunnable: bool = False, nothing_created: bool = False):
+    def __init__(self, message: str, kind: str = "send", exit_code: int | None = None):
         super().__init__(message)
         self.kind = kind
-        self.rerunnable = rerunnable
-        self.nothing_created = nothing_created
+        self.exit_code = exit_code
 
 
 def push_name(day: date, focus: str, version: int = 1) -> str:
@@ -82,8 +80,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     if unsendable and dry_run:
         return [f"strength: not sent: {unsendable}"]
     if unsendable:  # fails the night like a failed send, so the failure email says why
-        raise StrengthPushError(f"strength push failed ({unsendable})", kind, rerunnable=kind == "no_exercises",
-                                nothing_created=True)
+        raise StrengthPushError(f"strength push failed ({unsendable})", kind)
 
     workout_hash = content_hash(json.loads(row["plan_json"]))
     earlier = database.execute(
@@ -125,9 +122,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
             database.execute("UPDATE strength_pushes SET status = 'failed', error = ? WHERE id = ?",
                              (str(error), push_id))
         exit_code = "?" if error.exit_code is None else error.exit_code
-        raise StrengthPushError(f"strength push failed (exit {exit_code})",
-                                rerunnable=error.exit_code in RERUN_FIXES_EXITS,
-                                nothing_created=error.exit_code in NOTHING_CREATED_EXITS) from None
+        raise StrengthPushError(f"strength push failed (exit {exit_code})", exit_code=error.exit_code) from None
     database.execute("UPDATE strength_pushes SET status = 'sent' WHERE id = ?", (push_id,))
     return [*lines, f"sent {name}"]
 

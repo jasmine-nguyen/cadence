@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from backend.account_logins import AccountLoginsError
-from backend.cli_errors import CliError
+from backend.cli_errors import CorosLoginMissingError, NoSingleUserError
 from backend.coros_client import MELBOURNE, CorosWriteError
 from backend.db import TursoError
 from backend.nightly import CorosSyncError, PlannerError
@@ -31,16 +31,16 @@ def _sync_error():
     (_sync_error(), "COROS read", (Reason.COROS_SYNC, "TimeoutError")),
     (PlannerError("planner failed (status=invalid)"), "planner", (Reason.PLANNER, None)),
     (WeeklySplitError(SECRET_TEXT), "COROS read", (Reason.WEEKLY_SPLIT, None)),
-    (StrengthPushError("x", "no_exercises", rerunnable=True, nothing_created=True), "strength push",
+    (StrengthPushError("x", "no_exercises"), "strength push",
      (Reason.STRENGTH_NO_EXERCISES, None)),
-    (StrengthPushError("x", "off_shortlist", nothing_created=True), "strength push",
+    (StrengthPushError("x", "off_shortlist"), "strength push",
      (Reason.STRENGTH_OFF_SHORTLIST, None)),
-    (StrengthPushError("x", rerunnable=True, nothing_created=True), "strength push",
+    (StrengthPushError("x", exit_code=2), "strength push",
      (Reason.STRENGTH_SEND_RERUNNABLE, None)),
-    (StrengthPushError("x", nothing_created=True), "strength push", (Reason.STRENGTH_SEND_NEEDS_FIX, None)),
-    (StrengthPushError("x"), "strength push", (Reason.STRENGTH_SEND_UNSURE, None)),
-    (CliError("COROS credentials missing"), "database", (Reason.COROS_LOGIN_MISSING, None)),
-    (CliError("expected exactly one user"), "database", (Reason.NO_SINGLE_USER, None)),
+    (StrengthPushError("x", exit_code=65), "strength push", (Reason.STRENGTH_SEND_NEEDS_FIX, None)),
+    (StrengthPushError("x", exit_code=1), "strength push", (Reason.STRENGTH_SEND_UNSURE, None)),
+    (CorosLoginMissingError("COROS credentials missing"), "database", (Reason.COROS_LOGIN_MISSING, None)),
+    (NoSingleUserError("expected exactly one user"), "database", (Reason.NO_SINGLE_USER, None)),
     (AccountLoginsError("logins key missing"), "database", (Reason.UNEXPECTED, "AccountLoginsError")),
     (RuntimeError(SECRET_TEXT), "COROS read", (Reason.STOPPED_BEFORE_SYNC, "RuntimeError")),
     (RuntimeError(SECRET_TEXT), "planner", (Reason.UNEXPECTED, "planner · RuntimeError")),

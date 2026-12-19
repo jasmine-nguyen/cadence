@@ -109,9 +109,9 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     `practice`: print "would …" lines instead of saving, resuming, asking the planner or writing to COROS.
     `report` collects every failure's fixed reason as it's caught, for the failure email (what's raised is unchanged).
     """
-    report = report if report is not None else FailureReport()
+    stage = stage or CliStage(name="COROS read")
+    report = report or FailureReport()
     report.night = today
-    step = "COROS read"
     split = read_weekly_split(database, user_id)
     if split is None:
         print("weekly split: no active plan")
@@ -182,9 +182,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             _preview_planner(database, user_id)
         elif result.needs_planner:
             print("run_nightly: planner needed")
-            step = "planner"
-            if stage is not None:
-                stage.name = step
+            stage.name = "planner"
             planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result,
                                               eased_until)
             if planner_failure:
@@ -193,7 +191,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         if practice:
             raise
         first_failure = error
-        report.add(*reason_for(error, step))
+        report.add(*reason_for(error, stage.name))
     sync_failure = None
     if first_failure is None:  # after a failed read or save there's no checked week to sync
         try:
@@ -202,22 +200,19 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             sync_failure = error
             report.add(*reason_for(error, "COROS sync"))
     failure = first_failure or sync_failure  # the first to fail is the one reported
-    failed_stage = stage.name if stage is not None else None
-    if stage is not None:
-        stage.name = "strength push"
+    failed_stage = stage.name
+    stage.name = "strength push"
     try:
         push_failure = _push_strength(database, creds, user_id, today, practice)
     except Exception as error:
         if failure is None:
             raise
         print(f"run_nightly: strength push failed ({type(error).__name__})")  # its text may hold her details
-        report.add(*reason_for(error, "strength push"))
-    else:
-        if push_failure:
-            report.add(*reason_for(push_failure, "strength push"))
+        push_failure = error
+    if push_failure:
+        report.add(*reason_for(push_failure, "strength push"))
     if failure is not None:  # the watch first: it's what she runs from
-        if stage is not None:
-            stage.name = failed_stage  # main names the step that failed, not the push
+        stage.name = failed_stage  # main names the step that failed, not the push
         raise failure
     if planner_failure:
         raise PlannerError(f"planner failed (status={planner_failure})")
@@ -321,18 +316,21 @@ def main(argv: list[str] | None = None, report: FailureReport | None = None) -> 
     args = parser.parse_args(argv)
     if args.practice:
         print(PRACTICE_BANNER)
-    report = report if report is not None else FailureReport()
-    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError, StrengthPushError), prefix="run_nightly: ",
-                      on_error=lambda error, stage_name: report.add(*reason_for(error, stage_name))
-                      ) as stage:  # none holds secrets
-        secrets = get_secrets()
-        database = connect(secrets)
-        print(f"database: {backend_name(database)}")
-        user_id = report.user_id = resolve_user_id(database, args.user_id, hint=None)
-        creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
-        stage.name = "COROS read"
-        return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,
-                           practice=args.practice, report=report)
+    report = report or FailureReport()
+    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError, StrengthPushError),
+                      prefix="run_nightly: ") as stage:  # none holds secrets
+        try:
+            secrets = get_secrets()
+            database = connect(secrets)
+            print(f"database: {backend_name(database)}")
+            user_id = report.user_id = resolve_user_id(database, args.user_id, hint=None)
+            creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
+            stage.name = "COROS read"
+            return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,
+                               practice=args.practice, report=report)
+        except Exception as error:  # the email's reason; cli_failures still prints the fixed line and exits
+            report.add(*reason_for(error, stage.name))
+            raise
 
 
 if __name__ == "__main__":
