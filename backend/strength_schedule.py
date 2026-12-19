@@ -11,6 +11,7 @@ and Claude.
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from backend.account_logins import gym_login_missing
 from backend.db import Database, TursoSqlError
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
@@ -152,7 +153,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
         raise StrengthDaysError("bad_count") from None
     if session_minutes is not None and not is_session_minutes(session_minutes):
         raise StrengthDaysError("bad_minutes")
-    if strength_days > 0 and not plan["speediance_connected"]:
+    if gym_login_missing(plan["connected_services"], strength_days):
         raise StrengthDaysError("gym_not_connected")
     if code := busy_plan_refusal(plan):
         raise StrengthDaysError(code)

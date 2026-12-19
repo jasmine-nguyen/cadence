@@ -29,14 +29,13 @@ beforeEach(() => {
   mockState = 'failed';
   mockParams = {};
   mockRetry.mockClear();
-  mockUsePlanGeneration.mockClear();
+  mockUsePlanGeneration.mockReset().mockImplementation(() => ({
+    state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry,
+  }));
 });
 jest.mock('@/features/onboarding/planGeneration', () => ({
   ...jest.requireActual('@/features/onboarding/planGeneration'),
-  usePlanGeneration: (...args: unknown[]) => {
-    mockUsePlanGeneration(...args);
-    return { state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry };
-  },
+  usePlanGeneration: (...args: unknown[]) => mockUsePlanGeneration(...args),
 }));
 
 function renderGenerating(): TestRenderer.ReactTestRenderer {
@@ -82,6 +81,5 @@ test.each([
 ])('Generating opened with %j builds runs only: %s', (params, runsOnly) => {
   mockParams = params;
   renderGenerating();
-  expect(mockUsePlanGeneration).toHaveBeenCalled();
-  expect(mockUsePlanGeneration.mock.calls.every(([arg]) => arg === runsOnly)).toBe(true);
+  expect(mockUsePlanGeneration).toHaveBeenLastCalledWith(runsOnly);
 });

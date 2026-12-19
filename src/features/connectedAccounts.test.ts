@@ -1,5 +1,6 @@
 import { ServerError } from '@/api/server';
 import { accountErrorMessage, connectionLabel, onboardingAccountsState } from '@/features/connectedAccounts';
+import { CONNECTED as on, NOT_CONNECTED as off } from '@/test-support/server';
 
 // A failed login save (PUT /me/accounts/{service}) shows a message in the sheet, named for the service.
 test.each([
@@ -22,17 +23,15 @@ test.each([
 });
 
 test.each([
-  [{ connected: true, connectedAt: '2026-12-05T09:00:00+00:00' }, 'Connected'],
-  [{ connected: false, connectedAt: null }, 'Not connected'],
+  [on, 'Connected'],
+  [off, 'Not connected'],
 ])('a Settings row for %j reads %s', (account, label) => {
   expect(connectionLabel(account)).toBe(label);
 });
 
 // Onboarding step 4: COROS alone builds a plan; without Speediance (no Gym Monster) it's runs only.
-const on = { connected: true, connectedAt: '2026-12-05T09:00:00+00:00' };
-const off = { connected: false, connectedAt: null };
 test.each([
-  ['not loaded yet', null, { canBuild: false, runsOnly: true }],
+  ['not loaded yet', null, { canBuild: false, runsOnly: false }],
   ['nothing connected', { coros: off, speediance: off }, { canBuild: false, runsOnly: true }],
   ['only Speediance', { coros: off, speediance: on }, { canBuild: false, runsOnly: false }],
   ['only COROS', { coros: on, speediance: off }, { canBuild: true, runsOnly: true }],

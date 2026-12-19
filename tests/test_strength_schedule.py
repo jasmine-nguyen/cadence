@@ -35,10 +35,14 @@ def _run_days():
     return [(start + timedelta(days=offset)).isoformat() for start in WEEK_STARTS for offset in range(1, 5)]
 
 
+def _runs():
+    """A run on each of `_run_days`: week 1 done, the rest planned."""
+    return [{"day": day, "status": "done" if day < "2026-12-07" else "planned"} for day in _run_days()]
+
+
 def _seed(database):
-    runs = [{"day": day, "status": "done" if day < "2026-12-07" else "planned"} for day in _run_days()]
-    user_id, plan_id = _seed_gym_owner(database, *runs, start_date="2026-11-30", weeks_total=4,
-                                           strength_days_per_week=1)
+    user_id, plan_id = _seed_gym_owner(database, *_runs(), start_date="2026-11-30", weeks_total=4,
+                                       strength_days_per_week=1)
     database.batch([
         strength_workout_row(user_id, plan_id, day="2026-12-05", focus="upper_core", title=UPPER, status="done"),
         strength_workout_row(user_id, plan_id, day="2026-12-07", focus="upper_core", title=UPPER),  # before Tue 8
@@ -274,7 +278,7 @@ def _seed_with_workouts(database, upper_core=True):
     """A two-week plan (30 Nov to 13 Dec) with runs on Fri 11 and Sat 12 only, so a change to 2 a week adds a leg day
     and an upper/core day to week 2; its earlier strength days hold saved workouts (`saved_strength_workout_rows`)."""
     user_id, plan_id = _seed_gym_owner(database, {"day": "2026-12-11"}, {"day": "2026-12-12"},
-                                           start_date="2026-11-30", weeks_total=2)
+                                       start_date="2026-11-30", weeks_total=2)
     database.batch(saved_strength_workout_rows(user_id, plan_id, upper_core))
     return user_id, plan_id
 
@@ -469,7 +473,7 @@ def test_weeks_a_goal_date_move_adds_get_her_strength_days_away_from_its_runs_wi
         backend_db, strength_days, expected):
     database = backend_db[0]
     user_id, plan_id = _seed_gym_owner(database, start_date="2026-11-30", weeks_total=4,
-                                           strength_days_per_week=strength_days)
+                                       strength_days_per_week=strength_days)
     database.batch(saved_strength_workout_rows(user_id, plan_id))
     plan = read_active_plan(database, user_id)
 
@@ -486,8 +490,7 @@ def test_weeks_a_goal_date_move_adds_get_her_strength_days_away_from_its_runs_wi
 def test_strength_days_without_her_own_speediance_login_are_refused_but_none_is_always_allowed(backend_db):
     # [A3] No Gym Monster: another person's Speediance login (a partner on the same GM2) doesn't count as hers.
     database = backend_db[0]
-    runs = [{"day": day, "status": "done" if day < "2026-12-07" else "planned"} for day in _run_days()]
-    user_id, plan_id = seed_user_with_plan(database, *runs, start_date="2026-11-30", weeks_total=4)
+    user_id, plan_id = seed_user_with_plan(database, *_runs(), start_date="2026-11-30", weeks_total=4)
     store_login(database, new_user(database), "speediance", STORED_SPEEDIANCE)
 
     for session_minutes in (None, 20):

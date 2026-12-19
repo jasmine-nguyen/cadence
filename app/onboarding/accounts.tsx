@@ -27,7 +27,7 @@ export default function OnboardingAccounts() {
   const accounts = useServerData(fetchAccounts);
   const [open, setOpen] = useState<AccountService | null>(null);
   const { canBuild, runsOnly } = onboardingAccountsState(accounts.data);
-  const strengthDropped = !!accounts.data && runsOnly && (onboarding.goal.strengthDaysPerWeek ?? 0) > 0;
+  const strengthDropped = runsOnly && (onboarding.goal.strengthDaysPerWeek ?? 0) > 0;
 
   return (
     <OnboardingChrome

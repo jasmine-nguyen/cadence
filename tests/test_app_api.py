@@ -28,7 +28,7 @@ from tests.support.database import CountingDatabase
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
-from tests.support.plan_goals import ONBOARDING_BODY
+from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH
 from tests.support.strength_replies import sample_strength_workout
 
 JAS_EMAIL = "jas@example.test"
@@ -2592,7 +2592,6 @@ def test_a_runs_only_plan_build_needs_only_coros_and_strength_days_also_need_spe
     sub = new_id()
     assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
     started = []
-    with_strength = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "strengthDays": 2}}
 
     def post(body):
         return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
@@ -2604,13 +2603,13 @@ def test_a_runs_only_plan_build_needs_only_coros_and_strength_days_also_need_spe
         assert database.execute("SELECT age, running_background FROM users WHERE id = ?", (sub,)) == [
             {"age": None, "running_background": None}]
 
-    for body in (ONBOARDING_BODY, with_strength):  # nothing connected
+    for body in (ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH):  # nothing connected
         refused = post(body)
         assert (refused.status, refused.body) == (409, {"error": "accounts not connected"}), body["goal"]
         assert_nothing_saved()
 
     store_login(database, sub, "coros", STORED_COROS)
-    no_gym = post(with_strength)
+    no_gym = post(ONBOARDING_BODY_WITH_STRENGTH)
     assert (no_gym.status, no_gym.body) == (409, {"error": "gym not connected"})
     assert_nothing_saved()
 
@@ -2642,7 +2641,7 @@ def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_
     assert database.execute("SELECT id FROM plan_generation_runs") == []
 
 
-def test_a_plan_build_with_strength_days_starts_with_her_own_speediance_login_only(backend_db):
+def test_a_plan_build_ONBOARDING_BODY_WITH_STRENGTH_days_starts_with_her_own_speediance_login_only(backend_db):
     # [A1] A Gym Monster owner keeps her strength days; [A2] a partner's Speediance login doesn't count as hers.
     database = backend_db[0]
     db.apply_migrations(database)
@@ -2652,10 +2651,9 @@ def test_a_plan_build_with_strength_days_starts_with_her_own_speediance_login_on
     store_login(database, sub, "coros", STORED_COROS)
     store_login(database, partner, "speediance", STORED_SPEEDIANCE)
     started = []
-    with_strength = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "strengthDays": 2}}
 
     def post():
-        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), with_strength, INVITED,
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY_WITH_STRENGTH, INVITED,
                               start_plan_generation=started.append)
 
     refused = post()

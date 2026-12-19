@@ -481,12 +481,12 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         return Response(400, {"error": "bad plan settings"})
     if not database.execute("SELECT id FROM users WHERE id = ?", (user_id,)):
         return Response(404, {"error": "no profile"})
-    connected = account_logins.connected_services(database, user_id)
-    if "coros" not in connected:
+    state = read_coach_state(database, user_id, now)
+    if "coros" not in state["connected_services"]:
         return Response(409, {"error": "accounts not connected"})
-    if goal["strength_days"] > 0 and "speediance" not in connected:
+    if account_logins.gym_login_missing(state["connected_services"], goal["strength_days"]):
         return Response(409, {"error": "gym not connected"})
-    jobs = read_coach_state(database, user_id, now)["jobs"]
+    jobs = state["jobs"]
     if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
         return Response(409, {"error": "pace change running"})
     try:

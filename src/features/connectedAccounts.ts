@@ -32,5 +32,5 @@ export function connectionLabel(account: AccountConnection): string {
  * runs only (the build is sent 0 strength days, as the server refuses strength days without a Speediance login).
  */
 export function onboardingAccountsState(accounts: AccountsReply | null): { canBuild: boolean; runsOnly: boolean } {
-  return { canBuild: !!accounts?.coros.connected, runsOnly: !accounts?.speediance.connected };
+  return { canBuild: !!accounts?.coros.connected, runsOnly: !!accounts && !accounts.speediance.connected };
 }
