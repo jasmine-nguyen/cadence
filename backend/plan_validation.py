@@ -379,31 +379,38 @@ def check_new_plan(reply, goal: dict) -> list[str]:
     leg strength, the run cap (`goal.max_run_min`, when set) and `goal.progression`'s weekly rise (the 10% rule;
     habit: the 5% rule, hold weeks and the long-run step, `_habit_problems`). Her runs and strength days just before the start (`goal.held_before_start`,
     when given) count for three run days in a row and leg strength next to a run."""
-    problems = check_shape(reply, NEW_PLAN_JSON_SCHEMA)
-    if problems:
-        return problems
+    return [problem for problems in new_plan_problems_by_rule(reply, goal).values() for problem in problems]
+
+
+def new_plan_problems_by_rule(reply, goal: dict) -> dict[str, list[str]]:
+    """`check_new_plan`'s problems by rule, in its order. The keys are fixed labels, safe to log (a problem's own
+    text quotes minutes and dates); a rule with no problems has an empty list."""
+    shape = check_shape(reply, NEW_PLAN_JSON_SCHEMA)
+    if shape:
+        return {"shape": shape}
     start, target, weeks_total = _date(goal["start_date"]), _date(goal["target_date"]), goal["weeks_total"]
-    if reply["weeks_total"] != weeks_total:
-        problems.append(f"weeks_total is {reply['weeks_total']}; the goal has {weeks_total} weeks")
     workouts = reply["workouts"]
-    problems += _plan_weeks_problems(workouts, reply["weeks"], start=start, first_day=start, last_day=target,
-                                     first_week=1, split={"run_days": goal["run_days"],
-                                                          "strength_days": goal["strength_days"]})
-    problems += _one_per_date_problems(workouts)
     # Held days pair only with the plan's days: a held leg day next to a held run is no problem of this plan.
     held = goal.get("held_before_start", [])
     held_runs = [w for w in held if w["session_type"] != "strength"]
     held_strength = [w for w in held if w["session_type"] == "strength"]
     plan_runs = [w for w in workouts if w["session_type"] != "strength"]
-    problems += _three_runs_in_a_row_problems(workouts + held_runs)
-    problems += _watch_steps_problems(workouts)
-    problems += _hard_session_problems(workouts)
-    problems += _strength_next_to_run_problems(workouts + held_runs)
-    problems += _strength_next_to_run_problems(plan_runs + held_strength)
-
-    problems += _run_cap_problems(workouts, goal.get("max_run_min"))
-    return problems + _weekly_volume_problems(workouts, reply["weeks"], weeks_total,
-                                              goal.get("progression", DEFAULT_PROGRESSION))
+    return {
+        "weeks_total": [f"weeks_total is {reply['weeks_total']}; the goal has {weeks_total} weeks"]
+        if reply["weeks_total"] != weeks_total else [],
+        "plan_weeks": _plan_weeks_problems(workouts, reply["weeks"], start=start, first_day=start, last_day=target,
+                                           first_week=1, split={"run_days": goal["run_days"],
+                                                                "strength_days": goal["strength_days"]}),
+        "one_per_date": _one_per_date_problems(workouts),
+        "three_runs_in_a_row": _three_runs_in_a_row_problems(workouts + held_runs),
+        "watch_steps": _watch_steps_problems(workouts),
+        "hard_sessions": _hard_session_problems(workouts),
+        "strength_next_to_run": _strength_next_to_run_problems(workouts + held_runs)
+        + _strength_next_to_run_problems(plan_runs + held_strength),
+        "run_cap": _run_cap_problems(workouts, goal.get("max_run_min")),
+        "weekly_volume": _weekly_volume_problems(workouts, reply["weeks"], weeks_total,
+                                                 goal.get("progression", DEFAULT_PROGRESSION)),
+    }
 
 
 def _saved_minutes(workout: dict) -> int:

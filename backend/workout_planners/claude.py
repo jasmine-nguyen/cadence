@@ -165,31 +165,51 @@ class ClaudePlanner:
     def _ask_json(self, request: dict, key: str, check, budget_s: float) -> dict:
         """Send the request, decode a JSON object reply and `check` it. A reply that fails is sent back once
         with its problems, if at least MIN_RETRY_S of `budget_s` (both calls' time) is left; the retry waits at most
-        what's left. Returns {ok, status, <key>?, error_type?, problems?, usage}; no <key> unless ok."""
+        what's left. Returns {ok, status, <key>?, error_type?, problems?, usage, attempts}; no <key> unless ok.
+        `attempts` is one {seconds, outcome} per try (whole seconds; outcome `ok`, `malformed`, `invalid` or the
+        call's failed status): safe to log."""
+        attempts = []
+
+        def attempt(sent: dict, started: float):
+            """One try: (status, text, usage, error_type, reply, problems, when it ended)."""
+            status, text, usage, error_type = self._call(sent)
+            reply, problems = None, []
+            if not status:
+                reply, status, problems = self._check_reply(request, text, check)
+            ended = time.monotonic()
+            attempts.append({"seconds": round(ended - started), "outcome": status or "ok"})
+            return status, text, usage, error_type, reply, problems, ended
+
         started = time.monotonic()
-        status, text, usage, error_type = self._call(request)
-        if status:  # refusal, max_tokens and API errors aren't retried: only a bad reply is
-            return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
-        reply, status, problems = self._check_reply(request, text, check)
-        left_s = budget_s - (time.monotonic() - started)
-        if status and left_s >= MIN_RETRY_S:
+        status, text, usage, error_type, reply, problems, ended = attempt(request, started)
+        left_s = budget_s - (ended - started)
+        if status in ("malformed", "invalid") and left_s >= MIN_RETRY_S:  # only a bad reply is retried
             retry = _retry_request(request, text, problems)
             retry["timeout"] = min(request.get("timeout", CLIENT_TIMEOUT_S), left_s)
-            status, text, retry_usage, error_type = self._call(retry)
+            status, text, retry_usage, error_type, reply, problems, _ = attempt(retry, ended)
             usage = _add_usage(usage, retry_usage)
-            if status:
-                return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
-            reply, status, problems = self._check_reply(request, text, check)
-        if status:
-            return {"ok": False, "status": status, "error_type": status, "problems": problems, "usage": usage}
-        return {"ok": True, "status": "ok", key: reply, "usage": usage}
+        if status in ("malformed", "invalid"):
+            return {"ok": False, "status": status, "error_type": status, "problems": problems, "usage": usage,
+                    "attempts": attempts}
+        if status:  # refusal, max_tokens and API errors
+            return {"ok": False, "status": status, "error_type": error_type, "usage": usage, "attempts": attempts}
+        return {"ok": True, "status": "ok", key: reply, "usage": usage, "attempts": attempts}
 
     def generate_plan(self, goal: dict) -> dict:
-        """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage}.
+        """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage, attempts, failed_rules}.
 
-        The plan has passed `plan_validation.check_new_plan`, after at most one retry."""
-        return self._ask_json(self.build_plan_request(goal), "plan",
-                              lambda reply: plan_validation.check_new_plan(reply, goal), CLIENT_TIMEOUT_S)
+        The plan has passed `plan_validation.check_new_plan`, after at most one retry. `failed_rules` holds, per
+        checked reply, the sorted labels of the rules it broke (`plan_validation.new_plan_problems_by_rule`): safe
+        to log, unlike the problems."""
+        failed_rules = []
+
+        def check(reply):
+            by_rule = plan_validation.new_plan_problems_by_rule(reply, goal)
+            failed_rules.append(sorted(rule for rule, problems in by_rule.items() if problems))
+            return [problem for problems in by_rule.values() for problem in problems]
+
+        result = self._ask_json(self.build_plan_request(goal), "plan", check, CLIENT_TIMEOUT_S)
+        return dict(result, failed_rules=failed_rules)
 
     def adjust_plan(self, situation: dict) -> dict:
         """Ask whether tonight's plan needs changing. Returns {ok, status, adjustment?, error_type?, problems?, usage}.

@@ -1,8 +1,9 @@
 """Plan builds started from the app: one `plan_generation_runs` row each, recording the step it's on and how it ended.
 
-Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save) → syncing (COROS). One
-build runs at a time per user (a unique index). A build still running after `STALE_AFTER` has stopped (the worker
-Lambda stops at 15 minutes): it's marked failed, or done with the watch not synced when it stopped while syncing (its
+Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save), then done: the COROS
+sync runs after done, so a new build records no `watch_synced`. One build runs at a time per user (a unique index).
+A build still running after `STALE_AFTER` has stopped (the worker Lambda stops at 15 minutes): it's marked failed.
+A row from before builds ended done first that stopped while `syncing` is marked done with the watch not synced (its
 plan is saved; the nightly check adds the week).
 
 The goal holds age and injuries: it's read by the background build only, never returned or logged.
@@ -26,7 +27,8 @@ def utc_stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-# Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan.
+# Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan
+# (older builds only: a new one ends done before it syncs).
 _STALE_ENDINGS = {
     "plan_generation_runs": "status = CASE WHEN step = 'syncing' THEN 'done' ELSE 'failed' END,"
                             " watch_synced = CASE WHEN step = 'syncing' THEN 0 END",

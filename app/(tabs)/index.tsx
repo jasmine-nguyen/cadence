@@ -70,10 +70,29 @@ function SectionHeader({ temp, condition = 'cloudy' }: { temp?: string; conditio
 /** Title bar for the empty and error states: "Today" + profile, like the other tabs. */
 const simpleHeader = <TabHeader title="Today" right={<User size={24} color={colors.text} strokeWidth={1.7} />} />;
 
-/** The red COROS warning when the last watch sync (UTC ISO, null = never) is out of date; nothing when fresh. */
-function StaleSyncBanner({ syncedAt, onRetry }: { syncedAt: string | null; onRetry: () => void }) {
-  const sync = watchSyncStatus(syncedAt, new Date());
+/**
+ * The red COROS warning when the last watch sync (UTC ISO, null = never) is out of date; nothing when fresh. Just
+ * after a build (`planBuiltAt`) a never-synced watch gets a calm "sending" line instead: the build syncs after done.
+ */
+function StaleSyncBanner({
+  syncedAt,
+  planBuiltAt,
+  onRetry,
+}: {
+  syncedAt: string | null;
+  planBuiltAt: Date | null;
+  onRetry: () => void;
+}) {
+  const sync = watchSyncStatus(syncedAt, new Date(), planBuiltAt);
   if (sync.kind === 'fresh') return null;
+  if (sync.kind === 'sending')
+    return (
+      <View style={styles.bannerTop}>
+        <Text variant="bodySmall" color="textSecondary">
+          {sync.label}
+        </Text>
+      </View>
+    );
   return (
     <View style={styles.bannerTop}>
       <ErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
@@ -95,6 +114,7 @@ export default function Today() {
     celebrationSeen,
     markCelebrationSeen,
     settings,
+    planBuiltAt,
   } = useStore();
   const { resume, busy: resuming } = usePlanPause();
   // Saved as skipped → Today reloads and the strength card goes; closed after a failed try too (it may have saved).
@@ -164,7 +184,9 @@ export default function Today() {
   const errorWorkout = real && !hasPlan ? null : view.workout;
   // Only a real reply with a plan knows the last watch sync; the seed preview never warns.
   const staleSync =
-    real && hasPlan ? <StaleSyncBanner syncedAt={today.corosSyncedAt ?? null} onRetry={loadToday} /> : null;
+    real && hasPlan ? (
+      <StaleSyncBanner syncedAt={today.corosSyncedAt ?? null} planBuiltAt={planBuiltAt} onRetry={loadToday} />
+    ) : null;
 
   if (today === null && !todayLoadFailed) {
     return (

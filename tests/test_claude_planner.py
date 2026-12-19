@@ -5,11 +5,14 @@ coaching rules."""
 import json
 import re
 
+import pytest
+
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
 from backend.workout_planners.claude import ClaudePlanner
 from tests.support.fake_claude_client import FakeClient, install_fake_anthropic, route_real_anthropic, tagged_block
 from tests.support.plan_goals import sample_goal
+from tests.support.plan_replies import plan_with, sample_plan
 
 
 PLAN_GOAL = sample_goal(
@@ -245,7 +248,8 @@ def test_coach_retry_waits_only_for_what_is_left_of_the_budget(monkeypatch):
 
 
 def test_plan_retry_shares_the_client_timeout_so_the_build_fits_its_lambda(monkeypatch):
-    _clock(monkeypatch, 0, 400, 0, claude.CLIENT_TIMEOUT_S - claude.MIN_RETRY_S + 1)
+    # Readings: first call starts, ends; the retry ends; the next plan's call starts, ends.
+    _clock(monkeypatch, 0, 400, 500, 0, claude.CLIENT_TIMEOUT_S - claude.MIN_RETRY_S + 1)
     client = FakeClient(texts=["not json"])
 
     ClaudePlanner(client).generate_plan(PLAN_GOAL)  # the first call took 400 s: the retry gets the last 140 s
@@ -289,3 +293,20 @@ def test_no_prompt_hard_codes_a_heart_rate_figure_or_names_a_person():
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"\d\s*bpm", text, re.IGNORECASE), path.name
         assert "Jas" not in text, path.name
+
+
+# Each try of the plan call is timed with its outcome, and a broken rule is named by its label (safe to log), never
+# by its problem text.
+@pytest.mark.parametrize("client, outcomes, failed_rules", [
+    (FakeClient(text=json.dumps(sample_plan())), ["ok"], [[]]),
+    (FakeClient(texts=[json.dumps(plan_with(weeks_total=9)), json.dumps(sample_plan())]), ["invalid", "ok"],
+     [["weeks_total"], []]),
+    (FakeClient(texts=["not json"]), ["malformed", "malformed"], []),
+    (FakeClient(error=RuntimeError("down")), ["api_error"], []),
+], ids=["ok", "invalid_then_ok", "malformed", "api_error"])
+def test_plan_call_records_each_tries_seconds_outcome_and_broken_rule_labels(client, outcomes, failed_rules):
+    result = ClaudePlanner(client).generate_plan(sample_goal())
+
+    assert [attempt["outcome"] for attempt in result["attempts"]] == outcomes
+    assert all(isinstance(attempt["seconds"], int) for attempt in result["attempts"])
+    assert result["failed_rules"] == failed_rules
