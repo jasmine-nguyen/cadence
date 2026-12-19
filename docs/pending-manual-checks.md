@@ -506,6 +506,13 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 4. [ ] **Note wording.** The note reads right with and without saved values.
 5. [ ] **Typing kept.** Type a value, send the app to the background, come back: the typing is still there.
 
+## The alarm email says why (PR #220)
+
+1. [ ] **Terraform plan.** The PR's plan comment shows one new permission (send to the alarm's topic) and one new setting on the nightly Lambda, nothing else.
+2. [ ] **A real failed night.** After a night that fails (after 22:00), you get exactly one email, it says why, and it holds no private data (no health values, logins or emails; the person is a short id).
+3. [ ] **Practice run.** A failed practice run sends no "why" email.
+4. [ ] **iPhone Mail.** The email reads well on your phone.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
