@@ -9,12 +9,14 @@ export const HEART_RATE_LIMITS = {
   maxHr: { min: 120, max: 230 },
 };
 
+const WHERE_TO_FIND = "From your watch's heart-rate zones.";
+
 /** Where to find the numbers, under the boxes in onboarding and Settings. */
-export const HEART_RATE_NOTE = "From your watch's heart-rate zones. Leave both empty to train by feel.";
+export const HEART_RATE_NOTE = `${WHERE_TO_FIND} Leave both empty to train by feel.`;
 
 /** The note for Settings' sheet: with a pair saved, "leave both empty" would read as keeping them, so it says to clear them. */
 export function heartRateNote(hasSaved: boolean): string {
-  return hasSaved ? "From your watch's heart-rate zones. Clear both boxes to train by feel instead." : HEART_RATE_NOTE;
+  return hasSaved ? `${WHERE_TO_FIND} Clear both boxes to train by feel instead.` : HEART_RATE_NOTE;
 }
 
 export interface HeartRatePair {
@@ -51,14 +53,9 @@ export function heartRateCheck(
   return null;
 }
 
-/** The hint to show under the pair, or null when it can be saved (both blank included). */
-export function heartRateProblem(lthrText: string, maxText: string): string | null {
-  return heartRateCheck(lthrText, maxText)?.message ?? null;
-}
-
-/** The pair to save, null when both are blank, or undefined while `heartRateProblem` has a hint. */
+/** The pair to save, null when both are blank, or undefined while `heartRateCheck` has a hint. */
 export function heartRateValues(lthrText: string, maxText: string): HeartRatePair | null | undefined {
-  if (heartRateProblem(lthrText, maxText) !== null) return undefined;
+  if (heartRateCheck(lthrText, maxText) !== null) return undefined;
   if (!lthrText.trim()) return null;
   return { lthrBpm: Number(lthrText.trim()), maxHrBpm: Number(maxText.trim()) };
 }

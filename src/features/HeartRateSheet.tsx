@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { BottomSheet, Button, SheetDismiss, SheetHeader } from '@/components';
 import { Activity } from '@/components/icons';
@@ -17,23 +17,33 @@ interface HeartRateSheetProps {
 
 /** Her threshold and max heart rate: both, or both empty to train by feel. */
 export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRateSheetProps) {
-  const [texts, setTexts] = useState({ lthr: '', maxHr: '' });
-  // Each opening starts from the latest saved pair; a /me re-read while open never touches her typing.
-  const latest = useRef(current);
-  latest.current = current;
-  const wasVisible = useRef(false);
-  useEffect(() => {
-    if (visible && !wasVisible.current) {
-      const saved = latest.current;
-      setTexts({ lthr: saved ? String(saved.lthrBpm) : '', maxHr: saved ? String(saved.maxHrBpm) : '' });
-    }
-    wasVisible.current = visible;
-  }, [visible]);
+  // Each opening gets a fresh form (even one during the close animation, while `BottomSheet` keeps it mounted).
+  const [wasVisible, setWasVisible] = useState(visible);
+  const [openings, setOpenings] = useState(0);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setOpenings((n) => n + 1);
+  }
+  return (
+    <BottomSheet visible={visible} onDismiss={onDismiss}>
+      <HeartRateForm key={openings} current={current} onDismiss={onDismiss} onSave={onSave} />
+    </BottomSheet>
+  );
+}
 
+/**
+ * The sheet's contents, mounted afresh on each opening: the boxes start from the latest saved pair then, and a /me
+ * re-read while it's open never touches her typing.
+ */
+function HeartRateForm({ current, onDismiss, onSave }: Omit<HeartRateSheetProps, 'visible'>) {
+  const [texts, setTexts] = useState(() => ({
+    lthr: current ? String(current.lthrBpm) : '',
+    maxHr: current ? String(current.maxHrBpm) : '',
+  }));
   const values = heartRateValues(texts.lthr, texts.maxHr);
 
   return (
-    <BottomSheet visible={visible} onDismiss={onDismiss}>
+    <>
       <SheetHeader
         icon={<Activity size={24} color={colors.red} strokeWidth={1.8} />}
         tileColor={alpha.redTile}
@@ -56,7 +66,7 @@ export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRat
         style={styles.cta}
       />
       <SheetDismiss onPress={onDismiss} />
-    </BottomSheet>
+    </>
   );
 }
 

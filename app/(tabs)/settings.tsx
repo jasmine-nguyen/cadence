@@ -61,6 +61,9 @@ export default function SettingsScreen() {
     settings.lthrBpm !== null && settings.maxHrBpm !== null
       ? { lthrBpm: settings.lthrBpm, maxHrBpm: settings.maxHrBpm }
       : null;
+  // Blank until /me has loaded her saved pair (the row is inert till then too).
+  let heartRateLabel = '';
+  if (settingsLoaded) heartRateLabel = heartRate ? `${heartRate.lthrBpm} / ${heartRate.maxHrBpm} bpm` : 'Not set';
   // The shoe value while dragging; saved once on release.
   const [shoeDraft, setShoeDraft] = useState<number | null>(null);
   const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
@@ -221,7 +224,7 @@ export default function SettingsScreen() {
             onPress={settingsLoaded ? () => setHeartRateOpen(true) : undefined}
           >
             <Text variant="body" weight="500" color="textSecondary">
-              {!settingsLoaded ? '' : heartRate ? `${heartRate.lthrBpm} / ${heartRate.maxHrBpm} bpm` : 'Not set'}
+              {heartRateLabel}
             </Text>
           </Row>
         </Group>
