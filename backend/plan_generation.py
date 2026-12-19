@@ -331,7 +331,6 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     all_written = True
     # Only the Claude calls run on threads (no database there); each waits at most what's left of the shared budget.
     with ThreadPoolExecutor(max_workers=max(len(asked), 1)) as pool:
-        started = time.monotonic()
         calls = {focus: pool.submit(generate_strength_workout, secrets, request, client, left_s)
                  for focus, (_, request, _) in asked.items()}
         for focus, (session_minutes, _, reason) in asks.items():
@@ -340,7 +339,8 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
                     reason = reason or "no time left"
                 else:
                     result = calls[focus].result()
-                    _print_step(label, f"{focus} strength call", time.monotonic() - started,
+                    # Its own call's time (ask_claude's), not how long it waited to be read behind another focus.
+                    _print_step(label, f"{focus} strength call", result.get("duration_ms", 0) / 1000,
                                 _describe_attempts(result))
                     if result["ok"]:
                         database.execute(  # only while the plan still has the length asked for

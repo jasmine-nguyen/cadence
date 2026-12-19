@@ -7,6 +7,7 @@ faked: the Claude client (or `generate_plan` itself in `main`), COROS (`sync_cal
 import json
 import re
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -906,7 +907,7 @@ def test_a_goal_stored_without_the_pace_and_run_cap_saves_a_balanced_plan_with_n
     (TEN_PERCENT_IN_WEEK_2, False),
 ], ids=["retry_keeps_to_the_habit", "retry_still_rises_10_percent"])
 def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_one_that_keeps_to_it(
-        backend_db, monkeypatch, second_reply, saved):
+        backend_db, monkeypatch, capsys, second_reply, saved):
     from backend import plan_generation_runs
 
     database = backend_db[0]
@@ -927,6 +928,13 @@ def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_
         assert (run["status"], plans) == ("done", [{"progression": "habit", "max_run_min": 45}])
     else:
         assert (run["status"], plans) == ("failed", [])
+    # The plan call's timing line names each try's outcome and the broken rule by its label only, never the
+    # problem's text (it quotes her minutes).
+    output = capsys.readouterr()
+    [line] = [line for line in (output.out + output.err).splitlines() if ": plan call " in line]
+    second = "ok" if saved else "invalid: weekly_volume"
+    assert re.search(rf"\(tries: \d+ s invalid: weekly_volume; \d+ s {second}\)$", line), line
+    assert "5%" not in line and "min" not in line
 
 
 # [A4] A plan saved after the app started the build (e.g. from the command line) is refused by the worker too:
@@ -1070,10 +1078,12 @@ def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_da
 class _FocusClient(FakeClient):
     """Replies by the focus in the strength request, and holds each call until `together` calls are in flight
     (a `threading.Barrier`: broken, so the call raises, if they never are). `replies` gives a focus its reply texts
-    in turn (the last one repeats); without, each focus gets its sample reply."""
+    in turn (the last one repeats); without, each focus gets its sample reply. `delays_s` holds a focus's call for
+    that many seconds."""
 
-    def __init__(self, together: int = 1, replies: dict | None = None):
+    def __init__(self, together: int = 1, replies: dict | None = None, delays_s: dict | None = None):
         super().__init__()
+        self._delays_s = delays_s or {}
         self._barrier = threading.Barrier(together, timeout=5)
         self._lock = threading.Lock()
         self._replies = {focus: list(texts) for focus, texts in (replies or {}).items()}
@@ -1083,6 +1093,7 @@ class _FocusClient(FakeClient):
                                         if isinstance(kwargs["messages"][0]["content"], list)
                                         else kwargs["messages"][0]["content"], "strength_request"))["focus"]
         self._barrier.wait()
+        time.sleep(self._delays_s.get(focus, 0))
         with self._lock:
             texts = self._replies.get(focus)
             self.text = (texts.pop(0) if len(texts) > 1 else texts[0]) if texts else json.dumps(
@@ -1112,6 +1123,22 @@ def test_write_strength_workouts_asks_for_each_focus_at_the_same_time(backend_db
     assert {day: row["plan_json"] and json.loads(row["plan_json"])["name"] for day, row in rows.items()} == (
         {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"} if written
         else {"2026-11-24": None, "2026-11-26": None})
+
+
+# [A5] Each strength call's timing line is its own call's time: a quick focus waiting behind a slow one in the log
+# still says how long it took, so the log shows which focus is slow.
+def test_write_strength_workouts_times_each_focus_by_its_own_call(backend_db, capsys):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+
+    plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build",
+                                            _FocusClient(together=2, delays_s={"legs": 1.7}))
+
+    out = capsys.readouterr().out
+    assert "build: legs strength call 2 s" in out, out
+    assert "build: upper_core strength call 0 s" in out, out
 
 
 # Strength days added from the app reuse the workout their focus already has (no paid call); only a focus with no
