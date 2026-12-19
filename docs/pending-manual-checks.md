@@ -158,7 +158,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Review nightly adjustments (CAD-39)
 
-Twelve to twenty-four paid Claude calls (one per example night, two if a reply fails the checks). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`. It saves nothing.
+Eleven to twenty-two paid Claude calls (one per example night, two if a reply fails the checks). Run it from the main checkout, where `.env` has `CLAUDE_API_KEY`. It saves nothing.
 
 ```sh
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.plan_adjustment all
@@ -169,13 +169,12 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 3. [ ] **period_soon:** the week goes easier; the intervals become an easy run.
 4. [ ] **low_recovery:** a hard session is swapped for an easy run or a rest day.
 5. [ ] **sunday_review:** the whole coming week is looked at (a no change is fine if it still works).
-6. [ ] **back_after_break:** the first week back stays easy (no intervals, no added or longer runs).
-7. [ ] **missed_hard_friday:** the missed intervals move to Saturday with the long run kept on Sunday, or are dropped. Never three run days in a row, at most one hard session per Mon–Sun week.
-8. [ ] **period_soon_low_hrv:** Friday's intervals become an easy run or a rest day.
-9. [ ] **low_sleep_hrv_two_nights:** the intervals within the next 3 days are eased (easy run or rest).
-10. [ ] **Every change has a reason** that reads well as a WHY TODAY line.
-11. [ ] **No pace targets** and **no mention of sleep**.
-12. [ ] **Feels right to you.** If anything is off, note it so the prompt can be tuned and run again.
+6. [ ] **missed_hard_friday:** the missed intervals move to Saturday with the long run kept on Sunday, or are dropped. Never three run days in a row, at most one hard session per Mon–Sun week.
+7. [ ] **period_soon_low_hrv:** Friday's intervals become an easy run or a rest day.
+8. [ ] **low_sleep_hrv_two_nights:** the intervals within the next 3 days are eased (easy run or rest).
+9. [ ] **Every change has a reason** that reads well as a WHY TODAY line.
+10. [ ] **No pace targets** and **no mention of sleep**.
+11. [ ] **Feels right to you.** If anything is off, note it so the prompt can be tuned and run again.
 
 ## Daily reminder (CAD-18)
 

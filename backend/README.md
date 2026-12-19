@@ -18,8 +18,8 @@ GitHub builds the package and releases it on every merge to `main` that touches
 time (`users.timezone`), on each of their phones (`push_tokens`): one failed push is logged by short id and
 fails the tick, after the others are sent.
 
-**Cost:** Claude cost roughly scales with the number of people: each person's flagged night
-is one or two Opus calls, and each plan build or check-in is its own call.
+**Cost:** Claude cost roughly scales with the number of people: each person's Sunday night
+is one or two Opus calls (other nights call none), and each plan build or check-in is its own call.
 
 **Known limit: Melbourne time.** Background jobs (the 22:00 nightly check, plan builds,
 check-ins, the commands, the "after 22:00 counts as tomorrow" rule and COROS start times) use
@@ -461,16 +461,15 @@ and the night still reports the earlier one.
   (`period`, `follicular`, `luteal`) and the days to her next period, from her own cycle length (the
   mean of her latest gaps of 21-45 days; 28 until she has one), every limit in the constants block at
   the top of the file. Her period expected in 3 days or fewer (up to 5 days late), or its first 2 days,
-  adds `easy_days` and flags the night when the plan holds intervals, fartlek or a benchmark in the
-  next 3 days. The coach gets the summary only (never a date; not on a check-in), eases with
-  `kind: period`, and its reply must keep those days easy or rest. Health data: nothing about the
-  cycle is printed, and a `period` change prints as `ease`.
+  adds `easy_days`: the night eases the plan's intervals, fartlek and benchmarks in the next 3 days in plain
+  code (**Easing** below). The Sunday coach gets the summary only (never a date; not on a check-in), and its
+  reply must keep those days easy or rest. Health data: nothing about the cycle is printed.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
   Indoor runs count as runs. Until Runna is disconnected, a run started from Runna's entry (or a
   workout never synced) is saved `missed` and stays missed; the run is saved as a one-off, and
-  each night flags the planner.
+  the night lets the missed run go (**Planner** below) rather than move it.
 - **Unplanned runs:** each extra that's a run is saved once as a `done` one-off workout
   (`plan_id` NULL, no `coros_name`) with its activity and actuals. The day read leaves these out,
   so a rerun sees the run as an extra again and decides the same. Walks and strength aren't saved.
@@ -479,15 +478,42 @@ and the night still reports the earlier one.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
-- **Planner:** needed on Sundays, or when a plan run is partial, an
-  unplanned run was done, or with poor recovery when the active plan holds an intervals,
-  fartlek, benchmark or long run in the next 3 days (no reason printed). Unplanned walks and strength
-  are listed but don't trigger it.
+- **Easing** (`plan_easing.py`, `nightly_plan_changes.py`; plain code, no Claude): on an active plan (a resume
+  night too) poor recovery eases the plan's intervals, fartlek, benchmarks and long runs in the next 3 days; her
+  cycle's easing window, and today's plan run skipped as not up to it or injured, ease intervals, fartlek and
+  benchmarks in the next 3 days; a long break's first week back likewise, and held to a cap (**Back after a long
+  break** below). Each stays on its day as an easy run (`Easy run`, run steps renamed with her easy
+  band, none without her heart-rate values; walks and repeats kept), never longer than planned nor than its plan
+  week's longest easy run (long runs left out when easing one; a week with no easy run caps at the run's own
+  length), cut in 15-second trims of its run steps. Nothing is removed, moved or added. All of them are one
+  `nightly` adjustment with no AI, all or nothing, before the sync (kind `period` when the cycle is the only
+  reason, else `fatigue`), WHY TODAY `Eased to an easy run tonight.` (never the reason). It prints
+  `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
+  let go (a move never shares a night with an ease or hold). The Sunday coach still sees the eased week; after a skip or a
+  long break's ease it gets `eased_until` and its reply must keep those days easy.
+- **Off-plan runs (plain code, no Claude):** a plan run done only partly changes nothing. After an unplanned run,
+  the night weighs the plan week's running (whole running minutes, walks left out): its planned level is
+  `week_level`'s running total (every plan run at its planned length, missed and skipped ones too, a moved run
+  once); her running is each done or still-planned plan run up to today and each done run she added at its
+  **planned** running minutes (never the watch's time, which holds walks and pauses), each done one-off earlier in
+  the week at its time, and today's unplanned runs at theirs, plus the runs still to come. Only when that's over the
+  level, the plan week's still-planned plan runs from tomorrow are held back to it through the hold week's search
+  (`hold_week.hold_to_level`: 15-second trims of run steps, never under a whole running minute, at their shortest
+  when even that's over), in the night's one no-AI `fatigue` adjustment (WHY TODAY `Shortened tonight.`), printing
+  `run_nightly: an unplanned run took the week over its level, held N run(s) to it`. Today's missed run is then
+  let go, as on an eased night.
+- **A moved run counts once:** the missed-run rule's move leaves its original missed or skipped and adds a planned
+  copy under a `nightly` no-AI `missed`/`skip` adjustment (only a move saves that); a week's level
+  (`planned_workouts.level_rows`: hold weeks, restart weeks, pace changes, the break cap and the off-plan hold)
+  leaves that copy out, and any row on its day that replaced it (an ease or hold keeps the day). Known limit: a copy
+  later moved to another day (the app or the coach), and the coach's own moves (`used_ai` 1), still count twice.
+- **Planner:** needed on Sundays only (the weekly review), the nightly check's one Claude call.
   A missed plan run, or one she skipped today in the app (the `saved:` line adds `, N skipped`; never the
   reason), never asks it on its own. On a night that doesn't ask, plain code handles it
   (`missed_run_moves.py`): an easy run is let go, a key run missed or skipped as too busy moves to the first
   free day later in its plan week that keeps the week's rules (from tomorrow, outside poor recovery's or her cycle's
-  easy days), any other skip is let go. It prints one line, never the reason or why it was let go:
+  easy days), any other skip is let go, and so is any run on a day she ran outside the plan (she may have run it
+  anyway, without starting the entry: it's never moved to be run twice). It prints one line, never the reason or why it was let go:
   `run_nightly: missed run let go, no planner call`, `run_nightly: missed key run moved <from> → <to>, no planner
   call`, `run_nightly: missed key run has no day left this week, let go, no planner call` or
   `run_nightly: the plan changed meanwhile (another change saved first); nothing saved` (`skipped` for a skip; `would …` in a practice run).
@@ -501,7 +527,7 @@ and the night still reports the earlier one.
   today's outcomes, this plan week so far (and yesterday), the coming 7 days, the rest of that plan
   week plus at least the 2 days after them (`later_in_plan_week`), her strength days, the recovery summary of the saved
   last 7 days (never the raw days; with poor recovery the checks keep the next 3 days easy or rest,
-  nothing added or made longer, kind `fatigue`),
+  nothing added or made longer),
   today's life events, today's unplanned runs (date, sport, minutes only) and her skips with
   their reasons: today's as a movable outcome, the last 6 days' and coming week's as
   `skipped_runs`. Only this nightly coach may move today's skipped or missed run (a check-in gets today's skip in
@@ -512,9 +538,9 @@ and the night still reports the earlier one.
   transaction (old rows `replaced`, one `nightly` adjustment per change with its kind and reason,
   the reason becoming the new row's WHY TODAY), then the sync puts them on COROS. It prints one
   `adjusted: <action> <kind> <from> → <date>` line per change, or `run_nightly: no change`;
-  reasons never go to the logs. Once a night: after a saved nightly adjustment the same
+  reasons never go to the logs. Once a night: after the coach's saved nightly adjustment the same
   (Melbourne) day, a rerun prints `run_nightly: already adjusted tonight, no planner call`
-  (a no-change night asks again). A failed planner call saves
+  (a no-change night asks again; tonight's plain-code ease doesn't count, a plain-code move of today's run does). A failed planner call saves
   nothing, prints `run_nightly: planner failed (status=…)` at once (so a later sync or push failure can't
   hide it), still syncs the unchanged week, then exits 1 with it so the failure alarm emails.
 - **Paused:** while the plan is paused (`plan_pause.py`, or `status = 'paused'` set by hand)
@@ -531,14 +557,24 @@ and the night still reports the earlier one.
   and goes on as normal.
 - **Back after a long break:** after a resume that follows 14+ days without a run
   (`plan_pause.read_return_from_break`), a night before the first run back prints
-  `run_nightly: back after a long break, planner needed` and asks the coach to ease the first
-  week back (easy runs only, none added or longer). It asks once per resume: any valid reply,
-  "no change" included, sets `coach_asked_at` on the resume's adjustment row. The coach sees the
-  whole first week back, which can end after tomorrow + 6: a run it eases past that reaches the
-  watch on a later night's sync.
+  `run_nightly: back after a long break, the first week back eased` once it's saved (or nothing needed
+  changing; `would ease the first week back` in a practice run) and eases it in plain code
+  (`nightly_plan_changes`, no coach): every planned plan run from the first run back to 6 days
+  later is held to the longest run (total and running whole minutes) of the plan week before the
+  one the break started in (the day after her last done run; with no done run, or a break in week 1,
+  `read_week_level`'s fallback: her shortest planned run). Intervals, fartlek and benchmarks
+  there become easy runs; easy and long runs over the cap keep their session type and are only
+  shortened (run steps trimmed, else fewer rounds), titled `Walk/run` or `Easy run`, WHY TODAY
+  `Shortened tonight.` Walks outside repeats never shorten, so a run whose walks alone pass the cap
+  stays over it at its shortest (a known limit).
+  Saved in the night's one no-AI adjustment before the sync, so a week back past tomorrow + 6
+  reaches the watch on a later night's sync. Once per resume: `coach_asked_at` on the resume's
+  adjustment row is set once saved, or when nothing needs changing (a conflict tries again the
+  next night). A Sunday coach that night gets `eased_until` (the week back's last day) and
+  can't put a hard session back.
 - **22:00 cut-off, today only:** an activity finished after the 22:00 run counts as missed
   and stays missed unless the check is rerun for that day. That's the cautious side: the
-  planner gets asked.
+  night lets the run go or moves it in plain code, never adding running time.
 
 ### Practice run
 
@@ -557,7 +593,7 @@ AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 
 
 - `would save: N done, M missed, K unplanned run(s)` replaces `saved: …` (no splits are read).
 - A plan past its target date with nothing left planned prints `run_nightly: would mark the plan finished …`.
-- Claude is never asked: a flagged night prints `would ask the planner …` (or the same skip
+- Claude is never asked: a Sunday prints `would ask the planner …` (or the same skip
   line a real run would print), and the calendar preview after it is the week before any change.
   To see Claude's decisions, use the plan adjustment preview below.
 - The calendar preview is `would add …` / `would remove …` lines, as `calendar_sync --dry-run`.
@@ -822,7 +858,7 @@ row (`CHECK_IN_THRESHOLD`) Today's bell gets a badge; paused plans never trigger
   done, and `--strength-only` fills it. Whole weeks only, so every weekday keeps its runs and rest days;
   a run that would land on a day she already skipped is dropped (check-ins only: resume moves every run). After an injury, runs from
   `restart_from` aren't held to the injury rules: they move behind the easy restart weeks. It doesn't hold the night: the nightly check still
-  asks the coach when the night is flagged (recovery, cycle, a miss or skip) and sees the changed plan.
+  asks the coach on a Sunday and sees the changed plan.
 - Her reason is health data: it's sent to Claude only, never in a reply or a log.
 - **Cost:** one paid Opus call per check-in, two if the first reply fails the checks.
 
@@ -1135,7 +1171,7 @@ of the days a reply may change, on both edges: the 2 days before tomorrow (today
 and yesterday; on a check-in, which runs during the day, today's planned or done
 runs and today's COROS runs from outside a Cadence entry, which the 22:00 check
 hasn't saved yet), the 2 days after the last changeable day even when it ends a plan week (a
-Sunday review, a Sunday check-in, a long break's first week back), the runs and
+Sunday review, a Sunday check-in, tonight's eased days past the coming 7), the runs and
 leg days either side of a check-in's restart weeks, and for a new plan her done
 runs, added runs and done leg day just before its first Monday
 (`held_before_start`, read at build time, plus today's COROS runs when today is
@@ -1151,15 +1187,16 @@ unchanged week and fails, so the alarm emails.
 
 ## Plan adjustment preview
 
-Asks Claude whether tonight's plan needs changing for twelve fixed example nights
+Asks Claude whether tonight's plan needs changing for eleven fixed example nights
 (`normal`, `missed_run`, `period_soon`, `low_recovery`, `sunday_review`,
 `skipped_too_busy`, `skipped_not_up_to_it`, `skipped_injury`,
-`back_after_break`, `missed_hard_friday`, `period_soon_low_hrv`,
+`missed_hard_friday`, `period_soon_low_hrv`,
 `low_sleep_hrv_two_nights`) and
 prints each decision: no change, or each change with its WHY TODAY reason.
 **Read-only:** no database, no COROS. Needs only `CLAUDE_API_KEY`. The nightly
-check asks the same prompt with real data (see Nightly check). The example
-nights' cycle data is made up: the real nightly check sends her summary from
+check asks the same prompt with real data on Sundays only (see Nightly check);
+most example nights fall on other days, each testing one prompt rule a Sunday review
+can meet, not a night the check would ask. The example nights' cycle data is made up: the real nightly check sends her summary from
 logged period starts (`cycle`, never dates).
 
 ```sh
@@ -1168,7 +1205,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 Give one night's name instead of `all` to run just that one; with no name it
 lists them and calls nothing. **Cost:** one paid Claude Opus call per night,
-two if the first reply fails the checks, so `all` is twelve to twenty-four.
+two if the first reply fails the checks, so `all` is eleven to twenty-two.
 
 Claude follows `prompts/coaching_rules.md` plus `prompts/nightly_adjustment.md`
 and replies in the shape `ADJUSTMENT_JSON_SCHEMA` (`workout_planner.py`) sets;

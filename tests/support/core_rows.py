@@ -239,11 +239,13 @@ def planned_dates(database, plan_id):
     return [row["scheduled_date"] for row in rows]
 
 
-def adjustment_row(adjustment_id, user_id, plan_id):
+def adjustment_row(adjustment_id, user_id, plan_id, source="app_edit", kind="reschedule", used_ai=0,
+                   created_at=CREATED_AT, reason="Moved to rest after a short night."):
+    """One adjustment's insert for `database.batch` (an app move by default)."""
     return (
         "INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
-        " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Moved to rest after a short night.', 0, ?)",
-        (adjustment_id, user_id, plan_id, CREATED_AT),
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (adjustment_id, user_id, plan_id, source, kind, reason, used_ai, created_at),
     )
 
 

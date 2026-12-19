@@ -504,8 +504,8 @@ def _movable_today(situation: dict) -> dict:
 def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[str]:
     """Problems with tonight's adjustment for `situation`: its shape, each change against the coming week (or
     today's missed or skipped workouts, for a move; never onto a date she skipped), then the week after the changes (one workout a date, saved strength days included; hard sessions,
-    the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); no added or changed run over the plan's run cap (`progression.max_run_min`), and on a habit plan none longer than its plan week's longest (`_longer_than_week_problems`); easy-only after a long
-    break; with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
+    the weekly split per plan week, three runs in a row, leg strength, no added running time per plan week (`_added_time_problems`); no added or changed run over the plan's run cap (`progression.max_run_min`), and on a habit plan none longer than its plan week's longest (`_longer_than_week_problems`); easy-only up to tonight's plain-code
+    `eased_until` (a skip's or a long break's ease); with poor recovery or around her period (`recovery.easy_days`, `cycle.easy_days`, the cycle window
     checked unless poor recovery holds as many days; not on a check-in), nothing added or harder and no hard session or benchmark left
     in the next `easy_days`; no new title naming her cycle). Today's
     done workouts, this plan week so far and the rest of a plan week past the coming 7 days count too. With a
@@ -523,9 +523,8 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
                      | {run["date"] for run in situation["skipped_runs"]})
     done_today = [o for o in situation["today_outcomes"] if o["status"] == "done"]
     first, last = _date(today) + timedelta(days=1), _date(today) + timedelta(days=7)
-    back = situation.get("return_from_break")
-    if back:  # the whole first week back, which may end after the coming 7 days
-        last = max(last, _date(back["first_run_back"]) + timedelta(days=6))
+    if situation.get("eased_until"):  # tonight's plain-code ease, which may end after the coming 7 days
+        last = max(last, _date(situation["eased_until"]))
     ids = Counter(c["workout_id"] for c in changes if c["workout_id"])
     problems += [f"{workout_id}: changed more than once" for workout_id, count in ids.items() if count > 1]
 
@@ -622,8 +621,9 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     if not goal_shift_days:
         problems += [problem for key in _MINUTE_KEYS for problem in _added_time_problems(
             _plan_week_minutes(upcoming, after, moved_from_today, movable_today, week_of, key), key, progression)]
-    if situation.get("return_from_break"):
-        problems += _easy_only_problems(applied, upcoming, after, "after a long break")
+    if situation.get("eased_until"):  # never undo tonight's plain-code ease; neutral wording, never the reason
+        easy_until = _date(situation["eased_until"]) + timedelta(days=1)
+        problems += _easy_only_problems(applied, upcoming, after, "in the eased days", easy_until.isoformat())
     recovery = situation.get("recovery") or {}
     # Not on a check-in: its own injury and restart checks hold the runs its goal shift moves away.
     if recovery.get("poor") and "check_in" not in situation:
@@ -643,8 +643,8 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     return problems
 
 
-# Never after an injury or a long break: hard sessions, and the benchmark (a best effort).
-_EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")
+# Never after an injury or in eased days: hard sessions, and the benchmark (a best effort).
+EASY_ONLY_REFUSED_TYPES = (*HARD_SESSION_TYPES, "benchmark")  # hard sessions and the best-effort benchmark
 
 
 def _plan_week_minutes(upcoming: dict, after: dict, moved_from_today: set, movable_today: dict,
@@ -701,7 +701,7 @@ def _restart_problems(reply: dict, situation: dict, shift: int) -> list[str]:
             problems.append(f"{where}: is in week {plan_week(start, day)}, not week {workout['week']}")
         if workout["date"] in skipped:
             problems.append(f"{where}: was skipped; leave it free")
-        if workout["session_type"] in (*_EASY_ONLY_REFUSED_TYPES, "strength"):
+        if workout["session_type"] in (*EASY_ONLY_REFUSED_TYPES, "strength"):
             problems.append(f"{where}: a restart week holds easy runs only, not {workout['session_type']}")
         minutes, cap = _total_minutes(workout), rules["longest_run_min"]
         if minutes > cap:
@@ -862,8 +862,7 @@ def check_pace_change(reply, situation: dict) -> list[str]:
 
 def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: str,
                         moving_from: str | None = None) -> list[str]:
-    """An easy-only coming week (`why`: "after an injury", "after a long break", "with poor recovery", "in the eased
-    days"): no added
+    """An easy-only coming week (`why`: "after an injury", "with poor recovery", "in the eased days"): no added
     run, no hard session or benchmark put in, no run made longer in total or running minutes (an eased walk/run stays
     walk/run), and none left in `after` (the week once the
     changes apply) before `moving_from` (the first date that moves away or may stay hard, or None)."""
@@ -874,7 +873,7 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
         if action == "add":
             problems.append(f"{where}: {why}, add no runs")
         if action in ("add", "modify") and workout is not None:
-            if workout["session_type"] in _EASY_ONLY_REFUSED_TYPES:
+            if workout["session_type"] in EASY_ONLY_REFUSED_TYPES:
                 problems.append(f"{where}: {why}, no {workout['session_type']} sessions")
             if action == "modify" and workout_id in upcoming:
                 planned = upcoming[workout_id]
@@ -886,7 +885,7 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
                     problems.append(f"{where}: {why}, keep running minutes the same or lower ({run_minutes} after "
                                     f"{planned['run_min']}; an eased walk/run stays walk/run)")
     problems += [f"{item['date']}: {why}, turn this {item['session_type']} session into an easy run or rest"
-                 for item in after.values() if item["session_type"] in _EASY_ONLY_REFUSED_TYPES
+                 for item in after.values() if item["session_type"] in EASY_ONLY_REFUSED_TYPES
                  and (moving_from is None or item["date"] < moving_from)]
     return problems
 
