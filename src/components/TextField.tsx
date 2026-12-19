@@ -73,14 +73,19 @@ export function TextField({
           </Pressable>
         ) : null}
       </View>
-      {hasError ? (
-        <View style={styles.errorRow}>
-          <AlertTriangle size={15} color={colors.red} strokeWidth={2} />
-          <Text variant="meta" weight="500" color="red">
-            {error}
-          </Text>
-        </View>
-      ) : null}
+      {hasError ? <FieldError message={error} /> : null}
+    </View>
+  );
+}
+
+/** The red warning line under a field (or a group of fields). */
+export function FieldError({ message }: { message: string }) {
+  return (
+    <View style={styles.errorRow}>
+      <AlertTriangle size={15} color={colors.red} strokeWidth={2} />
+      <Text variant="meta" weight="500" color="red">
+        {message}
+      </Text>
     </View>
   );
 }

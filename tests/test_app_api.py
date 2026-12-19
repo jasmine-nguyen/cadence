@@ -17,7 +17,7 @@ import pytest
 from backend import app_api, db, plan_generation_runs, workout_detail
 from backend.account_logins import user_credentials
 from backend.app_api import Response, handle_request
-from backend.workout_steps import coros_steps, easy_distance_steps
+from backend.workout_steps import coros_steps, easy_distance_steps, read_heart_rate
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
@@ -85,6 +85,8 @@ def test_any_invited_verified_login_gets_its_own_profile_on_first_visit_and_stra
         "runsPerWeekNow": None,
         "injuries": None,
         "corosSyncedAt": None,  # no watch sync yet
+        "lthrBpm": None,  # no heart rate yet: effort targets
+        "maxHrBpm": None,
     }
     # The first visit creates the row; a user_id sent by the app is ignored.
     first = handle_request(
@@ -1339,6 +1341,9 @@ def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past
         {"reminderTime": "00:00"},
         {"reminderTime": "23:59"},
         {"units": "km"},
+        {"lthrBpm": 100, "maxHrBpm": 230},  # heart rate's edges, as a pair
+        {"lthrBpm": 220, "maxHrBpm": 221},
+        {"lthrBpm": 119, "maxHrBpm": 120},
     ]
     for change in accepted:
         response = _patch_me(database, _claims(sub), change)
@@ -1359,6 +1364,52 @@ def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past
         response = _patch_me(database, _claims(sub), change)
         assert (response.status, response.body) == (400, {"error": "bad settings"}), change
     assert _me(database, sub) == saved
+
+
+def test_she_can_save_and_clear_her_heart_rate_through_patch_me_and_a_bad_pair_is_refused_without_echoing_it(
+        backend_db):
+    # Threshold and max heart rate are saved as a pair (whole bpm, threshold below max, migration 0023's ranges) and
+    # turn on the watch's heart-rate targets; both null clears them back to effort targets.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    before = _me(database, sub)
+    assert (before["lthrBpm"], before["maxHrBpm"]) == (None, None)
+
+    saved = _patch_me(database, _claims(sub), {"lthrBpm": 153, "maxHrBpm": 169})
+    assert (saved.status, saved.body) == (200, {**before, "lthrBpm": 153, "maxHrBpm": 169})
+    assert _me(database, sub) == saved.body
+    assert read_heart_rate(database, sub) == {"lthr_bpm": 153, "max_hr_bpm": 169}
+
+    kept = _me(database, sub)
+    refused = [
+        {"lthrBpm": 157},  # half a pair
+        {"maxHrBpm": 187},
+        {"lthrBpm": 157, "maxHrBpm": None},
+        {"lthrBpm": 99, "maxHrBpm": 187},  # out of range
+        {"lthrBpm": 221, "maxHrBpm": 229},
+        {"lthrBpm": 157, "maxHrBpm": 119},
+        {"lthrBpm": 157, "maxHrBpm": 231},
+        {"lthrBpm": 177, "maxHrBpm": 177},  # threshold not below max
+        {"lthrBpm": 187, "maxHrBpm": 177},
+        {"lthrBpm": 157.0, "maxHrBpm": 187},  # not whole numbers
+        {"lthrBpm": True, "maxHrBpm": 187},
+        {"lthrBpm": "157", "maxHrBpm": "187"},
+        {"units": "mi", "lthrBpm": 157},  # [A1] a good setting with half a pair saves neither
+        {"units": "mi", "lthrBpm": 187, "maxHrBpm": 177},
+    ]
+    for change in refused:
+        response = _patch_me(database, _claims(sub), change)
+        assert (response.status, response.body) == (400, {"error": "bad settings"}), change
+    assert _me(database, sub) == kept
+
+    # [A2] The pair saves alongside another setting in one change.
+    both = _patch_me(database, _claims(sub), {"units": "mi", "lthrBpm": 160, "maxHrBpm": 180})
+    assert (both.status, both.body) == (200, {**kept, "units": "mi", "lthrBpm": 160, "maxHrBpm": 180})
+
+    cleared = _patch_me(database, _claims(sub), {"lthrBpm": None, "maxHrBpm": None})
+    assert (cleared.status, cleared.body["lthrBpm"], cleared.body["maxHrBpm"]) == (200, None, None)
+    assert read_heart_rate(database, sub) is None
 
 
 def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whole_plan_totals(backend_db, monkeypatch):
@@ -3576,6 +3627,53 @@ def test_a_plan_build_refuses_an_infinite_or_absurd_weight_or_height(backend_db,
 
     assert (response.status, response.body) == (400, {"error": "bad plan settings"})
     assert database.execute("SELECT id FROM plan_generation_runs") == []
+
+
+def test_a_plan_build_saves_her_onboarding_heart_rate_before_it_starts_and_keeps_it_when_left_out(backend_db):
+    # Heart rate from onboarding step 1 is on her profile before the build's worker reads it, so her first plan gets
+    # heart-rate targets. Left out, what's saved stays (an older app can't wipe it); a bad pair starts nothing.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub = new_id()
+    handle_request(database, "GET", "/me", _claims(sub), None, INVITED)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+
+    def post(profile):
+        body = {**ONBOARDING_BODY, "profile": {**ONBOARDING_BODY["profile"], **profile}}
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
+                              start_plan_generation=started.append)
+
+    # The pair's rules are PATCH /me's (tested there): one half pair and one bad pair show the build uses them.
+    for bad in ({"lthrBpm": 153}, {"lthrBpm": 153, "maxHrBpm": 153}):
+        response = post(bad)
+        assert (response.status, response.body) == (400, {"error": "bad plan settings"}), bad
+    assert database.execute("SELECT id FROM plan_generation_runs") == []
+    assert read_heart_rate(database, sub) is None
+
+    first = post({"lthrBpm": 153, "maxHrBpm": 169})
+    assert first.status == 202
+    assert started == [first.body["id"]]
+    assert read_heart_rate(database, sub) == {"lthr_bpm": 153, "max_hr_bpm": 169}
+    assert _me(database, sub)["lthrBpm"] == 153
+
+    # A later build (the first one failed) without the keys keeps her saved values.
+    database.execute("UPDATE plan_generation_runs SET status = 'failed'")
+    again = post({})
+    assert again.status == 202
+    assert read_heart_rate(database, sub) == {"lthr_bpm": 153, "max_hr_bpm": 169}
+
+    # [A3] A bad pair sent to a build refuses it without touching what's saved (heart rate or the rest of her profile).
+    database.execute("UPDATE plan_generation_runs SET status = 'failed'")
+    saved_profile = _me(database, sub)
+    for bad in ({"lthrBpm": None, "maxHrBpm": 169}, {"lthrBpm": 170, "maxHrBpm": 169}):
+        response = post({**bad, "weightKg": 70})
+        assert (response.status, response.body) == (400, {"error": "bad plan settings"}), bad
+    assert _me(database, sub) == saved_profile
+
+    # [A4] Both null (the server still takes it) clears them back to effort targets.
+    assert post({"lthrBpm": None, "maxHrBpm": None}).status == 202
+    assert read_heart_rate(database, sub) is None
 
 
 STRENGTH_DAYS = "/plan" + "/strength-days"

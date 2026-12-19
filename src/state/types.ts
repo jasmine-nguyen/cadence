@@ -7,7 +7,8 @@ export type Injury = 'none' | 'knee' | 'shin' | 'ankle' | 'hip';
 
 export interface OnboardingState {
   step: 1 | 2 | 3;
-  profile: { age?: number; weight?: number; height?: number; sex?: Sex };
+  /** `lthr`/`maxHr`: a valid heart-rate pair, else both undefined. */
+  profile: { age?: number; weight?: number; height?: number; sex?: Sex; lthr?: number; maxHr?: number };
   background: { ability?: Ability; frequency?: 0 | 1 | 2 | 3; injuries: Injury[] };
   goal: {
     type?: GoalType;
@@ -193,6 +194,9 @@ export interface SettingsState {
   reminderTime: string;
   units: Units;
   shoeThresholdKm: number;
+  /** Threshold and max heart rate (bpm): both set, or both null (effort targets). */
+  lthrBpm: number | null;
+  maxHrBpm: number | null;
   /** UTC ISO time of the last successful watch sync; null = never. */
   corosSyncedAt: string | null;
 }
