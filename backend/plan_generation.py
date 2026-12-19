@@ -282,6 +282,11 @@ def _print_step(label: str, step: str, seconds: float, detail: str = "") -> None
     print(f"{label}: {step} {round(seconds)} s{detail}")
 
 
+def _print_call(label: str, step: str, result: dict) -> None:
+    """A Claude call's timing line: its own time (`ask_claude`'s `duration_ms`) and its tries."""
+    _print_step(label, step, result.get("duration_ms", 0) / 1000, _describe_attempts(result))
+
+
 @contextmanager
 def _timed(label: str, step: str):
     """Print the step's timing line when it ends, failed or not."""
@@ -347,8 +352,7 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
                 focus, session_minutes = calls[call], requests[calls[call]][0]
                 try:
                     result = call.result()
-                    _print_step(label, f"{focus} strength call", result.get("duration_ms", 0) / 1000,
-                                _describe_attempts(result))
+                    _print_call(label, f"{focus} strength call", result)
                     if not result["ok"]:
                         failed[focus] = f"planner {result['status']}"
                         continue
@@ -421,7 +425,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
         strength_budget_s = CLIENT_TIMEOUT_S - (time.monotonic() - asked_at)  # the plan call's 540 s, shared
-        _print_step(label, "plan call", result.get("duration_ms", 0) / 1000, _describe_attempts(result))
+        _print_call(label, "plan call", result)
         if not result["ok"]:
             plan_generation_runs.finish_run(database, run_id, "failed", now())
             print(f"{label}: failed (planner {result['status']}); nothing was saved", file=sys.stderr)
@@ -512,7 +516,7 @@ def main(argv: list[str] | None = None) -> int:
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)
         print(format_plan(result))
-        _print_step("plan generation", "plan call", result.get("duration_ms", 0) / 1000, _describe_attempts(result))
+        _print_call("plan generation", "plan call", result)
         if not result["ok"]:
             return 1
         if args.dry_run:

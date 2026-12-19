@@ -33,8 +33,8 @@ def test_a_build_still_running_after_16_minutes_counts_as_failed_and_no_longer_b
     assert plan_generation_runs.latest_run(database, user_id, past)["id"] == second
 
 
-def test_the_reply_says_whether_the_watch_synced_and_each_user_sees_and_blocks_only_her_own_builds(backend_db):
-    # [A3] watchSynced appears only once a build is done; another user's running build neither shows nor blocks.
+def test_each_user_sees_and_blocks_only_her_own_builds(backend_db):
+    # Another user's running build neither shows nor blocks.
     database = backend_db[0]
     db.apply_migrations(database)
     jas, other = new_id(), new_id()
@@ -42,17 +42,16 @@ def test_the_reply_says_whether_the_watch_synced_and_each_user_sees_and_blocks_o
     other_run = plan_generation_runs.start_run(database, other, sample_goal(), STARTED)
     assert plan_generation_runs.latest_run(database, jas, STARTED) is None
 
-    for watch_synced in (True, False):
-        run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
-        assert run_id is not None
-        plan_generation_runs.finish_run(database, run_id, "done", STARTED, watch_synced=watch_synced)
-        assert plan_generation_runs.latest_run(database, jas, STARTED) == {
-            "id": run_id, "status": "done", "step": "analysing", "watchSynced": watch_synced}
+    run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
+    assert run_id is not None
+    plan_generation_runs.finish_run(database, run_id, "done", STARTED)
+    assert plan_generation_runs.latest_run(database, jas, STARTED) == {
+        "id": run_id, "status": "done", "step": "analysing"}
     assert plan_generation_runs.latest_run(database, other, STARTED) == {
         "id": other_run, "status": "running", "step": "analysing"}
 
 
-def test_a_build_that_stopped_while_syncing_counts_as_done_with_the_watch_not_synced(backend_db):
+def test_an_older_build_that_stopped_while_syncing_counts_as_done(backend_db):
     # Its plan was saved before the sync: the nightly check adds the week. A build stopped earlier saved nothing.
     database = backend_db[0]
     db.apply_migrations(database)
@@ -65,7 +64,7 @@ def test_a_build_that_stopped_while_syncing_counts_as_done_with_the_watch_not_sy
 
     past = STARTED + timedelta(minutes=17)
     assert plan_generation_runs.latest_run(database, jas, past) == {
-        "id": syncing, "status": "done", "step": "syncing", "watchSynced": False}
+        "id": syncing, "status": "done", "step": "syncing"}
     assert plan_generation_runs.latest_run(database, other, past) == {
         "id": scheduling, "status": "failed", "step": "scheduling"}
 
@@ -76,12 +75,12 @@ def test_a_late_finish_never_overwrites_how_a_build_ended(backend_db):
     user_id = new_id()
     database.batch([user_row(user_id)])
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), STARTED)
-    plan_generation_runs.finish_run(database, run_id, "done", STARTED, watch_synced=True)
+    plan_generation_runs.finish_run(database, run_id, "done", STARTED)
 
     plan_generation_runs.finish_run(database, run_id, "failed", STARTED)  # e.g. a second delivery of the event
 
     assert plan_generation_runs.latest_run(database, user_id, STARTED) == {
-        "id": run_id, "status": "done", "step": "analysing", "watchSynced": True}
+        "id": run_id, "status": "done", "step": "analysing"}
 
 
 def test_build_running_counts_only_her_build_within_16_minutes_and_never_marks_a_stopped_one_failed(backend_db):

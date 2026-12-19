@@ -85,17 +85,15 @@ function StaleSyncBanner({
 }) {
   const sync = watchSyncStatus(syncedAt, new Date(), planBuiltAt);
   if (sync.kind === 'fresh') return null;
-  if (sync.kind === 'sending')
-    return (
-      <View style={styles.bannerTop}>
+  return (
+    <View style={styles.bannerTop}>
+      {sync.kind === 'sending' ? (
         <Text variant="bodySmall" color="textSecondary">
           {sync.label}
         </Text>
-      </View>
-    );
-  return (
-    <View style={styles.bannerTop}>
-      <ErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
+      ) : (
+        <ErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
+      )}
     </View>
   );
 }

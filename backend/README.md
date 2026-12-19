@@ -762,7 +762,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | Address | Shape (`types.ts`) | Card |
 | --- | --- | --- |
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe / `corosSyncedAt` | CAD-35 (built) |
-| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `POST /plan/estimate` (same body, `profile` optional → 200 `{startDate, latestTargetDate, readyBy, fits, weeksLate, faster}`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
+| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `POST /plan/estimate` (same body, `profile` optional → 200 `{startDate, latestTargetDate, readyBy, fits, weeksLate, faster}`), `GET /plan/generate` (`{id, status: running \| done \| failed, step}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
 | `GET /today` | `TodayReply` (`src/api/server.ts`), non-empty replies add `corosSyncedAt` | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `POST /workouts/{id}/done` (strength days only) | `StrengthDay` (`src/api/server.ts`) | CAD-31 (built) |
@@ -1115,8 +1115,7 @@ without waiting, sending only the run id. That Lambda runs the command's steps
 (refuse a clash), `paces` (Claude), `scheduling` (save), then `done` as soon as
 the plan is saved, so the app opens Today without waiting for COROS. After `done`
 it syncs COROS (a failure prints its type only and the build stays `done`: the
-nightly check adds the week; new builds never set `watchSynced`, which only older
-rows carry), then asks the strength coach for every focus at the same time (each
+nightly check adds the week), then asks the strength coach for every focus at the same time (each
 call waits at most what's left of the plan call's 540 s), so neither step can fail
 the build. Today shows "Sending to your COROS watch…" instead of "Not synced yet"
 for 5 minutes after a build in that app session. The command (`main`) keeps its

@@ -56,8 +56,7 @@ def tagged_block(text: str, tag: str) -> str:
 
 def sent_strength_request(call: dict) -> dict:
     """The strength request a recorded call sent (its <strength_request> block)."""
-    content = call["messages"][0]["content"]
-    return json.loads(tagged_block(content[0]["text"] if isinstance(content, list) else content, "strength_request"))
+    return json.loads(tagged_block(call["messages"][0]["content"], "strength_request"))
 
 
 def text_block(text):
@@ -68,13 +67,12 @@ class FakeClient:
     """Pretend anthropic client: records `beta.messages.create(**kwargs)`.
 
     Replies with a thinking block then `text`, or with `content` exactly as given. `texts` gives one reply
-    text per call instead (the last one repeats), and `stop_reasons` one stop reason per call likewise.
-    `reply_for(kwargs)` picks each call's reply text from its request instead."""
+    text per call instead (the last one repeats), and `stop_reasons` one stop reason per call likewise. A subclass
+    can pick each reply's text from its request by overriding `_text_for`."""
 
     def __init__(self, text=None, stop_reason="end_turn", error=None, content=_THINKING_THEN_TEXT, texts=None,
-                 stop_reasons=None, reply_for=None):
+                 stop_reasons=None):
         self.text = text
-        self.reply_for = reply_for
         self.texts = list(texts) if texts else None
         self.stop_reason = stop_reason
         self.stop_reasons = list(stop_reasons) if stop_reasons else None
@@ -87,12 +85,14 @@ class FakeClient:
     def _unexpected(self, **kwargs):
         raise AssertionError("expected client.beta.messages.create (server-side fallbacks)")
 
+    def _text_for(self, kwargs):
+        return self.texts[min(len(self.calls), len(self.texts)) - 1] if self.texts else self.text
+
     def _create(self, **kwargs):
         self.calls.append(kwargs)
         if self.error:
             raise self.error
-        text = (self.reply_for(kwargs) if self.reply_for
-                else self.texts[min(len(self.calls), len(self.texts)) - 1] if self.texts else self.text)
+        text = self._text_for(kwargs)
         stop_reason = (self.stop_reasons[min(len(self.calls), len(self.stop_reasons)) - 1] if self.stop_reasons
                        else self.stop_reason)
         content = self.content

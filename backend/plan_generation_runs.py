@@ -1,10 +1,9 @@
 """Plan builds started from the app: one `plan_generation_runs` row each, recording the step it's on and how it ended.
 
 Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save), then done: the COROS
-sync runs after done, so a new build records no `watch_synced`. One build runs at a time per user (a unique index).
-A build still running after `STALE_AFTER` has stopped (the worker Lambda stops at 15 minutes): it's marked failed.
-A row from before builds ended done first that stopped while `syncing` is marked done with the watch not synced (its
-plan is saved; the nightly check adds the week).
+sync runs after done. One build runs at a time per user (a unique index). A build still running after `STALE_AFTER`
+has stopped (the worker Lambda stops at 15 minutes): it's marked failed, or done when an older build (from before
+builds ended done first) stopped while `syncing` (its plan is saved; the nightly check adds the week).
 
 The goal holds age and injuries: it's read by the background build only, never returned or logged.
 """
@@ -30,8 +29,7 @@ def utc_stamp(now: datetime) -> str:
 # Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan
 # (older builds only: a new one ends done before it syncs).
 _STALE_ENDINGS = {
-    "plan_generation_runs": "status = CASE WHEN step = 'syncing' THEN 'done' ELSE 'failed' END,"
-                            " watch_synced = CASE WHEN step = 'syncing' THEN 0 END",
+    "plan_generation_runs": "status = CASE WHEN step = 'syncing' THEN 'done' ELSE 'failed' END",
     "check_ins": "status = 'failed'",
     "pace_changes": "status = 'failed'",
 }
@@ -73,31 +71,26 @@ def set_step(database: Database, run_id: str, step: str, now: datetime) -> None:
         "UPDATE plan_generation_runs SET step = ?, updated_at = ? WHERE id = ?", (step, utc_stamp(now), run_id))
 
 
-def finish_run(database: Database, run_id: str, status: str, now: datetime, plan_id: str | None = None,
-               watch_synced: bool | None = None) -> None:
+def finish_run(database: Database, run_id: str, status: str, now: datetime, plan_id: str | None = None) -> None:
     """End a build as 'done' or 'failed'; one already ended (e.g. marked stale) is left as it is."""
     database.execute(
-        "UPDATE plan_generation_runs SET status = ?, plan_id = ?, watch_synced = ?, updated_at = ?"
+        "UPDATE plan_generation_runs SET status = ?, plan_id = ?, updated_at = ?"
         " WHERE id = ? AND status = 'running'",
-        (status, plan_id, None if watch_synced is None else int(watch_synced), utc_stamp(now), run_id),
+        (status, plan_id, utc_stamp(now), run_id),
     )
 
 
 def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
-    """Her newest build as {id, status, step, watchSynced?} (never the goal), or None before any."""
+    """Her newest build as {id, status, step} (never the goal), or None before any."""
     fail_stale_runs(database, "plan_generation_runs", user_id, now)
     rows = database.execute(
-        "SELECT id, status, step, watch_synced FROM plan_generation_runs WHERE user_id = ?"
+        "SELECT id, status, step FROM plan_generation_runs WHERE user_id = ?"
         " ORDER BY created_at DESC, rowid DESC LIMIT 1",
         (user_id,),
     )
     if not rows:
         return None
-    row = rows[0]
-    reply = {"id": row["id"], "status": row["status"], "step": row["step"]}
-    if row["watch_synced"] is not None:
-        reply["watchSynced"] = bool(row["watch_synced"])
-    return reply
+    return {"id": rows[0]["id"], "status": rows[0]["status"], "step": rows[0]["step"]}
 
 
 def running_job_sql(table: str, user_id: str, now: datetime) -> tuple[str, tuple]:

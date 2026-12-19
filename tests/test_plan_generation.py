@@ -717,15 +717,8 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
         return database.execute(
             "SELECT step, status, plan_id FROM plan_generation_runs WHERE id = ?", (run_id,))[0]
 
-    client = FakeClient(text=reply)
-    create = client.beta.messages.create
     seen_at_call, seen_at_sync = [], []
-
-    def create_noting_step(**kwargs):
-        seen_at_call.append(current_run()["step"])
-        return create(**kwargs)
-
-    client.beta.messages.create = create_noting_step
+    client = RunsDuringCall(lambda: seen_at_call.append(current_run()["step"]), reply)
     synced = []
 
     def fake_sync(database, creds, sync_user, today, *args, **kwargs):
@@ -744,9 +737,8 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
 
     assert len(client.calls) == asks, backend_name
     [run] = database.execute(
-        "SELECT status, plan_id, watch_synced FROM plan_generation_runs WHERE id = ?", (run_id,))
+        "SELECT status, plan_id FROM plan_generation_runs WHERE id = ?", (run_id,))
     assert run["status"] == status
-    assert run["watch_synced"] is None  # a new build ends done before the sync, so it never records one
     plans = database.execute("SELECT id, status, start_date FROM plans WHERE user_id = ?", (user_id,))
     output = capsys.readouterr()
     lines = [line.replace(run_id, "<run>") for line in _timing_lines(output.out + output.err)]
@@ -1092,13 +1084,13 @@ class _FocusClient(FakeClient):
     that many seconds."""
 
     def __init__(self, together: int = 1, replies: dict | None = None, delays_s: dict | None = None):
-        super().__init__(reply_for=self._reply)
+        super().__init__()
         self._delays_s = delays_s or {}
         self._barrier = threading.Barrier(together, timeout=5)
         self._lock = threading.Lock()
         self._replies = {focus: list(texts) for focus, texts in (replies or {}).items()}
 
-    def _reply(self, kwargs):
+    def _text_for(self, kwargs):
         focus = sent_strength_request(kwargs)["focus"]
         self._barrier.wait()
         time.sleep(self._delays_s.get(focus, 0))
