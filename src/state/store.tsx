@@ -81,6 +81,8 @@ interface Store {
   /** Fetch `/today` and show its state; a failure shows the error view, a refused login signs out. */
   loadToday: () => Promise<void>;
   settings: SettingsState;
+  /** Her /me has filled in `settings` (false until then and after sign out: they're still the defaults). */
+  settingsLoaded: boolean;
   /** Summary of the finished plan (Plan · Finished), derived from the plan weeks. */
   journey: JourneySummary;
   /** Plan · Finished has been auto-presented once for this plan. */
@@ -156,7 +158,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Every sign-out still clearing a login: a log-in waits for them, so they can't clear or revoke the new one.
   const signingOut = useRef<Promise<unknown>>(Promise.resolve());
   // Her /me has filled in her settings: until then they're defaults, so a save could overwrite her saved ones.
+  // Moves with `settingsLoaded` (the state screens read); the ref is for saveSettings' synchronous checks.
   const meApplied = useRef(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   // The last PATCH /me still on its way: the next save waits for it to settle, so the server applies them in order.
   const patchQueue = useRef<Promise<void> | null>(null);
   // A failed save's /me re-read hasn't reached the server yet: the next Today load or Settings focus tries again.
@@ -195,6 +199,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setAuth({ status: 'signedOut', email: '' });
     signOuts.current += 1;
     meApplied.current = false;
+    setSettingsLoaded(false);
     rereadOwed.current = false;
     serverSettings.current = seedSettings;
     pendingSaves.current = {};
@@ -218,6 +223,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       serverSettings.current = settingsFromMe(me, serverSettings.current);
       putSettings((s) => showServerSettings({ ...s, corosSyncedAt: me.corosSyncedAt }));
       meApplied.current = true;
+      setSettingsLoaded(true);
       rereadOwed.current = false;
       setOnboarding((o) => onboardingFromMe(me, o));
       // Reminder on or off: the server then takes the token off whoever used this phone before (never prompts).
@@ -403,6 +409,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       todayLoadFailed,
       loadToday,
       settings,
+      settingsLoaded,
       journey,
       celebrationSeen,
       setOnboarding,
@@ -427,6 +434,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       todayLoadFailed,
       loadToday,
       settings,
+      settingsLoaded,
       journey,
       celebrationSeen,
       toggleInjury,

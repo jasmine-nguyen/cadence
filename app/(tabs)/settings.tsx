@@ -49,7 +49,7 @@ import { centredColumn, colors, contentWidth, radius as radii, screenPadding } f
 /** Settings — reminders · shoe threshold · pause · connections. */
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
-  const { auth, settings, saveSettings, rereadSettingsIfOwed, signOut: endSession } = useStore();
+  const { auth, settings, settingsLoaded, saveSettings, rereadSettingsIfOwed, signOut: endSession } = useStore();
   // A failed save's re-read that didn't reach the server: try again, so the switches show what the server holds.
   useFocusOrForegroundEffect(useCallback(() => rereadSettingsIfOwed(), [rereadSettingsIfOwed]));
   const { note: reminderNote, recheck: recheckReminderPermission } = useReminderPermissionNote(settings.dailyReminder);
@@ -217,10 +217,11 @@ export default function SettingsScreen() {
           <Row
             icon={<Activity size={20} color={colors.textSecondary} strokeWidth={1.8} />}
             label="Heart rate"
-            onPress={() => setHeartRateOpen(true)}
+            // Inert and blank until /me has loaded her saved pair, so the sheet never opens on the empty defaults.
+            onPress={settingsLoaded ? () => setHeartRateOpen(true) : undefined}
           >
             <Text variant="body" weight="500" color="textSecondary">
-              {heartRate ? `${heartRate.lthrBpm} / ${heartRate.maxHrBpm} bpm` : 'Not set'}
+              {!settingsLoaded ? '' : heartRate ? `${heartRate.lthrBpm} / ${heartRate.maxHrBpm} bpm` : 'Not set'}
             </Text>
           </Row>
         </Group>

@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { BottomSheet, Button, SheetDismiss, SheetHeader } from '@/components';
 import { Activity } from '@/components/icons';
 import { HeartRateFields } from '@/features/HeartRateFields';
-import { HEART_RATE_NOTE, HeartRatePair, heartRateValues } from '@/state/heartRate';
+import { HeartRatePair, heartRateNote, heartRateValues } from '@/state/heartRate';
 import { alpha, colors } from '@/theme';
 
 interface HeartRateSheetProps {
@@ -18,12 +18,17 @@ interface HeartRateSheetProps {
 /** Her threshold and max heart rate: both, or both empty to train by feel. */
 export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRateSheetProps) {
   const [texts, setTexts] = useState({ lthr: '', maxHr: '' });
-  const savedLthr = current ? String(current.lthrBpm) : '';
-  const savedMax = current ? String(current.maxHrBpm) : '';
-  // Each opening starts from what's saved.
+  // Each opening starts from the latest saved pair; a /me re-read while open never touches her typing.
+  const latest = useRef(current);
+  latest.current = current;
+  const wasVisible = useRef(false);
   useEffect(() => {
-    if (visible) setTexts({ lthr: savedLthr, maxHr: savedMax });
-  }, [visible, savedLthr, savedMax]);
+    if (visible && !wasVisible.current) {
+      const saved = latest.current;
+      setTexts({ lthr: saved ? String(saved.lthrBpm) : '', maxHr: saved ? String(saved.maxHrBpm) : '' });
+    }
+    wasVisible.current = visible;
+  }, [visible]);
 
   const values = heartRateValues(texts.lthr, texts.maxHr);
 
@@ -33,7 +38,7 @@ export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRat
         icon={<Activity size={24} color={colors.red} strokeWidth={1.8} />}
         tileColor={alpha.redTile}
         title="Heart rate"
-        copy={`${HEART_RATE_NOTE} New values apply to runs Cadence writes from now on.`}
+        copy={`${heartRateNote(current !== null)} New values apply to runs Cadence writes from now on.`}
       />
 
       <View style={styles.fields}>
