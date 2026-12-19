@@ -9,6 +9,9 @@ export const HEART_RATE_LIMITS = {
   maxHr: { min: 120, max: 230 },
 };
 
+/** Where to find the numbers, under the boxes in onboarding and Settings. */
+export const HEART_RATE_NOTE = "From your watch's heart-rate zones. Leave both empty to train by feel.";
+
 export interface HeartRatePair {
   lthrBpm: number;
   maxHrBpm: number;

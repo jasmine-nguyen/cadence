@@ -1341,6 +1341,9 @@ def test_patch_me_accepts_the_edges_of_each_setting_and_refuses_values_just_past
         {"reminderTime": "00:00"},
         {"reminderTime": "23:59"},
         {"units": "km"},
+        {"lthrBpm": 100, "maxHrBpm": 230},  # heart rate's edges, as a pair
+        {"lthrBpm": 220, "maxHrBpm": 221},
+        {"lthrBpm": 119, "maxHrBpm": 120},
     ]
     for change in accepted:
         response = _patch_me(database, _claims(sub), change)
@@ -1377,13 +1380,6 @@ def test_she_can_save_and_clear_her_heart_rate_through_patch_me_and_a_bad_pair_i
     assert (saved.status, saved.body) == (200, {**before, "lthrBpm": 153, "maxHrBpm": 169})
     assert _me(database, sub) == saved.body
     assert read_heart_rate(database, sub) == {"lthr_bpm": 153, "max_hr_bpm": 169}
-
-    for edges in ({"lthrBpm": 100, "maxHrBpm": 230}, {"lthrBpm": 220, "maxHrBpm": 221},
-                  {"lthrBpm": 119, "maxHrBpm": 120}):
-        response = _patch_me(database, _claims(sub), edges)
-        assert (response.status, response.body["lthrBpm"], response.body["maxHrBpm"]) == (
-            200, edges["lthrBpm"], edges["maxHrBpm"]), edges
-    assert _patch_me(database, _claims(sub), {"lthrBpm": 153, "maxHrBpm": 169}).status == 200
 
     kept = _me(database, sub)
     refused = [
@@ -3614,8 +3610,8 @@ def test_a_plan_build_saves_her_onboarding_heart_rate_before_it_starts_and_keeps
         return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                               start_plan_generation=started.append)
 
-    for bad in ({"lthrBpm": 153}, {"lthrBpm": 153, "maxHrBpm": 153}, {"lthrBpm": 99, "maxHrBpm": 169},
-                {"lthrBpm": 153, "maxHrBpm": 169.5}):
+    # The pair's rules are PATCH /me's (tested there): one half pair and one bad pair show the build uses them.
+    for bad in ({"lthrBpm": 153}, {"lthrBpm": 153, "maxHrBpm": 153}):
         response = post(bad)
         assert (response.status, response.body) == (400, {"error": "bad plan settings"}), bad
     assert database.execute("SELECT id FROM plan_generation_runs") == []
@@ -3636,8 +3632,7 @@ def test_a_plan_build_saves_her_onboarding_heart_rate_before_it_starts_and_keeps
     # [A3] A bad pair sent to a build refuses it without touching what's saved (heart rate or the rest of her profile).
     database.execute("UPDATE plan_generation_runs SET status = 'failed'")
     saved_profile = _me(database, sub)
-    for bad in ({"lthrBpm": None, "maxHrBpm": 169}, {"lthrBpm": True, "maxHrBpm": 169},
-                {"lthrBpm": "153", "maxHrBpm": "169"}, {"lthrBpm": 170, "maxHrBpm": 169}):
+    for bad in ({"lthrBpm": None, "maxHrBpm": 169}, {"lthrBpm": 170, "maxHrBpm": 169}):
         response = post({**bad, "weightKg": 70})
         assert (response.status, response.body) == (400, {"error": "bad plan settings"}), bad
     assert _me(database, sub) == saved_profile

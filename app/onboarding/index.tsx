@@ -5,7 +5,7 @@ import { TextField, SegmentedControl, FieldLabel, Text } from '@/components';
 import { HeartRateFields } from '@/features/HeartRateFields';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { AGE_RANGE, PROFILE_NUMBER_MAX, profileNumber } from '@/features/onboarding/planGeneration';
-import { heartRateValues } from '@/state/heartRate';
+import { HEART_RATE_NOTE, heartRateValues } from '@/state/heartRate';
 import { useStore } from '@/state/store';
 import { Sex } from '@/state/types';
 import { spacing } from '@/theme';
@@ -83,7 +83,7 @@ function HeartRateBoxes() {
         }}
       />
       <Text variant="meta" color="textMuted" style={styles.note}>
-        From your watch's heart-rate zones. Leave both empty to train by feel.
+        {HEART_RATE_NOTE}
       </Text>
     </View>
   );

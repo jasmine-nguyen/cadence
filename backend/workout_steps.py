@@ -20,7 +20,7 @@ LTHR_RANGE_BPM = (100, 220)
 MAX_HR_RANGE_BPM = (120, 230)
 
 
-def heart_rate_pair_valid(lthr: object, max_hr: object) -> bool:
+def valid_heart_rate_pair(lthr: object, max_hr: object) -> bool:
     """True for both None (effort targets) or two whole bpm in range with max above threshold; bools and floats
     are refused."""
     if lthr is None and max_hr is None:

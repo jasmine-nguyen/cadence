@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { BottomSheet, Button, SheetDismiss, SheetHeader } from '@/components';
 import { Activity } from '@/components/icons';
 import { HeartRateFields } from '@/features/HeartRateFields';
-import { HeartRatePair, heartRateValues } from '@/state/heartRate';
+import { HEART_RATE_NOTE, HeartRatePair, heartRateValues } from '@/state/heartRate';
 import { alpha, colors } from '@/theme';
 
 interface HeartRateSheetProps {
@@ -17,18 +17,15 @@ interface HeartRateSheetProps {
 
 /** Her threshold and max heart rate: both, or both empty to train by feel. */
 export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRateSheetProps) {
-  const [lthr, setLthr] = useState('');
-  const [maxHr, setMaxHr] = useState('');
+  const [texts, setTexts] = useState({ lthr: '', maxHr: '' });
   const savedLthr = current ? String(current.lthrBpm) : '';
   const savedMax = current ? String(current.maxHrBpm) : '';
   // Each opening starts from what's saved.
   useEffect(() => {
-    if (!visible) return;
-    setLthr(savedLthr);
-    setMaxHr(savedMax);
+    if (visible) setTexts({ lthr: savedLthr, maxHr: savedMax });
   }, [visible, savedLthr, savedMax]);
 
-  const values = heartRateValues(lthr, maxHr);
+  const values = heartRateValues(texts.lthr, texts.maxHr);
 
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss}>
@@ -36,17 +33,14 @@ export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRat
         icon={<Activity size={24} color={colors.red} strokeWidth={1.8} />}
         tileColor={alpha.redTile}
         title="Heart rate"
-        copy="From your watch's heart-rate zones. Leave both empty to train by feel. New values apply to runs Cadence writes from now on."
+        copy={`${HEART_RATE_NOTE} New values apply to runs Cadence writes from now on.`}
       />
 
       <View style={styles.fields}>
         <HeartRateFields
-          lthr={lthr}
-          maxHr={maxHr}
-          onChange={(l, m) => {
-            setLthr(l);
-            setMaxHr(m);
-          }}
+          lthr={texts.lthr}
+          maxHr={texts.maxHr}
+          onChange={(lthr, maxHr) => setTexts({ lthr, maxHr })}
         />
       </View>
 

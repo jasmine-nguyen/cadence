@@ -33,7 +33,7 @@ from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_workout, mark_workout_done, skip_workout
-from backend.workout_steps import heart_rate_pair_valid
+from backend.workout_steps import valid_heart_rate_pair
 
 def _no_plan_generation_starter(run_id: str) -> None:
     raise RuntimeError("no plan generation starter")
@@ -136,11 +136,11 @@ _REMINDER_TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")  # ASCII digits on
 
 
 def _valid_heart_rate(change: dict) -> bool:
-    """No heart-rate key, or both as a valid pair (`heart_rate_pair_valid`)."""
+    """No heart-rate key, or both as a valid pair (`valid_heart_rate_pair`)."""
     present = [key in change for key in _HEART_RATE_KEYS]
     if not any(present):
         return True
-    return all(present) and heart_rate_pair_valid(*(change[key] for key in _HEART_RATE_KEYS))
+    return all(present) and valid_heart_rate_pair(*(change[key] for key in _HEART_RATE_KEYS))
 
 
 def _valid_setting(key: str, value: Any) -> bool:
@@ -517,13 +517,14 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     run_id = plan_generation_runs.start_run(database, user_id, goal, now)
     if run_id is None:
         return Response(409, {"error": "already building"})
-    heart_rate = [key for key in _HEART_RATE_KEYS if key in profile]  # left out: her saved values stay
+    # Heart rate is both keys or neither (`_valid_profile`); left out, her saved values stay.
+    heart_rate = (profile["lthrBpm"], profile["maxHrBpm"]) if "lthrBpm" in profile else ()
     database.execute(  # only once the build is ours: a refused start leaves her profile as it was
         "UPDATE users SET age = ?, weight_kg = ?, height_cm = ?, sex = ?, running_background = ?,"
-        f" runs_per_week_now = ?, injuries_json = ?{''.join(f', {_SETTINGS_COLUMNS[key]} = ?' for key in heart_rate)}"
-        " WHERE id = ?",
+        " runs_per_week_now = ?, injuries_json = ?" + (", lthr_bpm = ?, max_hr_bpm = ?" if heart_rate else "")
+        + " WHERE id = ?",
         (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
-         goal["runs_per_week_now"], json.dumps(goal["injuries"]), *(profile[key] for key in heart_rate), user_id),
+         goal["runs_per_week_now"], json.dumps(goal["injuries"]), *heart_rate, user_id),
     )
     try:
         request.start_plan_generation(run_id)

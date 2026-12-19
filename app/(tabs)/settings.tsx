@@ -326,7 +326,8 @@ export default function SettingsScreen() {
         onDismiss={() => setHeartRateOpen(false)}
         onSave={(pair) => {
           setHeartRateOpen(false);
-          void saveSettings(pair);
+          // Unchanged: nothing to send.
+          if (pair.lthrBpm !== settings.lthrBpm || pair.maxHrBpm !== settings.maxHrBpm) void saveSettings(pair);
         }}
       />
       <ShoeSheet

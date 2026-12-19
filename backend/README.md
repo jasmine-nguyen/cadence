@@ -1043,7 +1043,7 @@ steps: new values reach runs built after (a new plan, the coach's changes, added
 She sets them in the app: onboarding step 1 (two optional boxes, sent with the build's `profile` as `lthrBpm` and
 `maxHrBpm` only when both are filled and valid; left out, saved values stay) or Settings → Heart rate (`PATCH /me`,
 both null clears them back to effort targets). The server takes them only as a pair: whole bpm, LTHR 100–220, max HR
-120–230, max above LTHR (`workout_steps.heart_rate_pair_valid`, the database's own rules; the app's hints use the
+120–230, max above LTHR (`workout_steps.valid_heart_rate_pair`, the database's own rules; the app's hints use the
 same numbers in `src/state/heartRate.ts`); anything else is a 400 with fixed text, never echoing the values, and
 nothing logs them. A change doesn't rewrite runs already on her plan.
 
