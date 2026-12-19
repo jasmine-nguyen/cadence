@@ -146,15 +146,21 @@ export interface Me {
   injuries: Injury[] | null;
   /** UTC ISO time of the last successful watch sync; null = never. */
   corosSyncedAt: string | null;
+  /** Threshold and max heart rate (bpm): both set, or both null (effort targets). */
+  lthrBpm: number | null;
+  maxHrBpm: number | null;
 }
 
 export function fetchMe(): Promise<Me> {
   return serverFetch<Me>("/me");
 }
 
-/** The settings `PATCH /me` saves; `reminderTime` 'HH:MM' turns the reminder on at that time, null turns it off (the time is kept). */
+/**
+ * The settings `PATCH /me` saves; `reminderTime` 'HH:MM' turns the reminder on at that time, null turns it off (the
+ * time is kept). `lthrBpm` and `maxHrBpm` go together: both numbers, or both null to clear.
+ */
 export type SettingsChange = Partial<
-  Pick<Me, "units" | "reminderTime" | "shoeThresholdKm">
+  Pick<Me, "units" | "reminderTime" | "shoeThresholdKm" | "lthrBpm" | "maxHrBpm">
 >;
 
 /** Saves the given settings; replies with the whole profile, like `fetchMe`. */
@@ -765,7 +771,15 @@ export function postFeedback(
  * `POST /plan/generate`'s body: her onboarding answers. `POST /plan/estimate` takes the same body.
  */
 export interface PlanGenerationStart {
-  profile: { age?: number; weightKg?: number; heightCm?: number; sex?: Sex };
+  /** `lthrBpm`/`maxHrBpm` together or neither (left out: her saved values stay). */
+  profile: {
+    age?: number;
+    weightKg?: number;
+    heightCm?: number;
+    sex?: Sex;
+    lthrBpm?: number;
+    maxHrBpm?: number;
+  };
   background: {
     ability?: Ability;
     runsPerWeekNow?: number;

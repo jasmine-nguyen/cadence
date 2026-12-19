@@ -18,14 +18,24 @@ import { usePolling } from '@/features/usePolling';
 const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncing'];
 
 /**
- * Her answers as `POST /plan/generate`'s body. Blank numbers stay undefined, so JSON leaves them out;
+ * Her answers as `POST /plan/generate`'s body. Blank numbers stay undefined, so JSON leaves them out (heart rate:
+ * both or neither);
  * "3+" is already 3. Her goal date (null: the goal's default length); the strength days she chose (0 if unset) and
  * their session length (30 min if unset). Also `POST /plan/estimate`'s body.
  */
 export function planGenerationRequest(onboarding: OnboardingState): PlanGenerationStart {
   const { profile, background, goal } = onboarding;
   return {
-    profile: { age: profile.age, weightKg: profile.weight, heightCm: profile.height, sex: profile.sex },
+    profile: {
+      age: profile.age,
+      weightKg: profile.weight,
+      heightCm: profile.height,
+      sex: profile.sex,
+      // Only a whole pair: never null from onboarding, so a blank box can't clear saved values (Settings does that).
+      ...(profile.lthr !== undefined && profile.maxHr !== undefined
+        ? { lthrBpm: profile.lthr, maxHrBpm: profile.maxHr }
+        : {}),
+    },
     background: {
       ability: background.ability,
       runsPerWeekNow: background.frequency,

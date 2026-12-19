@@ -14,6 +14,7 @@ import {
   CalendarRange,
   Watch,
   Dumbbell,
+  Activity,
 } from '@/components/icons';
 import {
   addPeriodStart,
@@ -33,6 +34,7 @@ import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { PeriodStartsSheet } from '@/features/PeriodStartsSheet';
 import { lastStartLabel, loggedToday, savePeriodPick, startToMove } from '@/features/periodStarts';
 import { ReminderTimeSheet } from '@/features/ReminderTimeSheet';
+import { HeartRateSheet } from '@/features/HeartRateSheet';
 import { ShoeSheet } from '@/features/ShoeSheet';
 import { usePlanPause } from '@/features/usePlanPause';
 import { useReminderPermissionNote } from '@/features/useReminderPermissionNote';
@@ -54,6 +56,11 @@ export default function SettingsScreen() {
   const { pause, busy: pausing } = usePlanPause();
   const [pauseOpen, setPauseOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
+  const [heartRateOpen, setHeartRateOpen] = useState(false);
+  const heartRate =
+    settings.lthrBpm !== null && settings.maxHrBpm !== null
+      ? { lthrBpm: settings.lthrBpm, maxHrBpm: settings.maxHrBpm }
+      : null;
   // The shoe value while dragging; saved once on release.
   const [shoeDraft, setShoeDraft] = useState<number | null>(null);
   const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
@@ -201,9 +208,19 @@ export default function SettingsScreen() {
             icon={<Ruler size={20} color={colors.textSecondary} strokeWidth={1.8} />}
             label="Units"
             onPress={() => void saveSettings({ units: settings.units === 'km' ? 'mi' : 'km' })}
+            divider
           >
             <Text variant="body" weight="500" color="textSecondary">
               {settings.units === 'km' ? 'Kilometres' : 'Miles'}
+            </Text>
+          </Row>
+          <Row
+            icon={<Activity size={20} color={colors.textSecondary} strokeWidth={1.8} />}
+            label="Heart rate"
+            onPress={() => setHeartRateOpen(true)}
+          >
+            <Text variant="body" weight="500" color="textSecondary">
+              {heartRate ? `${heartRate.lthrBpm} / ${heartRate.maxHrBpm} bpm` : 'Not set'}
             </Text>
           </Row>
         </Group>
@@ -302,6 +319,15 @@ export default function SettingsScreen() {
         onDismiss={() => setPeriodOpen(false)}
         onPick={(date) => saveStart(() => savePeriodPick(date, today))}
         onDelete={() => editingStart && saveStart(() => deletePeriodStart(editingStart.id))}
+      />
+      <HeartRateSheet
+        visible={heartRateOpen}
+        current={heartRate}
+        onDismiss={() => setHeartRateOpen(false)}
+        onSave={(pair) => {
+          setHeartRateOpen(false);
+          void saveSettings(pair);
+        }}
       />
       <ShoeSheet
         visible={shoeOpen}

@@ -1040,7 +1040,14 @@ her watch steps carry no heart-rate target (time or distance only, COROS intensi
 effort targets ("easy, conversational") and Insights' Easy effort card stays locked. Runs already saved keep their
 steps: new values reach runs built after (a new plan, the coach's changes, added runs).
 
-To set or change someone's values (no app screen yet), in the Turso shell (`turso db shell cadence`), with their
+She sets them in the app: onboarding step 1 (two optional boxes, sent with the build's `profile` as `lthrBpm` and
+`maxHrBpm` only when both are filled and valid; left out, saved values stay) or Settings → Heart rate (`PATCH /me`,
+both null clears them back to effort targets). The server takes them only as a pair: whole bpm, LTHR 100–220, max HR
+120–230, max above LTHR (`workout_steps.heart_rate_pair_valid`, the database's own rules; the app's hints use the
+same numbers in `src/state/heartRate.ts`); anything else is a 400 with fixed text, never echoing the values, and
+nothing logs them. A change doesn't rewrite runs already on her plan.
+
+As a fallback, to set or change someone's values by hand, in the Turso shell (`turso db shell cadence`), with their
 `users.id` (`SELECT id FROM users WHERE lower(email) = lower('<their email>');`). One row only, never without the
 `WHERE`; the database refuses an LTHR outside 100–220, a max HR outside 120–230, or a max HR not above LTHR:
 

@@ -9,18 +9,22 @@ const base: SettingsState = {
   reminderTime: "9:00 AM",
   units: "mi",
   shoeThresholdKm: 700,
+  lthrBpm: 160,
+  maxHrBpm: 180,
   corosSyncedAt: "2026-11-01T11:04:00+00:00",
 };
 
 describe("settings saved on the server show on the Settings screen and save back", () => {
   it.each<[string, Partial<Me>, SettingsState]>([
     [
-      "nothing saved yet: reminder off, 500 km, kilometres, never synced",
+      "nothing saved yet: reminder off, 500 km, kilometres, no heart rate, never synced",
       {
         units: null,
         dailyReminder: false,
         reminderTime: null,
         shoeThresholdKm: null,
+        lthrBpm: null,
+        maxHrBpm: null,
         corosSyncedAt: null,
       },
       {
@@ -28,6 +32,8 @@ describe("settings saved on the server show on the Settings screen and save back
         reminderTime: "6:00 PM",
         units: "km",
         shoeThresholdKm: 500,
+        lthrBpm: null,
+        maxHrBpm: null,
         corosSyncedAt: null,
       },
     ],
@@ -38,6 +44,8 @@ describe("settings saved on the server show on the Settings screen and save back
         dailyReminder: true,
         reminderTime: "18:00",
         shoeThresholdKm: 650,
+        lthrBpm: 153,
+        maxHrBpm: 169,
         corosSyncedAt: "2026-11-29T11:04:00+00:00",
       },
       {
@@ -45,6 +53,8 @@ describe("settings saved on the server show on the Settings screen and save back
         reminderTime: "6:00 PM",
         units: "mi",
         shoeThresholdKm: 650,
+        lthrBpm: 153,
+        maxHrBpm: 169,
         corosSyncedAt: "2026-11-29T11:04:00+00:00",
       },
     ],
@@ -57,6 +67,8 @@ describe("settings saved on the server show on the Settings screen and save back
         reminderTime: "7:15 AM",
         units: "km",
         shoeThresholdKm: 500,
+        lthrBpm: null,
+        maxHrBpm: null,
         corosSyncedAt: null,
       },
     ],
@@ -77,11 +89,18 @@ describe("settings saved on the server show on the Settings screen and save back
       units: "mi",
       shoeThresholdKm: 650,
     });
+    // Heart rate goes as a pair; both null clears it.
+    expect(settingsPatch({ lthrBpm: null, maxHrBpm: null }, "6:00 PM")).toEqual({
+      lthrBpm: null,
+      maxHrBpm: null,
+    });
 
     const change = {
       dailyReminder: true,
       units: "mi",
       shoeThresholdKm: 650,
+      lthrBpm: 153,
+      maxHrBpm: 169,
     } as const;
     const shown = settingsFromMe(
       meReply({ ...settingsPatch(change, "6:00 PM"), dailyReminder: true }),
