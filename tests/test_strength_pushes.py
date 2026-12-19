@@ -14,7 +14,7 @@ import pytest
 
 from backend import speediance_client
 from backend.coros_client import MELBOURNE
-from backend.nightly_failure_reasons import alarm_message, reason_for
+from backend.nightly_failure_reasons import Reason, alarm_message, reason_for
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
@@ -333,6 +333,8 @@ def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_a_rerun_the_same
     with pytest.raises(StrengthPushError, match=rf"^strength push failed \(exit {returncode or 127}\)$") as error_info:
         push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(returncode=returncode or 0))
     assert _email_offers_a_rerun_tonight(error_info.value) is rerun_tonight
+    # Nothing reached the GM2, so the email never sends her to check the Speediance app for it.
+    assert reason_for(error_info.value, "strength push")[0] is not Reason.STRENGTH_SEND_UNSURE
     assert _pushes(database, user_id) == []
 
     install_fake_tool(monkeypatch, tmp_path)
