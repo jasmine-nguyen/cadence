@@ -195,6 +195,34 @@ def test_a_failed_night_emails_why_once_and_only_an_unsent_email_or_a_practice_r
     assert publishes == []
 
 
+@pytest.mark.parametrize("recorded, says", [
+    ("strength send", "rerun after 22:00 and before midnight Melbourne time tonight"),
+    ("nothing", "Cadence nightly check failed for user ab12cd34: unexpected error."),
+], ids=["a strength send that can still go tonight", "a failure with no reason recorded"])
+def test_the_failure_email_uses_the_nights_own_date_for_the_rerun_note_and_never_goes_without_a_reason(
+    monkeypatch, capsys, recorded, says
+):
+    from backend.coros_client import MELBOURNE
+    from backend.nightly_failure_reasons import Reason
+
+    def failing_main(argv=None, report=None):
+        if recorded == "strength send":  # as run_nightly records it, on the night it ran for
+            report.night = datetime.now(MELBOURNE).date()
+            report.add(Reason.STRENGTH_SEND_RERUNNABLE)
+        raise SystemExit(2)  # e.g. argparse, before any reason
+
+    monkeypatch.setattr(nightly, "main", failing_main)
+    fake_secrets_manager.install(monkeypatch)  # the fake boto3 the SNS fake routes through
+    monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", ALERT_TOPIC)
+    publishes = _install_fake_sns(monkeypatch)
+
+    from backend.handler import handler
+
+    assert handler({"source": "schedule", "user_id": "ab12cd34-5678-person"}, None) == {"status": "failed"}
+    [publish] = publishes
+    assert says in publish["Message"]
+
+
 def test_a_clean_exit_without_a_result_logs_a_bare_ok_line(monkeypatch, capsys):
     # [A4] main() exiting 0 gives no result to summarise; the run still reads as ok.
     def exit_cleanly(argv=None, report=None):

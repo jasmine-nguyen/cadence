@@ -31,16 +31,20 @@ class Reason(Enum):
     PLANNER = "the Sunday coach failed (plan unchanged; the watch has the unchanged week)"
     COROS_SYNC = "COROS sync failed (watch not updated)"
     COROS_WRITE = "a COROS write failed (watch may be part-updated)"
-    STRENGTH_SEND_RERUNNABLE = "strength send failed, nothing reached the GM2"
+    STRENGTH_SEND_RERUNNABLE = ("strength send failed, nothing reached the GM2: reconnect Speediance in the app first"
+                                " (backend/README.md, 'Failed strength send: rerun that evening', step 2)")
+    STRENGTH_SEND_NEEDS_FIX = ("strength send failed, nothing reached the GM2, and a rerun would fail the same way:"
+                               " it needs a code fix; do the day's workout from Today")
     STRENGTH_SEND_UNSURE = ("strength send failed and may have reached the GM2: check the Speediance app first"
                             " (backend/README.md, 'Nightly push to the GM2')")
     STRENGTH_NO_EXERCISES = ("tomorrow's strength day has no exercises: fill them with"
                              " `python -m backend.plan_generation --strength-only`")
-    STRENGTH_OFF_SHORTLIST = "tomorrow's strength workout uses an exercise off her shortlist"
+    STRENGTH_OFF_SHORTLIST = ("tomorrow's strength workout uses an exercise off her shortlist: a code fix, not a rerun;"
+                              " do the day's workout from Today")
     UNEXPECTED = "unexpected error"
 
 
-RERUNNABLE = {Reason.STRENGTH_SEND_RERUNNABLE, Reason.STRENGTH_NO_EXERCISES, Reason.STRENGTH_OFF_SHORTLIST}
+RERUNNABLE = {Reason.STRENGTH_SEND_RERUNNABLE, Reason.STRENGTH_NO_EXERCISES}  # a rerun that evening can send it
 
 
 @dataclass
@@ -77,7 +81,9 @@ def reason_for(error: Exception, stage_name: str | None) -> tuple[Reason, str | 
             return Reason.STRENGTH_NO_EXERCISES, None
         if error.kind == "off_shortlist":
             return Reason.STRENGTH_OFF_SHORTLIST, None
-        return (Reason.STRENGTH_SEND_RERUNNABLE if error.rerunnable else Reason.STRENGTH_SEND_UNSURE), None
+        if error.rerunnable:
+            return Reason.STRENGTH_SEND_RERUNNABLE, None
+        return (Reason.STRENGTH_SEND_NEEDS_FIX if error.nothing_created else Reason.STRENGTH_SEND_UNSURE), None
     if isinstance(error, (CliError, AccountLoginsError)):
         text = str(error)  # matched only: never copied into the email
         if text == "COROS credentials missing":

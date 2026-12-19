@@ -149,8 +149,10 @@ then rerun the nightly check after 22:00 and before midnight Melbourne, as below
 
 #### Failed strength send: rerun that evening
 
-The failure email says whether a rerun can still send it: on the failed night, "rerun after 22:00 and before
-midnight Melbourne time tonight"; once that day has passed, "too late".
+The failure email says whether a rerun can still send it: only for exit `2` or `78` (reconnect first) or a day
+without exercises (fill them first), on the failed night "rerun after 22:00 and before midnight Melbourne time
+tonight", once that day has passed "too late". Exit `64`/`65`/`127` and an exercise off her shortlist say a code
+fix is needed instead.
 
 1. Read the logs: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 3h`. Look
    for `run_nightly: strength push failed (exit N)`, then the `nightly run [xxxxxxxx]: failed` line in the same
@@ -585,7 +587,8 @@ A failed real night (not a practice run) emails why through the alarm's SNS topi
 (`CADENCE_SNS_ALERT_TOPIC_ARN`, set on the Lambda only): `Cadence nightly check failed for user ab12cd34: <reason>.
 <reason>.`, every reason in the order it happened, then the logs command. Reasons come only from the fixed list in
 `Reason` (secret, database, no COROS login stored, no single user, weekly split, stopped before the watch sync,
-Sunday coach, COROS sync, COROS write, a strength send that reached nothing or may have reached the GM2, no
+Sunday coach, COROS sync, COROS write, a strength send that reached nothing (rerun after reconnecting, or a code
+fix) or may have reached the GM2, no
 exercises for tomorrow, an exercise off her shortlist, unexpected error), with at most an error's type name, a stage
 name or the planner's status code: never health data, logins, emails, the coach's reply or error text. A person is
 named by the first 8 characters of their id. A strength send that can be rerun says until when (see "Failed

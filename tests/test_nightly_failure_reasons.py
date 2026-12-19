@@ -31,10 +31,13 @@ def _sync_error():
     (_sync_error(), "COROS read", (Reason.COROS_SYNC, "TimeoutError")),
     (PlannerError("planner failed (status=invalid)"), "planner", (Reason.PLANNER, None)),
     (WeeklySplitError(SECRET_TEXT), "COROS read", (Reason.WEEKLY_SPLIT, None)),
-    (StrengthPushError("x", "no_exercises", rerunnable=True), "strength push", (Reason.STRENGTH_NO_EXERCISES, None)),
-    (StrengthPushError("x", "off_shortlist", rerunnable=True), "strength push",
+    (StrengthPushError("x", "no_exercises", rerunnable=True, nothing_created=True), "strength push",
+     (Reason.STRENGTH_NO_EXERCISES, None)),
+    (StrengthPushError("x", "off_shortlist", nothing_created=True), "strength push",
      (Reason.STRENGTH_OFF_SHORTLIST, None)),
-    (StrengthPushError("x", rerunnable=True), "strength push", (Reason.STRENGTH_SEND_RERUNNABLE, None)),
+    (StrengthPushError("x", rerunnable=True, nothing_created=True), "strength push",
+     (Reason.STRENGTH_SEND_RERUNNABLE, None)),
+    (StrengthPushError("x", nothing_created=True), "strength push", (Reason.STRENGTH_SEND_NEEDS_FIX, None)),
     (StrengthPushError("x"), "strength push", (Reason.STRENGTH_SEND_UNSURE, None)),
     (CliError("COROS credentials missing"), "database", (Reason.COROS_LOGIN_MISSING, None)),
     (CliError("expected exactly one user"), "database", (Reason.NO_SINGLE_USER, None)),
@@ -71,10 +74,12 @@ TOO_LATE = "Too late to rerun for that strength workout: it won't reach the GM2 
      datetime(2026, 12, 6, 22, 30, tzinfo=MELBOURNE),
      "Cadence nightly check failed [ab12cd34]",
      "Cadence nightly check failed for user ab12cd34: the Sunday coach failed (plan unchanged; the watch has the"
-     " unchanged week) (status=invalid). strength send failed, nothing reached the GM2.\n\n" + RERUN + "\n\n" + LOGS),
+     " unchanged week) (status=invalid). strength send failed, nothing reached the GM2: reconnect Speediance in the"
+     " app first (backend/README.md, 'Failed strength send: rerun that evening', step 2).\n\n" + RERUN + "\n\n" + LOGS),
     ("ab12cd34", [(Reason.STRENGTH_SEND_RERUNNABLE, None)], datetime(2026, 12, 7, 0, 30, tzinfo=MELBOURNE),
      "Cadence nightly check failed [ab12cd34]",
-     "Cadence nightly check failed for user ab12cd34: strength send failed, nothing reached the GM2.\n\n"
+     "Cadence nightly check failed for user ab12cd34: strength send failed, nothing reached the GM2: reconnect"
+     " Speediance in the app first (backend/README.md, 'Failed strength send: rerun that evening', step 2).\n\n"
      + TOO_LATE + "\n\n" + LOGS),
     (None, [(Reason.STRENGTH_NO_EXERCISES, None)], datetime(2026, 12, 6, 11, 30, tzinfo=timezone.utc),  # Lambda's UTC clock: 22:30 Melbourne
      "Cadence nightly check failed",
