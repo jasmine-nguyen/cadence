@@ -485,6 +485,12 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 4. [ ] **Unplanned run.** A weekday run outside the plan that takes the week over its level holds the rest of that week.
 5. [ ] **Sunday.** One Sunday log shows the plain-code lines, then a single coach call. Before the first real Sunday, a paid `sunday_review` preview is worth running.
 
+## Heart-rate values in the app (CAD-142, PR #217)
+
+1. [ ] **Settings.** Settings → Heart rate: save a pair, clear both, and try saving while offline. The sheet keeps clear of the keyboard on a small iPhone and on the Duo outer screen.
+2. [ ] **Onboarding.** Step 1 shows the two optional boxes with the hint on where to find the numbers.
+3. [ ] **A new person.** An invited person who enters values gets heart-rate targets on their watch with their first plan.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
