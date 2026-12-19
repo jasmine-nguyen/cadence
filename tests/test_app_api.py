@@ -28,7 +28,7 @@ from tests.support.database import CountingDatabase
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
-from tests.support.plan_goals import ONBOARDING_BODY
+from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH
 from tests.support.strength_replies import sample_strength_workout
 
 JAS_EMAIL = "jas@example.test"
@@ -2583,32 +2583,39 @@ def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_misse
 PLAN_GENERATE = "/plan" + "/generate"
 
 
-def test_a_plan_build_is_refused_until_both_her_accounts_are_connected_and_starts_once_they_are(backend_db):
-    # Onboarding's "Connect your accounts" step comes before the build: without both a COROS and a Speediance
-    # login saved, the server refuses with 409 and saves or starts nothing (her answers stay off her profile).
+def test_a_runs_only_plan_build_needs_only_coros_and_strength_days_also_need_speediance(backend_db):
+    # Onboarding's "Connect your accounts" step comes before the build. Without a COROS login the server refuses
+    # with 409 and saves or starts nothing (her answers stay off her profile). COROS alone builds a runs-only plan;
+    # strength days without a Speediance login (no Gym Monster) are their own 409, nothing saved either.
     database = backend_db[0]
     db.apply_migrations(database)
     sub = new_id()
     assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
     started = []
 
-    def post():
-        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, INVITED,
+    def post(body):
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                               start_plan_generation=started.append)
 
-    for service, login in (("coros", STORED_COROS), ("speediance", STORED_SPEEDIANCE)):
-        # (none connected), then only COROS connected
-        refused = post()
-        assert (refused.status, refused.body) == (409, {"error": "accounts not connected"}), service
+    def assert_nothing_saved():
         assert started == []
         assert database.execute("SELECT id FROM plan_generation_runs") == []
         assert database.execute("SELECT age, running_background FROM users WHERE id = ?", (sub,)) == [
             {"age": None, "running_background": None}]
-        store_login(database, sub, service, login)
 
-    started_build = post()
-    assert started_build.status == 202
-    assert started == [started_build.body["id"]]
+    for body in (ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH):  # nothing connected
+        refused = post(body)
+        assert (refused.status, refused.body) == (409, {"error": "accounts not connected"}), body["goal"]
+        assert_nothing_saved()
+
+    store_login(database, sub, "coros", STORED_COROS)
+    no_gym = post(ONBOARDING_BODY_WITH_STRENGTH)
+    assert (no_gym.status, no_gym.body) == (409, {"error": "gym not connected"})
+    assert_nothing_saved()
+
+    runs_only = post(ONBOARDING_BODY)
+    assert runs_only.status == 202
+    assert started == [runs_only.body["id"]]
 
 
 def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_elses_logins(backend_db):
@@ -2632,6 +2639,33 @@ def test_a_plan_build_is_refused_with_only_speediance_connected_or_with_someone_
         assert (refused.status, refused.body) == (409, {"error": "accounts not connected"}), case
     assert started == []
     assert database.execute("SELECT id FROM plan_generation_runs") == []
+
+
+def test_a_plan_build_ONBOARDING_BODY_WITH_STRENGTH_days_starts_with_her_own_speediance_login_only(backend_db):
+    # [A1] A Gym Monster owner keeps her strength days; [A2] a partner's Speediance login doesn't count as hers.
+    database = backend_db[0]
+    db.apply_migrations(database)
+    sub, partner = new_id(), new_id()
+    assert handle_request(database, "GET", "/me", _claims(sub), None, INVITED).status == 200
+    database.execute(*user_row(partner))
+    store_login(database, sub, "coros", STORED_COROS)
+    store_login(database, partner, "speediance", STORED_SPEEDIANCE)
+    started = []
+
+    def post():
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY_WITH_STRENGTH, INVITED,
+                              start_plan_generation=started.append)
+
+    refused = post()
+    assert (refused.status, refused.body) == (409, {"error": "gym not connected"})
+    assert started == []
+
+    store_login(database, sub, "speediance", STORED_SPEEDIANCE)
+    built = post()
+    assert built.status == 202
+    assert started == [built.body["id"]]
+    [run] = database.execute("SELECT goal_json FROM plan_generation_runs")
+    assert json.loads(run["goal_json"])["strength_days"] == 2
 
 
 BUILD_JOB_ROWS = {
@@ -3588,6 +3622,18 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
                  {"strengthDays": 1, "sessionMinutes": 30.0}, {"strengthDays": 1, "sessionMinutes": True}):
         refused = call(body)
         assert (refused.status, refused.body) == (400, {"error": "bad strength days"}), body  # never echoes it
+
+    # No Speediance login (no Gym Monster): adding strength days is refused with nothing saved; 0 stays allowed.
+    store_login(database, sub, "coros", STORED_COROS)
+    no_gym = call({"strengthDays": 1})
+    assert (no_gym.status, no_gym.body) == (409, {"error": "can't change strength days",
+                                                  "code": "gym_not_connected"})
+    assert database.execute("SELECT id FROM strength_workouts") == []
+    assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_days_per_week": 0}]
+    assert call({"strengthDays": 0}).status == 200
+    assert started == []
+    store_login(database, sub, "speediance", STORED_SPEEDIANCE)
 
     build_id = plan_generation_runs.start_run(database, sub, {}, monday_10am)
     building = call({"strengthDays": 1})

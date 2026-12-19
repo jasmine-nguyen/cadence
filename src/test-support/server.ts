@@ -1,4 +1,8 @@
-import type { GoalDateEstimate, Me } from '@/api/server';
+import type { AccountConnection, GoalDateEstimate, Me } from '@/api/server';
+
+/** One service's `GET /me/accounts` entry, connected or not. */
+export const CONNECTED: AccountConnection = { connected: true, connectedAt: '2026-12-05T09:00:00+00:00' };
+export const NOT_CONNECTED: AccountConnection = { connected: false, connectedAt: null };
 
 /**
  * A `POST /plan/estimate` reply for a plan starting Monday 4 Jan 2027, its latest goal date 26 weeks on, ready by
