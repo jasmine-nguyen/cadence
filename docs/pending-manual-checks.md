@@ -513,6 +513,11 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 3. [ ] **Practice run.** A failed practice run sends no "why" email.
 4. [ ] **iPhone Mail.** The email reads well on your phone.
 
+## Faster plan builds (PR #221)
+
+1. [ ] **Build a plan in the app** after the release: Today opens straight away with a grey "Sending to your COROS watch…" line, the runs reach the watch within minutes, and the strength days get their exercises.
+2. [ ] **Timings.** Read the timing lines in the `cadence-plan-generation` CloudWatch log (seconds per step, retries by rule name only). Bring them back to choose the plan-call speedups.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
