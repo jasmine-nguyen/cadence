@@ -67,8 +67,8 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
     held = (_held_runs(database, user_id, plan, today, comparison, {row["id"]: row for row in eases})
             if plan is not None and comparison.unplanned_runs else [])
     changed = _merged(eases, held)
-    held = [windows[name]["last_day"] for name in ("skip", "break") if name in windows]
-    result.eased_until = max(held, default=None)
+    kept_easy_until = [windows[name]["last_day"] for name in ("skip", "break") if name in windows]
+    result.eased_until = max(kept_easy_until, default=None)
     if back is not None and dry_run:
         result.lines.append("run_nightly: back after a long break, would ease the first week back")
     if changed and dry_run:

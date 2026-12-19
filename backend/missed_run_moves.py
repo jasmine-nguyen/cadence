@@ -4,7 +4,7 @@ A miss, or a skip she marked too busy: an easy run is let go; a key run (any run
 longest, ties included) moves to the first later day of its plan week, from tomorrow, that's free and keeps the
 week's rules (`week_rules.read_week_rules`, the app's move rules). Never into next week; with no such day it's let
 go. Any other skip (not up to it, injury, no reason) is let go, whatever the run, and so is any run on a night that
-eases runs (`nightly_plan_changes`). When unsure, hold back: no day inside poor recovery's or her cycle's easy days
+eases or holds runs (`nightly_plan_changes`) or a day she ran outside the plan (she may have run it anyway). When unsure, hold back: no day inside poor recovery's or her cycle's easy days
 is used, and a key run is let go after such a skip in the 6 days before today.
 
 A move is saved like every plan change: today's row stays missed or skipped, and a planned copy on the new day
@@ -102,7 +102,8 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     else:
         return MissedRunOutcome("none")
     let_go = MissedRunOutcome("let_go", status)
-    if easing_tonight or not made_up or not _is_key_run(row, week_rows):
+    # She ran outside the plan today (e.g. without starting the entry): never move it to be run again.
+    if easing_tonight or comparison.unplanned_runs or not made_up or not _is_key_run(row, week_rows):
         return let_go
     if nightly_adjusted_tonight(database, user_id, now):  # a rerun: tonight is already handled
         return MissedRunOutcome("already_adjusted", status)

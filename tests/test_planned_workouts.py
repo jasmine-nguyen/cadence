@@ -196,6 +196,32 @@ def test_a_moved_run_the_nightly_check_later_eases_on_its_day_still_counts_once(
     assert (level["week_total_min"], level["week_total_run_min"]) == (60, 60)
 
 
+def test_a_run_the_app_moves_onto_a_day_a_moved_copy_left_still_counts_in_its_weeks_level(backend_db):
+    """[A8] The missed-run rule moved Monday's run to Wednesday; she then moved that copy to Thursday in the app, and
+    Saturday's 20-min run onto the freed Wednesday. Saturday's run was never moved by the nightly check: it counts."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    move, copy_moved, sat_moved = new_id(), new_id(), new_id()
+    database.batch([
+        *[("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+           " VALUES (?, ?, ?, ?, ?, 'Moved', 0, '2026-11-17T11:00:00+00:00')",
+           (adjustment_id, user_id, plan_id, source, kind))
+          for adjustment_id, source, kind in ((move, "nightly", "missed"), (copy_moved, "app_edit", "reschedule"),
+                                              (sat_moved, "app_edit", "reschedule"))],
+        workout_row(user_id, plan_id, day="2026-11-16", status="missed", planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=move, planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-19", adjustment_id=copy_moved, planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-21", status="replaced", planned_duration_s=1200),
+        workout_row(user_id, plan_id, day="2026-11-18", workout_id="sat", adjustment_id=sat_moved,
+                    planned_duration_s=1200),
+    ])
+
+    [saturdays_run] = [row for row in read_plan_workouts(database, user_id, plan_id, "2026-11-16", "2026-11-22")
+                       if row["id"] == "sat"]
+
+    assert not saturdays_run["moved_copy"]  # else week_level leaves her 20-min run out
+
+
 EMPTY_WEEK_FALLBACK_CASES = {
     # [A3] A run under 30 s rounds to 0 whole minutes: it's passed over, never a 0- (or 1-) minute cap.
     "a_run_under_30_s_is_passed_over": ([20, 1500, 2400], 25),
