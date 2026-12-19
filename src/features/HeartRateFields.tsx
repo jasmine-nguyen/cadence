@@ -1,9 +1,7 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Text, TextField } from '@/components';
-import { AlertTriangle } from '@/components/icons';
+import { FieldError, TextField } from '@/components';
 import { heartRateProblem } from '@/state/heartRate';
-import { colors } from '@/theme';
 
 interface HeartRateFieldsProps {
   lthr: string;
@@ -36,14 +34,7 @@ export function HeartRateFields({ lthr, maxHr, onChange }: HeartRateFieldsProps)
           keyboardType="number-pad"
         />
       </View>
-      {problem && (
-        <View style={styles.hint}>
-          <AlertTriangle size={15} color={colors.red} strokeWidth={2} />
-          <Text variant="meta" weight="500" color="red">
-            {problem}
-          </Text>
-        </View>
-      )}
+      {problem && <FieldError message={problem} />}
     </View>
   );
 }
@@ -51,5 +42,4 @@ export function HeartRateFields({ lthr, maxHr, onChange }: HeartRateFieldsProps)
 const styles = StyleSheet.create({
   twoUp: { flexDirection: 'row', gap: 14 },
   half: { flex: 1 },
-  hint: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
 });

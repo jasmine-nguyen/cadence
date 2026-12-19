@@ -1399,11 +1399,17 @@ def test_she_can_save_and_clear_her_heart_rate_through_patch_me_and_a_bad_pair_i
         {"lthrBpm": 157.0, "maxHrBpm": 187},  # not whole numbers
         {"lthrBpm": True, "maxHrBpm": 187},
         {"lthrBpm": "157", "maxHrBpm": "187"},
+        {"units": "mi", "lthrBpm": 157},  # [A1] a good setting with half a pair saves neither
+        {"units": "mi", "lthrBpm": 187, "maxHrBpm": 177},
     ]
     for change in refused:
         response = _patch_me(database, _claims(sub), change)
         assert (response.status, response.body) == (400, {"error": "bad settings"}), change
     assert _me(database, sub) == kept
+
+    # [A2] The pair saves alongside another setting in one change.
+    both = _patch_me(database, _claims(sub), {"units": "mi", "lthrBpm": 160, "maxHrBpm": 180})
+    assert (both.status, both.body) == (200, {**kept, "units": "mi", "lthrBpm": 160, "maxHrBpm": 180})
 
     cleared = _patch_me(database, _claims(sub), {"lthrBpm": None, "maxHrBpm": None})
     assert (cleared.status, cleared.body["lthrBpm"], cleared.body["maxHrBpm"]) == (200, None, None)
@@ -3626,6 +3632,19 @@ def test_a_plan_build_saves_her_onboarding_heart_rate_before_it_starts_and_keeps
     again = post({})
     assert again.status == 202
     assert read_heart_rate(database, sub) == {"lthr_bpm": 153, "max_hr_bpm": 169}
+
+    # [A3] A bad pair sent to a build refuses it without touching what's saved (heart rate or the rest of her profile).
+    database.execute("UPDATE plan_generation_runs SET status = 'failed'")
+    saved_profile = _me(database, sub)
+    for bad in ({"lthrBpm": None, "maxHrBpm": 169}, {"lthrBpm": True, "maxHrBpm": 169},
+                {"lthrBpm": "153", "maxHrBpm": "169"}, {"lthrBpm": 170, "maxHrBpm": 169}):
+        response = post({**bad, "weightKg": 70})
+        assert (response.status, response.body) == (400, {"error": "bad plan settings"}), bad
+    assert _me(database, sub) == saved_profile
+
+    # [A4] Both null (the server still takes it) clears them back to effort targets.
+    assert post({"lthrBpm": None, "maxHrBpm": None}).status == 202
+    assert read_heart_rate(database, sub) is None
 
 
 STRENGTH_DAYS = "/plan" + "/strength-days"
