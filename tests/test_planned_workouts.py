@@ -385,3 +385,30 @@ def test_a_run_the_app_moved_onto_a_moved_copys_old_day_still_counts_after_the_n
                    if row["id"] == "eased"]
 
     assert not eased_run["moved_copy"]  # else week_level leaves her 20-min run out
+
+
+def test_a_moved_copy_the_nightly_check_eases_counts_once_on_a_day_an_earlier_app_change_left_free(backend_db):
+    """[A10] Wednesday's run came from an app change (a hold, a resume or a pace change) and she then moved it to
+    Friday in the app. The missed-run rule later moves Monday's run onto the freed Wednesday and a poor-recovery night
+    eases it there. That app row on Wednesday was never the eased run's predecessor: the copy still counts once."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    hold, wed_moved, move, ease = new_id(), new_id(), new_id(), new_id()
+    database.batch([
+        *[("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+           " VALUES (?, ?, ?, ?, ?, 'Changed', 0, '2026-11-14T11:00:00+00:00')",
+           (adjustment_id, user_id, plan_id, source, kind))
+          for adjustment_id, source, kind in ((hold, "app_edit", "fatigue"), (wed_moved, "app_edit", "reschedule"),
+                                              (move, "nightly", "missed"), (ease, "nightly", "fatigue"))],
+        workout_row(user_id, plan_id, day="2026-11-16", status="missed", planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=hold,
+                    planned_duration_s=1200),
+        workout_row(user_id, plan_id, day="2026-11-20", adjustment_id=wed_moved, planned_duration_s=1200),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=move, planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-18", adjustment_id=ease, planned_duration_s=1800),
+    ])
+
+    level = week_level(read_plan_workouts(database, user_id, plan_id, "2026-11-16", "2026-11-22"))
+
+    # Monday's missed 30 min + Friday's 20 min; the eased copy on Wednesday is Monday's run again.
+    assert (level["week_total_min"], level["week_total_run_min"]) == (50, 50)
