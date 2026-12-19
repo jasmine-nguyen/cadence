@@ -477,6 +477,14 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 4. [ ] **Injury or not up to it.** Skip with "Injury" or "Not up to it": the log says `skipped run let go` and never shows the reason.
 5. [ ] **Later.** The moved run's WHY TODAY on Plan reads sensibly; a practice night (`--practice`) prints `would move`.
 
+## Plain-code easing at night (PR #216)
+
+1. [ ] **Poor recovery.** On a night with poor recovery and a hard or long run in the next 3 days, first run a practice night (`--practice`), then wait for the real 22:00 run. Today, Plan and the watch show that session as an Easy run, never longer, and the logs hold no health values.
+2. [ ] **Not up to it.** Skip a run with "Not up to it": the next 3 days' hard sessions become easy runs.
+3. [ ] **Back from a break.** After the first real resume following 14+ days off, the first week back is easy-only, with no run longer than the longest run of the week before the break.
+4. [ ] **Unplanned run.** A weekday run outside the plan that takes the week over its level holds the rest of that week.
+5. [ ] **Sunday.** One Sunday log shows the plain-code lines, then a single coach call. Before the first real Sunday, a paid `sunday_review` preview is worth running.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
