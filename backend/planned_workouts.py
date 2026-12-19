@@ -279,14 +279,18 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
 # `moved_copy`: the row is the planned copy of a nightly plain-code move ('nightly', no AI, kind 'missed' or 'skip',
 # which leaves the original missed or skipped; only a move saves that kind with no AI, as it never shares a night
 # with an ease or a hold), or a nightly no-AI ease or hold's row ('fatigue' or 'period') that replaced one on its day
-# (an ease or hold keeps the day). Any other row on that day (one the app or the coach put there) still counts. A
+# (an ease or hold keeps the day), as long as no row the app or the coach put on that day was replaced there too (it
+# may be the one the ease took over from: her real run, which counts). Any other row on that day still counts. A
 # copy moved to another day by the app or the coach loses it: no column links a copy to its original.
 _SCREEN_ROWS_SQL = (
     "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
     " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km,"
     " w.plan_id IS NOT NULL AND EXISTS (SELECT 1 FROM workouts o JOIN adjustments oa ON oa.id = o.adjustment_id"
     " WHERE o.plan_id = w.plan_id AND o.scheduled_date = w.scheduled_date AND (o.id = w.id OR (o.status = 'replaced'"
-    " AND a.source = 'nightly' AND a.used_ai = 0 AND a.kind IN ('fatigue', 'period')))"
+    " AND a.source = 'nightly' AND a.used_ai = 0 AND a.kind IN ('fatigue', 'period')"
+    " AND NOT EXISTS (SELECT 1 FROM workouts p JOIN adjustments pa ON pa.id = p.adjustment_id"
+    " WHERE p.plan_id = w.plan_id AND p.scheduled_date = w.scheduled_date AND p.status = 'replaced'"
+    " AND (pa.source <> 'nightly' OR pa.used_ai = 1))))"
     " AND oa.source = 'nightly' AND oa.used_ai = 0 AND oa.kind IN ('missed', 'skip')) AS moved_copy"
     " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"

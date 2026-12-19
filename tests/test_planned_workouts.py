@@ -357,3 +357,31 @@ def test_an_app_change_whose_reply_is_lost_counts_as_saved_only_when_its_adjustm
         with pytest.raises(db.TursoError):
             save_app_change(LostReply(), statements, adjustment_id, {"thu": "2026-12-04"})
         assert database.execute("SELECT status FROM workouts WHERE id = 'thu'") == [{"status": "planned"}]
+
+
+def test_a_run_the_app_moved_onto_a_moved_copys_old_day_still_counts_after_the_nightly_check_eases_it(backend_db):
+    """[A9] As above, then the nightly check eases Saturday's run on Wednesday: its eased row replaced her app-moved
+    run, not the moved copy, so it's still a real run of the week and counts."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    move, copy_moved, sat_moved, ease = new_id(), new_id(), new_id(), new_id()
+    database.batch([
+        *[("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
+           " VALUES (?, ?, ?, ?, ?, 'Moved', 0, '2026-11-17T11:00:00+00:00')",
+           (adjustment_id, user_id, plan_id, source, kind))
+          for adjustment_id, source, kind in ((move, "nightly", "missed"), (copy_moved, "app_edit", "reschedule"),
+                                              (sat_moved, "app_edit", "reschedule"), (ease, "nightly", "fatigue"))],
+        workout_row(user_id, plan_id, day="2026-11-16", status="missed", planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=move, planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-19", adjustment_id=copy_moved, planned_duration_s=1800),
+        workout_row(user_id, plan_id, day="2026-11-21", status="replaced", planned_duration_s=1200),
+        workout_row(user_id, plan_id, day="2026-11-18", status="replaced", adjustment_id=sat_moved,
+                    planned_duration_s=1200),
+        workout_row(user_id, plan_id, day="2026-11-18", workout_id="eased", adjustment_id=ease,
+                    planned_duration_s=1200),
+    ])
+
+    [eased_run] = [row for row in read_plan_workouts(database, user_id, plan_id, "2026-11-16", "2026-11-22")
+                   if row["id"] == "eased"]
+
+    assert not eased_run["moved_copy"]  # else week_level leaves her 20-min run out

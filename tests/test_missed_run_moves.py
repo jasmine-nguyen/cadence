@@ -85,6 +85,21 @@ def test_a_missed_run_she_added_is_never_made_up(backend_db):
     assert _moved_copy_days(database) == []
 
 
+def test_a_missed_key_run_on_a_day_she_ran_outside_the_plan_is_let_go_never_moved_to_be_run_twice(backend_db):
+    # She ran today's intervals without starting the watch entry: it reads missed beside an unplanned run.
+    from backend.missed_run_moves import handle_missed_run
+
+    database, backend_name, _, _ = backend_db
+    user_id, _, comparison = _missed_tonight(database, MONDAY)
+    comparison.extras.append({"activity_id": "u1", "sport_type": 100, "minutes": 30})
+
+    outcome = handle_missed_run(database, user_id, MONDAY, comparison, [], CALM, None, _ten_pm(MONDAY))
+
+    assert outcome.action == "let_go", backend_name
+    assert _moved_copy_days(database) == []
+    assert database.execute("SELECT id FROM adjustments") == []
+
+
 def _her_added_run_on_the_chosen_day(database, user_id, plan_id):
     database.batch([workout_row(user_id, None, day="2026-11-24", title="Added run", planned_duration_s=1200)])
 
