@@ -19,4 +19,13 @@ describe('the last watch sync shows as fresh, out of date or never on Today and 
   ])('%s', (_case, syncedAt, now, kind, label) => {
     expect(watchSyncStatus(syncedAt, now)).toEqual({ kind, label });
   });
+
+  // A build ends before its watch sync, so just after one a never-synced watch is on its way, not an error.
+  it.each<[string, Date | null, 'sending' | 'never', string]>([
+    ['a build 4 minutes ago', local(30, 8, 56), 'sending', 'Sending to your COROS watch…'],
+    ['a build 5 minutes ago', local(30, 8, 55), 'never', 'Not synced yet'],
+    ['no build this session', null, 'never', 'Not synced yet'],
+  ])('never synced after %s', (_case, builtAt, kind, label) => {
+    expect(watchSyncStatus(null, local(30, 9), builtAt)).toEqual({ kind, label });
+  });
 });

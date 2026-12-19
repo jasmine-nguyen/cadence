@@ -5,6 +5,9 @@ faked: the Claude client (or `generate_plan` itself in `main`), COROS (`sync_cal
 """
 
 import json
+import re
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -18,9 +21,10 @@ from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
 from tests.support.core_rows import strength_push_row, workout_row
-from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
+from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_strength_request
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
+from tests.support.database import local_connection
 from tests.support.plan_goals import ONBOARDING_BODY, sample_goal
 from tests.support.plan_replies import (
     HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
@@ -677,18 +681,28 @@ def test_main_keeps_the_saved_plan_when_the_coros_sync_fails(backend_db, env_cla
     assert "error: COROS sync failed (RuntimeError)" in err and "secret-token" not in err
 
 
-# The app's background build steps through analysing → paces (Claude) → scheduling (save) → syncing (COROS) and
-# records how it ended. A COROS failure still ends done (the plan is saved; the nightly check adds the week) with the
-# watch not synced. A failed reply ends failed with nothing saved or synced. A build no longer running (e.g. already
-# marked failed) asks nothing. The output never holds her goal's health values.
-@pytest.mark.parametrize("reply, sync_error, already_failed, status, watch_synced, asks", [
-    (json.dumps(sample_plan()), None, False, "done", 1, 1),
-    (json.dumps(sample_plan()), RuntimeError("secret-token"), False, "done", 0, 1),
-    ("{not json", None, False, "failed", None, 2),
-    (json.dumps(sample_plan()), None, True, "failed", None, 0),
+# A step's timing line: "<label>: <step> <whole seconds> s<detail>".
+_TIMING_LINE = re.compile(r": (?P<step>[^:]+?) (?P<seconds>\d+) s(?P<detail>\W.*)?$")
+
+
+def _timing_lines(output: str) -> list[str]:
+    return [line for line in output.splitlines() if _TIMING_LINE.search(line)]
+
+
+# The app's background build steps through analysing → paces (Claude) → scheduling (save) → done, and only then
+# syncs COROS, so the app leaves Generating as soon as the plan is saved. A COROS failure keeps the build done and the
+# plan active (the nightly check adds the week), and the strength step still runs after it. A failed reply ends failed
+# with nothing saved or synced. A build no longer running (e.g. already marked failed) asks nothing. Each step logs a
+# timing line in whole seconds, the plan call says why it retried (a category, never a problem's own text), and a
+# saved build ends with its total. The output never holds her goal's health values.
+@pytest.mark.parametrize("reply, sync_error, already_failed, status, asks, retried", [
+    (json.dumps(sample_plan()), None, False, "done", 1, None),
+    (json.dumps(sample_plan()), RuntimeError("secret-token"), False, "done", 1, None),
+    ("{not json", None, False, "failed", 2, "malformed"),
+    (json.dumps(sample_plan()), None, True, "failed", 0, None),
 ], ids=["synced", "coros_fails", "reply_fails", "no_longer_running"])
 def test_run_generation_steps_through_the_build_and_records_how_it_ended(
-        backend_db, monkeypatch, capsys, reply, sync_error, already_failed, status, watch_synced, asks):
+        backend_db, monkeypatch, capsys, reply, sync_error, already_failed, status, asks, retried):
     from backend import plan_generation_runs  # imported here so the rest of the file runs without it
 
     database, backend_name, _, _ = backend_db
@@ -699,44 +713,53 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
     if already_failed:
         plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
 
-    def current_step():
-        return database.execute("SELECT step FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["step"]
+    def current_run():
+        return database.execute(
+            "SELECT step, status, plan_id FROM plan_generation_runs WHERE id = ?", (run_id,))[0]
 
-    client = FakeClient(text=reply)
-    create = client.beta.messages.create
-    steps_seen = []
-
-    def create_noting_step(**kwargs):
-        steps_seen.append(current_step())
-        return create(**kwargs)
-
-    client.beta.messages.create = create_noting_step
+    seen_at_call, seen_at_sync = [], []
+    client = RunsDuringCall(lambda: seen_at_call.append(current_run()["step"]), reply)
     synced = []
 
     def fake_sync(database, creds, sync_user, today, *args, **kwargs):
-        steps_seen.append(current_step())
+        run = current_run()
+        seen_at_sync.append((run["status"], run["plan_id"] is not None))
         synced.append((sync_user, today, len(_saved_workouts(database, user_id)), creds.get("COROS_EMAIL")))
         if sync_error:
             raise sync_error
 
     monkeypatch.setattr(plan_generation, "sync_calendar", fake_sync)
+    strength_ran = []
+    _before_strength(monkeypatch, lambda: strength_ran.append(True))
     secret = dict(CREDS, COROS_EMAIL="old.shared@example.com", **KEY_SECRETS)  # the old shared login: never used
 
     plan_generation.run_generation(database, secret, run_id, date(2026, 11, 18), client=client)
 
     assert len(client.calls) == asks, backend_name
     [run] = database.execute(
-        "SELECT status, plan_id, watch_synced FROM plan_generation_runs WHERE id = ?", (run_id,))
-    assert (run["status"], run["watch_synced"]) == (status, watch_synced)
+        "SELECT status, plan_id FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert run["status"] == status
     plans = database.execute("SELECT id, status, start_date FROM plans WHERE user_id = ?", (user_id,))
+    output = capsys.readouterr()
+    lines = [line.replace(run_id, "<run>") for line in _timing_lines(output.out + output.err)]
     if status == "done":
-        assert steps_seen == ["paces", "syncing"]
-        # saved before the sync, like the command; the watch signs in with her stored login
+        assert seen_at_call == ["paces"]
+        assert seen_at_sync == [("done", True)]  # the app leaves Generating before the watch has the plan
+        # saved before the sync; the watch signs in with her stored login
         assert synced == [(user_id, date(2026, 11, 18), 40, STORED_COROS["email"])]
         assert plans == [{"id": run["plan_id"], "status": "active", "start_date": "2026-11-23"}]
+        assert strength_ran == [True]  # a failed sync still goes on to the strength step
+        steps = [_TIMING_LINE.search(line)["step"].lower() for line in lines]
+        for step in ("plan", "save", "sync", "total"):
+            assert any(step in name for name in steps), (step, lines)
+        assert "total" in steps[-1]
     else:
         assert synced == [] and plans == [] and _saved_workouts(database, user_id) == []
-    output = capsys.readouterr()
+    if retried:  # the retry's reason is a category, on the plan call's line
+        assert any(retried in line for line in lines), lines
+    for line in lines:
+        assert "min" not in (_TIMING_LINE.search(line)["detail"] or "")  # rule labels only, never a problem's minutes
+        assert not re.search(r"\d{4}-\d{2}-\d{2}", line)  # nor its dates
     for private in ("knee", "asthma", "secret-token"):
         assert private not in output.out + output.err
 
@@ -875,7 +898,7 @@ def test_a_goal_stored_without_the_pace_and_run_cap_saves_a_balanced_plan_with_n
     (TEN_PERCENT_IN_WEEK_2, False),
 ], ids=["retry_keeps_to_the_habit", "retry_still_rises_10_percent"])
 def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_one_that_keeps_to_it(
-        backend_db, monkeypatch, second_reply, saved):
+        backend_db, monkeypatch, capsys, second_reply, saved):
     from backend import plan_generation_runs
 
     database = backend_db[0]
@@ -896,6 +919,13 @@ def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_
         assert (run["status"], plans) == ("done", [{"progression": "habit", "max_run_min": 45}])
     else:
         assert (run["status"], plans) == ("failed", [])
+    # The plan call's timing line names each try's outcome and the broken rule by its label only, never the
+    # problem's text (it quotes her minutes).
+    output = capsys.readouterr()
+    [line] = [line for line in (output.out + output.err).splitlines() if ": plan call " in line]
+    second = "ok" if saved else "invalid: weekly_volume"
+    assert re.search(rf"\(tries: \d+ s invalid: weekly_volume; \d+ s {second}\)$", line), line
+    assert "5%" not in line and "min" not in line
 
 
 # [A4] A plan saved after the app started the build (e.g. from the command line) is refused by the worker too:
@@ -1013,19 +1043,17 @@ def _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id) -> str:
 
 # [A1] One coach call per focus, and each focus's workout lands only on its own days. A focus whose reply fails the
 # checks twice leaves its days without exercises while the other focus is still written.
-@pytest.mark.parametrize("texts, expected_names, calls", [
-    ([json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())],
-     {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}, 2),
-    (["{not json", "{not json", json.dumps(sample_upper_core_reply())],
-     {"2026-11-24": None, "2026-11-26": "Cadence · Upper body and core"}, 3),
+@pytest.mark.parametrize("replies, expected_names, calls", [
+    ({}, {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}, 2),
+    ({"legs": ["{not json"]}, {"2026-11-24": None, "2026-11-26": "Cadence · Upper body and core"}, 3),
 ], ids=["both_foci_written", "legs_fails_upper_core_still_written"])
 def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_days(
-        backend_db, capsys, texts, expected_names, calls):
+        backend_db, capsys, replies, expected_names, calls):
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
     _seed_shortlist(database, user_id)
     plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
-    client = FakeClient(texts=texts)
+    client = _FocusClient(replies=replies)
 
     plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build", client)
 
@@ -1036,6 +1064,81 @@ def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_da
         expected_names
     err = capsys.readouterr().err
     assert ("legs strength workout failed" in err) == (expected_names["2026-11-24"] is None)
+
+
+def _before_strength(monkeypatch, record):
+    """Call `record()` each time the build starts its strength workouts, then write them as usual."""
+    write = plan_generation.write_strength_workouts
+
+    def recorded(*args, **kwargs):
+        record()
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(plan_generation, "write_strength_workouts", recorded)
+
+
+class _FocusClient(FakeClient):
+    """Replies by the focus in the strength request, and holds each call until `together` calls are in flight
+    (a `threading.Barrier`: broken, so the call raises, if they never are). `replies` gives a focus its reply texts
+    in turn (the last one repeats); without, each focus gets its sample reply. `delays_s` holds a focus's call for
+    that many seconds."""
+
+    def __init__(self, together: int = 1, replies: dict | None = None, delays_s: dict | None = None):
+        super().__init__()
+        self._delays_s = delays_s or {}
+        self._barrier = threading.Barrier(together, timeout=5)
+        self._lock = threading.Lock()
+        self._replies = {focus: list(texts) for focus, texts in (replies or {}).items()}
+
+    def _text_for(self, kwargs):
+        focus = sent_strength_request(kwargs)["focus"]
+        self._barrier.wait()
+        time.sleep(self._delays_s.get(focus, 0))
+        with self._lock:
+            texts = self._replies.get(focus)
+            if not texts:
+                return json.dumps(sample_strength_reply() if focus == "legs" else sample_upper_core_reply())
+            return texts.pop(0) if len(texts) > 1 else texts[0]
+
+
+# The strength coach is asked for every focus at the same time, not one after the other, and each focus's workout
+# still lands only on its own days. Under MIN_RETRY_S of the shared budget nothing is asked.
+@pytest.mark.parametrize("budget_s, written", [
+    (claude.CLIENT_TIMEOUT_S, True),
+    (claude.MIN_RETRY_S - 1, False),
+], ids=["both_asked_at_once", "too_little_left"])
+def test_write_strength_workouts_asks_for_each_focus_at_the_same_time(backend_db, budget_s, written):
+    database, backend_name, _, _ = backend_db
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+    client = _FocusClient(together=2)
+
+    all_written = plan_generation.write_strength_workouts(
+        database, CREDS, user_id, plan_id, date(2026, 11, 18), "build", client, budget_s)
+
+    assert all_written is written, backend_name
+    assert len(client.calls) == (2 if written else 0)
+    rows = _strength_rows(database, user_id)
+    assert {day: row["plan_json"] and json.loads(row["plan_json"])["name"] for day, row in rows.items()} == (
+        {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"} if written
+        else {"2026-11-24": None, "2026-11-26": None})
+
+
+# [A5] Each strength call's timing line is its own call's time: a quick focus waiting behind a slow one in the log
+# still says how long it took, so the log shows which focus is slow.
+def test_write_strength_workouts_times_each_focus_by_its_own_call(backend_db, capsys):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    _seed_shortlist(database, user_id)
+    plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
+
+    plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build",
+                                            _FocusClient(together=2, delays_s={"legs": 1.7}))
+
+    out = capsys.readouterr().out
+    assert "build: legs strength call 2 s" in out, out
+    assert "build: upper_core strength call 0 s" in out, out
 
 
 # Strength days added from the app reuse the workout their focus already has (no paid call); only a focus with no
@@ -1077,7 +1180,7 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_session_minutes": 20}], backend_name
     [call] = client.calls
-    assert json.loads(tagged_block(call["messages"][0]["content"], "strength_request"))["session_minutes"] == 20
+    assert sent_strength_request(call)["session_minutes"] == 20
     rows = _strength_lengths(database, plan_id)
     assert rows["2026-11-24"] == (thirty_min_workout, 30)
     assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2
@@ -1112,7 +1215,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
 
     assert len(client.calls) == len(texts), backend_name
-    assert json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "strength_request"))[
+    assert sent_strength_request(client.calls[0])[
         "session_minutes"] == 20
     rows = _strength_lengths(database, plan_id)
     for kept in ("2026-11-24", "2026-11-26", "2026-11-27"):
@@ -1184,16 +1287,19 @@ def test_fill_strength_days_copies_a_workout_already_written_for_the_new_length_
 # [A3] She changes the length again while the coach writes the first one: its late reply (for 20 min) is dropped,
 # and her days keep their old workout for the next job to rewrite at the newest length.
 def test_fill_strength_days_drops_a_reply_for_a_length_she_changed_while_the_coach_answered(backend_db, monkeypatch):
-    database, backend_name, _, _ = backend_db
+    database, backend_name, _, local_file = backend_db
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc)))
     user_id, plan_id = _seed_user(database), new_id()
     _seed_shortlist(database, user_id)
     old = LEG_WORKOUT  # written for 30 min
     database.batch([plan_row(plan_id, user_id, strength_session_minutes=20),
                     strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old)])
-    client = RunsDuringCall(
-        lambda: database.execute("UPDATE plans SET strength_session_minutes = 45 WHERE id = ?", (plan_id,)),
-        json.dumps(sample_strength_reply(sets_per_exercise=2)))
+
+    def change_length_from_the_app():  # the app's server has its own connection (the coach call runs on a thread)
+        app_db = database if backend_name == "turso" else local_connection(local_file)
+        app_db.execute("UPDATE plans SET strength_session_minutes = 45 WHERE id = ?", (plan_id,))
+
+    client = RunsDuringCall(change_length_from_the_app, json.dumps(sample_strength_reply(sets_per_exercise=2)))
 
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 24), client)
 
@@ -1303,8 +1409,8 @@ def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_plann
 
 
 # A plan using both foci gets one coach call each, and every strength day gets its own focus's workout. The order is
-# the command's: save, COROS sync, done, then the strength coach, so a strength timeout never turns a saved plan
-# into a failed build.
+# save, done, COROS sync, then the strength coach, so neither a sync failure nor a strength timeout turns a saved
+# plan into a failed build.
 def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backend_db, monkeypatch):
     from backend import plan_generation_runs
 
@@ -1322,19 +1428,16 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: written_at_sync.append(
         sorted(row["focus"] for row in database.execute(
             "SELECT focus FROM strength_workouts WHERE user_id = ? AND plan_json IS NOT NULL", (user_id,)))))
-    client = FakeClient(texts=[json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())])
-    write = plan_generation.write_strength_workouts
-    monkeypatch.setattr(plan_generation, "write_strength_workouts", lambda *args, **kwargs: (
-        status_at_strength.append(database.execute(
-            "SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"]),
-        write(*args, **kwargs)))
+    client = _FocusClient()
+    _before_strength(monkeypatch, lambda: status_at_strength.append(database.execute(
+        "SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"]))
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
 
     [run] = database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))
     assert run["status"] == "done", backend_name
     assert len(client.calls) == 2
-    assert steps == ["scheduling", "syncing"]  # paces is set by the claim
+    assert steps == ["scheduling"]  # paces is set by the claim; done comes before the sync
     assert written_at_sync == [[]]  # nothing written yet at the sync
     assert status_at_strength == ["done"]
     names = {day: json.loads(row["plan_json"])["name"] for day, row in _strength_rows(database, user_id).items()}
@@ -1364,7 +1467,7 @@ def test_run_generation_gives_the_strength_calls_only_what_is_left_of_the_plan_c
     monkeypatch.setattr(plan_generation, "generate_plan", slow_plan_call)
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
-    client = FakeClient(texts=[json.dumps(sample_strength_reply()), json.dumps(sample_upper_core_reply())])
+    client = _FocusClient()
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
 
