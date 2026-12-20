@@ -518,6 +518,13 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 1. [ ] **Build a plan in the app** after the release: Today opens straight away with a grey "Sending to your COROS watch…" line, the runs reach the watch within minutes, and the strength days get their exercises.
 2. [ ] **Timings.** Read the timing lines in the `cadence-plan-generation` CloudWatch log (seconds per step, retries by rule name only). Bring them back to choose the plan-call speedups.
 
+## Fewer GitHub Actions minutes (PR #223)
+
+1. [ ] **Draft PR.** A draft PR shows every job skipped.
+2. [ ] **Ready.** Marking it ready runs pytest once and posts the AWS preview comment.
+3. [ ] **After a merge.** Tests and the zip build run side by side, then the release; no separate pytest run.
+4. [ ] **Red test on main.** A failing test skips Release to AWS.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.
