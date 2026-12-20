@@ -83,7 +83,7 @@ resource "aws_lambda_function" "nightly" {
       PYTHON_KEYRING_BACKEND      = "keyring.backends.null.Keyring"
       # Only /tmp is writable: without this, speediance-cli falls back to the read-only
       # package folder. Expect a fresh Speediance login after cold starts.
-      SPEEDIANCE_TOKEN_CACHE      = "/tmp/speediance/token.json"
+      SPEEDIANCE_TOKEN_CACHE = "/tmp/speediance/token.json"
     }
   }
 
