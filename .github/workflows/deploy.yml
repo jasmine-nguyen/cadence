@@ -5,9 +5,9 @@ name: Release nightly job
 # with no click, so a merge reaches tonight's 22:00 run: read the preview first.
 # Each release applies pending database migrations to Turso before Terraform
 # apply: if a migration fails, the release stops and the old code keeps running.
-# The backend tests run first on main: a failing test stops the release (the old
-# code keeps running). PRs: python-tests.yml shows the tests; the preview doesn't
-# wait for them (it changes nothing). Draft PRs skip every job; marking ready runs them.
+# On main the backend tests run beside the build and the release waits for both:
+# a failing test stops the release (the old code keeps running). PRs get the tests
+# from python-tests.yml only (a preview changes nothing). Draft PRs skip every job.
 #
 # AWS login is GitHub OIDC (no stored keys), using the roles from infra/bootstrap/.
 # The apply role's trust policy, not the `if:` below, is what limits releases to
@@ -27,7 +27,6 @@ on:
       - "infra/**"
       - "backend/**"
       - ".github/workflows/deploy.yml"
-      - ".github/workflows/python-tests.yml" # main's release runs it first
       - "!**/*.md"
       - "backend/prompts/**" # the coach prompts ship in the zip: not docs
   push:
@@ -55,8 +54,7 @@ concurrency:
 jobs:
   tests:
     name: Backend tests
-    # Main only: red tests stop the build, so nothing is released. PRs get pytest from
-    # python-tests.yml, and a preview changes nothing, so it doesn't run them twice.
+    # Main only: apply needs it, so red tests never release.
     if: github.event_name == 'push'
     permissions:
       contents: read # no id-token: the tests never get an AWS login
@@ -64,11 +62,9 @@ jobs:
 
   build:
     name: Build the Lambda zip
-    needs: tests
-    # Push: only after the tests pass (`success`, never skipped or failed). PRs: the
-    # tests job is skipped; skip drafts, and fork PRs (no AWS login, the preview could
-    # only fail). !cancelled() stops the skipped tests job from skipping this one.
-    if: ${{ !cancelled() && ((github.event_name == 'push' && needs.tests.result == 'success') || (github.event_name == 'pull_request' && needs.tests.result == 'skipped' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
+    # PRs: skip drafts, and fork PRs (no AWS login, the preview could only fail).
+    # plan and apply need this job, so they inherit the skip.
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     # No id-token here, ever: this job runs third-party build code.
     permissions:
@@ -97,8 +93,7 @@ jobs:
   plan:
     name: Preview AWS changes
     needs: build
-    # !cancelled(): without a status check the skipped tests job (an ancestor) skips this too.
-    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft }}
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       id-token: write # log in to AWS with the preview role
@@ -161,7 +156,7 @@ jobs:
 
   apply:
     name: Release to AWS
-    needs: build
+    needs: [tests, build] # both must succeed: red tests never release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
