@@ -18,8 +18,6 @@ describe('stepDrag', () => {
   });
 
   it('a long press, a move and a release drop the run on the row it was over', () => {
-    const dragging = run(press(), ready());
-    expect(isDragging(dragging.state)).toBe(true);
     expect(run(press(), ready(), moved(220, 4), release(220, 4))).toEqual({
       state: IDLE,
       outcome: { kind: 'drop', from: 2, to: 4 },
@@ -31,15 +29,14 @@ describe('stepDrag', () => {
     ['a row that can\'t be dragged', [press(false), ready()]],
     ['an older touch', [press(), ready(0)]],
     ['after the release', [press(), release(100, 2), ready()]],
-    ['after an interrupt while pressing', [press(), { type: 'interrupt' }, ready()]],
+    ['after an end while pressing', [press(), { type: 'end' }, ready()]],
   ])('a long press ready %s never starts a drag', (_name, events) => {
     expect(isDragging(run(...events).state)).toBe(false);
   });
 
   it.each<[string, DragEvent[]]>([
-    ['terminated while dragging', [press(), ready(), moved(220, 4), { type: 'terminate' }]],
-    ['interrupted while dragging', [press(), ready(), moved(220, 4), { type: 'interrupt' }]],
-    ['interrupted while pressing', [press(), { type: 'interrupt' }]],
+    ['ended while dragging', [press(), ready(), moved(220, 4), { type: 'end' }]],
+    ['ended while pressing', [press(), { type: 'end' }]],
     ['released after a swipe', [press(), moved(200, 3), release(200, 3)]],
     ['released while idle', [release(100, 2)]],
   ])('%s ends idle with nothing to do', (_name, events) => {

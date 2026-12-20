@@ -609,27 +609,13 @@ function ReschedulableWeek({
     autoScroll.current = null;
     autoDir.current = 0;
   };
-  // Leaving the tab mid-drag: no timer outlives the week.
-  useEffect(
-    () => () => {
-      clearTimer();
-      stopAutoScroll();
-    },
-    [],
-  );
-
   /** Steps the drag's state and shows it; leaving a drag stops its timer and auto-scroll. */
   const apply = (event: DragEvent): DragOutcome => {
-    const before = sessionRef.current;
-    const { state, outcome } = stepDrag(before, event);
+    const { state, outcome } = stepDrag(sessionRef.current, event);
     sessionRef.current = state;
-    if (isDragging(state)) {
-      if (!isDragging(before) || before.from !== state.from) setDragIndex(state.from);
-      if (!isDragging(before) || before.target !== state.target) setTargetIndex(state.target);
-    } else if (isDragging(before)) {
-      setDragIndex(null);
-      setTargetIndex(null);
-    }
+    // React skips a render when a value is unchanged.
+    setDragIndex(isDragging(state) ? state.from : null);
+    setTargetIndex(isDragging(state) ? state.target : null);
     // A long press that can no longer start (moved past the slop, ended) stops waiting.
     if (state.phase === 'idle' || (state.phase === 'pressing' && !state.canDrag)) clearTimer();
     if (!isDragging(state)) stopAutoScroll();
@@ -637,20 +623,20 @@ function ReschedulableWeek({
   };
 
   /** Ends any touch in progress, saving nothing (a long press still waiting included). */
+  // It reads refs and stable setters only, so the first render's copy (in the pan responder and hooks) does.
   const reset = () => {
-    apply({ type: 'interrupt' });
+    apply({ type: 'end' });
   };
-  const resetRef = useRef(reset);
-  resetRef.current = reset;
   // A new touch anywhere on Plan ends a drag left showing (its release was lost).
   endDragRef.current = () => {
-    if (isDragging(sessionRef.current)) resetRef.current();
+    if (isDragging(sessionRef.current)) reset();
   };
-  // Leaving the tab or the app leaving the front ends the touch, whatever it was doing.
-  useFocusEffect(useCallback(() => () => resetRef.current(), []));
+  // Leaving the tab (or the week, which unmounts it) or the app leaving the front ends the touch, whatever it was
+  // doing: no timer outlives it.
+  useFocusEffect(useCallback(() => () => reset(), [])); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active') resetRef.current();
+      if (s !== 'active') reset();
     });
     return () => sub.remove();
   }, []);
@@ -704,10 +690,8 @@ function ReschedulableWeek({
               frameOnScreen(scrollRef.current),
               frameOnScreen(wrapRef.current),
             ]).then(([list, scroll, wrap]) => {
-              // The touch ended, moved or was taken while measuring: no drag.
               if (!list || !scroll || !wrap) return;
-              const s = sessionRef.current;
-              if (s.phase !== 'pressing' || s.touch !== touch || !s.canDrag) return;
+              // Harmless if no drag starts (the touch ended, moved or was taken while measuring): `stepDrag` decides.
               listPageY.current = list.y;
               viewTop.current = scroll.y;
               viewBottom.current = scroll.y + scroll.h;
@@ -743,7 +727,7 @@ function ReschedulableWeek({
           if (move && !busyRef.current) void saveMoveRef.current(from, to, move);
         }
       },
-      onPanResponderTerminate: () => resetRef.current(),
+      onPanResponderTerminate: reset,
     }),
   ).current;
 
@@ -770,17 +754,20 @@ function ReschedulableWeek({
             {note}
           </Text>
         ) : null}
-        <View ref={listRef} onLayout={onListLayout} style={[styles.body, styles.dayList]} {...pan.panHandlers}>
+        {/* The list takes the touch whole: it outlives the drag's swap of a card for "Moving from here…", so the
+            touch's end still reaches it (lost if the view it began on goes). Rows can hold no buttons of their own. */}
+        <View
+          ref={listRef}
+          pointerEvents="box-only"
+          onLayout={onListLayout}
+          style={[styles.body, styles.dayList]}
+          {...pan.panHandlers}
+        >
           {days.map((day, i) => {
             const ghost = !dragging ? null : i === dragIndex ? 'source' : i === targetIndex ? 'target' : null;
             return (
-              // The row takes the touch whole: it outlives the drag's swap of the card for "Moving from here…",
-              // so the touch's end still reaches the list (lost if the view it began on goes). Rows hold no
-              // buttons of their own; one added inside would never get a tap.
               <View
                 key={`${day.weekday}-${day.date}`}
-                pointerEvents="box-only"
-                collapsable={false}
                 onLayout={(e: LayoutChangeEvent) => {
                   const { y, height } = e.nativeEvent.layout;
                   rowLayouts.current[i] = { y, h: height };

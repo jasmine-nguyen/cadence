@@ -2,7 +2,7 @@
  * The Plan week list's drag-to-reschedule as plain state: a touch is first a press (a tap, a scroll, or a long
  * press still waiting), then maybe a drag. The screen keeps the side effects (timers, measuring, saving).
  *
- * Every end path (release, terminate, interrupt) returns idle, whatever the phase: a touch can end or be taken in
+ * Every end path (a release or an end) returns idle, whatever the phase: a touch can end or be taken in
  * many ways (a lost release, iOS cancelling it, a tab switch, the app leaving the front), and none may leave the
  * screen stuck in drag mode. Only a release while dragging is a drop, so any other end saves nothing.
  */
@@ -13,7 +13,7 @@ export const TAP_SLOP_PX = 10;
 export type DragSession =
   | { phase: 'idle' }
   | { phase: 'pressing'; touch: number; startY: number; index: number; canDrag: boolean }
-  | { phase: 'dragging'; touch: number; from: number; target: number };
+  | { phase: 'dragging'; from: number; target: number };
 
 export type DragEvent =
   /** A new touch on row `index`; `canDrag` when a long press there may pick its run up. */
@@ -24,14 +24,13 @@ export type DragEvent =
   | { type: 'longPressReady'; touch: number }
   /** The finger lifted over row `index`. */
   | { type: 'release'; pageY: number; index: number }
-  /** The touch was taken or cancelled. */
-  | { type: 'terminate' }
-  /** Ended from outside the touch: a new touch elsewhere, leaving the tab or the app leaving the front. */
-  | { type: 'interrupt' };
+  /** Ended without a release: the touch was taken or cancelled, a new touch came elsewhere, she left the tab or the app left the front. */
+  | { type: 'end' };
 
 export type DragOutcome = { kind: 'tap'; index: number } | { kind: 'drop'; from: number; to: number } | null;
 
 const IDLE: DragSession = { phase: 'idle' };
+const none = (state: DragSession) => ({ state, outcome: null });
 
 export function isDragging(state: DragSession): state is Extract<DragSession, { phase: 'dragging' }> {
   return state.phase === 'dragging';
@@ -39,7 +38,6 @@ export function isDragging(state: DragSession): state is Extract<DragSession, { 
 
 /** The next state for `event`, and what a release meant (a tap or a drop to check with `dropMove`). */
 export function stepDrag(state: DragSession, event: DragEvent): { state: DragSession; outcome: DragOutcome } {
-  const none = (next: DragSession) => ({ state: next, outcome: null });
   switch (event.type) {
     case 'press':
       return none({ phase: 'pressing', touch: event.touch, startY: event.pageY, index: event.index, canDrag: event.canDrag });
@@ -51,7 +49,7 @@ export function stepDrag(state: DragSession, event: DragEvent): { state: DragSes
       return none(state);
     case 'longPressReady':
       if (state.phase === 'pressing' && state.touch === event.touch && state.canDrag) {
-        return none({ phase: 'dragging', touch: state.touch, from: state.index, target: state.index });
+        return none({ phase: 'dragging', from: state.index, target: state.index });
       }
       return none(state);
     case 'release':
@@ -60,8 +58,7 @@ export function stepDrag(state: DragSession, event: DragEvent): { state: DragSes
         return { state: IDLE, outcome: { kind: 'tap', index: event.index } };
       }
       return none(IDLE);
-    case 'terminate':
-    case 'interrupt':
+    case 'end':
       return none(IDLE);
   }
 }

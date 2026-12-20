@@ -2,10 +2,9 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { View } from 'react-native';
 import { Slider } from '@/components/Slider';
-import { panTouch } from '@/test-support/touches';
+import { panTouch as touchAt } from '@/test-support/touches';
 
-// A touch at page point (x, y), in the shape PanResponder reads. The track starts at x = 0.
-const touchAt = (x: number, y: number) => panTouch(x, y);
+// Touches are at page point (x, y): the track starts at x = 0.
 
 // A touch at `x` across the slider, level with it.
 const touch = (x: number) => touchAt(x, 0);

@@ -2,6 +2,8 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import type { PlanReply } from '@/api/server';
 import { mockAppStateChanges } from '@/test-support/appState';
+import { advanceTimers } from '@/test-support/hooks';
+import { ReplyDay, restDay as rest } from '@/test-support/planReply';
 import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
@@ -42,15 +44,14 @@ const mockMoveRun = jest.fn(async () => null);
 jest.mock('@/features/plan/useRunMove', () => ({ useRunMove: () => mockMoveRun }));
 
 const DRAGGING = 'dragging…';
+const RUN_TITLE = 'Walk/run 5 × 3 min';
 const HINT = 'Release to reschedule';
 const ROW_H = 70;
 const MON_RUN = 'w-mon';
 const ADDED_RUN = 'added-thu';
 
-type ReplyDay = PlanReply['weeks'][number]['days'][number];
-const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming', extras: [] });
 const walkRun = (id: string, date: string): ReplyDay => ({
-  id, date, kind: 'run', title: 'Walk/run 5 × 3 min', minutes: 30, distanceKm: null, status: 'upcoming', extras: [],
+  id, date, kind: 'run', title: RUN_TITLE, minutes: 30, distanceKm: null, status: 'upcoming', extras: [],
 });
 
 /** Week 1 of a new plan, all still to come (today is the Sunday before it starts). */
@@ -97,7 +98,7 @@ const hosts = (tree: TestRenderer.ReactTestRenderer, match: (props: Record<strin
  * `createNodeMock` object on every read, so it never matches itself.
  */
 const mounted = (tree: TestRenderer.ReactTestRenderer, node: TestRenderer.ReactTestInstance) =>
-  tree.root.findAll((n) => typeof n.type === 'string' && n === node).length > 0;
+  hosts(tree, () => true).includes(node);
 
 async function flush() {
   await act(async () => {
@@ -109,26 +110,20 @@ async function renderPlan() {
   mockReply = newPlanReply();
   let tree!: TestRenderer.ReactTestRenderer;
   // Every native view measures at the top of the window, the list's rows ROW_H tall from there.
+  const measureAtTop = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 466, 600);
   await act(async () => {
-    tree = TestRenderer.create(<Plan />, {
-      createNodeMock: () => ({
-        measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 466, 600),
-        scrollTo: () => {},
-      }),
-    });
+    tree = TestRenderer.create(<Plan />, { createNodeMock: () => ({ measureInWindow: measureAtTop, scrollTo: () => {} }) });
   });
   // React Native's test stand-ins never answer a measure: answer every one (the screen measures the list, its
   // scroll view and the week's frame when a long press starts a drag).
   tree.root
     .findAll((n) => !!n.instance && jest.isMockFunction((n.instance as { measureInWindow?: unknown }).measureInWindow))
     .forEach((n) =>
-      (n.instance as { measureInWindow: jest.Mock }).measureInWindow.mockImplementation(
-        (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 466, 600),
-      ),
+      (n.instance as { measureInWindow: jest.Mock }).measureInWindow.mockImplementation(measureAtTop),
     );
   // The week list: the innermost view taking the touch that holds every day's row.
   const list = hosts(tree, (p) => typeof p.onResponderGrant === 'function' && typeof p.onLayout === 'function')
-    .filter((n) => n.findAll((c) => typeof c.type === 'string' && c.props.children === 'Walk/run 5 × 3 min').length === 3)
+    .filter((n) => n.findAll((c) => typeof c.type === 'string' && c.props.children === RUN_TITLE).length === 3)
     .pop()!;
   // Each day's row is the list's one laid-out view per day.
   const rows = list.findAll((n) => typeof n.type === 'string' && n !== list && typeof n.props.onLayout === 'function');
@@ -143,30 +138,24 @@ async function renderPlan() {
 }
 
 /**
- * The native view a finger on Monday's card title lands on: the title text itself, unless a view above it (inside
- * the list) takes touches whole (`pointerEvents="box-only"`), as hit-testing does on iOS.
+ * The native view a finger on Monday's card title lands on: the title text itself, unless a view above it (the list
+ * included) takes touches whole (`pointerEvents="box-only"`), as hit-testing does on iOS.
  */
-function touchTargetOnMondayTitle(tree: TestRenderer.ReactTestRenderer, list: TestRenderer.ReactTestInstance) {
-  const title = list.findAll((n) => typeof n.type === 'string' && n.props.children === 'Walk/run 5 × 3 min')[0];
+function touchTargetOnMondayTitle(list: TestRenderer.ReactTestInstance) {
+  const title = list.findAll((n) => typeof n.type === 'string' && n.props.children === RUN_TITLE)[0];
   let target = title;
-  for (let n = title.parent; n && n !== list; n = n.parent) {
+  for (let n = title.parent; n; n = n.parent) {
     if (typeof n.type === 'string' && (n.props.pointerEvents === 'box-only' || n.props.pointerEvents === 'none')) target = n;
+    if (n === list) break;
   }
   return target;
 }
 
 /** Long-press Monday's run on its title and hold until the drag shows. Returns the touch's native target. */
 async function longPressMondayTitle(tree: TestRenderer.ReactTestRenderer, list: TestRenderer.ReactTestInstance) {
-  const target = touchTargetOnMondayTitle(tree, list);
-  const y = ROW_H / 2;
-  act(() => {
-    list.props.onStartShouldSetResponder?.(touchEvent(y, true, 1));
-    list.props.onResponderGrant(touchEvent(y, true, 1));
-  });
-  await act(async () => {
-    jest.advanceTimersByTime(300);
-  });
-  await flush();
+  const target = touchTargetOnMondayTitle(list);
+  pressRow(list, 0);
+  await waitPastLongPress();
   expect(inDragMode(tree)).toBe(true); // the drag is showing
   return target;
 }
@@ -177,13 +166,16 @@ function inDragMode(tree: TestRenderer.ReactTestRenderer) {
   return screen.includes(DRAGGING) || screen.includes(HINT);
 }
 
+let appState: ReturnType<typeof mockAppStateChanges>;
 beforeEach(() => {
+  appState = mockAppStateChanges();
   jest.useFakeTimers();
   mockMoveRun.mockClear();
   mockPush.mockClear();
   mockFocusCleanups.length = 0;
 });
 afterEach(() => {
+  appState.restore();
   jest.useRealTimers();
 });
 
@@ -208,23 +200,18 @@ describe("Plan week view's drag-to-reschedule", () => {
   });
 
   it('a drag whose release was lost ends when the app leaves the front, saving nothing', async () => {
-    const appState = mockAppStateChanges();
-    try {
-      const { tree, list } = await renderPlan();
-      await longPressMondayTitle(tree, list);
-      // The finger lifts, but no release or terminate reaches the list.
-      await appState.send('background');
-      expect(inDragMode(tree)).toBe(false);
-      expect(mockMoveRun).not.toHaveBeenCalled();
-    } finally {
-      appState.restore();
-    }
+    const { tree, list } = await renderPlan();
+    await longPressMondayTitle(tree, list);
+    // The finger lifts, but no release or terminate reaches the list.
+    await appState.send('background');
+    expect(inDragMode(tree)).toBe(false);
+    expect(mockMoveRun).not.toHaveBeenCalled();
   });
 
   it('a drag whose release was lost ends when she leaves the Plan tab, saving nothing', async () => {
     const { tree, list } = await renderPlan();
     await longPressMondayTitle(tree, list);
-    act(() => mockFocusCleanups.splice(0).forEach((cleanup) => cleanup()));
+    leaveTab();
     expect(inDragMode(tree)).toBe(false);
     expect(mockMoveRun).not.toHaveBeenCalled();
   });
@@ -233,7 +220,7 @@ describe("Plan week view's drag-to-reschedule", () => {
     const { tree, list } = await renderPlan();
     await longPressMondayTitle(tree, list);
     // A new touch on the header: the responder system asks every ancestor, root first, whether it captures it.
-    const header = tree.root.findAll((n) => typeof n.type === 'string' && n.props.children === 'Your plan')[0];
+    const header = hosts(tree, (p) => p.children === 'Your plan')[0];
     const ancestors: TestRenderer.ReactTestInstance[] = [];
     for (let n = header.parent; n; n = n.parent) if (typeof n.type === 'string') ancestors.unshift(n);
     act(() => {
@@ -243,7 +230,6 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(mockMoveRun).not.toHaveBeenCalled();
   });
 
-  // [A1]
   it('a drag the system cancels (terminate) ends, saving nothing', async () => {
     const { tree, list } = await renderPlan();
     await longPressMondayTitle(tree, list);
@@ -254,7 +240,6 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(mockMoveRun).not.toHaveBeenCalled();
   });
 
-  // [A3]
   it('a swipe before the long press fires never starts a drag', async () => {
     const { tree, list } = await renderPlan();
     const y = pressRow(list, 0);
@@ -266,30 +251,22 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  // [A4]
   it('a long press still waiting when she leaves the tab never starts a drag later', async () => {
     const { tree, list } = await renderPlan();
     pressRow(list, 0);
-    act(() => mockFocusCleanups.splice(0).forEach((cleanup) => cleanup()));
+    leaveTab();
     await waitPastLongPress();
     expect(inDragMode(tree)).toBe(false);
   });
 
-  // [A5]
   it('a long press still waiting when the app leaves the front never starts a drag later', async () => {
-    const appState = mockAppStateChanges();
-    try {
-      const { tree, list } = await renderPlan();
-      pressRow(list, 0);
-      await appState.send('inactive');
-      await waitPastLongPress();
-      expect(inDragMode(tree)).toBe(false);
-    } finally {
-      appState.restore();
-    }
+    const { tree, list } = await renderPlan();
+    pressRow(list, 0);
+    await appState.send('inactive');
+    await waitPastLongPress();
+    expect(inDragMode(tree)).toBe(false);
   });
 
-  // [A6]
   it('a tap on a run she added opens it, and a tap on a plan run neither opens nor drags', async () => {
     const { tree, list } = await renderPlan();
     let y = pressRow(list, 3);
@@ -303,7 +280,6 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(inDragMode(tree)).toBe(false);
   });
 
-  // [A7]
   it('a drag dropped on a run she added ends, saving and opening nothing', async () => {
     const { tree, list } = await renderPlan();
     await longPressMondayTitle(tree, list);
@@ -327,9 +303,13 @@ function pressRow(list: TestRenderer.ReactTestInstance, row: number, at = 1) {
   return y;
 }
 
+/** Waits out the long press (240 ms) and lets its measuring settle. */
 async function waitPastLongPress() {
-  await act(async () => {
-    jest.advanceTimersByTime(300);
-  });
+  await advanceTimers(300);
   await flush();
+}
+
+/** Leaves the Plan tab: runs the screen's focus cleanups. */
+function leaveTab() {
+  act(() => mockFocusCleanups.splice(0).forEach((cleanup) => cleanup()));
 }
