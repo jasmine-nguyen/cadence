@@ -621,9 +621,8 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     # Her saved strength days: they count for the split, and a run never lands next to a leg day.
     held += list(situation.get("strength_days", []))
     split = situation["weekly_split"]
-    week_splits = {}  # a short week 1 holds its scaled split (`first_week_split`)
-    plan_start = _date(situation.get("plan_start_date"))
-    if plan_first_day and plan_start and plan_first_day > plan_start:
+    week_splits = {}  # a short week 1 holds its scaled split (`first_week_split`; a Monday start's is `split`)
+    if plan_first_day:
         week_splits[1] = asdict(first_week_split(WeeklySplit(split["run_days"], split["strength_days"]), plan_first_day))
 
     def week_view(items: dict) -> list[dict]:
@@ -643,10 +642,12 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
             if workout.get("week") is not None:
                 key = (workout["date"], workout["session_type"] not in NON_RUN_SESSION_TYPES)
                 days[workout["week"]].setdefault(key, workout)
-        return [problem for week, workouts in sorted(days.items())
-                for week_split in [week_splits.get(week, split)]
-                for problem in _weekly_split_problems(f"week {week}", list(workouts.values()),
-                                                      week_split["run_days"], week_split["strength_days"], full=False)]
+        problems = []
+        for week, workouts in sorted(days.items()):
+            week_split = week_splits.get(week, split)
+            problems += _weekly_split_problems(f"week {week}", list(workouts.values()), week_split["run_days"],
+                                               week_split["strength_days"], full=False)
+        return problems
 
     def week_problems(items: dict) -> list[str]:
         workouts, view = list(items.values()), week_view(items)

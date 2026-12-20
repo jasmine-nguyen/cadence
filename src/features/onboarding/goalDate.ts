@@ -1,5 +1,5 @@
 import { fetchGoalDateEstimate, type GoalDateEstimate, type PlanGenerationStart } from '@/api/server';
-import { calendarDay, dayMonth, isoDate, isoDaysBetween } from '@/state/dates';
+import { addIsoDays, calendarDay, dayMonth, isoDaysBetween } from '@/state/dates';
 import { progressionTitle } from '@/state/planProgression';
 
 export type GoalDateOptionKind = 'move' | 'faster' | 'keep';
@@ -16,9 +16,9 @@ export interface GoalDateNote {
 
 /** Each Sunday she can pick as her goal date: from the plan's first week's Sunday to the latest the server takes. */
 export function sundayChoices(startDate: string, latestTargetDate: string): string[] {
-  const day = calendarDay(startDate);
-  day.setDate(day.getDate() + ((7 - day.getDay()) % 7)); // week 1's Sunday (startDate is week 1's Monday)
-  return isoDaysBetween(isoDate(day), latestTargetDate, 7);
+  // Week 1's Sunday (startDate is week 1's Monday).
+  const sunday = addIsoDays(startDate, (7 - calendarDay(startDate).getDay()) % 7);
+  return isoDaysBetween(sunday, latestTargetDate, 7);
 }
 
 /** True when her picked date is one the server still takes: on or after the plan's start, up to the latest. */

@@ -167,8 +167,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     # The hour's margin, as a plan build: a change from 21:00 can't be sure to reach tonight's 22:00 GM2 send.
     # Never before the plan's first day (a plan built ahead, or one starting mid-week). The fill job rewrites from the
     # same day.
-    plan_start_day = date.fromisoformat(plan["first_day"])
-    first_day = max(earliest_change_day(now + BUILD_ALLOWANCE, today), plan_start_day)
+    first_plan_day = date.fromisoformat(plan["first_day"])
+    first_day = max(earliest_change_day(now + BUILD_ALLOWANCE, today), first_plan_day)
     last_day = plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])
     reach_from, reach_to = (first_day - timedelta(days=1)).isoformat(), (last_day + timedelta(days=1)).isoformat()
     # Strength days from first_day's whole week (the days she already has count), plus the day before (a leg day).
@@ -177,7 +177,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     runs, strength_rows = _read_runs_and_strength_days(database, user_id, plan["id"], reach_from,
                                                        strength_from.isoformat(), reach_to)
     # A mid-week start's short week 1 holds only its share, as the new plan's checks held it (a Monday start: all).
-    week_caps = {start: first_week_split(WeeklySplit(plan["days_per_week"], strength_days), plan_start_day).strength_days}
+    week_caps = {start: first_week_split(WeeklySplit(plan["days_per_week"], strength_days), first_plan_day).strength_days}
     change = plan_strength_change(first_week, strength_days, first_day, last_day, runs, strength_rows, week_caps)
 
     created_at = utc_stamp(now)

@@ -180,8 +180,7 @@ def _read_this_week(database: Database, user_id: str, plan: dict, replan_from: d
     start = date.fromisoformat(plan["start_date"])
     measured = start if replan_from == start else replan_from - timedelta(days=7)
     short_week1 = measured == start and date.fromisoformat(plan["first_day"]) > start
-    return read_week_baseline(database, user_id, plan, measured, replan_from,
-                              full_week_run_days=plan["days_per_week"] if short_week1 else None)
+    return read_week_baseline(database, user_id, plan, measured, replan_from, as_full_week=short_week1)
 
 
 def _goal_estimate(database: Database, plan: dict, this_week_run_min: int, replan_from: date,
