@@ -12,7 +12,10 @@ jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').icon
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockPush = jest.fn();
 const mockNavigate = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, navigate: mockNavigate }),
+  useIsFocused: () => true,
+}));
 // The network call only: the rest of the server module stays real.
 const mockDismissEaseOffer = jest.fn(() => Promise.resolve({ easeOffer: false }));
 jest.mock('@/api/server', () => ({
@@ -48,7 +51,7 @@ function completedReply(done: number, total: number): Extract<TodayReply, { stat
   };
 }
 
-function renderTodayScreen(reply: TodayReply) {
+function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {}) {
   mockStore = {
     todayState: reply.state,
     today: reply,
@@ -59,6 +62,7 @@ function renderTodayScreen(reply: TodayReply) {
     celebrationSeen: true,
     markCelebrationSeen: jest.fn(),
     settings: seedSettings,
+    ...store,
   };
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
@@ -138,4 +142,41 @@ describe("Today screen's offer to ease the plan", () => {
     expect(mockStore.loadToday).toHaveBeenCalledTimes(1);
     alert.mockRestore();
   });
+});
+
+// A build ends done before its watch sync. While the server says that sync is still to come, the watch line is
+// calm, in place of both the never-synced and the out-of-date warnings; otherwise those warnings stay.
+describe("Today screen's watch line while a new plan's sync runs", () => {
+  const thirtyHoursAgo = () => new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+  const sending = 'Your runs are on their way to your COROS watch…';
+  it.each([
+    ['never synced, sync pending', null, true, sending, ['Not synced yet', 'Last synced']],
+    ['out of date, sync pending', thirtyHoursAgo, true, sending, ['Not synced yet', 'Last synced']],
+    ['never synced, no sync pending', null, false, 'Not synced yet', [sending]],
+    ['out of date, no sync pending', thirtyHoursAgo, false, 'Last synced', [sending]],
+  ])('%s', (_case, syncedAt, watchSyncPending, shown, hidden) => {
+    const corosSyncedAt = syncedAt === null ? null : syncedAt();
+    const tree = renderTodayScreen({ ...completedReply(1, 4), corosSyncedAt, watchSyncPending });
+    const text = textIn(tree.root);
+    expect(text).toContain(shown);
+    for (const line of hidden) expect(text).not.toContain(line);
+  });
+});
+
+// While "sending" shows, Today checks again every 30 s so the line goes once the sync ends, and stops after.
+it('Today re-checks every 30 seconds while a new plan sync is pending, and stops once it is not', () => {
+  jest.useFakeTimers();
+  try {
+    const tree = renderTodayScreen({ ...completedReply(1, 4), corosSyncedAt: null, watchSyncPending: true });
+    const loadToday = mockStore.loadToday as jest.Mock;
+    act(() => jest.advanceTimersByTime(30 * 1000));
+    expect(loadToday).toHaveBeenCalledTimes(1);
+
+    mockStore = { ...mockStore, today: { ...completedReply(1, 4), corosSyncedAt: null, watchSyncPending: false } };
+    act(() => tree.update(<Today />));
+    act(() => jest.advanceTimersByTime(90 * 1000));
+    expect(loadToday).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });

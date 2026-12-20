@@ -85,6 +85,7 @@ def test_any_invited_verified_login_gets_its_own_profile_on_first_visit_and_stra
         "runsPerWeekNow": None,
         "injuries": None,
         "corosSyncedAt": None,  # no watch sync yet
+        "watchSyncPending": False,  # no new plan's watch sync to come
         "lthrBpm": None,  # no heart rate yet: effort targets
         "maxHrBpm": None,
     }
@@ -2833,7 +2834,7 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
 
     status = get()
     assert status.status == 200
-    assert set(status.body) <= {"id", "status", "step", "watchSynced"}  # never the goal
+    assert set(status.body) <= {"id", "status", "step"}  # never the goal
     assert {key: status.body[key] for key in ("id", "status", "step")} == {
         "id": run_id, "status": "running", "step": "analysing"}
 

@@ -199,6 +199,8 @@ export interface SettingsState {
   maxHrBpm: number | null;
   /** UTC ISO time of the last successful watch sync; null = never. */
   corosSyncedAt: string | null;
+  /** The server's `watchSyncPending`: a new plan's watch sync is still to come. */
+  watchSyncPending: boolean;
 }
 
 export type FeltRating = 'easy' | 'just_right' | 'hard';

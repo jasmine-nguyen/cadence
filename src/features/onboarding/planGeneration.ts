@@ -12,6 +12,7 @@ import { estimateWithoutDate, goalDateInRange } from '@/features/onboarding/goal
 import { DEFAULT_PROGRESSION } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
+import { RUNS_ON_THEIR_WAY } from '@/state/watchSync';
 import { DEFAULT_STRENGTH_SESSION_MINUTES } from '@/state/weeklySplit';
 import { usePolling } from '@/features/usePolling';
 
@@ -76,19 +77,17 @@ export function checklistDone(step: PlanGenerationStep, status: PlanGenerationRe
   return status === 'done' ? STEPS.length : STEPS.indexOf(step);
 }
 
-export const WATCH_NOT_SYNCED_NOTE = 'Your runs reach your watch at the 10pm sync.';
-
 /**
- * The Generating screen's checklist labels. Only an explicit `watchSynced === false` (the build finished
- * but COROS failed) swaps the last line for the 10pm note; undefined is a build still running or an older server.
+ * The Generating screen's checklist labels. The build ends done once the plan is saved and sends the runs to the
+ * watch after that, so the last line says they're on their way (the nightly check sends them if that fails).
  */
-export function planChecklist(runDays: number, watchSynced: boolean | undefined): string[] {
+export function planChecklist(runDays: number): string[] {
   return [
     'Analysing your running background',
     // Not "heart-rate zones": without her heart-rate values the coach writes effort targets instead.
     'Setting your effort targets',
     `Scheduling around your ${runDays} days`,
-    watchSynced === false ? WATCH_NOT_SYNCED_NOTE : 'Syncing to your COROS watch',
+    RUNS_ON_THEIR_WAY,
   ];
 }
 
@@ -130,8 +129,6 @@ export function usePlanGeneration(runsOnly = false) {
   const [step, setStep] = useState<PlanGenerationStep>('analysing');
   // Failed because the server couldn't be reached (offline, a 5xx), not because the build failed.
   const [unreachable, setUnreachable] = useState(false);
-  // The done reply's watchSynced: false when the plan saved but COROS failed.
-  const [watchSynced, setWatchSynced] = useState<boolean | undefined>(undefined);
   const mounted = useRef(true);
 
   const refused = useCallback(
@@ -149,7 +146,6 @@ export function usePlanGeneration(runsOnly = false) {
   const start = useCallback(async () => {
     setState('starting');
     setUnreachable(false);
-    setWatchSynced(undefined);
     try {
       const reply = await startWithoutStaleDate(planGenerationRequest(onboarding, runsOnly), () =>
         setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, targetDate: undefined } })),
@@ -183,12 +179,11 @@ export function usePlanGeneration(runsOnly = false) {
     fetchPlanGeneration,
     (reply) => {
       if (reply.step) setStep(reply.step);
-      if (reply.status === 'done') setWatchSynced(reply.watchSynced);
       // 'none' can't follow a started build; treat it like a failure so she can try again.
       if (reply.status !== 'running') setState(reply.status === 'done' ? 'done' : 'failed');
     },
     refused,
   );
 
-  return { state, step, unreachable, watchSynced, retry: start };
+  return { state, step, unreachable, retry: start };
 }

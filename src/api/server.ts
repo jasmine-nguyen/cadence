@@ -146,6 +146,8 @@ export interface Me {
   injuries: Injury[] | null;
   /** UTC ISO time of the last successful watch sync; null = never. */
   corosSyncedAt: string | null;
+  /** A new plan's watch sync is still to come (Today and Settings say "Sending…"). */
+  watchSyncPending: boolean;
   /** Threshold and max heart rate (bpm): both set, or both null (effort targets). */
   lthrBpm: number | null;
   maxHrBpm: number | null;
@@ -300,6 +302,8 @@ export interface StrengthDay {
 interface TodayWeekReply {
   /** UTC ISO time of the last successful watch sync; null = never. */
   corosSyncedAt?: string | null;
+  /** A new plan's watch sync is still to come (Today says "Sending…"). */
+  watchSyncPending?: boolean;
   week: {
     number: number;
     total: number;
@@ -806,8 +810,6 @@ export interface PlanGenerationReply {
   id?: string;
   status: "none" | "running" | "done" | "failed";
   step?: PlanGenerationStep;
-  /** False when the plan saved but COROS didn't take it; the nightly check adds the week. */
-  watchSynced?: boolean;
 }
 
 /** Starts building a plan in the background. Refused with a 409 coded 'plan exists' or 'already building'. */

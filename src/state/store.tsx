@@ -224,7 +224,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (me: Me) => {
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
       serverSettings.current = settingsFromMe(me, serverSettings.current);
-      putSettings((s) => showServerSettings({ ...s, corosSyncedAt: me.corosSyncedAt }));
+      putSettings((s) =>
+        showServerSettings({ ...s, corosSyncedAt: me.corosSyncedAt, watchSyncPending: me.watchSyncPending }),
+      );
       markSettingsLoaded(true);
       rereadOwed.current = false;
       setOnboarding((o) => onboardingFromMe(me, o));
@@ -345,8 +347,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setToday(reply);
       setTodayLoadFailed(false);
       setTodayState(reply.state);
-      // Settings' COROS row follows the newest sync time, not the one /me had at app start.
-      if (reply.state !== 'empty') putSettings((s) => ({ ...s, corosSyncedAt: reply.corosSyncedAt ?? null }));
+      // Settings' COROS row follows the newest sync time (and pending sync), not the one /me had at app start.
+      if (reply.state !== 'empty')
+        putSettings((s) => ({
+          ...s,
+          corosSyncedAt: reply.corosSyncedAt ?? null,
+          watchSyncPending: reply.watchSyncPending ?? false,
+        }));
       // The server is back after a /me that failed (e.g. a 5xx at start, or a failed save's re-read): try it once more.
       if (!meApplied.current) void checkAccount();
       else rereadSettingsIfOwed();

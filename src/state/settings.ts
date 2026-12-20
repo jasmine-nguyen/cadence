@@ -38,6 +38,7 @@ export function settingsFromMe(me: Me, base: SettingsState): SettingsState {
     lthrBpm: me.lthrBpm,
     maxHrBpm: me.maxHrBpm,
     corosSyncedAt: me.corosSyncedAt,
+    watchSyncPending: me.watchSyncPending,
   };
 }
 

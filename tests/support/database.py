@@ -7,13 +7,17 @@ from backend import db
 TOKEN = "turso-secret-token-123"
 
 
+def local_connection(local_file):
+    """A connection to the local SQLite file, as `backend_db`'s local back end opens it."""
+    return db.connect({"TURSO_DATABASE_URL": "", "TURSO_AUTH_TOKEN": ""}, local_path=local_file)
+
+
 @pytest.fixture(params=["local", "turso"])
 def backend_db(request, tmp_path, fake_turso):
     """Yield (database, name, fake server or None, local file path) for each back end, via `connect`."""
     local_file = tmp_path / "data" / "cadence.db"
     if request.param == "local":
-        database = db.connect({"TURSO_DATABASE_URL": "", "TURSO_AUTH_TOKEN": ""}, local_path=local_file)
-        return database, "local", None, local_file
+        return local_connection(local_file), "local", None, local_file
     url, server = fake_turso(TOKEN)
     database = db.connect({"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN}, local_path=local_file)
     return database, "turso", server, local_file

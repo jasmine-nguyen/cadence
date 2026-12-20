@@ -783,7 +783,7 @@ Each screen card builds its own; the shapes are in `src/state/types.ts`.
 | Address | Shape (`types.ts`) | Card |
 | --- | --- | --- |
 | `GET /me` | `OnboardingState.profile`, `SettingsState` units / reminder / shoe / `corosSyncedAt` | CAD-35 (built) |
-| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `POST /plan/estimate` (same body, `profile` optional → 200 `{startDate, latestTargetDate, readyBy, fits, weeksLate, faster}`), `GET /plan/generate` (`{id, status: running \| done \| failed, step, watchSynced?}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
+| `POST /plan/generate` (`{profile: {age, weightKg, heightCm, sex}, background: {ability, runsPerWeekNow, injuries}, goal: {type, runDays, strengthDays, progression, maxRunMin, targetDate}}` → 202 `{id, status, step}`; 409 `plan exists` / `already building`), `POST /plan/estimate` (same body, `profile` optional → 200 `{startDate, latestTargetDate, readyBy, fits, weeksLate, faster}`), `GET /plan/generate` (`{id, status: running \| done \| failed, step}` or `{status: none}`) | `OnboardingState` | CAD-36 (server built) |
 | `GET /today` | `TodayReply` (`src/api/server.ts`), non-empty replies add `corosSyncedAt` | CAD-37 (built) |
 | `GET /workouts/{id}`, `POST /workouts/{id}/skip` | `WorkoutDetailReply` (`src/api/server.ts`), `SkipReason` | CAD-42 (built) |
 | `POST /workouts/{id}/done` (strength days only) | `StrengthDay` (`src/api/server.ts`) | CAD-31 (built) |
@@ -1133,11 +1133,29 @@ profile (age, weight, height, sex, `running_background`, `runs_per_week_now`,
 `cadence-plan-generation` Lambda (same zip, `backend.handler.plan_generation_handler`)
 without waiting, sending only the run id. That Lambda runs the command's steps
 (`run_generation`), saving each on the row for `GET /plan/generate`: `analysing`
-(refuse a clash), `paces` (Claude), `scheduling` (save), `syncing` (COROS). A
-COROS failure still ends `done` with `watchSynced: false`; the nightly check
-adds the week. After `done` it asks the strength coach for the plan's workouts (the command
-likewise asks after the sync), so a failed strength call never fails the build. Her goal date (`goal.targetDate`) is optional: from the plan's
+(refuse a clash), `paces` (Claude), `scheduling` (save), then `done` as soon as
+the plan is saved, so the app opens Today without waiting for COROS. After `done`
+it syncs COROS (a failure prints its type only and the build stays `done`: the
+nightly check adds the week), then asks the strength coach for every focus at the same time (each
+call waits at most what's left of the plan call's 540 s), so neither step can fail
+the build. The sync's result is marked on the row (`watch_synced` 1 or 0, NULL
+while still to come); until then, at most 16 minutes from the build's start,
+`GET /today` and `/me` say `watchSyncPending`, and Today and Settings show
+"Your runs are on their way to your COROS watch…" in place of the never-synced and stale warnings.
+The command (`main`) keeps its
+order: save, sync, then strength. Her goal date (`goal.targetDate`) is optional: from the plan's
 start up to 26 weeks on, else the goal's default length. The app sends no health conditions.
+
+Each step prints a timing line, `<label>: <step> <whole seconds> s<detail>`:
+`checks and COROS read`, `plan call`, `save`, `done after` (from the claim),
+`COROS sync`, `<focus> strength call` and `total` (the command prints the plan
+call, save and sync lines too). A Claude call that didn't pass on its first try
+adds its tries, e.g. `plan call 310 s (tries: 170 s invalid: run_cap, weekly_volume; 140 s ok)`:
+outcomes (`ok`, `malformed`, `invalid`, or the call's failed status) and rule labels
+(`plan_validation.new_plan_problems_by_rule`) only, never the request, the reply, a
+problem's text, the goal or any health data. To see where a build's time went, read
+the `/aws/lambda/cadence-plan-generation` log group in CloudWatch around the build
+(`aws logs tail /aws/lambda/cadence-plan-generation --since 1h`).
 
 #### Goal-date estimate (`goal_date_estimate.py`)
 

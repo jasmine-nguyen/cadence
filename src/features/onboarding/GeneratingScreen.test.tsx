@@ -30,7 +30,7 @@ beforeEach(() => {
   mockParams = {};
   mockRetry.mockClear();
   mockUsePlanGeneration.mockReset().mockImplementation(() => ({
-    state: mockState, step: 'analysing', unreachable: false, watchSynced: undefined, retry: mockRetry,
+    state: mockState, step: 'analysing', unreachable: false, retry: mockRetry,
   }));
 });
 jest.mock('@/features/onboarding/planGeneration', () => ({
@@ -56,6 +56,20 @@ test("a failed first build offers a way to Today, not only another (paid) build"
   expect(mockLoadToday).toHaveBeenCalled();
   expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)');
   expect(mockRetry).not.toHaveBeenCalled();
+});
+
+// The build ends done once the plan is saved (the watch gets it just after): Generating always opens Today.
+test('a finished build opens Today straight away', async () => {
+  mockState = 'done';
+  mockLoadToday.mockClear();
+  mockDismissTo.mockClear();
+
+  await act(async () => {
+    TestRenderer.create(<Generating />);
+  });
+
+  expect(mockLoadToday).toHaveBeenCalled();
+  expect(mockDismissTo).toHaveBeenCalledWith('/(tabs)');
 });
 
 test.each(['checkInRunning', 'paceChangeRunning'] as const)(

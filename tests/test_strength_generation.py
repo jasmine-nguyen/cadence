@@ -19,7 +19,7 @@ from backend.recovery_signals import save_daily_signals
 from backend.workout_planner import STRENGTH_WORKOUT_JSON_SCHEMA
 from backend.workout_planners import claude
 from tests.support.core_rows import new_user
-from tests.support.fake_claude_client import FakeClient, tagged_block
+from tests.support.fake_claude_client import FakeClient, sent_strength_request
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, strength_request
 
 SECRET_USER_ID = "4242-secret-user-id"
@@ -82,7 +82,7 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     assert "<strength_request>" in request["system"]
     assert request["output_config"]["format"]["schema"] == STRENGTH_WORKOUT_JSON_SCHEMA
     assert "999" in client.calls[1]["messages"][-1]["content"]
-    sent = json.loads(tagged_block(request["messages"][0]["content"], "strength_request"))
+    sent = sent_strength_request(request)
     assert sent["focus"] == "legs"
     assert "202 Barbell Back Squat" in sent["catalog"]
     assert sent["starting_weights_kg"]["barbell"] == 10 and sent["starting_weights_kg"]["bodyweight"] == 0
@@ -117,7 +117,7 @@ def test_command_asks_for_the_session_length_and_retries_a_workout_too_long_for_
 
     assert _exit_code(["--focus", "legs", "--minutes", "20"]) == 0
 
-    sent = json.loads(tagged_block(client.calls[0]["messages"][0]["content"], "strength_request"))
+    sent = sent_strength_request(client.calls[0])
     assert sent["session_minutes"] == 20
     assert len(client.calls) == 2, "the too-long first workout is refused and retried"
     assert "20 min" in client.calls[1]["messages"][-1]["content"]

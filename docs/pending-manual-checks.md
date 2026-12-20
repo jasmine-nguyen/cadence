@@ -335,7 +335,13 @@ https://github.com/jasmine-nguyen/cadence/pull/121
 https://github.com/jasmine-nguyen/cadence/pull/123
 
 - [x] **Order on main.** The first release after merge started with "Backend tests / pytest" before the build (checked 5 Dec).
-1. [ ] **Red test blocks.** Next time a backend test fails on a PR, the "Release nightly job" run shows Backend tests failed and Build / Preview skipped.
+1. [ ] **Red test blocks.** Next time a backend test fails on main, the "Release nightly job" run shows Backend tests failed and Release to AWS skipped.
+
+## CI runs once per push, drafts skip every job
+
+1. [ ] **Draft.** Open a backend PR as a draft → its runs appear in the Actions tab with every job skipped (0 minutes).
+2. [ ] **Ready.** Mark it ready → Python tests runs once; Release nightly job runs Build and Preview (Backend tests skipped), and the preview comment is posted or updated.
+3. [ ] **Merge.** After the merge, Release nightly job runs Backend tests and Build side by side, then Release to AWS; no separate Python tests run appears.
 
 ## Settings shows a failed Cycle load (CAD-103)
 
@@ -346,9 +352,8 @@ https://github.com/jasmine-nguyen/cadence/pull/123
 
 https://github.com/jasmine-nguyen/cadence/pull/126
 
-1. [ ] **Watch upload failed.** Build a plan while COROS fails → the screen stays, last line "Your runs reach your watch at the 10pm sync." with a grey circle, and a Go to Today button that opens Today.
-2. [ ] **Normal build.** COROS works → Today opens on its own; no 10pm note.
-3. [ ] **Wording.** While building: "Shaping your plan around your goal and background." and "Setting your heart-rate zones".
+1. [ ] **Build ends at the save.** Build a plan → Today opens as soon as the plan is saved (last checklist line "Your runs are on their way to your COROS watch"); on a watch that never synced, Today and Settings show "Your runs are on their way to your COROS watch…" instead of the red banner until the build's sync ends (Today then updates within 30 s). The runs reach the watch in the build's sync right after (or the 10pm check if it fails).
+2. [ ] **Wording.** While building: "Shaping your plan around your goal and background." and "Setting your heart-rate zones".
 
 ## The coach never overwrites her own edits (CAD-89)
 

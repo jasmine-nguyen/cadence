@@ -212,4 +212,5 @@ export const seedSettings: SettingsState = {
   lthrBpm: null,
   maxHrBpm: null,
   corosSyncedAt: null,
+  watchSyncPending: false,
 };

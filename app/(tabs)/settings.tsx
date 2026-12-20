@@ -69,7 +69,7 @@ export default function SettingsScreen() {
   const shoeKm = shoeDraft ?? settings.shoeThresholdKm;
   // iOS's scroll can cancel a slider drag that drifts up or down: the page holds still while sliding.
   const [sliding, setSliding] = useState(false);
-  const sync = watchSyncStatus(settings.corosSyncedAt, new Date());
+  const sync = watchSyncStatus(settings.corosSyncedAt, new Date(), settings.watchSyncPending);
   // Her period starts, newest first; null until loaded (the Cycle rows stay inert until then).
   const periodStarts = useServerData(fetchPeriodStarts);
   const starts = periodStarts.data?.starts ?? null;
@@ -273,7 +273,7 @@ export default function SettingsScreen() {
             <ChevronRight size={18} color={colors.textMuted} strokeWidth={2.2} />
           </Row>
           <Row icon={<RefreshCw size={20} color={colors.accentGreen} strokeWidth={1.8} />} label={`COROS · ${sync.label}`}>
-            <View style={[styles.statusDot, sync.kind !== 'fresh' && styles.statusDotWarning]} />
+            <View style={[styles.statusDot, sync.warning && styles.statusDotWarning]} />
           </Row>
         </Group>
 

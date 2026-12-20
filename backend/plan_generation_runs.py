@@ -1,9 +1,10 @@
 """Plan builds started from the app: one `plan_generation_runs` row each, recording the step it's on and how it ended.
 
-Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save) → syncing (COROS). One
-build runs at a time per user (a unique index). A build still running after `STALE_AFTER` has stopped (the worker
-Lambda stops at 15 minutes): it's marked failed, or done with the watch not synced when it stopped while syncing (its
-plan is saved; the nightly check adds the week).
+Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save), then done: the COROS
+sync runs after done, and `watch_synced` records how it ended (NULL while still to come, 1 synced, 0 failed).
+One build runs at a time per user (a unique index). A build still running after `STALE_AFTER`
+has stopped (the worker Lambda stops at 15 minutes): it's marked failed, or done when an older build (from before
+builds ended done first) stopped while `syncing` (its plan is saved; the nightly check adds the week).
 
 The goal holds age and injuries: it's read by the background build only, never returned or logged.
 """
@@ -26,10 +27,10 @@ def utc_stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-# Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan.
+# Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan
+# (older builds only: a new one ends done before it syncs).
 _STALE_ENDINGS = {
-    "plan_generation_runs": "status = CASE WHEN step = 'syncing' THEN 'done' ELSE 'failed' END,"
-                            " watch_synced = CASE WHEN step = 'syncing' THEN 0 END",
+    "plan_generation_runs": "status = CASE WHEN step = 'syncing' THEN 'done' ELSE 'failed' END",
     "check_ins": "status = 'failed'",
     "pace_changes": "status = 'failed'",
 }
@@ -71,39 +72,55 @@ def set_step(database: Database, run_id: str, step: str, now: datetime) -> None:
         "UPDATE plan_generation_runs SET step = ?, updated_at = ? WHERE id = ?", (step, utc_stamp(now), run_id))
 
 
-def finish_run(database: Database, run_id: str, status: str, now: datetime, plan_id: str | None = None,
-               watch_synced: bool | None = None) -> None:
+def finish_run(database: Database, run_id: str, status: str, now: datetime, plan_id: str | None = None) -> None:
     """End a build as 'done' or 'failed'; one already ended (e.g. marked stale) is left as it is."""
     database.execute(
-        "UPDATE plan_generation_runs SET status = ?, plan_id = ?, watch_synced = ?, updated_at = ?"
+        "UPDATE plan_generation_runs SET status = ?, plan_id = ?, updated_at = ?"
         " WHERE id = ? AND status = 'running'",
-        (status, plan_id, None if watch_synced is None else int(watch_synced), utc_stamp(now), run_id),
+        (status, plan_id, utc_stamp(now), run_id),
     )
 
 
+def mark_watch_sync(database: Database, run_id: str, synced: bool, now: datetime) -> None:
+    """Record a done build's COROS sync result, which ends `watchSyncPending`; `updated_at` is then the mark's time,
+    no longer the done time."""
+    database.execute(
+        "UPDATE plan_generation_runs SET watch_synced = ?, updated_at = ? WHERE id = ? AND status = 'done'",
+        (1 if synced else 0, utc_stamp(now), run_id),
+    )
+
+
+def watch_sync_pending_sql(user_id: str, now: datetime) -> tuple[str, tuple]:
+    """An EXISTS expression (with its args): a build of hers ended done with its plan saved and its COROS sync still
+    to come, started within `STALE_AFTER` (past that the worker Lambda can't still be syncing)."""
+    return _recent_row_sql("plan_generation_runs", "status = 'done' AND plan_id IS NOT NULL AND watch_synced IS NULL",
+                           user_id, now)
+
+
+def _recent_row_sql(table: str, where: str, user_id: str, now: datetime) -> tuple[str, tuple]:
+    """An EXISTS expression (with its args): a row of hers in `table` matching `where` (fixed SQL), started within
+    `STALE_AFTER`."""
+    return (f"EXISTS (SELECT 1 FROM {table} WHERE user_id = ? AND {where} AND created_at >= ?)",
+            (user_id, utc_stamp(now - STALE_AFTER)))
+
+
 def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
-    """Her newest build as {id, status, step, watchSynced?} (never the goal), or None before any."""
+    """Her newest build as {id, status, step} (never the goal), or None before any."""
     fail_stale_runs(database, "plan_generation_runs", user_id, now)
     rows = database.execute(
-        "SELECT id, status, step, watch_synced FROM plan_generation_runs WHERE user_id = ?"
+        "SELECT id, status, step FROM plan_generation_runs WHERE user_id = ?"
         " ORDER BY created_at DESC, rowid DESC LIMIT 1",
         (user_id,),
     )
     if not rows:
         return None
-    row = rows[0]
-    reply = {"id": row["id"], "status": row["status"], "step": row["step"]}
-    if row["watch_synced"] is not None:
-        reply["watchSynced"] = bool(row["watch_synced"])
-    return reply
+    return {"id": rows[0]["id"], "status": rows[0]["status"], "step": rows[0]["step"]}
 
 
 def running_job_sql(table: str, user_id: str, now: datetime) -> tuple[str, tuple]:
     """An EXISTS expression (with its args): a job of hers in `table` (`_STALE_ENDINGS`'s) is running and not past
     `STALE_AFTER`, so the worker hasn't stopped."""
-    return (f"EXISTS (SELECT 1 FROM {_worker_table(table)} WHERE user_id = ? AND status = 'running'"
-            " AND created_at >= ?)",
-            (user_id, utc_stamp(now - STALE_AFTER)))
+    return _recent_row_sql(_worker_table(table), "status = 'running'", user_id, now)
 
 
 def finish_job(database: Database, table: str, job_id: str, status: str, now: datetime) -> None:
