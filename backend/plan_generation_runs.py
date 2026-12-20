@@ -1,7 +1,8 @@
 """Plan builds started from the app: one `plan_generation_runs` row each, recording the step it's on and how it ended.
 
 Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save), then done: the COROS
-sync runs after done, and `watch_synced` records how it ended (NULL while still to come, 1 synced, 0 failed). One build runs at a time per user (a unique index). A build still running after `STALE_AFTER`
+sync runs after done, and `watch_synced` records how it ended (NULL while still to come, 1 synced, 0 failed).
+One build runs at a time per user (a unique index). A build still running after `STALE_AFTER`
 has stopped (the worker Lambda stops at 15 minutes): it's marked failed, or done when an older build (from before
 builds ended done first) stopped while `syncing` (its plan is saved; the nightly check adds the week).
 
