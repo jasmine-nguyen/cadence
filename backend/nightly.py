@@ -15,7 +15,7 @@ again once the coach changed the plan that night); the planner sees today's miss
 Every night then syncs the COROS calendar for tomorrow plus 6 days: on the night a pause ends after resuming the
 plan, and on a paused night by taking the paused plan's runs off the watch (the app's server pauses and resumes
 without a COROS login, so this is where the watch catches up). A paused night never asks the planner, nor does the
-night a return date resumes the plan. A failed planner call still syncs the unchanged week, then fails the night (`PlannerError`) so the alarm emails. After the sync (even a failed
+night a return date resumes the plan. A failed planner call still syncs the unchanged week, then fails the night (`PlannerError`) so the failure email says why (`nightly_failure_reasons`). After the sync (even a failed
 one; skipped after an error reading COROS, asking the planner or saving its change, which then fails the
 night) it sends tomorrow's planned strength workout to the GM2 once (`push_strength_workouts`, recorded in
 `strength_pushes`); a failed send, or tomorrow's strength day without exercises or with one off her shortlist,
@@ -42,6 +42,7 @@ from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_c
 from backend.coros_client import MELBOURNE, CorosSession, CorosWriteError
 from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
+from backend.nightly_failure_reasons import FailureReport, Reason, reason_for
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.plan_adjustment import PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason
 from backend.plan_pause import read_pause_state, resume_due, resume_if_due
@@ -98,14 +99,19 @@ def _minutes(value) -> str:
 
 
 def run_nightly(database: Database, creds: dict, user_id: str, today: date, client=None,
-                stage: CliStage | None = None, practice: bool = False) -> NightlyResult:
+                stage: CliStage | None = None, practice: bool = False,
+                report: FailureReport | None = None) -> NightlyResult:
     """Compare today's plan with today's COROS activities and save each workout's result.
 
     Prints the weekly split, one line per outcome and extra, then the saved counts. Rerunning on the
     same day is safe: it writes the same values, and only ever turns missed into done, and the planner
     isn't asked again once it changed the plan that night. `client` is the Claude client (tests); `stage` names main's error stage.
     `practice`: print "would …" lines instead of saving, resuming, asking the planner or writing to COROS.
+    `report` collects every failure's fixed reason as it's caught, for the failure email (what's raised is unchanged).
     """
+    stage = stage or CliStage(name="COROS read")
+    report = report or FailureReport()
+    report.night = today
     split = read_weekly_split(database, user_id)
     if split is None:
         print("weekly split: no active plan")
@@ -176,33 +182,37 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             _preview_planner(database, user_id)
         elif result.needs_planner:
             print("run_nightly: planner needed")
-            if stage is not None:
-                stage.name = "planner"
+            stage.name = "planner"
             planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result,
                                               eased_until)
+            if planner_failure:
+                report.add(Reason.PLANNER, f"status={planner_failure}")  # a fixed code from the planner
     except Exception as error:  # the GM2 still gets tomorrow's workout
         if practice:
             raise
         first_failure = error
+        report.add(*reason_for(error, stage.name))
     sync_failure = None
     if first_failure is None:  # after a failed read or save there's no checked week to sync
         try:
             _sync_calendar(database, creds, user_id, today, coros, practice)  # after the adjustment: the new week
         except (CorosSyncError, CorosWriteError) as error:  # the GM2 still gets tomorrow's workout
             sync_failure = error
+            report.add(*reason_for(error, "COROS sync"))
     failure = first_failure or sync_failure  # the first to fail is the one reported
-    failed_stage = stage.name if stage is not None else None
-    if stage is not None:
-        stage.name = "strength push"
+    failed_stage = stage.name
+    stage.name = "strength push"
     try:
         push_failure = _push_strength(database, creds, user_id, today, practice)
     except Exception as error:
         if failure is None:
             raise
         print(f"run_nightly: strength push failed ({type(error).__name__})")  # its text may hold her details
+        push_failure = error
+    if push_failure:
+        report.add(*reason_for(push_failure, "strength push"))
     if failure is not None:  # the watch first: it's what she runs from
-        if stage is not None:
-            stage.name = failed_stage  # main names the step that failed, not the push
+        stage.name = failed_stage  # main names the step that failed, not the push
         raise failure
     if planner_failure:
         raise PlannerError(f"planner failed (status={planner_failure})")
@@ -296,7 +306,9 @@ def _sync_calendar(database: Database, creds: dict, user_id: str, today: date, c
         raise CorosSyncError(f"COROS sync failed ({type(error).__name__})") from error
 
 
-def main(argv: list[str] | None = None) -> NightlyResult:
+def main(argv: list[str] | None = None, report: FailureReport | None = None) -> NightlyResult:
+    """The command. `report` (the Lambda's) collects every failure's fixed reason, including those before the night
+    starts (secret, database, login, user)."""
     parser = argparse.ArgumentParser(description="The nightly check: save today's results, adjust and sync COROS.")
     parser.add_argument("--practice", action="store_true",
                         help="print what a real run would change; save and write nothing")
@@ -304,15 +316,21 @@ def main(argv: list[str] | None = None) -> NightlyResult:
     args = parser.parse_args(argv)
     if args.practice:
         print(PRACTICE_BANNER)
-    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError, StrengthPushError), prefix="run_nightly: ") as stage:  # none holds secrets
-        secrets = get_secrets()
-        database = connect(secrets)
-        print(f"database: {backend_name(database)}")
-        user_id = resolve_user_id(database, args.user_id, hint=None)
-        creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
-        stage.name = "COROS read"
-        return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,
-                           practice=args.practice)
+    report = report or FailureReport()
+    with cli_failures((WeeklySplitError, CorosSyncError, PlannerError, StrengthPushError),
+                      prefix="run_nightly: ") as stage:  # none holds secrets
+        try:
+            secrets = get_secrets()
+            database = connect(secrets)
+            print(f"database: {backend_name(database)}")
+            user_id = report.user_id = resolve_user_id(database, args.user_id, hint=None)
+            creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
+            stage.name = "COROS read"
+            return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,
+                               practice=args.practice, report=report)
+        except Exception as error:  # the email's reason; cli_failures still prints the fixed line and exits
+            report.add(*reason_for(error, stage.name))
+            raise
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-import { heartRateProblem, heartRateValues } from '@/state/heartRate';
+import { heartRateCheck, heartRateValues } from '@/state/heartRate';
 
 // The two boxes as typed → the hint under them and what's saved (undefined: nothing, while the hint shows).
 test.each<[string, string, string | null, ReturnType<typeof heartRateValues>]>([
@@ -21,6 +21,6 @@ test.each<[string, string, string | null, ReturnType<typeof heartRateValues>]>([
   ['abc', '', 'Enter a whole number', undefined],
   ['١٥٣', '169', 'Enter a whole number', undefined],
 ])('threshold %p, max %p', (lthr, maxHr, problem, values) => {
-  expect(heartRateProblem(lthr, maxHr)).toBe(problem);
+  expect(heartRateCheck(lthr, maxHr)?.message ?? null).toBe(problem);
   expect(heartRateValues(lthr, maxHr)).toEqual(values);
 });

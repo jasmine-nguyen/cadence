@@ -1,4 +1,7 @@
-# Failure alerting: one email per 5-minute window with a failed nightly run (the logs name each person by short id), at most about one a day for the daily reminder, plus a monthly cost budget.
+# Failure alerting: a failed night emails why itself (fixed reasons, short id; backend/nightly_failure_reasons.py)
+# through this topic and doesn't fail the invocation, so the nightly alarm is the backstop: a crash, a time-out or an
+# email that couldn't go out. Plus the nightly starter's alarm, the daily reminder's (at most about one a day) and a
+# monthly cost budget.
 
 # No kms_master_key_id: the AWS-managed SNS key blocks CloudWatch alarms from publishing.
 resource "aws_sns_topic" "nightly_alerts" {
@@ -12,7 +15,8 @@ resource "aws_sns_topic_subscription" "nightly_alerts_email" {
   endpoint  = var.alert_email
 }
 
-# Retries are off, so a failed night is one Errors datapoint (timeouts count too). The nightly
+# Retries are off, so a nightly invocation that errors (a time-out, a crash before the failure email, an unsent
+# email, a failed practice run) is one Errors datapoint. The nightly
 # alarm's short period puts it back to OK minutes later, so each failed night sends a fresh email.
 # No ok_actions: an "OK" email would read as "fixed".
 # By choice there's no "didn't run at all" alarm: a night the schedule never fires is silent.

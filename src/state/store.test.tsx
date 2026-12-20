@@ -231,6 +231,30 @@ test("[A5] signing out while /me is still on its way keeps the settings cleared"
   expect(store.settings).toEqual(seedSettings);
 });
 
+// Settings → Heart rate opens only once her saved values are known, so the sheet never fills from the empty seed.
+test("settings count as loaded only once /me has landed, and not after sign out", async () => {
+  await renderStore();
+  const reply = pending<Me>();
+  mockFetchMe.mockReturnValueOnce(reply.promise);
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
+  let check!: Promise<void>;
+  act(() => {
+    check = store.checkAccount();
+  });
+  expect(store.settingsLoaded).toBe(false);
+
+  await act(async () => {
+    reply.resolve(meReply({ lthrBpm: 153, maxHrBpm: 169 }));
+    await check;
+  });
+  expect(store.settingsLoaded).toBe(true);
+
+  await act(async () => store.signOut());
+  expect(store.settingsLoaded).toBe(false);
+});
+
 test("a second person logging in after sign out sees none of the first person's answers or day", async () => {
   await signedInWith(savedAnswers);
   replyWith(200, { state: "planned", workout: null, corosSyncedAt: null });

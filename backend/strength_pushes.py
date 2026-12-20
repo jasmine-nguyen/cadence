@@ -24,11 +24,22 @@ FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper/Core"}
 # Refused login, usage, bad plan, config: the tool stops before pushing. Not found or couldn't start (127): it never
 # ran.
 NOTHING_CREATED_EXITS = {2, 64, 65, 78, 127}
+# Of those, the ones a rerun that evening can fix (after she reconnects Speediance): a refused login, a missing one.
+# A usage error, a refused workout or a missing tool fails the same way again until a code fix.
+RERUN_FIXES_EXITS = {2, 78}
 MACHINE_READ_TIMEOUT_S = 45  # part of the night's 900 s budget (`workout_planners/claude.py`)
 
 
 class StrengthPushError(Exception):
-    """Sending a strength workout to the GM2 failed. Fixed text and the exit code only."""
+    """Sending a strength workout to the GM2 failed. Fixed text and the exit code only.
+
+    `kind`: `no_exercises`, `off_shortlist` (nothing sent) or `send` (with the tool's `exit_code`, None when unknown;
+    `NOTHING_CREATED_EXITS` and `RERUN_FIXES_EXITS` say what a rerun that evening can do)."""
+
+    def __init__(self, message: str, kind: str = "send", exit_code: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.exit_code = exit_code
 
 
 def push_name(day: date, focus: str, version: int = 1) -> str:
@@ -45,8 +56,9 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     Raises StrengthPushError on a failed send, and when tomorrow's day has no exercises or one off her shortlist
     (nothing sent; `python -m backend.plan_generation --strength-only` fills missing exercises). When the tool
     certainly created nothing (`NOTHING_CREATED_EXITS`) the record is deleted, so a rerun the same night (before
-    midnight Melbourne) sends it; the next night only looks at the day after, so the failed night's alarm is the
-    cue to rerun. Otherwise it's kept as `failed` and never re-sent automatically (it may have been created anyway).
+    midnight Melbourne) sends it; the next night only looks at the day after, so the failed night's failure email
+    is the cue to rerun. Otherwise it's kept as `failed` and never re-sent automatically (it may have been created
+    anyway).
     """
     tomorrow = today + timedelta(days=1)
     rows = database.execute(
@@ -56,19 +68,19 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     if not rows:
         return []
     row = rows[0]  # at most one: the one_live_strength_workout_per_day index
-    unsendable = None
+    unsendable = kind = None
     if not row["plan_json"]:
-        unsendable = "no exercises for tomorrow"
+        unsendable, kind = "no exercises for tomorrow", "no_exercises"
     else:
         plan = json.loads(row["plan_json"])
         shortlist = {r["exercise_id"] for r in database.execute(
             "SELECT exercise_id FROM exercise_catalog WHERE user_id = ?", (user_id,))}
         if any(exercise["id"] not in shortlist for exercise in plan["exercises"]):
-            unsendable = "an exercise isn't on the shortlist"
+            unsendable, kind = "an exercise isn't on the shortlist", "off_shortlist"
     if unsendable and dry_run:
         return [f"strength: not sent: {unsendable}"]
-    if unsendable:  # fails the night like a failed send, so the alarm emails
-        raise StrengthPushError(f"strength push failed ({unsendable})")
+    if unsendable:  # fails the night like a failed send, so the failure email says why
+        raise StrengthPushError(f"strength push failed ({unsendable})", kind)
 
     workout_hash = content_hash(json.loads(row["plan_json"]))
     earlier = database.execute(
@@ -110,7 +122,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
             database.execute("UPDATE strength_pushes SET status = 'failed', error = ? WHERE id = ?",
                              (str(error), push_id))
         exit_code = "?" if error.exit_code is None else error.exit_code
-        raise StrengthPushError(f"strength push failed (exit {exit_code})") from None
+        raise StrengthPushError(f"strength push failed (exit {exit_code})", exit_code=error.exit_code) from None
     database.execute("UPDATE strength_pushes SET status = 'sent' WHERE id = ?", (push_id,))
     return [*lines, f"sent {name}"]
 

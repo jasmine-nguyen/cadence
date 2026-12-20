@@ -48,6 +48,12 @@ data "aws_iam_policy_document" "nightly" {
     actions   = ["secretsmanager:GetSecretValue"]
     resources = [aws_secretsmanager_secret.cadence.arn]
   }
+
+  # A failed night emails why (backend/nightly_failure_reasons.py) through the alarm's topic.
+  statement {
+    actions   = ["sns:Publish"]
+    resources = [aws_sns_topic.nightly_alerts.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "nightly" {
@@ -72,11 +78,12 @@ resource "aws_lambda_function" "nightly" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.cadence.arn
-      PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
+      CADENCE_AWS_SECRET_ID       = aws_secretsmanager_secret.cadence.arn
+      CADENCE_SNS_ALERT_TOPIC_ARN = aws_sns_topic.nightly_alerts.arn
+      PYTHON_KEYRING_BACKEND      = "keyring.backends.null.Keyring"
       # Only /tmp is writable: without this, speediance-cli falls back to the read-only
       # package folder. Expect a fresh Speediance login after cold starts.
-      SPEEDIANCE_TOKEN_CACHE = "/tmp/speediance/token.json"
+      SPEEDIANCE_TOKEN_CACHE      = "/tmp/speediance/token.json"
     }
   }
 
