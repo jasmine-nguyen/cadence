@@ -855,6 +855,7 @@ def test_a_failed_night_reports_every_reason_in_order_and_a_strength_send_that_c
         expected = ([Reason.PLANNER, Reason.STRENGTH_SEND_RERUNNABLE], PlannerError)
     else:
         user_id, plan_id = _a_run_in_two_days(database)
+        _without_the_sunday_review(monkeypatch)  # on a Sunday the coach would be asked (and fail) first
         coros, client = FakeCorosCalendar(), None
         expected = ([Reason.COROS_SYNC, Reason.STRENGTH_SEND_RERUNNABLE], CorosSyncError)
     _a_legs_day_tomorrow(database, user_id, plan_id)

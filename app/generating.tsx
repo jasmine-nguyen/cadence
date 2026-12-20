@@ -84,12 +84,10 @@ export default function Generating() {
   const { onboarding, activateNewPlan, loadToday } = useStore();
   // Set by onboarding step 4 when Speediance isn't connected: the build asks for no strength days.
   const { runsOnly } = useLocalSearchParams<{ runsOnly?: string }>();
-  const { state, step, unreachable, watchSynced, retry } = usePlanGeneration(runsOnly === '1');
+  const { state, step, unreachable, retry } = usePlanGeneration(runsOnly === '1');
   const goal = onboarding.goal.type ?? '5k';
   const runDays = onboarding.goal.runDaysPerWeek ?? 4;
-  const steps = planChecklist(runDays, watchSynced);
-  // The plan saved but COROS failed: hold here so she can read the 10pm note.
-  const notSynced = state === 'done' && watchSynced === false;
+  const steps = planChecklist(runDays);
   // Number of completed steps; the next one is "active".
   const done = state === 'starting' ? 0 : checklistDone(step, state === 'done' ? 'done' : 'running');
   const activated = useRef(false);
@@ -115,8 +113,8 @@ export default function Generating() {
       activateNewPlan(goal);
       activated.current = true;
     }
-    if (!notSynced) void openToday();
-  }, [state, notSynced, activateNewPlan, openToday, goal]);
+    void openToday();
+  }, [state, activateNewPlan, openToday, goal]);
 
   if (
     state === 'planExists' ||
@@ -169,11 +167,11 @@ export default function Generating() {
             {/* A first build has no screen underneath: Today's 'Create your plan' reopens onboarding. */}
             <Button label="Go to Today" variant="outline" onPress={() => void openToday()} full style={styles.leave} />
           </View>
-        ) : notSynced ? null : (
+        ) : (
           <GeneratingRing />
         )}
         <Text variant="h1" center style={styles.title}>
-          {notSynced ? 'Your plan is ready' : 'Building your plan'}
+          Building your plan
         </Text>
         <Text variant="body" color="textSecondary" center style={styles.subtitle}>
           Shaping your plan around your goal and background.
@@ -181,16 +179,6 @@ export default function Generating() {
 
         <View style={styles.checklist}>
           {steps.map((label, i) => {
-            if (notSynced && i === steps.length - 1) {
-              return (
-                <View key={label} style={styles.checkItem}>
-                  <View style={styles.ringMuted} />
-                  <Text variant="body" weight="500" color="textSecondary">
-                    {label}
-                  </Text>
-                </View>
-              );
-            }
             if (i < done) {
               return (
                 <View key={label} style={styles.checkItem}>
@@ -214,7 +202,6 @@ export default function Generating() {
             );
           })}
         </View>
-        {notSynced && <Button label="Go to Today" onPress={() => void openToday()} full style={styles.goToday} />}
       </ScreenScroll>
     </Screen>
   );
@@ -233,7 +220,6 @@ const styles = StyleSheet.create({
   subtitle: { marginBottom: 40 },
   checklist: { alignSelf: 'stretch', gap: 16 },
   checkItem: { flexDirection: 'row', alignItems: 'center', gap: 13 },
-  goToday: { marginTop: 40 },
   leave: { marginTop: 16 },
   pending: { opacity: 0.4 },
   ringOutline: {

@@ -149,66 +149,86 @@ class ClaudePlanner:
         return None, text, usage, None
 
     def _check_reply(self, request: dict, text: str, check):
-        """Decode and check a reply. Returns (reply, status, problems); status is None when it passes."""
+        """Decode and check a reply. Returns (reply, status, problems, rules); status is None when it passes.
+        `check` returns the problems by rule label ("" for a check without labels); `rules` are the labels that have
+        any, safe to log."""
         try:
             reply = json.loads(text)
         except ValueError:  # json.JSONDecodeError is a ValueError
             reply = None
         if not isinstance(reply, dict):
-            return None, "malformed", ["reply is not a JSON object"]
+            return None, "malformed", ["reply is not a JSON object"], []
         problems = plan_validation.check_shape(reply, request["output_config"]["format"]["schema"])
         if problems:
-            return None, "malformed", problems
-        problems = check(reply)
-        return (None, "invalid", problems) if problems else (reply, None, [])
+            return None, "malformed", problems, []
+        by_rule = check(reply)
+        problems = [problem for found in by_rule.values() for problem in found]
+        rules = sorted(rule for rule, found in by_rule.items() if found and rule)
+        return (None, "invalid", problems, rules) if problems else (reply, None, [], [])
 
     def _ask_json(self, request: dict, key: str, check, budget_s: float) -> dict:
         """Send the request, decode a JSON object reply and `check` it. A reply that fails is sent back once
         with its problems, if at least MIN_RETRY_S of `budget_s` (both calls' time) is left; the retry waits at most
-        what's left. Returns {ok, status, <key>?, error_type?, problems?, usage}; no <key> unless ok."""
+        what's left. Returns {ok, status, <key>?, error_type?, problems?, usage, attempts}; no <key> unless ok.
+        `attempts` is one {seconds, outcome, rules} per try (whole seconds; outcome `ok`, `malformed`, `invalid` or
+        the call's failed status; `rules`: the broken rules' labels, `_check_reply`'s): safe to log."""
+        attempts = []
+
+        def attempt(sent: dict, started: float):
+            """One try from `started`, recorded in `attempts`: (status, text, usage, error_type, reply, problems,
+            when it ended)."""
+            status, text, usage, error_type = self._call(sent)
+            reply, problems, rules = None, [], []
+            if not status:
+                reply, status, problems, rules = self._check_reply(request, text, check)
+            ended = time.monotonic()
+            attempts.append({"seconds": round(ended - started), "outcome": status or "ok", "rules": rules})
+            return status, text, usage, error_type, reply, problems, ended
+
         started = time.monotonic()
-        status, text, usage, error_type = self._call(request)
-        if status:  # refusal, max_tokens and API errors aren't retried: only a bad reply is
-            return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
-        reply, status, problems = self._check_reply(request, text, check)
-        left_s = budget_s - (time.monotonic() - started)
-        if status and left_s >= MIN_RETRY_S:
+        status, text, usage, error_type, reply, problems, ended = attempt(request, started)
+        left_s = budget_s - (ended - started)
+        if status in _BAD_REPLY and left_s >= MIN_RETRY_S:  # only a bad reply is retried
             retry = _retry_request(request, text, problems)
             retry["timeout"] = min(request.get("timeout", CLIENT_TIMEOUT_S), left_s)
-            status, text, retry_usage, error_type = self._call(retry)
+            status, text, retry_usage, error_type, reply, problems, _ = attempt(retry, ended)
             usage = _add_usage(usage, retry_usage)
-            if status:
-                return {"ok": False, "status": status, "error_type": error_type, "usage": usage}
-            reply, status, problems = self._check_reply(request, text, check)
-        if status:
-            return {"ok": False, "status": status, "error_type": status, "problems": problems, "usage": usage}
-        return {"ok": True, "status": "ok", key: reply, "usage": usage}
+        if status in _BAD_REPLY:
+            return {"ok": False, "status": status, "error_type": status, "problems": problems, "usage": usage,
+                    "attempts": attempts}
+        if status:  # refusal, max_tokens and API errors
+            return {"ok": False, "status": status, "error_type": error_type, "usage": usage, "attempts": attempts}
+        return {"ok": True, "status": "ok", key: reply, "usage": usage, "attempts": attempts}
 
     def generate_plan(self, goal: dict) -> dict:
-        """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage}.
+        """Ask for a new plan. Returns {ok, status, plan?, error_type?, problems?, usage, attempts}.
 
-        The plan has passed `plan_validation.check_new_plan`, after at most one retry."""
+        The plan has passed `plan_validation.check_new_plan`, after at most one retry. Each attempt names the
+        rules its reply broke (`plan_validation.new_plan_problems_by_rule`'s labels)."""
         return self._ask_json(self.build_plan_request(goal), "plan",
-                              lambda reply: plan_validation.check_new_plan(reply, goal), CLIENT_TIMEOUT_S)
+                              lambda reply: plan_validation.new_plan_problems_by_rule(reply, goal), CLIENT_TIMEOUT_S)
 
     def adjust_plan(self, situation: dict) -> dict:
         """Ask whether tonight's plan needs changing. Returns {ok, status, adjustment?, error_type?, problems?, usage}.
 
         The adjustment has passed `plan_validation.check_adjustment`, after at most one retry."""
         return self._ask_json(self.build_adjustment_request(situation), "adjustment",
-                              lambda reply: plan_validation.check_adjustment(reply, situation), COACH_CALLS_BUDGET_S)
+                              lambda reply: {"": plan_validation.check_adjustment(reply, situation)},
+                              COACH_CALLS_BUDGET_S)
 
     def check_in(self, situation: dict) -> dict:
         """Reshape the plan after missed runs, with her reason. Returns {ok, status, adjustment?, error_type?,
         problems?, usage}. The reply has passed `plan_validation.check_check_in`, after at most one retry."""
         return self._ask_json(self.build_check_in_request(situation), "adjustment",
-                              lambda reply: plan_validation.check_check_in(reply, situation), COACH_CALLS_BUDGET_S)
+                              lambda reply: {"": plan_validation.check_check_in(reply, situation)},
+                              COACH_CALLS_BUDGET_S)
 
     def change_pace(self, situation: dict) -> dict:
         """Re-plan the weeks ahead at a new progression and run cap. Returns {ok, status, plan?, error_type?,
         problems?, usage}. The reply has passed `plan_validation.check_pace_change`, after at most one retry."""
         return self._ask_json(self.build_pace_change_request(situation), "plan",
-                              lambda reply: plan_validation.check_pace_change(reply, situation), CLIENT_TIMEOUT_S)
+                              lambda reply: {"": plan_validation.check_pace_change(reply, situation)},
+                              CLIENT_TIMEOUT_S)
 
     def generate_strength_workout(self, request: dict, budget_s: float = CLIENT_TIMEOUT_S) -> dict:
         """Ask for one GM2 strength session; the call and its retry share `budget_s`.
@@ -216,7 +236,10 @@ class ClaudePlanner:
 
         The workout has passed `plan_validation.check_strength_workout`, after at most one retry."""
         return self._ask_json({**self.build_strength_request(request), "timeout": budget_s}, "workout",
-                              lambda reply: plan_validation.check_strength_workout(reply, request), budget_s)
+                              lambda reply: {"": plan_validation.check_strength_workout(reply, request)}, budget_s)
+
+
+_BAD_REPLY = ("malformed", "invalid")  # the statuses a retry can fix
 
 
 def _retry_request(request: dict, bad_text: str, problems: list[str]) -> dict:

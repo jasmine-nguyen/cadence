@@ -48,7 +48,7 @@ function completedReply(done: number, total: number): Extract<TodayReply, { stat
   };
 }
 
-function renderTodayScreen(reply: TodayReply) {
+function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {}) {
   mockStore = {
     todayState: reply.state,
     today: reply,
@@ -59,6 +59,8 @@ function renderTodayScreen(reply: TodayReply) {
     celebrationSeen: true,
     markCelebrationSeen: jest.fn(),
     settings: seedSettings,
+    planBuiltAt: null,
+    ...store,
   };
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
@@ -137,5 +139,21 @@ describe("Today screen's offer to ease the plan", () => {
     expect(shows(tree, OFFER)).toBe(true);
     expect(mockStore.loadToday).toHaveBeenCalledTimes(1);
     alert.mockRestore();
+  });
+});
+
+// [A6] A build ends done before its watch sync, so just after a build in this session a never-synced watch reads as
+// on its way, not as the red "Not synced yet" error; without a recent build the error stays.
+describe("Today screen's watch line right after a plan build", () => {
+  it.each([
+    ['a build a minute ago', 60 * 1000, 'Sending to your COROS watch…', 'Not synced yet'],
+    ['a build 6 minutes ago', 6 * 60 * 1000, 'Not synced yet', 'Sending to your COROS watch…'],
+    ['no build this session', null, 'Not synced yet', 'Sending to your COROS watch…'],
+  ])('%s', (_case, ago, shown, hidden) => {
+    const planBuiltAt = ago === null ? null : new Date(Date.now() - ago);
+    const tree = renderTodayScreen({ ...completedReply(1, 4), corosSyncedAt: null }, { planBuiltAt });
+    const text = textIn(tree.root);
+    expect(text).toContain(shown);
+    expect(text).not.toContain(hidden);
   });
 });

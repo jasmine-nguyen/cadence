@@ -1,5 +1,6 @@
 """A pretend anthropic client for planner tests: no network, records every request."""
 
+import json
 import re
 import sys
 import types
@@ -53,6 +54,11 @@ def tagged_block(text: str, tag: str) -> str:
     return re.search(rf"<{tag}>(.*?)</{tag}>", text, re.S).group(1)
 
 
+def sent_strength_request(call: dict) -> dict:
+    """The strength request a recorded call sent (its <strength_request> block)."""
+    return json.loads(tagged_block(call["messages"][0]["content"], "strength_request"))
+
+
 def text_block(text):
     return SimpleNamespace(type="text", text=text)
 
@@ -61,7 +67,8 @@ class FakeClient:
     """Pretend anthropic client: records `beta.messages.create(**kwargs)`.
 
     Replies with a thinking block then `text`, or with `content` exactly as given. `texts` gives one reply
-    text per call instead (the last one repeats), and `stop_reasons` one stop reason per call likewise."""
+    text per call instead (the last one repeats), and `stop_reasons` one stop reason per call likewise. A subclass
+    can pick each reply's text from its request by overriding `_text_for`."""
 
     def __init__(self, text=None, stop_reason="end_turn", error=None, content=_THINKING_THEN_TEXT, texts=None,
                  stop_reasons=None):
@@ -78,11 +85,14 @@ class FakeClient:
     def _unexpected(self, **kwargs):
         raise AssertionError("expected client.beta.messages.create (server-side fallbacks)")
 
+    def _text_for(self, kwargs):
+        return self.texts[min(len(self.calls), len(self.texts)) - 1] if self.texts else self.text
+
     def _create(self, **kwargs):
         self.calls.append(kwargs)
         if self.error:
             raise self.error
-        text = self.texts[min(len(self.calls), len(self.texts)) - 1] if self.texts else self.text
+        text = self._text_for(kwargs)
         stop_reason = (self.stop_reasons[min(len(self.calls), len(self.stop_reasons)) - 1] if self.stop_reasons
                        else self.stop_reason)
         content = self.content

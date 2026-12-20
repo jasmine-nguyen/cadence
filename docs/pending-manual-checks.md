@@ -346,9 +346,8 @@ https://github.com/jasmine-nguyen/cadence/pull/123
 
 https://github.com/jasmine-nguyen/cadence/pull/126
 
-1. [ ] **Watch upload failed.** Build a plan while COROS fails → the screen stays, last line "Your runs reach your watch at the 10pm sync." with a grey circle, and a Go to Today button that opens Today.
-2. [ ] **Normal build.** COROS works → Today opens on its own; no 10pm note.
-3. [ ] **Wording.** While building: "Shaping your plan around your goal and background." and "Setting your heart-rate zones".
+1. [ ] **Build ends at the save.** Build a plan → Today opens as soon as the plan is saved (last checklist line "Sending to your COROS watch"); on a watch that never synced, Today shows "Sending to your COROS watch…" instead of the red banner for about 5 minutes. The runs reach the watch in the build's sync right after (or the 10pm check if it fails).
+2. [ ] **Wording.** While building: "Shaping your plan around your goal and background." and "Setting your heart-rate zones".
 
 ## The coach never overwrites her own edits (CAD-89)
 

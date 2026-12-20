@@ -2833,7 +2833,7 @@ def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_report
 
     status = get()
     assert status.status == 200
-    assert set(status.body) <= {"id", "status", "step", "watchSynced"}  # never the goal
+    assert set(status.body) <= {"id", "status", "step"}  # never the goal
     assert {key: status.body[key] for key in ("id", "status", "step")} == {
         "id": run_id, "status": "running", "step": "analysing"}
 

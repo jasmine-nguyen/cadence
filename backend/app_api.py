@@ -569,7 +569,7 @@ def post_plan_estimate(database: Database, request: Request) -> Response:
 
 
 def get_plan_generate(database: Database, request: Request) -> Response:
-    """Her latest plan build: {id, status: running|done|failed, step, watchSynced?}, or {status: none}."""
+    """Her latest plan build: {id, status: running|done|failed, step}, or {status: none}."""
     run = plan_generation_runs.latest_run(database, request.user_id, datetime.now(timezone.utc))
     return Response(200, run or {"status": "none"})
 
