@@ -50,7 +50,7 @@ jobs:
   # One job, one npm ci: typecheck, bundle and tests run as steps in order.
   client:
     name: client
-    if: ${{ !github.event.pull_request.draft }} # push has no pull_request: runs
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

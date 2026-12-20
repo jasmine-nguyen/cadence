@@ -53,7 +53,6 @@ concurrency:
 jobs:
   tests:
     name: Backend tests
-    # Main only (PRs get the tests from python-tests.yml).
     if: github.event_name == 'push'
     permissions:
       contents: read # no id-token: the tests never get an AWS login

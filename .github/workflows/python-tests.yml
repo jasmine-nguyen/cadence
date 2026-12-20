@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   pytest:
-    if: ${{ !github.event.pull_request.draft }} # push has no pull_request: runs
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

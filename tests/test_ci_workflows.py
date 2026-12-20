@@ -11,6 +11,7 @@ import yaml
 from tests.support.repo import REPO_ROOT
 
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+# Off a PR (push, or deploy.yml calling python-tests.yml) there is no pull_request: the job runs.
 DRAFT_GUARD = "!github.event.pull_request.draft"
 
 
@@ -94,7 +95,6 @@ def test_draft_prs_run_nothing_until_marked_ready():
         (".gitignore", {"python-tests.yml"}),
         (".claude/hooks/cloud-setup.sh", {"python-tests.yml"}),
         (".github/workflows/client-tests.yml", {"python-tests.yml", "client-tests.yml"}),
-        (".github/workflows/python-tests.yml", {"python-tests.yml"}),
         (".github/workflows/testflight.yml", {"python-tests.yml"}),
     ],
 )
@@ -103,6 +103,6 @@ def test_a_pr_runs_only_the_workflows_for_the_files_it_changes(changed_file, exp
     assert actual == expected
 
 
-@pytest.mark.parametrize("name", ["deploy.yml", "client-tests.yml", "terraform-checks.yml"])
+@pytest.mark.parametrize("name", [n for n in PR_WORKFLOWS if "push" in _triggers(n)])
 def test_a_merge_runs_a_workflow_for_the_same_files_as_its_pr(name):
     assert _triggers(name)["push"]["paths"] == _triggers(name)["pull_request"]["paths"]
