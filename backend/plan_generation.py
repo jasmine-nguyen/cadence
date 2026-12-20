@@ -46,7 +46,8 @@ from backend.coros_client import MELBOURNE, CorosSession
 from backend.db import Database, backend_name, connect
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
-    DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, strength_focus, valid_run_cap,
+    DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, goal_first_day, strength_focus,
+    valid_run_cap,
 )
 from backend.planned_workouts import finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan
 from backend.secrets import fill_from_env, get_secrets
@@ -55,7 +56,7 @@ from backend.strength_days import (
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split,
-    is_session_minutes,
+    days_in_first_week, first_week_split, is_session_minutes,
 )
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
@@ -99,29 +100,62 @@ def _is_text_list(value) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def _target_date(value, start: date, goal_type: str) -> date:
+def _as_date(value) -> date:
+    """A YYYY-MM-DD text or a date (YAML reads an unquoted date as one). Raises ValueError/TypeError/AttributeError."""
+    return date.fromisoformat(value) if isinstance(value, str) else date(value.year, value.month, value.day)
+
+
+def _target_date(value, start: date, first: date, goal_type: str) -> date:
+    """Her goal date: from her first day `first`, at most MAX_WEEKS weeks from week 1's Monday `start`; without one,
+    the goal's default length from `start`."""
     if value is None:
         return start + timedelta(weeks=DEFAULT_WEEKS[goal_type], days=-1)
     try:
-        target = date.fromisoformat(value) if isinstance(value, str) else date(value.year, value.month, value.day)
+        target = _as_date(value)
     except (AttributeError, TypeError, ValueError):
         raise PlanInputsError("target_date must be a date like 2027-02-28, or blank") from None
-    if target < start or weeks_between(start, target) > MAX_WEEKS:
-        raise PlanInputsError(f"target_date must be from {start.isoformat()} and at most {MAX_WEEKS} weeks on")
+    if target < first or weeks_between(start, target) > MAX_WEEKS:
+        raise PlanInputsError(f"target_date must be from {first.isoformat()} and at most {MAX_WEEKS} weeks on")
     return target
 
 
-def plan_start_monday(today: date, now: datetime) -> date:
-    """The first Monday on or after `earliest_change_day` an hour from `now`: so a build from 21:00 Sunday Melbourne
-    starts the Monday after next, since the 22:00 nightly check sends only tomorrow's GM2 workout and tonight's ran
-    before the build wrote it."""
-    first_day = earliest_change_day(now + BUILD_ALLOWANCE, today)
-    return first_day + timedelta(days=-first_day.weekday() % 7)
+MAX_START_DAYS_AHEAD = 27  # the latest start she can pick: 4 weeks of days, the earliest included
+
+
+def start_range(today: date, now: datetime) -> tuple[date, date]:
+    """(the earliest, the latest) day a new plan can start: `earliest_change_day` an hour from `now` (the 22:00
+    nightly check sends only tomorrow's GM2 workout and tonight's ran before the build wrote it), up to
+    MAX_START_DAYS_AHEAD days after it."""
+    earliest = earliest_change_day(now + BUILD_ALLOWANCE, today)
+    return earliest, earliest + timedelta(days=MAX_START_DAYS_AHEAD)
+
+
+def plan_first_day(today: date, now: datetime, chosen=None) -> date:
+    """The day a new plan starts. Her chosen day (`chosen`, a date or YYYY-MM-DD) moved up to `start_range`'s earliest
+    when it's become too early (never a failed build); past the latest, or not a date, is a PlanInputsError. Without
+    one (older apps, a blank setting), the first Monday on or after the earliest day: so a build from 21:00 Sunday
+    Melbourne starts the Monday after next."""
+    earliest, latest = start_range(today, now)
+    if chosen is None:
+        return earliest + timedelta(days=-earliest.weekday() % 7)
+    try:
+        day = _as_date(chosen)
+    except (AttributeError, TypeError, ValueError):
+        raise PlanInputsError("start_date must be a date like 2027-02-01, or blank") from None
+    if day > latest:
+        raise PlanInputsError(f"start_date must be at most {MAX_START_DAYS_AHEAD} days after {earliest.isoformat()}")
+    return max(day, earliest)
+
+
+def plan_monday(first_day: date) -> date:
+    """Week 1's Monday (`plans.start_date`): plan weeks always run Monday to Sunday."""
+    return first_day - timedelta(days=first_day.weekday())
 
 
 def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
-    """The planner's goal from the settings: `plan_start_monday` to the target date (or the goal's default length).
-    `today` is her local date and `now` the aware time."""
+    """The planner's goal from the settings: from `plan_first_day` (her `start_date` setting, else the first Monday) to
+    the target date (or the goal's default length). `start_date` is week 1's Monday and `first_day` her first day; a
+    short week 1 gets `first_week_split`. `today` is her local date and `now` the aware time."""
     goal_type = inputs.get("goal")
     if goal_type not in DEFAULT_WEEKS:
         raise PlanInputsError(f"goal must be one of {', '.join(DEFAULT_WEEKS)}")
@@ -153,10 +187,14 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     if max_run_min is not None and not valid_run_cap(max_run_min):
         raise PlanInputsError("max_run_min must be blank or a whole number from {} to {}".format(*RUN_CAP_MIN_RANGE))
 
-    start = plan_start_monday(today, now)
-    target = _target_date(inputs.get("target_date"), start, goal_type)
+    first = plan_first_day(today, now, inputs.get("start_date"))
+    start = plan_monday(first)
+    target = _target_date(inputs.get("target_date"), start, first, goal_type)
+    week_one = first_week_split(split, days_in_first_week(first))
     return {
-        "goal_type": goal_type, "start_date": start.isoformat(), "target_date": target.isoformat(),
+        "goal_type": goal_type, "start_date": start.isoformat(), "first_day": first.isoformat(),
+        "first_week_split": {"run_days": week_one.run_days, "strength_days": week_one.strength_days},
+        "target_date": target.isoformat(),
         "weeks_total": weeks_between(start, target), "run_days": split.run_days,
         "strength_days": split.strength_days, "ability": inputs["running_background"],
         "runs_per_week_now": inputs["runs_per_week_now"], "injuries": inputs.get("injuries", []),
@@ -172,7 +210,8 @@ ONBOARDING_INJURIES = ("knee", "shin", "ankle", "hip")  # the app's choices; its
 def goal_from_onboarding(body, today: date, now: datetime) -> dict:
     """The planner's goal from the app's onboarding answers. Raises PlanInputsError (fixed text) when they can't.
 
-    Her goal date (`goal.targetDate`, YYYY-MM-DD, up to MAX_WEEKS out) is optional: without one the plan runs the
+    Her start day (`goal.startDate`, YYYY-MM-DD, `plan_first_day`) is optional: without one the plan starts on the
+    first Monday it can. Her goal date (`goal.targetDate`, YYYY-MM-DD, up to MAX_WEEKS out) is optional: without one the plan runs the
     goal's default length. The app sends no health conditions. An app that sends no progression or run cap (`goal.progression`, `goal.maxRunMin`) gets balanced with no cap.
     """
     sections = [body.get(name) if isinstance(body, dict) else None for name in ("profile", "background", "goal")]
@@ -183,7 +222,8 @@ def goal_from_onboarding(body, today: date, now: datetime) -> dict:
     if not _is_text_list(injuries):
         raise PlanInputsError("injuries must be a list")
     return goal_from_inputs({
-        "goal": goal.get("type"), "target_date": goal.get("targetDate"), "run_days": goal.get("runDays"),
+        "goal": goal.get("type"), "start_date": goal.get("startDate"), "target_date": goal.get("targetDate"),
+        "run_days": goal.get("runDays"),
         "strength_days": goal.get("strengthDays", 0), "running_background": background.get("ability"),
         "runs_per_week_now": background.get("runsPerWeekNow"),
         "injuries": [injury for injury in injuries if injury in ONBOARDING_INJURIES],
@@ -197,7 +237,7 @@ class PlanGenerationError(ValueError):
     """A fixed message: the plan can't be saved, so nothing was asked or saved."""
 
 
-def check_no_current_plan(database: Database, user_id: str, start_date: str, today: date) -> None:
+def check_no_current_plan(database: Database, user_id: str, first_day: str, today: date) -> None:
     """Refuse before the paid call when saving would clash with a plan already in the database. An active plan that's
     over (`finish_past_plan`) is marked finished first, so it doesn't block her next goal."""
     finish_past_plan(database, user_id, today)
@@ -206,28 +246,28 @@ def check_no_current_plan(database: Database, user_id: str, start_date: str, tod
     # A plan finished or replaced by hand can leave planned runs; the one-run-a-day index would fail the save.
     if database.execute(
         "SELECT w.id FROM workouts w JOIN plans p ON p.id = w.plan_id WHERE w.user_id = ? AND w.status = 'planned'"
-        " AND p.status NOT IN ('active', 'paused') AND w.scheduled_date >= ? LIMIT 1", (user_id, start_date),
+        " AND p.status NOT IN ('active', 'paused') AND w.scheduled_date >= ? LIMIT 1", (user_id, first_day),
     ):
         raise PlanGenerationError("an old plan still has planned runs; nothing was asked or saved")
     # Likewise its planned strength days: the one-strength-day-a-day index would fail the save.
     if database.execute(
         "SELECT s.id FROM strength_workouts s JOIN plans p ON p.id = s.plan_id WHERE s.user_id = ?"
         " AND s.status = 'planned' AND p.status NOT IN ('active', 'paused') AND s.scheduled_date >= ? LIMIT 1",
-        (user_id, start_date),
+        (user_id, first_day),
     ):
         raise PlanGenerationError("an old plan still has planned strength days; nothing was asked or saved")
 
 
-def read_held_before_start(database: Database, user_id: str, start_date: str, today: date,
+def read_held_before_start(database: Database, user_id: str, first_day: str, today: date,
                            coros: CorosSession) -> list[dict]:
-    """Her run days in the RULE_REACH_DAYS before `start_date` (done runs from any plan or none, and runs she added)
+    """Her run days in the RULE_REACH_DAYS before the plan's `first_day` (done runs from any plan or none, and runs she added)
     and her done strength day the day before, as `{date, session_type[, title]}`: a new plan's first days can't make
     three run days in a row with them or put a run next to that leg day. Read at build time: no plan is current.
 
     When today is one of those days, today's COROS runs count too (any run, Cadence entry or not): tonight's 22:00
     check saves them, so until then only COROS knows them. A failed read adds none and prints one line: a COROS blip
     mustn't fail the build (her saved days still hold the rules)."""
-    start = date.fromisoformat(start_date)
+    start = date.fromisoformat(first_day)
     runs = database.execute(
         "SELECT scheduled_date AS date, COALESCE(session_type, type) AS session_type FROM workouts"
         " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?"
@@ -258,13 +298,13 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
     statements = [(
         "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week,"
-        " strength_session_minutes, status, start_date, weeks_total, rationale, created_at, progression, max_run_min)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)",
+        " strength_session_minutes, status, start_date, weeks_total, rationale, created_at, progression, max_run_min,"
+        " first_day) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
         (plan_id, user_id, goal["goal_type"], goal["target_date"], goal["run_days"], goal["strength_days"],
          # A build started before these keys has a goal without them: 30-min sessions, balanced, no cap.
          goal.get("strength_session_minutes", DEFAULT_STRENGTH_SESSION_MINUTES),
          goal["start_date"], goal["weeks_total"], plan["rationale"], created_at,
-         goal.get("progression", DEFAULT_PROGRESSION), goal.get("max_run_min")),
+         goal.get("progression", DEFAULT_PROGRESSION), goal.get("max_run_min"), goal_first_day(goal)),
     )]
     runs = [workout for workout in plan["workouts"] if workout["session_type"] != "strength"]
     bands = heart_rate_bands(read_heart_rate(database, user_id))
@@ -418,10 +458,10 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     user_id, goal = found
     try:
         with _timed(label, "checks and COROS read"):
-            check_no_current_plan(database, user_id, goal["start_date"], today)
+            check_no_current_plan(database, user_id, goal_first_day(goal), today)
             secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
-            goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal["start_date"], today,
+            goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal_first_day(goal), today,
                                                                        coros), heart_rate=read_heart_rate(database, user_id))
         asked_at = time.monotonic()
         result = generate_plan(secrets, goal, client)
@@ -444,7 +484,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
     _print_step(label, "done after", time.monotonic() - started)
     # After done: neither a failed sync nor a Lambda timeout during these steps turns the saved plan into failed.
     # sync_calendar starts the day after the one it's given: never after the plan's first day.
-    sync_from = min(today, date.fromisoformat(goal["start_date"]) - timedelta(days=1))
+    sync_from = min(today, date.fromisoformat(goal_first_day(goal)) - timedelta(days=1))
     try:
         with _timed(label, "COROS sync"):
             sync_calendar(database, secrets, user_id, sync_from, coros=coros)
@@ -510,17 +550,17 @@ def main(argv: list[str] | None = None) -> int:
         now = datetime.now(timezone.utc)
         today = now.astimezone(MELBOURNE).date()
         goal = goal_from_inputs(load_plan_inputs(args.config), today, now)
-        print(f"Goal: {goal['goal_type']}, {goal['start_date']} to {goal['target_date']} ({goal['weeks_total']} weeks)")
+        print(f"Goal: {goal['goal_type']}, {goal['first_day']} to {goal['target_date']} ({goal['weeks_total']} weeks)")
         secrets = fill_from_env(get_secrets(), ("CLAUDE_API_KEY",))
         if not args.dry_run:  # every refusal comes before the paid call
             database = connect(secrets)
             print(f"database: {backend_name(database)}")
             user_id = resolve_user_id(database, args.user_id)
-            check_no_current_plan(database, user_id, goal["start_date"], today)
+            check_no_current_plan(database, user_id, goal["first_day"], today)
             secrets = user_credentials(database, secrets, user_id)
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
             goal = dict(goal, held_before_start=read_held_before_start(
-                database, user_id, goal["start_date"], today, coros), heart_rate=read_heart_rate(database, user_id))
+                database, user_id, goal["first_day"], today, coros), heart_rate=read_heart_rate(database, user_id))
         stage.name = "plan generation"
         result = generate_plan(secrets, goal)
         print(format_plan(result))

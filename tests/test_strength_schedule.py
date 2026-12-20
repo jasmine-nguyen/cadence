@@ -142,18 +142,22 @@ def test_a_run_landing_on_a_new_strength_day_while_it_saves_refuses_the_change_a
     assert (_strength(database, plan_id), _saved_count(database, plan_id)) == before
 
 
-# [A1] A plan built ahead starts next Monday: a change before then never puts a strength day before its first day,
-# where Plan doesn't show it but the nightly check would still send it to the GM2.
-def test_a_plan_not_started_yet_gets_strength_days_only_from_its_first_day(backend_db):
+# [A1] A plan built ahead starts next Monday, or on the day she picked mid-week: a change before then never puts a
+# strength day before its first day, where Plan doesn't show it but the nightly check would still send it to the GM2.
+@pytest.mark.parametrize("week_1_runs, first_day", [
+    (("2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"), {}),
+    (("2026-12-16", "2026-12-17", "2026-12-18"), {"first_day": "2026-12-16"}),  # Mon 14 and Tue 15 aren't hers
+], ids=["monday", "wednesday"])
+def test_a_plan_not_started_yet_gets_strength_days_only_from_its_first_day(backend_db, week_1_runs, first_day):
     database = backend_db[0]
     user_id, plan_id = _seed_gym_owner(database, *[{"day": day} for day in (
-        "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-22", "2026-12-23", "2026-12-24",
-        "2026-12-25")], start_date="2026-12-14", weeks_total=2)
+        *week_1_runs, "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25")],
+        start_date="2026-12-14", weeks_total=2, **first_day)
 
     change = change_strength_days(database, user_id, 1, MONDAY_10AM)
 
     days = [row["scheduled_date"] for row in _strength(database, plan_id)]
-    assert days and min(days) >= "2026-12-14", days
+    assert days and min(days) >= first_day.get("first_day", "2026-12-14"), days
     assert (change["added"], change["weeksShort"]) == (2, 0)
 
 

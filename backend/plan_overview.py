@@ -101,8 +101,9 @@ def _plan_weeks(start_date: str, weeks_total: int, last_run_day: str | None) -> 
 def plan_week_and_count(database: Database, plan_id: str, start_date: str, weeks_total: int,
                         day: date) -> tuple[int, int]:
     """(the plan week `day` falls in, how many weeks the plan runs), the week clamped to 1..that count. The weeks
-    run to her latest plan run, past `weeks_total` once a resume moved runs past the planned end (plans start on
-    a Monday). Plan, Today and the run page all number weeks this way."""
+    run to her latest plan run, past `weeks_total` once a resume moved runs past the planned end (counted from
+    `start_date`, week 1's Monday, even when she starts mid-week). Plan, Today and the run page all number weeks
+    this way."""
     weeks = _plan_weeks(start_date, weeks_total, _read_last_run_day(database, plan_id))
     return plan_week_number(start_date, weeks, day), weeks
 
@@ -186,7 +187,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     plan = read_current_plan(database, user_id)
     if not plan:
         return {"state": "none"}
-    start = date.fromisoformat(plan["start_date"])
+    start, first = date.fromisoformat(plan["start_date"]), date.fromisoformat(plan["first_day"])
     weeks_total = plan["weeks_total"]
     paused_on = date.fromisoformat(plan["paused_on"]) if plan["status"] == "paused" and plan["paused_on"] else None
 
@@ -207,6 +208,8 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         days = []
         for offset in range(7):
             day = first_day + timedelta(days=offset)
+            if day < first:  # a mid-week start: week 1 lists only her days
+                continue
             day_rows = [row for row in rows if row["scheduled_date"] == day.isoformat()]
             strength = pick_day_workout([row for row in strength_rows if row["scheduled_date"] == day.isoformat()],
                                         _DAY_PREFERENCE)
@@ -235,7 +238,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         "pastTarget": bool(plan["target_date"]) and any(
             row["scheduled_date"] > plan["target_date"] for row in rows if row["status"] != "skipped"),
         "currentWeek": current_week,
-        "firstPlanDay": plan["start_date"],  # an added run can't go before it
+        "firstPlanDay": plan["first_day"],  # an added run can't go before it
         "lastPlanDay": last_day.isoformat(),
         "runDaysPerWeek": plan["days_per_week"],
         "strengthDaysPerWeek": plan["strength_days_per_week"],

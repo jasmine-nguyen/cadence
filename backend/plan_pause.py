@@ -31,7 +31,7 @@ from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import plan_week_and_count
 from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
-from backend.planned_workouts import read_active_plan
+from backend.planned_workouts import FIRST_DAY_SQL, read_active_plan
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
 from backend.user_time_zone import user_zone
@@ -95,9 +95,12 @@ def read_pause_state(database: Database, user_id: str) -> PauseState:
     return PauseState(True, rows[0]["paused_on"], rows[0]["paused_until"]) if rows else PauseState(False, None, None)
 
 
+PLAN_COLUMNS = f"id, start_date, weeks_total, target_date, paused_on, {FIRST_DAY_SQL}"  # what a pause reads
+
+
 def _plan(database: Database, user_id: str, status: str) -> dict:
     rows = database.execute(
-        "SELECT id, start_date, weeks_total, target_date, paused_on FROM plans WHERE user_id = ? AND status = ?",
+        f"SELECT {PLAN_COLUMNS} FROM plans WHERE user_id = ? AND status = ?",
         (user_id, status),
     )
     if not rows:  # at most one: the one_active_plan index
@@ -142,7 +145,7 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
         raise PlanPauseError("resume from tomorrow or later")
     paused_on = date.fromisoformat(plan["paused_on"])
     # Only plan days she was off count: a pause before the plan starts, ended before it starts, moves nothing.
-    shift = max((first_day - max(paused_on, date.fromisoformat(plan["start_date"]))).days, 0)
+    shift = max((first_day - max(paused_on, date.fromisoformat(plan["first_day"]))).days, 0)
     now = utc_stamp(datetime.now(timezone.utc))
     adjustment_id = str(uuid.uuid4())
     shifted, new_days = shift_planned_workouts_statements(
@@ -168,7 +171,7 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     last_day = new_days[-1] if new_days else None
     past_target = bool(plan["target_date"] and last_day and last_day > plan["target_date"])
     return ResumeSummary(first_day.isoformat(), shift, len(new_days), past_target, _left_off(database, plan, paused_on),
-                         plan["start_date"])
+                         plan["first_day"])
 
 
 def resume_first_day(now: datetime) -> date:

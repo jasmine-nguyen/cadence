@@ -160,8 +160,9 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
 
     start = date.fromisoformat(plan["start_date"])
     # The hour's margin, as a plan build: a change from 21:00 can't be sure to reach tonight's 22:00 GM2 send.
-    # Never before the plan's first day: a plan built ahead starts next Monday. The fill job rewrites from the same day.
-    first_day = max(earliest_change_day(now + BUILD_ALLOWANCE, today), start)
+    # Never before the plan's first day (a plan built ahead, or one starting mid-week). The fill job rewrites from the
+    # same day.
+    first_day = max(earliest_change_day(now + BUILD_ALLOWANCE, today), date.fromisoformat(plan["first_day"]))
     last_day = plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])
     reach_from, reach_to = (first_day - timedelta(days=1)).isoformat(), (last_day + timedelta(days=1)).isoformat()
     # Strength days from first_day's whole week (the days she already has count), plus the day before (a leg day).

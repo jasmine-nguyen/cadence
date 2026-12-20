@@ -476,6 +476,67 @@ def test_a_new_plan_must_follow_the_goals_weekly_split_and_never_run_three_days_
     assert (problems == []) is passes, problems
 
 
+# She starts on Wed 25 Nov: week 1 is Wed to Sun, 2 runs for a 4-run split (`first_week_split`), no strength.
+SHORT_WEEK_GOAL = sample_goal(first_day="2026-11-25", first_week_split={"run_days": 2, "strength_days": 0})
+
+
+def _short_week_1_plan(week_2_per_run, keep_wednesday=False, sunday_run_min=None, strength_on=None):
+    """The sample plan with week 2's runs at `week_2_per_run` minutes, week 1 cut to Fri and Sun (and Wed when kept),
+    Sunday's run `sunday_run_min` long when given, and an upper-body strength day on `strength_on` when given."""
+    plan = _minutes(2, week_2_per_run)
+    if sunday_run_min is not None:
+        plan["workouts"][3] = dict(easy_run_workout(date(2026, 11, 29), 1, sunday_run_min),
+                                   session_type="long_easy_run")
+    plan["workouts"] = plan["workouts"][1 if keep_wednesday else 2:]
+    if strength_on is not None:
+        [strength] = [w for w in plan_with_strength(strength_on, "Upper body and core")["workouts"]
+                      if w["session_type"] == "strength"]
+        plan["workouts"] = sorted(plan["workouts"] + [strength], key=lambda workout: workout["date"])
+    return plan
+
+
+SHORT_WEEK_1_CASES = {
+    # Week 1: Fri + Sun, 10 running min each (20). As a full week: 20 + 2 more runs at its shortest, 10 → 40, so week 2
+    # may hold 4 × 12 = 48 (20% while under an hour), far above 20's limit.
+    "its_runs_and_week_2_from_a_full_week": (_short_week_1_plan(12), None),
+    "week_2_over_the_full_week_rise": (_short_week_1_plan(13), "week 2: 52 run min after 40"),
+    # A 30-min Sunday makes week 1 40: as a full week 40 + 2 × 10 = 60, so week 2 may hold 66 (+1 for rounding).
+    "a_long_run_in_week_1_counts_once": (_short_week_1_plan(16, sunday_run_min=30), None),
+    "a_long_run_in_week_1_doesnt_lift_week_2_further": (_short_week_1_plan(17, sunday_run_min=30),
+                                                        "week 2: 68 run min after 60"),
+    "a_run_more_than_week_1s_share": (_short_week_1_plan(12, keep_wednesday=True), "week 1: 3 run days; the plan has 2"),
+    "a_run_before_the_first_day": (sample_plan(), "outside the weeks to plan (2026-11-25"),
+}
+
+
+@pytest.mark.parametrize("reply, problem", SHORT_WEEK_1_CASES.values(), ids=SHORT_WEEK_1_CASES)
+def test_a_plan_starting_mid_week_holds_its_short_week_1_to_its_share_and_rises_from_it_as_a_full_week(reply,
+                                                                                                       problem):
+    problems = check_new_plan(reply, SHORT_WEEK_GOAL)
+
+    assert (problems == []) if problem is None else any(problem in p for p in problems), problems
+
+
+def test_a_strength_day_over_a_short_week_1s_share_is_refused():
+    # 4 runs + 1 strength a week, but Wed to Sun's share is 2 runs and no strength day.
+    goal = dict(SHORT_WEEK_GOAL, strength_days=1)
+
+    assert check_new_plan(_short_week_1_plan(12), goal) == []
+    assert any("week 1: 1 strength days; at most 0" in p
+               for p in check_new_plan(_short_week_1_plan(12, strength_on="2026-11-26"), goal))
+
+
+@pytest.mark.parametrize("new_date, passes", [("2026-11-23", False), ("2026-11-25", True)])
+def test_the_coach_never_moves_a_run_before_the_plans_first_day(new_date, passes):
+    # Sunday 22 Nov, the review before a plan that starts on Tue 24 Nov (week 1 from Mon 23 Nov).
+    situation = dict(_tonight([], [_upcoming("w-2", "2026-11-26", 1, "easy_run")], today="2026-11-22"),
+                     is_sunday=True, plan_first_day="2026-11-24")
+
+    problems = check_adjustment(sample_adjustment(change("move", "w-2", "2026-11-26", new_date)), situation)
+
+    assert (problems == []) is passes, problems
+
+
 def _held(day, session_type="easy_run", week=1):
     """A workout from this plan week so far, or later in a plan week than the coming 7 days."""
     return {"date": day, "week": week, "session_type": session_type}

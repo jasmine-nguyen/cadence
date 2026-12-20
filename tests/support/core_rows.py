@@ -227,7 +227,7 @@ def freeze_plan_read(database, monkeypatch, plan_id):
     from backend import plan_pause
 
     [row] = database.execute(
-        "SELECT id, start_date, weeks_total, target_date, paused_on FROM plans WHERE id = ?", (plan_id,))
+        f"SELECT {plan_pause.PLAN_COLUMNS} FROM plans WHERE id = ?", (plan_id,))
     monkeypatch.setattr(plan_pause, "_plan", lambda database, user_id, status: dict(row))
 
 

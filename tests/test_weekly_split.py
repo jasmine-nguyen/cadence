@@ -4,9 +4,13 @@ Seam: `check_weekly_split(run_days, strength_days)`. Rules: run days 1–4, stre
 and run + strength days leave at least one rest day.
 """
 
+from datetime import date
+
 import pytest
 
-from backend.weekly_split import WeeklySplit, WeeklySplitError, check_weekly_split, read_weekly_split
+from backend.weekly_split import (
+    WeeklySplit, WeeklySplitError, check_weekly_split, days_in_first_week, first_week_split, read_weekly_split,
+)
 from tests.support.core_rows import new_id, plan_row, seed_user_with_plan
 
 
@@ -59,3 +63,20 @@ def test_read_returns_the_users_current_plan_even_when_paused_and_ignores_other_
     assert read_weekly_split(database, jas) == WeeklySplit(run_days=2, strength_days=3)
     assert read_weekly_split(database, other) == WeeklySplit(run_days=4, strength_days=1)
     assert read_weekly_split(database, new_id()) is None
+
+
+# A short week 1 (a mid-week start, Monday to Sunday weeks): runs and strength scaled to its days, at least one run,
+# and a rest day left once there are 2 or more days (strength trimmed first). A Monday start keeps the split.
+@pytest.mark.parametrize("split, first_day, expected", [
+    ((4, 2), date(2026, 11, 30), (4, 2)),  # Monday: 7 days
+    ((4, 2), date(2026, 12, 1), (3, 1)),  # Tuesday: 6 days
+    ((4, 1), date(2026, 12, 3), (2, 0)),  # Thursday: 4 days
+    ((3, 3), date(2026, 12, 3), (2, 1)),
+    ((4, 2), date(2026, 12, 5), (1, 0)),  # Saturday: 2 days, one of them rest
+    ((1, 5), date(2026, 12, 5), (1, 0)),  # 1 run and 1 strength would leave no rest day: strength goes
+    ((4, 0), date(2026, 12, 6), (1, 0)),  # Sunday: 1 day, still a run
+], ids=["monday", "tuesday", "thursday", "thursday_3_3", "saturday", "saturday_strength_trimmed", "sunday"])
+def test_a_short_first_week_gets_its_share_of_the_split(split, first_day, expected):
+    short = first_week_split(WeeklySplit(*split), days_in_first_week(first_day))
+
+    assert (short.run_days, short.strength_days) == expected

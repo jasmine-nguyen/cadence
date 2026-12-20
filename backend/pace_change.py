@@ -39,8 +39,9 @@ _REASON = "Pace changed: your coach re-planned the weeks ahead."
 
 def _replan_day(plan: dict, today: date) -> date:
     """The day a pace change counts from: today, or the day before the plan's first day when it hasn't started (a
-    plan built late on a Sunday starts the Monday after next), so it never re-plans from before the plan starts."""
-    return max(today, date.fromisoformat(plan["start_date"]) - timedelta(days=1))
+    plan built late on a Sunday starts the Monday after next), so it never re-plans from before the plan starts. A
+    plan starting mid-week re-plans from week 2, leaving its short week 1 as built."""
+    return max(today, date.fromisoformat(plan["first_day"]) - timedelta(days=1))
 
 
 def _replan_from(plan: dict, today: date) -> date:

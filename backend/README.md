@@ -1050,9 +1050,18 @@ Asks Claude for a new multi-week plan for the goal in `backend/config.yaml`
 and prints it week by week. Copy `config.example.yaml` to `config.yaml` first:
 it's gitignored and never ships in the Lambda zip, because it holds age and
 health conditions. Those go to Claude only, and are never printed. Bad settings
-are refused before the paid call. The plan starts next Monday (Melbourne date), or the Monday
-after when built from 21:00 on a Sunday;
-with no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit), at most 26.
+are refused before the paid call. The plan starts on `start_date` (the app: onboarding's `goal.startDate`), from the
+earliest change day an hour from now (tomorrow, or the day after from 21:00 Melbourne) up to 27 days after it; a day
+that's become too early moves up to the earliest, one past that is refused. Without one it starts on the first Monday
+from the earliest day (the Monday after next when built from 21:00 on a Sunday). Weeks stay Monday to Sunday:
+`plans.start_date` is week 1's Monday and `plans.first_day` her first day (migration 0031; null: the Monday). A
+mid-week start makes week 1 short, with its share of the split (`weekly_split.first_week_split`: runs scaled to its
+days, at least one, a rest day left, strength trimmed first), and week 2 rises from week 1 as a full week (its runs
+plus each missing run at its shortest run's whole running minutes). Plan lists only her days of week 1; added and
+moved runs, the coach and new strength days never land before the first day; a pause before it shifts runs from it;
+a pace change before a mid-week start re-plans from week 2. The goal-date estimate counts a short week 1 as a full
+week (a guide only).
+With no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit) from week 1's Monday, at most 26.
 `progression` sets how fast it ramps (`habit`: +5% a week, 10% under 60 min, every 3rd week a hold, the long run
 +5 min a week; `balanced`, the default, and `goal_date`: the 10% rule) and `max_run_min` caps every run (blank: no
 cap; whole 20–180). Both are checked in code (`check_new_plan`) and saved on `plans` (migration 0025; older plans
@@ -1219,7 +1228,7 @@ runs and today's COROS runs from outside a Cadence entry, which the 22:00 check
 hasn't saved yet), the 2 days after the last changeable day even when it ends a plan week (a
 Sunday review, a Sunday check-in, tonight's eased days past the coming 7), the runs and
 leg days either side of a check-in's restart weeks, and for a new plan her done
-runs, added runs and done leg day just before its first Monday
+runs, added runs and done leg day just before its first day
 (`held_before_start`, read at build time, plus today's COROS runs when today is
 one of those days). A failed read of today's COROS runs goes on without them and
 prints one line: a COROS blip doesn't block a check-in or a build. A failing reply is
