@@ -187,8 +187,7 @@ test('planChecklist ends with the runs on their way to the watch, as Today says 
     'Scheduling around your 4 days',
   ]);
   expect(steps[3]).toBe('Your runs are on their way to your COROS watch');
-  const now = new Date();
-  expect(`${steps[3]}…`).toBe(watchSyncStatus(null, now, true).label);
+  expect(`${steps[3]}…`).toBe(watchSyncStatus(null, new Date(), true).label);
 });
 
 // A refused or failed build never advances: a plan already there, her accounts not connected, a failed build (Try again re-posts),
