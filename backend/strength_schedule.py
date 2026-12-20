@@ -48,7 +48,6 @@ def plan_strength_change(first_week: date, strength_days: int, first_day: date, 
     leg day and the week has no more leg days than upper/core days; else upper/core. Fewer: the week's latest planned
     days from first_day on are replaced. Returns {inserts: [{date, focus}], replaced_ids, weeks_short}.
     """
-    caps = week_caps or {}
     taken = {date.fromisoformat(row["scheduled_date"]): row for row in strength_rows}
 
     def is_leg_day(day: date) -> bool:
@@ -59,7 +58,7 @@ def plan_strength_change(first_week: date, strength_days: int, first_day: date, 
     while week <= last_day:
         days = [week + timedelta(days=offset) for offset in range(7)]
         week_rows = [taken[day] for day in days if day in taken]
-        target = caps.get(week, strength_days)
+        target = (week_caps or {}).get(week, strength_days)
         if len(week_rows) > target:
             removable = [row for row in week_rows if row["status"] == "planned"
                          and date.fromisoformat(row["scheduled_date"]) >= first_day]

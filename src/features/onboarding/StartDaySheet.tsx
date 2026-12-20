@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { BottomSheet, Chip, SheetDismiss, SheetHeader, Text } from '@/components';
 import { CalendarRange } from '@/components/icons';
@@ -19,7 +19,6 @@ interface StartDaySheetProps {
 /** Step 3's start-day sheet: each day the plan can begin on, with which days a short week 1 has. */
 export function StartDaySheet({ visible, onDismiss, earliest, latest, value, onPick }: StartDaySheetProps) {
   const note = weekOneNote(value);
-  const days = useMemo(() => startDayChoices(earliest, latest), [earliest, latest]);
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss}>
       <SheetHeader
@@ -29,7 +28,7 @@ export function StartDaySheet({ visible, onDismiss, earliest, latest, value, onP
         copy="Weeks run Monday to Sunday, so a start later in the week makes week 1 shorter."
       />
       <View style={styles.chips}>
-        {days.map((date) => (
+        {startDayChoices(earliest, latest).map((date) => (
           <Chip key={date} label={weekdayDayMonth(date)} selected={value === date} onPress={() => onPick(date)} />
         ))}
       </View>

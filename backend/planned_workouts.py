@@ -564,9 +564,11 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
     her own, {workout_id, date}) in the `RULE_REACH_DAYS` before `before_day`."""
     from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS  # here: it imports this module
 
-    level = read_week_level(database, user_id, plan, measured_week_start, as_full_week)
-    before = read_held_workouts(database, user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
-                                (before_day - timedelta(days=1)).isoformat())
+    week_rows, before = database.read_many([  # one trip: both reads are independent
+        _week_rows_statement(user_id, plan, measured_week_start),
+        (_LIVE_HELD_SQL, (user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
+                          (before_day - timedelta(days=1)).isoformat()))])
+    level = _week_level_from_rows(database, user_id, plan, week_rows, as_full_week)
     return {
         **level,
         "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
@@ -581,9 +583,20 @@ def read_week_level(database: Database, user_id: str, plan: dict, measured_week_
     least 1 minute. `as_full_week` (a mid-week start's short week 1): its totals count as a full week of the plan's run
     days (`full_week_minutes`). With nothing planned that week, her shortest planned run in the plan (else
     `RESTART_RUN_FALLBACK_MIN`) stands in for the longest run and the total: when unsure, hold back."""
-    levels = [whole_minutes(row) for row in level_rows(read_plan_workouts(
-        database, user_id, plan["id"], measured_week_start.isoformat(),
-        (measured_week_start + timedelta(days=6)).isoformat(), with_moved_copy=True))]
+    sql, params = _week_rows_statement(user_id, plan, measured_week_start)
+    return _week_level_from_rows(database, user_id, plan, database.execute(sql, params), as_full_week)
+
+
+def _week_rows_statement(user_id: str, plan: dict, measured_week_start: date) -> tuple[str, tuple]:
+    """`read_plan_workouts(..., with_moved_copy=True)` for the 7 days from `measured_week_start`, as a statement."""
+    return _LEVEL_ROWS_SQL, (user_id, plan["id"], measured_week_start.isoformat(),
+                             (measured_week_start + timedelta(days=6)).isoformat())
+
+
+def _week_level_from_rows(database: Database, user_id: str, plan: dict, week_rows: list[dict],
+                          as_full_week: bool) -> dict:
+    """`read_week_level` from the week's rows already read (its fallback read still goes to the database)."""
+    levels = [whole_minutes(row) for row in level_rows(week_rows)]
     level = week_level_of(levels)
     if as_full_week:
         level.update(week_total_min=full_week_minutes([run.total for run in levels], plan["days_per_week"]),

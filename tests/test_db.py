@@ -546,6 +546,28 @@ def test_a_batch_returns_its_last_statements_rows_read_inside_the_transaction(ba
     assert database.batch([_user(_new_id())]) == []
 
 
+def test_read_many_returns_each_reads_rows_in_order_in_one_trip(backend_db):
+    database, backend_name, server, _ = backend_db
+    db.apply_migrations(database)
+    database.batch([_user(_new_id()), _user(_new_id())])
+    requests_before = len(server.requests) if server else 0
+
+    rows = database.read_many([("SELECT COUNT(*) AS users FROM users", ()),
+                               ("SELECT ? AS echoed", ("hi",)),
+                               ("SELECT id FROM users WHERE id = ?", ("nobody",))])
+
+    assert rows == [[{"users": 2}], [{"echoed": "hi"}], []]
+    if server:
+        assert len(server.requests) == requests_before + 1
+
+
+def test_read_many_raises_the_failing_reads_sql_error(backend_db):
+    database, _, _, _ = backend_db
+    db.apply_migrations(database)
+    with pytest.raises((sqlite3.OperationalError, db.TursoSqlError)):
+        database.read_many([("SELECT 1 AS one", ()), ("SELECT * FROM no_such_table", ())])
+
+
 def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(backend_db):
     # [A3]
     database, _, _, _ = backend_db
