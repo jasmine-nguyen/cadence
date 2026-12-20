@@ -6,6 +6,8 @@ export const WATCH_SYNC_FRESH_HOURS = 26;
 export interface WatchSyncStatus {
   kind: 'fresh' | 'stale' | 'never' | 'sending';
   label: string;
+  /** Out of date or never synced: Today's banner and Settings' gold dot. Never while `sending`. */
+  warning: boolean;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -21,14 +23,15 @@ function daysBetween(then: Date, now: Date): number {
  * server's `watchSyncPending`: a new plan's watch sync is still to come) reads `sending` in place of every other line.
  */
 export function watchSyncStatus(syncedAt: string | null, now: Date, pending = false): WatchSyncStatus {
-  if (pending) return { kind: 'sending', label: 'Sending to your COROS watch…' };
-  if (syncedAt === null) return { kind: 'never', label: 'Not synced yet' };
+  if (pending) return { kind: 'sending', label: 'Sending to your COROS watch…', warning: false };
+  if (syncedAt === null) return { kind: 'never', label: 'Not synced yet', warning: true };
   const then = new Date(syncedAt);
   const days = daysBetween(then, now);
   if (now.getTime() - then.getTime() <= WATCH_SYNC_FRESH_HOURS * HOUR_MS) {
     const time = displayTime(`${then.getHours()}:${then.getMinutes()}`);
     const when = days <= 0 ? 'today' : then.getHours() >= 18 ? 'last night' : 'yesterday';
-    return { kind: 'fresh', label: `Synced ${when}, ${time}` };
+    return { kind: 'fresh', label: `Synced ${when}, ${time}`, warning: false };
   }
-  return { kind: 'stale', label: days === 1 ? 'Last synced yesterday' : `Last synced ${days} days ago` };
+  const label = days === 1 ? 'Last synced yesterday' : `Last synced ${days} days ago`;
+  return { kind: 'stale', label, warning: true };
 }

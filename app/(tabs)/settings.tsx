@@ -273,7 +273,7 @@ export default function SettingsScreen() {
             <ChevronRight size={18} color={colors.textMuted} strokeWidth={2.2} />
           </Row>
           <Row icon={<RefreshCw size={20} color={colors.accentGreen} strokeWidth={1.8} />} label={`COROS · ${sync.label}`}>
-            <View style={[styles.statusDot, sync.kind !== 'fresh' && styles.statusDotWarning]} />
+            <View style={[styles.statusDot, sync.warning && styles.statusDotWarning]} />
           </Row>
         </Group>
 

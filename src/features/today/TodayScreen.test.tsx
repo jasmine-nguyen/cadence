@@ -12,7 +12,10 @@ jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').icon
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 const mockPush = jest.fn();
 const mockNavigate = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, navigate: mockNavigate }),
+  useIsFocused: () => true,
+}));
 // The network call only: the rest of the server module stays real.
 const mockDismissEaseOffer = jest.fn(() => Promise.resolve({ easeOffer: false }));
 jest.mock('@/api/server', () => ({

@@ -92,8 +92,14 @@ def mark_watch_sync(database: Database, run_id: str, synced: bool, now: datetime
 def watch_sync_pending_sql(user_id: str, now: datetime) -> tuple[str, tuple]:
     """An EXISTS expression (with its args): a build of hers ended done with its plan saved and its COROS sync still
     to come, started within `STALE_AFTER` (past that the worker Lambda can't still be syncing)."""
-    return ("EXISTS (SELECT 1 FROM plan_generation_runs WHERE user_id = ? AND status = 'done' AND plan_id IS NOT NULL"
-            " AND watch_synced IS NULL AND created_at >= ?)",
+    return _recent_row_sql("plan_generation_runs", "status = 'done' AND plan_id IS NOT NULL AND watch_synced IS NULL",
+                           user_id, now)
+
+
+def _recent_row_sql(table: str, where: str, user_id: str, now: datetime) -> tuple[str, tuple]:
+    """An EXISTS expression (with its args): a row of hers in `table` matching `where` (fixed SQL), started within
+    `STALE_AFTER`."""
+    return (f"EXISTS (SELECT 1 FROM {table} WHERE user_id = ? AND {where} AND created_at >= ?)",
             (user_id, utc_stamp(now - STALE_AFTER)))
 
 
@@ -113,9 +119,7 @@ def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:
 def running_job_sql(table: str, user_id: str, now: datetime) -> tuple[str, tuple]:
     """An EXISTS expression (with its args): a job of hers in `table` (`_STALE_ENDINGS`'s) is running and not past
     `STALE_AFTER`, so the worker hasn't stopped."""
-    return (f"EXISTS (SELECT 1 FROM {_worker_table(table)} WHERE user_id = ? AND status = 'running'"
-            " AND created_at >= ?)",
-            (user_id, utc_stamp(now - STALE_AFTER)))
+    return _recent_row_sql(_worker_table(table), "status = 'running'", user_id, now)
 
 
 def finish_job(database: Database, table: str, job_id: str, status: str, now: datetime) -> None:

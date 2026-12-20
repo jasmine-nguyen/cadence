@@ -17,7 +17,7 @@ describe('the last watch sync shows as fresh, out of date or never on Today and 
     ['a few days ago', saved(local(27, 22, 4)), local(30, 9), 'stale', 'Last synced 3 days ago'],
     ['never synced', null, local(30, 9), 'never', 'Not synced yet'],
   ])('%s', (_case, syncedAt, now, kind, label) => {
-    expect(watchSyncStatus(syncedAt, now)).toEqual({ kind, label });
+    expect(watchSyncStatus(syncedAt, now)).toEqual({ kind, label, warning: kind !== 'fresh' });
   });
 
   // A build ends done before its watch sync: while the server says it's still to come, every line reads as on its way.
@@ -29,6 +29,7 @@ describe('the last watch sync shows as fresh, out of date or never on Today and 
     expect(watchSyncStatus(syncedAt, local(30, 9), true)).toEqual({
       kind: 'sending',
       label: 'Sending to your COROS watch…',
+      warning: false,
     });
   });
 });

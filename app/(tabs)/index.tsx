@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useIsFocused, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, Columns, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
@@ -9,6 +9,7 @@ import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { useEaseOfferDismiss } from '@/features/today/useEaseOfferDismiss';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
+import { usePolling } from '@/features/usePolling';
 import {
   EaseOfferCard,
   PlannedWorkoutCard,
@@ -72,11 +73,12 @@ const simpleHeader = <TabHeader title="Today" right={<User size={24} color={colo
 
 /** While a new plan's watch sync runs, Today checks again this often, so "sending" goes once it's done. */
 const SENDING_RECHECK_MS = 30 * 1000;
+const noop = () => {};
 
 /**
  * The red COROS warning when the last watch sync (UTC ISO, null = never) is out of date; nothing when fresh. While
  * the server says a new plan's sync is still to come (`pending`), a calm "sending" line instead, re-checked by
- * `onRetry` every SENDING_RECHECK_MS.
+ * `onRetry` every SENDING_RECHECK_MS while Today is on screen.
  */
 function StaleSyncBanner({
   syncedAt,
@@ -85,24 +87,21 @@ function StaleSyncBanner({
 }: {
   syncedAt: string | null;
   pending: boolean;
-  onRetry: () => void;
+  onRetry: () => Promise<void>;
 }) {
   const sync = watchSyncStatus(syncedAt, new Date(), pending);
-  const sending = sync.kind === 'sending';
-  useEffect(() => {
-    if (!sending) return;
-    const timer = setInterval(onRetry, SENDING_RECHECK_MS);
-    return () => clearInterval(timer);
-  }, [sending, onRetry]);
+  // Only while Today is on screen: a reload's failure is already Today's own error state, so no onError.
+  const focused = useIsFocused();
+  usePolling(sync.kind === 'sending' && focused, onRetry, noop, noop, SENDING_RECHECK_MS);
   if (sync.kind === 'fresh') return null;
   return (
     <View style={styles.bannerTop}>
-      {sync.kind === 'sending' ? (
+      {sync.warning ? (
+        <ErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
+      ) : (
         <Text variant="bodySmall" color="textSecondary">
           {sync.label}
         </Text>
-      ) : (
-        <ErrorBanner {...corosSyncBanner(sync.label)} onRetry={onRetry} />
       )}
     </View>
   );

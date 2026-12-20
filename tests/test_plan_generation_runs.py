@@ -12,6 +12,12 @@ from tests.support.plan_goals import sample_goal
 STARTED = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
 
 
+def _sync_pending(database, user_id):
+    """`watch_sync_pending_sql` on its own, a minute after STARTED."""
+    sql, args = plan_generation_runs.watch_sync_pending_sql(user_id, STARTED + timedelta(minutes=1))
+    return bool(database.execute(f"SELECT {sql} AS pending", args)[0]["pending"])
+
+
 def test_a_build_still_running_after_16_minutes_counts_as_failed_and_no_longer_blocks_a_new_one(backend_db):
     database = backend_db[0]
     db.apply_migrations(database)
@@ -102,13 +108,9 @@ def test_no_watch_sync_is_pending_while_a_build_runs_or_after_it_failed(backend_
     jas = new_user(database)
     run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
 
-    def pending():
-        sql, args = plan_generation_runs.watch_sync_pending_sql(jas, STARTED + timedelta(minutes=1))
-        return bool(database.execute(f"SELECT {sql} AS pending", args)[0]["pending"])
-
-    assert pending() is False
+    assert _sync_pending(database, jas) is False
     plan_generation_runs.finish_run(database, run_id, "failed", STARTED)
-    assert pending() is False
+    assert _sync_pending(database, jas) is False
 
 
 def test_another_persons_build_still_syncing_never_shows_as_her_pending_sync(backend_db):
@@ -120,11 +122,7 @@ def test_another_persons_build_still_syncing_never_shows_as_her_pending_sync(bac
     run_id = plan_generation_runs.start_run(database, other, sample_goal(), STARTED)
     plan_generation_runs.finish_run(database, run_id, "done", STARTED, plan_id=other_plan)
 
-    def pending(user_id):
-        sql, args = plan_generation_runs.watch_sync_pending_sql(user_id, STARTED + timedelta(minutes=1))
-        return bool(database.execute(f"SELECT {sql} AS pending", args)[0]["pending"])
-
-    assert (pending(other), pending(jas)) == (True, False)
+    assert (_sync_pending(database, other), _sync_pending(database, jas)) == (True, False)
 
 
 def test_a_build_starts_in_two_database_trips_and_a_second_start_is_refused(backend_db):
