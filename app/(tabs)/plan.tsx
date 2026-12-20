@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   View,
   Pressable,
   Alert,
@@ -12,7 +13,7 @@ import {
   NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Text,
   Button,
@@ -40,6 +41,7 @@ import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
+import { DragEvent, DragOutcome, DragSession, isDragging, stepDrag } from '@/features/plan/dragSession';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
 import { usePlanPause } from '@/features/usePlanPause';
@@ -78,6 +80,8 @@ export default function Plan() {
   const strengthDays = useStrengthDays(result.reload, setHeaderNote);
   const holdWeek = useHoldWeek(result.reload, setHeaderNote);
   const pace = usePaceChange(result.reload, setHeaderNote);
+  // The week list sets it: ends a drag left showing.
+  const endDragRef = useRef<() => void>(() => {});
 
   // A week index or ALL_WEEKS; null opens on the week holding today.
   const [tab, setTab] = useState<number | null>(null);
@@ -183,6 +187,7 @@ export default function Plan() {
             earliestChangeDate={view.earliestChangeDate}
             onChanged={result.reload}
             onOpenAdded={openAdded}
+            endDragRef={endDragRef}
             footer={<Button label="Add a run" variant="outline" onPress={() => setAddOpen(true)} style={styles.addBtn} />}
           />
         )}
@@ -191,7 +196,14 @@ export default function Plan() {
   }
 
   return (
-    <View style={styles.root}>
+    <View
+      style={styles.root}
+      // Any new touch on Plan ends a drag left showing, then goes on as usual (a drag's own touch began earlier).
+      onStartShouldSetResponderCapture={() => {
+        endDragRef.current();
+        return false;
+      }}
+    >
       {/* Wide: the goal and the stats share one row to save height. Styles switch, the tree doesn't. */}
       <View style={[styles.header, { paddingTop: headerTop }, wide && styles.headerWide]}>
         <View style={[styles.headerRow, clearance, wide && styles.headerRowWide]}>
@@ -457,6 +469,7 @@ function ReschedulableWeek({
   earliestChangeDate,
   onChanged,
   onOpenAdded,
+  endDragRef,
   footer,
 }: {
   days: PlanDay[];
@@ -465,6 +478,8 @@ function ReschedulableWeek({
   onChanged: () => void;
   /** A tap on a day with a run she added opens it. */
   onOpenAdded: (id: string) => void;
+  /** Set here to end a drag left showing; the screen calls it on any new touch. */
+  endDragRef: React.MutableRefObject<() => void>;
   /** Below the days, outside the drag gesture so its taps get through. */
   footer: React.ReactNode;
 }) {
@@ -535,13 +550,12 @@ function ReschedulableWeek({
   const listRef = useRef<React.ComponentRef<typeof View>>(null);
   const wrapRef = useRef<React.ComponentRef<typeof View>>(null);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const grabbedRef = useRef<number | null>(null);
-  const targetRef = useRef<number | null>(null);
+  // The touch's phase (pressing or dragging) and what a release means: `dragSession`.
+  const sessionRef = useRef<DragSession>({ phase: 'idle' });
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const grabStartY = useRef(0);
   const lastPageY = useRef(0);
-  // Bumped by every new touch and every reset: a long press still measuring checks it's the same touch.
-  const touchId = useRef(0);
+  // Tags each touch: a long press still measuring only starts a drag for its own touch.
+  const nextTouch = useRef(0);
 
   // The scroll: offset, visible height and content height, plus the scroll view's and the card's
   // frame on screen (for the edge auto-scroll and the floating card), measured when a drag starts.
@@ -604,24 +618,47 @@ function ReschedulableWeek({
     [],
   );
 
-  const reset = () => {
-    clearTimer();
-    stopAutoScroll();
-    touchId.current += 1;
-    grabbedRef.current = null;
-    targetRef.current = null;
-    setDragIndex(null);
-    setTargetIndex(null);
+  /** Steps the drag's state and shows it; leaving a drag stops its timer and auto-scroll. */
+  const apply = (event: DragEvent): DragOutcome => {
+    const before = sessionRef.current;
+    const { state, outcome } = stepDrag(before, event);
+    sessionRef.current = state;
+    if (isDragging(state)) {
+      if (!isDragging(before) || before.from !== state.from) setDragIndex(state.from);
+      if (!isDragging(before) || before.target !== state.target) setTargetIndex(state.target);
+    } else if (isDragging(before)) {
+      setDragIndex(null);
+      setTargetIndex(null);
+    }
+    // A long press that can no longer start (moved past the slop, ended) stops waiting.
+    if (state.phase === 'idle' || (state.phase === 'pressing' && !state.canDrag)) clearTimer();
+    if (!isDragging(state)) stopAutoScroll();
+    return outcome;
   };
+
+  /** Ends any touch in progress, saving nothing (a long press still waiting included). */
+  const reset = () => {
+    apply({ type: 'interrupt' });
+  };
+  const resetRef = useRef(reset);
+  resetRef.current = reset;
+  // A new touch anywhere on Plan ends a drag left showing (its release was lost).
+  endDragRef.current = () => {
+    if (isDragging(sessionRef.current)) resetRef.current();
+  };
+  // Leaving the tab or the app leaving the front ends the touch, whatever it was doing.
+  useFocusEffect(useCallback(() => () => resetRef.current(), []));
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') resetRef.current();
+    });
+    return () => sub.remove();
+  }, []);
 
   /** The floating card follows the finger; the row under it is the drop target. */
   const followFinger = (pageY: number) => {
     floatY.setValue(pageY - wrapPageY.current - CARD_HEIGHT / 2);
-    const idx = indexAtPageY(pageY);
-    if (idx !== targetRef.current) {
-      targetRef.current = idx;
-      setTargetIndex(idx);
-    }
+    apply({ type: 'moved', pageY, index: indexAtPageY(pageY) });
   };
 
   /** While a dragged card is held near the top or bottom of the visible list, scroll that way. */
@@ -648,15 +685,17 @@ function ReschedulableWeek({
       // Bubble, not capture: the scroll view can take a swipe until the long press fires.
       onStartShouldSetPanResponder: () => true,
       // Before the long press a swipe is the page's scroll; once dragging, the drag keeps the touch.
-      onPanResponderTerminationRequest: () => grabbedRef.current === null,
+      onPanResponderTerminationRequest: () => !isDragging(sessionRef.current),
       onPanResponderGrant: (e) => {
-        touchId.current += 1;
-        const touch = touchId.current;
+        clearTimer();
+        nextTouch.current += 1;
+        const touch = nextTouch.current;
         const pageY = e.nativeEvent.pageY;
-        grabStartY.current = pageY;
         lastPageY.current = pageY;
         const idx = indexAtPageY(pageY);
-        if (!busyRef.current && draggable(daysRef.current[idx])) {
+        const canDrag = !busyRef.current && draggable(daysRef.current[idx]);
+        apply({ type: 'press', touch, pageY, index: idx, canDrag });
+        if (canDrag) {
           longPressTimer.current = setTimeout(() => {
             longPressTimer.current = null;
             // The list moved with the scroll: measure everything again before the drag starts.
@@ -665,17 +704,16 @@ function ReschedulableWeek({
               frameOnScreen(scrollRef.current),
               frameOnScreen(wrapRef.current),
             ]).then(([list, scroll, wrap]) => {
-              // The touch ended or the scroll took it while measuring: no drag.
-              if (touch !== touchId.current || !list || !scroll || !wrap) return;
+              // The touch ended, moved or was taken while measuring: no drag.
+              if (!list || !scroll || !wrap) return;
+              const s = sessionRef.current;
+              if (s.phase !== 'pressing' || s.touch !== touch || !s.canDrag) return;
               listPageY.current = list.y;
               viewTop.current = scroll.y;
               viewBottom.current = scroll.y + scroll.h;
               wrapPageY.current = wrap.y;
-              grabbedRef.current = idx;
-              targetRef.current = idx;
               floatY.setValue(lastPageY.current - wrap.y - CARD_HEIGHT / 2);
-              setDragIndex(idx);
-              setTargetIndex(idx);
+              apply({ type: 'longPressReady', touch });
             });
           }, LONG_PRESS_MS);
         }
@@ -683,9 +721,9 @@ function ReschedulableWeek({
       onPanResponderMove: (e) => {
         const pageY = e.nativeEvent.pageY;
         lastPageY.current = pageY;
-        if (grabbedRef.current === null) {
-          // Not yet dragging — a real drag/scroll cancels the pending long-press.
-          if (Math.abs(pageY - grabStartY.current) > 10) clearTimer();
+        if (!isDragging(sessionRef.current)) {
+          // Not yet dragging: a real drag/scroll cancels the pending long-press.
+          apply({ type: 'moved', pageY, index: indexAtPageY(pageY) });
           return;
         }
         followFinger(pageY);
@@ -693,18 +731,19 @@ function ReschedulableWeek({
       },
       onPanResponderRelease: (e) => {
         const pageY = e.nativeEvent.pageY;
-        if (grabbedRef.current === null && Math.abs(pageY - grabStartY.current) <= 10) {
-          const tapped = daysRef.current[indexAtPageY(pageY)];
+        // Back to idle first, so nothing thrown below can leave the drag showing.
+        const outcome = apply({ type: 'release', pageY, index: indexAtPageY(pageY) });
+        if (outcome?.kind === 'tap') {
+          const tapped = daysRef.current[outcome.index];
           if (tapped?.addedRunId) onOpenAddedRef.current(tapped.addedRunId);
           else if (tapped) askMarkDoneRef.current(tapped);
+        } else if (outcome?.kind === 'drop') {
+          const { from, to } = outcome;
+          const move = dropMove(daysRef.current, from, to, earliestRef.current);
+          if (move && !busyRef.current) void saveMoveRef.current(from, to, move);
         }
-        const from = grabbedRef.current;
-        const to = targetRef.current;
-        const move = from !== null && to !== null ? dropMove(daysRef.current, from, to, earliestRef.current) : null;
-        reset();
-        if (move && from !== null && to !== null && !busyRef.current) void saveMoveRef.current(from, to, move);
       },
-      onPanResponderTerminate: reset,
+      onPanResponderTerminate: () => resetRef.current(),
     }),
   ).current;
 
@@ -735,8 +774,13 @@ function ReschedulableWeek({
           {days.map((day, i) => {
             const ghost = !dragging ? null : i === dragIndex ? 'source' : i === targetIndex ? 'target' : null;
             return (
+              // The row takes the touch whole: it outlives the drag's swap of the card for "Moving from here…",
+              // so the touch's end still reaches the list (lost if the view it began on goes). Rows hold no
+              // buttons of their own; one added inside would never get a tap.
               <View
                 key={`${day.weekday}-${day.date}`}
+                pointerEvents="box-only"
+                collapsable={false}
                 onLayout={(e: LayoutChangeEvent) => {
                   const { y, height } = e.nativeEvent.layout;
                   rowLayouts.current[i] = { y, h: height };

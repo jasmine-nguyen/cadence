@@ -452,3 +452,13 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 
 1. [ ] **The time estimate holds.** Do the first real 20-min GM2 session with a stopwatch, from the first exercise's set-up to the last set's rest. If it's well off 20 min, tune `STRENGTH_SECONDS_PER_REP` and `STRENGTH_SETUP_S_PER_EXERCISE` in `backend/plan_validation.py` (the coach gets the same figures).
 2. [ ] **Changing it on Plan.** On an iPhone and the Duo outer screen, the `Strength · N · M min` pill fits beside Pause without squeezing the goal title. Open it, pick another length, Save: Plan's note says `Sessions are M min from <day>.`, and a few minutes later `SELECT scheduled_date, session_minutes FROM strength_workouts WHERE user_id = '<her user id>' AND status = 'planned' ORDER BY scheduled_date` shows the new length from that day on (tomorrow's day stays as it was once it was sent at 22:00).
+
+## Dragging a run on Plan always ends
+
+On the Duo outer screen and another iPhone, Plan's week view with runs still to come (not checked in the Simulator: Metro wasn't running from the build's checkout).
+
+1. [ ] **Drag from the title.** Long-press a run on its title text, drag it to a rest day and lift: the run moves, and the floating card, dimming and "Release to reschedule" bar all go.
+2. [ ] **Long-press and lift.** Long-press a run and lift without moving: drag mode ends and nothing moves.
+3. [ ] **Safety nets.** Mid-drag, with a second finger tap the header; then, in another drag, switch tab; then, in another, swipe home: each time drag mode is gone (on return) and nothing moved.
+4. [ ] **Still works after.** After each of those, a fresh long-press, drag and lift still moves a run, and a tap on a run you added still opens it.
+5. [ ] **Swipes and taps.** A swipe on the week list scrolls; a tap on a past strength day asks Mark done.
