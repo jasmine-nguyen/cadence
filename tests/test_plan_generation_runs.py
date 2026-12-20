@@ -96,6 +96,21 @@ def test_build_running_counts_only_her_build_within_16_minutes_and_never_marks_a
     assert plan_generation_runs.latest_run(database, jas, STARTED + timedelta(minutes=17))["status"] == "failed"
 
 
+def test_no_watch_sync_is_pending_while_a_build_runs_or_after_it_failed(backend_db):
+    # Pending only after a done build saved a plan (covered end to end in tests/test_plan_generation.py).
+    database = backend_db[0]
+    jas = new_user(database)
+    run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
+
+    def pending():
+        sql, args = plan_generation_runs.watch_sync_pending_sql(jas, STARTED + timedelta(minutes=1))
+        return bool(database.execute(f"SELECT {sql} AS pending", args)[0]["pending"])
+
+    assert pending() is False
+    plan_generation_runs.finish_run(database, run_id, "failed", STARTED)
+    assert pending() is False
+
+
 def test_a_build_starts_in_two_database_trips_and_a_second_start_is_refused(backend_db):
     database = backend_db[0]
     db.apply_migrations(database)

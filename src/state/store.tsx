@@ -111,10 +111,8 @@ interface Store {
   markCelebrationSeen: () => void;
   /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
   beginNextPlan: (goal: GoalType) => void;
-  /** A newly generated plan becomes the active one (seeded until CAD-48), and `planBuiltAt` is now. */
+  /** A newly generated plan becomes the active one (seeded until CAD-48). */
   activateNewPlan: (goal: GoalType) => void;
-  /** When a plan build finished in this app session (null: none): its watch sync runs just after. */
-  planBuiltAt: Date | null;
 
   /**
    * Show the change straight away and save it to the server. A failed save puts the
@@ -178,7 +176,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Seeded until CAD-48 generates real plans.
   const [finishedWeeks] = useState(seedFinishedWeeks);
   const [celebrationSeen, setCelebrationSeen] = useState(false);
-  const [planBuiltAt, setPlanBuiltAt] = useState<Date | null>(null);
 
   // From the plan, not onboarding.goal: picking the next goal must not
   // rewrite the summary of the plan just finished.
@@ -227,7 +224,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     (me: Me) => {
       setAuth((a) => (a.status === 'signedIn' ? { ...a, email: me.email } : a));
       serverSettings.current = settingsFromMe(me, serverSettings.current);
-      putSettings((s) => showServerSettings({ ...s, corosSyncedAt: me.corosSyncedAt }));
+      putSettings((s) =>
+        showServerSettings({ ...s, corosSyncedAt: me.corosSyncedAt, watchSyncPending: me.watchSyncPending }),
+      );
       markSettingsLoaded(true);
       rereadOwed.current = false;
       setOnboarding((o) => onboardingFromMe(me, o));
@@ -348,8 +347,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setToday(reply);
       setTodayLoadFailed(false);
       setTodayState(reply.state);
-      // Settings' COROS row follows the newest sync time, not the one /me had at app start.
-      if (reply.state !== 'empty') putSettings((s) => ({ ...s, corosSyncedAt: reply.corosSyncedAt ?? null }));
+      // Settings' COROS row follows the newest sync time (and pending sync), not the one /me had at app start.
+      if (reply.state !== 'empty')
+        putSettings((s) => ({
+          ...s,
+          corosSyncedAt: reply.corosSyncedAt ?? null,
+          watchSyncPending: reply.watchSyncPending ?? false,
+        }));
       // The server is back after a /me that failed (e.g. a 5xx at start, or a failed save's re-read): try it once more.
       if (!meApplied.current) void checkAccount();
       else rereadSettingsIfOwed();
@@ -399,7 +403,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const activateNewPlan = useCallback((goal: GoalType) => {
-    setPlanBuiltAt(new Date());
     setPlan({ ...seedPlan, goalType: goal });
     setTodayState('planned');
     setCelebrationSeen(false);
@@ -428,7 +431,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       markCelebrationSeen,
       beginNextPlan,
       activateNewPlan,
-      planBuiltAt,
       saveSettings,
       rereadSettingsIfOwed,
     }),
@@ -451,7 +453,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       markCelebrationSeen,
       beginNextPlan,
       activateNewPlan,
-      planBuiltAt,
       saveSettings,
       rereadSettingsIfOwed,
     ],

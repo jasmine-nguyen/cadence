@@ -1138,8 +1138,11 @@ the plan is saved, so the app opens Today without waiting for COROS. After `done
 it syncs COROS (a failure prints its type only and the build stays `done`: the
 nightly check adds the week), then asks the strength coach for every focus at the same time (each
 call waits at most what's left of the plan call's 540 s), so neither step can fail
-the build. Today shows "Sending to your COROS watch…" instead of "Not synced yet"
-for 5 minutes after a build in that app session. The command (`main`) keeps its
+the build. The sync's result is marked on the row (`watch_synced` 1 or 0, NULL
+while still to come); until then, at most 16 minutes from the build's start,
+`GET /today` and `/me` say `watchSyncPending`, and Today and Settings show
+"Sending to your COROS watch…" in place of the never-synced and stale warnings.
+The command (`main`) keeps its
 order: save, sync, then strength. Her goal date (`goal.targetDate`) is optional: from the plan's
 start up to 26 weeks on, else the goal's default length. The app sends no health conditions.
 

@@ -346,7 +346,7 @@ https://github.com/jasmine-nguyen/cadence/pull/123
 
 https://github.com/jasmine-nguyen/cadence/pull/126
 
-1. [ ] **Build ends at the save.** Build a plan → Today opens as soon as the plan is saved (last checklist line "Sending to your COROS watch"); on a watch that never synced, Today shows "Sending to your COROS watch…" instead of the red banner for about 5 minutes. The runs reach the watch in the build's sync right after (or the 10pm check if it fails).
+1. [ ] **Build ends at the save.** Build a plan → Today opens as soon as the plan is saved (last checklist line "Sending to your COROS watch"); on a watch that never synced, Today and Settings show "Sending to your COROS watch…" instead of the red banner until the build's sync ends (Today then updates within 30 s). The runs reach the watch in the build's sync right after (or the 10pm check if it fails).
 2. [ ] **Wording.** While building: "Shaping your plan around your goal and background." and "Setting your heart-rate zones".
 
 ## The coach never overwrites her own edits (CAD-89)

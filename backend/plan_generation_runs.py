@@ -1,7 +1,7 @@
 """Plan builds started from the app: one `plan_generation_runs` row each, recording the step it's on and how it ended.
 
 Steps: analysing (until the worker claims it) → paces (checks, Claude) → scheduling (save), then done: the COROS
-sync runs after done. One build runs at a time per user (a unique index). A build still running after `STALE_AFTER`
+sync runs after done, and `watch_synced` records how it ended (NULL while still to come, 1 synced, 0 failed). One build runs at a time per user (a unique index). A build still running after `STALE_AFTER`
 has stopped (the worker Lambda stops at 15 minutes): it's marked failed, or done when an older build (from before
 builds ended done first) stopped while `syncing` (its plan is saved; the nightly check adds the week).
 
@@ -78,6 +78,23 @@ def finish_run(database: Database, run_id: str, status: str, now: datetime, plan
         " WHERE id = ? AND status = 'running'",
         (status, plan_id, utc_stamp(now), run_id),
     )
+
+
+def mark_watch_sync(database: Database, run_id: str, synced: bool, now: datetime) -> None:
+    """Record a done build's COROS sync result, which ends `watchSyncPending`; `updated_at` is then the mark's time,
+    no longer the done time."""
+    database.execute(
+        "UPDATE plan_generation_runs SET watch_synced = ?, updated_at = ? WHERE id = ? AND status = 'done'",
+        (1 if synced else 0, utc_stamp(now), run_id),
+    )
+
+
+def watch_sync_pending_sql(user_id: str, now: datetime) -> tuple[str, tuple]:
+    """An EXISTS expression (with its args): a build of hers ended done with its plan saved and its COROS sync still
+    to come, started within `STALE_AFTER` (past that the worker Lambda can't still be syncing)."""
+    return ("EXISTS (SELECT 1 FROM plan_generation_runs WHERE user_id = ? AND status = 'done' AND plan_id IS NOT NULL"
+            " AND watch_synced IS NULL AND created_at >= ?)",
+            (user_id, utc_stamp(now - STALE_AFTER)))
 
 
 def latest_run(database: Database, user_id: str, now: datetime) -> dict | None:

@@ -59,7 +59,6 @@ function renderTodayScreen(reply: TodayReply, store: Record<string, unknown> = {
     celebrationSeen: true,
     markCelebrationSeen: jest.fn(),
     settings: seedSettings,
-    planBuiltAt: null,
     ...store,
   };
   let tree!: TestRenderer.ReactTestRenderer;
@@ -142,18 +141,38 @@ describe("Today screen's offer to ease the plan", () => {
   });
 });
 
-// [A6] A build ends done before its watch sync, so just after a build in this session a never-synced watch reads as
-// on its way, not as the red "Not synced yet" error; without a recent build the error stays.
-describe("Today screen's watch line right after a plan build", () => {
+// A build ends done before its watch sync. While the server says that sync is still to come, the watch line is
+// calm, in place of both the never-synced and the out-of-date warnings; otherwise those warnings stay.
+describe("Today screen's watch line while a new plan's sync runs", () => {
+  const thirtyHoursAgo = () => new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
   it.each([
-    ['a build a minute ago', 60 * 1000, 'Sending to your COROS watch…', 'Not synced yet'],
-    ['a build 6 minutes ago', 6 * 60 * 1000, 'Not synced yet', 'Sending to your COROS watch…'],
-    ['no build this session', null, 'Not synced yet', 'Sending to your COROS watch…'],
-  ])('%s', (_case, ago, shown, hidden) => {
-    const planBuiltAt = ago === null ? null : new Date(Date.now() - ago);
-    const tree = renderTodayScreen({ ...completedReply(1, 4), corosSyncedAt: null }, { planBuiltAt });
+    ['never synced, sync pending', null, true, 'Sending to your COROS watch…', ['Not synced yet', 'Last synced']],
+    ['out of date, sync pending', thirtyHoursAgo, true, 'Sending to your COROS watch…', ['Not synced yet', 'Last synced']],
+    ['never synced, no sync pending', null, false, 'Not synced yet', ['Sending to your COROS watch…']],
+    ['out of date, no sync pending', thirtyHoursAgo, false, 'Last synced', ['Sending to your COROS watch…']],
+  ])('%s', (_case, syncedAt, watchSyncPending, shown, hidden) => {
+    const corosSyncedAt = syncedAt === null ? null : syncedAt();
+    const tree = renderTodayScreen({ ...completedReply(1, 4), corosSyncedAt, watchSyncPending });
     const text = textIn(tree.root);
     expect(text).toContain(shown);
-    expect(text).not.toContain(hidden);
+    for (const line of hidden) expect(text).not.toContain(line);
   });
+});
+
+// While "sending" shows, Today checks again every 30 s so the line goes once the sync ends, and stops after.
+it('Today re-checks every 30 seconds while a new plan sync is pending, and stops once it is not', () => {
+  jest.useFakeTimers();
+  try {
+    const tree = renderTodayScreen({ ...completedReply(1, 4), corosSyncedAt: null, watchSyncPending: true });
+    const loadToday = mockStore.loadToday as jest.Mock;
+    act(() => jest.advanceTimersByTime(30 * 1000));
+    expect(loadToday).toHaveBeenCalledTimes(1);
+
+    mockStore = { ...mockStore, today: { ...completedReply(1, 4), corosSyncedAt: null, watchSyncPending: false } };
+    act(() => tree.update(<Today />));
+    act(() => jest.advanceTimersByTime(90 * 1000));
+    expect(loadToday).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
 });
