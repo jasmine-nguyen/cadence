@@ -41,6 +41,7 @@ def handler(event, context):
         return _check_speediance_login(user_id)
 
     from backend import nightly  # here, so the API's cold start skips COROS and Claude
+    from backend.nightly_failure_reasons import FailureReport
 
     practice = manual and event.get("practice_run") is True
     label = "nightly practice run" if practice else "nightly run"
@@ -48,17 +49,43 @@ def handler(event, context):
         label += f" [{short_user_id(user_id)}]"
     argv = (["--user-id", user_id] if user_id else []) + (["--practice"] if practice else [])
     secrets.clear_cache()  # a warm Lambda keeps memory: re-read the secret every night
+    report = FailureReport(user_id=user_id)
     try:
-        result = nightly.main(argv)  # explicit argv: never Lambda's sys.argv
+        result = nightly.main(argv, report=report)  # explicit argv: never Lambda's sys.argv
     except SystemExit as exit_:
         if exit_.code not in (None, 0):
             # fail() already printed the fixed reason to stderr (CloudWatch); mark the run failed.
             print(f"{label}: failed", file=sys.stderr)
-            raise RuntimeError("nightly run failed") from None
+            if practice:  # manual: she sees why on screen
+                raise RuntimeError("nightly run failed") from None
+            try:
+                _send_failure_email(report)
+            except Exception as error:  # the type only: AWS text may hold the topic or message
+                print(f"{label}: alert not sent ({type(error).__name__})")
+                raise RuntimeError("nightly run failed") from None  # the alarm emails instead
+            print(f"{label}: alert sent")
+            return {"status": "failed"}  # not an error: the alarm would send a second email
         print(f"{label}: ok")
     else:
         print(f"{label}: ok · {result.summary()}")
     return {"status": "ok"}
+
+
+def _send_failure_email(report) -> None:
+    """Email why the night failed (fixed reasons, the person's short id) through the alarm's SNS topic."""
+    from backend.coros_client import MELBOURNE
+    from backend.nightly_failure_reasons import Reason, alarm_message
+
+    subject, body = alarm_message(short_user_id(report.user_id) if report.user_id else None,
+                                  report.reasons or [(Reason.UNEXPECTED, None)], report.night,
+                                  datetime.now(MELBOURNE))
+    _publish_alert(os.environ["CADENCE_SNS_ALERT_TOPIC_ARN"], subject, body)
+
+
+def _publish_alert(topic_arn: str, subject: str, body: str) -> None:
+    import boto3  # ships with the Lambda runtime; not needed locally
+
+    boto3.client("sns").publish(TopicArn=topic_arn, Subject=subject, Message=body)
 
 
 def _check_speediance_login(user_id: str | None) -> dict:

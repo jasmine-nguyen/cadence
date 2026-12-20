@@ -8,11 +8,13 @@ faked: speediance-cli (a stand-in for subprocess.run) and Turso (`backend_db` ru
 import json
 import sqlite3
 import subprocess
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from backend import speediance_client
+from backend.coros_client import MELBOURNE
+from backend.nightly_failure_reasons import Reason, alarm_message, reason_for
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
@@ -27,6 +29,13 @@ def _pushes(database, user_id):
     return [(row["scheduled_date"], row["name"], row["version"], row["status"]) for row in database.execute(
         "SELECT scheduled_date, name, version, status FROM strength_pushes WHERE user_id = ? ORDER BY version",
         (user_id,))]
+
+
+def _email_offers_a_rerun_tonight(error: StrengthPushError) -> bool:
+    """Whether the failed night's email, sent at 22:30 that night, tells her a rerun can still send the workout."""
+    _subject, body = alarm_message("ab12cd34", [reason_for(error, "strength push")], TODAY,
+                                   datetime(2026, 12, 5, 22, 30, tzinfo=MELBOURNE))
+    return "rerun after 22:00" in body
 
 
 def _sent_plan(cli):
@@ -97,13 +106,15 @@ def test_tomorrows_workout_is_not_sent_again_after_its_send_failed(backend_db, m
 
 
 # A gym day the plan build left without exercises (or with one off her shortlist) can't be sent: the night fails like
-# a failed send, so the alarm emails and the days can be refilled. A practice run only says so.
-@pytest.mark.parametrize("plan_json, reason", [
-    (None, "no exercises for tomorrow"),
-    (_off_shortlist_workout(), "an exercise isn't on the shortlist"),
+# a failed send, so the failure email says why and the days can be refilled. A practice run only says so.
+# Filling the exercises then rerunning sends it; a workout off her shortlist needs a code fix, not a rerun
+# (backend/README.md, "Strength day without exercises"), so its email mustn't offer one.
+@pytest.mark.parametrize("plan_json, reason, kind, rerun_tonight", [
+    (None, "no exercises for tomorrow", "no_exercises", True),
+    (_off_shortlist_workout(), "an exercise isn't on the shortlist", "off_shortlist", False),
 ], ids=["no exercises", "an exercise off her shortlist"])
 def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_send_and_sends_nothing(
-    backend_db, monkeypatch, tmp_path, plan_json, reason
+    backend_db, monkeypatch, tmp_path, plan_json, reason, kind, rerun_tonight
 ):
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
@@ -113,8 +124,10 @@ def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_
 
     assert push_strength_workouts(database, CREDS, user_id, TODAY, dry_run=True, run=cli) == [
         f"strength: not sent: {reason}"]
-    with pytest.raises(StrengthPushError, match=rf"^strength push failed \({reason}\)$"):
+    with pytest.raises(StrengthPushError, match=rf"^strength push failed \({reason}\)$") as error_info:
         push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+    assert error_info.value.kind == kind
+    assert _email_offers_a_rerun_tonight(error_info.value) is rerun_tonight
     assert cli.calls == []
     assert _pushes(database, user_id) == []
 
@@ -303,10 +316,12 @@ def test_the_send_is_recorded_before_speediance_is_called_so_a_crash_mid_send_ne
     assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "sent")]
 
 
-@pytest.mark.parametrize("returncode", [2, 64, 65, 78, None],
+# Its email offers a rerun tonight only where one can work: after reconnecting the login (2, 78). A usage error, a
+# refused plan or a missing tool fails the same way again until a code fix (backend/README.md, step 2).
+@pytest.mark.parametrize("returncode, rerun_tonight", [(2, True), (64, False), (65, False), (78, True), (None, False)],
                          ids=["login refused", "usage error", "plan refused", "config error", "tool not found"])
 def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_a_rerun_the_same_night_sends_it(
-    backend_db, monkeypatch, tmp_path, returncode
+    backend_db, monkeypatch, tmp_path, returncode, rerun_tonight
 ):
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
@@ -315,8 +330,11 @@ def test_a_send_the_tool_stopped_before_pushing_is_forgotten_so_a_rerun_the_same
         monkeypatch.setattr(speediance_client, "SPEEDIANCE_CLI_PATH", tmp_path / "missing")
         monkeypatch.setenv("PATH", str(tmp_path / "empty"))
 
-    with pytest.raises(StrengthPushError, match=rf"^strength push failed \(exit {returncode or 127}\)$"):
+    with pytest.raises(StrengthPushError, match=rf"^strength push failed \(exit {returncode or 127}\)$") as error_info:
         push_strength_workouts(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(returncode=returncode or 0))
+    assert _email_offers_a_rerun_tonight(error_info.value) is rerun_tonight
+    # Nothing reached the GM2, so the email never sends her to check the Speediance app for it.
+    assert reason_for(error_info.value, "strength push")[0] is not Reason.STRENGTH_SEND_UNSURE
     assert _pushes(database, user_id) == []
 
     install_fake_tool(monkeypatch, tmp_path)
@@ -380,9 +398,10 @@ def test_a_send_that_may_have_reached_the_machine_stays_failed_and_is_never_sent
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database)
 
-    with pytest.raises(StrengthPushError):
+    with pytest.raises(StrengthPushError) as error_info:
         push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
 
+    assert not _email_offers_a_rerun_tonight(error_info.value)  # it says check the Speediance app instead
     assert _pushes(database, user_id) == [("2026-12-06", NAME, 1, "failed")]
     retry = FakeSpeedianceCli(stdout="null")
     assert push_strength_workouts(database, CREDS, user_id, TODAY, run=retry) == [
