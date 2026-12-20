@@ -12,6 +12,7 @@ import { estimateWithoutDate, goalDateInRange } from '@/features/onboarding/goal
 import { DEFAULT_PROGRESSION } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
+import { RUNS_ON_THEIR_WAY } from '@/state/watchSync';
 import { DEFAULT_STRENGTH_SESSION_MINUTES } from '@/state/weeklySplit';
 import { usePolling } from '@/features/usePolling';
 
@@ -86,7 +87,7 @@ export function planChecklist(runDays: number): string[] {
     // Not "heart-rate zones": without her heart-rate values the coach writes effort targets instead.
     'Setting your effort targets',
     `Scheduling around your ${runDays} days`,
-    'Sending to your COROS watch',
+    RUNS_ON_THEIR_WAY,
   ];
 }
 

@@ -398,7 +398,7 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
 
     analysing → paces (claimed, so a second delivery of the event asks nothing; refuse a clash; Claude) → scheduling
     (save) → done, so the app leaves Generating as soon as the plan is saved. Then the COROS sync (its result marked on
-    the row, which ends the app's "Sending to your COROS watch…"), then the strength
+    the row, which ends the app's watch-sync "on its way" line), then the strength
     workouts (all foci at once) in what's left of the plan call's CLIENT_TIMEOUT_S. A saved plan never shows failed:
     a COROS failure only leaves the watch for the nightly check, and a strength failure or timeout only leaves those
     days without exercises. Anything before the save ends failed. A run no longer running (or stale, or already
@@ -453,7 +453,8 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         synced = False
         print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check adds the week",
               file=sys.stderr)
-    try:  # ends the app's "Sending to your COROS watch…" before the long strength step; a failed mark ends at 16 min
+    # Ends the app's watch-sync "on its way" line before the long strength step; a failed mark ends at 16 min.
+    try:
         plan_generation_runs.mark_watch_sync(database, run_id, synced, now())
     except Exception as error:
         print(f"{label}: watch sync result not saved ({type(error).__name__})", file=sys.stderr)

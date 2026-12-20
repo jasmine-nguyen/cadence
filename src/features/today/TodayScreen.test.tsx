@@ -148,11 +148,12 @@ describe("Today screen's offer to ease the plan", () => {
 // calm, in place of both the never-synced and the out-of-date warnings; otherwise those warnings stay.
 describe("Today screen's watch line while a new plan's sync runs", () => {
   const thirtyHoursAgo = () => new Date(Date.now() - 30 * 60 * 60 * 1000).toISOString();
+  const sending = 'Your runs are on their way to your COROS watch…';
   it.each([
-    ['never synced, sync pending', null, true, 'Sending to your COROS watch…', ['Not synced yet', 'Last synced']],
-    ['out of date, sync pending', thirtyHoursAgo, true, 'Sending to your COROS watch…', ['Not synced yet', 'Last synced']],
-    ['never synced, no sync pending', null, false, 'Not synced yet', ['Sending to your COROS watch…']],
-    ['out of date, no sync pending', thirtyHoursAgo, false, 'Last synced', ['Sending to your COROS watch…']],
+    ['never synced, sync pending', null, true, sending, ['Not synced yet', 'Last synced']],
+    ['out of date, sync pending', thirtyHoursAgo, true, sending, ['Not synced yet', 'Last synced']],
+    ['never synced, no sync pending', null, false, 'Not synced yet', [sending]],
+    ['out of date, no sync pending', thirtyHoursAgo, false, 'Last synced', [sending]],
   ])('%s', (_case, syncedAt, watchSyncPending, shown, hidden) => {
     const corosSyncedAt = syncedAt === null ? null : syncedAt();
     const tree = renderTodayScreen({ ...completedReply(1, 4), corosSyncedAt, watchSyncPending });
