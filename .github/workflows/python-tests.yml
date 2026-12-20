@@ -22,6 +22,7 @@ on:
       - ".gitignore"
       - ".claude/hooks/**"
       - ".github/workflows/python-tests.yml"
+      - "infra/main/alerts.tf" # test_alerts.py reads it
       # test_ci_workflows.py reads these.
       - ".github/workflows/deploy.yml"
       - ".github/workflows/client-tests.yml"

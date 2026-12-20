@@ -2,6 +2,8 @@
 main push, never release past a red test, skip draft PRs until they're marked ready,
 and still run only for the files each one covers (docs-only changes run nothing)."""
 
+import re
+
 import yaml
 
 from tests.support.repo import REPO_ROOT
@@ -43,6 +45,7 @@ EXPECTED_PATHS = {
             ".gitignore",
             ".claude/hooks/**",
             ".github/workflows/python-tests.yml",
+            "infra/main/alerts.tf",  # test_alerts.py reads it
             # test_ci_workflows.py reads these.
             ".github/workflows/deploy.yml",
             ".github/workflows/client-tests.yml",
@@ -118,3 +121,38 @@ def test_draft_prs_run_nothing_until_ready_and_path_filters_are_kept():
             if "!**/*.md" in actual:
                 # The prompts are re-included after the docs exclusion: order matters.
                 assert actual.index("!**/*.md") < actual.index("backend/prompts/**"), name
+
+
+def _pattern_matches(pattern, path):
+    # GitHub's path filter globs: `**` crosses folders, `*` stays inside one.
+    parts = [re.escape(part).replace(r"\*", "[^/]*") for part in pattern.split("**")]
+    return re.fullmatch(".*".join(parts), path) is not None
+
+
+def _paths_trigger(paths, changed_file):
+    # The last matching pattern wins; a leading `!` excludes.
+    triggered = False
+    for pattern in paths:
+        if pattern.startswith("!"):
+            if _pattern_matches(pattern[1:], changed_file):
+                triggered = False
+        elif _pattern_matches(pattern, changed_file):
+            triggered = True
+    return triggered
+
+
+def test_a_pr_changing_only_a_file_the_backend_tests_read_still_runs_them():
+    # [A1] On a PR, python-tests.yml is now the only pytest run, so it must start for
+    # every file a test reads, not just backend/ and tests/.
+    pr_paths = _triggers(_workflow("python-tests.yml"))["pull_request"]["paths"]
+    read_by_tests = [
+        "backend/nightly.py",
+        "tests/test_nightly.py",
+        "pytest.ini",
+        ".gitignore",  # test_gitignore.py
+        ".claude/hooks/cloud-setup.sh",  # test_cloud_setup.py
+        ".github/workflows/deploy.yml",  # test_ci_workflows.py
+        "infra/main/alerts.tf",  # test_alerts.py
+    ]
+    missed = [path for path in read_by_tests if not _paths_trigger(pr_paths, path)]
+    assert missed == []

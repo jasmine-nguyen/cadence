@@ -7,7 +7,7 @@ name: Release nightly job
 # apply: if a migration fails, the release stops and the old code keeps running.
 # The backend tests run first on main: a failing test stops the release (the old
 # code keeps running). PRs: python-tests.yml shows the tests; the preview doesn't
-# wait for them (it changes nothing). Draft PRs run nothing; marking ready runs it.
+# wait for them (it changes nothing). Draft PRs skip every job; marking ready runs them.
 #
 # AWS login is GitHub OIDC (no stored keys), using the roles from infra/bootstrap/.
 # The apply role's trust policy, not the `if:` below, is what limits releases to
