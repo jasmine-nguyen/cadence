@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { BottomSheet, Button, SheetDismiss, SheetHeader } from '@/components';
 import { Activity } from '@/components/icons';
 import { HeartRateFields } from '@/features/HeartRateFields';
-import { HEART_RATE_NOTE, HeartRatePair, heartRateValues } from '@/state/heartRate';
+import { HeartRatePair, heartRateNote, heartRateValues } from '@/state/heartRate';
 import { alpha, colors } from '@/theme';
 
 interface HeartRateSheetProps {
@@ -17,23 +17,38 @@ interface HeartRateSheetProps {
 
 /** Her threshold and max heart rate: both, or both empty to train by feel. */
 export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRateSheetProps) {
-  const [texts, setTexts] = useState({ lthr: '', maxHr: '' });
-  const savedLthr = current ? String(current.lthrBpm) : '';
-  const savedMax = current ? String(current.maxHrBpm) : '';
-  // Each opening starts from what's saved.
-  useEffect(() => {
-    if (visible) setTexts({ lthr: savedLthr, maxHr: savedMax });
-  }, [visible, savedLthr, savedMax]);
+  // Each opening gets a fresh form (even one during the close animation, while `BottomSheet` keeps it mounted).
+  const [wasVisible, setWasVisible] = useState(visible);
+  const [openings, setOpenings] = useState(0);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setOpenings((n) => n + 1);
+  }
+  return (
+    <BottomSheet visible={visible} onDismiss={onDismiss}>
+      <HeartRateForm key={openings} current={current} onDismiss={onDismiss} onSave={onSave} />
+    </BottomSheet>
+  );
+}
 
+/**
+ * The sheet's contents, mounted afresh on each opening: the boxes start from the latest saved pair then, and a /me
+ * re-read while it's open never touches her typing.
+ */
+function HeartRateForm({ current, onDismiss, onSave }: Omit<HeartRateSheetProps, 'visible'>) {
+  const [texts, setTexts] = useState(() => ({
+    lthr: current ? String(current.lthrBpm) : '',
+    maxHr: current ? String(current.maxHrBpm) : '',
+  }));
   const values = heartRateValues(texts.lthr, texts.maxHr);
 
   return (
-    <BottomSheet visible={visible} onDismiss={onDismiss}>
+    <>
       <SheetHeader
         icon={<Activity size={24} color={colors.red} strokeWidth={1.8} />}
         tileColor={alpha.redTile}
         title="Heart rate"
-        copy={`${HEART_RATE_NOTE} New values apply to runs Cadence writes from now on.`}
+        copy={`${heartRateNote(current !== null)} New values apply to runs Cadence writes from now on.`}
       />
 
       <View style={styles.fields}>
@@ -51,7 +66,7 @@ export function HeartRateSheet({ visible, current, onDismiss, onSave }: HeartRat
         style={styles.cta}
       />
       <SheetDismiss onPress={onDismiss} />
-    </BottomSheet>
+    </>
   );
 }
 

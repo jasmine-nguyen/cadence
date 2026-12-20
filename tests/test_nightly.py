@@ -12,6 +12,7 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
+from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
@@ -797,14 +798,17 @@ def test_cli_a_failed_planner_is_logged_even_when_the_watch_sync_fails_too(backe
     monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
     nightly = _install_cli(monkeypatch, database)
     monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
+    report = FailureReport()
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main([])
+        nightly.main([], report=report)
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
     assert err.strip() == "error: run_nightly: COROS sync failed (RuntimeError)"
     assert "run_nightly: planner failed (status=invalid)" in out.splitlines()
+    # The failure email names both, once each, never the password in the error's text.
+    assert report.reasons == [(Reason.PLANNER, "status=invalid"), (Reason.COROS_SYNC, "RuntimeError")]
 
 
 def test_cli_a_failed_planner_outranks_a_failed_strength_push_and_the_push_is_still_recorded_failed(
@@ -830,6 +834,42 @@ def test_cli_a_failed_planner_outranks_a_failed_strength_push_and_the_push_is_st
     assert exit_info.value.code == 1
     assert capsys.readouterr().err.strip() == "error: run_nightly: planner failed (status=invalid)"
     assert _strength_pushes(database, user_id) == [(name, "failed")]
+
+
+@pytest.mark.parametrize("watch_or_coach", ["watch sync", "coach"])
+def test_a_failed_night_reports_every_reason_in_order_and_a_strength_send_that_created_nothing_as_rerunnable(
+    backend_db, monkeypatch, capsys, tmp_path, watch_or_coach
+):
+    # The failure email says why: every failure, not just the one raised, from the fixed reason list.
+    import anthropic
+
+    from backend.nightly import CorosSyncError, PlannerError, run_nightly
+    from backend.nightly_failure_reasons import FailureReport, Reason
+    from tests.support.fake_speediance_cli import install_fake_tool
+
+    database = backend_db[0]
+    if watch_or_coach == "coach":
+        user_id, plan_id, coros = _missed_today_and_a_run_in_three_days(database, monkeypatch)
+        client = FakeClient(text=json.dumps(dict(sample_adjustment(), no_change=True)))  # breaks the rules twice
+        monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
+        expected = ([Reason.PLANNER, Reason.STRENGTH_SEND_RERUNNABLE], PlannerError)
+    else:
+        user_id, plan_id = _a_run_in_two_days(database)
+        coros, client = FakeCorosCalendar(), None
+        expected = ([Reason.COROS_SYNC, Reason.STRENGTH_SEND_RERUNNABLE], CorosSyncError)
+    _a_legs_day_tomorrow(database, user_id, plan_id)
+    coros.install(monkeypatch)
+    if watch_or_coach == "watch sync":
+        _fail_the_calendar_week_read(monkeypatch)
+    install_fake_tool(monkeypatch, tmp_path, script="exit 2\n")  # refused before anything reached the GM2
+    report = FailureReport(user_id=user_id)
+
+    with pytest.raises(expected[1]):  # the error raised (and so the log's error line) is unchanged
+        run_nightly(database, CREDS, user_id, melbourne_today(), client=client, report=report)
+
+    assert [reason for reason, _detail in report.reasons] == expected[0]
+    for _reason, detail in report.reasons:
+        assert CREDS["COROS_PASSWORD"] not in (detail or "")
 
 
 @pytest.mark.parametrize("machine_script, expected", [
@@ -881,14 +921,18 @@ def test_cli_an_unexpected_strength_push_error_names_the_push_and_never_hides_a_
         raise ValueError("held her details")
 
     monkeypatch.setattr(nightly, "push_strength_workouts", broken_push)
+    report = FailureReport()
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main([])
+        nightly.main([], report=report)
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
     assert err.strip() == f"error: {message}"
     assert "held her details" not in out + err
+    # The email names the push even when it's only printed behind a sync failure, by its type only.
+    pushed = (Reason.UNEXPECTED, "strength push · ValueError")
+    assert report.reasons == ([(Reason.COROS_SYNC, "RuntimeError"), pushed] if sync_fails else [pushed])
 
 
 @pytest.mark.parametrize("failing", ["login", "fetch_activities"], ids=["COROS sign-in", "COROS activity read"])
@@ -908,13 +952,16 @@ def test_cli_a_failed_coros_read_still_sends_tomorrows_strength_workout_then_fai
     monkeypatch.setattr(sys.modules["coros_mcp.coros_api"], failing, refused)
     install_fake_tool(monkeypatch, tmp_path, script="echo null\n")
     nightly = _install_cli(monkeypatch, database)
+    report = FailureReport()
 
     with pytest.raises(SystemExit) as exit_info:
-        nightly.main([])
+        nightly.main([], report=report)
 
     out, err = capsys.readouterr()
     assert exit_info.value.code == 1
     assert err.strip() == "error: run_nightly: COROS read failed (RuntimeError)"  # the COROS error, not the push
+    assert report.reasons == [(Reason.STOPPED_BEFORE_SYNC, "RuntimeError")]  # once, though main sees it again
+    assert report.user_id == user_id and report.night == melbourne_today()
     assert CREDS["COROS_PASSWORD"] not in out + err
     assert _strength_pushes(database, user_id) == [(name, "sent")]
 

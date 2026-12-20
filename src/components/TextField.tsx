@@ -31,6 +31,8 @@ interface TextFieldProps extends Omit<TextInputProps, 'style'> {
   label?: string;
   optional?: boolean;
   error?: string;
+  /** Red border, no message of its own: the message sits under a group of fields. */
+  invalid?: boolean;
   /** Enables password entry + an eye toggle. */
   secure?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -41,6 +43,7 @@ export function TextField({
   label,
   optional,
   error,
+  invalid = false,
   secure = false,
   style,
   ...inputProps
@@ -51,7 +54,7 @@ export function TextField({
   return (
     <View style={style}>
       {label ? <FieldLabel label={label} optional={optional} /> : null}
-      <View style={[styles.inputBox, hasError && styles.inputBoxError]}>
+      <View style={[styles.inputBox, (hasError || invalid) && styles.inputBoxError]}>
         <TextInput
           style={styles.input}
           placeholderTextColor={colors.textMuted}

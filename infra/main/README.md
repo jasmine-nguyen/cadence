@@ -196,14 +196,19 @@ error, so the alarm may email. The schedule's event never runs it.
 
 A good run returns `{"status": "ok"}` and its log ends with one summary line,
 counts only, e.g. `nightly run [ab12cd34]: ok · 1 completed, 0 partial, 1 missed, 0 extra;
-planner not needed`. A failed run shows as a function error, and the log has
+planner not needed`. A failed run returns `{"status": "failed"}`, and the log has
 one fixed `error: …` line (never secret values) followed by
-`nightly run [ab12cd34]: failed`.
+`nightly run [ab12cd34]: failed` and `nightly run [ab12cd34]: alert sent` (else `alert not sent (TypeName)`
+and a function error, so the alarm emails).
 Logs are kept 30 days.
 
 ## Alerts
 
-- An email when a 5-minute window has a failure, timeouts included (alarm `cadence-nightly-errors`).
+- A failed night emails why itself: the nightly Lambda publishes the fixed reasons to the alerts topic
+  (`sns:Publish` on that topic only; `CADENCE_SNS_ALERT_TOPIC_ARN`), naming the person by short id, then
+  ends without an error so the alarm below stays quiet. See backend/README.md, "Failure email".
+- The backstop: an email when a 5-minute window has a nightly invocation error: a time-out, a crash, a failure
+  email that couldn't go out, or a failed practice run (alarm `cadence-nightly-errors`).
   The email goes only when the alarm goes into ALARM: failures in back-to-back windows keep it in
   ALARM and send one email, until a window with no failure puts it back to OK. Everyone's night
   starts at 22:00, so several people failing together send one email. The logs name each

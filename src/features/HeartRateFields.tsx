@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { FieldError, TextField } from '@/components';
-import { heartRateProblem } from '@/state/heartRate';
+import { heartRateCheck } from '@/state/heartRate';
 
 interface HeartRateFieldsProps {
   lthr: string;
@@ -9,9 +9,9 @@ interface HeartRateFieldsProps {
   onChange: (lthr: string, maxHr: string) => void;
 }
 
-/** Her threshold and max heart rate side by side, with one hint under the pair (`heartRateProblem`). */
+/** Her threshold and max heart rate side by side: the box at fault in red, one hint under the pair (`heartRateCheck`). */
 export function HeartRateFields({ lthr, maxHr, onChange }: HeartRateFieldsProps) {
-  const problem = heartRateProblem(lthr, maxHr);
+  const check = heartRateCheck(lthr, maxHr);
   return (
     <View>
       <View style={styles.twoUp}>
@@ -21,6 +21,7 @@ export function HeartRateFields({ lthr, maxHr, onChange }: HeartRateFieldsProps)
           optional
           value={lthr}
           onChangeText={(t) => onChange(t, maxHr)}
+          invalid={check?.lthr}
           placeholder="bpm"
           keyboardType="number-pad"
         />
@@ -30,11 +31,12 @@ export function HeartRateFields({ lthr, maxHr, onChange }: HeartRateFieldsProps)
           optional
           value={maxHr}
           onChangeText={(t) => onChange(lthr, t)}
+          invalid={check?.maxHr}
           placeholder="bpm"
           keyboardType="number-pad"
         />
       </View>
-      {problem && <FieldError message={problem} />}
+      {check && <FieldError message={check.message} />}
     </View>
   );
 }
