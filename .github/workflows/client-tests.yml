@@ -6,6 +6,7 @@ name: Client tests
 #   - push and pull_request both path-filtered → runs only when Expo app files
 #     change; a backend-only or tooling-only change (e.g. .claude/) skips it
 #     (python-tests.yml covers the backend side). Keep the two lists in sync.
+#   - Draft PRs skip it; marking the PR ready runs it.
 # Caveat: if branch protection ever marks this a REQUIRED check, a path-skipped run
 # leaves the PR's check "pending" and can block merge — revisit paths if that's turned on.
 #
@@ -25,6 +26,7 @@ on:
       - "metro.config.js"
       - ".github/workflows/client-tests.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "src/**"
       - "app/**"
@@ -48,6 +50,7 @@ jobs:
   # One job, one npm ci: typecheck, bundle and tests run as steps in order.
   client:
     name: client
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

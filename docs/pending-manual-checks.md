@@ -335,7 +335,13 @@ https://github.com/jasmine-nguyen/cadence/pull/121
 https://github.com/jasmine-nguyen/cadence/pull/123
 
 - [x] **Order on main.** The first release after merge started with "Backend tests / pytest" before the build (checked 5 Dec).
-1. [ ] **Red test blocks.** Next time a backend test fails on a PR, the "Release nightly job" run shows Backend tests failed and Build / Preview skipped.
+1. [ ] **Red test blocks.** Next time a backend test fails on main, the "Release nightly job" run shows Backend tests failed and Release to AWS skipped.
+
+## CI runs once per push, drafts skip every job
+
+1. [ ] **Draft.** Open a backend PR as a draft → its runs appear in the Actions tab with every job skipped (0 minutes).
+2. [ ] **Ready.** Mark it ready → Python tests runs once; Release nightly job runs Build and Preview (Backend tests skipped), and the preview comment is posted or updated.
+3. [ ] **Merge.** After the merge, Release nightly job runs Backend tests and Build side by side, then Release to AWS; no separate Python tests run appears.
 
 ## Settings shows a failed Cycle load (CAD-103)
 
