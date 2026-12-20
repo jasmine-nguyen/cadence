@@ -453,7 +453,8 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         synced = False
         print(f"{label}: COROS sync failed ({type(error).__name__}); the nightly check adds the week",
               file=sys.stderr)
-    try:  # ends the app's "Your runs are on their way to your COROS watch…" before the long strength step; a failed mark ends at 16 min
+    # Ends the app's "Your runs are on their way…" line before the long strength step; a failed mark ends at 16 min.
+    try:
         plan_generation_runs.mark_watch_sync(database, run_id, synced, now())
     except Exception as error:
         print(f"{label}: watch sync result not saved ({type(error).__name__})", file=sys.stderr)
