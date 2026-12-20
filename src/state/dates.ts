@@ -36,3 +36,15 @@ export function dayMonth(iso: string): string {
   const d = calendarDay(iso);
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
+
+/** "Tue 22 Dec". */
+export function weekdayDayMonth(iso: string): string {
+  return `${weekdayName(iso)} ${dayMonth(iso)}`;
+}
+
+/** Every `stepDays`-th day (ISO) from `from` up to `to`, both included. */
+export function isoDaysBetween(from: string, to: string, stepDays = 1): string[] {
+  const days: string[] = [];
+  for (const day = calendarDay(from); isoDate(day) <= to; day.setDate(day.getDate() + stepDays)) days.push(isoDate(day));
+  return days;
+}

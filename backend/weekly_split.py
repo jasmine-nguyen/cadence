@@ -65,9 +65,11 @@ def days_in_first_week(first_day: date) -> int:
     return 7 - first_day.weekday()
 
 
-def first_week_split(split: WeeklySplit, days: int) -> WeeklySplit:
-    """The split for a short week 1 of `days` days: runs and strength scaled to the days (at least one run), then
-    trimmed (strength first) so a rest day is left once there are 2 or more days. A full week keeps `split`."""
+def first_week_split(split: WeeklySplit, first_day: date) -> WeeklySplit:
+    """Week 1's split for a plan starting on `first_day`: a short week (`days_in_first_week`) gets runs and strength
+    scaled to its days (at least one run), then trimmed (strength first) so a rest day is left once there are 2 or
+    more days. A Monday start (a full week) keeps `split`."""
+    days = days_in_first_week(first_day)
     if days >= 7:
         return split
     runs = min(split.run_days, max(1, round(split.run_days * days / 7)))

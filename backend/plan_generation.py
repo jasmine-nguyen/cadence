@@ -33,6 +33,7 @@ import math
 import sys
 import time
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -56,7 +57,7 @@ from backend.strength_days import (
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split,
-    days_in_first_week, first_week_split, is_session_minutes,
+    first_week_split, is_session_minutes,
 )
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
@@ -190,10 +191,9 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     first = plan_first_day(today, now, inputs.get("start_date"))
     start = plan_monday(first)
     target = _target_date(inputs.get("target_date"), start, first, goal_type)
-    week_one = first_week_split(split, days_in_first_week(first))
     return {
         "goal_type": goal_type, "start_date": start.isoformat(), "first_day": first.isoformat(),
-        "first_week_split": {"run_days": week_one.run_days, "strength_days": week_one.strength_days},
+        "first_week_split": asdict(first_week_split(split, first)),
         "target_date": target.isoformat(),
         "weeks_total": weeks_between(start, target), "run_days": split.run_days,
         "strength_days": split.strength_days, "ability": inputs["running_background"],

@@ -7,9 +7,9 @@ import type { GoalDateOptionKind } from '@/features/onboarding/goalDate';
 import { GoalDateSheet } from '@/features/onboarding/GoalDateSheet';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
 import { StartDaySheet } from '@/features/onboarding/StartDaySheet';
-import { effectiveStartDay, startDayLabel, weekOneNote } from '@/features/onboarding/startDay';
+import { effectiveStartDay, weekOneNote } from '@/features/onboarding/startDay';
 import { useGoalDateEstimate } from '@/features/onboarding/useGoalDateEstimate';
-import { dayMonth } from '@/state/dates';
+import { dayMonth, weekdayDayMonth } from '@/state/dates';
 import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
 import { ProgressionCards, RunCapField } from '@/features/PaceChoices';
@@ -125,7 +125,7 @@ export default function OnboardingStep3() {
       <View style={styles.fields}>
         <ValueField
           label="Start"
-          value={startDay ? startDayLabel(startDay) : 'Loading…'}
+          value={startDay ? weekdayDayMonth(startDay) : 'Loading…'}
           suffix={startDay ? weekOneNote(startDay) ?? undefined : undefined}
           onPress={goalDate.reply ? () => setStartSheet(true) : goalDate.reload}
         />

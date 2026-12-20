@@ -1,16 +1,9 @@
 import type { GoalDateEstimate } from '@/api/server';
-import { calendarDay, dayMonth, isoDate, weekdayName } from '@/state/dates';
+import { isoDaysBetween, weekdayName } from '@/state/dates';
 
 /** Every day she can start on (ISO), from the earliest the server takes to the latest, both included. */
 export function startDayChoices(earliest: string, latest: string): string[] {
-  const days: string[] = [];
-  for (const day = calendarDay(earliest); isoDate(day) <= latest; day.setDate(day.getDate() + 1)) days.push(isoDate(day));
-  return days;
-}
-
-/** "Tue 22 Dec". */
-export function startDayLabel(iso: string): string {
-  return `${weekdayName(iso)} ${dayMonth(iso)}`;
+  return isoDaysBetween(earliest, latest);
 }
 
 /** Which days a short week 1 has (weeks run Mon–Sun); null for a Monday start, a full week. */

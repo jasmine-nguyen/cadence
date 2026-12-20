@@ -9,7 +9,7 @@ from datetime import date
 import pytest
 
 from backend.weekly_split import (
-    WeeklySplit, WeeklySplitError, check_weekly_split, days_in_first_week, first_week_split, read_weekly_split,
+    WeeklySplit, WeeklySplitError, check_weekly_split, first_week_split, read_weekly_split,
 )
 from tests.support.core_rows import new_id, plan_row, seed_user_with_plan
 
@@ -77,6 +77,6 @@ def test_read_returns_the_users_current_plan_even_when_paused_and_ignores_other_
     ((4, 0), date(2026, 12, 6), (1, 0)),  # Sunday: 1 day, still a run
 ], ids=["monday", "tuesday", "thursday", "thursday_3_3", "saturday", "saturday_strength_trimmed", "sunday"])
 def test_a_short_first_week_gets_its_share_of_the_split(split, first_day, expected):
-    short = first_week_split(WeeklySplit(*split), days_in_first_week(first_day))
+    short = first_week_split(WeeklySplit(*split), first_day)
 
     assert (short.run_days, short.strength_days) == expected

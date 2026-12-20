@@ -26,9 +26,9 @@ from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_da
 from backend.planned_workouts import (
     fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_start, plan_week_upsert,
     planner_workout_insert, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
-    WEEK_BASELINE_KEYS, level_rows, read_week_baseline, replace_all_or_fail, whole_minutes,
+    WEEK_BASELINE_KEYS, read_week_baseline, replace_all_or_fail,
 )
-from backend.plan_validation import RULE_REACH_DAYS, full_week_minutes, run_whole_minutes
+from backend.plan_validation import RULE_REACH_DAYS, run_whole_minutes
 from backend.strength_days import strength_clash_guard, strength_rule_items
 from backend.strength_schedule import added_weeks_strength_statements
 from backend.workout_planner import GOAL_SHIFT_DAYS
@@ -179,17 +179,9 @@ def _read_this_week(database: Database, user_id: str, plan: dict, replan_from: d
     (`full_week_minutes`), as the new plan's week 2 rose from it, so re-planning week 2 never shrinks it."""
     start = date.fromisoformat(plan["start_date"])
     measured = start if replan_from == start else replan_from - timedelta(days=7)
-    baseline = read_week_baseline(database, user_id, plan, measured, replan_from)
-    if measured != start or date.fromisoformat(plan["first_day"]) <= start:
-        return baseline
-    runs = [whole_minutes(row) for row in level_rows(read_plan_workouts(
-        database, user_id, plan["id"], start.isoformat(), (start + timedelta(days=6)).isoformat(),
-        with_moved_copy=True))]
-    if not runs:  # nothing planned in week 1: read_week_baseline's own fallback holds
-        return baseline
-    return {**baseline,
-            "week_total_min": full_week_minutes([run.total for run in runs], plan["days_per_week"]),
-            "week_total_run_min": full_week_minutes([run.running for run in runs], plan["days_per_week"])}
+    short_week1 = measured == start and date.fromisoformat(plan["first_day"]) > start
+    return read_week_baseline(database, user_id, plan, measured, replan_from,
+                              full_week_run_days=plan["days_per_week"] if short_week1 else None)
 
 
 def _goal_estimate(database: Database, plan: dict, this_week_run_min: int, replan_from: date,

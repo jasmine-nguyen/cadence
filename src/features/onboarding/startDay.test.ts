@@ -1,4 +1,5 @@
-import { effectiveStartDay, startDayChoices, startDayLabel, weekOneNote } from '@/features/onboarding/startDay';
+import { effectiveStartDay, startDayChoices, weekOneNote } from '@/features/onboarding/startDay';
+import { weekdayDayMonth } from '@/state/dates';
 import { goalDateEstimateReply as estimate } from '@/test-support/server';
 
 // The sheet offers every day from the earliest the server takes to the latest, in order, both ends included.
@@ -24,7 +25,7 @@ test.each([
   ['2026-12-27', 'Sun 27 Dec', 'Week 1 is just Sunday'],
   ['2026-12-28', 'Mon 28 Dec', null],
 ])('a start on %s reads %s with note %s', (day, label, note) => {
-  expect(startDayLabel(day)).toBe(label);
+  expect(weekdayDayMonth(day)).toBe(label);
   expect(weekOneNote(day)).toBe(note);
 });
 

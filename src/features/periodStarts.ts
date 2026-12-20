@@ -1,5 +1,5 @@
 import { addPeriodStart, changePeriodStart, fetchPeriodStarts, type PeriodStart } from '@/api/server';
-import { calendarDay, dayMonth, isoDate, weekdayName } from '@/state/dates';
+import { calendarDay, isoDate, weekdayDayMonth } from '@/state/dates';
 
 /** How far back the fix-date sheet goes: today and the 14 days before it. */
 const DAYS_BACK = 14;
@@ -16,7 +16,7 @@ function dayLabel(iso: string, today: string): string {
   yesterday.setDate(yesterday.getDate() - 1);
   if (iso === today) return 'Today';
   if (iso === isoDate(yesterday)) return 'Yesterday';
-  return `${weekdayName(iso)} ${dayMonth(iso)}`;
+  return weekdayDayMonth(iso);
 }
 
 /** The days she can move a start to, newest first. */
