@@ -2,6 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import type { PlanReply } from '@/api/server';
 import { mockAppStateChanges } from '@/test-support/appState';
+import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
 
@@ -9,10 +10,11 @@ jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').icon
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 // Focus effects are recorded so a test can blur the screen (leave the tab) by running their cleanups.
 const mockFocusCleanups: (() => void)[] = [];
+const mockPush = jest.fn();
 jest.mock('expo-router', () => {
   const { useEffect } = require('react');
   return {
-    useRouter: () => ({ push: jest.fn(), navigate: jest.fn(), setParams: jest.fn() }),
+    useRouter: () => ({ push: mockPush, navigate: jest.fn(), setParams: jest.fn() }),
     useLocalSearchParams: () => ({}),
     useIsFocused: () => true,
     useFocusEffect: (effect: () => void | (() => void)) =>
@@ -43,6 +45,7 @@ const DRAGGING = 'dragging…';
 const HINT = 'Release to reschedule';
 const ROW_H = 70;
 const MON_RUN = 'w-mon';
+const ADDED_RUN = 'added-thu';
 
 type ReplyDay = PlanReply['weeks'][number]['days'][number];
 const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming', extras: [] });
@@ -74,32 +77,16 @@ function newPlanReply(): PlanReply {
         number: 1, title: 'Ease in', phase: 'walk_run', deload: false,
         days: [
           walkRun(MON_RUN, '2026-12-21'), rest('2026-12-22'), walkRun('w-wed', '2026-12-23'),
-          rest('2026-12-24'), rest('2026-12-25'), walkRun('w-sat', '2026-12-26'), rest('2026-12-27'),
+          { ...rest('2026-12-24'), extras: [{ id: ADDED_RUN, title: 'Added run', minutes: 20, distanceKm: null, status: 'upcoming' }] },
+          rest('2026-12-25'), walkRun('w-sat', '2026-12-26'), rest('2026-12-27'),
         ],
       },
     ],
   } as unknown as PlanReply;
 }
 
-/** One finger at `pageY`, as the responder system's touch history holds it. */
-function touchEvent(pageY: number, active: boolean, at: number) {
-  return {
-    nativeEvent: { pageX: 100, pageY, locationX: 100, locationY: pageY, timestamp: at, touches: [], changedTouches: [] },
-    touchHistory: {
-      numberActiveTouches: active ? 1 : 0,
-      indexOfSingleActiveTouch: 0,
-      mostRecentTimeStamp: at,
-      touchBank: [
-        {
-          touchActive: active,
-          startPageX: 100, startPageY: pageY, startTimeStamp: at,
-          currentPageX: 100, currentPageY: pageY, currentTimeStamp: at,
-          previousPageX: 100, previousPageY: pageY, previousTimeStamp: at,
-        },
-      ],
-    },
-  };
-}
+/** One finger at `pageY` on the week list, as the responder system's touch history holds it. */
+const touchEvent = (pageY: number, active: boolean, at: number) => panTouch(100, pageY, { active, at });
 
 /** Host views (the native views a finger can land on) whose props match. */
 const hosts = (tree: TestRenderer.ReactTestRenderer, match: (props: Record<string, unknown>) => boolean) =>
@@ -193,6 +180,7 @@ function inDragMode(tree: TestRenderer.ReactTestRenderer) {
 beforeEach(() => {
   jest.useFakeTimers();
   mockMoveRun.mockClear();
+  mockPush.mockClear();
   mockFocusCleanups.length = 0;
 });
 afterEach(() => {
@@ -254,4 +242,94 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(inDragMode(tree)).toBe(false);
     expect(mockMoveRun).not.toHaveBeenCalled();
   });
+
+  // [A1]
+  it('a drag the system cancels (terminate) ends, saving nothing', async () => {
+    const { tree, list } = await renderPlan();
+    await longPressMondayTitle(tree, list);
+    act(() => list.props.onResponderMove(touchEvent(ROW_H + ROW_H / 2, true, 2)));
+    act(() => list.props.onResponderTerminate(touchEvent(ROW_H + ROW_H / 2, false, 3)));
+    await flush();
+    expect(inDragMode(tree)).toBe(false);
+    expect(mockMoveRun).not.toHaveBeenCalled();
+  });
+
+  // [A3]
+  it('a swipe before the long press fires never starts a drag', async () => {
+    const { tree, list } = await renderPlan();
+    const y = pressRow(list, 0);
+    act(() => list.props.onResponderMove(touchEvent(y + 40, true, 2)));
+    await waitPastLongPress();
+    expect(inDragMode(tree)).toBe(false);
+    act(() => list.props.onResponderRelease(touchEvent(y + 40, false, 3)));
+    expect(mockMoveRun).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  // [A4]
+  it('a long press still waiting when she leaves the tab never starts a drag later', async () => {
+    const { tree, list } = await renderPlan();
+    pressRow(list, 0);
+    act(() => mockFocusCleanups.splice(0).forEach((cleanup) => cleanup()));
+    await waitPastLongPress();
+    expect(inDragMode(tree)).toBe(false);
+  });
+
+  // [A5]
+  it('a long press still waiting when the app leaves the front never starts a drag later', async () => {
+    const appState = mockAppStateChanges();
+    try {
+      const { tree, list } = await renderPlan();
+      pressRow(list, 0);
+      await appState.send('inactive');
+      await waitPastLongPress();
+      expect(inDragMode(tree)).toBe(false);
+    } finally {
+      appState.restore();
+    }
+  });
+
+  // [A6]
+  it('a tap on a run she added opens it, and a tap on a plan run neither opens nor drags', async () => {
+    const { tree, list } = await renderPlan();
+    let y = pressRow(list, 3);
+    act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout', params: { id: ADDED_RUN } });
+    mockPush.mockClear();
+    y = pressRow(list, 0, 3);
+    act(() => list.props.onResponderRelease(touchEvent(y, false, 4)));
+    await waitPastLongPress();
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(inDragMode(tree)).toBe(false);
+  });
+
+  // [A7]
+  it('a drag dropped on a run she added ends, saving and opening nothing', async () => {
+    const { tree, list } = await renderPlan();
+    await longPressMondayTitle(tree, list);
+    const overThursday = 3 * ROW_H + ROW_H / 2;
+    act(() => list.props.onResponderMove(touchEvent(overThursday, true, 2)));
+    act(() => list.props.onResponderRelease(touchEvent(overThursday, false, 3)));
+    await flush();
+    expect(inDragMode(tree)).toBe(false);
+    expect(mockMoveRun).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
 });
+
+/** Puts a finger down on row `row` (the list's responder takes it) without waiting for the long press. */
+function pressRow(list: TestRenderer.ReactTestInstance, row: number, at = 1) {
+  const y = row * ROW_H + ROW_H / 2;
+  act(() => {
+    list.props.onStartShouldSetResponder?.(touchEvent(y, true, at));
+    list.props.onResponderGrant(touchEvent(y, true, at));
+  });
+  return y;
+}
+
+async function waitPastLongPress() {
+  await act(async () => {
+    jest.advanceTimersByTime(300);
+  });
+  await flush();
+}

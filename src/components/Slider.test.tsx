@@ -2,17 +2,10 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { View } from 'react-native';
 import { Slider } from '@/components/Slider';
+import { panTouch } from '@/test-support/touches';
 
 // A touch at page point (x, y), in the shape PanResponder reads. The track starts at x = 0.
-let stamp = 0;
-function touchAt(x: number, y: number) {
-  stamp += 1;
-  const record = { touchActive: true, currentPageX: x, currentPageY: y, currentTimeStamp: stamp, previousPageX: x, previousPageY: y };
-  return {
-    nativeEvent: { pageX: x, pageY: y },
-    touchHistory: { numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: stamp, touchBank: [record] },
-  };
-}
+const touchAt = (x: number, y: number) => panTouch(x, y);
 
 // A touch at `x` across the slider, level with it.
 const touch = (x: number) => touchAt(x, 0);
