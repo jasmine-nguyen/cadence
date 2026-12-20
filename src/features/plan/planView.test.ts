@@ -1,9 +1,6 @@
 import type { PlanReply, StrengthDay } from '@/api/server';
 import { draggable, dropMove, onHoldDays, toPlanView, weekTabIndex } from '@/features/plan/planView';
-
-type ReplyDay = PlanReply['weeks'][number]['days'][number];
-
-const rest = (date: string): ReplyDay => ({ date, kind: 'rest', title: null, minutes: null, distanceKm: null, status: 'upcoming', extras: [] });
+import { ReplyDay, restDay as rest } from '@/test-support/planReply';
 const run = (date: string, kind: 'run' | 'long', title: string, minutes: number, status: string, distanceKm: number | null = null): ReplyDay =>
   ({ date, kind, title, minutes, distanceKm, status, extras: [] }) as ReplyDay;
 
