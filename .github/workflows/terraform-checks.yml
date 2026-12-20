@@ -4,6 +4,7 @@ name: Terraform checks
 # Trigger economy (keeps Actions minutes down):
 #   - push on `main` and pull_request, both path-filtered to infra/ and this file,
 #     so Expo-only and backend-only changes skip it.
+#   - Draft PRs skip it; marking the PR ready runs it.
 # No AWS credentials: `init -backend=false` never touches the S3 state bucket.
 # Caveat: if branch protection ever marks this a REQUIRED check, a path-skipped run
 # leaves the PR's check "pending" and can block merge — revisit paths if that's turned on.
@@ -14,6 +15,7 @@ on:
       - "infra/**"
       - ".github/workflows/terraform-checks.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "infra/**"
       - ".github/workflows/terraform-checks.yml"
@@ -26,6 +28,7 @@ concurrency:
 jobs:
   terraform:
     name: fmt and validate
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

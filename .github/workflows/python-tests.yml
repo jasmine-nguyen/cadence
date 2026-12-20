@@ -1,14 +1,18 @@
 name: Python tests
 
 # Trigger economy (keeps Actions minutes down):
-#   - push on `main` and pull_request, both path-filtered to backend files, so
-#     it skips Expo-only changes (client-tests.yml covers that side).
-# It also gates releases: deploy.yml calls it before building the Lambda zip.
+#   - pull_request only, path-filtered to backend files, so it skips Expo-only
+#     changes (client-tests.yml covers that side). This is the PR's visible pytest
+#     check; deploy.yml's preview doesn't run the tests again.
+#   - Draft PRs skip it; marking the PR ready runs it.
+#   - No push trigger: on main only deploy.yml runs it (workflow_call), before
+#     building the Lambda zip, so red tests never release. A tests-only merge
+#     trusts its PR run.
 # Caveat: if branch protection ever marks this a REQUIRED check, a path-skipped run
 # leaves the PR's check "pending" and can block merge — revisit paths if that's turned on.
 on:
-  push:
-    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       # Not the root requirements.txt — that's the build-graph tooling, not the backend.
       - "backend/**"
@@ -18,16 +22,12 @@ on:
       - ".gitignore"
       - ".claude/hooks/**"
       - ".github/workflows/python-tests.yml"
-  pull_request:
-    paths:
-      - "backend/**"
-      - "tests/**"
-      - "pytest.ini"
-      # Tests read these too (test_gitignore.py, test_cloud_setup.py).
-      - ".gitignore"
-      - ".claude/hooks/**"
-      - ".github/workflows/python-tests.yml"
-  # deploy.yml calls this before building the release zip, so red tests never release.
+      # test_ci_workflows.py reads these.
+      - ".github/workflows/deploy.yml"
+      - ".github/workflows/client-tests.yml"
+      - ".github/workflows/terraform-checks.yml"
+      - ".github/workflows/testflight.yml"
+  # On main, deploy.yml calls this before building the release zip, so red tests never release.
   workflow_call:
 
 # Cancel an in-progress run when a newer commit lands on the same branch/PR.
@@ -37,6 +37,8 @@ concurrency:
 
 jobs:
   pytest:
+    # Drafts skip. Called from deploy.yml the event is its push, so the release always runs it.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     permissions:
       contents: read

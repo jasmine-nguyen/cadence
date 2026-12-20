@@ -29,7 +29,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **IaC: Terraform.** State in S3 with native locking (`use_lockfile = true`). **No DynamoDB** — DynamoDB locking is deprecated. A one-time `infra/bootstrap` config creates the state bucket (versioning + encryption + block public access); `infra/main` names it in its backend block.
 - **AWS region: Sydney (`ap-southeast-2`)**, where the spike runs succeeded (Jas, 2026-10-03).
 - **Secrets: AWS Secrets Manager**, one secret holding a JSON object with all keys (Claude, Turso, `CADENCE_CREDS_KEY`, …). Terraform creates the empty secret only; values are set via CLI/console so they never appear in code or Terraform state. Each person's COROS and Speediance logins live encrypted in the database (`account_logins`), not in the secret.
-- **Releases: GitHub Actions** (`.github/workflows/deploy.yml`). Merges to `main` touching `infra/` or `backend/` apply `infra/main` via OIDC roles from `infra/bootstrap` after the backend tests pass; PRs get a plan comment. The build job has no AWS login. The plan role is Cadence-scoped; the apply role is service-wide and admin-equivalent.
+- **Releases: GitHub Actions** (`.github/workflows/deploy.yml`). Merges to `main` touching `infra/` or `backend/` apply `infra/main` via OIDC roles from `infra/bootstrap` after the backend tests pass; PRs get a plan comment. PRs show the backend tests from `python-tests.yml` (the preview doesn't re-run them); on main only the release runs them, before the build. Draft PRs run no CI; marking ready runs it. The build job has no AWS login. The plan role is Cadence-scoped; the apply role is service-wide and admin-equivalent.
 - **Daily reminder: Expo Push Service.** The app saves its Expo push token on the server; a Lambda (`cadence-reminder`) runs every 15 minutes and sends the push over HTTPS (standard library), so it always follows the latest plan. The message is only the run's title and minutes plus "Tap for why today": never WHY TODAY or other health text.
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
 - **COROS: direct, no Intervals.icu (ADR-005).** All reads and writes go through the community library `cygnusb/coros-mcp` (web login only). The official MCP server isn't used (ADR-010).
@@ -148,6 +148,7 @@ Follow these for every Python file and environment variable you name:
 - Coaching is conservative by default: when unsure, hold back rather than push harder.
 - App screens never send Jas out to COROS or a browser: show the data in the app. iPhone sizes only, no iPad.
 - Keep docs up to date in the same change (AGENTS.md, READMEs, ADRs and cards): short and to the point.
+- Open PRs as drafts while iterating; mark ready to run CI (Actions minutes).
 - Jas prefers to be guided and to write code herself: explain choices, keep changes small, one card at a time.
 
 ## Coding standards
