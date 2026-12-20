@@ -11,7 +11,7 @@ import yaml
 from tests.support.repo import REPO_ROOT
 
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
-PR_WORKFLOWS = ["python-tests.yml", "deploy.yml", "client-tests.yml", "terraform-checks.yml"]
+# Off a PR (push, or deploy.yml calling python-tests.yml) there is no pull_request: the job runs.
 DRAFT_GUARD = "!github.event.pull_request.draft"
 
 
@@ -21,9 +21,10 @@ def _workflow(name):
 
 
 def _triggers(name):
-    # YAML 1.1 reads the bare key `on` as True.
-    workflow = _workflow(name)
-    return workflow.get("on", workflow.get(True)) or {}
+    return _workflow(name)[True]  # YAML 1.1 reads the bare key `on` as True.
+
+
+PR_WORKFLOWS = sorted(p.name for p in WORKFLOWS.glob("*.yml") if "pull_request" in _triggers(p.name))
 
 
 def _needs(job):
@@ -94,6 +95,7 @@ def test_draft_prs_run_nothing_until_marked_ready():
         (".gitignore", {"python-tests.yml"}),
         (".claude/hooks/cloud-setup.sh", {"python-tests.yml"}),
         (".github/workflows/client-tests.yml", {"python-tests.yml", "client-tests.yml"}),
+        (".github/workflows/testflight.yml", {"python-tests.yml"}),
     ],
 )
 def test_a_pr_runs_only_the_workflows_for_the_files_it_changes(changed_file, expected):
@@ -101,9 +103,6 @@ def test_a_pr_runs_only_the_workflows_for_the_files_it_changes(changed_file, exp
     assert actual == expected
 
 
-@pytest.mark.parametrize("name", ["deploy.yml", "client-tests.yml", "terraform-checks.yml"])
+@pytest.mark.parametrize("name", [n for n in PR_WORKFLOWS if "push" in _triggers(n)])
 def test_a_merge_runs_a_workflow_for_the_same_files_as_its_pr(name):
-    # deploy.yml's push also runs for python-tests.yml, which only its release calls.
-    extra = {".github/workflows/python-tests.yml"} if name == "deploy.yml" else set()
-    push = _triggers(name)["push"]["paths"]
-    assert [p for p in push if p not in extra] == _triggers(name)["pull_request"]["paths"]
+    assert _triggers(name)["push"]["paths"] == _triggers(name)["pull_request"]["paths"]
