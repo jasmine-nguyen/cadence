@@ -18,7 +18,7 @@ export interface GoalDateNote {
 export function sundayChoices(startDate: string, latestTargetDate: string): string[] {
   const sundays: string[] = [];
   const day = calendarDay(startDate);
-  day.setDate(day.getDate() + ((7 - day.getDay()) % 7)); // the start's Sunday (the start is a Monday)
+  day.setDate(day.getDate() + ((7 - day.getDay()) % 7)); // week 1's Sunday (startDate is week 1's Monday)
   for (; isoDate(day) <= latestTargetDate; day.setDate(day.getDate() + 7)) sundays.push(isoDate(day));
   return sundays;
 }

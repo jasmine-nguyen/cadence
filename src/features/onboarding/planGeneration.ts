@@ -23,7 +23,8 @@ const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncin
  * both or neither);
  * "3+" is already 3. Her goal date (null: the goal's default length); the strength days she chose (0 if unset) and
  * their session length (30 min if unset); `runsOnly` (no Speediance login) sends 0 strength days but keeps her choice
- * in the store, so connecting Speediance later in onboarding brings it back. Also `POST /plan/estimate`'s body.
+ * in the store, so connecting Speediance later in onboarding brings it back; her start day (null until step 3's
+ * estimate set one: the server's first-Monday rule). Also `POST /plan/estimate`'s body.
  */
 export function planGenerationRequest(onboarding: OnboardingState, runsOnly = false): PlanGenerationStart {
   const { profile, background, goal } = onboarding;
@@ -51,6 +52,7 @@ export function planGenerationRequest(onboarding: OnboardingState, runsOnly = fa
       progression: goal.progression ?? DEFAULT_PROGRESSION,
       maxRunMin: goal.maxRunMin ?? null,
       targetDate: goal.targetDate ?? null,
+      startDate: goal.startDate ?? null,
     },
   };
 }

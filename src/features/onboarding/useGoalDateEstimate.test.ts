@@ -60,6 +60,25 @@ test('a date the start has moved past is dropped', async () => {
   expect(result.current.reply?.startDate).toBe('2027-01-11');
 });
 
+// Her start day becomes the earliest the reply offers (nothing picked, or a pick that has become too early), and the
+// estimate is asked again for it, so the goal dates follow her start week; a pick still offered is kept.
+test.each([
+  ['nothing picked', undefined, '2026-12-22'],
+  ['a pick that has become too early', '2026-12-21', '2026-12-22'],
+  ['a pick still offered', '2026-12-30', '2026-12-30'],
+])('the start day with %s', async (_case, picked, expected) => {
+  mockStore.onboarding = { ...answers(), goal: { ...answers().goal, startDate: picked } };
+  mockEstimate.mockResolvedValue(
+    reply({ earliestStartDate: '2026-12-22', latestStartDate: '2027-01-18', startDate: '2026-12-21' }),
+  );
+
+  const { rerender } = await renderHook(useGoalDateEstimate);
+  await rerender();
+
+  expect(mockStore.onboarding.goal.startDate).toBe(expected);
+  expect(mockEstimate.mock.calls[mockEstimate.mock.calls.length - 1][0].goal.startDate).toBe(expected);
+});
+
 // While the reply for her new answers is on its way, the last one's note isn't shown with them.
 test('a reply for her earlier answers shows no note', async () => {
   mockStore.onboarding = answers('2027-02-21');

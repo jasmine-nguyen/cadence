@@ -40,7 +40,7 @@ const mockEstimate = fetchGoalDateEstimate as jest.MockedFunction<typeof fetchGo
 
 // Her answers become the server's request: blank numbers left out (heart rate too, so it never clears saved values), "3+" sent as 3, "None" as no injuries,
 // the strength days she chose, her pace and run cap (Balanced with no cap when unanswered), her goal date
-// (null when unpicked: the goal's default length) and the strength session length (30 min unless she picked one).
+// (null when unpicked: the goal's default length), her start day (null until step 3 sets one) and the strength session length (30 min unless she picked one).
 test.each([
   [
     'blank weight, height and heart rate, 3+ runs, no injuries, no pace, cap or session length',
@@ -55,6 +55,7 @@ test.each([
         progression: 'balanced',
         maxRunMin: null,
         targetDate: null,
+        startDate: null,
         strengthSessionMinutes: 30,
       },
     },
@@ -68,6 +69,7 @@ test.each([
       goal: {
         type: '10k',
         targetDate: '2027-03-01',
+        startDate: '2026-12-23',
         runDaysPerWeek: 3,
         strengthDaysPerWeek: 0,
         strengthSessionMinutes: 45,
@@ -85,6 +87,7 @@ test.each([
         progression: 'habit',
         maxRunMin: 45,
         targetDate: '2027-03-01',
+        startDate: '2026-12-23',
         strengthSessionMinutes: 45,
       },
     },

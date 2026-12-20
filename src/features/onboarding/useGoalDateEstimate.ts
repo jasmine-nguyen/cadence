@@ -3,18 +3,19 @@ import { fetchGoalDateEstimate, ServerError } from '@/api/server';
 import { useServerDataFor } from '@/api/useServerData';
 import { estimateWithoutDate, goalDateInRange, goalDateNote } from '@/features/onboarding/goalDate';
 import { planGenerationRequest } from '@/features/onboarding/planGeneration';
+import { effectiveStartDay } from '@/features/onboarding/startDay';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
 
 /** The answers the estimate reads: a change to any of them asks again. */
 const estimateAnswers = ({ background, goal }: OnboardingState) =>
-  [background.ability, background.frequency, goal.type, goal.progression, goal.targetDate].join('|');
+  [background.ability, background.frequency, goal.type, goal.progression, goal.targetDate, goal.startDate].join('|');
 
 /**
  * Step 3's goal-date estimate (`POST /plan/estimate`), loaded on focus and again whenever an answer it reads changes;
  * only the newest reply shows (`useServerDataFor`), and the note only once the reply matches her answers. A picked
  * date the server no longer takes (the plan's start has moved past it) is dropped, so the build isn't refused for
- * it. `keep` hides the late-date note until the date or pace changes.
+ * it. Her start day is set to the earliest the reply offers until she picks one still in range. `keep` hides the late-date note until the date or pace changes.
  */
 export function useGoalDateEstimate() {
   const { onboarding, setOnboarding } = useStore();
@@ -38,6 +39,15 @@ export function useGoalDateEstimate() {
       setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, targetDate: undefined } }));
     }
   }, [reply, targetDate, setOnboarding]);
+
+  // Her start day is the one the Start row shows: the earliest until she picks, and back to it once hers has become
+  // too early. Setting it asks again, so the goal dates and the estimate follow her start week.
+  const startDate = onboarding.goal.startDate;
+  useEffect(() => {
+    if (!reply) return;
+    const start = effectiveStartDay(startDate, reply);
+    if (start !== startDate) setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, startDate: start } }));
+  }, [reply, startDate, setOnboarding]);
 
   const keptKey = `${targetDate}|${onboarding.goal.progression}`;
   const [kept, setKept] = useState<string | null>(null);

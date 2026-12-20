@@ -6,6 +6,8 @@ import { Zap, Activity, Clock } from '@/components/icons';
 import type { GoalDateOptionKind } from '@/features/onboarding/goalDate';
 import { GoalDateSheet } from '@/features/onboarding/GoalDateSheet';
 import { OnboardingChrome } from '@/features/onboarding/OnboardingChrome';
+import { StartDaySheet } from '@/features/onboarding/StartDaySheet';
+import { effectiveStartDay, startDayLabel, weekOneNote } from '@/features/onboarding/startDay';
 import { useGoalDateEstimate } from '@/features/onboarding/useGoalDateEstimate';
 import { dayMonth } from '@/state/dates';
 import { useStore } from '@/state/store';
@@ -63,6 +65,11 @@ export default function OnboardingStep3() {
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, targetDate } }));
   const goalDate = useGoalDateEstimate();
   const [dateSheet, setDateSheet] = useState(false);
+  const setStartDate = (startDate: string) =>
+    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, startDate } }));
+  // The day the build sends: her pick while the server offers it, else the earliest.
+  const startDay = goalDate.reply ? effectiveStartDay(goal.startDate, goalDate.reply) : undefined;
+  const [startSheet, setStartSheet] = useState(false);
   const chooseOption = (kind: GoalDateOptionKind) => {
     const reply = goalDate.reply;
     if (kind === 'move' && reply?.readyBy) setTargetDate(reply.readyBy);
@@ -116,6 +123,12 @@ export default function OnboardingStep3() {
       </View>
 
       <View style={styles.fields}>
+        <ValueField
+          label="Start"
+          value={startDay ? startDayLabel(startDay) : 'Loading…'}
+          suffix={startDay ? weekOneNote(startDay) ?? undefined : undefined}
+          onPress={goalDate.reply ? () => setStartSheet(true) : goalDate.reload}
+        />
         <View>
           <ValueField
             label="Target date"
@@ -174,6 +187,16 @@ export default function OnboardingStep3() {
         )}
         <RunCapField value={goal.maxRunMin} onChange={setRunCap} />
       </View>
+      {goalDate.reply && startDay ? (
+        <StartDaySheet
+          visible={startSheet}
+          onDismiss={() => setStartSheet(false)}
+          earliest={goalDate.reply.earliestStartDate}
+          latest={goalDate.reply.latestStartDate}
+          value={startDay}
+          onPick={setStartDate}
+        />
+      ) : null}
       {goalDate.reply ? (
         <GoalDateSheet
           visible={dateSheet}
