@@ -35,7 +35,6 @@ on:
       - "infra/**"
       - "backend/**"
       - ".github/workflows/deploy.yml"
-      - ".github/workflows/python-tests.yml" # main's release runs it first
       - "!**/*.md"
       - "backend/prompts/**" # the coach prompts ship in the zip: not docs
 
@@ -54,7 +53,7 @@ concurrency:
 jobs:
   tests:
     name: Backend tests
-    # Main only: apply needs it, so red tests never release.
+    # Main only (PRs get the tests from python-tests.yml).
     if: github.event_name == 'push'
     permissions:
       contents: read # no id-token: the tests never get an AWS login
