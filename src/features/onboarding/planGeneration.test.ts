@@ -11,6 +11,7 @@ import {
 } from '@/features/onboarding/planGeneration';
 import type { OnboardingState } from '@/state/types';
 import { watchSyncStatus } from '@/state/watchSync';
+import { isoDate } from '@/state/dates';
 
 jest.mock('@/api/server', () => ({
   ...jest.requireActual('@/api/server'),
@@ -40,7 +41,7 @@ const mockEstimate = fetchGoalDateEstimate as jest.MockedFunction<typeof fetchGo
 
 // Her answers become the server's request: blank numbers left out (heart rate too, so it never clears saved values), "3+" sent as 3, "None" as no injuries,
 // the strength days she chose, her pace and run cap (Balanced with no cap when unanswered), her goal date
-// (null when unpicked: the goal's default length), her start day (null until step 3 sets one) and the strength session length (30 min unless she picked one).
+// (null when unpicked: the goal's default length), her start day (today until step 3 sets one) and the strength session length (30 min unless she picked one).
 test.each([
   [
     'blank weight, height and heart rate, 3+ runs, no injuries, no pace, cap or session length',
@@ -55,7 +56,7 @@ test.each([
         progression: 'balanced',
         maxRunMin: null,
         targetDate: null,
-        startDate: null,
+        startDate: isoDate(new Date()),
         strengthSessionMinutes: 30,
       },
     },
@@ -100,6 +101,15 @@ test.each([
 test('planGenerationRequest for a runs-only build sends 0 strength days', () => {
   expect(planGenerationRequest(onboarding, true).goal.strengthDays).toBe(0);
   expect(planGenerationRequest(onboarding).goal.strengthDays).toBe(2);
+});
+
+// [A1] With no start day set yet (step 3 left before its estimate loaded, or the estimate failed), the build still
+// asks for the earliest day: a day no later than today, which the server moves up to the earliest. Null is older
+// apps' first-Monday rule, which leaves a Sunday-evening build with an empty week.
+test('planGenerationRequest with no start day asks for the earliest day, not the first-Monday rule', () => {
+  const sent = planGenerationRequest(onboarding).goal.startDate;
+  expect(sent).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(sent! <= isoDate(new Date())).toBe(true);
 });
 
 // Step 1's boxes send only what the server takes: blank, unreadable and out-of-range text is left out.
