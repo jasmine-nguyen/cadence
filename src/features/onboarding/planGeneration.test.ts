@@ -10,6 +10,7 @@ import {
   usePlanGeneration,
 } from '@/features/onboarding/planGeneration';
 import type { OnboardingState } from '@/state/types';
+import { watchSyncStatus } from '@/state/watchSync';
 
 jest.mock('@/api/server', () => ({
   ...jest.requireActual('@/api/server'),
@@ -176,11 +177,18 @@ test('usePlanGeneration starts the build with her answers and follows it to done
 
 // The build ends done once the plan is saved and sends the runs to the watch after, so the last line says they're
 // on their way.
-test('planChecklist ends with the runs on their way to the watch', () => {
+// It reads the same as Today's line right after a build, without the trailing '…'.
+test('planChecklist ends with the runs on their way to the watch, as Today says right after a build', () => {
   const steps = planChecklist(4);
   expect(steps).toHaveLength(4);
-  expect(steps[2]).toContain('4 days');
-  expect(steps[3]).toBe('Sending to your COROS watch');
+  expect(steps.slice(0, 3)).toEqual([
+    'Analysing your running background',
+    'Setting your effort targets',
+    'Scheduling around your 4 days',
+  ]);
+  expect(steps[3]).toBe('Your runs are on their way to your COROS watch');
+  const now = new Date();
+  expect(`${steps[3]}…`).toBe(watchSyncStatus(null, now, true).label);
 });
 
 // A refused or failed build never advances: a plan already there, her accounts not connected, a failed build (Try again re-posts),

@@ -10,6 +10,9 @@ export interface WatchSyncStatus {
   warning: boolean;
 }
 
+/** The plan-build checklist's last line and Today's line right after a build share it, so they read the same. */
+export const RUNS_ON_THEIR_WAY = 'Your runs are on their way to your COROS watch';
+
 const HOUR_MS = 60 * 60 * 1000;
 
 /** Calendar days from `then` to `now` in phone-local time (DST-safe). */
@@ -23,7 +26,7 @@ function daysBetween(then: Date, now: Date): number {
  * server's `watchSyncPending`: a new plan's watch sync is still to come) reads `sending` in place of every other line.
  */
 export function watchSyncStatus(syncedAt: string | null, now: Date, pending = false): WatchSyncStatus {
-  if (pending) return { kind: 'sending', label: 'Sending to your COROS watch…', warning: false };
+  if (pending) return { kind: 'sending', label: `${RUNS_ON_THEIR_WAY}…`, warning: false };
   if (syncedAt === null) return { kind: 'never', label: 'Not synced yet', warning: true };
   const then = new Date(syncedAt);
   const days = daysBetween(then, now);

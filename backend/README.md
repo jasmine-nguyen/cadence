@@ -1141,7 +1141,7 @@ call waits at most what's left of the plan call's 540 s), so neither step can fa
 the build. The sync's result is marked on the row (`watch_synced` 1 or 0, NULL
 while still to come); until then, at most 16 minutes from the build's start,
 `GET /today` and `/me` say `watchSyncPending`, and Today and Settings show
-"Sending to your COROS watch…" in place of the never-synced and stale warnings.
+"Your runs are on their way to your COROS watch…" in place of the never-synced and stale warnings.
 The command (`main`) keeps its
 order: save, sync, then strength. Her goal date (`goal.targetDate`) is optional: from the plan's
 start up to 26 weeks on, else the goal's default length. The app sends no health conditions.

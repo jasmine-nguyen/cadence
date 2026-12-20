@@ -28,7 +28,7 @@ describe('the last watch sync shows as fresh, out of date or never on Today and 
   ])('%s with a new plan\'s sync pending', (_case, syncedAt) => {
     expect(watchSyncStatus(syncedAt, local(30, 9), true)).toEqual({
       kind: 'sending',
-      label: 'Sending to your COROS watch…',
+      label: 'Your runs are on their way to your COROS watch…',
       warning: false,
     });
   });

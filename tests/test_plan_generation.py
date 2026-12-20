@@ -804,7 +804,7 @@ def test_me_and_today_say_the_watch_sync_is_pending_from_done_until_the_builds_s
     plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), run_id, date(2026, 11, 18),
                                    client=FakeClient(text=json.dumps(sample_plan())))
 
-    # While the build's sync runs, Today and Settings can say "Sending to your COROS watch…"; a build past the
+    # While the build's sync runs, Today and Settings can say "Your runs are on their way to your COROS watch…"; a build past the
     # worker's limit can't still be syncing, so the flag ends there.
     assert during_sync == [{"just after done": (True, True), "16+ minutes after the build": (False, False)}]
     # Once the sync ends, either way, the flag clears (a failure falls back to the app's usual warnings).
