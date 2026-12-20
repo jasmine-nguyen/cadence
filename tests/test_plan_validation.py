@@ -537,6 +537,19 @@ def test_the_coach_never_moves_a_run_before_the_plans_first_day(new_date, passes
     assert (problems == []) is passes, problems
 
 
+def test_the_coach_never_gives_a_short_week_1_more_runs_than_its_share():
+    # [A9] Sunday 22 Nov, the review before a plan starting Thu 26 Nov: week 1 (Thu to Sun) holds 2 of the 4 runs a
+    # week (`first_week_split`), Thu and Sat. A third run on Sun 29 is over week 1's share, though under the full split.
+    situation = dict(_tonight([], [_upcoming("w-2", "2026-11-26", 1, "easy_run"),
+                                   _upcoming("w-3", "2026-11-28", 1, "easy_run")], today="2026-11-22"),
+                     is_sunday=True, plan_first_day="2026-11-26")
+    added = dict(sample_plan()["workouts"][0], date="2026-11-29", week=1)
+
+    problems = check_adjustment(sample_adjustment(change("add", "", "", "2026-11-29", workout=added)), situation)
+
+    assert any("week 1: 3 run days; the plan has 2" in p for p in problems), problems
+
+
 def _held(day, session_type="easy_run", week=1):
     """A workout from this plan week so far, or later in a plan week than the coming 7 days."""
     return {"date": day, "week": week, "session_type": session_type}

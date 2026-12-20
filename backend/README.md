@@ -1058,8 +1058,9 @@ from the earliest day (the Monday after next when built from 21:00 on a Sunday).
 mid-week start makes week 1 short, with its share of the split (`weekly_split.first_week_split`: runs scaled to its
 days, at least one, a rest day left, strength trimmed first), and week 2 rises from week 1 as a full week (its runs
 plus each missing run at its shortest run's whole running minutes). Plan lists only her days of week 1; added and
-moved runs, the coach and new strength days never land before the first day; a pause before it shifts runs from it;
-a pace change before a mid-week start re-plans from week 2. The goal-date estimate counts a short week 1 as a full
+moved runs, the coach and new strength days never land before the first day (a strength-days change gives week 1
+only its share); a pause before it shifts runs from it; a pace change before a mid-week start or in its week 1
+re-plans from week 2, rising from week 1 as a full week (`full_week_minutes`). The goal-date estimate counts a short week 1 as a full
 week (a guide only).
 With no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit) from week 1's Monday, at most 26.
 `progression` sets how fast it ramps (`habit`: +5% a week, 10% under 60 min, every 3rd week a hold, the long run

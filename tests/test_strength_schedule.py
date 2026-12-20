@@ -158,7 +158,24 @@ def test_a_plan_not_started_yet_gets_strength_days_only_from_its_first_day(backe
 
     days = [row["scheduled_date"] for row in _strength(database, plan_id)]
     assert days and min(days) >= first_day.get("first_day", "2026-12-14"), days
-    assert (change["added"], change["weeksShort"]) == (2, 0)
+    # A Wednesday start's week 1 (5 days) holds 3 runs and no strength day (`first_week_split`): only week 2 gets one.
+    assert (change["added"], change["weeksShort"]) == (1 if first_day else 2, 0)
+
+
+# [A3] A plan starting Thu 17 Dec has a short week 1 (Thu to Sun): its share of a 4-run, 1-strength split is 2 runs
+# and no strength day (`first_week_split`), as the new-plan checks hold the build to. A strength change before it
+# starts (even one keeping the count) gives week 1 its share only, never the full week's.
+def test_a_strength_change_gives_a_short_first_week_only_its_share_of_strength_days(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = _seed_gym_owner(database, *[{"day": day} for day in (
+        "2026-12-17", "2026-12-19", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25")],
+        start_date="2026-12-14", first_day="2026-12-17", weeks_total=2, days_per_week=4, strength_days_per_week=1)
+
+    change_strength_days(database, user_id, 1, MONDAY_10AM)
+
+    days = [row["scheduled_date"] for row in _strength(database, plan_id) if row["status"] == "planned"]
+    assert [day for day in days if day <= "2026-12-20"] == [], days
+    assert len([day for day in days if day >= "2026-12-21"]) == 1, days
 
 
 # [A2] The earliest change day is tomorrow until 21:00 Melbourne (an hour before the 22:00 GM2 send), then the day

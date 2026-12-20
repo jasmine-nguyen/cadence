@@ -19,7 +19,9 @@ from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
-from backend.weekly_split import WeeklySplitError, check_weekly_split, is_session_minutes
+from backend.weekly_split import (
+    WeeklySplit, WeeklySplitError, check_weekly_split, days_in_first_week, first_week_split, is_session_minutes,
+)
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
 WHY_TODAY = "Added when you changed your strength days."
@@ -36,9 +38,10 @@ def _next_to(day: date) -> set[date]:
 
 
 def plan_strength_change(first_week: date, strength_days: int, first_day: date, last_day: date, run_days: set[date],
-                         strength_rows: list[dict]) -> dict:
+                         strength_rows: list[dict], week_caps: dict[date, int] | None = None) -> dict:
     """Which strength days to add and which planned ones to replace so each plan week from `first_week` (the Monday
-    of first_day's plan week) to last_day holds `strength_days` (planned, done and skipped ones count).
+    of first_day's plan week) to last_day holds `strength_days` (planned, done and skipped ones count), or the count
+    `week_caps` gives its Monday (a mid-week start's short week 1: its share, `first_week_split`).
 
     New days go only on days from first_day to last_day with no run (`run_days`) and no strength day, preferring days
     not next to another strength day, then the earliest. A new day is legs only when neither neighbour is a run or a
@@ -55,12 +58,13 @@ def plan_strength_change(first_week: date, strength_days: int, first_day: date, 
     while week <= last_day:
         days = [week + timedelta(days=offset) for offset in range(7)]
         week_rows = [taken[day] for day in days if day in taken]
-        if len(week_rows) > strength_days:
+        target = (week_caps or {}).get(week, strength_days)
+        if len(week_rows) > target:
             removable = [row for row in week_rows if row["status"] == "planned"
                          and date.fromisoformat(row["scheduled_date"]) >= first_day]
             removable.sort(key=lambda row: row["scheduled_date"], reverse=True)
-            replaced_ids += [row["id"] for row in removable[:len(week_rows) - strength_days]]
-        for _ in range(strength_days - len(week_rows)):
+            replaced_ids += [row["id"] for row in removable[:len(week_rows) - target]]
+        for _ in range(target - len(week_rows)):
             free = [day for day in days if first_day <= day <= last_day and day not in run_days and day not in taken]
             if not free:
                 weeks_short += 1
@@ -170,7 +174,11 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     strength_from = first_week - timedelta(days=1)
     runs, strength_rows = _read_runs_and_strength_days(database, user_id, plan["id"], reach_from,
                                                        strength_from.isoformat(), reach_to)
-    change = plan_strength_change(first_week, strength_days, first_day, last_day, runs, strength_rows)
+    plan_first_day = date.fromisoformat(plan["first_day"])
+    # A mid-week start's short week 1 holds only its share, as the new plan's checks held it.
+    week_caps = {start: first_week_split(WeeklySplit(plan["days_per_week"], strength_days),
+                                         days_in_first_week(plan_first_day)).strength_days} if plan_first_day > start else {}
+    change = plan_strength_change(first_week, strength_days, first_day, last_day, runs, strength_rows, week_caps)
 
     created_at = utc_stamp(now)
     # First, so the new days below copy only a workout written for the new length.

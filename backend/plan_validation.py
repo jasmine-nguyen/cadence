@@ -214,11 +214,17 @@ def rebound_baselines(by_week: dict, last_week: int, deload: dict, from_week: in
     return baselines
 
 
+def full_week_minutes(run_minutes: list[int], run_days: int) -> int:
+    """A short week 1's whole minutes as a full week, what week 2 rises from (a new plan's check and a pace change
+    from week 2): its runs plus, for each run day it's short of `run_days`, one more at its shortest run's minutes.
+    Never a long run's: holds back when unsure."""
+    return sum(run_minutes) + max(run_days - len(run_minutes), 0) * min(run_minutes, default=0)
+
+
 def _full_week_baseline(workouts: list[dict], run_days: int) -> int:
-    """A short week 1's running seconds as a full week, for week 2's rise: its runs plus, for each run day it's short
-    of `run_days`, one more at its shortest run's whole running minutes. Never a long run's: holds back when unsure."""
+    """`full_week_minutes` of a new plan's week 1 running minutes, in seconds."""
     runs = [run_whole_minutes(w) for w in workouts if w["week"] == 1 and w["session_type"] not in NON_RUN_SESSION_TYPES]
-    return (sum(runs) + max(run_days - len(runs), 0) * min(runs, default=0)) * 60
+    return full_week_minutes(runs, run_days) * 60
 
 
 def _weekly_volume_problems(workouts: list[dict], weeks: list[dict], last_week: int, progression: str,
