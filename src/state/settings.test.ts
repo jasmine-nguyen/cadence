@@ -12,6 +12,7 @@ const base: SettingsState = {
   lthrBpm: 160,
   maxHrBpm: 180,
   corosSyncedAt: "2026-11-01T11:04:00+00:00",
+  watchSyncPending: false,
 };
 
 describe("settings saved on the server show on the Settings screen and save back", () => {
@@ -26,6 +27,7 @@ describe("settings saved on the server show on the Settings screen and save back
         lthrBpm: null,
         maxHrBpm: null,
         corosSyncedAt: null,
+        watchSyncPending: false,
       },
       {
         dailyReminder: false,
@@ -35,6 +37,7 @@ describe("settings saved on the server show on the Settings screen and save back
         lthrBpm: null,
         maxHrBpm: null,
         corosSyncedAt: null,
+        watchSyncPending: false,
       },
     ],
     [
@@ -47,6 +50,7 @@ describe("settings saved on the server show on the Settings screen and save back
         lthrBpm: 153,
         maxHrBpm: 169,
         corosSyncedAt: "2026-11-29T11:04:00+00:00",
+        watchSyncPending: false,
       },
       {
         dailyReminder: true,
@@ -56,6 +60,7 @@ describe("settings saved on the server show on the Settings screen and save back
         lthrBpm: 153,
         maxHrBpm: 169,
         corosSyncedAt: "2026-11-29T11:04:00+00:00",
+        watchSyncPending: false,
       },
     ],
     [
@@ -70,6 +75,7 @@ describe("settings saved on the server show on the Settings screen and save back
         lthrBpm: null,
         maxHrBpm: null,
         corosSyncedAt: null,
+        watchSyncPending: false,
       },
     ],
   ])("%s", (_case, saved, shown) => {
@@ -110,6 +116,7 @@ describe("settings saved on the server show on the Settings screen and save back
       ...change,
       reminderTime: "6:00 PM",
       corosSyncedAt: null,
+      watchSyncPending: false,
     });
   });
 

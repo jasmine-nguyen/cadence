@@ -5,11 +5,17 @@ reads are covered through `POST`/`GET /plan/generate` in tests/test_app_api.py; 
 from datetime import datetime, timedelta, timezone
 
 from backend import db, plan_generation_runs
-from tests.support.core_rows import new_id, new_user, user_row
+from tests.support.core_rows import new_id, new_user, plan_row, user_row
 from tests.support.database import CountingDatabase
 from tests.support.plan_goals import sample_goal
 
 STARTED = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
+
+
+def _sync_pending(database, user_id):
+    """`watch_sync_pending_sql` on its own, a minute after STARTED."""
+    sql, args = plan_generation_runs.watch_sync_pending_sql(user_id, STARTED + timedelta(minutes=1))
+    return bool(database.execute(f"SELECT {sql} AS pending", args)[0]["pending"])
 
 
 def test_a_build_still_running_after_16_minutes_counts_as_failed_and_no_longer_blocks_a_new_one(backend_db):
@@ -94,6 +100,29 @@ def test_build_running_counts_only_her_build_within_16_minutes_and_never_marks_a
     assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
         {"status": "running"}]
     assert plan_generation_runs.latest_run(database, jas, STARTED + timedelta(minutes=17))["status"] == "failed"
+
+
+def test_no_watch_sync_is_pending_while_a_build_runs_or_after_it_failed(backend_db):
+    # Pending only after a done build saved a plan (covered end to end in tests/test_plan_generation.py).
+    database = backend_db[0]
+    jas = new_user(database)
+    run_id = plan_generation_runs.start_run(database, jas, sample_goal(), STARTED)
+
+    assert _sync_pending(database, jas) is False
+    plan_generation_runs.finish_run(database, run_id, "failed", STARTED)
+    assert _sync_pending(database, jas) is False
+
+
+def test_another_persons_build_still_syncing_never_shows_as_her_pending_sync(backend_db):
+    # [A1] Each invited person has her own builds: someone else's sync must not hold her "Sending…" line.
+    database = backend_db[0]
+    jas = new_user(database)
+    other, other_plan = new_id(), new_id()
+    database.batch([user_row(other), plan_row(other_plan, other)])
+    run_id = plan_generation_runs.start_run(database, other, sample_goal(), STARTED)
+    plan_generation_runs.finish_run(database, run_id, "done", STARTED, plan_id=other_plan)
+
+    assert (_sync_pending(database, other), _sync_pending(database, jas)) == (True, False)
 
 
 def test_a_build_starts_in_two_database_trips_and_a_second_start_is_refused(backend_db):

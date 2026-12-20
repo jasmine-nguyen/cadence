@@ -85,6 +85,7 @@ def test_any_invited_verified_login_gets_its_own_profile_on_first_visit_and_stra
         "runsPerWeekNow": None,
         "injuries": None,
         "corosSyncedAt": None,  # no watch sync yet
+        "watchSyncPending": False,  # no new plan's watch sync to come
         "lthrBpm": None,  # no heart rate yet: effort targets
         "maxHrBpm": None,
     }

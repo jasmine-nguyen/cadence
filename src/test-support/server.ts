@@ -38,6 +38,7 @@ export function meReply(settings: Partial<Me> = {}): Me {
     runsPerWeekNow: null,
     injuries: null,
     corosSyncedAt: null,
+    watchSyncPending: false,
     lthrBpm: null,
     maxHrBpm: null,
     ...settings,

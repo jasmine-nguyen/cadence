@@ -764,6 +764,55 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
         assert private not in output.out + output.err
 
 
+@pytest.mark.parametrize("sync_error, watch_synced", [(None, 1), (RuntimeError("coros down"), 0)],
+                         ids=["synced", "coros_fails"])
+def test_me_and_today_say_the_watch_sync_is_pending_from_done_until_the_builds_sync_ends_or_16_minutes_pass(
+        backend_db, monkeypatch, sync_error, watch_synced):
+    from backend import app_api, plan_generation_runs
+    from backend.app_api import handle_request
+    from tests.support.login_claims import login_claims
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    built_at = datetime(2026, 11, 18, 0, 0, tzinfo=timezone.utc)  # 11:00 Melbourne; the plan starts Monday 23rd
+    email, user_id = "jas@example.test", new_id()
+    invited = frozenset({email})
+
+    def replies(minutes_after_build):
+        monkeypatch.setattr(app_api, "datetime", frozen_datetime(built_at + timedelta(minutes=minutes_after_build)))
+        me = handle_request(database, "GET", "/me", login_claims(user_id, email), None, invited)
+        today = handle_request(database, "GET", "/today", login_claims(user_id, email), None, invited)
+        assert (me.status, today.status) == (200, 200)
+        assert today.body["state"] != "empty"
+        return me.body["watchSyncPending"], today.body["watchSyncPending"]
+
+    assert handle_request(database, "GET", "/me", login_claims(user_id, email), None, invited).status == 200
+    store_login(database, user_id, "coros", STORED_COROS)
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(built_at))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), built_at)
+    during_sync = []
+
+    def fake_sync(*args, **kwargs):
+        try:  # the build swallows a sync's error: keep what the replies said, or why they couldn't be read
+            during_sync.append({"just after done": replies(1), "16+ minutes after the build": replies(17)})
+        except Exception as error:
+            during_sync.append(repr(error))
+        if sync_error:
+            raise sync_error
+
+    monkeypatch.setattr(plan_generation, "sync_calendar", fake_sync)
+    plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), run_id, date(2026, 11, 18),
+                                   client=FakeClient(text=json.dumps(sample_plan())))
+
+    # While the build's sync runs, Today and Settings can say "Sending to your COROS watch…"; a build past the
+    # worker's limit can't still be syncing, so the flag ends there.
+    assert during_sync == [{"just after done": (True, True), "16+ minutes after the build": (False, False)}]
+    # Once the sync ends, either way, the flag clears (a failure falls back to the app's usual warnings).
+    assert replies(2) == (False, False)
+    [run] = database.execute("SELECT status, watch_synced FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert (run["status"], run["watch_synced"]) == ("done", watch_synced)
+
+
 def test_run_generation_asks_nothing_for_a_build_started_more_than_16_minutes_ago(backend_db):
     # Lambda can deliver the start late; a build past the stale limit already shows failed in the app.
     from backend import plan_generation_runs
@@ -1411,9 +1460,14 @@ def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_plann
 # A plan using both foci gets one coach call each, and every strength day gets its own focus's workout. The order is
 # save, done, COROS sync, then the strength coach, so neither a sync failure nor a strength timeout turns a saved
 # plan into a failed build.
-def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backend_db, monkeypatch):
+@pytest.mark.parametrize("mark_fails", [False, True], ids=["sync_marked", "sync_mark_fails"])
+def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backend_db, monkeypatch, mark_fails):
     from backend import plan_generation_runs
 
+    if mark_fails:  # [A2] a database blip recording the sync's result never skips the strength step
+        def failing_mark(*args, **kwargs):
+            raise RuntimeError("turso blip")
+        monkeypatch.setattr(plan_generation_runs, "mark_watch_sync", failing_mark)
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
     _seed_shortlist(database, user_id)

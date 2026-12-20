@@ -97,13 +97,25 @@ def get_me(database: Database, request: Request) -> Response:
     return Response(200, _profile(database, request.user_id))
 
 
+def _watch_sync_columns(user_id: str) -> tuple[str, tuple]:
+    """The users-row columns (with their args) `_watch_sync` reads: her last watch sync and whether a new plan's
+    sync is still to come."""
+    pending_sql, pending_args = plan_generation_runs.watch_sync_pending_sql(user_id, datetime.now(timezone.utc))
+    return f"coros_synced_at, {pending_sql} AS watch_sync_pending", pending_args
+
+
+def _watch_sync(row: dict) -> dict[str, Any]:
+    """`/me`'s and Today's watch-sync fields from `_watch_sync_columns`."""
+    return {"corosSyncedAt": row["coros_synced_at"], "watchSyncPending": bool(row["watch_sync_pending"])}
+
+
 def _profile(database: Database, user_id: str) -> dict[str, Any]:
     """The `/me` reply for an existing row."""
+    sync_sql, sync_args = _watch_sync_columns(user_id)
     row = database.execute(
         "SELECT id, email, timezone, units, reminder_on, reminder_time, shoe_threshold_km, age, weight_kg, height_cm, sex,"
-        " running_background, runs_per_week_now, injuries_json, coros_synced_at, lthr_bpm, max_hr_bpm FROM users"
-        " WHERE id = ?",
-        (user_id,),
+        f" running_background, runs_per_week_now, injuries_json, lthr_bpm, max_hr_bpm, {sync_sql} FROM users WHERE id = ?",
+        (*sync_args, user_id),
     )[0]
     return {
         "id": row["id"],
@@ -120,7 +132,7 @@ def _profile(database: Database, user_id: str) -> dict[str, Any]:
         "runningBackground": row["running_background"],
         "runsPerWeekNow": row["runs_per_week_now"],
         "injuries": json.loads(row["injuries_json"]) if row["injuries_json"] else None,
-        "corosSyncedAt": row["coros_synced_at"],
+        **_watch_sync(row),
         "lthrBpm": row["lthr_bpm"],
         "maxHrBpm": row["max_hr_bpm"],
     }
@@ -243,15 +255,16 @@ def _user_today(database: Database, user_id: str) -> date:
 
 
 def get_today(database: Database, request: Request) -> Response:
-    """The Today screen, for today in her time zone, with her last watch sync when she has a plan. Writes nothing."""
+    """The Today screen, for today in her time zone, with her last watch sync (and whether a new plan's is still to
+    come) when she has a plan. Writes nothing."""
     user_id = request.user_id
     today = build_today(database, user_id, _user_today(database, user_id), datetime.now(timezone.utc),
                         units=read_units(database, user_id))
     if today["state"] != "empty":
         # A plan's user row always exists (plans.user_id is a foreign key).
-        today["corosSyncedAt"] = database.execute(
-            "SELECT coros_synced_at FROM users WHERE id = ?", (user_id,)
-        )[0]["coros_synced_at"]
+        sync_sql, sync_args = _watch_sync_columns(user_id)
+        row = database.execute(f"SELECT {sync_sql} FROM users WHERE id = ?", (*sync_args, user_id))[0]
+        today.update(_watch_sync(row))
     return Response(200, today)
 
 
