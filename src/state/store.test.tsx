@@ -799,6 +799,21 @@ test("[A3] a newer watch sync that Today reads also shows in Settings, without r
   expect(store.settings.corosSyncedAt).toBe("2026-11-29T11:04:00+00:00");
 });
 
+// [A3] Settings says "Sending…" from /me, then follows Today's re-check, so it clears once the build's sync ends.
+test.each([
+  ["the sync ended", { watchSyncPending: false }, false],
+  ["a reply without the flag", {}, false],
+  ["the sync still running", { watchSyncPending: true }, true],
+])("a new plan's pending watch sync from /me shows in Settings until Today reads %s", async (_case, flag, shown) => {
+  await signedInWith({ watchSyncPending: true });
+  expect(store.settings.watchSyncPending).toBe(true);
+  replyWith(200, { state: "planned", workout: null, corosSyncedAt: null, ...flag });
+
+  await act(async () => store.loadToday());
+
+  expect(store.settings.watchSyncPending).toBe(shown);
+});
+
 test.each([
   ["a Today reply with no plan", 200, { state: "empty" }],
   ["a Today reload that fails", 500, { message: "boom" }],

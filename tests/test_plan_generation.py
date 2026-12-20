@@ -1460,9 +1460,14 @@ def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_plann
 # A plan using both foci gets one coach call each, and every strength day gets its own focus's workout. The order is
 # save, done, COROS sync, then the strength coach, so neither a sync failure nor a strength timeout turns a saved
 # plan into a failed build.
-def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backend_db, monkeypatch):
+@pytest.mark.parametrize("mark_fails", [False, True], ids=["sync_marked", "sync_mark_fails"])
+def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backend_db, monkeypatch, mark_fails):
     from backend import plan_generation_runs
 
+    if mark_fails:  # [A2] a database blip recording the sync's result never skips the strength step
+        def failing_mark(*args, **kwargs):
+            raise RuntimeError("turso blip")
+        monkeypatch.setattr(plan_generation_runs, "mark_watch_sync", failing_mark)
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
     _seed_shortlist(database, user_id)
