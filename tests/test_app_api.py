@@ -2501,6 +2501,39 @@ def test_she_cant_add_a_run_before_a_new_plans_first_day_and_one_added_earlier_s
         early_run, True)
 
 
+def test_a_plan_starting_mid_week_shows_a_short_first_week_and_keeps_runs_off_the_days_before_its_first_day(
+    backend_db, monkeypatch
+):
+    # Wed 9 Dec, noon Melbourne (Mon 14 to Wed 16 are all within an added run's 7 days ahead). She chose to start on
+    # Wed 16 Dec: week 1 is Mon 14 Dec's week (Monday to Sunday), but only Wed to Sun are hers, so neither an added
+    # nor a moved run may land on Mon 14 or Tue 15.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, start_date="2026-12-14", first_day="2026-12-16", weeks_total=2),
+        workout_row(sub, plan_id, day="2026-12-17", workout_id="thu", title="Easy run", session_type="easy_run",
+                    planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-19", workout_id="sat", type="long", title="Long run",
+                    session_type="long_easy_run", planned_duration_s=2700),
+        workout_row(sub, plan_id, day="2026-12-22", title="Easy run", planned_duration_s=1800),
+    ])
+
+    plan = _plan(database, sub)
+    assert plan["firstPlanDay"] == "2026-12-16"
+    assert [day["date"] for day in plan["weeks"][0]["days"]] == [
+        "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"]
+    assert [day["date"] for day in plan["weeks"][1]["days"]][:1] == ["2026-12-21"]
+    assert len(plan["weeks"][1]["days"]) == 7
+
+    for day in ("2026-12-14", "2026-12-15"):
+        assert _add_run(database, sub, {"id": new_id(), "date": day, "minutes": 30}).body == {
+            "error": "can't add a run that day"}, day
+        assert _reschedule(database, sub, "thu", {"date": day}).body == {"error": "can't move this run"}, day
+    assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-16", "minutes": 30}).status == 200
+    assert sorted(_live_runs(database, plan_id)) == ["2026-12-17", "2026-12-19", "2026-12-22"]
+
+
 def test_a_changed_retry_of_an_added_run_after_a_lost_reply_is_refused_and_keeps_the_first_run(backend_db, monkeypatch):
     # The first add saved but its reply was lost; the app retries the same id with another day or length. A 200 with
     # the first run would tell her the changed one was saved.
@@ -2900,7 +2933,8 @@ def test_she_can_see_when_her_pace_would_be_ready_for_her_goal_date_with_no_plan
 
     too_soon = estimate((start + timedelta(days=6)).isoformat())
     assert too_soon.status == 200
-    assert set(too_soon.body) == {"startDate", "latestTargetDate", "readyBy", "fits", "weeksLate", "faster"}
+    assert set(too_soon.body) == {"startDate", "firstDay", "earliestStartDate", "latestStartDate", "latestTargetDate",
+                                  "readyBy", "fits", "weeksLate", "faster"}
     assert too_soon.body["fits"] is False and too_soon.body["weeksLate"] >= 1
     assert set(too_soon.body["faster"]) == {"progression", "readyBy", "fits"}
     assert too_soon.body["faster"]["progression"] in ("balanced", "goal_date")
@@ -2970,7 +3004,17 @@ def test_the_estimate_reply_carries_the_ready_sunday_and_refuses_a_body_it_cant_
     late = estimate(with_goal(progression="goal_date", targetDate=(ready_by - timedelta(days=1)).isoformat()))
     assert (late.body["fits"], late.body["weeksLate"]) == (False, 1)
 
+    # The days she can start on: no pick starts on week 1's Monday; a pick starts that day, in its Monday's week.
+    earliest = date.fromisoformat(quickest.body["earliestStartDate"])
+    assert quickest.body["latestStartDate"] == (earliest + timedelta(days=27)).isoformat()
+    assert quickest.body["firstDay"] == quickest.body["startDate"] and earliest <= start < earliest + timedelta(days=7)
+    picked = earliest + timedelta(days=9)
+    chosen = estimate(with_goal(startDate=picked.isoformat()))
+    assert (chosen.body["firstDay"], chosen.body["startDate"]) == (
+        picked.isoformat(), (picked - timedelta(days=picked.weekday())).isoformat())
+
     for case, body in [
+        ("start past the latest", with_goal(startDate=(earliest + timedelta(days=28)).isoformat())),
         ("no body", None), ("not an object", ["5k"]), ("profile text", {**ONBOARDING_BODY, "profile": "34-secret"}),
         ("no goal", {"background": ONBOARDING_BODY["background"]}), ("unknown goal", with_goal(type="marathon-secret")),
         ("unknown pace", with_goal(progression="fastest-secret")),

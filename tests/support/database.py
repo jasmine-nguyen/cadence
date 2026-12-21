@@ -24,7 +24,7 @@ def backend_db(request, tmp_path, fake_turso):
 
 
 class CountingDatabase:
-    """A database that counts each trip to it (`execute` and `batch`: one Turso request each)."""
+    """A database that counts each trip to it (`execute`, `batch` and `read_many`: one Turso request each)."""
 
     def __init__(self, database):
         self._database, self.calls = database, 0
@@ -37,6 +37,10 @@ class CountingDatabase:
         self.calls += 1
         return self._database.batch(*args, **kwargs)
 
+    def read_many(self, *args, **kwargs):
+        self.calls += 1
+        return self._database.read_many(*args, **kwargs)
+
 
 class RacingDatabase:
     """A database where the nightly check saves `workout_id` done just before the next batch (a save) reaches it."""
@@ -46,6 +50,9 @@ class RacingDatabase:
 
     def execute(self, *args, **kwargs):
         return self._database.execute(*args, **kwargs)
+
+    def read_many(self, *args, **kwargs):
+        return self._database.read_many(*args, **kwargs)
 
     def batch(self, *args, **kwargs):
         self._database.execute("UPDATE workouts SET status = 'done' WHERE id = ?", (self._workout_id,))

@@ -266,6 +266,42 @@ def test_a_plan_built_from_21_00_on_sunday_starts_the_monday_after_next(now, sta
     assert goal["target_date"] == (date.fromisoformat(start) + timedelta(weeks=10, days=-1)).isoformat()
 
 
+# She may pick the day her plan starts (Wed 25 Nov at noon: the earliest day is Thu 26 Nov, the latest 27 days on,
+# Wed 23 Dec). Weeks stay Monday to Sunday: `start_date` is week 1's Monday, `first_day` the day she starts, and a
+# short week 1 gets fewer runs and strength days (4 runs + 2 strength over 6 or 5 days: 3 + 1; over 4 days: 2 + 1). A day
+# that's become too early moves to the earliest day; no day keeps the first-Monday rule.
+@pytest.mark.parametrize("changes, expected", [
+    ({"start_date": "2026-12-01"}, ("2026-11-30", "2026-12-01", {"run_days": 3, "strength_days": 1}, 10)),
+    ({"start_date": date(2026, 12, 1)}, ("2026-11-30", "2026-12-01", {"run_days": 3, "strength_days": 1}, 10)),
+    ({"start_date": "2026-11-20"}, ("2026-11-23", "2026-11-26", {"run_days": 2, "strength_days": 1}, 10)),
+    ({"start_date": "2026-12-23"}, ("2026-12-21", "2026-12-23", {"run_days": 3, "strength_days": 1}, 10)),
+    ({}, ("2026-11-30", "2026-11-30", {"run_days": 4, "strength_days": 2}, 10)),
+    ({"start_date": None}, ("2026-11-30", "2026-11-30", {"run_days": 4, "strength_days": 2}, 10)),
+    ({"start_date": "2026-12-01", "target_date": "2026-12-06"},
+     ("2026-11-30", "2026-12-01", {"run_days": 3, "strength_days": 1}, 1)),  # the goal date may end short week 1
+    ({"start_date": "2026-12-24"}, "start_date"),  # one day past the 4 weeks of choices
+    ({"start_date": "next tuesday"}, "start_date"),
+    ({"start_date": "2026-12-02", "target_date": "2026-12-01"}, "target_date"),  # before her first day
+], ids=["tuesday_chosen", "tuesday_as_a_date", "too_early_moves_to_the_earliest_day", "latest_day",
+        "not_chosen", "blank", "goal_date_in_week_1", "past_the_latest_day", "not_a_date",
+        "goal_date_before_the_first_day"])
+def test_a_new_plan_starts_on_the_day_she_chose_with_a_short_first_week(changes, expected):
+    inputs = {**SETTINGS, "strength_days": 2, **changes}
+    # The app's onboarding answers carry a day as `goal.startDate`.
+    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "startDate": "2026-12-01"}}
+    from_app = plan_generation.goal_from_onboarding(body, TODAY, _midday(TODAY))
+    assert (from_app["start_date"], from_app["first_day"]) == ("2026-11-30", "2026-12-01")
+
+    if isinstance(expected, tuple):
+        goal = plan_generation.goal_from_inputs(inputs, TODAY, _midday(TODAY))
+        assert (goal["start_date"], goal["first_day"], goal["first_week_split"], goal["weeks_total"]) == expected
+        assert goal["target_date"] >= goal["first_day"]
+        return
+    with pytest.raises(plan_generation.PlanInputsError) as refused:
+        plan_generation.goal_from_inputs(inputs, TODAY, _midday(TODAY))
+    assert expected in str(refused.value)
+
+
 # [A4] The printout groups workouts under their week and flags deloads.
 def test_format_plan_lists_each_week_with_its_workouts():
     plan = plan_with_strength("2026-11-24", "Upper body/core")
@@ -895,7 +931,8 @@ def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
     goal = plan_generation.goal_from_onboarding(body, date(2026, 11, 18), _midday(date(2026, 11, 18)))
 
     assert goal == {
-        "goal_type": goal_type, "start_date": "2026-11-23",
+        "goal_type": goal_type, "start_date": "2026-11-23", "first_day": "2026-11-23",
+        "first_week_split": {"run_days": 3, "strength_days": 0},
         "target_date": (date(2026, 11, 23) + timedelta(weeks=weeks, days=-1)).isoformat(), "weeks_total": weeks,
         "run_days": 3, "strength_days": 0, "ability": "new", "runs_per_week_now": 0,
         "injuries": expected_injuries, "age": None, "health_conditions": [],
@@ -926,6 +963,29 @@ def test_the_onboarding_pace_and_run_cap_are_saved_on_the_plan_and_shown_on_the_
     assert row == {"progression": progression, "max_run_min": max_run_min}
     reply = build_plan_overview(database, user_id, today)
     assert (reply["progression"], reply["maxRunMin"]) == (progression, max_run_min)
+
+
+# A plan starting Wed 25 Nov keeps week 1's Monday as its start and saves her first day; the runs held before it are
+# the 2 days before Wednesday, not before the Monday. A goal from before a start day could be picked starts on Monday.
+@pytest.mark.parametrize("goal, first_day, held", [
+    (sample_goal(first_day="2026-11-25", first_week_split={"run_days": 2, "strength_days": 0}), "2026-11-25",
+     ["2026-11-23", "2026-11-24"]),
+    ({key: value for key, value in sample_goal().items() if key not in ("first_day", "first_week_split")},
+     "2026-11-23", ["2026-11-21"]),
+], ids=["wednesday", "goal_without_a_first_day"])
+def test_a_plan_saves_its_first_day_and_holds_her_runs_just_before_it(backend_db, goal, first_day, held):
+    database = backend_db[0]
+    user_id = _seed_user(database)
+    database.batch([workout_row(user_id, None, day=day, status="done")
+                    for day in ("2026-11-20", "2026-11-21", "2026-11-23", "2026-11-24")])
+
+    plan_id, _, _ = plan_generation.save_plan(database, user_id, goal, sample_plan(), _midday(date(2026, 11, 18)))
+
+    [row] = database.execute("SELECT start_date, first_day FROM plans WHERE id = ?", (plan_id,))
+    assert row == {"start_date": "2026-11-23", "first_day": first_day}
+    held_days = plan_generation.read_held_before_start(
+        database, user_id, plan_generation.goal_first_day(goal), date(2026, 11, 18), coros=None)
+    assert [run["date"] for run in held_days] == held
 
 
 # A build already running when this shipped stored its goal without the two answers: its plan saves as Balanced.

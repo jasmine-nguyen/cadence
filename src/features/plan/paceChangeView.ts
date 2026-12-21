@@ -1,15 +1,15 @@
 import type { PaceChangeReply, PaceEstimate } from '@/api/server';
 import { refusalMessage } from '@/features/refusalMessages';
-import { dayMonth, weekdayName } from '@/state/dates';
+import { weekdayDayMonth } from '@/state/dates';
 import { planPaceLine } from '@/state/planProgression';
 
 /** Plan's note once a pace change has finished: the new pace from when, and any new goal date. No distances. */
 export function paceChangeNote(change: PaceChangeReply): string {
   if (change.status !== 'done') return "Couldn't change your pace. Nothing was changed, so try again.";
-  const from = change.fromDate ? ` from ${weekdayName(change.fromDate)} ${dayMonth(change.fromDate)}` : '';
+  const from = change.fromDate ? ` from ${weekdayDayMonth(change.fromDate)}` : '';
   const parts = [`Your plan is now ${planPaceLine(change.progression, change.maxRunMin)}${from}.`];
   if (change.newTargetDate) {
-    parts.push(`Goal date moved to ${weekdayName(change.newTargetDate)} ${dayMonth(change.newTargetDate)}.`);
+    parts.push(`Goal date moved to ${weekdayDayMonth(change.newTargetDate)}.`);
   }
   parts.push('Strength days stay on their dates.');
   return parts.join(' ');

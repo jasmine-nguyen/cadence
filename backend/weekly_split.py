@@ -5,6 +5,7 @@ are rest days. The app's matching rules are in `src/state/weeklySplit.ts`: chang
 """
 
 from dataclasses import dataclass
+from datetime import date
 
 from backend.db import Database
 from backend.planned_workouts import read_current_plan
@@ -57,6 +58,26 @@ def check_weekly_split(run_days, strength_days) -> WeeklySplit:
     if problems:
         raise WeeklySplitError("weekly split: " + "; ".join(problems))
     return WeeklySplit(run_days=run_days, strength_days=strength_days)
+
+
+def days_in_first_week(first_day: date) -> int:
+    """How many days of week 1 (Monday to Sunday) are hers from `first_day`: 7 from a Monday, 1 from a Sunday."""
+    return 7 - first_day.weekday()
+
+
+def first_week_split(split: WeeklySplit, first_day: date) -> WeeklySplit:
+    """Week 1's split for a plan starting on `first_day`: a short week (`days_in_first_week`) gets runs and strength
+    scaled to its days (at least one run), then trimmed (strength first) so a rest day is left once there are 2 or
+    more days. A Monday start (a full week) keeps `split`."""
+    days = days_in_first_week(first_day)
+    if days >= 7:
+        return split
+    runs = min(split.run_days, max(1, round(split.run_days * days / 7)))
+    strength = split.strength_days * days // 7
+    room = max(days - 1, 1)
+    strength = max(0, min(strength, room - runs))
+    runs = max(1, min(runs, room - strength))
+    return WeeklySplit(run_days=runs, strength_days=strength)
 
 
 def read_weekly_split(database: Database, user_id: str) -> WeeklySplit | None:

@@ -53,6 +53,21 @@ def test_the_offer_needs_2_hard_ratings_on_done_runs_of_this_plan_and_a_later_we
     assert ease_offer_due(database, user_id, plan, today, last_plan_day(database, plan)) is expected
 
 
+def test_a_hard_run_before_a_mid_week_first_day_doesnt_count(backend_db):
+    # [A10] Week 1 runs from Mon 30 Nov but she starts on Wed 2 Dec: her own hard run on Tue 1 Dec came before the plan.
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", first_day="2026-12-02", weeks_total=4)
+    rows = []
+    for day, on_plan in (("2026-12-01", False), ("2026-12-03", True)):
+        workout_id = new_id()
+        rows += [workout_row(user_id, plan_id if on_plan else None, day=day, status="done", workout_id=workout_id),
+                 feedback_row(user_id, workout_id, "hard")]
+    database.batch(rows)
+
+    plan = read_current_plan(database, user_id)
+    assert ease_offer_due(database, user_id, plan, MONDAY_WEEK_2, last_plan_day(database, plan)) is False
+
+
 def test_only_her_newest_3_ratings_count_and_a_dismissal_holds_it_back_until_2_more_hard_ratings(backend_db):
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", weeks_total=4)

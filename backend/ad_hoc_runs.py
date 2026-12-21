@@ -90,7 +90,7 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
         return 409, _CANT_ADD
     # Outside the plan's weeks the Plan screen wouldn't show it, and past them it would hold a finished plan open.
     plan = read_current_plan(database, user_id)
-    if plan and not date.fromisoformat(plan["start_date"]) <= day <= last_plan_day(database, plan):
+    if plan and not date.fromisoformat(plan["first_day"]) <= day <= last_plan_day(database, plan):
         return 409, _CANT_ADD
     # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
     if database.execute(_LIVE_ADDED_SQL, (user_id, day.isoformat(), run_id)):

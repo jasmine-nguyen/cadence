@@ -1,5 +1,5 @@
 import type { AddRunBody } from '@/api/server';
-import { calendarDay, dayMonth, isoDate, titleCaseWeekday, WEEKDAYS } from '@/state/dates';
+import { addIsoDays, calendarDay, dayMonth, isoDaysBetween, weekdayName } from '@/state/dates';
 import { Units } from '@/state/types';
 import { kmFromUnits } from '@/state/units';
 
@@ -27,14 +27,12 @@ export interface AddableDay {
  * is later, to `today` + 7 or the plan's last day, whichever is sooner (the server refuses a run outside the plan).
  */
 export function addableDays(addFrom: string, today: string, firstPlanDay: string, lastPlanDay: string): AddableDay[] {
-  const weekAhead = calendarDay(today);
-  weekAhead.setDate(weekAhead.getDate() + LATEST_DAYS_AHEAD);
-  const last = lastPlanDay < isoDate(weekAhead) ? calendarDay(lastPlanDay) : weekAhead;
-  const days: AddableDay[] = [];
-  for (const d = calendarDay(firstPlanDay > addFrom ? firstPlanDay : addFrom); d <= last; d.setDate(d.getDate() + 1)) {
-    days.push({ date: isoDate(d), label: `${titleCaseWeekday(WEEKDAYS[d.getDay()])} ${d.getDate()}` });
-  }
-  return days;
+  const weekAhead = addIsoDays(today, LATEST_DAYS_AHEAD);
+  const last = lastPlanDay < weekAhead ? lastPlanDay : weekAhead;
+  return isoDaysBetween(firstPlanDay > addFrom ? firstPlanDay : addFrom, last).map((date) => ({
+    date,
+    label: `${weekdayName(date)} ${calendarDay(date).getDate()}`,
+  }));
 }
 
 /** Why the sheet has no day to offer: the plan starts more than a week ahead, or its last day has gone by. */

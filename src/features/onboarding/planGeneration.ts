@@ -9,6 +9,7 @@ import {
   startPlanGeneration,
 } from '@/api/server';
 import { estimateWithoutDate, goalDateInRange } from '@/features/onboarding/goalDate';
+import { isoDate } from '@/state/dates';
 import { DEFAULT_PROGRESSION } from '@/state/planProgression';
 import { useStore } from '@/state/store';
 import type { OnboardingState } from '@/state/types';
@@ -23,7 +24,8 @@ const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncin
  * both or neither);
  * "3+" is already 3. Her goal date (null: the goal's default length); the strength days she chose (0 if unset) and
  * their session length (30 min if unset); `runsOnly` (no Speediance login) sends 0 strength days but keeps her choice
- * in the store, so connecting Speediance later in onboarding brings it back. Also `POST /plan/estimate`'s body.
+ * in the store, so connecting Speediance later in onboarding brings it back; her start day (today until step 3's
+ * estimate sets one, so the server starts on the earliest day; null is older apps' first-Monday rule). Also `POST /plan/estimate`'s body.
  */
 export function planGenerationRequest(onboarding: OnboardingState, runsOnly = false): PlanGenerationStart {
   const { profile, background, goal } = onboarding;
@@ -51,6 +53,8 @@ export function planGenerationRequest(onboarding: OnboardingState, runsOnly = fa
       progression: goal.progression ?? DEFAULT_PROGRESSION,
       maxRunMin: goal.maxRunMin ?? null,
       targetDate: goal.targetDate ?? null,
+      // Not set yet (step 3 left before its estimate loaded): today, which the server moves up to the earliest day.
+      startDate: goal.startDate ?? isoDate(new Date()),
     },
   };
 }

@@ -34,7 +34,7 @@ def ease_offer_due(database: Database, user_id: str, plan: dict, today: date, la
         " AS recent_hard,"
         " (SELECT hard_ratings FROM ease_offer_dismissals WHERE user_id = ?) AS dismissed_hard,"
         f" ({_HARD_RATINGS_SQL}) AS hard_total",
-        (user_id, plan["start_date"], today.isoformat(), RATINGS_LOOKED_AT, user_id, user_id),
+        (user_id, plan["first_day"], today.isoformat(), RATINGS_LOOKED_AT, user_id, user_id),
     )
     if row["recent_hard"] < HARD_TO_OFFER:
         return False

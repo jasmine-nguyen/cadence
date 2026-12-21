@@ -114,7 +114,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         return {"state": "empty"}
     paused = plan["status"] == "paused"
 
-    # The Monday-to-Sunday week holding today: plans start on a Monday, so it's the plan week while the plan runs.
+    # The Monday-to-Sunday week holding today: plan weeks run from week 1's Monday, so it's the plan week while the plan runs.
     first_day = today - timedelta(days=today.weekday())
     days = [first_day + timedelta(days=offset) for offset in range(7)]
     rows = read_plan_workouts(database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())

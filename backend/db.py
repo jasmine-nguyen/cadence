@@ -66,6 +66,9 @@ class Database(Protocol):
         """Run the statements in one transaction: all or nothing. Returns the last statement's rows, so a final
         SELECT reads the saved state in the same trip ([] after a write)."""
 
+    def read_many(self, statements: list[tuple[str, Sequence]]) -> list[list[dict[str, Any]]]:
+        """Run independent reads in one trip (no transaction); return each statement's rows, in order."""
+
 
 class LocalDatabase:
     def __init__(self, path: Path):
@@ -88,6 +91,9 @@ class LocalDatabase:
             self._conn.execute("ROLLBACK")
             raise
         return rows
+
+    def read_many(self, statements: list[tuple[str, Sequence]]) -> list[list[dict[str, Any]]]:
+        return [self.execute(sql, params) for sql, params in statements]
 
 
 def _turso_base_url(raw: str) -> str:
@@ -232,6 +238,20 @@ class TursoDatabase:
         if not committed:
             raise TursoError("Turso batch was not committed")
         return rows
+
+    def read_many(self, statements: list[tuple[str, Sequence]]) -> list[list[dict[str, Any]]]:
+        # One batch of unconditional steps: each read runs on its own, no BEGIN, so nothing to roll back.
+        response = self._pipeline({"type": "batch", "batch": {"steps": [{"stmt": _stmt(sql, params)}
+                                                                      for sql, params in statements]}})
+        try:
+            result = response["result"]
+            errors, results = result["step_errors"], result["step_results"]
+            first_error = next((e for e in errors if e is not None), None)
+            if first_error is None:
+                return [_result_rows(rows) for rows in results]
+        except (KeyError, TypeError, IndexError):
+            raise TursoError("Turso returned an unexpected reply") from None
+        raise _sql_error(first_error)
 
 
 def connect(secrets: dict[str, str], local_path: Path = DEFAULT_LOCAL_PATH) -> Database:

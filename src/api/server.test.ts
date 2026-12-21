@@ -136,6 +136,7 @@ const planGenerationBody = {
     progression: 'habit' as const,
     maxRunMin: 45,
     targetDate: '2027-03-07',
+    startDate: '2026-12-23',
     strengthSessionMinutes: 30,
   },
 };

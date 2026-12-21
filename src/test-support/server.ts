@@ -11,6 +11,9 @@ export const NOT_CONNECTED: AccountConnection = { connected: false, connectedAt:
 export function goalDateEstimateReply(overrides: Partial<GoalDateEstimate> = {}): GoalDateEstimate {
   return {
     startDate: '2027-01-04',
+    firstDay: '2027-01-04',
+    earliestStartDate: '2027-01-04',
+    latestStartDate: '2027-01-31',
     latestTargetDate: '2027-07-04',
     readyBy: '2027-02-14',
     fits: true,

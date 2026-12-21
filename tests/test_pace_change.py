@@ -400,6 +400,34 @@ def test_a_pace_change_before_the_plans_first_week_re_plans_from_its_first_day_n
     assert situation["goal_date_estimate"] == {"fits": True, "weeks_late": 0}
 
 
+# [A8] A plan starting Thu 17 Dec: week 1 (from Mon 14) is short, Thu and Sat at 30 running minutes; week 2 has 4 runs
+# of 30, which the new plan was allowed (week 1 as a full week: 60 + 2 × 30). A pace change before the start or during
+# week 1 re-plans from week 2 and leaves week 1 as built; keeping week 2 at its planned level is no rise, so it passes,
+# never held to 10% over the short week's 60.
+@pytest.mark.parametrize("today", [date(2026, 12, 13), date(2026, 12, 18)], ids=["before_the_start", "in_week_1"])
+def test_a_pace_change_on_a_plan_starting_mid_week_re_plans_from_week_2_without_shrinking_it(backend_db, today):
+    from backend.plan_validation import check_pace_change
+    from tests.support.plan_replies import easy_run_workout
+
+    database = backend_db[0]
+    runs = ["2026-12-17", "2026-12-19", *run_days(date(2026, 12, 21))]
+    user_id, _ = seed_user_with_plan(database, *[
+        {"day": day, "steps_json": json.dumps(easy_run_steps(30)), "planned_duration_s": 1800,
+         "session_type": "easy_run"} for day in runs],
+        start_date="2026-12-14", first_day="2026-12-17", weeks_total=2, target_date="2026-12-27",
+        progression="balanced")
+
+    situation, replaced = pace_change.build_pace_situation(
+        database, user_id, read_active_plan(database, user_id), today, "balanced", None)
+
+    assert (situation["replan_from"], situation["first_week"], len(replaced)) == ("2026-12-21", 2, 4)
+    reply = {"weeks": [{"week": 2, "title": "Week 2", "phase": "build", "deload": False, "weekly_run_min": 120,
+                        "focus": "Steady"}],
+             "workouts": [easy_run_workout(date.fromisoformat(day), 2, 30) for day in run_days(date(2026, 12, 21))],
+             "goal_shift_days": 0, "summary": "Same weeks."}
+    assert [p for p in check_pace_change(reply, situation) if "run min after" in p] == []
+
+
 def test_a_run_she_added_before_the_pace_change_on_the_sunday_before_it_never_blocks_the_save(backend_db, monkeypatch):
     # [A7] Her own run on Sun 29 Nov, added before she asked: the coach sees it (the runs just before Monday) and
     # starts its weeks on Mon 30 Nov. Nothing changed while it answered, so the re-plan saves.
