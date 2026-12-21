@@ -16,7 +16,7 @@ from backend.plan_validation import (
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.planned_workouts import SKIP_REASONS
-from backend.weekly_split import WeeklySplit
+from backend.weekly_split import WeeklySplit, first_week_split
 from tests.support.plan_goals import sample_goal
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.strength_replies import (
@@ -955,6 +955,18 @@ def test_a_moved_run_is_refused_only_for_a_week_rule_the_move_newly_breaks(week,
     after = _december_items([(move.get(day, day), session) for day, session in week.items()])
 
     assert [code for code, _ in check_reschedule(before, after, WeeklySplit(run_days=4, strength_days=1))] == codes
+
+
+@pytest.mark.parametrize("week1_split, codes", [(None, []), ("short", ["split"])], ids=["full_split", "short_share"])
+def test_a_run_added_to_a_short_week_1_is_held_to_its_share_not_the_full_split(week1_split, codes):
+    # A Wednesday 2 Dec start: week 1 is Wed-Sun, its share of a 4-run split is 3 runs (`first_week_split`).
+    split = WeeklySplit(run_days=4, strength_days=0)
+    share = first_week_split(split, date(2026, 12, 2)) if week1_split else None
+    before = [{"date": f"2026-12-{day:02d}", "week": 1, "session_type": "easy_run", "title": "Easy run"}
+              for day in (2, 5, 6)]
+    after = before + [{"date": "2026-12-03", "week": 1, "session_type": "easy_run", "title": "Easy run"}]
+
+    assert [code for code, _ in check_reschedule(before, after, split, share)] == codes
 
 
 LEGS = ("strength", "Legs and glutes")
