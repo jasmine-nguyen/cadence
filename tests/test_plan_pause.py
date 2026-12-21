@@ -425,19 +425,33 @@ def test_a_pause_before_the_plan_starts_moves_runs_only_by_the_plan_days_she_was
     assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 1
 
 
-def test_a_pause_before_a_mid_week_start_moves_runs_only_by_the_days_from_her_first_day(backend_db):
-    # Week 1 from Mon 30 Nov, but she starts on Wed 2 Dec. Paused on Thu 26 Nov, back on Thu 3 Dec: she missed only
-    # Wednesday, so her runs move one day (not three, from the Monday).
+@pytest.mark.parametrize("plan_first_day, runs, resume_on, shift, planned, start_date, first_day", [
+    # Week 1 from Mon 30 Nov, she starts Wed 2 Dec; paused Thu 26 Nov. Back Thu 3 Dec: she missed only Wednesday, so
+    # her runs move one day (not three, from the Monday) and her first day moves with them, in the same week.
+    ("2026-12-02", ["2026-12-02", "2026-12-04"], date(2026, 12, 3), 1, ["2026-12-03", "2026-12-05"], "2026-11-30", "2026-12-03"),
+    # Back Tue 8 Dec: runs move 6 days into the next Mon-Sun week, so week 1 becomes that week (from Mon 7 Dec).
+    ("2026-12-02", ["2026-12-02", "2026-12-04"], date(2026, 12, 8), 6, ["2026-12-08", "2026-12-10"], "2026-12-07", "2026-12-08"),
+    # Back on her first day: nothing moves, the plan keeps its days.
+    ("2026-12-02", ["2026-12-02", "2026-12-04"], date(2026, 12, 2), 0, ["2026-12-02", "2026-12-04"], "2026-11-30", "2026-12-02"),
+    # A Monday start keeps its Monday first day, as before.
+    ("2026-11-30", ["2026-11-30", "2026-12-02"], date(2026, 12, 2), 2, ["2026-12-02", "2026-12-04"], "2026-11-30", "2026-11-30"),
+], ids=["mid_week_back_in_week_1", "mid_week_back_in_a_later_week", "mid_week_back_on_first_day", "monday_start"])
+def test_a_pause_before_a_mid_week_start_moves_her_first_day_and_week_1_with_her_runs(
+        backend_db, plan_first_day, runs, resume_on, shift, planned, start_date, first_day):
     database = backend_db[0]
     from backend.plan_pause import pause_plan, resume_plan
 
-    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-12-02"), dict(day="2026-12-04"),
-                                           start_date="2026-11-30", first_day="2026-12-02")
+    user_id, plan_id = seed_user_with_plan(database, *[dict(day=day) for day in runs],
+                                           start_date="2026-11-30", first_day=plan_first_day)
     pause_plan(database, user_id, date(2026, 11, 26))
-    resumed = resume_plan(database, user_id, date(2026, 12, 2), date(2026, 12, 3))
+    resumed = resume_plan(database, user_id, resume_on - timedelta(days=1), resume_on)
 
-    assert (resumed.shift_days, resumed.plan_start) == (1, "2026-12-02")
-    assert planned_dates(database, plan_id) == ["2026-12-03", "2026-12-05"]
+    [row] = database.execute("SELECT start_date, COALESCE(first_day, start_date) AS first_day FROM plans WHERE id = ?",
+                             (plan_id,))
+    assert resumed.shift_days == shift
+    assert planned_dates(database, plan_id) == planned
+    assert (row["start_date"], row["first_day"]) == (start_date, first_day)
+    assert resumed.plan_start == first_day  # the app's firstPlanDay after the resume
 
 
 def test_resume_moves_every_run_even_onto_a_day_she_skipped(backend_db):

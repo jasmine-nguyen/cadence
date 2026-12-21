@@ -1390,8 +1390,13 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 - **Resume** (`--from` defaults to tomorrow; today or earlier is refused, as the run would
   be missed tonight without being on the watch): every `planned` run of the plan dated on
   or after `paused_on` moves later by the plan days paused (resume day − the later of `paused_on`
-  and `start_date`): days off before the plan starts don't count, and a pause that ends before
-  it starts moves nothing (the plan is active again with its `pause` row).
+  and her first day): days off before the plan starts don't count, and a pause that ends before
+  it starts moves nothing (the plan is active again with its `pause` row). A mid-week start
+  (`first_day` after `start_date`) paused before its first day moves `first_day` to the resume
+  day and `start_date` to that day's Monday, in the same save, so week 1 (its short share,
+  `firstPlanDay`, the added-run limits) is the week the moved runs are in. Keeping `start_date`
+  would leave week 1 empty and hold it to the short share while the runs' real week got the full
+  split. A Monday start keeps both.
   Replace, don't edit: old rows become `replaced`, new rows carry one `pause` adjustment
   (`used_ai` 0). Weekdays shift with the move; rounding up to whole weeks would keep them
   but could start on a rest day. The plan is `active` again, and COROS is synced. All or
