@@ -4,7 +4,8 @@ Pause sets the plan to 'paused' from today (Melbourne). Its runs stop being live
 sync takes them off COROS from tomorrow and the nightly check never asks the planner. Resume moves
 every planned run dated on or after the pause day by (resume day - the later of the pause day and the plan's
 start) days, so days paused before the plan starts don't count (none left: nothing moves): the old rows
-become 'replaced' and new rows carry a 'pause' adjustment (no AI). Weekdays shift with them. Then
+become 'replaced' and new rows carry a 'pause' adjustment (no AI). Weekdays shift with them. A mid-week start paused
+before its first day moves its first day the same way (and week 1's Monday with it), in the same save. Then
 the plan is active again and the sync puts the runs back on COROS. The command re-syncs COROS straight away.
 
 The app's server pauses and resumes too, with no COROS password: the 22:00 nightly check updates the
@@ -31,10 +32,11 @@ from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import plan_week_and_count
 from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
-from backend.planned_workouts import first_day_sql, read_active_plan
+from backend.planned_workouts import first_day_sql, is_short_week_1, read_active_plan
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
 from backend.user_time_zone import user_zone
+from backend.weekly_split import plan_monday
 
 # The nightly Scheduler's zone (Melbourne, the users table's default); not coros_client's: the app server mustn't
 # load COROS code.
@@ -145,7 +147,16 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
         raise PlanPauseError("resume from tomorrow or later")
     paused_on = date.fromisoformat(plan["paused_on"])
     # Only plan days she was off count: a pause before the plan starts, ended before it starts, moves nothing.
-    shift = max((first_day - max(paused_on, date.fromisoformat(plan["first_day"]))).days, 0)
+    plan_first = date.fromisoformat(plan["first_day"])
+    shift = max((first_day - max(paused_on, plan_first)).days, 0)
+    # A mid-week start paused before its first day moves with her runs: the first day becomes her first day back,
+    # and week 1 (`start_date`) its Monday, so week 1's share and the added-run limits follow the moved runs.
+    # A Monday start keeps both (it may not change).
+    start = date.fromisoformat(plan["start_date"])
+    moved_start = is_short_week_1(plan, start) and paused_on < plan_first and shift > 0
+    if moved_start:
+        plan_first += timedelta(days=shift)
+        start = plan_monday(plan_first)
     now = utc_stamp(datetime.now(timezone.utc))
     adjustment_id = str(uuid.uuid4())
     shifted, new_days = shift_planned_workouts_statements(
@@ -154,8 +165,11 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
               else "Back before the plan started: nothing moved.")
     # The guarded update first: `changes()` in the adjustment insert reads only the statement just before it.
     statements = [
-        ("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL"
-         " WHERE id = ? AND status = 'paused' AND paused_on = ?", (plan["id"], plan["paused_on"])),
+        ("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL,"
+         " start_date = COALESCE(?, start_date), first_day = COALESCE(?, first_day)"
+         " WHERE id = ? AND status = 'paused' AND paused_on = ?",  # an older plan's NULL first day stays NULL
+         (*((start.isoformat(), plan_first.isoformat()) if moved_start else (None, None)),
+          plan["id"], plan["paused_on"])),
         guarded_adjustment_insert(  # app_edit: this command stands in for the app's button
             adjustment_id, user_id, plan["id"], "app_edit", "pause", reason, False, now, 1),
         *shifted,
@@ -171,7 +185,7 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     last_day = new_days[-1] if new_days else None
     past_target = bool(plan["target_date"] and last_day and last_day > plan["target_date"])
     return ResumeSummary(first_day.isoformat(), shift, len(new_days), past_target, _left_off(database, plan, paused_on),
-                         plan["first_day"])
+                         plan_first.isoformat())
 
 
 def resume_first_day(now: datetime) -> date:

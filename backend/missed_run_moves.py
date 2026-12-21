@@ -122,9 +122,11 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
     taken = {date.fromisoformat(day) for day in read_taken_days(
         database, user_id, (today + timedelta(days=1)).isoformat(), week_end.isoformat())}
     # A practice night's run is still planned: leave it out of the held runs, the check adds it back as moved.
+    # A short week 1 holds its own share. The move only lands after today, and a missed plan run means today is
+    # on or after the first day, so it never lands before the plan's first day.
     rules = read_week_rules(database, user_id, plan["id"], start, today,
                             check_weekly_split(plan["days_per_week"], plan["strength_days_per_week"]),
-                            exclude_ids={row["id"]})
+                            date.fromisoformat(plan["first_day"]), exclude_ids={row["id"]})
     first_day = today + timedelta(days=avoid_days + 1)
     days = (first_day + timedelta(days=offset) for offset in range((week_end - first_day).days + 1))
     to_date = next((day for day in days if day not in taken and rules.broken_by_added_run(row, day) is None), None)

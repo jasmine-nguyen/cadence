@@ -16,7 +16,7 @@ from backend.plan_validation import (
 )
 from backend.exercise_catalog import ALWAYS_ALLOWED, NAME_WORD_ACCESSORY
 from backend.planned_workouts import SKIP_REASONS
-from backend.weekly_split import WeeklySplit
+from backend.weekly_split import WeeklySplit, first_week_split
 from tests.support.plan_goals import sample_goal
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.strength_replies import (
@@ -476,49 +476,58 @@ def test_a_new_plan_must_follow_the_goals_weekly_split_and_never_run_three_days_
     assert (problems == []) is passes, problems
 
 
-# She starts on Wed 25 Nov: week 1 is Wed to Sun, 2 runs for a 4-run split (`first_week_split`), no strength.
+# She starts on Wed 25 Nov: week 1 is Wed to Sun, so its share of a 4-run split is 3 runs and no strength
+# (`weekly_split.first_week_split`). The check works that share out from the first day: the goal's stored
+# `first_week_split` (here a stale 2) is for the prompt only and never decides what week 1 may hold.
 SHORT_WEEK_GOAL = sample_goal(first_day="2026-11-25", first_week_split={"run_days": 2, "strength_days": 0})
 
 
-def _short_week_1_plan(week_2_per_run, keep_wednesday=False, sunday_run_min=None, strength_on=None):
-    """The sample plan with week 2's runs at `week_2_per_run` minutes, week 1 cut to Fri and Sun (and Wed when kept),
-    Sunday's run `sunday_run_min` long when given, and an upper-body strength day on `strength_on` when given."""
+def _short_week_1_plan(week_2_per_run, drop_wednesday=False, add_thursday=False, sunday_run_min=None,
+                       strength_on=None):
+    """The sample plan with week 2's runs at `week_2_per_run` minutes, week 1 cut to Wed, Fri and Sun (Wednesday left
+    out when dropped, a Thursday easy run added when asked), Sunday's run `sunday_run_min` long when given, and an
+    upper-body strength day on `strength_on` when given."""
     plan = _minutes(2, week_2_per_run)
     if sunday_run_min is not None:
         plan["workouts"][3] = dict(easy_run_workout(date(2026, 11, 29), 1, sunday_run_min),
                                    session_type="long_easy_run")
-    plan["workouts"] = plan["workouts"][1 if keep_wednesday else 2:]
+    plan["workouts"] = plan["workouts"][2 if drop_wednesday else 1:]
+    if add_thursday:
+        plan["workouts"].append(easy_run_workout(date(2026, 11, 26), 1, 10))
     if strength_on is not None:
         [strength] = [w for w in plan_with_strength(strength_on, "Upper body and core")["workouts"]
                       if w["session_type"] == "strength"]
-        plan["workouts"] = sorted(plan["workouts"] + [strength], key=lambda workout: workout["date"])
+        plan["workouts"].append(strength)
+    plan["workouts"].sort(key=lambda workout: workout["date"])
     return plan
 
 
 SHORT_WEEK_1_CASES = {
-    # Week 1: Fri + Sun, 10 running min each (20). As a full week: 20 + 2 more runs at its shortest, 10 → 40, so week 2
-    # may hold 4 × 12 = 48 (20% while under an hour), far above 20's limit.
+    # Week 1: Wed + Fri + Sun, 10 running min each (30). As a full week: 30 + 1 more run at its shortest, 10 → 40, so
+    # week 2 may hold 4 × 12 = 48 (20% while under an hour), far above 30's limit.
     "its_runs_and_week_2_from_a_full_week": (_short_week_1_plan(12), None),
     "week_2_over_the_full_week_rise": (_short_week_1_plan(13), "week 2: 52 run min after 40"),
-    # A 30-min Sunday makes week 1 40: as a full week 40 + 2 × 10 = 60, so week 2 may hold 66 (+1 for rounding).
+    # A 30-min Sunday makes week 1 50: as a full week 50 + 1 × 10 = 60, so week 2 may hold 66 (+1 for rounding).
     "a_long_run_in_week_1_counts_once": (_short_week_1_plan(16, sunday_run_min=30), None),
     "a_long_run_in_week_1_doesnt_lift_week_2_further": (_short_week_1_plan(17, sunday_run_min=30),
                                                         "week 2: 68 run min after 60"),
-    "a_run_more_than_week_1s_share": (_short_week_1_plan(12, keep_wednesday=True), "week 1: 3 run days; the plan has 2"),
+    "a_run_more_than_week_1s_share": (_short_week_1_plan(12, add_thursday=True), "week 1: 4 run days; the plan has 3"),
+    "a_run_fewer_than_week_1s_share": (_short_week_1_plan(12, drop_wednesday=True),
+                                       "week 1: 2 run days; the plan has 3"),
     "a_run_before_the_first_day": (sample_plan(), "outside the weeks to plan (2026-11-25"),
 }
 
 
 @pytest.mark.parametrize("reply, problem", SHORT_WEEK_1_CASES.values(), ids=SHORT_WEEK_1_CASES)
-def test_a_plan_starting_mid_week_holds_its_short_week_1_to_its_share_and_rises_from_it_as_a_full_week(reply,
-                                                                                                       problem):
+def test_a_plan_starting_mid_week_holds_its_short_week_1_to_the_share_its_first_day_gives_and_rises_from_it_as_a_full_week(
+        reply, problem):
     problems = check_new_plan(reply, SHORT_WEEK_GOAL)
 
     assert (problems == []) if problem is None else any(problem in p for p in problems), problems
 
 
 def test_a_strength_day_over_a_short_week_1s_share_is_refused():
-    # 4 runs + 1 strength a week, but Wed to Sun's share is 2 runs and no strength day.
+    # 4 runs + 1 strength a week, but Wed to Sun's share is 3 runs and no strength day.
     goal = dict(SHORT_WEEK_GOAL, strength_days=1)
 
     assert check_new_plan(_short_week_1_plan(12), goal) == []
@@ -946,6 +955,18 @@ def test_a_moved_run_is_refused_only_for_a_week_rule_the_move_newly_breaks(week,
     after = _december_items([(move.get(day, day), session) for day, session in week.items()])
 
     assert [code for code, _ in check_reschedule(before, after, WeeklySplit(run_days=4, strength_days=1))] == codes
+
+
+@pytest.mark.parametrize("week1_split, codes", [(None, []), ("short", ["split"])], ids=["full_split", "short_share"])
+def test_a_run_added_to_a_short_week_1_is_held_to_its_share_not_the_full_split(week1_split, codes):
+    # A Wednesday 2 Dec start: week 1 is Wed-Sun, its share of a 4-run split is 3 runs (`first_week_split`).
+    split = WeeklySplit(run_days=4, strength_days=0)
+    share = first_week_split(split, date(2026, 12, 2)) if week1_split else None
+    before = [{"date": f"2026-12-{day:02d}", "week": 1, "session_type": "easy_run", "title": "Easy run"}
+              for day in (2, 5, 6)]
+    after = before + [{"date": "2026-12-03", "week": 1, "session_type": "easy_run", "title": "Easy run"}]
+
+    assert [code for code, _ in check_reschedule(before, after, split, share)] == codes
 
 
 LEGS = ("strength", "Legs and glutes")

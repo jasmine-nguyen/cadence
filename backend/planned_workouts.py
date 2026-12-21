@@ -469,11 +469,26 @@ def full_week_minutes(run_minutes: list[int], run_days: int) -> int:
     return sum(run_minutes) + max(run_days - len(run_minutes), 0) * min(run_minutes, default=0)
 
 
-def week_level_of(levels: list[WholeMinutes]) -> dict:
-    """`week_level` from runs already in whole minutes (`whole_minutes`)."""
+def is_short_week_1(plan: dict, week_start: date) -> bool:
+    """Whether the plan week from `week_start` is a mid-week start's short week 1: week 1's Monday (`start_date`)
+    with her first day (`first_day`) later in it. A Monday start, or an older plan with no first day, never is."""
+    start = date.fromisoformat(plan["start_date"])
+    return week_start == start and date.fromisoformat(plan.get("first_day") or plan["start_date"]) > start
+
+
+def week_level_of(levels: list[WholeMinutes], full_week_run_days: int | None = None) -> dict:
+    """`week_level` from runs already in whole minutes (`whole_minutes`). With `full_week_run_days` (a mid-week
+    start's short week 1) its totals count as a full week of that many run days (`full_week_minutes`); the longest
+    run stays as planned."""
     longest = max(levels, key=lambda run: (run.total, -run.running), default=WholeMinutes(0, 0))
-    return {"longest_run_min": longest.total, "week_total_min": sum(run.total for run in levels),
-            "longest_run_run_min": longest.running, "week_total_run_min": sum(run.running for run in levels)}
+    totals, running = [run.total for run in levels], [run.running for run in levels]
+    if full_week_run_days:
+        week_total = full_week_minutes(totals, full_week_run_days)
+        week_run = full_week_minutes(running, full_week_run_days)
+    else:
+        week_total, week_run = sum(totals), sum(running)
+    return {"longest_run_min": longest.total, "week_total_min": week_total,
+            "longest_run_run_min": longest.running, "week_total_run_min": week_run}
 
 
 def replace_all_or_fail(workout_ids: list[str], adjustment_id: str, user_id: str, plan_id: str, kind: str,
@@ -558,9 +573,9 @@ WEEK_BASELINE_KEYS = ("longest_run_min", "week_total_min", "longest_run_run_min"
 
 
 def read_week_baseline(database: Database, user_id: str, plan: dict, measured_week_start: date,
-                       before_day: date, as_full_week: bool = False) -> dict:
+                       before_day: date) -> dict:
     """A plan week's level, what restart weeks and a pace change start from: `read_week_level` for the 7 days from
-    `measured_week_start` (`as_full_week`: as `read_week_level`), and `runs_before`: her runs (the plan's and
+    `measured_week_start`, and `runs_before`: her runs (the plan's and
     her own, {workout_id, date}) in the `RULE_REACH_DAYS` before `before_day`."""
     from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS  # here: it imports this module
 
@@ -568,7 +583,7 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
         _week_rows_statement(user_id, plan, measured_week_start),
         (_LIVE_HELD_SQL, (user_id, (before_day - timedelta(days=RULE_REACH_DAYS)).isoformat(),
                           (before_day - timedelta(days=1)).isoformat()))])
-    level = _week_level_from_rows(database, user_id, plan, week_rows, as_full_week)
+    level = _week_level_from_rows(database, user_id, plan, measured_week_start, week_rows)
     return {
         **level,
         "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
@@ -577,14 +592,13 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
     }
 
 
-def read_week_level(database: Database, user_id: str, plan: dict, measured_week_start: date,
-                    as_full_week: bool = False) -> dict:
+def read_week_level(database: Database, user_id: str, plan: dict, measured_week_start: date) -> dict:
     """`week_level` for the plan's 7 days from `measured_week_start` (a moved run once), its longest run and total at
-    least 1 minute. `as_full_week` (a mid-week start's short week 1): its totals count as a full week of the plan's run
-    days (`full_week_minutes`). With nothing planned that week, her shortest planned run in the plan (else
-    `RESTART_RUN_FALLBACK_MIN`) stands in for the longest run and the total: when unsure, hold back."""
+    least 1 minute. A mid-week start's short week 1 (`is_short_week_1`) counts its totals as a full week of the plan's
+    run days (`full_week_minutes`), as week 2 rose from it. With nothing planned that week, her shortest planned run
+    in the plan (else `RESTART_RUN_FALLBACK_MIN`) stands in for the longest run and the total: when unsure, hold back."""
     sql, params = _week_rows_statement(user_id, plan, measured_week_start)
-    return _week_level_from_rows(database, user_id, plan, database.execute(sql, params), as_full_week)
+    return _week_level_from_rows(database, user_id, plan, measured_week_start, database.execute(sql, params))
 
 
 def _week_rows_statement(user_id: str, plan: dict, measured_week_start: date) -> tuple[str, tuple]:
@@ -593,14 +607,11 @@ def _week_rows_statement(user_id: str, plan: dict, measured_week_start: date) ->
                              (measured_week_start + timedelta(days=6)).isoformat())
 
 
-def _week_level_from_rows(database: Database, user_id: str, plan: dict, week_rows: list[dict],
-                          as_full_week: bool) -> dict:
+def _week_level_from_rows(database: Database, user_id: str, plan: dict, measured_week_start: date,
+                          week_rows: list[dict]) -> dict:
     """`read_week_level` from the week's rows already read (its fallback read still goes to the database)."""
-    levels = [whole_minutes(row) for row in level_rows(week_rows)]
-    level = week_level_of(levels)
-    if as_full_week:
-        level.update(week_total_min=full_week_minutes([run.total for run in levels], plan["days_per_week"]),
-                     week_total_run_min=full_week_minutes([run.running for run in levels], plan["days_per_week"]))
+    level = week_level_of([whole_minutes(row) for row in level_rows(week_rows)],
+                          plan["days_per_week"] if is_short_week_1(plan, measured_week_start) else None)
     if not level["longest_run_min"]:  # nothing planned this week: one run, her shortest in the plan, is the week
         plan_runs = [run for run in map(whole_minutes, level_rows(read_plan_workouts(
             database, user_id, plan["id"], plan["start_date"], "9999-12-31", with_moved_copy=True))) if run.total > 0]

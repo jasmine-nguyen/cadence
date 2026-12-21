@@ -305,7 +305,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
 def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
     day of the next plan week they'd start on, her run days, the longest run of this plan week (each restart
-    run's cap) and its total (each restart week's baseline for the plan's progression rule), each in total and running
+    run's cap) and its total (each restart week's baseline for the plan's progression rule; a short week 1's as a
+    full week), each in total and running
     minutes (`read_week_baseline`), the dates she skipped in the 14 days from there, the runs just before that day
     (for three run days in a row) and every planned run from it with its total and running minutes (they
     move with a shift: three run days in a row, her strength days, which don't move, and each window's planned
