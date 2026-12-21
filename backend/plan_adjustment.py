@@ -26,6 +26,7 @@ from backend.plan_generation import format_workout_lines
 from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import (
     PLAIN_MOVE_KINDS, WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
+    is_short_week_1,
     next_plan_week_start, plan_week, plan_week_start, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_planned_workouts,
     read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, sql_values,
@@ -305,14 +306,18 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
 def _restart_facts(database: Database, user_id: str, plan: dict, today: date, run_days: int) -> dict:
     """What a check-in's restart weeks are held to: the goal shifts allowed (none without a goal date), the first
     day of the next plan week they'd start on, her run days, the longest run of this plan week (each restart
-    run's cap) and its total (each restart week's baseline for the plan's progression rule), each in total and running
+    run's cap) and its total (each restart week's baseline for the plan's progression rule; a short week 1's as a
+    full week), each in total and running
     minutes (`read_week_baseline`), the dates she skipped in the 14 days from there, the runs just before that day
     (for three run days in a row) and every planned run from it with its total and running minutes (they
     move with a shift: three run days in a row, her strength days, which don't move, and each window's planned
     minutes)."""
     start = date.fromisoformat(plan["start_date"])
     restart_from = next_plan_week_start(start, today)
-    baseline = read_week_baseline(database, user_id, plan, restart_from - timedelta(days=7), restart_from)
+    this_week = restart_from - timedelta(days=7)
+    # A mid-week start's short week 1 counts as a full week for the total, as the plan's week 2 rose from it.
+    baseline = read_week_baseline(database, user_id, plan, this_week, restart_from,
+                                  as_full_week=is_short_week_1(plan, this_week))
     skipped = read_skipped_workouts(database, user_id, restart_from.isoformat(),
                                     (restart_from + timedelta(days=13)).isoformat())
     moving = read_planned_workouts(database, user_id, restart_from.isoformat(), "9999-12-31")

@@ -20,6 +20,8 @@ from backend.db import Database
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import (
+    full_week_minutes,
+    is_short_week_1,
     level_rows,
     parse_steps,
     next_plan_week_start,
@@ -38,23 +40,29 @@ class HoldWeekError(PlanChangeError):
     """A hold that can't be made."""
 
 
-def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[str]) -> dict:
+def plan_hold(this_week: list[dict], next_week: list[dict], changeable_ids: set[str],
+              full_week_run_days: int | None = None) -> dict:
     """Which of next week's runs to shorten so its running minutes are at most this week's and none is over this
     week's longest, all in whole minutes (`hold_to_level`, with this week counted by `level_rows`: a moved run once).
-    Rows: {id, steps_json, session_type, status}.
+    Rows: {id, steps_json, session_type, status}. `full_week_run_days`: this week is a short week 1, counted as a
+    full week of that many run days (`hold_caps`).
 
     Returns {"shortened": {id: new steps}, "already_held": bool}; raises HoldWeekError("cant_hold") when the
     shortest steps that keep each run's running above 0 minutes still leave it over (or nothing ran this week).
     """
-    shortened = hold_to_level(next_week, changeable_ids, *hold_caps(this_week))
+    shortened = hold_to_level(next_week, changeable_ids, *hold_caps(this_week, full_week_run_days))
     return {"shortened": shortened, "already_held": not shortened}
 
 
-def hold_caps(week_rows: list[dict]) -> tuple[int, int]:
+def hold_caps(week_rows: list[dict], full_week_run_days: int | None = None) -> tuple[int, int]:
     """A plan week's level as a hold's caps, in whole minutes: (its running minutes, her most running in one run),
-    every run at its planned length and a moved run once (`level_rows`)."""
+    every run at its planned length and a moved run once (`level_rows`). With `full_week_run_days` (a mid-week
+    start's short week 1) the running minutes count as a full week of that many run days (`full_week_minutes`);
+    the longest run stays as planned."""
     levels = [whole_minutes(row) for row in level_rows(week_rows)]
-    return week_level_of(levels)["week_total_run_min"], max((run.running for run in levels), default=0)
+    week_total = (full_week_minutes([run.running for run in levels], full_week_run_days) if full_week_run_days
+                  else week_level_of(levels)["week_total_run_min"])
+    return week_total, max((run.running for run in levels), default=0)
 
 
 def hold_to_level(runs: list[dict], changeable_ids: set[str], cap_week: int, cap_run: int,
@@ -153,7 +161,9 @@ def hold_next_week(database: Database, user_id: str, now: datetime) -> dict:
     next_week = [row for row in rows if row["scheduled_date"] >= week_start]
     earliest = earliest_change_day(now, today).isoformat()
     changeable = {row["id"] for row in next_week if row["scheduled_date"] >= earliest}
-    hold = plan_hold(this_week, next_week, changeable)
+    this_monday = next_monday - timedelta(weeks=1)
+    hold = plan_hold(this_week, next_week, changeable,
+                     plan["days_per_week"] if is_short_week_1(plan, this_monday) else None)
     result = {"weekStart": week_start, "shortened": len(hold["shortened"]),
               "alreadyHeld": hold["already_held"]}
     if not hold["shortened"]:

@@ -137,6 +137,27 @@ def test_next_week_is_the_one_after_her_local_date_in_her_saved_time_zone(backen
     assert (held["weekStart"], held["alreadyHeld"]) == (week_start, False)
 
 
+# A plan from Wed 2 Dec: week 1 (Mon 30 Nov to Sun 6 Dec) is short, 3 of its 4 run days, 65 running minutes. As a
+# full week that's 65 + 1 more run at its shortest (20) = 85, the level next week is held to, never the short week's
+# 65. Next week plans 22 + 28 + 22 + 30 = 102, no run over week 1's longest (25).
+SHORT_WEEK_1 = _week(["2026-12-02", "2026-12-04", "2026-12-06"], [20, 25, 20])
+AFTER_SHORT_WEEK_1 = _week(["2026-12-08", "2026-12-10", "2026-12-11", "2026-12-13"], [22, 28, 22, 30])
+
+
+def test_after_a_short_week_1_next_week_is_held_to_its_level_as_a_full_week_even_before_her_first_day(backend_db):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, *[dict(row) for row in SHORT_WEEK_1 + AFTER_SHORT_WEEK_1],
+                                           start_date="2026-11-30", first_day="2026-12-02", weeks_total=3)
+    tuesday_before_her_first_day = datetime(2026, 12, 1, 10, 0, tzinfo=MELBOURNE)
+
+    held = hold_next_week(database, user_id, tuesday_before_her_first_day)
+
+    assert held["weekStart"] == "2026-12-07" and held["alreadyHeld"] is False
+    next_week = _live(_rows(database, plan_id), "2026-12-07", "2026-12-13")
+    running = [round(run_step_minutes(json.loads(row["steps_json"]))) for row in next_week]
+    assert sum(running) == 85 and max(running) <= 25, running
+
+
 def _row(row_id, run_minutes, session_type="easy_run", status="planned"):
     return {"id": row_id, "steps_json": _steps(run_minutes), "session_type": session_type, "status": status}
 

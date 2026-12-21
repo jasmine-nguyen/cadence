@@ -469,6 +469,13 @@ def full_week_minutes(run_minutes: list[int], run_days: int) -> int:
     return sum(run_minutes) + max(run_days - len(run_minutes), 0) * min(run_minutes, default=0)
 
 
+def is_short_week_1(plan: dict, week_start: date) -> bool:
+    """Whether the plan week from `week_start` is a mid-week start's short week 1: week 1's Monday (`start_date`)
+    with her first day (`first_day`) later in it. A Monday start, or an older plan with no first day, never is."""
+    start = date.fromisoformat(plan["start_date"])
+    return week_start == start and date.fromisoformat(plan["first_day"]) > start
+
+
 def week_level_of(levels: list[WholeMinutes]) -> dict:
     """`week_level` from runs already in whole minutes (`whole_minutes`)."""
     longest = max(levels, key=lambda run: (run.total, -run.running), default=WholeMinutes(0, 0))

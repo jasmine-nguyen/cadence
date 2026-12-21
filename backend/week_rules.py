@@ -14,7 +14,7 @@ from backend.db import Database
 from backend.plan_validation import RULE_REACH_DAYS, check_reschedule
 from backend.planned_workouts import plan_week, plan_week_start, read_held_workouts
 from backend.strength_days import strength_rule_items
-from backend.weekly_split import WeeklySplit
+from backend.weekly_split import WeeklySplit, first_week_split
 
 
 @dataclass
@@ -23,11 +23,13 @@ class WeekRules:
 
     `held`: the week's planned and done runs, plus two days either side (three runs in a row and leg days across the
     edges); `strength`: the plan's strength days over the same days as the week rules' items (what a coach save's
-    `strength_clash_guard` sees); `split`: the plan's weekly split."""
+    `strength_clash_guard` sees); `split`: the plan's weekly split; `first_day`: the plan's first day (a mid-week
+    start holds its short week 1 to `weekly_split.first_week_split`)."""
     start: date
     held: list[dict]
     strength: list[dict]
     split: WeeklySplit | None
+    first_day: date
 
     def broken_by_moves(self, moves: dict[str, date]) -> str | None:
         """The code of the first week rule moving held runs (`moves`: workout id → new day) newly breaks, or None."""
@@ -48,17 +50,20 @@ class WeekRules:
                     for row in self.held] + self.strength
 
         after = items(moves) + [item(row, day) for row, day in added]
-        broken = check_reschedule(items({}), after, self.split)
+        week1 = first_week_split(self.split, self.first_day) if self.split else None
+        broken = check_reschedule(items({}), after, self.split, week1)
         return broken[0][0] if broken else None
 
 
 def read_week_rules(database: Database, user_id: str, plan_id: str, start: date, origin: date,
-                    split: WeeklySplit | None, exclude_ids: Collection[str] = ()) -> WeekRules:
-    """The week rules' inputs for `origin`'s plan week, with the plan's `split` (the caller has it or reads it).
+                    split: WeeklySplit | None, first_day: date, exclude_ids: Collection[str] = ()) -> WeekRules:
+    """The week rules' inputs for `origin`'s plan week, with the plan's `split` (the caller has it or reads it) and
+    `first_day` (a mid-week start's short week 1 holds its own share).
     `exclude_ids` leaves held runs out of both weeks (a practice night's missed run, not saved missed yet, which the
     check adds back as moved)."""
     monday = plan_week_start(start, origin)
     first = (monday - timedelta(days=RULE_REACH_DAYS)).isoformat()
     last = (monday + timedelta(days=6 + RULE_REACH_DAYS)).isoformat()
     held = [row for row in read_held_workouts(database, user_id, first, last) if row["id"] not in exclude_ids]
-    return WeekRules(start, held, strength_rule_items(database, user_id, plan_id, start, first, last), split)
+    return WeekRules(start, held, strength_rule_items(database, user_id, plan_id, start, first, last), split,
+                     first_day)

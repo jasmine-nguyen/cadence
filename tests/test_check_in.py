@@ -684,6 +684,33 @@ def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_
                                                                "week_total_run_min": 25}
 
 
+# Week 1 (Mon 23 to Sun 29 Nov) holds three 30-min runs: Wed and Thu missed, Sat planned. From a Wednesday start
+# it's a short week 1 of 3 of her 4 run days, so the restart weeks rise from it as a full week (90 + one more
+# 30-min run); a Monday start's week 1 is a full week of 90. The longest run's cap is 30 either way.
+@pytest.mark.parametrize("first_day, total", [("2026-11-25", 120), ("2026-11-23", 90)],
+                         ids=["wednesday_start", "monday_start"])
+def test_restart_weeks_rise_from_a_short_week_1_counted_as_a_full_week(backend_db, monkeypatch, first_day, total):
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-23", first_day=first_day,
+                                           target_date="2026-12-27")
+    store_login(database, user_id, "coros", STORED_COROS)
+    database.batch([workout_row(user_id, plan_id, day=day, status=status, steps_json=EASY_STEPS,
+                                planned_duration_s=1800, session_type="easy_run")
+                    for day, status in (("2026-11-25", "missed"), ("2026-11-26", "missed"),
+                                        ("2026-11-28", "planned"))])
+    FakeCorosCalendar().install(monkeypatch)
+    client = FakeClient(text=_shift_reply(0))
+    friday = date(2026, 11, 27)
+    check_in_id, refusal = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON + (friday - WEDNESDAY))
+    assert refusal is None
+
+    check_in.run_check_in(database, CREDS, check_in_id, friday, client=client)
+
+    assert _check_in_data(client.calls[0])["restart_rules"] == {"run_days": 4, "longest_run_min": 30,
+                                                               "week_total_min": total, "longest_run_run_min": 30,
+                                                               "week_total_run_min": total}
+
+
 def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_name_two_weeks_on(
         backend_db, monkeypatch):
     # [A6] Shift 14 with names saved for every later week: each name moves 2 weeks (a clash-prone renumber), two
