@@ -663,3 +663,22 @@ def test_a_pause_from_a_stale_active_read_saves_nothing_and_says_why(backend_db,
 
     assert _plan(database, plan_id) == ("paused", "2026-12-01")
     assert _paused_until(database, plan_id) == ("paused", None)
+
+
+def test_after_a_resume_from_a_pause_in_week_1_before_her_mid_week_start_plan_week_1_holds_her_moved_runs(backend_db):
+    # [A1] Week 1 from Mon 30 Nov, she starts Wed 2 Dec; paused Tue 1 Dec (in week 1, before her first day), back
+    # Tue 8 Dec: her runs move 6 days. The Plan screen's week 1 is the week they landed in, from her new first day.
+    database = backend_db[0]
+    from backend.plan_overview import build_plan_overview
+    from backend.plan_pause import pause_plan, resume_plan
+
+    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-12-02"), dict(day="2026-12-04"),
+                                           dict(day="2026-12-07"), start_date="2026-11-30", first_day="2026-12-02")
+    pause_plan(database, user_id, date(2026, 12, 1))
+    resume_plan(database, user_id, date(2026, 12, 7), date(2026, 12, 8))
+
+    reply = build_plan_overview(database, user_id, date(2026, 12, 7))
+    week_1 = reply["weeks"][0]
+    assert reply["firstPlanDay"] == "2026-12-08"
+    assert [day["date"] for day in week_1["days"]][0] == "2026-12-08"
+    assert [day["date"] for day in week_1["days"] if day["kind"] != "rest"] == ["2026-12-08", "2026-12-10", "2026-12-13"]
