@@ -13,6 +13,8 @@ export interface OnboardingState {
   goal: {
     type?: GoalType;
     targetDate?: string;
+    /** Her first day (ISO): undefined until the estimate offers the days, then the earliest unless she picks one. */
+    startDate?: string;
     runDaysPerWeek?: number;
     strengthDaysPerWeek?: number;
     /** Each strength session's length in minutes (20, 30 or 45). */

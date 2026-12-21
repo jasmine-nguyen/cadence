@@ -1,7 +1,8 @@
 # Goal settings for `python -m backend.plan_generation`. Copy to backend/config.yaml (gitignored: it holds
 # health data, which goes to Claude only) and fill it in.
 goal: 5k  # 5k | 10k | habit
-target_date:  # e.g. 2027-02-28; blank means 10 weeks (5k), 12 (10k) or 8 (habit) from next Monday; at most 26 weeks
+start_date:  # e.g. 2027-02-03, up to 4 weeks ahead; blank means next Monday. Mid-week: week 1 is short (to Sunday)
+target_date:  # e.g. 2027-02-28; blank means 10 weeks (5k), 12 (10k) or 8 (habit) from week 1's Monday; at most 26 weeks
 run_days: 4
 strength_days: 0  # must be 0 until strength workouts are built
 strength_session_minutes: 30  # 20 | 30 | 45: each GM2 session's length; blank means 30

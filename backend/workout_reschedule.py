@@ -22,6 +22,7 @@ from backend.db import Database
 from backend.iso_dates import parse_iso_date
 from backend.plan_pause import earliest_change_day, still_on_watch
 from backend.planned_workouts import (
+    first_day_sql,
     guarded_copy_insert,
     plan_week,
     read_plan_workouts,
@@ -35,7 +36,8 @@ from backend.weekly_split import read_weekly_split
 _CANT_MOVE = {"error": "can't move this run"}
 _RUN_CHANGED = {"error": "run changed"}
 _SOURCE_SQL = (
-    "SELECT w.id, w.plan_id, w.scheduled_date, w.status, w.coros_name, p.status AS plan_status, p.start_date"
+    "SELECT w.id, w.plan_id, w.scheduled_date, w.status, w.coros_name, p.status AS plan_status, p.start_date,"
+    f" {first_day_sql('p')}"
     " FROM workouts w JOIN plans p ON p.id = w.plan_id"
     " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'done', 'missed', 'skipped')"
 )
@@ -62,7 +64,9 @@ def reschedule_workout(database: Database, user_id: str, workout_id: str, new_da
         return 409, _CANT_MOVE
     if target == origin:
         return 200, {"stillOnWatch": None}
-    if target < earliest or plan_week(start, target) != plan_week(start, origin):
+    # Never before the plan's first day: a mid-week start's week 1 begins on its Monday, but those days aren't hers.
+    if (target < earliest or target < date.fromisoformat(source["first_day"])
+            or plan_week(start, target) != plan_week(start, origin)):
         return 409, _CANT_MOVE
     plan_id = source["plan_id"]
     on_target = read_plan_workouts(database, user_id, plan_id, target.isoformat(), target.isoformat())

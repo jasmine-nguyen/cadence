@@ -270,6 +270,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "today": today.isoformat(),
         "is_sunday": today.weekday() == 6,
         "plan_start_date": plan["start_date"],
+        "plan_first_day": plan["first_day"],  # a mid-week start: no run before it
         "today_outcomes": today_outcomes,
         "week_so_far": week_so_far,
         "upcoming": upcoming,

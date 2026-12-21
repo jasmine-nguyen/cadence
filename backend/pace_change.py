@@ -39,8 +39,9 @@ _REASON = "Pace changed: your coach re-planned the weeks ahead."
 
 def _replan_day(plan: dict, today: date) -> date:
     """The day a pace change counts from: today, or the day before the plan's first day when it hasn't started (a
-    plan built late on a Sunday starts the Monday after next), so it never re-plans from before the plan starts."""
-    return max(today, date.fromisoformat(plan["start_date"]) - timedelta(days=1))
+    plan built late on a Sunday starts the Monday after next), so it never re-plans from before the plan starts. A
+    plan starting mid-week re-plans from week 2, leaving its short week 1 as built."""
+    return max(today, date.fromisoformat(plan["first_day"]) - timedelta(days=1))
 
 
 def _replan_from(plan: dict, today: date) -> date:
@@ -174,10 +175,12 @@ def build_pace_situation(database: Database, user_id: str, plan: dict, today: da
 
 def _read_this_week(database: Database, user_id: str, plan: dict, replan_from: date) -> dict:
     """The level a pace change rises from (`read_week_baseline`): this plan week, or before the plan starts its first
-    week as planned, not an empty week before it."""
+    week as planned, not an empty week before it. A mid-week start's short week 1 counts as a full week
+    (`full_week_minutes`), as the new plan's week 2 rose from it, so re-planning week 2 never shrinks it."""
     start = date.fromisoformat(plan["start_date"])
-    return read_week_baseline(database, user_id, plan, start if replan_from == start
-                              else replan_from - timedelta(days=7), replan_from)
+    measured = start if replan_from == start else replan_from - timedelta(days=7)
+    short_week1 = measured == start and date.fromisoformat(plan["first_day"]) > start
+    return read_week_baseline(database, user_id, plan, measured, replan_from, as_full_week=short_week1)
 
 
 def _goal_estimate(database: Database, plan: dict, this_week_run_min: int, replan_from: date,

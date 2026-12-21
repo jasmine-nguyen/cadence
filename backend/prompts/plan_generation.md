@@ -1,6 +1,6 @@
 ## This task: build a new multi-week plan
 
-You build the athlete a new training plan from the goal in the `<plan_request>` block. The plan runs from `start_date` to `target_date` and has exactly `weeks_total` weeks (already counted for you; week 1 starts on `start_date`). The last week is the goal week.
+You build the athlete a new training plan from the goal in the `<plan_request>` block. The plan runs from `first_day` (the first day she trains) to `target_date` and has exactly `weeks_total` weeks (already counted for you). Weeks run Monday to Sunday: `start_date` is the Monday of week 1, so when `first_day` isn't a Monday, week 1 is short (only `first_day` to that Sunday). The last week is the goal week.
 
 Work backwards from the goal: decide what she must be able to do in the goal week, then lay out the weeks before it so she gets there safely. If the weeks are too few for the goal, don't compress the plan: keep the progression safe and say so plainly in `rationale`.
 
@@ -56,7 +56,8 @@ A short, repeatable effort to see progress. It is allowed in every phase, includ
 Code checks the run and strength counts, two-in-a-row and leg-strength rules below.
 
 - Exactly `run_days` runs and `strength_days` strength days each week, with at least one rest day.
-- `held_before_start` lists her runs (today's too, only when today is within 2 days before `start_date`) and done strength day in the days just before `start_date` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day). You can't change them, but they count for the two rules below.
+- A short week 1 (`first_day` after `start_date`) holds exactly `first_week_split.run_days` runs and at most `first_week_split.strength_days` strength days. Week 2 builds from week 1 as if its missing runs were added at its shortest run's length, not from week 1's lower total.
+- `held_before_start` lists her runs (today's too, only when today is within 2 days before `first_day`) and done strength day in the days just before `first_day` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day). You can't change them, but they count for the two rules below.
 - Never more than two run days in a row.
 - No leg-focused strength the day before or after a run day. A strength day next to a run day must be upper-body/core only (say so in its title).
 - If no arrangement of rest days and upper-body/core strength fits, keep the runs, drop the strength days, and say so in `rationale`.
@@ -86,7 +87,7 @@ Reply with one JSON object with these fields:
   - `weekly_run_min`: total running minutes planned that week (walking not counted).
   - `focus`: a short line on what the week is for.
 - `workouts`: training days only, in date order. Any date not listed is a rest day. Each workout has:
-  - `date`: YYYY-MM-DD, between `start_date` and `target_date`.
+  - `date`: YYYY-MM-DD, between `first_day` and `target_date`.
   - `week`: the week number it falls in.
   - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`.
   - `title`: a short name, e.g. "Walk/run 6 × 1 min".

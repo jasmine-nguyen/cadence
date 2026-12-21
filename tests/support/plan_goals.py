@@ -15,11 +15,14 @@ ONBOARDING_BODY_WITH_STRENGTH = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["
 
 
 def sample_goal(**overrides) -> dict:
-    """Run 5K continuously: 10 weeks from Monday 23 Nov 2026, 4 run days, no strength."""
+    """Run 5K continuously: 10 weeks from Monday 23 Nov 2026, 4 run days, no strength. Starts on its Monday (a full
+    week 1) unless `first_day`/`first_week_split` are given."""
     goal = {
         "goal_type": "5k", "start_date": "2026-11-23", "target_date": "2027-01-31", "weeks_total": 10,
         "run_days": 4, "strength_days": 0, "ability": "getting-back", "runs_per_week_now": 2, "injuries": [],
         "strength_session_minutes": DEFAULT_STRENGTH_SESSION_MINUTES,
         "progression": "balanced", "max_run_min": None,
     }
-    return {**goal, **overrides}
+    goal = {**goal, **overrides}
+    return {"first_day": goal["start_date"],
+            "first_week_split": {"run_days": goal["run_days"], "strength_days": goal["strength_days"]}, **goal}

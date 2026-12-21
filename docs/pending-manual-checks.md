@@ -530,6 +530,26 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 3. [ ] **After a merge.** Tests and the zip build run side by side, then the release; no separate pytest run.
 4. [ ] **Red test on main.** A failing test skips Release to AWS.
 
+## Dragging a run on Plan always ends
+
+On the Duo outer screen and another iPhone, Plan's week view with runs still to come (not checked in the Simulator: Metro wasn't running from the build's checkout).
+
+1. [ ] **Drag from the title.** Long-press a run on its title text, drag it to a rest day and lift: the run moves, and the floating card, dimming and "Release to reschedule" bar all go.
+2. [ ] **Long-press and lift.** Long-press a run and lift without moving: drag mode ends and nothing moves.
+3. [ ] **Safety nets.** Mid-drag, with a second finger tap the header; then, in another drag, switch tab; then, in another, swipe home: each time drag mode is gone (on return) and nothing moved.
+4. [ ] **Still works after.** After each of those, a fresh long-press, drag and lift still moves a run, and a tap on a run you added still opens it.
+5. [ ] **Swipes and taps.** A swipe on the week list scrolls; a tap on a past strength day asks Mark done.
+
+## Choose the plan's start day (PR #228)
+
+After the release, before building with a mid-week start.
+
+1. [ ] **Migration.** `python -m backend.db` on a worktree copy adds `plans.first_day`; your current plan still starts on the 28th.
+2. [ ] **Start row.** Onboarding step 3 shows the earliest day with its note (`Week 1 is Tue–Sun`); the sheet lists 28 days from the earliest and scrolls on the Duo outer screen. A Monday shows no note; a Sunday says `Week 1 is just Sunday`.
+3. [ ] **Mid-week plan.** Build one: Today, Plan (week 1 only its days, week 2 all 7) and the watch all begin that day.
+4. [ ] **22:00 edges.** Pick tomorrow before 22:00 and build after: it starts the day after tomorrow, no failure. A build before 21:00 for tomorrow: the 22:00 check adds tomorrow's run and sends its strength day to the GM2.
+5. [ ] **Goal date.** A start 2+ weeks ahead moves the goal-date sheet's first Sunday and the estimate with it.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.

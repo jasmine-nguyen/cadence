@@ -798,6 +798,8 @@ export interface PlanGenerationStart {
     maxRunMin: number | null;
     /** Her goal date (a Sunday, ISO); null: the goal's default length. */
     targetDate: string | null;
+    /** Her first day (ISO; the server moves one that's become too early up to the earliest); null: the first Monday. */
+    startDate: string | null;
     strengthSessionMinutes: number;
   };
 }
@@ -832,7 +834,13 @@ export function fetchPlanGeneration(): Promise<PlanGenerationReply> {
  * ready sooner.
  */
 export interface GoalDateEstimate {
+  /** Week 1's Monday. */
   startDate: string;
+  /** Her first day: her start day moved up to the earliest, else `startDate`. */
+  firstDay: string;
+  /** The days a start can be picked from. */
+  earliestStartDate: string;
+  latestStartDate: string;
   latestTargetDate: string;
   readyBy: string | null;
   fits: boolean;

@@ -1,7 +1,7 @@
 import { Alert } from 'react-native';
 import { pausePlan, resumePlan } from '@/api/server';
 import { useServerChange } from '@/features/useServerChange';
-import { calendarDay, dayMonth, weekdayName } from '@/state/dates';
+import { calendarDay, weekdayDayMonth } from '@/state/dates';
 import { PauseDuration } from '@/state/types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -11,9 +11,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * hasn't started yet (paused before its first day: nothing moved) starts on its first day instead.
  */
 export function resumedMessage(resumedFrom: string, today: string, firstPlanDay: string): string {
-  if (firstPlanDay > resumedFrom) return `Your plan starts on ${weekdayName(firstPlanDay)} ${dayMonth(firstPlanDay)}.`;
-  const weekday = weekdayName(resumedFrom);
-  const message = `Your runs start again on ${weekday} ${dayMonth(resumedFrom)}.`;
+  if (firstPlanDay > resumedFrom) return `Your plan starts on ${weekdayDayMonth(firstPlanDay)}.`;
+  const message = `Your runs start again on ${weekdayDayMonth(resumedFrom)}.`;
   // Rounded: a daylight-saving change makes a calendar day 23 or 25 hours long.
   const days = Math.round((calendarDay(resumedFrom).getTime() - calendarDay(today).getTime()) / DAY_MS);
   return days > 1

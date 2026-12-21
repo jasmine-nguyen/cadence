@@ -17,6 +17,7 @@ from backend.planned_workouts import (
     guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_plan_workouts, read_skipped_workouts,
     read_week_baseline, WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail, save_app_change, week_level,
 )
+from tests.support.database import CountingDatabase
 from tests.support.core_rows import adjustment_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
 from tests.support.fake_coros_api import walk_then_run_steps
 
@@ -179,6 +180,22 @@ def test_a_run_the_missed_run_rule_moved_counts_once_in_its_weeks_level(backend_
 
     assert {key: baseline[key] for key in WEEK_BASELINE_KEYS} == once
     assert week_level(rows) == once
+
+
+def test_a_week_baseline_reads_the_week_and_the_runs_before_in_one_trip(backend_db):
+    """The week's runs and her runs before `before_day` go together: one Turso request, not two."""
+    database = backend_db[0]
+    user_id, plan_id = seed_user_with_plan(database)
+    database.batch([workout_row(user_id, plan_id, day="2026-11-18", planned_duration_s=1800, workout_id="wed"),
+                    workout_row(user_id, plan_id, day="2026-11-22", planned_duration_s=1800, workout_id="sun")])
+    counting = CountingDatabase(database)
+
+    baseline = read_week_baseline(counting, user_id, {"id": plan_id, "start_date": "2026-11-16"},
+                                  date(2026, 11, 16), date(2026, 11, 23))
+
+    assert counting.calls == 1
+    assert baseline["longest_run_min"] == 30
+    assert baseline["runs_before"] == [{"workout_id": "sun", "date": "2026-11-22"}]
 
 
 def test_a_moved_run_the_nightly_check_later_eases_on_its_day_still_counts_once(backend_db):

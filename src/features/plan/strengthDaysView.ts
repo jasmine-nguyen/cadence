@@ -1,5 +1,5 @@
 import type { StrengthChange } from '@/api/server';
-import { dayMonth, weekdayName } from '@/state/dates';
+import { weekdayDayMonth } from '@/state/dates';
 import { refusalMessage } from '@/features/refusalMessages';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
@@ -7,7 +7,7 @@ const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 /** Plan's note after she changes her strength days or session length, from the reply. */
 export function strengthChangeNote(change: StrengthChange, sessionMinutes: number): string {
   const parts: string[] = [];
-  const from = `${weekdayName(change.firstDay)} ${dayMonth(change.firstDay)}`;
+  const from = weekdayDayMonth(change.firstDay);
   if (change.added > 0) parts.push(`${days(change.added)} added from ${from}.`);
   if (change.removed > 0) parts.push(`${days(change.removed)} removed.`);
   if (change.lengthChanged) parts.push(`Sessions are ${sessionMinutes} min from ${from}.`);

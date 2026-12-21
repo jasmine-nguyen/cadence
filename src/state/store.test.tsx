@@ -26,6 +26,7 @@ import { replyWith, restoreFetch } from "@/test-support/cognito";
 import { meReply } from "@/test-support/server";
 import { pending } from "@/test-support/pending";
 import { planGenerationRequest } from "@/features/onboarding/planGeneration";
+import { isoDate } from "@/state/dates";
 // The start screen (Expo Router owns app/, so its test lives here with the store it starts).
 import Index from "../../app/index";
 
@@ -208,6 +209,7 @@ test("a fresh onboarding sends no profile numbers, no target date, 0 strength da
     progression: "balanced",
     maxRunMin: null,
     targetDate: null,
+    startDate: isoDate(new Date()),
     strengthSessionMinutes: 30,
   });
 });

@@ -526,7 +526,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
         return Response(409, {"error": "pace change running"})
     try:
-        plan_generation.check_no_current_plan(database, user_id, goal["start_date"], today)
+        plan_generation.check_no_current_plan(database, user_id, goal["first_day"], today)
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
     if jobs["check_in_running"]:
@@ -554,9 +554,11 @@ def post_plan_generate(database: Database, request: Request) -> Response:
 def post_plan_estimate(database: Database, request: Request) -> Response:
     """Roughly when a plan built from these onboarding answers would be ready, and whether that's by her goal date.
 
-    Body: the plan build's (`post_plan_generate`), `profile` optional. Replies 200 {startDate, latestTargetDate,
+    Body: the plan build's (`post_plan_generate`), `profile` optional. Replies 200 {startDate (week 1's Monday),
+    firstDay (her first day: `goal.startDate` moved up to the earliest, else startDate), earliestStartDate,
+    latestStartDate (the days a start can be picked from, `plan_generation.start_range`), latestTargetDate,
     readyBy, fits, weeksLate, faster: {progression, readyBy, fits} | null} (`goal_date_estimate.estimate_ready_date`;
-    readyBy null past 26 weeks; no targetDate always fits). Read-only: no plan or logins needed, nothing written, no COROS, no Claude. Errors
+    readyBy null past 26 weeks; no targetDate always fits; a short week 1 counts as a full week). Read-only: no plan or logins needed, nothing written, no COROS, no Claude. Errors
     never echo input.
     """
     from backend import goal_date_estimate, plan_generation  # here: plan_generation loads COROS and Claude
@@ -564,17 +566,20 @@ def post_plan_estimate(database: Database, request: Request) -> Response:
     body = request.body
     if isinstance(body, dict):
         body = {**body, "profile": body.get("profile") or {}}
+    today, now = _user_today(database, request.user_id), datetime.now(timezone.utc)
     try:
-        goal = plan_generation.goal_from_onboarding(
-            body, _user_today(database, request.user_id), datetime.now(timezone.utc))
+        goal = plan_generation.goal_from_onboarding(body, today, now)
     except plan_generation.PlanInputsError:
         return Response(400, {"error": "bad plan settings"})  # fixed text: never echo the input
     if body["goal"].get("targetDate") is None:  # no date picked: the goal's default length isn't hers to miss
         goal = {**goal, "target_date": None}
     estimate = goal_date_estimate.estimate_ready_date(goal)
     faster = estimate["faster"]
+    earliest_start, latest_start = plan_generation.start_range(today, now)
     return Response(200, {
-        "startDate": estimate["start_date"], "latestTargetDate": estimate["latest_target_date"],
+        "startDate": estimate["start_date"], "firstDay": goal["first_day"],
+        "earliestStartDate": earliest_start.isoformat(), "latestStartDate": latest_start.isoformat(),
+        "latestTargetDate": estimate["latest_target_date"],
         "readyBy": estimate["ready_by"], "fits": estimate["fits"], "weeksLate": estimate["weeks_late"],
         "faster": faster and {"progression": faster["progression"], "readyBy": faster["ready_by"],
                               "fits": faster["fits"]},

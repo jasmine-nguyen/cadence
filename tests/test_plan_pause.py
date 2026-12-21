@@ -425,6 +425,21 @@ def test_a_pause_before_the_plan_starts_moves_runs_only_by_the_plan_days_she_was
     assert len(database.execute("SELECT id FROM adjustments WHERE plan_id = ? AND kind = 'pause'", (plan_id,))) == 1
 
 
+def test_a_pause_before_a_mid_week_start_moves_runs_only_by_the_days_from_her_first_day(backend_db):
+    # Week 1 from Mon 30 Nov, but she starts on Wed 2 Dec. Paused on Thu 26 Nov, back on Thu 3 Dec: she missed only
+    # Wednesday, so her runs move one day (not three, from the Monday).
+    database = backend_db[0]
+    from backend.plan_pause import pause_plan, resume_plan
+
+    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-12-02"), dict(day="2026-12-04"),
+                                           start_date="2026-11-30", first_day="2026-12-02")
+    pause_plan(database, user_id, date(2026, 11, 26))
+    resumed = resume_plan(database, user_id, date(2026, 12, 2), date(2026, 12, 3))
+
+    assert (resumed.shift_days, resumed.plan_start) == (1, "2026-12-02")
+    assert planned_dates(database, plan_id) == ["2026-12-03", "2026-12-05"]
+
+
 def test_resume_moves_every_run_even_onto_a_day_she_skipped(backend_db):
     # Shift is 7 days. She skipped Fri 11 Dec ahead of the pause: resume still moves Fri 4 Dec's run there (only a
     # check-in keeps skipped days free), so it counts as moved and lands past the goal date.

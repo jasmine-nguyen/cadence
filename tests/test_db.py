@@ -128,7 +128,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql,"
         " 0025_add_progression_to_plans.sql,"
         " 0026_add_strength_session_minutes.sql, 0028_create_pace_changes.sql,"
-        " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql",
+        " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -444,6 +444,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0028_create_pace_changes.sql",
         "0029_create_ease_offer_dismissals.sql",
         "0030_create_watch_entries.sql",
+        "0031_add_plan_first_day.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -543,6 +544,28 @@ def test_a_batch_returns_its_last_statements_rows_read_inside_the_transaction(ba
     db.apply_migrations(database)
     assert database.batch([_user(_new_id()), ("SELECT COUNT(*) AS users FROM users", ())]) == [{"users": 1}]
     assert database.batch([_user(_new_id())]) == []
+
+
+def test_read_many_returns_each_reads_rows_in_order_in_one_trip(backend_db):
+    database, backend_name, server, _ = backend_db
+    db.apply_migrations(database)
+    database.batch([_user(_new_id()), _user(_new_id())])
+    requests_before = len(server.requests) if server else 0
+
+    rows = database.read_many([("SELECT COUNT(*) AS users FROM users", ()),
+                               ("SELECT ? AS echoed", ("hi",)),
+                               ("SELECT id FROM users WHERE id = ?", ("nobody",))])
+
+    assert rows == [[{"users": 2}], [{"echoed": "hi"}], []]
+    if server:
+        assert len(server.requests) == requests_before + 1
+
+
+def test_read_many_raises_the_failing_reads_sql_error(backend_db):
+    database, _, _, _ = backend_db
+    db.apply_migrations(database)
+    with pytest.raises((sqlite3.OperationalError, db.TursoSqlError)):
+        database.read_many([("SELECT 1 AS one", ()), ("SELECT * FROM no_such_table", ())])
 
 
 def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(backend_db):
@@ -712,7 +735,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql",
         "0025_add_progression_to_plans.sql",
         "0026_add_strength_session_minutes.sql", "0028_create_pace_changes.sql",
-        "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql"]
+        "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql"]
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -761,7 +784,7 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
     assert db.apply_migrations(database) == [
         "0024_create_push_tokens.sql", "0025_add_progression_to_plans.sql", "0026_add_strength_session_minutes.sql",
         "0028_create_pace_changes.sql", "0029_create_ease_offer_dismissals.sql",
-        "0030_create_watch_entries.sql"]
+        "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql"]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
