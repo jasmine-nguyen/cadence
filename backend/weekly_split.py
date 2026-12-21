@@ -5,7 +5,7 @@ are rest days. The app's matching rules are in `src/state/weeklySplit.ts`: chang
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from backend.db import Database
 from backend.planned_workouts import read_current_plan
@@ -63,6 +63,11 @@ def check_weekly_split(run_days, strength_days) -> WeeklySplit:
 def days_in_first_week(first_day: date) -> int:
     """How many days of week 1 (Monday to Sunday) are hers from `first_day`: 7 from a Monday, 1 from a Sunday."""
     return 7 - first_day.weekday()
+
+
+def plan_monday(first_day: date) -> date:
+    """Week 1's Monday (`plans.start_date`): plan weeks always run Monday to Sunday."""
+    return first_day - timedelta(days=first_day.weekday())
 
 
 def first_week_split(split: WeeklySplit, first_day: date) -> WeeklySplit:

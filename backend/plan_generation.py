@@ -57,7 +57,7 @@ from backend.strength_days import (
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split,
-    first_week_split, is_session_minutes,
+    first_week_split, is_session_minutes, plan_monday,
 )
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
@@ -146,11 +146,6 @@ def plan_first_day(today: date, now: datetime, chosen=None) -> date:
     if day > latest:
         raise PlanInputsError(f"start_date must be at most {MAX_START_DAYS_AHEAD} days after {earliest.isoformat()}")
     return max(day, earliest)
-
-
-def plan_monday(first_day: date) -> date:
-    """Week 1's Monday (`plans.start_date`): plan weeks always run Monday to Sunday."""
-    return first_day - timedelta(days=first_day.weekday())
 
 
 def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:

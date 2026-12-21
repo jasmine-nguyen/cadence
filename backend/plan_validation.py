@@ -364,7 +364,8 @@ def _plan_weeks_problems(workouts: list[dict], weeks: list[dict], *, start: date
     """The week rules a new plan and a pace change share: weeks numbered `first_week` to `last_day`'s plan week, each
     workout dated from `first_day` to `last_day` in its own plan week, in date order, and each week's split
     (`split`: run_days, strength_days; a part week at the end needn't hold every run). A new plan starting mid-week
-    holds its short week 1 to `week1_split` (`weekly_split.first_week_split`) instead, exactly its runs.
+    holds its short week 1 to `week1_split` (`weekly_split.first_week_split`, worked out from its first day, never
+    the goal's stored copy, which is only for the prompt) instead, exactly its runs.
     `extra_split_items` (dated, with a session type) count toward their own week's split."""
     last_week = plan_week(start, last_day)
     problems = []
@@ -385,10 +386,21 @@ def _plan_weeks_problems(workouts: list[dict], weeks: list[dict], *, start: date
         full = start + timedelta(weeks=week, days=-1) <= last_day
         items = [w for w in workouts if w["week"] == week]
         items += [item for item in extra_split_items if plan_week(start, _date(item["date"])) == week]
-        week_split = week1_split if week == 1 and week1_split else split  # a Monday start's week1_split is `split`
+        week_split = _split_for_week(week, split, week1_split)
         problems += _weekly_split_problems(f"week {week}", items, week_split["run_days"], week_split["strength_days"],
                                            full)
     return problems
+
+
+def _split_for_week(week: int, split, week1_split):
+    """The split plan week `week` is held to: `week1_split` (a mid-week start's short week 1; a Monday start's is
+    `split`) for week 1 when given, else `split`."""
+    return week1_split if week == 1 and week1_split else split
+
+
+def _first_week_split_dict(split: dict, first_day: date) -> dict:
+    """`weekly_split.first_week_split` for a {run_days, strength_days} split, as the same kind of dict."""
+    return asdict(first_week_split(WeeklySplit(split["run_days"], split["strength_days"]), first_day))
 
 
 def goal_first_day(goal: dict) -> str:
@@ -420,13 +432,13 @@ def new_plan_problems_by_rule(reply, goal: dict) -> dict[str, list[str]]:
     held_runs = [w for w in held if w["session_type"] != "strength"]
     held_strength = [w for w in held if w["session_type"] == "strength"]
     plan_runs = [w for w in workouts if w["session_type"] != "strength"]
+    split = {"run_days": goal["run_days"], "strength_days": goal["strength_days"]}
     return {
         "weeks_total": [f"weeks_total is {reply['weeks_total']}; the goal has {weeks_total} weeks"]
         if reply["weeks_total"] != weeks_total else [],
         "plan_weeks": _plan_weeks_problems(workouts, reply["weeks"], start=start, first_day=first_day,
                                            last_day=target, first_week=1,
-                                           split={"run_days": goal["run_days"], "strength_days": goal["strength_days"]},
-                                           week1_split=goal.get("first_week_split")),
+                                           split=split, week1_split=_first_week_split_dict(split, first_day)),
         "one_per_date": _one_per_date_problems(workouts),
         "three_runs_in_a_row": _three_runs_in_a_row_problems(workouts + held_runs),
         "watch_steps": _watch_steps_problems(workouts),
@@ -623,7 +635,7 @@ def check_adjustment(reply, situation: dict, goal_shift_days: int = 0) -> list[s
     split = situation["weekly_split"]
     week_splits = {}  # a short week 1 holds its scaled split (`first_week_split`; a Monday start's is `split`)
     if plan_first_day:
-        week_splits[1] = asdict(first_week_split(WeeklySplit(split["run_days"], split["strength_days"]), plan_first_day))
+        week_splits[1] = _first_week_split_dict(split, plan_first_day)
 
     def week_view(items: dict) -> list[dict]:
         # A moved or new workout counts in every plan week its date could fall in: when the coming week can't
@@ -934,21 +946,25 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
     return problems
 
 
-def check_reschedule(before: list[dict], after: list[dict], split) -> list[tuple[str, str]]:
+def check_reschedule(before: list[dict], after: list[dict], split, week1_split=None) -> list[tuple[str, str]]:
     """(rule code, problem) for each week rule a moved run breaks that the week didn't already break.
 
     `before` and `after` are the plan week's planned and done items (`{date, week, session_type, title}`) before
     and after the move, plus two days either side so three runs in a row count across the week's edges. `split` is the plan's WeeklySplit. The edge days never move, so their weeks' problems drop out.
+    `week1_split` (a mid-week start's short week 1, `weekly_split.first_week_split`) holds plan week 1 instead.
     """
+    def split_problems(week: int, items: list[dict]) -> list[str]:
+        week_split = _split_for_week(week, split, week1_split)
+        return _weekly_split_problems(f"week {week}", [item for item in items if item["week"] == week],
+                                      week_split.run_days, week_split.strength_days, full=False)
+
     def problems(items: list[dict]) -> list[tuple[str, str]]:
         weeks = sorted({item["week"] for item in items})
         return ([("one_per_date", p) for p in _one_per_date_problems(items)]
                 + [("hard_sessions", p) for p in _hard_session_problems(items)]
                 + [("three_in_a_row", p) for p in _three_runs_in_a_row_problems(items)]
                 + [("strength_next_to_run", p) for p in _strength_next_to_run_problems(items)]
-                + [("split", p) for week in weeks for p in _weekly_split_problems(
-                    f"week {week}", [item for item in items if item["week"] == week],
-                    split.run_days, split.strength_days, full=False)])
+                + [("split", p) for week in weeks for p in split_problems(week, items)])
 
     already = problems(before)
     return [problem for problem in problems(after) if problem not in already]

@@ -254,3 +254,31 @@ def test_a_moved_key_run_missed_again_moves_again_within_its_week_until_none_is_
                                 (user_id,))
     assert [(row["scheduled_date"], row["status"]) for row in statuses] == [
         ("2026-11-27", "missed"), ("2026-11-28", "missed"), ("2026-11-29", "missed")]
+
+
+# The week of Mon 16 to Sun 22 Nov with Wed done, a done run she added Thu and a long run Sun: 3 run days. Friday's
+# intervals are missed; Saturday is the only day left. A Wednesday start's short week 1 holds 3 of the plan's 4 run
+# days (`first_week_split`), so a 4th is over its share; a Monday start's full week 1 takes it, and so does week 2
+# of a plan that started on a Wednesday the week before (only week 1 is short).
+@pytest.mark.parametrize("start_date, first_day, action, to_date", [
+    ("2026-11-16", "2026-11-18", "no_day", None),
+    ("2026-11-16", "2026-11-16", "moved", "2026-11-21"),
+    ("2026-11-09", "2026-11-11", "moved", "2026-11-21"),  # [A1]
+], ids=["wednesday_start_holds_its_share", "monday_start_takes_a_fourth_run", "week_2_of_a_wednesday_start_is_full"])
+def test_a_missed_key_run_in_a_short_week_1_is_held_to_its_share_of_run_days(backend_db, start_date, first_day, action,
+                                                                              to_date):
+    from backend.missed_run_moves import handle_missed_run
+
+    database, backend_name, _, _ = backend_db
+    friday = date(2026, 11, 20)
+    user_id, _ = seed_user_with_plan(
+        database, dict(EASY_30, day="2026-11-18", status="done"),
+        dict(EASY_30, day="2026-11-19", status="done", title="Added run", plan_id=None),
+        dict(INTERVALS_30, day=friday.isoformat(), workout_id="today", status="missed"),
+        dict(LONG_RUN, day="2026-11-22"), start_date=start_date, first_day=first_day)
+    comparison = DayComparison([WorkoutOutcome("today", "Intervals", "missed", None, 30, None, None)], [])
+
+    outcome = handle_missed_run(database, user_id, friday, comparison, [], CALM_RECOVERY, None, _ten_pm(friday))
+
+    assert (outcome.action, outcome.to_date and outcome.to_date.isoformat()) == (action, to_date), backend_name
+    assert _moved_copy_days(database) == ([to_date] if to_date else [])

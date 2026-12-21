@@ -1061,7 +1061,10 @@ plus each missing run at its shortest run's whole running minutes). Plan lists o
 moved runs, the coach and new strength days never land before the first day (a strength-days change gives week 1
 only its share); a pause before it shifts runs from it; a pace change before a mid-week start or in its week 1
 re-plans from week 2, rising from week 1 as a full week (`full_week_minutes`). The goal-date estimate counts a short week 1 as a full
-week (a guide only).
+week (a guide only). `check_new_plan` works week 1's share out from the goal's first day (its stored
+`first_week_split` is for the prompt only); run moves (`week_rules`, app and nightly) hold week 1 to that share; "This
+is too much" and a check-in's restart weeks count a short week 1's total as a full week (`is_short_week_1`), their
+longest-run caps as planned.
 With no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit) from week 1's Monday, at most 26.
 `progression` sets how fast it ramps (`habit`: +5% a week, 10% under 60 min, every 3rd week a hold, the long run
 +5 min a week; `balanced`, the default, and `goal_date`: the 10% rule) and `max_run_min` caps every run (blank: no
@@ -1387,8 +1390,13 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 - **Resume** (`--from` defaults to tomorrow; today or earlier is refused, as the run would
   be missed tonight without being on the watch): every `planned` run of the plan dated on
   or after `paused_on` moves later by the plan days paused (resume day − the later of `paused_on`
-  and `start_date`): days off before the plan starts don't count, and a pause that ends before
-  it starts moves nothing (the plan is active again with its `pause` row).
+  and her first day): days off before the plan starts don't count, and a pause that ends before
+  it starts moves nothing (the plan is active again with its `pause` row). A mid-week start
+  (`first_day` after `start_date`) paused before its first day moves `first_day` to the resume
+  day and `start_date` to that day's Monday, in the same save, so week 1 (its short share,
+  `firstPlanDay`, the added-run limits) is the week the moved runs are in. Keeping `start_date`
+  would leave week 1 empty and hold it to the short share while the runs' real week got the full
+  split. A Monday start keeps both.
   Replace, don't edit: old rows become `replaced`, new rows carry one `pause` adjustment
   (`used_ai` 0). Weekdays shift with the move; rounding up to whole weeks would keep them
   but could start on a rest day. The plan is `active` again, and COROS is synced. All or
