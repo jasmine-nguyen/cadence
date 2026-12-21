@@ -26,7 +26,7 @@ from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_da
 from backend.planned_workouts import (
     fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_start, plan_week_upsert,
     planner_workout_insert, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
-    WEEK_BASELINE_KEYS, is_short_week_1, read_week_baseline, replace_all_or_fail,
+    WEEK_BASELINE_KEYS, read_week_baseline, replace_all_or_fail,
 )
 from backend.plan_validation import RULE_REACH_DAYS, run_whole_minutes
 from backend.strength_days import strength_clash_guard, strength_rule_items
@@ -179,8 +179,7 @@ def _read_this_week(database: Database, user_id: str, plan: dict, replan_from: d
     (`full_week_minutes`), as the new plan's week 2 rose from it, so re-planning week 2 never shrinks it."""
     start = date.fromisoformat(plan["start_date"])
     measured = start if replan_from == start else replan_from - timedelta(days=7)
-    return read_week_baseline(database, user_id, plan, measured, replan_from,
-                              as_full_week=is_short_week_1(plan, measured))
+    return read_week_baseline(database, user_id, plan, measured, replan_from)
 
 
 def _goal_estimate(database: Database, plan: dict, this_week_run_min: int, replan_from: date,

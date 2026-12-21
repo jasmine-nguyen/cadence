@@ -32,7 +32,7 @@ from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import plan_week_and_count
 from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
-from backend.planned_workouts import first_day_sql, read_active_plan
+from backend.planned_workouts import first_day_sql, is_short_week_1, read_active_plan
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
 from backend.user_time_zone import user_zone
@@ -153,11 +153,11 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     # and week 1 (`start_date`) its Monday, so week 1's share and the added-run limits follow the moved runs.
     # A Monday start keeps both (it may not change).
     start = date.fromisoformat(plan["start_date"])
-    moved_start = plan_first > start and paused_on < plan_first and shift > 0
+    moved_start = is_short_week_1(plan, start) and paused_on < plan_first and shift > 0
     if moved_start:
         plan_first += timedelta(days=shift)
         start = plan_monday(plan_first)
-    now =utc_stamp(datetime.now(timezone.utc))
+    now = utc_stamp(datetime.now(timezone.utc))
     adjustment_id = str(uuid.uuid4())
     shifted, new_days = shift_planned_workouts_statements(
         database, user_id, plan["id"], plan["paused_on"], shift, adjustment_id, now) if shift else ([], [])
@@ -167,8 +167,8 @@ def resume_plan(database: Database, user_id: str, today: date, first_day: date) 
     statements = [
         ("UPDATE plans SET status = 'active', paused_on = NULL, paused_until = NULL,"
          " start_date = COALESCE(?, start_date), first_day = COALESCE(?, first_day)"
-         " WHERE id = ? AND status = 'paused' AND paused_on = ?",
-         (start.isoformat() if moved_start else None, plan_first.isoformat() if moved_start else None,
+         " WHERE id = ? AND status = 'paused' AND paused_on = ?",  # an older plan's NULL first day stays NULL
+         (*((start.isoformat(), plan_first.isoformat()) if moved_start else (None, None)),
           plan["id"], plan["paused_on"])),
         guarded_adjustment_insert(  # app_edit: this command stands in for the app's button
             adjustment_id, user_id, plan["id"], "app_edit", "pause", reason, False, now, 1),

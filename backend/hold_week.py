@@ -20,7 +20,6 @@ from backend.db import Database
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import earliest_change_day
 from backend.planned_workouts import (
-    full_week_minutes,
     is_short_week_1,
     level_rows,
     parse_steps,
@@ -60,9 +59,8 @@ def hold_caps(week_rows: list[dict], full_week_run_days: int | None = None) -> t
     start's short week 1) the running minutes count as a full week of that many run days (`full_week_minutes`);
     the longest run stays as planned."""
     levels = [whole_minutes(row) for row in level_rows(week_rows)]
-    week_total = (full_week_minutes([run.running for run in levels], full_week_run_days) if full_week_run_days
-                  else week_level_of(levels)["week_total_run_min"])
-    return week_total, max((run.running for run in levels), default=0)
+    return (week_level_of(levels, full_week_run_days)["week_total_run_min"],
+            max((run.running for run in levels), default=0))
 
 
 def hold_to_level(runs: list[dict], changeable_ids: set[str], cap_week: int, cap_run: int,
@@ -153,15 +151,15 @@ def hold_next_week(database: Database, user_id: str, now: datetime) -> dict:
     if code := hold_refusal(start, today, plan_last_day(plan["start_date"], plan["weeks_total"], plan["last_run_day"])):
         raise HoldWeekError(code)
     next_monday = next_plan_week_start(start, today)
+    this_monday = next_monday - timedelta(weeks=1)
 
     week_start = next_monday.isoformat()
-    rows = read_plan_workouts(database, user_id, plan["id"], (next_monday - timedelta(weeks=1)).isoformat(),
+    rows = read_plan_workouts(database, user_id, plan["id"], this_monday.isoformat(),
                               (next_monday + timedelta(days=6)).isoformat(), with_moved_copy=True)
     this_week = [row for row in rows if row["scheduled_date"] < week_start]
     next_week = [row for row in rows if row["scheduled_date"] >= week_start]
     earliest = earliest_change_day(now, today).isoformat()
     changeable = {row["id"] for row in next_week if row["scheduled_date"] >= earliest}
-    this_monday = next_monday - timedelta(weeks=1)
     hold = plan_hold(this_week, next_week, changeable,
                      plan["days_per_week"] if is_short_week_1(plan, this_monday) else None)
     result = {"weekStart": week_start, "shortened": len(hold["shortened"]),

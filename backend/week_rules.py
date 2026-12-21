@@ -23,13 +23,13 @@ class WeekRules:
 
     `held`: the week's planned and done runs, plus two days either side (three runs in a row and leg days across the
     edges); `strength`: the plan's strength days over the same days as the week rules' items (what a coach save's
-    `strength_clash_guard` sees); `split`: the plan's weekly split; `first_day`: the plan's first day (a mid-week
-    start holds its short week 1 to `weekly_split.first_week_split`)."""
+    `strength_clash_guard` sees); `split`: the plan's weekly split; `week1_split`: week 1's (`first_week_split`: a
+    mid-week start's short week 1 holds its own share)."""
     start: date
     held: list[dict]
     strength: list[dict]
     split: WeeklySplit | None
-    first_day: date
+    week1_split: WeeklySplit | None
 
     def broken_by_moves(self, moves: dict[str, date]) -> str | None:
         """The code of the first week rule moving held runs (`moves`: workout id → new day) newly breaks, or None."""
@@ -50,8 +50,7 @@ class WeekRules:
                     for row in self.held] + self.strength
 
         after = items(moves) + [item(row, day) for row, day in added]
-        week1 = first_week_split(self.split, self.first_day) if self.split else None
-        broken = check_reschedule(items({}), after, self.split, week1)
+        broken = check_reschedule(items({}), after, self.split, self.week1_split)
         return broken[0][0] if broken else None
 
 
@@ -66,4 +65,4 @@ def read_week_rules(database: Database, user_id: str, plan_id: str, start: date,
     last = (monday + timedelta(days=6 + RULE_REACH_DAYS)).isoformat()
     held = [row for row in read_held_workouts(database, user_id, first, last) if row["id"] not in exclude_ids]
     return WeekRules(start, held, strength_rule_items(database, user_id, plan_id, start, first, last), split,
-                     first_day)
+                     first_week_split(split, first_day) if split else None)
