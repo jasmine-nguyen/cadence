@@ -1,4 +1,4 @@
-name: Release nightly job
+name: Release backend
 
 # PRs get a comment previewing what they would change in AWS (nothing changes).
 # Every push to main that touches infra/ or backend/ releases infra/main to AWS
