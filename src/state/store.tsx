@@ -396,6 +396,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const beginNextPlan = useCallback((goal: GoalType) => {
     setOnboarding((prev) => ({
       ...prev,
+      replacePlan: false,
       step: 3,
       // Keep profile, background and run/strength days; the old target date has passed.
       goal: { ...prev.goal, type: goal, targetDate: undefined },
@@ -406,6 +407,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setPlan({ ...seedPlan, goalType: goal });
     setTodayState('planned');
     setCelebrationSeen(false);
+    setOnboarding((o) => ({ ...o, replacePlan: false }));
   }, []);
 
   const value = useMemo<Store>(

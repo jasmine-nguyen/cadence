@@ -214,6 +214,18 @@ test("a fresh onboarding sends no profile numbers, no target date, 0 strength da
   });
 });
 
+// A replace asked for by Plan's New plan is spent once the new plan is built, and the plan-complete screen's next plan
+// never replaces: a stale flag can't make a later build replace a plan by accident.
+test.each([
+  ["a built plan", () => store.activateNewPlan("5k")],
+  ["the plan-complete screen's next plan", () => store.beginNextPlan("10k")],
+])("%s clears the replace-plan flag", async (_when, clearFlag) => {
+  await renderStore();
+  act(() => store.setOnboarding((o) => ({ ...o, replacePlan: true })));
+  act(clearFlag);
+  expect(store.onboarding.replacePlan).toBe(false);
+});
+
 test("[A5] signing out while /me is still on its way keeps the settings cleared", async () => {
   await renderStore();
   const reply = pending<Me>();

@@ -25,7 +25,8 @@ const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncin
  * "3+" is already 3. Her goal date (null: the goal's default length); the strength days she chose (0 if unset) and
  * their session length (30 min if unset); `runsOnly` (no Speediance login) sends 0 strength days but keeps her choice
  * in the store, so connecting Speediance later in onboarding brings it back; her start day (today until step 3's
- * estimate sets one, so the server starts on the earliest day; null is older apps' first-Monday rule). Also `POST /plan/estimate`'s body.
+ * estimate sets one, so the server starts on the earliest day; null is older apps' first-Monday rule); `replacePlan`
+ * only when started from Plan's New plan. Also `POST /plan/estimate`'s body.
  */
 export function planGenerationRequest(onboarding: OnboardingState, runsOnly = false): PlanGenerationStart {
   const { profile, background, goal } = onboarding;
@@ -55,6 +56,8 @@ export function planGenerationRequest(onboarding: OnboardingState, runsOnly = fa
       targetDate: goal.targetDate ?? null,
       // Not set yet (step 3 left before its estimate loaded): today, which the server moves up to the earliest day.
       startDate: goal.startDate ?? isoDate(new Date()),
+      // Only from Plan's New plan; left out otherwise, so no other build replaces a plan.
+      ...(onboarding.replacePlan ? { replacePlan: true } : {}),
     },
   };
 }

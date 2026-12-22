@@ -801,6 +801,8 @@ export interface PlanGenerationStart {
     /** Her first day (ISO; the server moves one that's become too early up to the earliest); null: the first Monday. */
     startDate: string | null;
     strengthSessionMinutes: number;
+    /** Only true from Plan's New plan: replace her current plan once the new one is saved (else a current plan is 409). */
+    replacePlan?: boolean;
   };
 }
 

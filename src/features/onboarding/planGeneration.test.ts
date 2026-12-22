@@ -103,6 +103,19 @@ test('planGenerationRequest for a runs-only build sends 0 strength days', () => 
   expect(planGenerationRequest(onboarding).goal.strengthDays).toBe(2);
 });
 
+// Only a build started from Plan's New plan asks the server to replace her current plan; onboarding started anywhere
+// else (Today's Create your plan, the plan-complete screen, older answers) never sends it, so it can't replace by accident.
+test.each([
+  ['started from Plan', true, true],
+  ['started elsewhere (flag cleared)', false, undefined],
+  ['older answers (no flag)', undefined, undefined],
+])('planGenerationRequest %s sends replacePlan %p', (_case, flag, expected) => {
+  const answers = { ...onboarding, ...(flag === undefined ? {} : { replacePlan: flag }) } as OnboardingState;
+  const goal = planGenerationRequest(answers).goal as Record<string, unknown>;
+  if (expected) expect(goal.replacePlan).toBe(true);
+  else expect('replacePlan' in goal).toBe(false);
+});
+
 // [A1] With no start day set yet (step 3 left before its estimate loaded, or the estimate failed), the build still
 // asks for the earliest day: a day no later than today, which the server moves up to the earliest. Null is older
 // apps' first-Monday rule, which leaves a Sunday-evening build with an empty week.

@@ -463,9 +463,12 @@ On the Duo outer screen and another iPhone, Plan's week view with runs still to 
 4. [ ] **Still works after.** After each of those, a fresh long-press, drag and lift still moves a run, and a tap on a run you added still opens it.
 5. [ ] **Swipes and taps.** A swipe on the week list scrolls; a tap on a past strength day asks Mark done.
 
-## Replacing a plan from the app (server)
+## Replacing a plan from the app
 
-Checked once the app's "New plan" pill ships (its own checks are added then).
+On Jas's phone (not checked in the Simulator: Metro wasn't running from the build's checkout).
 
-1. [ ] **Old plans pile-up.** On main, against prod: `python -m backend.plan_cleanup --user-id <her id>` lists only replaced or finished plans she never trained on (dates, statuses and counts only); `--apply` removes them, and a second `--apply` says `0 old plans removed`.
-2. [ ] **The watch follows.** After a replace, the build's sync leaves only the new plan's `Cadence · ` runs on the watch for tomorrow plus 6 days.
+1. [ ] **The pill fits.** On the Duo outer screen and another iPhone, Plan (active, then paused) shows a grey New plan pill last among the header pills, the same size as Pace, clear of the time badge.
+2. [ ] **Replace an active plan.** New plan → the confirm says the plan stays in her history or is deleted → Start a new plan opens onboarding with her answers filled in → the build ends on Today with the new plan; Plan shows only the new plan's weeks.
+3. [ ] **Replace a paused plan.** The same from a paused plan: the new plan is active, the paused one gone or retired.
+4. [ ] **Old plans pile-up.** On main, against prod: `python -m backend.plan_cleanup --user-id <her id>` lists only replaced or finished plans she never trained on (dates, statuses and counts only); `--apply` removes them, and a second `--apply` says `0 old plans removed`.
+5. [ ] **The watch follows.** After a replace, the build's sync leaves only the new plan's `Cadence · ` runs on the watch for tomorrow plus 6 days.

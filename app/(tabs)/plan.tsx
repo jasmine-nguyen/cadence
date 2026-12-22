@@ -66,7 +66,7 @@ export default function Plan() {
   const headerTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   const wide = useWideScreen();
-  const { settings } = useStore();
+  const { settings, setOnboarding } = useStore();
   const result = useServerData(fetchPlan);
   const { pause, resume, busy } = usePlanPause(result.reload);
   const { data } = result;
@@ -257,6 +257,30 @@ export default function Plan() {
                 />
               </>
             ) : null}
+            {view ? (
+              <HeaderPill
+                label="New plan"
+                muted
+                disabled={false}
+                onPress={() =>
+                  // The server keeps or deletes the old plan at the save, so one message covers both.
+                  Alert.alert(
+                    'Start a new plan?',
+                    "Your current plan ends once the new one is built. If you've done any session in it, it stays in your history; if not, it's deleted. Your done runs stay.",
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Start a new plan',
+                        onPress: () => {
+                          setOnboarding((o) => ({ ...o, replacePlan: true }));
+                          router.push('/onboarding');
+                        },
+                      },
+                    ],
+                  )
+                }
+              />
+            ) : null}
           </View>
         </View>
 
@@ -327,17 +351,22 @@ export default function Plan() {
   );
 }
 
-/** A gold pill in the Plan header (Pause, pace, Strength days): filled while `on`. */
+/**
+ * A gold pill in the Plan header (Pause, pace, Strength days): filled while `on`. `muted`: grey text and border
+ * (New plan), same shape and size, for a less everyday action.
+ */
 function HeaderPill({
   label,
   icon,
   on = false,
+  muted = false,
   disabled,
   onPress,
 }: {
   label: string;
   icon?: React.ReactNode;
   on?: boolean;
+  muted?: boolean;
   disabled: boolean;
   onPress: () => void;
 }) {
@@ -347,10 +376,10 @@ function HeaderPill({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
-      style={[styles.pill, on ? styles.pillOn : styles.pillOff]}
+      style={[styles.pill, muted ? styles.pillMuted : on ? styles.pillOn : styles.pillOff]}
     >
       {icon}
-      <Text variant="meta" weight="600" color="gold">
+      <Text variant="meta" weight="600" color={muted ? 'textSecondary' : 'gold'}>
         {label}
       </Text>
     </Pressable>
@@ -854,6 +883,7 @@ const styles = StyleSheet.create({
   pills: { alignItems: 'flex-end', gap: 8 },
   pillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
   pillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
+  pillMuted: { borderWidth: 1, borderColor: colors.stroke },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },
   statsWide: { marginTop: 0, width: 380 },
   tabsRow: { paddingTop: 16, ...centredColumn(contentWidth.page) },
