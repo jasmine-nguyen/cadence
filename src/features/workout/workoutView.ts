@@ -98,7 +98,7 @@ export function workoutViewFromSeed(): WorkoutView {
     statusNote: null,
     watchHint: true,
     skipWatchNote: null,
-    blocks: w.blocks,
+    blocks: seedWorkoutSteps.map((block, i) => blockFromReply(block, i, 'km')),
     guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
     weather: w.weather,
   };

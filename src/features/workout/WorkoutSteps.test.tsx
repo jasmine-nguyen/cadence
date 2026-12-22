@@ -28,6 +28,6 @@ describe('StepBlock', () => {
       );
     });
     const texts = tree.root.findAll((n) => typeof n.type === 'string' && typeof n.props.children === 'string');
-    expect(texts.map((n) => n.props.children)).toEqual(['Repeat 8 times', ...lines]); // no RUN/WALK: the name says it
+    expect(texts.map((n) => n.props.children)).toEqual(['Repeat 8 times', ...lines]);
   });
 });

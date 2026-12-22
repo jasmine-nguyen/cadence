@@ -48,35 +48,10 @@ export const seedWorkout: Workout = {
     summary: '13° & cloudy at 6pm · good to go',
     detail: '0% rain — no need to reschedule',
   },
-  blocks: [
-    {
-      index: 1,
-      header: 'warmup',
-      title: 'Warm-Up',
-      steps: [{ label: '5 min walking warm-up', kind: 'walk' }],
-    },
-    {
-      index: 2,
-      header: 'repeat',
-      repeat: 2,
-      steps: [
-        { label: '250m', detail: 'conversational', kind: 'run' },
-        { label: '60s walking', kind: 'walk' },
-        { label: '750m', detail: 'conversational', kind: 'run' },
-        { label: '90s walking', kind: 'walk' },
-      ],
-    },
-    {
-      index: 3,
-      header: 'plain',
-      dimmed: true,
-      steps: [{ label: '5 min walking cool-down', kind: 'walk' }],
-    },
-  ],
 };
 
 /** The seed run's watch steps in the server's shape (`GET /today`'s `workout.blocks`), so the dev preview builds
- * its target line and tips the way a real run does. */
+ * its target line, tips and run page steps the way a real run does. */
 const seedRun = (distanceM: number) =>
   ({ kind: 'run', effort: 'easy', durationS: null, distanceM, hrLow: 122, hrHigh: 137 }) as const;
 const seedWalk = (durationS: number) => ({ kind: 'walk', effort: 'easy', durationS, hrLow: null, hrHigh: null }) as const;
@@ -193,7 +168,6 @@ export const seedGoalWorkout: Workout = {
   distanceLabel: '5km',
   durationLabel: '~45 min',
   why: 'Goal day. Start slower than feels right and keep it conversational — finishing is the win.',
-  blocks: [],
 };
 
 /** Goal-session result stats. */

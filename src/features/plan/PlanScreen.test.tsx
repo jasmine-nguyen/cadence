@@ -5,6 +5,7 @@ import type { PlanReply } from '@/api/server';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { advanceTimers } from '@/test-support/hooks';
 import { ReplyDay, restDay as rest } from '@/test-support/planReply';
+import { textIn } from '@/test-support/rendered';
 import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
@@ -289,30 +290,66 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(inDragMode(tree)).toBe(false);
   });
 
-  it.each([
-    // [Monday's run status, what a tap on it opens]: a done run opens what she ran (Activities), as Today does.
-    ['upcoming', { pathname: '/workout', params: { id: MON_RUN } }],
-    ['today', { pathname: '/workout', params: { id: MON_RUN } }],
-    ['missed', { pathname: '/workout', params: { id: MON_RUN } }],
-    ['skipped', { pathname: '/workout', params: { id: MON_RUN } }],
-    ['done', `/activity/${MON_RUN}`],
-  ] as const)('a tap on a %s plan run opens %p, and a tap on a rest day opens nothing', async (status, opened) => {
+  /** The new plan with Monday changed. */
+  const withMonday = (monday: Partial<ReplyDay>): PlanReply => {
     const reply = newPlanReply();
-    reply.weeks[0].days[0] = { ...reply.weeks[0].days[0], status } as ReplyDay;
-    const { tree, list } = await renderPlan(reply);
+    reply.weeks[0].days[0] = { ...reply.weeks[0].days[0], ...monday } as ReplyDay;
+    return reply;
+  };
 
-    let y = pressRow(list, 0);
+  // Which page each kind of day opens is `dayTap`'s (dayTap.test.ts); here, that the tap reaches it.
+  it.each([
+    ['upcoming', { pathname: '/workout', params: { id: MON_RUN } }],
+    ['done', `/activity/${MON_RUN}`],
+  ] as const)('a tap on a plan run that is %s opens %p, without starting a drag', async (status, opened) => {
+    const { tree, list } = await renderPlan(withMonday({ status }));
+    const y = pressRow(list, 0);
     act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith(opened);
     await waitPastLongPress();
     expect(inDragMode(tree)).toBe(false);
+  });
 
-    mockPush.mockClear();
-    y = pressRow(list, 1, 3); // Tuesday: a rest day
-    act(() => list.props.onResponderRelease(touchEvent(y, false, 4)));
+  it('a tap on a rest day opens nothing', async () => {
+    const { list } = await renderPlan();
+    const y = pressRow(list, 1);
+    act(() => list.props.onResponderRelease(touchEvent(y, false, 2)));
     await waitPastLongPress();
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('a tap on a past strength day asks to mark it done, opening nothing', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      const strength = { id: 's-mon', title: 'Legs', status: 'past', canMarkDone: true, exercises: [] };
+      const { list } = await renderPlan(withMonday({ strength } as unknown as Partial<ReplyDay>));
+      const y = pressRow(list, 0);
+      act(() => list.props.onResponderRelease(touchEvent(y, false, 2)));
+      expect(alert).toHaveBeenCalledWith('Mark Legs done?', undefined, expect.anything());
+      expect(mockPush).not.toHaveBeenCalled();
+    } finally {
+      alert.mockRestore();
+    }
+  });
+
+  // Back from the run page: Plan reloads on focus (`useServerData`), and the week she was on stays.
+  it('a reload after a skip shows the run skipped, still on the week she chose', async () => {
+    const twoWeeks = (status: ReplyDay['status']): PlanReply => {
+      const reply = newPlanReply();
+      const days = [{ ...walkRun('w-week-2', '2026-12-28'), title: 'Week 2 run', status }, rest('2026-12-29')];
+      reply.weeks.push({ ...reply.weeks[0], number: 2, days } as PlanReply['weeks'][number]);
+      return reply;
+    };
+    const tree = await mountPlan(twoWeeks('upcoming'));
+    act(() => tree.root.findAll((n) => n.props.label === 'Week 2' && n.props.onPress)[0].props.onPress());
+    expect(textIn(tree.root)).toContain('Week 2 run');
+    expect(textIn(tree.root)).not.toContain('skipped');
+
+    mockReply = twoWeeks('skipped');
+    await act(async () => tree.update(<Plan />));
+    expect(textIn(tree.root)).toContain('Week 2 run');
+    expect(textIn(tree.root)).toContain('skipped');
   });
 
   // [A1] A long press that picks a plan run up and lifts where it started is a drag, not a tap: nothing opens.
