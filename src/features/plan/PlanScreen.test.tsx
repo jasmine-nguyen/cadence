@@ -315,6 +315,17 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  // [A1] A long press that picks a plan run up and lifts where it started is a drag, not a tap: nothing opens.
+  it('a long press on a plan run lifted in place ends the drag, saving and opening nothing', async () => {
+    const { tree, list } = await renderPlan();
+    await longPressMondayTitle(tree, list);
+    act(() => list.props.onResponderRelease(touchEvent(ROW_H / 2, false, 3)));
+    await flush();
+    expect(inDragMode(tree)).toBe(false);
+    expect(mockMoveRun).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
   it('a drag dropped on a run she added ends, saving and opening nothing', async () => {
     const { tree, list } = await renderPlan();
     await longPressMondayTitle(tree, list);

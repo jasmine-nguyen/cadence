@@ -1,5 +1,6 @@
 import type { WorkoutDetailReply } from '@/api/server';
 import { workoutViewFromReply } from '@/features/workout/workoutView';
+import { walkRunBlocks } from '@/test-support/workoutSteps';
 
 const walk = (durationS: number) => ({ kind: 'walk' as const, effort: 'easy', durationS, hrLow: 90, hrHigh: 120 });
 
@@ -114,23 +115,19 @@ describe('workoutViewFromReply', () => {
 describe('workoutViewFromReply step rows', () => {
   // Each step reads like a watch's step card: its name (effort + kind), its length and its heart-rate band.
   it.each([
-    ['with her heart-rate values', true, '90–120 bpm', '100–135 bpm'],
+    ['with her heart-rate values', true, '90–120 bpm', '122–137 bpm'],
     ['without her heart-rate values', false, undefined, undefined],
   ] as const)('a walk/run with a repeat names each step %s', (_case, withHr, walkBand, runBand) => {
-    const noHr = (block: WorkoutDetailReply['blocks'][number]) => ({
-      ...block,
-      steps: block.steps.map((s) => ({ ...s, hrLow: null, hrHigh: null })),
-    });
-    const view = workoutViewFromReply({ ...reply, blocks: withHr ? reply.blocks : reply.blocks.map(noHr) }, 'km');
+    const view = workoutViewFromReply({ ...reply, blocks: walkRunBlocks(withHr) }, 'km');
     expect(view.blocks.map((b) => b.steps)).toEqual([
       [{ name: 'Easy walk', label: '5 min', detail: walkBand, kind: 'walk' }],
       [
-        { name: 'Easy run', label: '2 min 30 s', detail: runBand, kind: 'run' },
-        { name: 'Easy walk', label: '1 min', detail: walkBand, kind: 'walk' },
+        { name: 'Easy run', label: '1 min', detail: runBand, kind: 'run' },
+        { name: 'Easy walk', label: '2 min', detail: walkBand, kind: 'walk' },
       ],
-      [{ name: 'Easy walk', label: '30 s', detail: walkBand, kind: 'walk' }],
+      [{ name: 'Easy walk', label: '5 min', detail: walkBand, kind: 'walk' }],
     ]);
-    expect(view.blocks[1]).toMatchObject({ header: 'repeat', repeat: 2 });
+    expect(view.blocks[1]).toMatchObject({ header: 'repeat', repeat: 8 });
   });
 
   // [A6] A step Cadence didn't name (no effort) or with no heart-rate band still reads cleanly, and so does a long one.
