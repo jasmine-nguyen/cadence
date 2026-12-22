@@ -112,14 +112,21 @@ async function flush() {
   });
 }
 
-async function renderPlan() {
-  mockReply = newPlanReply();
+// Every native view measures at the top of the window, the list's rows ROW_H tall from there.
+const measureAtTop = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 466, 600);
+
+/** Plan on screen with `reply` as GET /plan's. */
+async function mountPlan(reply: PlanReply) {
+  mockReply = reply;
   let tree!: TestRenderer.ReactTestRenderer;
-  // Every native view measures at the top of the window, the list's rows ROW_H tall from there.
-  const measureAtTop = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 466, 600);
   await act(async () => {
     tree = TestRenderer.create(<Plan />, { createNodeMock: () => ({ measureInWindow: measureAtTop, scrollTo: () => {} }) });
   });
+  return tree;
+}
+
+async function renderPlan() {
+  const tree = await mountPlan(newPlanReply());
   // React Native's test stand-ins never answer a measure: answer every one (the screen measures the list, its
   // scroll view and the week's frame when a long press starts a drag).
   tree.root
@@ -302,15 +309,6 @@ describe("Plan week view's drag-to-reschedule", () => {
 describe("Plan header's New plan button", () => {
   const NEW_PLAN = 'New plan';
 
-  async function renderReply(reply: PlanReply) {
-    mockReply = reply;
-    let tree!: TestRenderer.ReactTestRenderer;
-    await act(async () => {
-      tree = TestRenderer.create(<Plan />, { createNodeMock: () => ({ measureInWindow: () => {}, scrollTo: () => {} }) });
-    });
-    return tree;
-  }
-
   /** The New plan pill's label (its text component) and button (its nearest pressable ancestor); null if absent. */
   function newPlanPill(tree: TestRenderer.ReactTestRenderer) {
     const labels = tree.root.findAll(
@@ -332,7 +330,7 @@ describe("Plan header's New plan button", () => {
     ['an active plan', newPlanReply],
     ['a paused plan', pausedReply],
   ])('shows a muted grey New plan pill on %s', async (_case, reply) => {
-    const tree = await renderReply(reply());
+    const tree = await mountPlan(reply());
     const pill = newPlanPill(tree);
     expect(pill).not.toBeNull();
     // Muted: the secondary text colour, not the gold of Pace and Strength.
@@ -342,7 +340,7 @@ describe("Plan header's New plan button", () => {
   it('confirming starts onboarding asking to replace the plan; cancelling does nothing', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     try {
-      const tree = await renderReply(newPlanReply());
+      const tree = await mountPlan(newPlanReply());
       act(() => newPlanPill(tree)!.button.props.onPress());
       expect(alert).toHaveBeenCalledTimes(1);
       const [, message, buttons] = alert.mock.calls[0];

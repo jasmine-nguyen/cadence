@@ -112,8 +112,8 @@ test.each([
 ])('planGenerationRequest %s sends replacePlan %p', (_case, flag, expected) => {
   const answers = { ...onboarding, ...(flag === undefined ? {} : { replacePlan: flag }) } as OnboardingState;
   const goal = planGenerationRequest(answers).goal as Record<string, unknown>;
-  if (expected) expect(goal.replacePlan).toBe(true);
-  else expect('replacePlan' in goal).toBe(false);
+  expect(goal.replacePlan).toBe(expected);
+  expect('replacePlan' in goal).toBe(expected === true);
 });
 
 // [A1] With no start day set yet (step 3 left before its estimate loaded, or the estimate failed), the build still

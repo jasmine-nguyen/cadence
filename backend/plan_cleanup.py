@@ -16,10 +16,10 @@ from backend.db import Database, backend_name, connect
 from backend.planned_workouts import first_day_sql
 from backend.secrets import get_secrets
 
-# Whether the plan (both `?` are its id) has a done session. Read inside each statement, so the keep-or-remove choice
-# is made in the batch's own transaction.
-HAS_DONE_SESSION_SQL = ("(EXISTS (SELECT 1 FROM workouts WHERE plan_id = ? AND status = 'done')"
-                        " OR EXISTS (SELECT 1 FROM strength_workouts WHERE plan_id = ? AND status = 'done'))")
+# Whether the plan (each `{p}` is its id) has a done session. Read inside each statement, so the keep-or-remove
+# choice is made in the batch's own transaction.
+HAS_DONE_SESSION_SQL = ("(EXISTS (SELECT 1 FROM workouts WHERE plan_id = {p} AND status = 'done')"
+                        " OR EXISTS (SELECT 1 FROM strength_workouts WHERE plan_id = {p} AND status = 'done'))")
 
 # Every row that belongs to a plan (each `{p}` is its id), in an order the foreign keys allow: rows that point at a
 # plan's workouts, strength days or adjustments go before them, the plan last.
@@ -31,8 +31,6 @@ _REMOVE_SQL = [
     # Defensive: a row outside the plan never points at its adjustments today, but one would block their delete.
     "UPDATE workouts SET adjustment_id = NULL WHERE adjustment_id IN (SELECT id FROM adjustments WHERE plan_id = {p})"
     " AND (plan_id IS NULL OR plan_id != {p})",
-    "UPDATE pace_changes SET adjustment_id = NULL"
-    " WHERE adjustment_id IN (SELECT id FROM adjustments WHERE plan_id = {p})",
     "DELETE FROM workouts WHERE plan_id = {p}",
     "DELETE FROM check_ins WHERE plan_id = {p}",
     "DELETE FROM adjustments WHERE plan_id = {p}",
@@ -50,8 +48,8 @@ _RETIRE_SQL = [
 
 def _with_done_check(sql: str, plan_id: str, keep: bool) -> tuple[str, tuple]:
     """`sql` run only when the plan has a done session (`keep`) or has none."""
-    return (f"{sql.format(p='?')} AND {'' if keep else 'NOT '}{HAS_DONE_SESSION_SQL}",
-            (plan_id,) * sql.count("{p}") + (plan_id, plan_id))
+    guarded = f"{sql} AND {'' if keep else 'NOT '}{HAS_DONE_SESSION_SQL}"
+    return guarded.format(p="?"), (plan_id,) * guarded.count("{p}")
 
 
 def remove_plan_statements(plan_id: str) -> list[tuple[str, tuple]]:
@@ -74,7 +72,7 @@ def read_unused_old_plans(database: Database, user_id: str) -> list[dict]:
         " (SELECT COUNT(*) FROM workouts w WHERE w.plan_id = p.id) AS runs,"
         " (SELECT COUNT(*) FROM strength_workouts s WHERE s.plan_id = p.id) AS strength_days"
         " FROM plans p WHERE p.user_id = ? AND p.status IN ('replaced', 'finished')"
-        f" AND NOT {HAS_DONE_SESSION_SQL.replace('?', 'p.id')} ORDER BY p.start_date, p.id",
+        f" AND NOT {HAS_DONE_SESSION_SQL.format(p='p.id')} ORDER BY p.start_date, p.id",
         (user_id,))
 
 

@@ -53,7 +53,7 @@ from backend.plan_validation import (
     valid_run_cap,
 )
 from backend.planned_workouts import (
-    fail_batch_if_exists, finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan,
+    fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan,
 )
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
@@ -240,39 +240,38 @@ class PlanChangedError(PlanGenerationError):
     """The plan a build replaces is no longer her current plan as it was when the build started."""
 
 
-def _replaced_plan(current: dict | None) -> dict | None:
-    """The {id, status} a replace build stores and later checks against, from `read_current_plan`'s row."""
+# `check_no_current_plan`'s `allowed` for the app's replace request: whichever plan is current at the check.
+ANY_CURRENT_PLAN = "any current plan"
+
+
+def _current_plan_key(database: Database, user_id: str) -> dict | None:
+    """Her current plan's {id, status} (what a replace build stores and checks against), or None."""
+    current = read_current_plan(database, user_id)
     return {"id": current["id"], "status": current["status"]} if current else None
 
 
 def _raise_if_plan_changed(current: dict | None, replaces: dict) -> None:
-    """PlanChangedError unless `current` (her current plan now) is still the plan `replaces` names, with its status."""
-    if _replaced_plan(current) != replaces:
+    """PlanChangedError unless `current` ({id, status} now) is still the plan `replaces` names, with its status."""
+    if current != replaces:
         raise PlanChangedError("the current plan changed while building; nothing was saved")
 
 
 def check_no_current_plan(database: Database, user_id: str, first_day: str, today: date,
-                          replaces: dict | None = None, replace_current: bool = False) -> dict | None:
+                          allowed: dict | str | None = None) -> dict | None:
     """Refuse before the paid call when saving would clash with a plan already in the database. An active plan that's
     over (`finish_past_plan`) is marked finished first, so it doesn't block her next goal.
 
-    `replace_current` (the app asked to replace her plan) lets her current plan through and returns its {id, status}
-    (None: no current plan, a normal build). `replaces` (that {id, status}, stored when the build started) lets that
-    plan through, but only while it's still current with that status (else PlanChangedError); returns `replaces`, or
-    None when it has since finished (`finish_past_plan`, here or in the nightly check), so the build goes on as a
-    normal one."""
+    `allowed` lets one current plan through, for a build that replaces it: ANY_CURRENT_PLAN (the app asked to replace
+    her plan), or the {id, status} the build stored at its start, only while still current with that status (else
+    PlanChangedError). Returns the current plan's {id, status}, or None when there's none (a normal build, also when
+    the plan to replace has since finished)."""
     finish_past_plan(database, user_id, today)
-    current = read_current_plan(database, user_id)
-    if replace_current:
-        replaces = _replaced_plan(current)
-    elif replaces is not None:
-        if current is None and database.execute("SELECT 1 FROM plans WHERE id = ? AND status = 'finished'",
-                                                (replaces["id"],)):
-            replaces = None
-        else:
-            _raise_if_plan_changed(current, replaces)
-    elif current:
-        raise PlanGenerationError("a plan already exists (active or paused); nothing was asked or saved")
+    current = _current_plan_key(database, user_id)
+    if current is not None:
+        if allowed is None:
+            raise PlanGenerationError("a plan already exists (active or paused); nothing was asked or saved")
+        if allowed != ANY_CURRENT_PLAN:
+            _raise_if_plan_changed(current, allowed)
     # A plan finished or replaced by hand can leave planned runs; the one-run-a-day index would fail the save.
     if database.execute(
         "SELECT w.id FROM workouts w JOIN plans p ON p.id = w.plan_id WHERE w.user_id = ? AND w.status = 'planned'"
@@ -286,7 +285,7 @@ def check_no_current_plan(database: Database, user_id: str, first_day: str, toda
         (user_id, first_day),
     ):
         raise PlanGenerationError("an old plan still has planned strength days; nothing was asked or saved")
-    return replaces
+    return current
 
 
 def read_held_before_start(database: Database, user_id: str, first_day: str, today: date,
@@ -334,9 +333,9 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     statements = []
     if replaces is not None:  # before the inserts: the one-plan, one-run-a-day and one-strength-day indexes
         old_id = replaces["id"]
-        statements += [fail_batch_if_exists(
-            user_id, old_id, "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM plans WHERE id = ? AND user_id = ?"
-            " AND status = ?)", (old_id, user_id, replaces["status"])), *retire_or_remove_statements(old_id)]
+        statements += [fail_batch_unless_exists(
+            user_id, old_id, "SELECT 1 FROM plans WHERE id = ? AND user_id = ? AND status = ?",
+            (old_id, user_id, replaces["status"])), *retire_or_remove_statements(old_id)]
     statements += [(
         "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week,"
         " strength_session_minutes, status, start_date, weeks_total, rationale, created_at, progression, max_run_min,"
@@ -358,7 +357,7 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
         database.batch(statements)  # one transaction on both back ends: a failure saves nothing
     except (sqlite3.IntegrityError, TursoSqlError):
         if replaces is not None:  # the guard failed (or an index did, as the plan changed): say why
-            _raise_if_plan_changed(read_current_plan(database, user_id), replaces)
+            _raise_if_plan_changed(_current_plan_key(database, user_id), replaces)
         raise
     return plan_id, len(runs), len(strength)
 
