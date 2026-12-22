@@ -1,5 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import { Alert } from 'react-native';
 import type { PlanReply } from '@/api/server';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { advanceTimers } from '@/test-support/hooks';
@@ -33,8 +34,13 @@ jest.mock('@/api/useServerData', () => ({
   ...jest.requireActual('@/api/useServerData'),
   useServerData: () => ({ data: mockReply, error: null, reload: () => {} }),
 }));
+const mockSetReplacePlan = jest.fn();
 jest.mock('@/state/store', () => ({
-  useStore: () => ({ settings: require('@/state/data').seedSettings, signOut: async () => {} }),
+  useStore: () => ({
+    settings: require('@/state/data').seedSettings,
+    signOut: async () => {},
+    setReplacePlan: mockSetReplacePlan,
+  }),
 }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ pause: jest.fn(), resume: jest.fn(), busy: false }) }));
 jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ hold: jest.fn(), confirm: jest.fn(), busy: false }) }));
@@ -106,14 +112,21 @@ async function flush() {
   });
 }
 
-async function renderPlan() {
-  mockReply = newPlanReply();
+// Every native view measures at the top of the window, the list's rows ROW_H tall from there.
+const measureAtTop = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 466, 600);
+
+/** Plan on screen with `reply` as GET /plan's. */
+async function mountPlan(reply: PlanReply) {
+  mockReply = reply;
   let tree!: TestRenderer.ReactTestRenderer;
-  // Every native view measures at the top of the window, the list's rows ROW_H tall from there.
-  const measureAtTop = (cb: (x: number, y: number, w: number, h: number) => void) => cb(0, 0, 466, 600);
   await act(async () => {
     tree = TestRenderer.create(<Plan />, { createNodeMock: () => ({ measureInWindow: measureAtTop, scrollTo: () => {} }) });
   });
+  return tree;
+}
+
+async function renderPlan() {
+  const tree = await mountPlan(newPlanReply());
   // React Native's test stand-ins never answer a measure: answer every one (the screen measures the list, its
   // scroll view and the week's frame when a long press starts a drag).
   tree.root
@@ -290,6 +303,64 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(inDragMode(tree)).toBe(false);
     expect(mockMoveRun).not.toHaveBeenCalled();
     expect(mockPush).not.toHaveBeenCalled();
+  });
+});
+
+describe("Plan header's New plan button", () => {
+  const NEW_PLAN = 'New plan';
+
+  /** The New plan pill's label (its text component) and button (its nearest pressable ancestor); null if absent. */
+  function newPlanPill(tree: TestRenderer.ReactTestRenderer) {
+    const labels = tree.root.findAll(
+      (n) => typeof n.type !== 'string' && n.props.children === NEW_PLAN && 'color' in n.props,
+    );
+    if (labels.length === 0) return null;
+    let button = labels[0].parent;
+    while (button && typeof button.props.onPress !== 'function') button = button.parent;
+    return { label: labels[0], button: button! };
+  }
+
+  const pausedReply = (): PlanReply => ({ ...newPlanReply(), status: 'paused', pausedOn: '2026-12-20' }) as PlanReply;
+
+  beforeEach(() => {
+    mockSetReplacePlan.mockClear();
+  });
+
+  it.each([
+    ['an active plan', newPlanReply],
+    ['a paused plan', pausedReply],
+  ])('shows a muted grey New plan pill on %s', async (_case, reply) => {
+    const tree = await mountPlan(reply());
+    const pill = newPlanPill(tree);
+    expect(pill).not.toBeNull();
+    // Muted: the secondary text colour, not the gold of Pace and Strength.
+    expect(pill!.label.props.color).toBe('textSecondary');
+  });
+
+  it('confirming starts onboarding asking to replace the plan; cancelling does nothing', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      const tree = await mountPlan(newPlanReply());
+      act(() => newPlanPill(tree)!.button.props.onPress());
+      expect(alert).toHaveBeenCalledTimes(1);
+      const [, message, buttons] = alert.mock.calls[0];
+      // The confirm says what happens to the old plan: kept in her history if she did a session in it, else deleted.
+      expect(message).toMatch(/history/i);
+      expect(message).toMatch(/deleted/i);
+
+      const cancel = buttons!.find((b) => b.style === 'cancel' || /cancel/i.test(b.text ?? ''));
+      act(() => cancel?.onPress?.());
+      expect(mockSetReplacePlan).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+
+      const confirm = buttons!.find((b) => b !== cancel && typeof b.onPress === 'function')!;
+      act(() => confirm.onPress!());
+      expect(mockSetReplacePlan).toHaveBeenCalledTimes(1);
+      expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
+      expect(mockPush).toHaveBeenCalledWith('/onboarding');
+    } finally {
+      alert.mockRestore();
+    }
   });
 });
 

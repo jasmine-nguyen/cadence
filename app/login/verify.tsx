@@ -26,7 +26,7 @@ export default function Verify() {
   const router = useRouter();
   const { purpose } = useLocalSearchParams<{ purpose?: 'signup' | 'reset' }>();
   const reset = purpose === 'reset';
-  const { auth, setAuth, logIn, checkAccount } = useStore();
+  const { auth, setAuth, logIn, checkAccount, setReplacePlan } = useStore();
   const { email, pendingPassword } = auth;
 
   const [code, setCode] = useState('');
@@ -73,6 +73,7 @@ export default function Verify() {
         // Her first /me creates her account on the server, which saving her logins in step 4 needs.
         void checkAccount({ untilOnline: true });
       }
+      setReplacePlan(false); // a new sign-up's first plan never replaces one
       router.replace('/onboarding');
     } catch (e) {
       showError(e);

@@ -214,6 +214,32 @@ test("a fresh onboarding sends no profile numbers, no target date, 0 strength da
   });
 });
 
+// A replace asked for by Plan's New plan is spent once the new plan is built, and the plan-complete screen's next plan
+// never replaces: a stale flag can't make a later build replace a plan by accident.
+test.each([
+  ["a built plan", () => store.activateNewPlan("5k")],
+  ["the plan-complete screen's next plan", () => store.beginNextPlan("10k")],
+])("%s clears the replace-plan flag", async (_when, clearFlag) => {
+  await renderStore();
+  act(() => store.setReplacePlan(true));
+  act(clearFlag);
+  expect(store.onboarding.replacePlan).toBe(false);
+});
+
+// [A2] Plan's New plan sets the flag, then a /me reply lands (a start-up retry, or the re-read after a save): her
+// answers refresh but the flag stays, so the build still replaces her plan instead of a 409 "plan exists".
+test("a /me reply after New plan keeps the replace-plan flag", async () => {
+  await renderStore();
+  act(() => store.setReplacePlan(true));
+  mockFetchMe.mockResolvedValueOnce(meReply({ age: 41 }));
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
+  await act(async () => store.checkAccount());
+  expect(store.onboarding.profile.age).toBe(41);
+  expect(store.onboarding.replacePlan).toBe(true);
+});
+
 test("[A5] signing out while /me is still on its way keeps the settings cleared", async () => {
   await renderStore();
   const reply = pending<Me>();

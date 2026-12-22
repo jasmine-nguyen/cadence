@@ -1170,6 +1170,44 @@ problem's text, the goal or any health data. To see where a build's time went, r
 the `/aws/lambda/cadence-plan-generation` log group in CloudWatch around the build
 (`aws logs tail /aws/lambda/cadence-plan-generation --since 1h`).
 
+#### Replacing her plan (`plan_cleanup.py`)
+
+A build is refused (409 `plan exists`) while she has an active or paused plan,
+unless the request says `goal.replacePlan: true` (exactly true: older apps never
+replace by accident). Then the API stores that plan's id and status in the run's
+`goal_json` (never sent to Claude) and the old plan runs on until the new one is
+saved. The save is one batch: a guard that fails it if the old plan is no longer
+current with that status (paused, resumed, finished, replaced meanwhile), then
+`retire_or_remove_statements`, then the new plan's rows. Each statement checks for
+a done session inside the transaction:
+
+- **A done session** (a done run with its `plan_id`, or a done strength day): kept,
+  retired. The plan and its planned runs and strength days become `replaced`; done,
+  missed and skipped rows, ratings, notes, week names and adjustments stay.
+- **None**: removed with every row that belongs to it (feedback, strength pushes,
+  strength days, pace changes, workouts of any status, check-ins, adjustments, week
+  names, its builds, the plan). Added runs (`plan_id` NULL) are never touched.
+
+A run done today isn't a done session until the 22:00 check saves it: a replace
+earlier that day can remove the old plan, and that night's check saves today's run
+as a run outside the plan. If the old plan changed meanwhile, nothing is saved, the
+run ends `failed` (the app's usual "Nothing was changed" screen) and only the log
+says `failed (the current plan changed while building)`. A plan `finish_past_plan`
+ends at the build's check is left finished and the build goes on as a normal one.
+The build's own sync after the save takes the old runs off the watch; a GM2 workout
+already sent stays on the machine. The command (`python -m backend.plan_generation`)
+still refuses with a current plan.
+
+Old plans she never trained on, from before this or left finished, are removed with
+the same statements:
+
+```sh
+python -m backend.plan_cleanup --user-id <id>          # lists her replaced/finished plans with nothing done
+python -m backend.plan_cleanup --user-id <id> --apply  # removes them (one batch each; safe to rerun)
+```
+
+It prints dates, statuses and counts only.
+
 #### Goal-date estimate (`goal_date_estimate.py`)
 
 `POST /plan/estimate` takes the build's body (`profile` optional) and replies

@@ -109,6 +109,8 @@ interface Store {
 
   setTodayState: (s: TodayState) => void;
   markCelebrationSeen: () => void;
+  /** Whether the next build replaces her current plan: true only from Plan's New plan, false from every other way in. */
+  setReplacePlan: (replacePlan: boolean) => void;
   /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
   beginNextPlan: (goal: GoalType) => void;
   /** A newly generated plan becomes the active one (seeded until CAD-48). */
@@ -393,9 +395,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const markCelebrationSeen = useCallback(() => setCelebrationSeen(true), []);
 
+  // Unchanged (the usual case for false) keeps the same state, so no store reader re-renders.
+  const setReplacePlan = useCallback(
+    (replacePlan: boolean) =>
+      setOnboarding((o) => (Boolean(o.replacePlan) === replacePlan ? o : { ...o, replacePlan })),
+    [],
+  );
+
   const beginNextPlan = useCallback((goal: GoalType) => {
     setOnboarding((prev) => ({
       ...prev,
+      replacePlan: false,
       step: 3,
       // Keep profile, background and run/strength days; the old target date has passed.
       goal: { ...prev.goal, type: goal, targetDate: undefined },
@@ -406,7 +416,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setPlan({ ...seedPlan, goalType: goal });
     setTodayState('planned');
     setCelebrationSeen(false);
-  }, []);
+    setReplacePlan(false);
+  }, [setReplacePlan]);
 
   const value = useMemo<Store>(
     () => ({
@@ -429,6 +440,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       logIn,
       setTodayState,
       markCelebrationSeen,
+      setReplacePlan,
       beginNextPlan,
       activateNewPlan,
       saveSettings,
@@ -451,6 +463,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       checkAccount,
       logIn,
       markCelebrationSeen,
+      setReplacePlan,
       beginNextPlan,
       activateNewPlan,
       saveSettings,
