@@ -811,15 +811,13 @@ def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuse
             database.execute(f"UPDATE plans SET {column} = ? WHERE id = ?", (value, plan_id))
 
 
-def test_creating_the_strength_push_history_copies_every_send_and_keeps_it_when_its_plan_is_removed(
-        backend_db, tmp_path):
-    from backend.plan_cleanup import remove_plan_statements
+def test_creating_the_strength_push_history_copies_every_send(backend_db, tmp_path):
     from tests.support.core_rows import strength_push_rows, strength_workout_row
 
     database = backend_db[0]
     _apply_migrations_before(database, tmp_path, "0032_create_strength_push_history.sql")
     user_id, plan_id, day_id = _new_id(), _new_id(), _new_id()
-    push = strength_push_rows(user_id, day_id, "2026-11-20")[0]  # the pushes row alone, as before the history
+    push, _ = strength_push_rows(user_id, day_id, "2026-11-20")  # the pushes row alone, as before the history
     database.batch([_user(user_id), _plan(plan_id, user_id),
                     strength_workout_row(user_id, plan_id, day="2026-11-20", strength_id=day_id), push])
 
@@ -828,9 +826,6 @@ def test_creating_the_strength_push_history_copies_every_send_and_keeps_it_when_
     columns = "id, user_id, scheduled_date, name, plan_hash, version, status, created_at"
     copied = database.execute(f"SELECT {columns} FROM strength_push_history")
     assert copied == database.execute(f"SELECT {columns} FROM strength_pushes") and len(copied) == 1
-    database.batch(remove_plan_statements(plan_id))  # nothing done: the plan and its pushes row go
-    assert database.execute("SELECT id FROM strength_pushes") == []
-    assert database.execute(f"SELECT {columns} FROM strength_push_history") == copied
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):

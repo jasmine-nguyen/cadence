@@ -1356,7 +1356,8 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
             *strength_push_rows(user_id, replaced_id, "2026-11-26"),
         ]
     elif sent_from == "deleted_plan":
-        statements.append(strength_push_rows(user_id, replaced_id, "2026-11-26")[1])  # the history row alone
+        _, history = strength_push_rows(user_id, replaced_id, "2026-11-26")
+        statements.append(history)  # the history row alone
     database.batch(statements)
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
 

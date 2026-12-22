@@ -144,6 +144,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         if error.exit_code in NOTHING_CREATED_EXITS:
             database.batch(_paired_writes("DELETE FROM {table} WHERE id = ?", (push_id,)))
         else:
+            # Written out, not `_paired_writes`: the error text is kept in strength_pushes only.
             database.batch([("UPDATE strength_pushes SET status = 'failed', error = ? WHERE id = ?",
                              (str(error), push_id)),
                             ("UPDATE strength_push_history SET status = 'failed' WHERE id = ?", (push_id,))])

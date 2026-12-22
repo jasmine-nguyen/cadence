@@ -170,15 +170,15 @@ def paired_sends(database, user_id, columns):
 
 def strength_push_rows(user_id, strength_workout_id, day, status="sent"):
     """The day's workout (version 1) sent to the GM2 the evening before, as the nightly push records it: a
-    strength_pushes row and its strength_push_history copy (same id)."""
+    (strength_pushes row, its strength_push_history copy with the same id)."""
     push_id, name, created_at = new_id(), f"Cadence · {day} · Legs", f"{day}T00:00:00+00:00"
-    return [
+    return (
         ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
          " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
          (push_id, user_id, strength_workout_id, day, name, status, created_at)),
         ("INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
          " created_at) VALUES (?, ?, ?, ?, 'hash', 1, ?, ?)", (push_id, user_id, day, name, status, created_at)),
-    ]
+    )
 
 
 def saved_strength_workout_rows(user_id, plan_id, upper_core=True, workout=None):

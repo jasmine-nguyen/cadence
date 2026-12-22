@@ -16,7 +16,7 @@ from backend import speediance_client
 from backend.coros_client import MELBOURNE
 from backend.nightly_failure_reasons import Reason, alarm_message, reason_for
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
-from tests.support.core_rows import paired_sends, seed_user_with_plan, strength_workout_row
+from tests.support.core_rows import paired_sends, plan_row, seed_user_with_plan, strength_workout_row
 from tests.support.database import RacingDatabase
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
@@ -132,10 +132,17 @@ def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_
     assert _pushes(database, user_id) == []
 
 
-def _her_plan_with_a_strength_day(database, day="2026-12-06", status="planned", plan_status="active", focus="legs"):
+def _her_plan_and_strength_day(database, day="2026-12-06", status="planned", plan_status="active", focus="legs",
+                               strength_id="day"):
+    """Her (user id, plan id): a plan from Mon 30 Nov with one strength day and her shortlist."""
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", status=plan_status)
-    save_shortlist_and_strength_day(database, user_id, plan_id, day, focus=focus, status=status, strength_id="day")
-    return user_id
+    save_shortlist_and_strength_day(database, user_id, plan_id, day, focus=focus, status=status,
+                                    strength_id=strength_id)
+    return user_id, plan_id
+
+
+def _her_plan_with_a_strength_day(database, **kwargs):
+    return _her_plan_and_strength_day(database, **kwargs)[0]
 
 
 @pytest.mark.parametrize("day, status, plan_status", [
@@ -451,12 +458,10 @@ def test_a_failed_database_read_while_checking_the_machine_never_fails_the_night
 def test_a_send_from_a_removed_plan_still_counts_for_a_new_plans_day_on_that_date(
         backend_db, monkeypatch, tmp_path, changed):
     from backend.plan_cleanup import remove_plan_statements
-    from tests.support.core_rows import plan_row
 
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
-    user_id, old_plan = seed_user_with_plan(database, start_date="2026-11-30")
-    save_shortlist_and_strength_day(database, user_id, old_plan, "2026-12-06", strength_id="old-day")
+    user_id, old_plan = _her_plan_and_strength_day(database, strength_id="old-day")
     cli = FakeSpeedianceCli(stdout="null", read_cwd=True)
     assert f"sent {NAME}" in push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
 

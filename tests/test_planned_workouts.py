@@ -15,7 +15,8 @@ import pytest
 from backend import db
 from backend.planned_workouts import (
     guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_plan_workouts, read_skipped_workouts,
-    read_week_baseline, WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail, save_app_change, week_level,
+    read_taken_days, read_week_baseline, WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail,
+    save_app_change, week_level,
 )
 from tests.support.database import CountingDatabase
 from tests.support.core_rows import adjustment_row, new_id, plan_row, seed_user_with_plan, user_row, workout_row
@@ -463,8 +464,6 @@ def test_a_moved_copys_eased_row_follows_when_rows_were_saved_not_the_order_they
 # A skipped or missed run holds its day only while its plan is her current one (active or paused): a replaced plan's
 # leftover skipped day never blocks a move on the new plan.
 def test_only_the_current_plans_skipped_and_missed_days_are_taken(backend_db):
-    from backend.planned_workouts import read_taken_days
-
     database = backend_db[0]
     user_id, current_plan = seed_user_with_plan(
         database, {"day": "2026-11-25", "status": "skipped"}, {"day": "2026-11-26", "status": "missed"},

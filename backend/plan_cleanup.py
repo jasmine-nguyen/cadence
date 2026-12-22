@@ -13,6 +13,7 @@ them. A dry run by default; safe to rerun. Prints no health data.
 """
 
 import argparse
+import re
 
 from backend.db import Database, backend_name, connect
 from backend.planned_workouts import first_day_sql
@@ -44,21 +45,22 @@ _REMOVE_SQL = [
     "DELETE FROM plans WHERE id = {p}",
 ]
 
-# Each `?` is the new plan's first day: skipped days from then on are let go with the planned ones.
+# Each `{d}` is the new plan's first day: skipped days from then on are let go with the planned ones.
 _RETIRE_SQL = [
     "UPDATE workouts SET status = 'replaced' WHERE plan_id = {p}"
-    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= ?))",
+    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= {d}))",
     "UPDATE strength_workouts SET status = 'replaced' WHERE plan_id = {p}"
-    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= ?))",
+    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= {d}))",
     "UPDATE plans SET status = 'replaced' WHERE id = {p}",
 ]
 
 
 def _with_done_check(sql: str, plan_id: str, keep: bool, day: str | None = None) -> tuple[str, tuple]:
-    """`sql` run only when the plan has a done session (`keep`) or has none. Each of its own `?` (all after its `{p}`s)
-    is `day`."""
-    return (f"{sql.format(p='?')} AND {'' if keep else 'NOT '}{HAS_DONE_SESSION_SQL}",
-            (plan_id,) * sql.count("{p}") + (day,) * sql.count("?") + (plan_id, plan_id))
+    """`sql` run only when the plan has a done session (`keep`) or has none. Each `{p}` is the plan's id, each `{d}`
+    `day`."""
+    values = {"p": plan_id, "d": day}
+    return (f"{sql.format(p='?', d='?')} AND {'' if keep else 'NOT '}{HAS_DONE_SESSION_SQL}",
+            tuple(values[name] for name in re.findall(r"\{([pd])\}", sql)) + (plan_id, plan_id))
 
 
 def remove_plan_statements(plan_id: str) -> list[tuple[str, tuple]]:
