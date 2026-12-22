@@ -30,6 +30,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 import math
+import sqlite3
 import sys
 import time
 import uuid
@@ -44,13 +45,16 @@ from backend.account_logins import user_credentials
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import cli_failures, resolve_user_id
 from backend.coros_client import MELBOURNE, CorosSession
-from backend.db import Database, backend_name, connect
+from backend.db import Database, TursoSqlError, backend_name, connect
+from backend.plan_cleanup import retire_or_remove_statements
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.plan_validation import (
     DEFAULT_PROGRESSION, PROGRESSIONS, RULE_REACH_DAYS, RUN_CAP_MIN_RANGE, goal_first_day, strength_focus,
     valid_run_cap,
 )
-from backend.planned_workouts import finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan
+from backend.planned_workouts import (
+    fail_batch_if_exists, finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan,
+)
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
     copy_workouts_statement, needs_workout_where, plan_session_minutes_sql, strength_day_insert,
@@ -232,11 +236,27 @@ class PlanGenerationError(ValueError):
     """A fixed message: the plan can't be saved, so nothing was asked or saved."""
 
 
-def check_no_current_plan(database: Database, user_id: str, first_day: str, today: date) -> None:
+class PlanChangedError(PlanGenerationError):
+    """The plan a build replaces is no longer her current plan as it was when the build started."""
+
+
+def check_no_current_plan(database: Database, user_id: str, first_day: str, today: date,
+                          replaces: dict | None = None) -> dict | None:
     """Refuse before the paid call when saving would clash with a plan already in the database. An active plan that's
-    over (`finish_past_plan`) is marked finished first, so it doesn't block her next goal."""
+    over (`finish_past_plan`) is marked finished first, so it doesn't block her next goal.
+
+    `replaces` ({id, status}: the current plan when the app asked to replace it) lets that plan through, but only
+    while it's still current with that status (else PlanChangedError). Returns `replaces`, or None when there's
+    nothing left to replace: `finish_past_plan` has just finished it, so the build goes on as a normal one."""
     finish_past_plan(database, user_id, today)
-    if read_current_plan(database, user_id):
+    current = read_current_plan(database, user_id)
+    if replaces is not None:
+        if current is None and database.execute("SELECT 1 FROM plans WHERE id = ? AND status = 'finished'",
+                                                (replaces["id"],)):
+            replaces = None
+        elif current is None or (current["id"], current["status"]) != (replaces["id"], replaces["status"]):
+            raise PlanChangedError("the current plan changed while building; nothing was saved")
+    elif current:
         raise PlanGenerationError("a plan already exists (active or paused); nothing was asked or saved")
     # A plan finished or replaced by hand can leave planned runs; the one-run-a-day index would fail the save.
     if database.execute(
@@ -251,6 +271,7 @@ def check_no_current_plan(database: Database, user_id: str, first_day: str, toda
         (user_id, first_day),
     ):
         raise PlanGenerationError("an old plan still has planned strength days; nothing was asked or saved")
+    return replaces
 
 
 def read_held_before_start(database: Database, user_id: str, first_day: str, today: date,
@@ -284,14 +305,24 @@ def read_held_before_start(database: Database, user_id: str, first_day: str, tod
     return runs + strength
 
 
-def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime) -> tuple[str, int, int]:
+def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: datetime,
+              replaces: dict | None = None) -> tuple[str, int, int]:
     """Save a checked plan, its weeks, its runs and its strength days in one transaction.
     Returns (plan id, runs saved, strength days saved).
 
     Strength days go in `strength_workouts` (workouts.type has no strength) with their focus and no exercises yet.
+    With `replaces` ({id, status}), the same transaction first retires or removes that plan
+    (`plan_cleanup.retire_or_remove_statements`), and saves nothing (PlanChangedError) if it's no longer the plan
+    with that status.
     """
     plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
-    statements = [(
+    statements = []
+    if replaces is not None:  # before the inserts: the one-plan, one-run-a-day and one-strength-day indexes
+        old_id = replaces["id"]
+        statements += [fail_batch_if_exists(
+            user_id, old_id, "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM plans WHERE id = ? AND user_id = ?"
+            " AND status = ?)", (old_id, user_id, replaces["status"])), *retire_or_remove_statements(old_id)]
+    statements += [(
         "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week,"
         " strength_session_minutes, status, start_date, weeks_total, rationale, created_at, progression, max_run_min,"
         " first_day) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
@@ -308,7 +339,14 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     strength = [workout for workout in plan["workouts"] if workout["session_type"] == "strength"]
     statements += [strength_day_insert(user_id, plan_id, workout["date"], strength_focus(workout["title"]),
                                        workout["title"], workout["why_today"], created_at) for workout in strength]
-    database.batch(statements)  # one transaction on both back ends: a failure saves nothing
+    try:
+        database.batch(statements)  # one transaction on both back ends: a failure saves nothing
+    except (sqlite3.IntegrityError, TursoSqlError):
+        current = read_current_plan(database, user_id)
+        if replaces is not None and (current is None or (current["id"], current["status"])
+                                     != (replaces["id"], replaces["status"])):
+            raise PlanChangedError("the current plan changed while building; nothing was saved") from None
+        raise
     return plan_id, len(runs), len(strength)
 
 
@@ -451,9 +489,10 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
         print(f"{label}: not running or already claimed; nothing was asked", file=sys.stderr)
         return
     user_id, goal = found
+    replaces = goal.pop("replaces_plan", None)  # the plan this build replaces: never sent to the planner
     try:
         with _timed(label, "checks and COROS read"):
-            check_no_current_plan(database, user_id, goal_first_day(goal), today)
+            replaces = check_no_current_plan(database, user_id, goal_first_day(goal), today, replaces)
             secrets = user_credentials(database, secrets, user_id)  # her stored logins, never the secret's
             coros = CorosSession(secrets)  # one sign-in for today's runs and the sync
             goal = dict(goal, held_before_start=read_held_before_start(database, user_id, goal_first_day(goal), today,
@@ -468,7 +507,11 @@ def run_generation(database: Database, secrets: dict, run_id: str, today: date, 
             return
         plan_generation_runs.set_step(database, run_id, "scheduling", now())
         with _timed(label, "save"):
-            plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], now())
+            plan_id, saved, strength_saved = save_plan(database, user_id, goal, result["plan"], now(), replaces)
+    except PlanChangedError:  # the app shows its usual failure: the reason is in this log only
+        plan_generation_runs.finish_run(database, run_id, "failed", now())
+        print(f"{label}: failed (the current plan changed while building); nothing was saved", file=sys.stderr)
+        return
     except Exception as error:  # the type only: a message could quote her goal
         plan_generation_runs.finish_run(database, run_id, "failed", now())
         print(f"{label}: failed ({type(error).__name__}); nothing was saved", file=sys.stderr)

@@ -462,3 +462,10 @@ On the Duo outer screen and another iPhone, Plan's week view with runs still to 
 3. [ ] **Safety nets.** Mid-drag, with a second finger tap the header; then, in another drag, switch tab; then, in another, swipe home: each time drag mode is gone (on return) and nothing moved.
 4. [ ] **Still works after.** After each of those, a fresh long-press, drag and lift still moves a run, and a tap on a run you added still opens it.
 5. [ ] **Swipes and taps.** A swipe on the week list scrolls; a tap on a past strength day asks Mark done.
+
+## Replacing a plan from the app (server)
+
+Checked once the app's "New plan" pill ships (its own checks are added then).
+
+1. [ ] **Old plans pile-up.** On main, against prod: `python -m backend.plan_cleanup --user-id <her id>` lists only replaced or finished plans she never trained on (dates, statuses and counts only); `--apply` removes them, and a second `--apply` says `0 old plans removed`.
+2. [ ] **The watch follows.** After a replace, the build's sync leaves only the new plan's `Cadence · ` runs on the watch for tomorrow plus 6 days.

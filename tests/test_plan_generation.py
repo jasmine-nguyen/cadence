@@ -1772,3 +1772,167 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
     err = capsys.readouterr().err
     assert ("today's COROS runs unread (ConnectionError)" in err) == (today_activity == "read fails")
     assert "COROS is down" not in err
+
+
+# Starting a new plan from the app replaces her current one (active or paused) in the new plan's own save. An old plan
+# with a done session is kept, retired: its plan and its planned runs and strength days become `replaced`, and every
+# other row (done, missed and skipped runs, ratings, week names, adjustments...) stays. One with nothing done is
+# removed with every row that belongs to it. Her added runs and another person's plan are never touched.
+@pytest.mark.parametrize("old_status, done", [("active", True), ("paused", False)],
+                         ids=["with_a_done_run_is_retired", "with_nothing_done_is_removed"])
+def test_a_build_started_to_replace_her_plan_retires_or_removes_the_old_plan_as_it_saves_the_new_one(
+        backend_db, monkeypatch, old_status, done):
+    from backend import app_api
+    from backend.app_api import handle_request
+    from tests.support.login_claims import login_claims
+    from tests.support.plan_history import plan_with_history_rows, rows_of_plan
+
+    database, backend_name, _, _ = backend_db
+    db.apply_migrations(database)
+    built_at = datetime(2026, 11, 18, 0, 0, tzinfo=timezone.utc)  # Wed 11:00 Melbourne: the new plan starts Mon 23rd
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(built_at))
+    monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(built_at))
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+    email, user_id = "jas@example.test", new_id()
+    invited = frozenset({email})
+    assert handle_request(database, "GET", "/me", login_claims(user_id, email), None, invited).status == 200
+    store_login(database, user_id, "coros", STORED_COROS)
+    old_plan, other_user, other_plan, added_run = new_id(), new_id(), new_id(), new_id()
+    database.batch([
+        *plan_with_history_rows(user_id, old_plan, status=old_status, done=done),
+        workout_row(user_id, None, day="2026-11-26", title="Added run", workout_id=added_run),
+        user_row(other_user),
+        *plan_with_history_rows(other_user, other_plan, done=False),
+    ])
+    before = rows_of_plan(database, old_plan)
+    other_before = rows_of_plan(database, other_plan)
+    started = []
+
+    def post(goal_changes):
+        body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **goal_changes}}
+        return handle_request(database, "POST", "/plan/generate", login_claims(user_id, email), body, invited,
+                              start_plan_generation=started.append)
+
+    refused = post({"replacePlan": False})  # anything but true is an older app: the plan stays
+    assert (refused.status, refused.body, started) == (409, {"error": "plan exists"}, []), backend_name
+    accepted = post({"replacePlan": True})
+    assert accepted.status == 202 and started == [accepted.body["id"]]
+    assert rows_of_plan(database, old_plan) == before  # the old plan runs on until the new one is saved
+
+    plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), accepted.body["id"], date(2026, 11, 18),
+                                   client=FakeClient(text=json.dumps(sample_plan())))
+
+    [run] = database.execute("SELECT status, plan_id FROM plan_generation_runs WHERE id = ?", (accepted.body["id"],))
+    assert run["status"] == "done"
+    assert database.execute("SELECT id, status FROM plans WHERE user_id = ? AND status IN ('active', 'paused')",
+                            (user_id,)) == [{"id": run["plan_id"], "status": "active"}]
+    assert len(database.execute("SELECT id FROM workouts WHERE plan_id = ? AND status = 'planned'",
+                                (run["plan_id"],))) == 40
+    if done:
+        retired = {table: (sorted("replaced" if status == "planned" else status for status in statuses)
+                           if isinstance(statuses, list) else statuses)
+                   for table, statuses in before.items()}
+        retired["plans"] = ["replaced"]
+        assert rows_of_plan(database, old_plan) == retired
+    else:
+        assert rows_of_plan(database, old_plan) == {}  # nothing left anywhere that belongs to it
+    assert database.execute("SELECT plan_id, status FROM workouts WHERE id = ?", (added_run,)) == [
+        {"plan_id": None, "status": "planned"}]
+    assert rows_of_plan(database, other_plan) == other_before
+
+
+def _start_replacing_build(database, old_plan_rows, old_plan, old_status):
+    """Her user with a COROS login, her old plan (`old_plan_rows`) and a build started to replace it, as the app's
+    build request with `replacePlan` stores it. Returns (user id, run id)."""
+    from backend import plan_generation_runs
+
+    user_id = _seed_user(database)
+    store_login(database, user_id, "coros", STORED_COROS)
+    database.batch(old_plan_rows(user_id))
+    goal = dict(sample_goal(), replaces_plan={"id": old_plan, "status": old_status})
+    return user_id, plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+
+
+def _set_plan_status(status):
+    return lambda database, plan_id: database.execute("UPDATE plans SET status = ? WHERE id = ?", (status, plan_id))
+
+
+# A build replacing her plan that fails, or whose old plan was paused, resumed or finished while the coach answered,
+# saves nothing: the old plan stays exactly as it then was, the run ends failed (the app's usual failure screen) and
+# only the log says the plan changed.
+@pytest.mark.parametrize("old_status, during, reply, logged", [
+    ("active", None, "{not json", "failed (planner malformed)"),
+    ("active", _set_plan_status("paused"), json.dumps(sample_plan()), "the current plan changed while building"),
+    ("paused", _set_plan_status("active"), json.dumps(sample_plan()), "the current plan changed while building"),
+    ("active", _set_plan_status("finished"), json.dumps(sample_plan()), "the current plan changed while building"),
+], ids=["planner_fails", "paused_meanwhile", "resumed_meanwhile", "finished_meanwhile"])
+def test_run_generation_replacing_her_plan_saves_nothing_when_it_fails_or_the_old_plan_changed_meanwhile(
+        backend_db, monkeypatch, capsys, old_status, during, reply, logged):
+    from tests.support.plan_history import plan_with_history_rows, rows_of_plan
+
+    database = backend_db[0]
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+    old_plan = new_id()
+    user_id, run_id = _start_replacing_build(
+        database, lambda user: plan_with_history_rows(user, old_plan, status=old_status, done=False),
+        old_plan, old_status)
+    seen = {}
+
+    def meanwhile():
+        if during:
+            during(database, old_plan)
+        seen["old"] = rows_of_plan(database, old_plan)
+
+    plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), run_id, date(2026, 11, 18),
+                                   client=RunsDuringCall(meanwhile, reply))
+
+    assert database.execute("SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,)) == [
+        {"status": "failed"}]
+    assert rows_of_plan(database, old_plan) == seen["old"]
+    assert [row["id"] for row in database.execute("SELECT id FROM plans WHERE user_id = ?", (user_id,))] == [old_plan]
+    assert logged in capsys.readouterr().err
+
+
+# What the replace keeps is decided in the save itself: a run saved done while the coach answered keeps the old plan
+# (retired). A run done today isn't a done session until the 22:00 check saves it, so a plan whose only run today is
+# still planned is removed (and a strength fill for it afterwards writes nothing). A plan `finish_past_plan` ends at
+# the build's check is left finished and the build goes on as a normal one.
+@pytest.mark.parametrize("case, old_plan_status", [
+    ("done_meanwhile", ["replaced"]),
+    ("todays_run_still_planned", []),
+    ("over_at_the_check", ["finished"]),
+])
+def test_run_generation_replacing_her_plan_keeps_or_removes_it_by_what_is_done_at_the_save(
+        backend_db, monkeypatch, case, old_plan_status):
+    from tests.support.plan_history import plan_with_history_rows
+
+    database = backend_db[0]
+    monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
+    old_plan = new_id()
+    rows = {
+        "done_meanwhile": lambda user: [*plan_with_history_rows(user, old_plan, done=False),
+                                        workout_row(user, old_plan, day="2026-11-18")],
+        "todays_run_still_planned": lambda user: [plan_row(old_plan, user),
+                                                  workout_row(user, old_plan, day="2026-11-18")],
+        "over_at_the_check": lambda user: [plan_row(old_plan, user, target_date="2026-11-15")],
+    }[case]
+    user_id, run_id = _start_replacing_build(database, rows, old_plan, "active")
+
+    def meanwhile():
+        if case == "done_meanwhile":  # the 22:00 check saves today's run
+            database.execute("UPDATE workouts SET status = 'done' WHERE plan_id = ? AND scheduled_date = '2026-11-18'",
+                             (old_plan,))
+
+    plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), run_id, date(2026, 11, 18),
+                                   client=RunsDuringCall(meanwhile, json.dumps(sample_plan())))
+
+    [run] = database.execute("SELECT status, plan_id FROM plan_generation_runs WHERE id = ?", (run_id,))
+    assert run["status"] == "done"
+    assert database.execute("SELECT id FROM plans WHERE user_id = ? AND status = 'active'", (user_id,)) == [
+        {"id": run["plan_id"]}]
+    old = database.execute("SELECT status FROM plans WHERE id = ?", (old_plan,))
+    assert [row["status"] for row in old] == old_plan_status
+    if case == "todays_run_still_planned":
+        assert database.execute("SELECT id FROM workouts WHERE plan_id = ?", (old_plan,)) == []
+        plan_generation.fill_strength_days(database, KEY_SECRETS, old_plan, date(2026, 11, 18), client=FakeClient())
+        assert database.execute("SELECT id FROM strength_workouts WHERE plan_id = ?", (old_plan,)) == []

@@ -30,6 +30,7 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
+from backend.planned_workouts import read_current_plan
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_workout, mark_workout_done, skip_workout
@@ -501,8 +502,11 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     plan's start up to 26 weeks on, or null/left out for the goal's default length). Heart rate is a pair as in
     `PATCH /me`; left out, her saved values stay. Replies 202 {id, status, step}; follow it with `GET /plan/generate`.
     Refused (nothing started) with 409 until COROS is connected (`accounts not connected`), when strength days are
-    asked for without a Speediance login (`gym not connected`: a runs-only plan needs none), when a plan exists or a
-    build is already running. Errors never echo input.
+    asked for without a Speediance login (`gym not connected`: a runs-only plan needs none), when a plan exists
+    (`plan exists`) unless `goal.replacePlan` is exactly true, or a build is already running. With `replacePlan`, the
+    current (active or paused) plan runs on until the new one is saved, then is retired or removed in that same save
+    (`plan_cleanup.retire_or_remove_statements`); if it changed meanwhile the build fails and nothing is saved.
+    Errors never echo input.
     """
     from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
 
@@ -525,10 +529,14 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     jobs = state["jobs"]
     if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
         return Response(409, {"error": "pace change running"})
+    current = read_current_plan(database, user_id) if request.body["goal"].get("replacePlan") is True else None
+    replaces = {"id": current["id"], "status": current["status"]} if current else None
     try:
-        plan_generation.check_no_current_plan(database, user_id, goal["first_day"], today)
+        replaces = plan_generation.check_no_current_plan(database, user_id, goal["first_day"], today, replaces)
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
+    if replaces:  # in goal_json (never returned or logged): the build retires or removes it in its own save
+        goal = dict(goal, replaces_plan=replaces)
     if jobs["check_in_running"]:
         return Response(409, {"error": "check-in running"})
     run_id = plan_generation_runs.start_run(database, user_id, goal, now)
