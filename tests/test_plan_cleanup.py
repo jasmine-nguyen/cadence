@@ -89,3 +89,37 @@ def test_retire_or_remove_keeps_a_plan_only_for_a_done_run_or_done_strength_day(
             "plans": ["replaced"], "strength_workouts": ["done", "replaced"], "workouts": ["missed", "replaced"]}
     else:
         assert rows_of_plan(database, plan_id) == {}
+
+
+# [A1] Retiring with the new plan's first day turns only this plan's skipped runs and strength days from that day on
+# into `replaced`; its earlier skipped days, her added runs and another plan's skipped days stay skipped.
+def test_retire_lets_go_only_this_plans_skipped_days_from_the_new_plans_first_day(backend_db):
+    from backend.plan_cleanup import retire_or_remove_statements
+
+    database = backend_db[0]
+    user_id, plan_id, other_plan = new_user(database), new_id(), new_id()
+    rows = {  # id: (table, plan, day, status expected after the retire)
+        "run-before": ("workouts", plan_id, "2026-11-22", "skipped"),
+        "run-on": ("workouts", plan_id, "2026-11-23", "replaced"),
+        "run-after": ("workouts", plan_id, "2026-11-27", "replaced"),
+        "strength-before": ("strength_workouts", plan_id, "2026-11-21", "skipped"),
+        "strength-on": ("strength_workouts", plan_id, "2026-11-23", "replaced"),
+        "strength-after": ("strength_workouts", plan_id, "2026-11-28", "replaced"),
+        "added-run-after": ("workouts", None, "2026-11-25", "skipped"),
+        "other-plan-run-after": ("workouts", other_plan, "2026-11-26", "skipped"),
+        "other-plan-strength-after": ("strength_workouts", other_plan, "2026-11-24", "skipped"),
+    }
+    database.batch([
+        plan_row(plan_id, user_id, start_date="2026-11-09"), plan_row(other_plan, user_id, status="replaced"),
+        workout_row(user_id, plan_id, day="2026-11-10", status="done"),
+        *[workout_row(user_id, plan, day=day, status="skipped", workout_id=row_id) if table == "workouts"
+          else strength_workout_row(user_id, plan, day=day, status="skipped", strength_id=row_id)
+          for row_id, (table, plan, day, _) in rows.items()],
+    ])
+
+    database.batch(retire_or_remove_statements(plan_id, skipped_from="2026-11-23"))
+
+    statuses = {row["id"]: row["status"] for table in ("workouts", "strength_workouts")
+                for row in database.execute(f"SELECT id, status FROM {table}")}
+    assert {row_id: statuses[row_id] for row_id in rows} == {
+        row_id: expected for row_id, (_, _, _, expected) in rows.items()}
