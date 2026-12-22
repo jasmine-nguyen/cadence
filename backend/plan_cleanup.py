@@ -1,8 +1,10 @@
 """Old plans: retiring or removing the plan a new one replaces, and removing old plans she never trained on.
 
 A plan with a done session (a done run with its `plan_id`, or a done strength day) is kept, retired: status `replaced`,
-its planned runs and strength days `replaced`, every other row as it was. One with none is removed with every row that
-belongs to it. Her added runs (`plan_id` NULL) and other plans' rows are never touched.
+its planned runs and strength days `replaced`, and its skipped ones too from the new plan's first day (so they never
+hold days the new plan uses), every other row as it was. One with none is removed with every row that belongs to it
+(its GM2 sends stay in `strength_push_history`, which no plan deletion touches). Her added runs (`plan_id` NULL) and
+other plans' rows are never touched.
 
     python -m backend.plan_cleanup --user-id <id> [--apply]
 
@@ -11,6 +13,7 @@ them. A dry run by default; safe to rerun. Prints no health data.
 """
 
 import argparse
+import re
 
 from backend.db import Database, backend_name, connect
 from backend.planned_workouts import first_day_sql
@@ -25,6 +28,7 @@ HAS_DONE_SESSION_SQL = ("(EXISTS (SELECT 1 FROM workouts WHERE plan_id = {p} AND
 # plan's workouts, strength days or adjustments go before them, the plan last.
 _REMOVE_SQL = [
     "DELETE FROM feedback WHERE workout_id IN (SELECT id FROM workouts WHERE plan_id = {p})",
+    # The send itself stays recorded in strength_push_history, which plan deletion never touches.
     "DELETE FROM strength_pushes WHERE strength_workout_id IN (SELECT id FROM strength_workouts WHERE plan_id = {p})",
     "DELETE FROM strength_workouts WHERE plan_id = {p}",
     "DELETE FROM pace_changes WHERE plan_id = {p}",
@@ -39,17 +43,22 @@ _REMOVE_SQL = [
     "DELETE FROM plans WHERE id = {p}",
 ]
 
+# Each `{d}` is the new plan's first day: skipped days from then on are let go with the planned ones.
 _RETIRE_SQL = [
-    "UPDATE workouts SET status = 'replaced' WHERE plan_id = {p} AND status = 'planned'",
-    "UPDATE strength_workouts SET status = 'replaced' WHERE plan_id = {p} AND status = 'planned'",
+    "UPDATE workouts SET status = 'replaced' WHERE plan_id = {p}"
+    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= {d}))",
+    "UPDATE strength_workouts SET status = 'replaced' WHERE plan_id = {p}"
+    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= {d}))",
     "UPDATE plans SET status = 'replaced' WHERE id = {p}",
 ]
 
 
-def _with_done_check(sql: str, plan_id: str, keep: bool) -> tuple[str, tuple]:
-    """`sql` run only when the plan has a done session (`keep`) or has none."""
+def _with_done_check(sql: str, plan_id: str, keep: bool, day: str | None = None) -> tuple[str, tuple]:
+    """`sql` run only when the plan has a done session (`keep`) or has none. Each `{p}` is the plan's id, each `{d}`
+    `day`."""
     guarded = f"{sql} AND {'' if keep else 'NOT '}{HAS_DONE_SESSION_SQL}"
-    return guarded.format(p="?"), (plan_id,) * guarded.count("{p}")
+    values = {"p": plan_id, "d": day}
+    return guarded.format(p="?", d="?"), tuple(values[name] for name in re.findall(r"\{([pd])\}", guarded))
 
 
 def remove_plan_statements(plan_id: str) -> list[tuple[str, tuple]]:
@@ -58,10 +67,12 @@ def remove_plan_statements(plan_id: str) -> list[tuple[str, tuple]]:
     return [_with_done_check(sql, plan_id, keep=False) for sql in _REMOVE_SQL]
 
 
-def retire_or_remove_statements(plan_id: str) -> list[tuple[str, tuple]]:
+def retire_or_remove_statements(plan_id: str, skipped_from: str) -> list[tuple[str, tuple]]:
     """Statements for `database.batch` that retire the plan (status `replaced`, its planned runs and strength days
-    `replaced`) when it has a done session, else remove it (`remove_plan_statements`)."""
-    return [_with_done_check(sql, plan_id, keep=True) for sql in _RETIRE_SQL] + remove_plan_statements(plan_id)
+    `replaced`, and its skipped ones from `skipped_from`, ISO, the new plan's first day) when it has a done session,
+    else remove it (`remove_plan_statements`)."""
+    return ([_with_done_check(sql, plan_id, keep=True, day=skipped_from) for sql in _RETIRE_SQL]
+            + remove_plan_statements(plan_id))
 
 
 def read_unused_old_plans(database: Database, user_id: str) -> list[dict]:

@@ -16,7 +16,8 @@ from backend import speediance_client
 from backend.coros_client import MELBOURNE
 from backend.nightly_failure_reasons import Reason, alarm_message, reason_for
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
-from tests.support.core_rows import seed_user_with_plan, strength_workout_row
+from tests.support.core_rows import paired_sends, plan_row, seed_user_with_plan, strength_workout_row
+from tests.support.database import RacingDatabase
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
@@ -26,9 +27,8 @@ NAME = "Cadence · 2026-12-06 · Legs"
 
 
 def _pushes(database, user_id):
-    return [(row["scheduled_date"], row["name"], row["version"], row["status"]) for row in database.execute(
-        "SELECT scheduled_date, name, version, status FROM strength_pushes WHERE user_id = ? ORDER BY version",
-        (user_id,))]
+    """Her sends (date, name, version, status), the same in both tables."""
+    return paired_sends(database, user_id, ("scheduled_date", "name", "version", "status"))
 
 
 def _email_offers_a_rerun_tonight(error: StrengthPushError) -> bool:
@@ -132,10 +132,17 @@ def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_
     assert _pushes(database, user_id) == []
 
 
-def _her_plan_with_a_strength_day(database, day="2026-12-06", status="planned", plan_status="active", focus="legs"):
+def _her_plan_and_strength_day(database, day="2026-12-06", status="planned", plan_status="active", focus="legs",
+                               strength_id="day"):
+    """Her (user id, plan id): a plan from Mon 30 Nov with one strength day and her shortlist."""
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30", status=plan_status)
-    save_shortlist_and_strength_day(database, user_id, plan_id, day, focus=focus, status=status, strength_id="day")
-    return user_id
+    save_shortlist_and_strength_day(database, user_id, plan_id, day, focus=focus, status=status,
+                                    strength_id=strength_id)
+    return user_id, plan_id
+
+
+def _her_plan_with_a_strength_day(database, **kwargs):
+    return _her_plan_and_strength_day(database, **kwargs)[0]
 
 
 @pytest.mark.parametrize("day, status, plan_status", [
@@ -442,3 +449,53 @@ def test_a_failed_database_read_while_checking_the_machine_never_fails_the_night
     assert mark_done_from_machine(BrokenDatabase(), CREDS, "jas", TODAY, run=machine) == [
         "strength: machine read failed (OperationalError)"]
     assert machine.calls == []
+
+
+# Removing a plan she never trained on deletes its strength days and their send records, but the GM2 still holds what
+# was sent. A new plan's strength day on that date must still see that send: the same workout is already there, and
+# a changed one goes as the next version with the old one named for removal, never as a second v1 under the same name.
+@pytest.mark.parametrize("changed", [False, True], ids=["same_workout", "changed_workout"])
+def test_a_send_from_a_removed_plan_still_counts_for_a_new_plans_day_on_that_date(
+        backend_db, monkeypatch, tmp_path, changed):
+    from backend.plan_cleanup import remove_plan_statements
+
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id, old_plan = _her_plan_and_strength_day(database, strength_id="old-day")
+    cli = FakeSpeedianceCli(stdout="null", read_cwd=True)
+    assert f"sent {NAME}" in push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+
+    database.batch(remove_plan_statements(old_plan))
+    new_plan = "new-plan"
+    workout = sample_strength_workout(sets_per_exercise=2) if changed else sample_strength_workout()
+    database.batch([
+        plan_row(new_plan, user_id, start_date="2026-11-30"),
+        strength_workout_row(user_id, new_plan, day="2026-12-06", plan_json=json.dumps(workout), strength_id="new-day"),
+    ])
+    lines = push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
+
+    if changed:
+        assert _sent_plan(cli)[1:] == [{"name": f"{NAME} · v2", "exercises": workout["exercises"]}]
+        assert any(f"{NAME} needs removing in the Speediance app" in line for line in lines)
+    else:
+        assert len(cli.calls) == 1  # never sent a second time: Speediance would make a second copy
+        assert any("already sent" in line for line in lines)
+
+
+# Two runs at once read the same version: whichever claims it in the send history first sends; the other writes no
+# record and never sends.
+def test_a_send_another_run_claimed_first_is_never_sent_twice(backend_db, monkeypatch, tmp_path):
+    database = backend_db[0]
+    install_fake_tool(monkeypatch, tmp_path)
+    user_id = _her_plan_with_a_strength_day(database)
+
+    # The other run's claim lands just before this one's.
+    rival = RacingDatabase(database, rival=(
+        "INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
+        " created_at) VALUES ('rival', ?, '2026-12-06', ?, 'hash', 1, 'sending', '')", (user_id, NAME)))
+    cli = FakeSpeedianceCli(stdout="null")
+    assert push_strength_workouts(rival, CREDS, user_id, TODAY, run=cli) == [
+        f"strength: already sent {NAME}"]
+    assert cli.calls == []
+    assert database.execute("SELECT id FROM strength_pushes") == []
+    assert [row["id"] for row in database.execute("SELECT id FROM strength_push_history")] == ["rival"]

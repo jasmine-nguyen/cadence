@@ -9,7 +9,7 @@ import pytest
 from backend import plan_cleanup
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import new_id, new_user, plan_row, strength_workout_row, user_row, workout_row
-from tests.support.plan_history import plan_with_history_rows, rows_of_plan
+from tests.support.plan_history import day_statuses, plan_with_history_rows, rows_of_plan
 
 
 def _retired_plan(database, user_id, status, start_date, done):
@@ -75,7 +75,7 @@ def test_retire_or_remove_keeps_a_plan_only_for_a_done_run_or_done_strength_day(
                     workout_row(user_id, plan_id, day="2026-11-24"),
                     strength_workout_row(user_id, plan_id, day="2026-11-25")])
 
-    database.batch(plan_cleanup.retire_or_remove_statements(plan_id))
+    database.batch(plan_cleanup.retire_or_remove_statements(plan_id, skipped_from="2026-11-23"))
 
     if kept:
         assert rows_of_plan(database, plan_id) == {
@@ -95,3 +95,34 @@ def test_removing_a_plan_covers_every_table_that_points_at_its_rows(backend_db):
         if key["target"] in ("plans", "workouts", "strength_workouts", "adjustments")}
     handled = {re.search(r"^(?:DELETE FROM|UPDATE) (\w+)", sql).group(1) for sql in plan_cleanup._REMOVE_SQL}
     assert pointing - handled == set()
+
+
+# [A1] Retiring with the new plan's first day turns only this plan's skipped runs and strength days from that day on
+# into `replaced`; its earlier skipped days, her added runs and another plan's skipped days stay skipped.
+def test_retire_lets_go_only_this_plans_skipped_days_from_the_new_plans_first_day(backend_db):
+    database = backend_db[0]
+    user_id, plan_id, other_plan = new_user(database), new_id(), new_id()
+    rows = {  # id: (table, plan, day, status expected after the retire)
+        "run-before": ("workouts", plan_id, "2026-11-22", "skipped"),
+        "run-on": ("workouts", plan_id, "2026-11-23", "replaced"),
+        "run-after": ("workouts", plan_id, "2026-11-27", "replaced"),
+        "strength-before": ("strength_workouts", plan_id, "2026-11-21", "skipped"),
+        "strength-on": ("strength_workouts", plan_id, "2026-11-23", "replaced"),
+        "strength-after": ("strength_workouts", plan_id, "2026-11-28", "replaced"),
+        "added-run-after": ("workouts", None, "2026-11-25", "skipped"),
+        "other-plan-run-after": ("workouts", other_plan, "2026-11-26", "skipped"),
+        "other-plan-strength-after": ("strength_workouts", other_plan, "2026-11-24", "skipped"),
+    }
+    database.batch([
+        plan_row(plan_id, user_id, start_date="2026-11-09"), plan_row(other_plan, user_id, status="replaced"),
+        workout_row(user_id, plan_id, day="2026-11-10", status="done"),
+        *[workout_row(user_id, plan, day=day, status="skipped", workout_id=row_id) if table == "workouts"
+          else strength_workout_row(user_id, plan, day=day, status="skipped", strength_id=row_id)
+          for row_id, (table, plan, day, _) in rows.items()],
+    ])
+
+    database.batch(plan_cleanup.retire_or_remove_statements(plan_id, skipped_from="2026-11-23"))
+
+    statuses = day_statuses(database)
+    assert {row_id: statuses[row_id] for row_id in rows} == {
+        row_id: expected for row_id, (_, _, _, expected) in rows.items()}

@@ -326,8 +326,8 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
 
     Strength days go in `strength_workouts` (workouts.type has no strength) with their focus and no exercises yet.
     With `replaces` ({id, status}), the same transaction first retires or removes that plan
-    (`plan_cleanup.retire_or_remove_statements`), and saves nothing (PlanChangedError) if it's no longer the plan
-    with that status.
+    (`plan_cleanup.retire_or_remove_statements`; retiring also lets go its skipped days from this plan's first day),
+    and saves nothing (PlanChangedError) if it's no longer the plan with that status.
     """
     plan_id, created_at = str(uuid.uuid4()), now.isoformat(timespec="seconds")
     statements = []
@@ -335,7 +335,8 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
         old_id = replaces["id"]
         statements += [fail_batch_unless_exists(
             user_id, old_id, "SELECT 1 FROM plans WHERE id = ? AND user_id = ? AND status = ?",
-            (old_id, user_id, replaces["status"])), *retire_or_remove_statements(old_id)]
+            (old_id, user_id, replaces["status"])),
+            *retire_or_remove_statements(old_id, skipped_from=goal_first_day(goal))]
     statements += [(
         "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week,"
         " strength_session_minutes, status, start_date, weeks_total, rationale, created_at, progression, max_run_min,"

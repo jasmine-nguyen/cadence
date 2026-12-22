@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 from tests.support.core_rows import (
     CREATED_AT, adjustment_row, check_in_row, feedback_row, new_id, pace_change_row, plan_row, plan_week_row,
-    strength_push_row, strength_workout_row, workout_row,
+    strength_push_rows, strength_workout_row, workout_row,
 )
 
 # Her old plan's planned runs fall on every day of the week a new plan from Monday 23 Nov 2026 uses, so the new
@@ -35,13 +35,19 @@ def plan_with_history_rows(user_id, plan_id, status="active", done=True, start_d
         *[workout_row(user_id, plan_id, day=day, adjustment_id=adjustment_id if day == "2026-11-25" else None)
           for day in OLD_PLAN_PLANNED_DAYS],
         strength_workout_row(user_id, plan_id, day=friday, status="skipped", strength_id=strength_day),
-        strength_push_row(user_id, strength_day, friday),
+        *strength_push_rows(user_id, strength_day, friday),
         strength_workout_row(user_id, plan_id, day="2026-11-24"),
         check_in_row(user_id, plan_id, CREATED_AT, "dismissed"),
         pace_change_row(user_id, plan_id, adjustment_id, CREATED_AT, "done"),
         ("INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, plan_id, created_at, updated_at)"
          " VALUES (?, ?, 'done', 'syncing', '{}', ?, ?, ?)", (new_id(), user_id, plan_id, CREATED_AT, CREATED_AT)),
     ]
+
+
+def day_statuses(database) -> dict:
+    """Every run's and strength day's status, by id."""
+    return {row["id"]: row["status"] for row in database.execute(
+        "SELECT id, status FROM workouts UNION ALL SELECT id, status FROM strength_workouts")}
 
 
 def rows_of_plan(database, plan_id) -> dict:

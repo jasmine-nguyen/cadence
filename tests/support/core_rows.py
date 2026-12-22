@@ -158,12 +158,26 @@ def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs an
     )
 
 
-def strength_push_row(user_id, strength_workout_id, day, status="sent"):
-    """A strength_pushes row: the day's workout (version 1) sent to the GM2 the evening before."""
+def paired_sends(database, user_id, columns):
+    """Her sends as tuples of `columns`, by version, checked to be the same in `strength_pushes` and
+    `strength_push_history` (the nightly push writes both together)."""
+    pushes, history = ([tuple(row[column] for column in columns) for row in database.execute(
+        f"SELECT {', '.join(columns)} FROM {table} WHERE user_id = ? ORDER BY version", (user_id,))]
+        for table in ("strength_pushes", "strength_push_history"))
+    assert pushes == history
+    return pushes
+
+
+def strength_push_rows(user_id, strength_workout_id, day, status="sent"):
+    """The day's workout (version 1) sent to the GM2 the evening before, as the nightly push records it: a
+    (strength_pushes row, its strength_push_history copy with the same id)."""
+    push_id, name, created_at = new_id(), f"Cadence · {day} · Legs", f"{day}T00:00:00+00:00"
     return (
-        "INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
-        " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
-        (new_id(), user_id, strength_workout_id, day, f"Cadence · {day} · Legs", status, f"{day}T00:00:00+00:00"),
+        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+         " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
+         (push_id, user_id, strength_workout_id, day, name, status, created_at)),
+        ("INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
+         " created_at) VALUES (?, ?, ?, ?, 'hash', 1, ?, ?)", (push_id, user_id, day, name, status, created_at)),
     )
 
 
