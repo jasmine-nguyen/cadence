@@ -185,12 +185,10 @@ it('Today re-checks every 30 seconds while a new plan sync is pending, and stops
 // so this first-plan build never asks the server to replace a plan.
 it("Today's Create your plan clears a left-over replace flag before opening onboarding", () => {
   mockPush.mockClear();
-  const setOnboarding = jest.fn();
-  const tree = renderTodayScreen({ state: 'empty' }, { setOnboarding });
+  const setReplacePlan = jest.fn();
+  const tree = renderTodayScreen({ state: 'empty' }, { setReplacePlan });
   act(() => buttonsLabelled(tree, 'Create your plan')[0].props.onPress());
-  expect(setOnboarding).toHaveBeenCalledTimes(1);
-  const update = setOnboarding.mock.calls[0][0];
-  const left = { step: 1, profile: {}, background: {}, goal: { type: '5k' }, replacePlan: true };
-  expect(typeof update === 'function' ? update(left) : update).toEqual({ ...left, replacePlan: false });
+  expect(setReplacePlan).toHaveBeenCalledTimes(1);
+  expect(setReplacePlan).toHaveBeenCalledWith(false);
   expect(mockPush).toHaveBeenCalledWith('/onboarding');
 });

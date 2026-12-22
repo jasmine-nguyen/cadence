@@ -66,7 +66,7 @@ export default function Plan() {
   const headerTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   const wide = useWideScreen();
-  const { settings, setOnboarding } = useStore();
+  const { settings, setReplacePlan } = useStore();
   const result = useServerData(fetchPlan);
   const { pause, resume, busy } = usePlanPause(result.reload);
   const { data } = result;
@@ -272,7 +272,7 @@ export default function Plan() {
                       {
                         text: 'Start a new plan',
                         onPress: () => {
-                          setOnboarding((o) => ({ ...o, replacePlan: true }));
+                          setReplacePlan(true);
                           router.push('/onboarding');
                         },
                       },

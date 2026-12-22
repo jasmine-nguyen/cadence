@@ -22,6 +22,7 @@ jest.mock('@/state/store', () => ({
     setAuth: mockSetAuth,
     logIn: mockLogIn,
     checkAccount: jest.fn(async () => {}),
+    setReplacePlan: jest.fn(),
   }),
 }));
 

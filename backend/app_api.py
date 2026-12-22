@@ -30,7 +30,6 @@ from backend.iso_dates import parse_iso_date
 from backend.plan_overview import build_plan_overview, read_coach_state
 from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_check_done, pause_plan, resume_plan
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
-from backend.planned_workouts import read_current_plan
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
 from backend.workout_detail import build_workout, mark_workout_done, skip_workout
@@ -529,10 +528,10 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     jobs = state["jobs"]
     if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
         return Response(409, {"error": "pace change running"})
-    current = read_current_plan(database, user_id) if request.body["goal"].get("replacePlan") is True else None
-    replaces = {"id": current["id"], "status": current["status"]} if current else None
+    replace = request.body["goal"].get("replacePlan") is True
     try:
-        replaces = plan_generation.check_no_current_plan(database, user_id, goal["first_day"], today, replaces)
+        replaces = plan_generation.check_no_current_plan(database, user_id, goal["first_day"], today,
+                                                         replace_current=replace)
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
     if replaces:  # in goal_json (never returned or logged): the build retires or removes it in its own save

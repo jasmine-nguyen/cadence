@@ -4,8 +4,8 @@ that still belongs to a plan (`rows_of_plan`), for the tests of replacing and cl
 from datetime import date, timedelta
 
 from tests.support.core_rows import (
-    CREATED_AT, adjustment_row, feedback_row, new_id, plan_row, plan_week_row, strength_push_row,
-    strength_workout_row, workout_row,
+    CREATED_AT, adjustment_row, check_in_row, feedback_row, new_id, pace_change_row, plan_row, plan_week_row,
+    strength_push_row, strength_workout_row, workout_row,
 )
 
 # Her old plan's planned runs fall on every day of the week a new plan from Monday 23 Nov 2026 uses, so the new
@@ -22,7 +22,6 @@ def plan_with_history_rows(user_id, plan_id, status="active", done=True, start_d
     adjustment_id, first_run, strength_day = new_id(), new_id(), new_id()
     start = date.fromisoformat(start_date)
     tuesday, thursday, friday = (str(start + timedelta(days=offset)) for offset in (1, 3, 4))
-    stamp = CREATED_AT
     return [
         plan_row(plan_id, user_id, status=status, start_date=start_date,
                  **({"paused_on": "2026-11-18"} if status == "paused" else {})),
@@ -38,13 +37,10 @@ def plan_with_history_rows(user_id, plan_id, status="active", done=True, start_d
         strength_workout_row(user_id, plan_id, day=friday, status="skipped", strength_id=strength_day),
         strength_push_row(user_id, strength_day, friday),
         strength_workout_row(user_id, plan_id, day="2026-11-24"),
-        ("INSERT INTO check_ins (id, user_id, plan_id, status, missed_through, missed_count, created_at, updated_at)"
-         " VALUES (?, ?, ?, 'dismissed', '2026-11-18', 2, ?, ?)", (new_id(), user_id, plan_id, stamp, stamp)),
-        ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at,"
-         " updated_at) VALUES (?, ?, ?, 'done', 'habit', ?, ?, ?)",
-         (new_id(), user_id, plan_id, adjustment_id, stamp, stamp)),
+        check_in_row(user_id, plan_id, CREATED_AT, "dismissed"),
+        pace_change_row(user_id, plan_id, adjustment_id, CREATED_AT, "done"),
         ("INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, plan_id, created_at, updated_at)"
-         " VALUES (?, ?, 'done', 'syncing', '{}', ?, ?, ?)", (new_id(), user_id, plan_id, stamp, stamp)),
+         " VALUES (?, ?, 'done', 'syncing', '{}', ?, ?, ?)", (new_id(), user_id, plan_id, CREATED_AT, CREATED_AT)),
     ]
 
 

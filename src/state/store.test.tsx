@@ -221,7 +221,7 @@ test.each([
   ["the plan-complete screen's next plan", () => store.beginNextPlan("10k")],
 ])("%s clears the replace-plan flag", async (_when, clearFlag) => {
   await renderStore();
-  act(() => store.setOnboarding((o) => ({ ...o, replacePlan: true })));
+  act(() => store.setReplacePlan(true));
   act(clearFlag);
   expect(store.onboarding.replacePlan).toBe(false);
 });
@@ -230,7 +230,7 @@ test.each([
 // answers refresh but the flag stays, so the build still replaces her plan instead of a 409 "plan exists".
 test("a /me reply after New plan keeps the replace-plan flag", async () => {
   await renderStore();
-  act(() => store.setOnboarding((o) => ({ ...o, replacePlan: true })));
+  act(() => store.setReplacePlan(true));
   mockFetchMe.mockResolvedValueOnce(meReply({ age: 41 }));
   await act(async () =>
     store.setAuth({ status: "signedIn", email: "jas@example.test" }),

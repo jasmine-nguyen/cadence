@@ -121,7 +121,7 @@ export default function Today() {
     celebrationSeen,
     markCelebrationSeen,
     settings,
-    setOnboarding,
+    setReplacePlan,
   } = useStore();
   const { resume, busy: resuming } = usePlanPause();
   // Saved as skipped → Today reloads and the strength card goes; closed after a failed try too (it may have saved).
@@ -403,7 +403,7 @@ export default function Today() {
               label="Create your plan"
               full={false}
               onPress={() => {
-                setOnboarding((o) => ({ ...o, replacePlan: false }));
+                setReplacePlan(false);
                 router.push('/onboarding');
               }}
               style={styles.emptyCta}

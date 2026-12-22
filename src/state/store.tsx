@@ -110,6 +110,8 @@ interface Store {
   setTodayState: (s: TodayState) => void;
   markCelebrationSeen: () => void;
   /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
+  /** Whether the next build replaces her current plan: true only from Plan's New plan, false from every other way in. */
+  setReplacePlan: (replacePlan: boolean) => void;
   beginNextPlan: (goal: GoalType) => void;
   /** A newly generated plan becomes the active one (seeded until CAD-48). */
   activateNewPlan: (goal: GoalType) => void;
@@ -393,6 +395,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const markCelebrationSeen = useCallback(() => setCelebrationSeen(true), []);
 
+  const setReplacePlan = useCallback((replacePlan: boolean) => setOnboarding((o) => ({ ...o, replacePlan })), []);
+
   const beginNextPlan = useCallback((goal: GoalType) => {
     setOnboarding((prev) => ({
       ...prev,
@@ -407,8 +411,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setPlan({ ...seedPlan, goalType: goal });
     setTodayState('planned');
     setCelebrationSeen(false);
-    setOnboarding((o) => ({ ...o, replacePlan: false }));
-  }, []);
+    setReplacePlan(false);
+  }, [setReplacePlan]);
 
   const value = useMemo<Store>(
     () => ({
@@ -431,6 +435,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       logIn,
       setTodayState,
       markCelebrationSeen,
+      setReplacePlan,
       beginNextPlan,
       activateNewPlan,
       saveSettings,
@@ -453,6 +458,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       checkAccount,
       logIn,
       markCelebrationSeen,
+      setReplacePlan,
       beginNextPlan,
       activateNewPlan,
       saveSettings,

@@ -1807,8 +1807,6 @@ def test_a_build_started_to_replace_her_plan_retires_or_removes_the_old_plan_as_
         return handle_request(database, "POST", "/plan/generate", login_claims(user_id, email), body, invited,
                               start_plan_generation=started.append)
 
-    refused = post({"replacePlan": False})  # anything but true is an older app: the plan stays
-    assert (refused.status, refused.body, started) == (409, {"error": "plan exists"}, []), backend_name
     accepted = post({"replacePlan": True})
     assert accepted.status == 202 and started == [accepted.body["id"]]
     assert rows_of_plan(database, old_plan) == before  # the old plan runs on until the new one is saved

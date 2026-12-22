@@ -13,6 +13,7 @@ them. A dry run by default; safe to rerun. Prints no health data.
 import argparse
 
 from backend.db import Database, backend_name, connect
+from backend.planned_workouts import first_day_sql
 from backend.secrets import get_secrets
 
 # Whether the plan (both `?` are its id) has a done session. Read inside each statement, so the keep-or-remove choice
@@ -69,7 +70,7 @@ def read_unused_old_plans(database: Database, user_id: str) -> list[dict]:
     """Her `replaced` and `finished` plans with no done session, oldest first: id, status, start and first day, and
     their run and strength day counts."""
     return database.execute(
-        "SELECT p.id, p.status, p.start_date, COALESCE(p.first_day, p.start_date) AS first_day,"
+        f"SELECT p.id, p.status, p.start_date, {first_day_sql('p')},"
         " (SELECT COUNT(*) FROM workouts w WHERE w.plan_id = p.id) AS runs,"
         " (SELECT COUNT(*) FROM strength_workouts s WHERE s.plan_id = p.id) AS strength_days"
         " FROM plans p WHERE p.user_id = ? AND p.status IN ('replaced', 'finished')"

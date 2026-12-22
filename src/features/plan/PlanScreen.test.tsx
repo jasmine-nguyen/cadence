@@ -34,12 +34,12 @@ jest.mock('@/api/useServerData', () => ({
   ...jest.requireActual('@/api/useServerData'),
   useServerData: () => ({ data: mockReply, error: null, reload: () => {} }),
 }));
-const mockSetOnboarding = jest.fn();
+const mockSetReplacePlan = jest.fn();
 jest.mock('@/state/store', () => ({
   useStore: () => ({
     settings: require('@/state/data').seedSettings,
     signOut: async () => {},
-    setOnboarding: mockSetOnboarding,
+    setReplacePlan: mockSetReplacePlan,
   }),
 }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ pause: jest.fn(), resume: jest.fn(), busy: false }) }));
@@ -325,7 +325,7 @@ describe("Plan header's New plan button", () => {
   const pausedReply = (): PlanReply => ({ ...newPlanReply(), status: 'paused', pausedOn: '2026-12-20' }) as PlanReply;
 
   beforeEach(() => {
-    mockSetOnboarding.mockClear();
+    mockSetReplacePlan.mockClear();
   });
 
   it.each([
@@ -352,15 +352,13 @@ describe("Plan header's New plan button", () => {
 
       const cancel = buttons!.find((b) => b.style === 'cancel' || /cancel/i.test(b.text ?? ''));
       act(() => cancel?.onPress?.());
-      expect(mockSetOnboarding).not.toHaveBeenCalled();
+      expect(mockSetReplacePlan).not.toHaveBeenCalled();
       expect(mockPush).not.toHaveBeenCalled();
 
       const confirm = buttons!.find((b) => b !== cancel && typeof b.onPress === 'function')!;
       act(() => confirm.onPress!());
-      expect(mockSetOnboarding).toHaveBeenCalledTimes(1);
-      const update = mockSetOnboarding.mock.calls[0][0];
-      const answers = { step: 1, profile: {}, background: {}, goal: { type: '5k' } };
-      expect(typeof update === 'function' ? update(answers) : update).toEqual({ ...answers, replacePlan: true });
+      expect(mockSetReplacePlan).toHaveBeenCalledTimes(1);
+      expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
       expect(mockPush).toHaveBeenCalledWith('/onboarding');
     } finally {
       alert.mockRestore();
