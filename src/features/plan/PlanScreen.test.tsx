@@ -125,8 +125,8 @@ async function mountPlan(reply: PlanReply) {
   return tree;
 }
 
-async function renderPlan() {
-  const tree = await mountPlan(newPlanReply());
+async function renderPlan(reply: PlanReply = newPlanReply()) {
+  const tree = await mountPlan(reply);
   // React Native's test stand-ins never answer a measure: answer every one (the screen measures the list, its
   // scroll view and the week's frame when a long press starts a drag).
   tree.root
@@ -280,17 +280,39 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(inDragMode(tree)).toBe(false);
   });
 
-  it('a tap on a run she added opens it, and a tap on a plan run neither opens nor drags', async () => {
+  it('a tap on a run she added opens it, without starting a drag', async () => {
     const { tree, list } = await renderPlan();
-    let y = pressRow(list, 3);
+    const y = pressRow(list, 3);
     act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout', params: { id: ADDED_RUN } });
+    await waitPastLongPress();
+    expect(inDragMode(tree)).toBe(false);
+  });
+
+  it.each([
+    // [Monday's run status, what a tap on it opens]: a done run opens what she ran (Activities), as Today does.
+    ['upcoming', { pathname: '/workout', params: { id: MON_RUN } }],
+    ['today', { pathname: '/workout', params: { id: MON_RUN } }],
+    ['missed', { pathname: '/workout', params: { id: MON_RUN } }],
+    ['skipped', { pathname: '/workout', params: { id: MON_RUN } }],
+    ['done', `/activity/${MON_RUN}`],
+  ] as const)('a tap on a %s plan run opens %p, and a tap on a rest day opens nothing', async (status, opened) => {
+    const reply = newPlanReply();
+    reply.weeks[0].days[0] = { ...reply.weeks[0].days[0], status } as ReplyDay;
+    const { tree, list } = await renderPlan(reply);
+
+    let y = pressRow(list, 0);
+    act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith(opened);
+    await waitPastLongPress();
+    expect(inDragMode(tree)).toBe(false);
+
     mockPush.mockClear();
-    y = pressRow(list, 0, 3);
+    y = pressRow(list, 1, 3); // Tuesday: a rest day
     act(() => list.props.onResponderRelease(touchEvent(y, false, 4)));
     await waitPastLongPress();
     expect(mockPush).not.toHaveBeenCalled();
-    expect(inDragMode(tree)).toBe(false);
   });
 
   it('a drag dropped on a run she added ends, saving and opening nothing', async () => {

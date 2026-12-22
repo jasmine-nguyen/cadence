@@ -69,6 +69,9 @@ export interface PlanState {
 export type StepKind = 'walk' | 'run';
 
 export interface IntervalStep {
+  /** "Easy walk": the step's effort and kind (server steps only; the seed preview has none). */
+  name?: string;
+  /** Its length, e.g. "5 min". */
   label: string;
   detail?: string;
   kind: StepKind;

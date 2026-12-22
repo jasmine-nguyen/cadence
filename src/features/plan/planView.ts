@@ -81,8 +81,9 @@ function strengthMeta(strength: StrengthDay): string {
 
 /**
  * A plan day, plus the runs outside the plan that day: a rest day with one shows it as its run card, a plan day
- * notes it. A strength day is kept on any day (a run she added, or a run a resume moved, can share its date). Only a
- * run she added that isn't done yet opens (done runs are on Activities).
+ * notes it. A strength day is kept on any day (a run she added, or a run a resume moved, can share its date). A tap
+ * opens the plan run by `id` (`dayTap`); a done extra on a rest day has none, so only one she added that isn't done
+ * yet opens (`addedRunId`; done ones are on Activities).
  */
 function planDay(day: PlanReplyDay, units: Units): PlanDay {
   const d = calendarDay(day.date);

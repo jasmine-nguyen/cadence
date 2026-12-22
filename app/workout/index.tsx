@@ -160,16 +160,13 @@ function WorkoutScreen({
             </View>
           ) : null}
 
-          {view.guidance ? (
-            <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
-          ) : null}
-
           <View style={styles.divider} />
 
+          {/* The steps come before the guidance, so they're near the top on a short screen (the Duo's outer one). */}
           <View style={styles.descHead}>
             <FileText size={18} color={colors.text} strokeWidth={1.8} />
             <Text variant="cardTitle" weight="700">
-              Description
+              Steps
             </Text>
           </View>
 
@@ -178,6 +175,10 @@ function WorkoutScreen({
               <StepBlock key={b.index} block={b} />
             ))}
           </View>
+
+          {view.guidance ? (
+            <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
+          ) : null}
         </View>
       </ScreenScroll>
 
