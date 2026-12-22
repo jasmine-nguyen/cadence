@@ -28,7 +28,7 @@ from tests.support.database import CountingDatabase
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.login_claims import login_claims
-from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH
+from tests.support.plan_goals import ONBOARDING_BODY, ONBOARDING_BODY_WITH_STRENGTH, onboarding_body
 from tests.support.strength_replies import sample_strength_workout
 
 JAS_EMAIL = "jas@example.test"
@@ -2782,7 +2782,7 @@ def test_a_plan_build_while_another_coach_job_runs_is_refused_in_the_same_order_
     stamp = plan_generation_runs.utc_stamp(now)
     database.execute(BUILD_JOB_ROWS[job], (new_id(), sub, plan_id, stamp, stamp))
     started = []
-    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "replacePlan": True}} if replace else ONBOARDING_BODY
+    body = onboarding_body(replacePlan=True) if replace else ONBOARDING_BODY
 
     refused = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                              start_plan_generation=started.append)
@@ -2810,7 +2810,7 @@ def test_a_plan_build_replaces_her_plan_only_when_replace_plan_is_exactly_true(
     database.execute(*plan_row(plan_id, sub, status=plan_status))
     store_logins_from(database, STORED_LOGIN_KEYS, sub)
     started = []
-    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "replacePlan": flag}}
+    body = onboarding_body(replacePlan=flag)
 
     response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                               start_plan_generation=started.append)
@@ -3000,7 +3000,7 @@ def test_a_plan_build_with_her_goal_date_is_built_to_it_and_a_bad_one_starts_not
     started = []
 
     def post(target_date):
-        body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "targetDate": target_date}}
+        body = onboarding_body(targetDate=target_date)
         return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                               start_plan_generation=started.append)
 
@@ -3032,7 +3032,7 @@ def test_the_estimate_reply_carries_the_ready_sunday_and_refuses_a_body_it_cant_
         return handle_request(database, "POST", PLAN_ESTIMATE, _claims(sub), body, INVITED)
 
     def with_goal(**values):
-        return {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **values}}
+        return onboarding_body(**values)
 
     quickest = estimate(with_goal(progression="goal_date"))
     assert quickest.status == 200 and quickest.body["faster"] is None

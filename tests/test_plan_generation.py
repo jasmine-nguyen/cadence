@@ -26,7 +26,7 @@ from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_st
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
 from tests.support.database import local_connection
-from tests.support.plan_goals import ONBOARDING_BODY, sample_goal
+from tests.support.plan_goals import onboarding_body, sample_goal
 from tests.support.plan_replies import (
     HABIT_RUN_MINUTES, TEN_PERCENT_IN_WEEK_2, plan_with_strength, plan_with_workout, sample_plan,
 )
@@ -289,7 +289,7 @@ def test_a_plan_built_from_21_00_on_sunday_starts_the_monday_after_next(now, sta
 def test_a_new_plan_starts_on_the_day_she_chose_with_a_short_first_week(changes, expected):
     inputs = {**SETTINGS, "strength_days": 2, **changes}
     # The app's onboarding answers carry a day as `goal.startDate`.
-    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "startDate": "2026-12-01"}}
+    body = onboarding_body(startDate="2026-12-01")
     from_app = plan_generation.goal_from_onboarding(body, TODAY, _midday(TODAY))
     assert (from_app["start_date"], from_app["first_day"]) == ("2026-11-30", "2026-12-01")
 
@@ -947,7 +947,7 @@ def test_the_onboarding_pace_and_run_cap_are_saved_on_the_plan_and_shown_on_the_
 
     database = backend_db[0]
     user_id = _seed_user(database)
-    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **answers}}
+    body = onboarding_body(**answers)
     today = date(2026, 11, 18)
 
     goal = plan_generation.goal_from_onboarding(body, today, _midday(today))
@@ -1808,7 +1808,7 @@ def test_a_build_started_to_replace_her_plan_retires_or_removes_the_old_plan_as_
     started = []
 
     def post(goal_changes):
-        body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **goal_changes}}
+        body = onboarding_body(**goal_changes)
         return handle_request(database, "POST", "/plan/generate", login_claims(user_id, email), body, invited,
                               start_plan_generation=started.append)
 

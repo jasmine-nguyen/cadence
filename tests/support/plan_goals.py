@@ -10,8 +10,15 @@ ONBOARDING_BODY = {
     "background": {"ability": "getting-back", "runsPerWeekNow": 2, "injuries": ["knee"]},
     "goal": {"type": "5k", "runDays": 4, "strengthDays": 0},
 }
+
+
+def onboarding_body(**goal_changes) -> dict:
+    """ONBOARDING_BODY with these `goal` answers changed or added."""
+    return {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], **goal_changes}}
+
+
 # The same answers with 2 strength days a week (strength days need a Speediance login).
-ONBOARDING_BODY_WITH_STRENGTH = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "strengthDays": 2}}
+ONBOARDING_BODY_WITH_STRENGTH = onboarding_body(strengthDays=2)
 
 
 def sample_goal(**overrides) -> dict:

@@ -528,10 +528,9 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     jobs = state["jobs"]
     if jobs["pace_change_running"]:  # first: its re-plan still holds the old plan's runs
         return Response(409, {"error": "pace change running"})
-    replace = request.body["goal"].get("replacePlan") is True
+    allowed = plan_generation.ANY_CURRENT_PLAN if request.body["goal"].get("replacePlan") is True else None
     try:
-        replaces = plan_generation.check_no_current_plan(database, user_id, goal["first_day"], today,
-                                                         replace_current=replace)
+        replaces = plan_generation.check_no_current_plan(database, user_id, goal["first_day"], today, allowed)
     except plan_generation.PlanGenerationError:
         return Response(409, {"error": "plan exists"})
     if replaces:  # in goal_json (never returned or logged): the build retires or removes it in its own save

@@ -109,9 +109,9 @@ interface Store {
 
   setTodayState: (s: TodayState) => void;
   markCelebrationSeen: () => void;
-  /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
   /** Whether the next build replaces her current plan: true only from Plan's New plan, false from every other way in. */
   setReplacePlan: (replacePlan: boolean) => void;
+  /** "What's next?" — pre-fill onboarding step 3 with the chosen goal. */
   beginNextPlan: (goal: GoalType) => void;
   /** A newly generated plan becomes the active one (seeded until CAD-48). */
   activateNewPlan: (goal: GoalType) => void;
@@ -395,7 +395,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const markCelebrationSeen = useCallback(() => setCelebrationSeen(true), []);
 
-  const setReplacePlan = useCallback((replacePlan: boolean) => setOnboarding((o) => ({ ...o, replacePlan })), []);
+  // Unchanged (the usual case for false) keeps the same state, so no store reader re-renders.
+  const setReplacePlan = useCallback(
+    (replacePlan: boolean) =>
+      setOnboarding((o) => (Boolean(o.replacePlan) === replacePlan ? o : { ...o, replacePlan })),
+    [],
+  );
 
   const beginNextPlan = useCallback((goal: GoalType) => {
     setOnboarding((prev) => ({

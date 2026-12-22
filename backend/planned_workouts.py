@@ -252,6 +252,11 @@ def fail_batch_if_exists(user_id: str, plan_id: str, exists_sql: str, params: tu
             (str(uuid.uuid4()), user_id, plan_id, *params))
 
 
+def fail_batch_unless_exists(user_id: str, plan_id: str, exists_sql: str, params: tuple) -> tuple[str, tuple]:
+    """`fail_batch_if_exists` the other way round: fails the batch when `exists_sql` finds no row."""
+    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 WHERE NOT EXISTS ({exists_sql})", params)
+
+
 # A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped run of her
 # current plan (active or paused; a replaced plan's leftovers hold nothing): no run may be moved there. The
 # one-live-workout-per-day index covers only planned and done plan rows.
