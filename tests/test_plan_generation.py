@@ -1332,13 +1332,15 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
 
 # [A1] The fill job's first day is worked out when it runs: from 21:00 Melbourne tomorrow's day may already be on its
 # way to the GM2, so only the day after tomorrow on is rewritten. A date already sent is kept even when the send
-# belongs to an earlier row of that date (a day replaced then added again).
-@pytest.mark.parametrize("now_utc, sent_on_old_row, rewritten", [
-    (datetime(2026, 11, 24, 10, 30, tzinfo=timezone.utc), False, {"2026-11-26", "2026-11-28"}),  # 21:30 Tue
-    (datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc), True, {"2026-11-25", "2026-11-28"}),  # 11:00 Tue
-], ids=["evening_skips_tomorrow", "date_sent_from_a_replaced_row"])
+# belongs to an earlier row of that date (a day replaced then added again), or to a plan since deleted (only its
+# `strength_push_history` row is left).
+@pytest.mark.parametrize("now_utc, sent_from, rewritten", [
+    (datetime(2026, 11, 24, 10, 30, tzinfo=timezone.utc), None, {"2026-11-26", "2026-11-28"}),  # 21:30 Tue
+    (datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc), "replaced_row", {"2026-11-25", "2026-11-28"}),  # 11:00 Tue
+    (datetime(2026, 11, 24, 0, 0, tzinfo=timezone.utc), "deleted_plan", {"2026-11-25", "2026-11-28"}),
+], ids=["evening_skips_tomorrow", "date_sent_from_a_replaced_row", "date_sent_by_a_deleted_plan"])
 def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_never_a_sent_date(
-        backend_db, monkeypatch, now_utc, sent_on_old_row, rewritten):
+        backend_db, monkeypatch, now_utc, sent_from, rewritten):
     database, backend_name, _, _ = backend_db
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(now_utc))
     user_id, plan_id, replaced_id = _seed_user(database), new_id(), new_id()
@@ -1347,12 +1349,14 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
     statements = [plan_row(plan_id, user_id, strength_session_minutes=20),
                   *[strength_workout_row(user_id, plan_id, day=day, plan_json=old)
                     for day in ("2026-11-25", "2026-11-26", "2026-11-28")]]
-    if sent_on_old_row:
+    if sent_from == "replaced_row":
         statements += [
             strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, status="replaced",
                                  strength_id=replaced_id),
             *strength_push_rows(user_id, replaced_id, "2026-11-26"),
         ]
+    elif sent_from == "deleted_plan":
+        statements.append(strength_push_rows(user_id, replaced_id, "2026-11-26")[1])  # the history row alone
     database.batch(statements)
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
 
@@ -1933,6 +1937,8 @@ def test_run_generation_replacing_her_plan_keeps_or_removes_it_by_what_is_done_a
 # Replacing a plan she trained on retires it, and her skipped runs and strength days from the new plan's first day on
 # go with it (`replaced`), so they never hold days the new plan may use; ones before that day stay as they were.
 def test_replacing_a_plan_she_trained_on_retires_its_skipped_days_from_the_new_plans_first_day(backend_db):
+    from tests.support.plan_history import day_statuses
+
     database = backend_db[0]
     user_id, old_plan = _seed_user(database), new_id()
     before, on_first_day, after, strength_after = new_id(), new_id(), new_id(), new_id()
@@ -1949,9 +1955,7 @@ def test_replacing_a_plan_she_trained_on_retires_its_skipped_days_from_the_new_p
                               datetime(2026, 11, 18, 0, 0, tzinfo=timezone.utc),
                               replaces={"id": old_plan, "status": "active"})
 
-    statuses = {row["id"]: row["status"] for row in database.execute(
-        "SELECT id, status FROM workouts WHERE plan_id = ? UNION ALL"
-        " SELECT id, status FROM strength_workouts WHERE plan_id = ?", (old_plan, old_plan))}
+    statuses = day_statuses(database)
     assert database.execute("SELECT status FROM plans WHERE id = ?", (old_plan,)) == [{"status": "replaced"}]
     assert {key: statuses[key] for key in (before, on_first_day, after, strength_after)} == {
         before: "skipped", on_first_day: "replaced", after: "replaced", strength_after: "replaced"}

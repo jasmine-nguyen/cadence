@@ -16,7 +16,7 @@ from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
-from tests.support.core_rows import freeze_plan_read, user_row, workout_row
+from tests.support.core_rows import freeze_plan_read, paired_sends, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import (
@@ -736,12 +736,8 @@ def _a_legs_day_tomorrow(database, user_id, plan_id):
 
 
 def _strength_pushes(database, user_id):
-    """Her sends (name, status), checked to be the same in `strength_pushes` and `strength_push_history`."""
-    pushes, history = ([(r["name"], r["status"]) for r in database.execute(
-        f"SELECT name, status FROM {table} WHERE user_id = ? ORDER BY version", (user_id,))]
-        for table in ("strength_pushes", "strength_push_history"))
-    assert pushes == history
-    return pushes
+    """Her sends (name, status), the same in both tables."""
+    return paired_sends(database, user_id, ("name", "status"))
 
 
 def test_cli_a_practice_run_passes_tomorrows_strength_workout_through_the_tools_dry_run_and_records_nothing(

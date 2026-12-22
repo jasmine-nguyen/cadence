@@ -411,7 +411,8 @@ both back ends.
   recorded before it's sent; one per day per version. See "Nightly push to the GM2".
 - `strength_push_history` (`0032_create_strength_push_history.sql`): the same sends (same ids, no error text) with
   no link to a plan or strength day, so removing a plan never deletes them; the nightly push reads it for "already
-  sent" and the next version. It copied every `strength_pushes` row.
+  sent" and the next version, as do the strength-day rewrites (`needs_workout_where`). It copied every
+  `strength_pushes` row.
 - `push_tokens` (`0024_create_push_tokens.sql`): each phone the daily reminder goes to (Expo push token, the key;
   its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
 - `ease_offer_dismissals` (`0029_create_ease_offer_dismissals.sql`): her hard-rating count when she last dismissed

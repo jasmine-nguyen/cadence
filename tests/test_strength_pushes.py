@@ -16,7 +16,8 @@ from backend import speediance_client
 from backend.coros_client import MELBOURNE
 from backend.nightly_failure_reasons import Reason, alarm_message, reason_for
 from backend.strength_pushes import StrengthPushError, mark_done_from_machine, push_name, push_strength_workouts
-from tests.support.core_rows import seed_user_with_plan, strength_workout_row
+from tests.support.core_rows import paired_sends, seed_user_with_plan, strength_workout_row
+from tests.support.database import RacingDatabase
 from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
 from tests.support.strength_replies import save_shortlist_and_strength_day, sample_strength_workout
 
@@ -26,14 +27,8 @@ NAME = "Cadence · 2026-12-06 · Legs"
 
 
 def _pushes(database, user_id):
-    """Her sends, checked to be the same in `strength_pushes` and `strength_push_history` (written together)."""
-    pushes, history = ([(row["id"], row["scheduled_date"], row["name"], row["version"], row["status"])
-                        for row in database.execute(
-                            f"SELECT id, scheduled_date, name, version, status FROM {table} WHERE user_id = ?"
-                            " ORDER BY version", (user_id,))]
-                       for table in ("strength_pushes", "strength_push_history"))
-    assert pushes == history
-    return [push[1:] for push in pushes]
+    """Her sends (date, name, version, status), the same in both tables."""
+    return paired_sends(database, user_id, ("scheduled_date", "name", "version", "status"))
 
 
 def _email_offers_a_rerun_tonight(error: StrengthPushError) -> bool:
@@ -489,23 +484,12 @@ def test_a_send_another_run_claimed_first_is_never_sent_twice(backend_db, monkey
     install_fake_tool(monkeypatch, tmp_path)
     user_id = _her_plan_with_a_strength_day(database)
 
-    class RivalClaimsFirst:
-        def __init__(self, real):
-            self.real, self.claimed = real, False
-
-        def __getattr__(self, name):
-            return getattr(self.real, name)
-
-        def batch(self, statements):
-            if not self.claimed:  # the other run's claim lands just before this one's
-                self.claimed = True
-                self.real.execute(
-                    "INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
-                    " created_at) VALUES ('rival', ?, '2026-12-06', ?, 'hash', 1, 'sending', '')", (user_id, NAME))
-            return self.real.batch(statements)
-
+    # The other run's claim lands just before this one's.
+    rival = RacingDatabase(database, rival=(
+        "INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
+        " created_at) VALUES ('rival', ?, '2026-12-06', ?, 'hash', 1, 'sending', '')", (user_id, NAME)))
     cli = FakeSpeedianceCli(stdout="null")
-    assert push_strength_workouts(RivalClaimsFirst(database), CREDS, user_id, TODAY, run=cli) == [
+    assert push_strength_workouts(rival, CREDS, user_id, TODAY, run=cli) == [
         f"strength: already sent {NAME}"]
     assert cli.calls == []
     assert database.execute("SELECT id FROM strength_pushes") == []

@@ -6,7 +6,7 @@ import pytest
 
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import new_id, new_user, plan_row, strength_workout_row, user_row, workout_row
-from tests.support.plan_history import plan_with_history_rows, rows_of_plan
+from tests.support.plan_history import day_statuses, plan_with_history_rows, rows_of_plan
 
 
 def _retired_plan(database, user_id, status, start_date, done):
@@ -82,7 +82,7 @@ def test_retire_or_remove_keeps_a_plan_only_for_a_done_run_or_done_strength_day(
                     workout_row(user_id, plan_id, day="2026-11-24"),
                     strength_workout_row(user_id, plan_id, day="2026-11-25")])
 
-    database.batch(retire_or_remove_statements(plan_id))
+    database.batch(retire_or_remove_statements(plan_id, skipped_from="2026-11-23"))
 
     if kept:
         assert rows_of_plan(database, plan_id) == {
@@ -119,7 +119,6 @@ def test_retire_lets_go_only_this_plans_skipped_days_from_the_new_plans_first_da
 
     database.batch(retire_or_remove_statements(plan_id, skipped_from="2026-11-23"))
 
-    statuses = {row["id"]: row["status"] for table in ("workouts", "strength_workouts")
-                for row in database.execute(f"SELECT id, status FROM {table}")}
+    statuses = day_statuses(database)
     assert {row_id: statuses[row_id] for row_id in rows} == {
         row_id: expected for row_id, (_, _, _, expected) in rows.items()}

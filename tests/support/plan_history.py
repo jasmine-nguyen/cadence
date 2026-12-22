@@ -44,6 +44,12 @@ def plan_with_history_rows(user_id, plan_id, status="active", done=True, start_d
     ]
 
 
+def day_statuses(database) -> dict:
+    """Every run's and strength day's status, by id."""
+    return {row["id"]: row["status"] for row in database.execute(
+        "SELECT id, status FROM workouts UNION ALL SELECT id, status FROM strength_workouts")}
+
+
 def rows_of_plan(database, plan_id) -> dict:
     """Every row still belonging to the plan, by table: the plan itself, each table with a `plan_id` column (found in
     the schema, so a table added later is checked too), and the rows linked through its workouts (feedback), strength

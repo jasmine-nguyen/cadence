@@ -144,8 +144,9 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         if error.exit_code in NOTHING_CREATED_EXITS:
             database.batch(_paired_writes("DELETE FROM {table} WHERE id = ?", (push_id,)))
         else:
-            database.batch([*_paired_writes("UPDATE {table} SET status = 'failed' WHERE id = ?", (push_id,)),
-                            ("UPDATE strength_pushes SET error = ? WHERE id = ?", (str(error), push_id))])
+            database.batch([("UPDATE strength_pushes SET status = 'failed', error = ? WHERE id = ?",
+                             (str(error), push_id)),
+                            ("UPDATE strength_push_history SET status = 'failed' WHERE id = ?", (push_id,))])
         exit_code = "?" if error.exit_code is None else error.exit_code
         raise StrengthPushError(f"strength push failed (exit {exit_code})", exit_code=error.exit_code) from None
     database.batch(_paired_writes("UPDATE {table} SET status = 'sent' WHERE id = ?", (push_id,)))

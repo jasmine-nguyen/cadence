@@ -81,7 +81,7 @@ def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     days are never rewritten."""
     return ("plan_id = ? AND status = 'planned' AND (plan_json IS NULL OR (session_minutes !="
             f" {plan_session_minutes_sql('strength_workouts.plan_id')} AND scheduled_date >= ?"
-            " AND NOT EXISTS (SELECT 1 FROM strength_pushes sent WHERE sent.user_id = strength_workouts.user_id"
+            " AND NOT EXISTS (SELECT 1 FROM strength_push_history sent WHERE sent.user_id = strength_workouts.user_id"
             " AND sent.scheduled_date = strength_workouts.scheduled_date)))", (plan_id, rewrite_from))
 
 

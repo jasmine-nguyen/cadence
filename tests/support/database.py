@@ -43,10 +43,12 @@ class CountingDatabase:
 
 
 class RacingDatabase:
-    """A database where the nightly check saves `workout_id` done just before the next batch (a save) reaches it."""
+    """A database where a rival write lands just before each batch (a save) reaches it: by default the nightly check
+    saving `workout_id` done, else `rival` (sql, params)."""
 
-    def __init__(self, database, workout_id):
-        self._database, self._workout_id = database, workout_id
+    def __init__(self, database, workout_id=None, rival=None):
+        self._database = database
+        self._rival = rival or ("UPDATE workouts SET status = 'done' WHERE id = ?", (workout_id,))
 
     def execute(self, *args, **kwargs):
         return self._database.execute(*args, **kwargs)
@@ -55,5 +57,5 @@ class RacingDatabase:
         return self._database.read_many(*args, **kwargs)
 
     def batch(self, *args, **kwargs):
-        self._database.execute("UPDATE workouts SET status = 'done' WHERE id = ?", (self._workout_id,))
+        self._database.execute(*self._rival)
         return self._database.batch(*args, **kwargs)

@@ -44,25 +44,21 @@ _REMOVE_SQL = [
     "DELETE FROM plans WHERE id = {p}",
 ]
 
+# Each `?` is the new plan's first day: skipped days from then on are let go with the planned ones.
 _RETIRE_SQL = [
-    "UPDATE workouts SET status = 'replaced' WHERE plan_id = {p} AND status = 'planned'",
-    "UPDATE strength_workouts SET status = 'replaced' WHERE plan_id = {p} AND status = 'planned'",
+    "UPDATE workouts SET status = 'replaced' WHERE plan_id = {p}"
+    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= ?))",
+    "UPDATE strength_workouts SET status = 'replaced' WHERE plan_id = {p}"
+    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= ?))",
     "UPDATE plans SET status = 'replaced' WHERE id = {p}",
 ]
 
-# Each `?` is the new plan's first day.
-_RETIRE_SKIPPED_SQL = [
-    "UPDATE workouts SET status = 'replaced' WHERE plan_id = {p} AND status = 'skipped' AND scheduled_date >= ?",
-    "UPDATE strength_workouts SET status = 'replaced' WHERE plan_id = {p} AND status = 'skipped'"
-    " AND scheduled_date >= ?",
-]
 
-
-def _with_done_check(sql: str, plan_id: str, keep: bool, extra: tuple = ()) -> tuple[str, tuple]:
-    """`sql` run only when the plan has a done session (`keep`) or has none. `extra`: the params of its own `?`, all
-    after its `{p}`s."""
+def _with_done_check(sql: str, plan_id: str, keep: bool, day: str | None = None) -> tuple[str, tuple]:
+    """`sql` run only when the plan has a done session (`keep`) or has none. Each of its own `?` (all after its `{p}`s)
+    is `day`."""
     return (f"{sql.format(p='?')} AND {'' if keep else 'NOT '}{HAS_DONE_SESSION_SQL}",
-            (plan_id,) * sql.count("{p}") + tuple(extra) + (plan_id, plan_id))
+            (plan_id,) * sql.count("{p}") + (day,) * sql.count("?") + (plan_id, plan_id))
 
 
 def remove_plan_statements(plan_id: str) -> list[tuple[str, tuple]]:
@@ -71,13 +67,11 @@ def remove_plan_statements(plan_id: str) -> list[tuple[str, tuple]]:
     return [_with_done_check(sql, plan_id, keep=False) for sql in _REMOVE_SQL]
 
 
-def retire_or_remove_statements(plan_id: str, skipped_from: str | None = None) -> list[tuple[str, tuple]]:
+def retire_or_remove_statements(plan_id: str, skipped_from: str) -> list[tuple[str, tuple]]:
     """Statements for `database.batch` that retire the plan (status `replaced`, its planned runs and strength days
-    `replaced`, and with `skipped_from` (ISO, the new plan's first day) its skipped ones from that day on) when it has
-    a done session, else remove it (`remove_plan_statements`)."""
-    skipped = [_with_done_check(sql, plan_id, keep=True, extra=(skipped_from,))
-               for sql in _RETIRE_SKIPPED_SQL] if skipped_from else []
-    return ([_with_done_check(sql, plan_id, keep=True) for sql in _RETIRE_SQL] + skipped
+    `replaced`, and its skipped ones from `skipped_from`, ISO, the new plan's first day) when it has a done session,
+    else remove it (`remove_plan_statements`)."""
+    return ([_with_done_check(sql, plan_id, keep=True, day=skipped_from) for sql in _RETIRE_SQL]
             + remove_plan_statements(plan_id))
 
 
