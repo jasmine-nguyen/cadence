@@ -158,12 +158,26 @@ def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs an
     )
 
 
-def strength_push_row(user_id, strength_workout_id, day, status="sent"):
-    """A strength_pushes row: the day's workout (version 1) sent to the GM2 the evening before."""
+def paired_sends(database, user_id, columns):
+    """Her sends as tuples of `columns`, by version, checked to be the same in `strength_pushes` and
+    `strength_push_history` (the nightly push writes both together)."""
+    pushes, history = ([tuple(row[column] for column in columns) for row in database.execute(
+        f"SELECT {', '.join(columns)} FROM {table} WHERE user_id = ? ORDER BY version", (user_id,))]
+        for table in ("strength_pushes", "strength_push_history"))
+    assert pushes == history
+    return pushes
+
+
+def strength_push_rows(user_id, strength_workout_id, day, status="sent"):
+    """The day's workout (version 1) sent to the GM2 the evening before, as the nightly push records it: a
+    (strength_pushes row, its strength_push_history copy with the same id)."""
+    push_id, name, created_at = new_id(), f"Cadence · {day} · Legs", f"{day}T00:00:00+00:00"
     return (
-        "INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
-        " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
-        (new_id(), user_id, strength_workout_id, day, f"Cadence · {day} · Legs", status, f"{day}T00:00:00+00:00"),
+        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+         " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
+         (push_id, user_id, strength_workout_id, day, name, status, created_at)),
+        ("INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
+         " created_at) VALUES (?, ?, ?, ?, 'hash', 1, ?, ?)", (push_id, user_id, day, name, status, created_at)),
     )
 
 
@@ -183,14 +197,18 @@ def saved_strength_workout_rows(user_id, plan_id, upper_core=True, workout=None)
     ]
 
 
-def running_check_in_row(user_id, plan_id, created_at):
-    """A check_ins row still running (a check-in re-plan in progress), started at `created_at` (a datetime)."""
-    stamp = utc_stamp(created_at)
+def check_in_row(user_id, plan_id, stamp, status):
+    """A check_ins row with `status`, for 2 runs missed through 23 Nov 2026, stamped `stamp` (UTC ISO text)."""
     return (
         "INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count, created_at,"
-        " updated_at) VALUES (?, ?, ?, 'running', 'busy', '2026-11-23', 2, ?, ?)",
-        (new_id(), user_id, plan_id, stamp, stamp),
+        " updated_at) VALUES (?, ?, ?, ?, 'busy', '2026-11-23', 2, ?, ?)",
+        (new_id(), user_id, plan_id, status, stamp, stamp),
     )
+
+
+def running_check_in_row(user_id, plan_id, created_at):
+    """A check_ins row still running (a check-in re-plan in progress), started at `created_at` (a datetime)."""
+    return check_in_row(user_id, plan_id, utc_stamp(created_at), "running")
 
 
 def busy_plan_refusals(database, user_id, plan_id, now):
@@ -265,9 +283,15 @@ def save_pace_change(database, user_id, plan_id, created_at, status="running"):
     database.batch([
         ("INSERT INTO adjustments (id, user_id, plan_id, source, kind, reason, used_ai, created_at)"
          " VALUES (?, ?, ?, 'app_edit', 'reschedule', 'Pace changed', 1, ?)", (adjustment_id, user_id, plan_id, stamp)),
-        ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at, updated_at)"
-         " VALUES (?, ?, ?, ?, 'habit', ?, ?, ?)", (new_id(), user_id, plan_id, status, adjustment_id, stamp, stamp)),
+        pace_change_row(user_id, plan_id, adjustment_id, stamp, status),
     ])
+
+
+def pace_change_row(user_id, plan_id, adjustment_id, stamp, status):
+    """A `pace_changes` row to the habit pace with `status`, linked to `adjustment_id`, stamped `stamp` (UTC ISO)."""
+    return ("INSERT INTO pace_changes (id, user_id, plan_id, status, progression, adjustment_id, created_at,"
+            " updated_at) VALUES (?, ?, ?, ?, 'habit', ?, ?, ?)",
+            (new_id(), user_id, plan_id, status, adjustment_id, stamp, stamp))
 
 
 def watch_entry_row(user_id, day, coros_name, steps_json):

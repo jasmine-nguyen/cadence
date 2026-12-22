@@ -24,6 +24,8 @@ export interface OnboardingState {
     /** The longest any run may be, in minutes; null: no cap. */
     maxRunMin?: number | null;
   };
+  /** Set by Plan's New plan: the build replaces her current plan. Cleared by every other way into onboarding. */
+  replacePlan?: boolean;
 }
 
 export interface AuthState {

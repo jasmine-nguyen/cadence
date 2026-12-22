@@ -550,6 +550,17 @@ After the release, before building with a mid-week start.
 4. [ ] **22:00 edges.** Pick tomorrow before 22:00 and build after: it starts the day after tomorrow, no failure. A build before 21:00 for tomorrow: the 22:00 check adds tomorrow's run and sends its strength day to the GM2.
 5. [ ] **Goal date.** A start 2+ weeks ahead moves the goal-date sheet's first Sunday and the estimate with it.
 
+## Replacing a plan from the app
+
+On Jas's phone (not checked in the Simulator: Metro wasn't running from the build's checkout).
+
+1. [ ] **The pill fits.** On the Duo outer screen and another iPhone, Plan (active, then paused) shows a grey New plan pill last among the header pills, the same size as Pace, clear of the time badge.
+2. [ ] **Replace an active plan.** New plan → the confirm says the plan stays in her history or is deleted → Start a new plan opens onboarding with her answers filled in → the build ends on Today with the new plan; Plan shows only the new plan's weeks.
+3. [ ] **Replace a paused plan.** The same from a paused plan: the new plan is active, the paused one gone or retired.
+4. [ ] **Old plans pile-up.** On main, against prod: `python -m backend.plan_cleanup --user-id <her id>` lists only replaced or finished plans she never trained on (dates, statuses and counts only); `--apply` removes them, and a second `--apply` says `0 old plans removed`.
+5. [ ] **The watch follows.** After a replace, the build's sync leaves only the new plan's `Cadence · ` runs on the watch for tomorrow plus 6 days.
+6. [ ] **Send history copied.** Right after the release (before any plan is deleted), `SELECT COUNT(*)` on `strength_pushes` and `strength_push_history` match.
+
 ## Other to-dos
 
 - [ ] **Alarm emails.** Find why `cadence-nightly-errors` keeps emailing: `aws logs tail /aws/lambda/cadence-nightly --region ap-southeast-2 --since 7d` (and `cadence-nightly-starter`), then hand the cause to a build session.

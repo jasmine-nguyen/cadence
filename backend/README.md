@@ -127,7 +127,9 @@ After the calendar sync (even a failed one, or none when reading COROS, asking t
 failed), the nightly check sends **tomorrow's** planned strength
 day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper/Core`), once. Each send is
 recorded in `strength_pushes` (name, date, sha256 of the workout, version, `sending`/`sent`/`failed`)
-before the tool runs. A rerun prints `strength: already sent …`; a day without exercises or with an id
+before the tool runs, and in `strength_push_history` (the same, without the error, in the same batch). Removing a plan
+she never trained on deletes its `strength_pushes` rows but never the history, and "already sent" and the next
+version are read from the history, so a new plan's day on that date is never sent again as a second v1. A rerun prints `strength: already sent …`; a day without exercises or with an id
 off her shortlist sends nothing and fails the night after the sync like a failed send
 (`run_nightly: strength push failed (no exercises for tomorrow)` or `(an exercise isn't on the shortlist)`; see
 "Strength day without exercises" below). Only the latest send counts: if the coach's workout for that day changed
@@ -141,9 +143,10 @@ tomorrow's. Any other failure (exit 1, a timeout, an unreadable reply) may
 have created the workout, so it stays `failed` and is never sent again automatically: a later night prints
 `strength: not sent again: earlier push failed` (or `sending`, if a night stopped mid-send). To recover,
 check the Speediance app first: if the workout is there, leave it.
-Only if it isn't, delete that person's unfinished record for that day in the Turso shell (`turso db shell cadence`;
+Only if it isn't, delete that person's unfinished record for that day, in both tables, in the Turso shell (`turso db shell cadence`;
 `<user id>` as in step 1 below, `<date>` the workout's date; an earlier `sent` version is kept):
 `DELETE FROM strength_pushes WHERE user_id = '<user id>' AND scheduled_date = '<date>' AND status IN ('failed', 'sending');`
+`DELETE FROM strength_push_history WHERE user_id = '<user id>' AND scheduled_date = '<date>' AND status IN ('failed', 'sending');`
 then rerun the nightly check after 22:00 and before midnight Melbourne, as below. A practice run passes it through the tool's dry run and prints
 `would send …`.
 
@@ -406,6 +409,10 @@ both back ends.
   row per user per Speediance `exercise_id`. See "Exercise catalogue".
 - `strength_pushes` (`0020_create_strength_pushes.sql`): every strength workout sent to the GM2,
   recorded before it's sent; one per day per version. See "Nightly push to the GM2".
+- `strength_push_history` (`0032_create_strength_push_history.sql`): the same sends (same ids, no error text) with
+  no link to a plan or strength day, so removing a plan never deletes them; the nightly push reads it for "already
+  sent" and the next version, as do the strength-day rewrites (`needs_workout_where`). It copied every
+  `strength_pushes` row.
 - `push_tokens` (`0024_create_push_tokens.sql`): each phone the daily reminder goes to (Expo push token, the key;
   its user). It copied every `users.push_token`; that column stays (additive) but is no longer read or written.
 - `ease_offer_dismissals` (`0029_create_ease_offer_dismissals.sql`): her hard-rating count when she last dismissed
@@ -1169,6 +1176,48 @@ outcomes (`ok`, `malformed`, `invalid`, or the call's failed status) and rule la
 problem's text, the goal or any health data. To see where a build's time went, read
 the `/aws/lambda/cadence-plan-generation` log group in CloudWatch around the build
 (`aws logs tail /aws/lambda/cadence-plan-generation --since 1h`).
+
+#### Replacing her plan (`plan_cleanup.py`)
+
+A build is refused (409 `plan exists`) while she has an active or paused plan,
+unless the request says `goal.replacePlan: true` (exactly true: older apps never
+replace by accident). Then the API stores that plan's id and status in the run's
+`goal_json` (never sent to Claude) and the old plan runs on until the new one is
+saved. The save is one batch: a guard that fails it if the old plan is no longer
+current with that status (paused, resumed, finished, replaced meanwhile), then
+`retire_or_remove_statements`, then the new plan's rows. Each statement checks for
+a done session inside the transaction:
+
+- **A done session** (a done run with its `plan_id`, or a done strength day): kept,
+  retired. The plan and its planned runs and strength days become `replaced`, and so do
+  its skipped ones from the new plan's first day (a missed or skipped day holds a day
+  only while its plan is active or paused); done, missed and earlier skipped rows,
+  ratings, notes, week names and adjustments stay.
+- **None**: removed with every row that belongs to it (feedback, strength pushes,
+  strength days, pace changes, workouts of any status, check-ins, adjustments, week
+  names, its builds, the plan). Added runs (`plan_id` NULL) are never touched. Its GM2
+  sends stay in `strength_push_history`, so a new plan's day on a date it sent goes as
+  the next version (or `already sent`), never a second v1.
+
+A run done today isn't a done session until the 22:00 check saves it: a replace
+earlier that day can remove the old plan, and that night's check saves today's run
+as a run outside the plan. If the old plan changed meanwhile, nothing is saved, the
+run ends `failed` (the app's usual "Nothing was changed" screen) and only the log
+says `failed (the current plan changed while building)`. A plan `finish_past_plan`
+ends at the build's check is left finished and the build goes on as a normal one.
+The build's own sync after the save takes the old runs off the watch; a GM2 workout
+already sent stays on the machine. The command (`python -m backend.plan_generation`)
+still refuses with a current plan.
+
+Old plans she never trained on, from before this or left finished, are removed with
+the same statements:
+
+```sh
+python -m backend.plan_cleanup --user-id <id>          # lists her replaced/finished plans with nothing done
+python -m backend.plan_cleanup --user-id <id> --apply  # removes them (one batch each; safe to rerun)
+```
+
+It prints dates, statuses and counts only.
 
 #### Goal-date estimate (`goal_date_estimate.py`)
 

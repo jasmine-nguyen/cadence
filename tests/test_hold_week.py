@@ -11,7 +11,7 @@ from backend.hold_week import HoldWeekError, hold_next_week, hold_to_level, plan
 from backend.planned_workouts import parse_steps, week_level_of, whole_minutes
 from backend.workout_steps import flat_steps, run_step_minutes
 from tests.support.core_rows import WEEK_2_MONDAY_10AM, busy_plan_refusals, seed_user_with_plan, set_timezone
-from tests.support.database import CountingDatabase, RacingDatabase
+from tests.support.database import CountingDatabase, RacingDatabase, saved_done
 from tests.support.fake_coros_api import MELBOURNE, walk_then_run_steps
 
 MONDAY_10AM = WEEK_2_MONDAY_10AM
@@ -95,8 +95,8 @@ def test_next_week_is_held_at_this_weeks_level_with_runs_shortened_in_one_all_or
 
     # The nightly check saves one of next week's runs while she holds: nothing is saved.
     other_user, other_plan = _seed(database)
-    racing = RacingDatabase(database, next(row["id"] for row in _rows(database, other_plan)
-                                            if row["scheduled_date"] == "2026-12-18"))
+    racing = RacingDatabase(database, saved_done(next(row["id"] for row in _rows(database, other_plan)
+                                                       if row["scheduled_date"] == "2026-12-18")))
     unchanged = _rows(database, other_plan)
     with pytest.raises(HoldWeekError) as refused:
         hold_next_week(racing, other_user, MONDAY_10AM)

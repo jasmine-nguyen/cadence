@@ -16,7 +16,7 @@ from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
-from tests.support.core_rows import freeze_plan_read, user_row, workout_row
+from tests.support.core_rows import freeze_plan_read, paired_sends, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import (
@@ -698,7 +698,7 @@ def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night
 
     database = backend_db[0]
     user_id, plan_id = _a_run_in_two_days(database)
-    _a_legs_day_tomorrow(database, user_id, plan_id)
+    name = _a_legs_day_tomorrow(database, user_id, plan_id)
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     if sync_fails:
@@ -716,8 +716,7 @@ def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night
         assert (melbourne_happen_day(2), "Cadence · Easy run · 30 min") in [
             (e["happenDay"], e["name"]) for e in coros.entries]
     # The push was still tried, and its record says it failed, so it's never re-sent blindly.
-    [push] = database.execute("SELECT scheduled_date, status FROM strength_pushes WHERE user_id = ?", (user_id,))
-    assert (push["scheduled_date"], push["status"]) == (melbourne_day(1), "failed")
+    assert _strength_pushes(database, user_id) == [(name, "failed")]
 
 
 def _a_run_in_two_days(database):
@@ -737,8 +736,8 @@ def _a_legs_day_tomorrow(database, user_id, plan_id):
 
 
 def _strength_pushes(database, user_id):
-    return [(r["name"], r["status"]) for r in database.execute(
-        "SELECT name, status FROM strength_pushes WHERE user_id = ? ORDER BY version", (user_id,))]
+    """Her sends (name, status), the same in both tables."""
+    return paired_sends(database, user_id, ("name", "status"))
 
 
 def test_cli_a_practice_run_passes_tomorrows_strength_workout_through_the_tools_dry_run_and_records_nothing(
