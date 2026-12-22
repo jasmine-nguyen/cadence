@@ -21,7 +21,7 @@ from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
-from tests.support.core_rows import strength_push_row, workout_row
+from tests.support.core_rows import strength_push_rows, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_strength_request
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
@@ -1311,7 +1311,7 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
         strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, strength_id=sent_id),
         strength_workout_row(user_id, plan_id, day="2026-11-27", plan_json=old, status="done"),
         strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
-        strength_push_row(user_id, sent_id, "2026-11-26"),
+        *strength_push_rows(user_id, sent_id, "2026-11-26"),
     ])
     client = FakeClient(texts=texts)
 
@@ -1351,7 +1351,7 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
         statements += [
             strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, status="replaced",
                                  strength_id=replaced_id),
-            strength_push_row(user_id, replaced_id, "2026-11-26"),
+            *strength_push_rows(user_id, replaced_id, "2026-11-26"),
         ]
     database.batch(statements)
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
@@ -1928,3 +1928,30 @@ def test_run_generation_replacing_her_plan_keeps_or_removes_it_by_what_is_done_a
         assert database.execute("SELECT id FROM workouts WHERE plan_id = ?", (old_plan,)) == []
         plan_generation.fill_strength_days(database, KEY_SECRETS, old_plan, date(2026, 11, 18), client=FakeClient())
         assert database.execute("SELECT id FROM strength_workouts WHERE plan_id = ?", (old_plan,)) == []
+
+
+# Replacing a plan she trained on retires it, and her skipped runs and strength days from the new plan's first day on
+# go with it (`replaced`), so they never hold days the new plan may use; ones before that day stay as they were.
+def test_replacing_a_plan_she_trained_on_retires_its_skipped_days_from_the_new_plans_first_day(backend_db):
+    database = backend_db[0]
+    user_id, old_plan = _seed_user(database), new_id()
+    before, on_first_day, after, strength_after = new_id(), new_id(), new_id(), new_id()
+    database.batch([
+        plan_row(old_plan, user_id, start_date="2026-11-16"),
+        workout_row(user_id, old_plan, day="2026-11-17", status="done", coros_activity_id="activity-old"),
+        workout_row(user_id, old_plan, day="2026-11-19", status="skipped", workout_id=before),
+        workout_row(user_id, old_plan, day="2026-11-23", status="skipped", workout_id=on_first_day),
+        workout_row(user_id, old_plan, day="2026-11-26", status="skipped", workout_id=after),
+        strength_workout_row(user_id, old_plan, day="2026-11-27", status="skipped", strength_id=strength_after),
+    ])
+
+    plan_generation.save_plan(database, user_id, sample_goal(), sample_plan(),
+                              datetime(2026, 11, 18, 0, 0, tzinfo=timezone.utc),
+                              replaces={"id": old_plan, "status": "active"})
+
+    statuses = {row["id"]: row["status"] for row in database.execute(
+        "SELECT id, status FROM workouts WHERE plan_id = ? UNION ALL"
+        " SELECT id, status FROM strength_workouts WHERE plan_id = ?", (old_plan, old_plan))}
+    assert database.execute("SELECT status FROM plans WHERE id = ?", (old_plan,)) == [{"status": "replaced"}]
+    assert {key: statuses[key] for key in (before, on_first_day, after, strength_after)} == {
+        before: "skipped", on_first_day: "replaced", after: "replaced", strength_after: "replaced"}

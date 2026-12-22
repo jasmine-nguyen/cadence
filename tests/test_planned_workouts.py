@@ -458,3 +458,22 @@ def test_a_moved_copys_eased_row_follows_when_rows_were_saved_not_the_order_they
                    if row["id"] == "eased"]
 
     assert bool(eased_run["moved_copy"]) is copy_flagged
+
+
+# A skipped or missed run holds its day only while its plan is her current one (active or paused): a replaced plan's
+# leftover skipped day never blocks a move on the new plan.
+def test_only_the_current_plans_skipped_and_missed_days_are_taken(backend_db):
+    from backend.planned_workouts import read_taken_days
+
+    database = backend_db[0]
+    user_id, current_plan = seed_user_with_plan(
+        database, {"day": "2026-11-25", "status": "skipped"}, {"day": "2026-11-26", "status": "missed"},
+        start_date="2026-11-23")
+    retired_plan = new_id()
+    database.batch([
+        plan_row(retired_plan, user_id, status="replaced", start_date="2026-11-16"),
+        workout_row(user_id, retired_plan, day="2026-11-27", status="skipped"),
+        workout_row(user_id, retired_plan, day="2026-11-28", status="missed"),
+    ])
+
+    assert read_taken_days(database, user_id, "2026-11-23", "2026-11-29") == {"2026-11-25", "2026-11-26"}

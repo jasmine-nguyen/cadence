@@ -252,10 +252,12 @@ def fail_batch_if_exists(user_id: str, plan_id: str, exists_sql: str, params: tu
             (str(uuid.uuid4()), user_id, plan_id, *params))
 
 
-# A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped plan run:
-# no run may be moved there. The one-live-workout-per-day index covers only planned and done plan rows.
+# A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped run of her
+# current plan (active or paused; a replaced plan's leftovers hold nothing): no run may be moved there. The
+# one-live-workout-per-day index covers only planned and done plan rows.
 _TAKEN_DAY_WHERE = ("user_id = ? AND scheduled_date BETWEEN ? AND ?"
-                    " AND (status IN ('planned', 'done') OR (plan_id IS NOT NULL AND status IN ('missed', 'skipped')))")
+                    " AND (status IN ('planned', 'done') OR (status IN ('missed', 'skipped')"
+                    " AND plan_id IN (SELECT id FROM plans WHERE status IN ('active', 'paused'))))")
 
 
 def read_taken_days(database: Database, user_id: str, first_day: str, last_day: str) -> set[str]:

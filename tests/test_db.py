@@ -128,7 +128,8 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0022_add_claimed_at_to_check_ins.sql, 0023_add_heart_rate_to_users.sql, 0024_create_push_tokens.sql,"
         " 0025_add_progression_to_plans.sql,"
         " 0026_add_strength_session_minutes.sql, 0028_create_pace_changes.sql,"
-        " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql",
+        " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql,"
+        " 0032_create_strength_push_history.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -445,6 +446,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0029_create_ease_offer_dismissals.sql",
         "0030_create_watch_entries.sql",
         "0031_add_plan_first_day.sql",
+        "0032_create_strength_push_history.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -735,7 +737,8 @@ def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_pat
         "0022_add_claimed_at_to_check_ins.sql", "0023_add_heart_rate_to_users.sql", "0024_create_push_tokens.sql",
         "0025_add_progression_to_plans.sql",
         "0026_add_strength_session_minutes.sql", "0028_create_pace_changes.sql",
-        "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql"]
+        "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql",
+        "0032_create_strength_push_history.sql"]
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -784,7 +787,7 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
     assert db.apply_migrations(database) == [
         "0024_create_push_tokens.sql", "0025_add_progression_to_plans.sql", "0026_add_strength_session_minutes.sql",
         "0028_create_pace_changes.sql", "0029_create_ease_offer_dismissals.sql",
-        "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql"]
+        "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql"]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
@@ -806,6 +809,28 @@ def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuse
     for column, value in [("progression", "fast"), ("max_run_min", 19), ("max_run_min", 181)]:
         with pytest.raises((sqlite3.IntegrityError, db.TursoSqlError)):
             database.execute(f"UPDATE plans SET {column} = ? WHERE id = ?", (value, plan_id))
+
+
+def test_creating_the_strength_push_history_copies_every_send_and_keeps_it_when_its_plan_is_removed(
+        backend_db, tmp_path):
+    from backend.plan_cleanup import remove_plan_statements
+    from tests.support.core_rows import strength_push_rows, strength_workout_row
+
+    database = backend_db[0]
+    _apply_migrations_before(database, tmp_path, "0032_create_strength_push_history.sql")
+    user_id, plan_id, day_id = _new_id(), _new_id(), _new_id()
+    push = strength_push_rows(user_id, day_id, "2026-11-20")[0]  # the pushes row alone, as before the history
+    database.batch([_user(user_id), _plan(plan_id, user_id),
+                    strength_workout_row(user_id, plan_id, day="2026-11-20", strength_id=day_id), push])
+
+    assert db.apply_migrations(database) == ["0032_create_strength_push_history.sql"]
+
+    columns = "id, user_id, scheduled_date, name, plan_hash, version, status, created_at"
+    copied = database.execute(f"SELECT {columns} FROM strength_push_history")
+    assert copied == database.execute(f"SELECT {columns} FROM strength_pushes") and len(copied) == 1
+    database.batch(remove_plan_statements(plan_id))  # nothing done: the plan and its pushes row go
+    assert database.execute("SELECT id FROM strength_pushes") == []
+    assert database.execute(f"SELECT {columns} FROM strength_push_history") == copied
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):

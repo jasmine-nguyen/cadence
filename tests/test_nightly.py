@@ -698,7 +698,7 @@ def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night
 
     database = backend_db[0]
     user_id, plan_id = _a_run_in_two_days(database)
-    _a_legs_day_tomorrow(database, user_id, plan_id)
+    name = _a_legs_day_tomorrow(database, user_id, plan_id)
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     if sync_fails:
@@ -716,8 +716,7 @@ def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night
         assert (melbourne_happen_day(2), "Cadence · Easy run · 30 min") in [
             (e["happenDay"], e["name"]) for e in coros.entries]
     # The push was still tried, and its record says it failed, so it's never re-sent blindly.
-    [push] = database.execute("SELECT scheduled_date, status FROM strength_pushes WHERE user_id = ?", (user_id,))
-    assert (push["scheduled_date"], push["status"]) == (melbourne_day(1), "failed")
+    assert _strength_pushes(database, user_id) == [(name, "failed")]
 
 
 def _a_run_in_two_days(database):
@@ -737,8 +736,12 @@ def _a_legs_day_tomorrow(database, user_id, plan_id):
 
 
 def _strength_pushes(database, user_id):
-    return [(r["name"], r["status"]) for r in database.execute(
-        "SELECT name, status FROM strength_pushes WHERE user_id = ? ORDER BY version", (user_id,))]
+    """Her sends (name, status), checked to be the same in `strength_pushes` and `strength_push_history`."""
+    pushes, history = ([(r["name"], r["status"]) for r in database.execute(
+        f"SELECT name, status FROM {table} WHERE user_id = ? ORDER BY version", (user_id,))]
+        for table in ("strength_pushes", "strength_push_history"))
+    assert pushes == history
+    return pushes
 
 
 def test_cli_a_practice_run_passes_tomorrows_strength_workout_through_the_tools_dry_run_and_records_nothing(

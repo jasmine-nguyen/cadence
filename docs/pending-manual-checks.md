@@ -472,3 +472,4 @@ On Jas's phone (not checked in the Simulator: Metro wasn't running from the buil
 3. [ ] **Replace a paused plan.** The same from a paused plan: the new plan is active, the paused one gone or retired.
 4. [ ] **Old plans pile-up.** On main, against prod: `python -m backend.plan_cleanup --user-id <her id>` lists only replaced or finished plans she never trained on (dates, statuses and counts only); `--apply` removes them, and a second `--apply` says `0 old plans removed`.
 5. [ ] **The watch follows.** After a replace, the build's sync leaves only the new plan's `Cadence · ` runs on the watch for tomorrow plus 6 days.
+6. [ ] **Send history copied.** Right after the release (before any plan is deleted), `SELECT COUNT(*)` on `strength_pushes` and `strength_push_history` match.

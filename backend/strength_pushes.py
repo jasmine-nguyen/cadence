@@ -1,4 +1,9 @@
-"""Sending tomorrow's strength workout to her Gym Monster 2, once, and recording every send (`strength_pushes`).
+"""Sending tomorrow's strength workout to her Gym Monster 2, once, and recording every send twice.
+
+`strength_pushes` links each send to its strength day (the machine read-back needs it) and is deleted with a plan she
+never trained on; `strength_push_history` (same id, no link to a plan) keeps every send for good, since the GM2 still
+holds it. Each write goes to both in one batch (`_paired_writes`), and "already sent" and the next version are read
+from the history, so a new plan's day on a date a deleted plan sent is never sent again as a second v1.
 
 Speediance doesn't de-duplicate a repeated push, can't date one and has no delete command, so each workout is named
 with its date and focus (`Cadence · 2026-12-06 · Legs`) and recorded before it's sent. A workout whose content
@@ -40,6 +45,29 @@ class StrengthPushError(Exception):
         super().__init__(message)
         self.kind = kind
         self.exit_code = exit_code
+
+
+def _paired_writes(sql: str, params: tuple) -> list[tuple[str, tuple]]:
+    """`sql` (a `{table}` statement keyed by the send's id) for both `strength_pushes` and `strength_push_history`,
+    for one `database.batch`."""
+    return [(sql.format(table=table), params) for table in ("strength_pushes", "strength_push_history")]
+
+
+def _claim_statements(push_id: str, user_id: str, strength_id: str, day: str, name: str, workout_hash: str,
+                      version: int) -> list[tuple[str, tuple]]:
+    """Record a send as `sending` in both tables, for one `database.batch` that returns `[{"id": …}]` only when this
+    run claimed it: the history insert goes first, and the pushes row is written only when it did (`changes()`)."""
+    created_at = datetime.now(timezone.utc).isoformat()
+    return [
+        ("INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
+         " created_at) VALUES (?, ?, ?, ?, ?, ?, 'sending', ?) ON CONFLICT DO NOTHING",
+         (push_id, user_id, day, name, workout_hash, version, created_at)),
+        # The WHERE lets SQLite parse the upsert after a SELECT.
+        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+         " status, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, 'sending', ? WHERE changes() = 1"
+         " ON CONFLICT DO NOTHING RETURNING id",
+         (push_id, user_id, strength_id, day, name, workout_hash, version, created_at)),
+    ]
 
 
 def push_name(day: date, focus: str, version: int = 1) -> str:
@@ -84,7 +112,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
 
     workout_hash = content_hash(json.loads(row["plan_json"]))
     earlier = database.execute(
-        "SELECT name, plan_hash, status, version FROM strength_pushes WHERE user_id = ? AND scheduled_date = ?"
+        "SELECT name, plan_hash, status, version FROM strength_push_history WHERE user_id = ? AND scheduled_date = ?"
         " ORDER BY version", (user_id, tomorrow.isoformat()))
     latest = earlier[-1] if earlier else None
     if latest and latest["plan_hash"] == workout_hash:  # only the latest: A → B → A sends A again
@@ -106,24 +134,21 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         return [*lines, f"would send {name}"]
 
     push_id = str(uuid.uuid4())
-    claimed = database.execute(
-        "INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
-        " status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'sending', ?) ON CONFLICT DO NOTHING RETURNING id",
-        (push_id, user_id, row["id"], tomorrow.isoformat(), name, workout_hash, version,
-         datetime.now(timezone.utc).isoformat()))
+    claimed = database.batch(_claim_statements(push_id, user_id, row["id"], tomorrow.isoformat(), name,
+                                               workout_hash, version))
     if not claimed:  # another run recorded it first
         return [f"strength: already sent {name}"]
     try:
         push_plan(creds, workout, run=run)
     except SpeedianceCliError as error:
         if error.exit_code in NOTHING_CREATED_EXITS:
-            database.execute("DELETE FROM strength_pushes WHERE id = ?", (push_id,))
+            database.batch(_paired_writes("DELETE FROM {table} WHERE id = ?", (push_id,)))
         else:
-            database.execute("UPDATE strength_pushes SET status = 'failed', error = ? WHERE id = ?",
-                             (str(error), push_id))
+            database.batch([*_paired_writes("UPDATE {table} SET status = 'failed' WHERE id = ?", (push_id,)),
+                            ("UPDATE strength_pushes SET error = ? WHERE id = ?", (str(error), push_id))])
         exit_code = "?" if error.exit_code is None else error.exit_code
         raise StrengthPushError(f"strength push failed (exit {exit_code})", exit_code=error.exit_code) from None
-    database.execute("UPDATE strength_pushes SET status = 'sent' WHERE id = ?", (push_id,))
+    database.batch(_paired_writes("UPDATE {table} SET status = 'sent' WHERE id = ?", (push_id,)))
     return [*lines, f"sent {name}"]
 
 
