@@ -226,6 +226,20 @@ test.each([
   expect(store.onboarding.replacePlan).toBe(false);
 });
 
+// [A2] Plan's New plan sets the flag, then a /me reply lands (a start-up retry, or the re-read after a save): her
+// answers refresh but the flag stays, so the build still replaces her plan instead of a 409 "plan exists".
+test("a /me reply after New plan keeps the replace-plan flag", async () => {
+  await renderStore();
+  act(() => store.setOnboarding((o) => ({ ...o, replacePlan: true })));
+  mockFetchMe.mockResolvedValueOnce(meReply({ age: 41 }));
+  await act(async () =>
+    store.setAuth({ status: "signedIn", email: "jas@example.test" }),
+  );
+  await act(async () => store.checkAccount());
+  expect(store.onboarding.profile.age).toBe(41);
+  expect(store.onboarding.replacePlan).toBe(true);
+});
+
 test("[A5] signing out while /me is still on its way keeps the settings cleared", async () => {
   await renderStore();
   const reply = pending<Me>();
