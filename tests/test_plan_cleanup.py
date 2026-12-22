@@ -4,7 +4,8 @@ no done session and, with `--apply`, removes each with every row that belongs to
 
 import pytest
 
-from tests.support.core_rows import new_user, new_id, user_row
+from tests.support.commands import command_exit_code
+from tests.support.core_rows import new_id, new_user, plan_row, strength_workout_row, user_row, workout_row
 from tests.support.plan_history import plan_with_history_rows, rows_of_plan
 
 
@@ -20,10 +21,7 @@ def _retired_plan(database, user_id, status, start_date, done):
 def _run(argv):
     from backend import plan_cleanup
 
-    try:
-        return plan_cleanup.main(argv) or 0
-    except SystemExit as stop:
-        return stop.code or 0
+    return command_exit_code(plan_cleanup.main, argv)
 
 
 # A dry run (the default) lists only her old plans with nothing done, by dates and counts, and changes nothing.
@@ -64,3 +62,30 @@ def test_cleanup_lists_her_old_plans_with_nothing_done_and_removes_only_those_wi
 
     assert _run(["--user-id", user_id, "--apply"]) == 0  # safe to rerun: nothing left to remove
     assert {plan_id: rows_of_plan(database, plan_id) for plan_id in kept} == kept
+
+
+# [A1] Only a done run or a done strength day keeps the old plan (retired): a done strength day alone is enough, while
+# missed and skipped runs and a skipped strength day aren't a done session, so that plan is removed whole.
+@pytest.mark.parametrize("old_sessions, kept", [
+    (lambda user, plan: [strength_workout_row(user, plan, day="2026-11-20", status="done"),
+                         workout_row(user, plan, day="2026-11-19", status="missed")], True),
+    (lambda user, plan: [strength_workout_row(user, plan, day="2026-11-20", status="skipped"),
+                         workout_row(user, plan, day="2026-11-19", status="missed"),
+                         workout_row(user, plan, day="2026-11-17", status="skipped")], False),
+], ids=["done_strength_day_only_is_retired", "missed_and_skipped_only_is_removed"])
+def test_retire_or_remove_keeps_a_plan_only_for_a_done_run_or_done_strength_day(backend_db, old_sessions, kept):
+    from backend.plan_cleanup import retire_or_remove_statements
+
+    database = backend_db[0]
+    user_id, plan_id = new_user(database), new_id()
+    database.batch([plan_row(plan_id, user_id), *old_sessions(user_id, plan_id),
+                    workout_row(user_id, plan_id, day="2026-11-24"),
+                    strength_workout_row(user_id, plan_id, day="2026-11-25")])
+
+    database.batch(retire_or_remove_statements(plan_id))
+
+    if kept:
+        assert rows_of_plan(database, plan_id) == {
+            "plans": ["replaced"], "strength_workouts": ["done", "replaced"], "workouts": ["missed", "replaced"]}
+    else:
+        assert rows_of_plan(database, plan_id) == {}

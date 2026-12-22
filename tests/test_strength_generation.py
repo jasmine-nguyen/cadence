@@ -18,6 +18,7 @@ from backend.plan_validation import check_strength_workout
 from backend.recovery_signals import save_daily_signals
 from backend.workout_planner import STRENGTH_WORKOUT_JSON_SCHEMA
 from backend.workout_planners import claude
+from tests.support.commands import command_exit_code
 from tests.support.core_rows import new_user
 from tests.support.fake_claude_client import FakeClient, sent_strength_request
 from tests.support.strength_replies import LIBRARY, OWNED, sample_strength_reply, strength_request
@@ -48,13 +49,6 @@ def _fake_coach(monkeypatch, database, replies):
     return client
 
 
-def _exit_code(argv):
-    try:
-        return strength_generation.main(argv) or 0
-    except SystemExit as stop:
-        return stop.code or 0
-
-
 def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes_it_through_the_dry_run(
         backend_db, monkeypatch, capsys, tmp_path):
     database = backend_db[0]
@@ -74,7 +68,7 @@ def test_command_prints_a_checked_leg_workout_eased_for_poor_recovery_and_passes
     client = _fake_coach(monkeypatch, database, [bad, good])
     seen = _fake_speediance_cli(monkeypatch, tmp_path)
 
-    assert _exit_code(["--focus", "legs", "--speediance-dry-run"]) == 0
+    assert command_exit_code(strength_generation.main, ["--focus", "legs", "--speediance-dry-run"]) == 0
 
     # One request, plus one retry carrying what was wrong, under the strength coach's instructions and schema.
     assert len(client.calls) == 2
@@ -115,7 +109,7 @@ def test_command_asks_for_the_session_length_and_retries_a_workout_too_long_for_
     client = _fake_coach(monkeypatch, database, [sample_strength_reply(sets_per_exercise=3),
                                                  sample_strength_reply(sets_per_exercise=2)])
 
-    assert _exit_code(["--focus", "legs", "--minutes", "20"]) == 0
+    assert command_exit_code(strength_generation.main, ["--focus", "legs", "--minutes", "20"]) == 0
 
     sent = sent_strength_request(client.calls[0])
     assert sent["session_minutes"] == 20
@@ -129,7 +123,7 @@ def test_command_refuses_before_asking_the_coach_when_no_shortlist_is_saved(back
     new_user(database)
     client = _fake_coach(monkeypatch, database, [sample_strength_reply()])
 
-    assert _exit_code(["--focus", "upper_core"]) == 1
+    assert command_exit_code(strength_generation.main, ["--focus", "upper_core"]) == 1
 
     assert client.calls == []
     assert "python -m backend.exercise_catalog" in capsys.readouterr().err
@@ -174,7 +168,7 @@ def test_command_prints_no_workout_and_exits_1_when_the_coach_fails_twice(backen
     client = _fake_coach(monkeypatch, database, [bad, bad])
     seen = _fake_speediance_cli(monkeypatch, tmp_path)
 
-    assert _exit_code(["--focus", "legs", "--speediance-dry-run"]) == 1
+    assert command_exit_code(strength_generation.main, ["--focus", "legs", "--speediance-dry-run"]) == 1
 
     assert len(client.calls) == 2
     out = capsys.readouterr().out
@@ -191,7 +185,7 @@ def test_command_prints_only_a_fixed_error_when_speediance_refuses_the_dry_run(
     _fake_coach(monkeypatch, database, [sample_strength_reply()])
     _fake_speediance_cli(monkeypatch, tmp_path, exit_code=65)
 
-    assert _exit_code(["--focus", "legs", "--speediance-dry-run"]) == 1
+    assert command_exit_code(strength_generation.main, ["--focus", "legs", "--speediance-dry-run"]) == 1
 
     captured = capsys.readouterr()
     assert "speediance-cli push failed (exit 65)" in captured.err

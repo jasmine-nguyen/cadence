@@ -19,6 +19,7 @@ from backend.planned_workouts import parse_steps
 from backend.workout_planner import NEW_PLAN_JSON_SCHEMA
 from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
+from tests.support.commands import command_exit_code
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
 from tests.support.core_rows import strength_push_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_strength_request
@@ -465,13 +466,6 @@ def _wire_main(database, tmp_path, monkeypatch, result, sync_error=None):
     return config, asked, synced
 
 
-def _exit_code(argv):
-    try:
-        return plan_generation.main(argv)
-    except SystemExit as exited:
-        return exited.code
-
-
 # A checked plan is saved in one go: one active plan with its split and rationale, and one planned row per run with
 # heart-rate watch steps the calendar sync can read (from Jas's values: the bands she always had). Strength days are
 # saved apart, never as runs.
@@ -605,7 +599,7 @@ def test_main_saves_and_syncs_nothing_when_an_old_plan_has_runs_or_the_reply_fai
         database.batch([plan_row(old_plan, user_id, status="paused")])
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, result)
 
-    assert _exit_code(["--config", str(config)]) == 1, backend_name
+    assert command_exit_code(plan_generation.main, ["--config", str(config)]) == 1, backend_name
 
     assert len(asked) == asks and synced == []
     assert message in capsys.readouterr().err
@@ -625,7 +619,7 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     set_heart_rate(database, user_id)
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
-    assert _exit_code(["--config", str(config)]) == 0, backend_name
+    assert command_exit_code(plan_generation.main, ["--config", str(config)]) == 0, backend_name
 
     assert len(asked) == 1 and len(synced) == 1
     # Her run days just before the start go to the planner (the leftover planned run was never on the watch).
@@ -649,7 +643,7 @@ def test_main_finishes_an_old_active_plan_that_is_over_and_builds_the_next_one(
                     workout_row(user_id, old_plan, day=old_run_day)])
     config, asked, _ = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
-    assert _exit_code(["--config", str(config)]) == exit_code, backend_name
+    assert command_exit_code(plan_generation.main, ["--config", str(config)]) == exit_code, backend_name
 
     assert len(asked) == 1 - exit_code
     assert database.execute("SELECT status FROM plans WHERE id = ?", (old_plan,)) == [{"status": old_status}]
@@ -664,10 +658,10 @@ def test_main_saves_for_the_user_id_given_and_refuses_to_guess_between_users(
     database.batch([user_row(other)])
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
-    assert _exit_code(["--config", str(config)]) == 1, backend_name
+    assert command_exit_code(plan_generation.main, ["--config", str(config)]) == 1, backend_name
     assert asked == [] and "expected exactly one user" in capsys.readouterr().err
 
-    assert _exit_code(["--config", str(config), "--user-id", other]) == 0
+    assert command_exit_code(plan_generation.main, ["--config", str(config), "--user-id", other]) == 0
     assert [user for user, _, _ in synced] == [other]
     assert database.execute("SELECT user_id FROM plans") == [{"user_id": other}]
 
@@ -709,7 +703,7 @@ def test_main_keeps_the_saved_plan_when_the_coros_sync_fails(backend_db, env_cla
     config, _, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT,
                                    sync_error=RuntimeError("secret-token"))
 
-    assert _exit_code(["--config", str(config)]) == 1, backend_name
+    assert command_exit_code(plan_generation.main, ["--config", str(config)]) == 1, backend_name
 
     assert len(synced) == 1
     assert len(_saved_workouts(database, user_id)) == 40
@@ -1677,7 +1671,7 @@ def test_main_writes_the_strength_workouts_after_the_coros_sync(
     monkeypatch.setattr(plan_generation, "write_strength_workouts",
                         lambda *args, **kwargs: order.append(("strength", len(synced))))
 
-    assert _exit_code(["--config", str(config)]) == code, backend_name
+    assert command_exit_code(plan_generation.main, ["--config", str(config)]) == code, backend_name
 
     assert order == [("strength", 1)]  # after the one sync
 

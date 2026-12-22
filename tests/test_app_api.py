@@ -2761,13 +2761,17 @@ BUILD_JOB_ROWS = {
 }
 
 
-@pytest.mark.parametrize("job, plan_status, error", [
-    ("pace_change", "active", "pace change running"),  # first: its re-plan still holds the old plan's runs
-    ("check_in", "active", "plan exists"),
-    ("check_in", "finished", "check-in running"),
-], ids=["pace_change_before_plan_exists", "plan_exists_before_check_in", "check_in_without_a_plan"])
+@pytest.mark.parametrize("job, plan_status, error, replace", [
+    ("pace_change", "active", "pace change running", False),  # first: its re-plan still holds the old plan's runs
+    ("check_in", "active", "plan exists", False),
+    ("check_in", "finished", "check-in running", False),
+    # [A3] Replacing her plan skips only `plan exists`: a running pace change or check-in still refuses the build.
+    ("pace_change", "paused", "pace change running", True),
+    ("check_in", "active", "check-in running", True),
+], ids=["pace_change_before_plan_exists", "plan_exists_before_check_in", "check_in_without_a_plan",
+        "replace_during_pace_change", "replace_during_check_in"])
 def test_a_plan_build_while_another_coach_job_runs_is_refused_in_the_same_order_as_before(
-        backend_db, monkeypatch, job, plan_status, error):
+        backend_db, monkeypatch, job, plan_status, error, replace):
     # [A4] The build's one read of which coach job is running keeps its refusal order and starts nothing.
     database = backend_db[0]
     now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
@@ -2778,12 +2782,49 @@ def test_a_plan_build_while_another_coach_job_runs_is_refused_in_the_same_order_
     stamp = plan_generation_runs.utc_stamp(now)
     database.execute(BUILD_JOB_ROWS[job], (new_id(), sub, plan_id, stamp, stamp))
     started = []
+    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "replacePlan": True}} if replace else ONBOARDING_BODY
 
-    refused = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), ONBOARDING_BODY, INVITED,
+    refused = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
                              start_plan_generation=started.append)
 
     assert (refused.status, refused.body, started) == (409, {"error": error}, [])
     assert database.execute("SELECT id FROM plan_generation_runs") == []
+    assert database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,)) == [{"status": plan_status}]
+
+
+# [A2] Only `replacePlan` exactly true replaces her plan (an older or buggy app never does by accident), and the build
+# records the plan it replaces as it is now; with nothing current to replace, it's an ordinary build.
+@pytest.mark.parametrize("flag, plan_status, reply, replaces", [
+    ("true", "active", 409, None),
+    (1, "active", 409, None),
+    (None, "paused", 409, None),
+    (True, "paused", 202, "paused"),
+    (True, "finished", 202, None),
+], ids=["text_true", "one", "null", "true_paused", "true_nothing_current"])
+def test_a_plan_build_replaces_her_plan_only_when_replace_plan_is_exactly_true(
+        backend_db, monkeypatch, flag, plan_status, reply, replaces):
+    database = backend_db[0]
+    now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, now)
+    plan_id = new_id()
+    database.execute(*plan_row(plan_id, sub, status=plan_status))
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    started = []
+    body = {**ONBOARDING_BODY, "goal": {**ONBOARDING_BODY["goal"], "replacePlan": flag}}
+
+    response = handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
+                              start_plan_generation=started.append)
+
+    assert response.status == reply
+    runs = database.execute("SELECT goal_json FROM plan_generation_runs")
+    if reply == 409:
+        assert (response.body, started, runs) == ({"error": "plan exists"}, [], [])
+    else:
+        [run] = runs
+        stored = json.loads(run["goal_json"]).get("replaces_plan")
+        assert stored == ({"id": plan_id, "status": replaces} if replaces else None)
+        assert "replaces_plan" not in json.dumps(response.body) and "replacePlan" not in json.dumps(response.body)
+    assert database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,)) == [{"status": plan_status}]
 
 
 def test_she_can_start_a_plan_build_from_her_answers_which_saves_them_and_reports_its_progress_or_refuses(
