@@ -1,7 +1,7 @@
 """Today's offer to ease the plan: which ratings count, on which plans it shows, and how a dismissal holds it back.
 
 The route tests (`tests/test_app_api.py`) cover the wiring: Today's reply, the dismiss route, a hold or a started
-pace change quieting it. Runs on both back ends (`backend_db`: local SQLite and fake Turso).
+pace change quieting it.
 """
 
 from datetime import date, datetime, timezone

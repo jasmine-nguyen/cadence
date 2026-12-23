@@ -38,8 +38,8 @@ def _applied_names(database):
     return [row["name"] for row in database.execute("SELECT name FROM schema_migrations ORDER BY name")]
 
 
-def test_numbered_migrations_apply_in_order_once_each_and_all_or_nothing_on_both_backends(backend_db, tmp_path):
-    database, backend_name, server, local_file = backend_db
+def test_numbered_migrations_apply_in_order_once_each_and_all_or_nothing_on_both_backends(both_backends_db, tmp_path):
+    database, backend_name, server, local_file = both_backends_db
     migrations = tmp_path / "migrations"
     migrations.mkdir()
     # Written out of order on purpose: the number decides the order, not the file system.
@@ -259,9 +259,9 @@ def test_columns_with_the_same_name_come_back_the_same_on_both_backends(tmp_path
     assert local.execute(sql) == turso.execute(sql)
 
 
-def test_a_new_connection_sees_migrations_applied_by_an_earlier_one(backend_db, tmp_path):
+def test_a_new_connection_sees_migrations_applied_by_an_earlier_one(both_backends_db, tmp_path):
     # [A3] What a run applied survives to the next run (a new process connects afresh).
-    database, backend_name, server, local_file = backend_db
+    database, backend_name, server, local_file = both_backends_db
     migrations = tmp_path / "migrations"
     migrations.mkdir()
     (migrations / "0001_create_runs.sql").write_text(MIGRATION_0001, encoding="utf-8")
@@ -411,8 +411,8 @@ def _count(database, table):
     return database.execute(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
 
 
-def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_and_bad_feedback(backend_db):
-    database, backend_name, _, _ = backend_db
+def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_and_bad_feedback(both_backends_db):
+    database, backend_name, _, _ = both_backends_db
 
     # The real migrations folder builds the six core tables, once.
     assert db.apply_migrations(database) == [
@@ -513,9 +513,9 @@ def _life_event(user_id, kind="sick"):
     )
 
 
-def test_single_execute_calls_also_refuse_missing_references(backend_db):
+def test_single_execute_calls_also_refuse_missing_references(both_backends_db):
     # [A1] Foreign keys hold on a lone `execute`, not just inside `batch`.
-    database, backend_name, _, _ = backend_db
+    database, backend_name, _, _ = both_backends_db
     user_id, plan_id = seed_user_with_plan(database)
     missing = _new_id()
     for case, (sql, params) in {
@@ -530,9 +530,9 @@ def test_single_execute_calls_also_refuse_missing_references(backend_db):
     assert _count(database, "workouts") == 0 and _count(database, "feedback") == 0
 
 
-def test_a_batch_with_one_broken_link_saves_none_of_its_rows(backend_db):
+def test_a_batch_with_one_broken_link_saves_none_of_its_rows(both_backends_db):
     # [A2] A user plus a workout on a missing plan, in one batch: the user isn't saved either.
-    database, _, _, _ = backend_db
+    database, _, _, _ = both_backends_db
     db.apply_migrations(database)
     user_id = _new_id()
     with pytest.raises((sqlite3.IntegrityError, db.TursoError)):
@@ -541,15 +541,15 @@ def test_a_batch_with_one_broken_link_saves_none_of_its_rows(backend_db):
     assert _count(database, "workouts") == 0
 
 
-def test_a_batch_returns_its_last_statements_rows_read_inside_the_transaction(backend_db):
-    database, _, _, _ = backend_db
+def test_a_batch_returns_its_last_statements_rows_read_inside_the_transaction(both_backends_db):
+    database, _, _, _ = both_backends_db
     db.apply_migrations(database)
     assert database.batch([_user(_new_id()), ("SELECT COUNT(*) AS users FROM users", ())]) == [{"users": 1}]
     assert database.batch([_user(_new_id())]) == []
 
 
-def test_read_many_returns_each_reads_rows_in_order_in_one_trip(backend_db):
-    database, backend_name, server, _ = backend_db
+def test_read_many_returns_each_reads_rows_in_order_in_one_trip(both_backends_db):
+    database, backend_name, server, _ = both_backends_db
     db.apply_migrations(database)
     database.batch([_user(_new_id()), _user(_new_id())])
     requests_before = len(server.requests) if server else 0
@@ -563,16 +563,16 @@ def test_read_many_returns_each_reads_rows_in_order_in_one_trip(backend_db):
         assert len(server.requests) == requests_before + 1
 
 
-def test_read_many_raises_the_failing_reads_sql_error(backend_db):
-    database, _, _, _ = backend_db
+def test_read_many_raises_the_failing_reads_sql_error(both_backends_db):
+    database, _, _, _ = both_backends_db
     db.apply_migrations(database)
     with pytest.raises((sqlite3.OperationalError, db.TursoSqlError)):
         database.read_many([("SELECT 1 AS one", ()), ("SELECT * FROM no_such_table", ())])
 
 
-def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(backend_db):
+def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(both_backends_db):
     # [A3]
-    database, _, _, _ = backend_db
+    database, _, _, _ = both_backends_db
     user_id, plan_id = seed_user_with_plan(database)
     sql, params = _adjustment(_new_id(), user_id, plan_id)
     linked_sql = sql.replace("(id, user_id,", "(life_event_id, id, user_id,").replace("VALUES (?,", "VALUES (?, ?,")
@@ -710,9 +710,9 @@ def test_values_outside_the_allowed_lists_are_refused(backend_db):
     ]
 
 
-def test_adding_strength_days_keeps_existing_plans_with_none(backend_db, tmp_path):
+def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, tmp_path):
     # Jas's Turso database already holds plans when 0002 lands; even a 7-run plan must survive it.
-    database = backend_db[0]
+    database = both_backends_db[0]
     only_0001 = tmp_path / "migrations"
     only_0001.mkdir()
     core = db.MIGRATIONS_DIR / "0001_create_core_tables.sql"
@@ -759,9 +759,9 @@ def _apply_migrations_before(database, tmp_path, name):
     db.apply_migrations(database, before)
 
 
-def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(backend_db, tmp_path):
+def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(both_backends_db, tmp_path):
     # Jas's row holds the values her bands were built from; anyone else starts without (no heart-rate targets).
-    database = backend_db[0]
+    database = both_backends_db[0]
     _apply_migrations_before(database, tmp_path, "0023_add_heart_rate_to_users.sql")
     jas, partner = "d95e34e8-9031-707a-8147-2f934cfad0f0", _new_id()
     database.batch([_user(jas), _user(partner)])
@@ -776,8 +776,8 @@ def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(ba
             database.execute("UPDATE users SET lthr_bpm = ?, max_hr_bpm = ? WHERE id = ?", (lthr, max_hr, partner))
 
 
-def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes_theirs_along(backend_db, tmp_path):
-    database = backend_db[0]
+def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes_theirs_along(both_backends_db, tmp_path):
+    database = both_backends_db[0]
     _apply_migrations_before(database, tmp_path, "0024_create_push_tokens.sql")
     jas, partner, no_phone = _new_id(), _new_id(), _new_id()
     database.batch([_user(jas), _user(partner), _user(no_phone)])
@@ -796,8 +796,8 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
     assert [row["user_id"] for row in database.execute("SELECT user_id FROM push_tokens")] == [jas]
 
 
-def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuses_unknown_values(backend_db, tmp_path):
-    database = backend_db[0]
+def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuses_unknown_values(both_backends_db, tmp_path):
+    database = both_backends_db[0]
     _apply_migrations_before(database, tmp_path, "0025_add_progression_to_plans.sql")
     user_id, plan_id = _new_id(), _new_id()
     database.batch([_user(user_id), _plan(plan_id, user_id)])
@@ -811,10 +811,10 @@ def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuse
             database.execute(f"UPDATE plans SET {column} = ? WHERE id = ?", (value, plan_id))
 
 
-def test_creating_the_strength_push_history_copies_every_send(backend_db, tmp_path):
+def test_creating_the_strength_push_history_copies_every_send(both_backends_db, tmp_path):
     from tests.support.core_rows import strength_push_rows, strength_workout_row
 
-    database = backend_db[0]
+    database = both_backends_db[0]
     _apply_migrations_before(database, tmp_path, "0032_create_strength_push_history.sql")
     user_id, plan_id, day_id = _new_id(), _new_id(), _new_id()
     push, _ = strength_push_rows(user_id, day_id, "2026-11-20")  # the pushes row alone, as before the history

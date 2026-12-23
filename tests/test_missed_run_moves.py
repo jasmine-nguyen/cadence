@@ -2,7 +2,7 @@
 
 Seam: `handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle, now)`. The whole night, the
 skip branches and the key-vs-easy rule are covered through `run_nightly` (tests/test_nightly.py); these cases are
-the ones it doesn't reach. Turso is the only boundary faked (`backend_db` runs both back ends).
+the ones it doesn't reach. Turso is the only boundary faked (`backend_db`).
 """
 
 from datetime import date, datetime, time

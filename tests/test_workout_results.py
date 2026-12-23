@@ -1,6 +1,6 @@
 """Saving the nightly results on workouts (`backend/workout_results.py`).
 
-Seam: `save_day_results(database, user_id, comparison, day)` on both back ends (`backend_db`). Done
+Seam: `save_day_results(database, user_id, comparison, day)` on the fake Turso (`backend_db`). Done
 rows, reruns and done-never-goes-back-to-missed are covered end to end in `tests/test_nightly.py`.
 """
 

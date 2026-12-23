@@ -1,7 +1,7 @@
 """The nightly check (`backend/nightly.py`): today's planned workouts vs today's COROS activities.
 
 Seam: `run_nightly(database, creds, user_id, today)`. Only the system boundaries are faked:
-coros-mcp (the shared in-memory COROS) and Turso (`backend_db` runs it on both back ends).
+coros-mcp (the shared in-memory COROS) and Turso (`backend_db`).
 """
 
 import json

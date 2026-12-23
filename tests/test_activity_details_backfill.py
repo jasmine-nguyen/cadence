@@ -2,7 +2,7 @@
 
 Seams: `fill_activity_details` (what it writes to `workouts`, and the counts it returns) and the command
 `main(argv)`. Only the system boundaries are faked: coros-mcp (the shared in-memory COROS, behind a real
-`CorosSession`) and Turso (`backend_db` runs each test on both back ends).
+`CorosSession`) and Turso (`backend_db`).
 """
 
 import json
