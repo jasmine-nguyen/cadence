@@ -1,9 +1,9 @@
 import { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
 import { changePlanPace, fetchPaceChange, ServerError } from '@/api/server';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { SHARED_REFUSALS } from '@/features/refusalMessages';
 import { useTransientNote } from '@/features/useTransientNote';
+import { mockAlert } from '@/test-support/alert';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { advanceTimers, renderHook } from '@/test-support/hooks';
 
@@ -32,13 +32,13 @@ function usePlanPace(onChanged: () => void) {
 let latest: Awaited<ReturnType<typeof fetchPaceChange>>;
 
 
-let alert: jest.SpyInstance;
+let alert: ReturnType<typeof mockAlert>;
 let appState: ReturnType<typeof mockAppStateChanges>;
 beforeEach(() => {
   jest.clearAllMocks();
   jest.useFakeTimers();
   appState = mockAppStateChanges();
-  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  alert = mockAlert();
   latest = { status: 'none' };
   mockFetch.mockImplementation(async () => latest);
 });

@@ -1,7 +1,8 @@
-import { Alert, AppState, Linking } from 'react-native';
+import { AppState, Linking } from 'react-native';
 import { act } from 'react-test-renderer';
 import { savePushToken } from '@/api/server';
 import { ASK_NOTE, BLOCKED_NOTE, useReminderPermissionNote } from '@/features/useReminderPermissionNote';
+import { mockAlert } from '@/test-support/alert';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { renderHook } from '@/test-support/hooks';
 import { notificationsModule as notifications, permission, PUSH_TOKEN } from '@/test-support/notifications';
@@ -15,7 +16,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   AppState.currentState = 'active';
   openSettings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
-  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  mockAlert();
 });
 
 test.each([

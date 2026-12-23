@@ -1,7 +1,4 @@
-"""Post-run feedback: saving a rating against her done run, and the next run shown after a save.
-
-Runs on both back ends (`backend_db`: local SQLite and fake Turso).
-"""
+"""Post-run feedback: saving a rating against her done run, and the next run shown after a save."""
 
 from datetime import date, datetime, timezone
 

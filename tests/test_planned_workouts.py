@@ -2,8 +2,8 @@
 live skipped runs, and saving moved runs.
 
 Seams: `plan_week(start, day)`, week 1 being the 7 days from the plan's start; `parse_steps` and `planned_minutes`;
-the skipped read (`read_skipped_workouts`) on both back ends; `replace_all_or_fail` with `guarded_copy_insert` in
-one `database.batch`, all or nothing on both back ends.
+the skipped read (`read_skipped_workouts`); `replace_all_or_fail` with `guarded_copy_insert` in
+one `database.batch`, all or nothing.
 """
 
 import json

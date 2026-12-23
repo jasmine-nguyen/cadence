@@ -4,7 +4,7 @@ import { calendarDay, MONTHS, WEEKDAYS } from '@/state/dates';
 import { IntervalStep, SkipReason, Units, WorkoutBlock } from '@/state/types';
 import { formatDistance } from '@/state/units';
 import { RunGuidance, runGuidance } from './runTarget';
-import { heartRateBand, stepLength } from './stepFormat';
+import { heartRateBand, stepLength, stepName } from './stepFormat';
 
 /** The skip sheet's reasons, also shown in the "Skipped · …" note. Values match the database's skip_reason. */
 export const REASONS: { value: SkipReason; label: string }[] = [
@@ -42,8 +42,11 @@ export interface WorkoutView {
 }
 
 function stepFromReply(step: WorkoutStepBlock['steps'][number], units: Units): IntervalStep {
-  const detail = [step.effort, heartRateBand(step)].filter(Boolean).join(' · ');
-  return { label: stepLength(step, units), detail: detail || undefined, kind: step.kind };
+  return {
+    name: stepName(step),
+    detail: [stepLength(step, units), heartRateBand(step)].filter(Boolean).join(' · '),
+    kind: step.kind,
+  };
 }
 
 function blockFromReply(block: WorkoutStepBlock, i: number, units: Units): WorkoutBlock {
@@ -94,7 +97,7 @@ export function workoutViewFromSeed(): WorkoutView {
     statusNote: null,
     watchHint: true,
     skipWatchNote: null,
-    blocks: w.blocks,
+    blocks: seedWorkoutSteps.map((block, i) => blockFromReply(block, i, 'km')),
     guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
     weather: w.weather,
   };

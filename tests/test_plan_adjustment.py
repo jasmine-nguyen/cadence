@@ -1015,8 +1015,9 @@ _EDGE_PATHS = {
     # Thu, a first week back eased to Sun 6 Dec (past the coming 7 days): Fri 27 to Sun 6 Dec
     "eased_until": (date(2026, 11, 26), False, date(2026, 12, 6)),
 }
+# The leg-day rule reads the same strength days whatever the weekday, so one night and one check-in cover it.
 _EDGE_CASES = [(path, rule, edge) for path in _EDGE_PATHS for rule in ("three_in_a_row", "leg_day")
-               for edge in ("first", "last")]
+               for edge in ("first", "last") if rule == "three_in_a_row" or path in ("nightly", "check_in")]
 
 
 @pytest.mark.parametrize("path, rule, edge", _EDGE_CASES, ids=["-".join(case) for case in _EDGE_CASES])

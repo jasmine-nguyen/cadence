@@ -1,7 +1,7 @@
 """Pause and resume (`backend/plan_pause.py`): a paused plan leaves COROS, a resumed one comes back later.
 
 The seam is the command `main()` (pause / resume). Only the system boundaries are faked: coros-mcp
-(the shared in-memory calendar) and Turso (`backend_db` runs each test on both back ends).
+(the shared in-memory calendar) and Turso (`backend_db`).
 """
 
 import json

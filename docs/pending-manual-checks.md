@@ -550,6 +550,15 @@ After the release, before building with a mid-week start.
 4. [ ] **22:00 edges.** Pick tomorrow before 22:00 and build after: it starts the day after tomorrow, no failure. A build before 21:00 for tomorrow: the 22:00 check adds tomorrow's run and sends its strength day to the GM2.
 5. [ ] **Goal date.** A start 2+ weeks ahead moves the goal-date sheet's first Sunday and the estimate with it.
 
+## Tapping a run on Plan opens its steps
+
+In the Simulator and on the Duo outer screen (466×678 pt), Plan's week view on an active plan.
+
+1. [ ] **Each run opens.** A tap on a planned, a missed and a skipped run opens its run page; a tap on a done run opens its activity page (a done extra run on a rest day too); a tap on an empty rest day does nothing. A run you added and a past strength day's Mark done work as before.
+2. [ ] **Drag and scroll.** A long-press drag still moves a run, and a swipe still scrolls, without opening anything.
+3. [ ] **Skip and back.** Skip a run from a page opened on Plan: you're back on Plan, on the same week, and the run shows skipped. Back from a run page also returns to the same week.
+4. [ ] **Steps read clearly.** The run page shows the total time under the title, then Steps: numbered, each with a name (`Easy walk`), its length and heart-rate band (no band without heart-rate values), repeats under "Repeat N times". On the Duo outer screen the first steps show with little or no scrolling.
+
 ## Replacing a plan from the app
 
 On Jas's phone (not checked in the Simulator: Metro wasn't running from the build's checkout).

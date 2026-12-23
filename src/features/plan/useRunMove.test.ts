@@ -1,7 +1,7 @@
 import { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
 import { rescheduleWorkout, ServerError } from '@/api/server';
 import { useRunMove } from '@/features/plan/useRunMove';
+import { mockAlert } from '@/test-support/alert';
 import { renderHook } from '@/test-support/hooks';
 
 jest.mock('@/api/server', () => ({
@@ -16,10 +16,10 @@ jest.mock('@/state/store', () => ({
 
 const mockReschedule = rescheduleWorkout as jest.MockedFunction<typeof rescheduleWorkout>;
 
-let alert: jest.SpyInstance;
+let alert: ReturnType<typeof mockAlert>;
 beforeEach(() => {
   jest.clearAllMocks();
-  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  alert = mockAlert();
 });
 afterEach(() => alert.mockRestore());
 

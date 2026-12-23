@@ -6,26 +6,19 @@ import { Repeat, RunFigure, WalkFigure } from '@/components/icons';
 import { WorkoutBlock, IntervalStep } from '@/state/types';
 import { colors, radius as radii } from '@/theme';
 
-function StepTag({ kind }: { kind: IntervalStep['kind'] }) {
-  const run = kind === 'run';
-  return (
-    <View style={styles.tag}>
-      {run ? <RunFigure size={14} /> : <WalkFigure size={14} />}
-      <Text variant="meta" weight="600" color={run ? 'accentGreen' : 'textSecondary'}>
-        {run ? 'RUN' : 'WALK'}
-      </Text>
-    </View>
-  );
-}
-
+/** A step like a watch's step card: "Easy walk", then "5 min · 90–120 bpm", and the run or walk figure. */
 function IntervalRow({ step }: { step: IntervalStep }) {
   return (
     <View style={styles.intervalRow}>
-      <Text variant="bodySmall" weight="500">
-        {step.label}
-        {step.detail ? <Text variant="bodySmall" color="textSecondary">{`  ${step.detail}`}</Text> : null}
-      </Text>
-      <StepTag kind={step.kind} />
+      <View style={styles.stepText}>
+        <Text variant="bodySmall" weight="600">
+          {step.name}
+        </Text>
+        <Text variant="meta" color="textSecondary">
+          {step.detail}
+        </Text>
+      </View>
+      {step.kind === 'run' ? <RunFigure size={14} /> : <WalkFigure size={14} />}
     </View>
   );
 }
@@ -50,7 +43,7 @@ export function StepBlock({ block }: { block: WorkoutBlock }) {
         >
           <Repeat size={14} color={colors.onAccent} strokeWidth={2.4} />
           <Text variant="meta" weight="700" color="onAccent">
-            Repeat ×{block.repeat}
+            {`Repeat ${block.repeat} times`}
           </Text>
         </LinearGradient>
       )}
@@ -105,6 +98,6 @@ const styles = StyleSheet.create({
   stepDivider: { width: 2, backgroundColor: colors.textMuted, marginRight: 13, borderRadius: 1 },
   stepContent: { flex: 1, justifyContent: 'center' },
   intervalList: { gap: 9 },
-  intervalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  tag: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  intervalRow: { flexDirection: 'row', alignItems: 'center' },
+  stepText: { flex: 1, gap: 2 },
 });

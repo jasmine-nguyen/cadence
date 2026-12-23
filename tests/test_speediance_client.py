@@ -230,8 +230,9 @@ def test_get_workouts_refuses_fewer_than_one_day_without_running_the_tool(tool):
     assert cli.calls == []
 
 
-@pytest.mark.parametrize("command", _CALLS)
-@pytest.mark.parametrize("exit_code", [2, 1, 64, 65, 78])
+# Every command shares one runner, so the codes are tried on one command and the other commands once each.
+@pytest.mark.parametrize("command, exit_code", [
+    ("push", 2), ("push", 1), ("push", 64), ("push", 65), ("push", 78), ("library", 2), ("workouts", 2)])
 def test_a_non_zero_exit_raises_a_fixed_error_with_the_code_and_no_output(tool, capsys, command, exit_code):
     cli = _FakeCli(returncode=exit_code, stdout='{"user": "4242-secret-user-id"}')
 
