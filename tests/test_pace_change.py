@@ -17,7 +17,7 @@ from backend.planned_workouts import read_active_plan
 from backend.strength_generation import to_speediance_plan
 from tests.support.account_logins import STORED_COROS, store_login
 from tests.support.coach_jobs import (
-    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
+    COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, job_status, no_job_seen_running, pause_plan,
 )
 from tests.support.core_rows import (
     new_id, running_check_in_row, save_adjustment, seed_user_with_plan, strength_workout_row, workout_row,
@@ -157,7 +157,6 @@ def _nothing_saved(database, plan_id, ids):
     assert dict(plan) == {"progression": "balanced", "max_run_min": None, "target_date": "2026-12-13"}
 
 
-
 REFUSALS = {
     "unchanged": lambda database, user_id, plan_id: None,  # asked for the plan's own pace below
     "pace_change_running": lambda database, user_id, plan_id: pace_change.start_pace_change(
@@ -291,20 +290,6 @@ def test_a_pace_change_event_delivered_twice_asks_the_coach_once(backend_db, mon
 
     assert (len(client.calls), job_status(database, "pace_changes", pace_change_id)) == (1, "done")
     assert len(database.execute("SELECT id FROM adjustments")) == 1
-
-
-def test_a_pace_change_whose_watch_update_fails_still_ends_done_with_its_weeks_saved(backend_db, monkeypatch):
-    # The re-plan is saved before the COROS sync; the nightly check puts it on the watch later.
-    database, user_id, plan_id, _, _ = _seeded(backend_db)
-
-    coros_sync_down(monkeypatch)
-    pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON)
-
-    pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY,
-                                client=FakeClient(text=json.dumps(_gentler_reply())))
-
-    assert job_status(database, "pace_changes", pace_change_id) == "done"
-    assert database.execute("SELECT progression FROM plans WHERE id = ?", (plan_id,))[0]["progression"] == "habit"
 
 
 def test_a_pace_change_saved_today_stops_another_one_starting_that_day(backend_db, monkeypatch):

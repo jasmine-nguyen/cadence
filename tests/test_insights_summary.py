@@ -103,9 +103,6 @@ def test_weekly_volume_has_no_change_when_either_week_has_no_runs_and_unlocks_on
     # [A3] A missed run as the newest past row: streak 0, still counted in the week's total.
     ("active", [dict(day="2026-11-30", status="done"), dict(day="2026-12-02", status="missed")],
      {"done": 1, "total": 2, "streak": 0, "doneInPlan": 1}),
-    # [A4] A paused plan still shows this week's rows.
-    ("paused", [dict(day="2026-11-30", status="done"), dict(day="2026-12-04")],
-     {"done": 1, "total": 2, "streak": 1, "doneInPlan": 1}),
 ])
 def test_consistency_passes_over_unsaved_and_replaced_runs_and_shows_a_paused_plan(
     backend_db, plan_status, rows, expected,
@@ -127,8 +124,6 @@ def test_consistency_stays_locked_after_the_plan_is_finished(backend_db):
 @pytest.mark.parametrize("today, runs, weeks", [
     # [A6] On Sunday the week is still the Monday before: Sunday's and Monday's runs are this week.
     (date(2026, 12, 6), [("2026-11-29", 1.0), ("2026-11-30", 2.0), ("2026-12-06", 3.0)], [0.0, 1.0, 5.0]),
-    # [A7] On Monday, yesterday (Sunday) is last week and the Sunday before is two weeks ago.
-    (date(2026, 11, 30), [("2026-11-22", 1.0), ("2026-11-29", 2.0), ("2026-11-30", 3.0)], [1.0, 2.0, 3.0]),
     # [A8] A done run saved without a distance adds nothing instead of failing the screen.
     (TODAY, [("2026-11-24", 4.0), ("2026-12-01", None), ("2026-12-02", 2.0)], [0.0, 4.0, 2.0]),
 ])

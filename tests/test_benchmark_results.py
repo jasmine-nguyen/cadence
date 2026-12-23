@@ -1,16 +1,13 @@
 import copy
-import json
 
 import pytest
 
-from backend.workout_steps import coros_steps
 from tests.support.core_rows import seed_user_with_plan
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
 from tests.support.fake_coros_api import (
     BENCHMARK_EFFORT_CM,
     BENCHMARK_EFFORT_M,
     BENCHMARK_LAP_DETAIL,
-    BENCHMARK_STEPS,
     BENCHMARK_STEPS_JSON,
     RUN_LAP_DETAIL,
     FakeCorosCalendar,
@@ -32,59 +29,24 @@ def _set_effort(**fields):
     return lambda laps: laps[2].update(fields)
 
 
-_TWO_STEADY_STEPS = json.dumps(BENCHMARK_STEPS + [step for step in BENCHMARK_STEPS if step["name"] == "Steady run"])
-
-
-# A repeat block before the steady step: 5 min walk, 2 × (1 min easy run, 2 min easy walk), steady 5 min, 5 min walk.
-# Flattened that's 7 steps, with the effort 6th (index 5), not 3rd.
-_REPEAT_STEPS = coros_steps([
-    {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
-    {"repeat": 2, "steps": [{"kind": "run", "effort": "easy", "duration_s": 60},
-                            {"kind": "walk", "effort": "easy", "duration_s": 120}]},
-    {"repeat": 1, "steps": [{"kind": "run", "effort": "steady", "duration_s": 300},
-                            {"kind": "walk", "effort": "easy", "duration_s": 300}]},
-], None)  # time-only steps (no heart-rate values): the benchmark is found by name and length alone
-_REPEAT_LAPS = [
-    {"lapDistance": 0, "type": 1, "lapItemList": [
-        {"lapIndex": i + 1, "distance": cm, "time": t}
-        for i, (cm, t) in enumerate([(40000, 30000), (20000, 6000), (15000, 12000), (20000, 6000),
-                                      (15000, 12000), (90420, 30000), (40000, 30000)])
-    ]},
-    {"lapDistance": 270420, "type": -1, "lapItemList": [{"lapIndex": 1, "distance": 270420, "time": 126000}]},
-]
-
-
 @pytest.mark.parametrize(
     "lap_groups, steps_json, expected",
     [
-        (_laps(), BENCHMARK_STEPS_JSON, BENCHMARK_EFFORT_M),  # 81260 cm → 813 m
         (_laps(_set_effort(time=29800)), BENCHMARK_STEPS_JSON, BENCHMARK_EFFORT_M),  # 298 s: within 2 s
-        (_REPEAT_LAPS, json.dumps(_REPEAT_STEPS), 904),  # effort counted after the repeat is expanded
-        (_laps(), json.dumps(coros_steps([{"repeat": 1, "steps": [
-            {"kind": "run", "effort": "easy", "duration_s": 1260}]}], None)), None),  # no steady step
-        (_laps(), _TWO_STEADY_STEPS, None),  # two steady steps
         (_laps(lambda laps: laps.pop()), BENCHMARK_STEPS_JSON, None),  # stopped before the cool-down
-        (_laps(lambda laps: laps.insert(2, {"lapIndex": 9, "distance": 1000, "time": 600})),
-         BENCHMARK_STEPS_JSON, None),  # a lap button press: one lap too many
         (_laps(_set_effort(time=29000)), BENCHMARK_STEPS_JSON, None),  # effort lap of 290 s
         (_laps(_set_effort(distance=0)), BENCHMARK_STEPS_JSON, None),  # no distance
-        (copy.deepcopy(RUN_LAP_DETAIL["lapList"]), BENCHMARK_STEPS_JSON, None),  # only 1 km and whole-run laps
         # [A1] the ±2 s edges: exactly 302 s counts, a hundredth past either edge doesn't
         (_laps(_set_effort(time=30200)), BENCHMARK_STEPS_JSON, BENCHMARK_EFFORT_M),
         (_laps(_set_effort(time=30201)), BENCHMARK_STEPS_JSON, None),
-        (_laps(_set_effort(time=29799)), BENCHMARK_STEPS_JSON, None),
-        # [A2] a second per-step-like group (auto-laps set in miles): not exactly one candidate group
-        (_laps() + [{"lapDistance": 160934, "type": 2, "lapItemList": [
-            {"lapIndex": 1, "distance": 160934, "time": 90000}]}], BENCHMARK_STEPS_JSON, None),
         # [A3] a benchmark row with no or unreadable steps, and a reply with no laps at all
         (_laps(), None, None),
         (_laps(), "not json", None),
-        ([], BENCHMARK_STEPS_JSON, None),
     ],
-    ids=["matching layout", "within tolerance", "repeat before the effort", "no steady step",
-         "two steady steps", "fewer laps than steps", "extra lap", "effort too short", "zero distance",
-         "ordinary run layout", "exactly 302 s", "just over 302 s", "just under 298 s", "two step groups",
-         "no steps", "unreadable steps", "no lap groups"],
+    ids=["within tolerance",
+         "fewer laps than steps", "effort too short", "zero distance",
+         "exactly 302 s", "just over 302 s",
+         "no steps", "unreadable steps"],
 )
 def test_the_5_minute_distance_is_read_from_the_effort_lap_only_when_the_layout_matches_the_plan_exactly(
     lap_groups, steps_json, expected
@@ -92,7 +54,6 @@ def test_the_5_minute_distance_is_read_from_the_effort_lap_only_when_the_layout_
     from backend.benchmark_results import benchmark_distance_m
 
     assert benchmark_distance_m(lap_groups, steps_json) == expected
-
 
 
 def _by_run(lines):

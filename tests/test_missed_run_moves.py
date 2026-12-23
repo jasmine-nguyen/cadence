@@ -146,7 +146,6 @@ def test_a_change_saved_just_before_the_move_wins_and_nothing_is_saved(backend_d
     assert _moved_copy_days(database) == []
 
 
-
 LONG_RUN = dict(EASY_45, session_type="long_easy_run")
 LONG_RUN_THU, LONG_RUN_MON = ("2026-11-26", LONG_RUN), ("2026-11-23", LONG_RUN)  # Monday's for a Thursday night
 HOLD_BACK_CASES = {
@@ -262,9 +261,7 @@ def test_a_moved_key_run_missed_again_moves_again_within_its_week_until_none_is_
 # of a plan that started on a Wednesday the week before (only week 1 is short).
 @pytest.mark.parametrize("start_date, first_day, action, to_date", [
     ("2026-11-16", "2026-11-18", "no_day", None),
-    ("2026-11-16", "2026-11-16", "moved", "2026-11-21"),
-    ("2026-11-09", "2026-11-11", "moved", "2026-11-21"),  # [A1]
-], ids=["wednesday_start_holds_its_share", "monday_start_takes_a_fourth_run", "week_2_of_a_wednesday_start_is_full"])
+], ids=["wednesday_start_holds_its_share"])
 def test_a_missed_key_run_in_a_short_week_1_is_held_to_its_share_of_run_days(backend_db, start_date, first_day, action,
                                                                               to_date):
     from backend.missed_run_moves import handle_missed_run

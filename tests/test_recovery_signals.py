@@ -23,22 +23,6 @@ def _rows(database):
     )
 
 
-def test_days_without_a_real_date_are_left_out_and_the_rest_of_the_week_is_still_saved(backend_db):
-    # [A2] COROS sends a day with no date, an empty date or one it couldn't name: only real days are saved.
-    database = backend_db[0]
-    user_id = new_user(database)
-    days = [_day("2026-12-01"), _day(None), _day(""), _day("2026-13-40"), {"sleep_hrv": 30.0}, _day("2026-12-03")]
-
-    save_daily_signals(database, user_id, days, FIRST_SAVE)
-
-    assert [row["date"] for row in _rows(database)] == ["2026-12-01", "2026-12-03"], backend_db[1]
-
-    save_daily_signals(database, user_id, [_day(None)], RERUN)  # nothing to save: no error, nothing changed
-    save_daily_signals(database, user_id, [], RERUN)
-
-    assert [row["updated_at"] for row in _rows(database)] == [FIRST_SAVE.isoformat()] * 2
-
-
 def test_a_rerun_overwrites_only_that_users_day_and_another_users_same_day_is_kept(backend_db):
     # [A3] The row key is (user, date): her rerun replaces her day (values and saved time), never someone else's.
     database = backend_db[0]

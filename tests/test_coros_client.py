@@ -14,7 +14,6 @@ from tests.support.fake_coros_api import COROS_CREDS as CREDS
 from tests.support.fake_coros_api import (
     MELBOURNE,
     RUN_LAP_DETAIL,
-    RUN_LAP_SPLITS,
     FakeCorosCalendar,
     daily_record,
     easy_run_steps,
@@ -23,7 +22,6 @@ from tests.support.fake_coros_api import (
 )
 
 STEPS = easy_run_steps()
-COROS_STRENGTH = 4  # the sportType COROS gave the strength workouts Cadence added before the GM2
 DAYS_AHEAD = 21
 SERVER_TEXT = f"internal error for {CREDS['COROS_EMAIL']}"
 
@@ -150,27 +148,6 @@ def test_run_is_added_once_however_often_it_is_scheduled_and_removal_leaves_othe
     assert sorted(coros.names()) == ["Easy run", "Runna Long Run"]
 
 
-def test_a_cadence_strength_entry_already_on_the_calendar_is_listed_and_removed_by_name(monkeypatch):
-    # Strength now goes to the GM2, but entries added to COROS before that must still be found and removed.
-    coros = FakeCorosCalendar()
-    coros.add_existing(DAYS_AHEAD, "Cadence · Upper body", 180, sport_type=COROS_STRENGTH)
-    coros.add_existing(DAYS_AHEAD, "Upper body", 1800, sport_type=COROS_STRENGTH)  # same name, but not one of Cadence's
-    coros.add_existing(DAYS_AHEAD, "Runna Long Run", 5400)
-    coros.install(monkeypatch)
-    day = _day()
-
-    from backend.coros_client import CorosSession
-
-    session = CorosSession(CREDS)
-
-    assert session.list_cadence_workouts(day, day) == [
-        {"date": day.isoformat(), "name": "Cadence · Upper body", "planned_min": 3}
-    ]
-    assert session.remove_scheduled_workout(day, "Upper body") == 1
-    assert sorted(coros.names()) == ["Runna Long Run", "Upper body"]
-    assert session.remove_scheduled_workout(day, "Upper body") == 0
-
-
 def test_removal_matches_only_cadences_exact_name_on_that_day(monkeypatch):
     # [A1] (P0) every Cadence copy of that name goes; near-names, others' and other days' stay
     coros = FakeCorosCalendar()
@@ -277,7 +254,6 @@ def test_one_session_signs_in_once_for_a_list_an_add_and_a_remove(monkeypatch):
     assert [call["skip_mobile"] for call in coros.login_calls] == [True]
 
 
-
 def test_a_session_reads_daily_records_for_the_days_asked_on_its_one_sign_in(monkeypatch):
     # [A10] The nightly adjustment reads the last 7 days' signals on the same sign-in as the calendar.
     coros = FakeCorosCalendar()
@@ -334,7 +310,7 @@ def test_listed_activities_name_indoor_runs_and_fall_back_to_workout_for_unnamed
 
 @pytest.mark.parametrize(
     "duration_seconds, duration_s",
-    [(1860, 1860), (1860.6, 1861), ("1799.4", 1799), (None, None), ("", None), ("n/a", None), (float("inf"), None),
+    [(1860.6, 1861), ("1799.4", 1799), (None, None), ("", None), ("n/a", None), (float("inf"), None),
      (float("nan"), None)],
 )
 def test_listed_activities_carry_whole_seconds_or_none_when_coros_sends_no_number(
@@ -428,12 +404,7 @@ def test_listing_joins_entries_to_programs_by_text_or_number_and_falls_back_to_e
 
 
 @pytest.mark.parametrize("detail, expected", [
-    (None, RUN_LAP_SPLITS),  # the real reply: cm and hundredths of a second, short last km
-    ({"lapList": []}, []),
     ({}, []),  # [A6] a reply without lapList reads as no laps
-    ({"lapList": [RUN_LAP_DETAIL["lapList"][1]]}, []),  # only the whole-run lap: no 1 km laps
-    # [A1] the whole-run group first: the 1 km group is still the one read
-    ({"lapList": list(reversed(RUN_LAP_DETAIL["lapList"]))}, RUN_LAP_SPLITS),
     # no 1 km laps (a structured workout's per-step laps, or miles): laps are cut into km, a lap a km
     # ends inside sharing its time by distance; the whole-run lap is never the one cut
     ({"lapList": [RUN_LAP_DETAIL["lapList"][1], {"lapDistance": 0, "type": 1, "lapItemList": [

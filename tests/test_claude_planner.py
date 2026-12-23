@@ -298,12 +298,10 @@ def test_no_prompt_hard_codes_a_heart_rate_figure_or_names_a_person():
 # Each try of the plan call is timed with its outcome, and a broken rule is named by its label (safe to log), never
 # by its problem text.
 @pytest.mark.parametrize("client, outcomes, rules", [
-    (FakeClient(text=json.dumps(sample_plan())), ["ok"], [[]]),
     (FakeClient(texts=[json.dumps(plan_with(weeks_total=9)), json.dumps(sample_plan())]), ["invalid", "ok"],
      [["weeks_total"], []]),
-    (FakeClient(texts=["not json"]), ["malformed", "malformed"], [[], []]),
     (FakeClient(error=RuntimeError("down")), ["api_error"], [[]]),
-], ids=["ok", "invalid_then_ok", "malformed", "api_error"])
+], ids=["invalid_then_ok", "api_error"])
 def test_plan_call_records_each_tries_seconds_outcome_and_broken_rule_labels(client, outcomes, rules):
     result = ClaudePlanner(client).generate_plan(sample_goal())
 

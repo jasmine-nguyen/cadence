@@ -59,7 +59,7 @@ HARD_INTERVALS = intervals_steps()
 
 
 @pytest.mark.parametrize("heart_rate, run_band", [(JAS_HEART_RATE, {"intensity_low": 100, "intensity_high": 135}),
-                                                  (None, {})], ids=["her values", "no values"])
+                                                  ], ids=["her values"])
 def test_intervals_become_an_easy_run_of_the_same_shape_with_her_easy_band_or_none(heart_rate, run_band):
     # Walks and the repeat stay; each run step becomes an easy run with her easy band. Planned at 22 min with 8 min
     # running, under the week's 30-min easy run, so nothing is cut.

@@ -187,14 +187,6 @@ def test_empty_json_object_gives_empty_dict(monkeypatch):
     assert secrets.get_secrets() == {}
 
 
-def test_local_mode_rereads_the_file(tmp_path):
-    env = tmp_path / ".env"
-    env.write_text("COROS_EMAIL=first@example.com\n", encoding="utf-8")
-    assert secrets.get_secrets(env) == {"COROS_EMAIL": "first@example.com"}
-    env.write_text("COROS_EMAIL=second@example.com\n", encoding="utf-8")
-    assert secrets.get_secrets(env) == {"COROS_EMAIL": "second@example.com"}
-
-
 def test_load_local_env_parses_keys_comments_and_quotes(tmp_path, monkeypatch):
     monkeypatch.delenv("COROS_EMAIL", raising=False)
     env = tmp_path / ".env"

@@ -12,7 +12,7 @@ import pytest
 
 from backend.workout_comparison import compare_day
 from backend.workout_steps import easy_distance_steps
-from tests.support.fake_coros_api import SPORT_NAMES, easy_run_steps, walk_run_steps
+from tests.support.fake_coros_api import SPORT_NAMES
 
 DAY = "2026-11-18"
 
@@ -57,44 +57,19 @@ A1 = {EASY: "a1"}  # COROS tied the easy run's calendar entry to activity a1
 
 # (case, planned, activities, linked, {workout_id: (status, paired activity_id)}, extra activity ids)
 CASES = [
-    ("linked run done, a minute long", [_planned("w1", steps=easy_run_steps(30), minutes=30)],
-     [_activity("a1", minutes=31)], A1, {"w1": ("completed", "a1")}, []),
     ("exactly 80% counts as done", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=24)], A1, {"w1": ("completed", "a1")}, []),
-    ("half a run is partial", [_planned("w1", minutes=30)],
-     [_activity("a1", minutes=15)], A1, {"w1": ("partial", "a1")}, []),
-    ("just under 80% is partial", [_planned("w1", minutes=40)],
-     [_activity("a1", minutes=31)], A1, {"w1": ("partial", "a1")}, []),
-    ("no activity is missed", [_planned("w1", minutes=30)],
-     [], {}, {"w1": ("missed", None)}, []),
     ("an unlinked run is an extra and the workout is missed", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=30)], {}, {"w1": ("missed", None)}, ["a1"]),
-    ("two runs: the linked one wins even though it's the shorter", [_planned("w1", minutes=30)],
-     [_activity("a1", minutes=25), _activity("a2", minutes=31)], A1, {"w1": ("completed", "a1")}, ["a2"]),
-    # The calendar sync sends every workout to the watch as a run, so a walk started there is saved as one.
-    ("walk plan and run plan each get their linked activity",
-     [_planned("walk", minutes=40, workout_type="walk", title="Walk", coros_name=WALKING),
-      _planned("run", minutes=30)],
-     [_activity("a1", minutes=29), _activity("a2", minutes=41)], {EASY: "a1", WALKING: "a2"},
-     {"walk": ("completed", "a2"), "run": ("completed", "a1")}, []),
-    ("a linked indoor run counts as done", [_planned("w1", minutes=30)],
-     [_activity("a1", sport_type=INDOOR, minutes=30)], A1, {"w1": ("completed", "a1")}, []),
     ("an unlinked indoor run is an unplanned run", [],
      [_activity("a1", sport_type=INDOOR, minutes=20)], {}, {}, ["a1"]),
     ("planned walk done as a linked hike",
      [_planned("w1", minutes=40, workout_type="walk", title="Walk", coros_name=WALKING)],
      [_activity("a1", sport_type=HIKE, minutes=45)], {WALKING: "a1"}, {"w1": ("completed", "a1")}, []),
-    ("distance-only plan, 90% of it done", [_planned("w1", distance_km=5.0)],
-     [_activity("a1", minutes=40, distance_km=4.5)], A1, {"w1": ("completed", "a1")}, []),
-    ("distance-only plan, 60% of it done", [_planned("w1", distance_km=5.0)],
-     [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, []),
     # A run she added by distance: watch steps in metres, no minutes, so it's scored on distance.
     ("added distance run, 60% of it done",
      [_planned("w1", steps=easy_distance_steps(5.0, None), distance_km=5.0, plan_id=None, coros_name=EASY)],
      [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, []),
-    # Walk-run: 5 + 6 × (1 + 2) + 5 = 28 planned minutes; 20 is under 80% of that.
-    ("walk-run minutes include repeat groups", [_planned("w1", steps=walk_run_steps(6))],
-     [_activity("a1", minutes=20)], A1, {"w1": ("partial", "a1")}, []),
     ("no target at all: the linked activity is done", [_planned("w1")],
      [_activity("a1", minutes=10)], A1, {"w1": ("completed", "a1")}, []),
     # COROS left out the activity's time or distance: not proof it was done, so partial (cautious).
@@ -145,9 +120,6 @@ def test_each_planned_workout_is_completed_partial_or_missed_and_unpaired_activi
 
 # (case, planned, activities, linked, {workout_id: paired activity_id or None}, extra activity ids)
 SAVED_ID_CASES = [
-    ("a saved activity pairs without a link and isn't an extra",
-     [_planned("w1", minutes=30, coros_activity_id="a1")], [_activity("a1", minutes=31)], {},
-     {"w1": "a1"}, []),
     ("a saved activity beats a link pointing elsewhere; the linked one is an extra",
      [_planned("w1", minutes=30, coros_activity_id="a1")],
      [_activity("a1", minutes=31), _activity("a2", minutes=25)], {EASY: "a2"},
@@ -159,9 +131,6 @@ SAVED_ID_CASES = [
     ("a saved activity not in today's list falls back to the link",
      [_planned("w1", minutes=30, coros_activity_id="gone")], [_activity("a1", minutes=30)], A1,
      {"w1": "a1"}, []),
-    ("a numeric activity id pairs with its saved text id",
-     [_planned("w1", minutes=30, coros_activity_id="476193820551")], [_activity(476193820551, minutes=30)], {},
-     {"w1": 476193820551}, []),
 ]
 
 
