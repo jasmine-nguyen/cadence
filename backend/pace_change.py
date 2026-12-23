@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend import plan_generation_runs
 from backend.db import Database
-from backend.plan_generation_runs import fail_stale_runs, utc_stamp
+from backend.plan_generation_runs import fail_stale_runs
 from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_day, read_coach_state
 from backend.planned_workouts import (
     fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_start, plan_week_upsert,
@@ -31,6 +31,7 @@ from backend.planned_workouts import (
 from backend.plan_validation import RULE_REACH_DAYS, run_whole_minutes
 from backend.strength_days import strength_clash_guard, strength_rule_items
 from backend.strength_schedule import added_weeks_strength_statements
+from backend.user_time_zone import utc_stamp
 from backend.workout_planner import GOAL_SHIFT_DAYS
 
 _FAR_FUTURE = "9999-12-31"
@@ -66,11 +67,13 @@ def pace_change_running(database: Database, user_id: str, now: datetime) -> bool
 
 
 def start_pace_change(database: Database, user_id: str, progression: str, max_run_min: int | None,
-                      now: datetime) -> tuple[str | None, str | None]:
+                      now: datetime, *, limits_exempt: bool) -> tuple[str | None, str | None]:
     """Record a running pace change for the worker: (id, None), or (None, refusal) with nothing saved. Refusals:
     'pace_change_running', 'no_active_plan' (none, or paused), 'unchanged' (the plan's own pace and cap),
     'adjusted_tonight' (the plan already changed since Melbourne midnight), 'plan_building', 'check_in_running' and
-    'no_weeks_ahead' (no planned run from next Monday). `progression` and `max_run_min` are checked by the caller."""
+    'no_weeks_ahead' (no planned run from next Monday). `progression` and `max_run_min` are checked by the caller.
+    Unless she's exempt, it claims its place in the same batch, last; raises `coach_limits.LimitReached`, nothing
+    saved, when a limit stops it."""
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
     fail_stale_runs(database, "pace_changes", user_id, now)  # frees the one-running index for a new start
@@ -91,12 +94,15 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
             "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
             " LIMIT 1", (user_id, plan["id"], replan_from.isoformat())):
         return None, "no_weeks_ahead"
-    stamp = utc_stamp(now)
-    rows = database.execute(  # no row back: another start won the one-running index
+    stamp, pace_change_id = utc_stamp(now), str(uuid.uuid4())
+    insert = (
         "INSERT INTO pace_changes (id, user_id, plan_id, status, progression, max_run_min, created_at, updated_at)"
-        " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
-        (str(uuid.uuid4()), user_id, plan["id"], progression, max_run_min, stamp, stamp))
-    return (rows[0]["id"], None) if rows else (None, "pace_change_running")
+        " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        (pace_change_id, user_id, plan["id"], progression, max_run_min, stamp, stamp))
+    # Not saved: another start won the one-running index
+    saved = plan_generation_runs.save_job_start(database, insert, "pace_changes", pace_change_id, user_id, now,
+                                                limits_exempt=limits_exempt)
+    return (pace_change_id, None) if saved else (None, "pace_change_running")
 
 
 def latest_pace_change(database: Database, user_id: str, now: datetime) -> dict | None:
@@ -113,11 +119,6 @@ def latest_pace_change(database: Database, user_id: str, now: datetime) -> dict 
     summary = json.loads(row["summary_json"]) if row["summary_json"] else {}
     return {"id": row["id"], "status": row["status"], "progression": row["progression"],
             "maxRunMin": row["max_run_min"], **summary}
-
-
-def finish_pace_change(database: Database, pace_change_id: str, status: str, now: datetime) -> None:
-    """End a running pace change; one already ended (e.g. marked stale) is left as it is."""
-    plan_generation_runs.finish_job(database, "pace_changes", pace_change_id, status, now)
 
 
 def build_pace_situation(database: Database, user_id: str, plan: dict, today: date, progression: str,

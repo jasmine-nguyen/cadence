@@ -129,7 +129,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0025_add_progression_to_plans.sql,"
         " 0026_add_strength_session_minutes.sql, 0028_create_pace_changes.sql,"
         " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql,"
-        " 0032_create_strength_push_history.sql",
+        " 0032_create_strength_push_history.sql, 0033_create_coach_usage.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -447,6 +447,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0030_create_watch_entries.sql",
         "0031_add_plan_first_day.sql",
         "0032_create_strength_push_history.sql",
+        "0033_create_coach_usage.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -738,7 +739,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
         "0025_add_progression_to_plans.sql",
         "0026_add_strength_session_minutes.sql", "0028_create_pace_changes.sql",
         "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql",
-        "0032_create_strength_push_history.sql"]
+        "0032_create_strength_push_history.sql", "0033_create_coach_usage.sql"]
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -787,7 +788,8 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
     assert db.apply_migrations(database) == [
         "0024_create_push_tokens.sql", "0025_add_progression_to_plans.sql", "0026_add_strength_session_minutes.sql",
         "0028_create_pace_changes.sql", "0029_create_ease_offer_dismissals.sql",
-        "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql"]
+        "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql",
+        "0033_create_coach_usage.sql"]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
@@ -821,7 +823,7 @@ def test_creating_the_strength_push_history_copies_every_send(both_backends_db, 
     database.batch([_user(user_id), _plan(plan_id, user_id),
                     strength_workout_row(user_id, plan_id, day="2026-11-20", strength_id=day_id), push])
 
-    assert db.apply_migrations(database) == ["0032_create_strength_push_history.sql"]
+    assert db.apply_migrations(database)[0] == "0032_create_strength_push_history.sql"
 
     columns = "id, user_id, scheduled_date, name, plan_hash, version, status, created_at"
     copied = database.execute(f"SELECT {columns} FROM strength_push_history")

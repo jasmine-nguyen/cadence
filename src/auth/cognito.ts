@@ -8,7 +8,6 @@ import { cadenceConfig } from '@/config';
 export type AuthErrorKind =
   | 'wrongCredentials'
   | 'notConfirmed'
-  | 'notInvited'
   | 'offline'
   | 'signedOut'
   | 'other';
@@ -31,9 +30,6 @@ export const SOMETHING_WENT_WRONG = 'Something went wrong. Try again.';
 export function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : SOMETHING_WENT_WRONG;
 }
-export const NOT_INVITED = "This email isn't invited to Cadence.";
-/** The pre-sign-up trigger's refusal text: NOT_INVITED_MARKER in backend/handler.py. */
-const NOT_INVITED_MARKER = 'not invited';
 const TOO_MANY_TRIES = 'Too many tries. Wait a few minutes and try again.';
 
 /** Cognito's error `__type` → what the screen shows. The one place this lives. */
@@ -85,13 +81,7 @@ async function callCognito<T>(action: string, body: object): Promise<T> {
 
   // `__type` can carry a prefix, e.g. `com.amazonaws...#NotAuthorizedException`.
   const type = String(reply.__type ?? '').split('#').pop() ?? '';
-  // The pre-sign-up trigger failed: only the invite refusal is told apart; Cognito's text is never shown.
-  if (type === 'UserLambdaValidationException') {
-    if (String(reply.message ?? '').includes(NOT_INVITED_MARKER)) {
-      throw new AuthError('notInvited', NOT_INVITED);
-    }
-    throw new AuthError('other', SOMETHING_WENT_WRONG);
-  }
+  // Unknown types (a failed pre-sign-up trigger included) never show Cognito's text.
   const known = ERRORS[type];
   if (!known) throw new AuthError('other', SOMETHING_WENT_WRONG);
   throw new AuthError(known.kind, known.message ?? String(reply.message ?? SOMETHING_WENT_WRONG));
@@ -141,7 +131,7 @@ export async function revokeToken(refreshToken: string): Promise<void> {
   await callCognito('RevokeToken', { Token: refreshToken });
 }
 
-/** Creates an unconfirmed account (invited emails only) and emails its code. */
+/** Creates an unconfirmed account and emails its code. */
 export async function signUp(email: string, password: string): Promise<void> {
   await callCognito('SignUp', {
     Username: email,

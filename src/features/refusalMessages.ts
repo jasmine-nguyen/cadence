@@ -3,6 +3,9 @@
  * same words wherever they come up. Each screen keeps its own map for the rest.
  * Alerts use the message only.
  */
+import type { LimitDetails, ServerError } from '@/api/server';
+import { dayMonth } from '@/state/dates';
+
 export interface RefusalText {
   title: string;
   message: string;
@@ -40,11 +43,36 @@ const SHARED_MESSAGES_BY_CODE: Record<string, string> = {
   plan_changed: SHARED_REFUSALS.planChanged.message,
 };
 
-/** A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else `fallback`. */
-export function refusalMessage(
-  code: string | undefined,
-  own: Record<string, string>,
-  fallback: string,
-): string {
-  return (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code])) || fallback;
+/** What a refusal's wording needs from the server's 409 (a `ServerError`). */
+export type Refusal = Pick<ServerError, 'code' | 'limitDetails'>;
+
+/** A usage limit's refusal by its 409 `code`, given the day it lifts (e.g. "14 Jan"). */
+const LIMIT_REFUSALS: Record<string, (from: string, details: LimitDetails) => RefusalText> = {
+  plan_build_limit: (from, { limit, windowDays }) => ({
+    title: 'Plan limit reached',
+    message: `You've built ${limit} plans in the last ${windowDays} days. You can build another from ${from}.`,
+  }),
+  coach_job_limit: (from, { limit, windowDays }) => ({
+    title: 'Coach limit reached',
+    message: `You've asked your coach for ${limit} changes in the last ${windowDays} days. You can ask again from ${from}.`,
+  }),
+  monthly_limit: (from) => ({
+    title: 'Monthly limit reached',
+    message: `Cadence has reached its limit for this month. Try again from ${from}.`,
+  }),
+};
+
+/** A usage limit's refusal (its 409 `code` and details), or undefined for any other refusal. */
+export function limitRefusal({ code, limitDetails }: Refusal): RefusalText | undefined {
+  const text = code ? LIMIT_REFUSALS[code] : undefined;
+  return text && limitDetails ? text(dayMonth(limitDetails.availableFrom), limitDetails) : undefined;
+}
+
+/**
+ * A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else a usage limit's, else
+ * `fallback`.
+ */
+export function refusalMessage(refusal: Refusal, own: Record<string, string>, fallback: string): string {
+  const { code } = refusal;
+  return (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code] ?? limitRefusal(refusal)?.message)) || fallback;
 }

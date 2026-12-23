@@ -51,11 +51,11 @@ The login uses secure storage (a native add-on), so test on a new TestFlight bui
 3. [ ] **Stay logged in.** Close the app fully and reopen it: it opens on Today, not Login.
 4. [ ] **Offline start.** Turn on airplane mode, close and reopen the app: still on Today, not Login.
 5. [ ] **Sign out.** Settings → Sign out: back on Login. Close and reopen: still on Login.
-6. ~~**A stranger.**~~ Covered by Invite-only sign-up (CAD-110) check 2: the sign-up trigger now refuses an uninvited email.
-7. ~~**Create account.**~~ Covered by Invite-only sign-up (CAD-110) check 3.
+6. ~~**A stranger.**~~ Covered by Open sign-up and usage limits (CAD-150) check 2.
+7. ~~**Create account.**~~ Covered by Open sign-up and usage limits (CAD-150) check 2.
 8. [ ] **Wrong code.** On Login type your email, tap "Forgot password?", enter six wrong digits and a new password and tap Verify: "That code isn't right. Check the email and try again." in red under the boxes. "Resend now" can't be tapped until the countdown reaches 0:00.
-9. ~~**A stranger signs up.**~~ Covered by Invite-only sign-up (CAD-110) check 2.
-10. [ ] **Unconfirmed account.** With an invited throwaway email (CAD-110 check 3, same clean-up), sign up, go back without entering the code, then log in with it: a new code is emailed and the code screen opens.
+9. ~~**A stranger signs up.**~~ Covered by Open sign-up and usage limits (CAD-150) check 2.
+10. [ ] **Unconfirmed account.** With a throwaway email (CAD-150 check 2, same clean-up), sign up, go back without entering the code, then log in with it: a new code is emailed and the code screen opens.
 11. [ ] **Forgot password.** On Login type your email, tap "Forgot password?": the code screen shows a "New password" field. Enter the emailed code and a new password: Today opens.
 
 ## Pause and resume (CAD-34, PR #43)
@@ -410,20 +410,21 @@ In the Simulator on an iPhone SE and a large iPhone (e.g. 16 Pro Max), screensho
 4. [ ] **How did it feel?** Tap the note → Save feedback sits above the keyboard.
 5. [ ] **Shoes.** Settings → shoes → tap Already run → the save button sits above the keyboard.
 
-## Invite-only sign-up (CAD-110)
+## Open sign-up and usage limits (CAD-150)
 
-Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_client_id> --username <email> --password <password> --user-attributes Name=email,Value=<email>` (then `confirm-sign-up` with the emailed code).
+Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_client_id> --username <email> --password <password> --user-attributes Name=email,Value=<email>` (then `confirm-sign-up` with the emailed code). `CADENCE_INVITED_EMAILS` keeps its value: it now lists who is exempt from the limits (Jas).
 
-1. [ ] **Before merging:** add `CADENCE_INVITED_EMAILS` (Jas's email) to the `cadence/prod` secret. Without it every server call gets 403 after the release.
-2. [ ] **A stranger is refused.** After the release, sign up with an uninvited email → refused with `not invited`, and no email arrives.
-3. [ ] **An invited throwaway gets in.** Add a throwaway email to `CADENCE_INVITED_EMAILS`, sign up → the code arrives; after the code and a login, `/me` returns an empty profile. Stop at onboarding: don't connect accounts or build a plan (a build needs the throwaway's own COROS and Speediance logins, and Jas's are refused as `account in use`). While the throwaway `users` row exists, by-hand commands need `--user-id`.
-4. [ ] **Cold sign-up is fast.** Time a sign-up after the trigger has been idle a while (a cold start): well under 5 s (Cognito's limit). The `cadence-sign-up` logs show only `sign-up: allowed` or `sign-up: refused`.
-5. [ ] **Already registered.** Sign up with Jas's email → Cognito answers `UsernameExistsException` (not a pretend success).
-6. [ ] **Password rules.** `aws cognito-idp describe-user-pool --user-pool-id <user_pool_id>` → the password policy is at least 10 characters with no other required character types (or note what else it demands, for the app's rules line).
-7. [ ] **Clean up right after check 3, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`) and its `users` row, then remove the throwaway email from `CADENCE_INVITED_EMAILS`.
-8. [ ] **Jas is untouched.** Log in to the app as Jas → Today and Plan show her data as before.
-9. [ ] **After the release:** remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod`.
-10. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), update the lines saying the app's server serves "exactly one user": it now serves any invited email, and the nightly check and reminders run per person.
+1. [ ] **Jas is untouched.** After the release, log in to the app as Jas → Today and Plan show her data as before, and no `coach_usage` row has her id.
+2. [ ] **A stranger gets in.** Sign up with a throwaway email on no list → the code arrives; after the code and a login, `/me` returns an empty profile and onboarding opens. While the throwaway `users` row exists, by-hand commands need `--user-id`.
+3. [ ] **Unverified is refused.** Create a user with `admin-create-user` and `Name=email_verified,Value=false`, set a permanent password, log in and call `/me` with its ID token → 403 `not allowed`, no `users` row.
+4. [ ] **The third build is refused.** With the throwaway (its own COROS login; Jas's is refused as `account in use`), start two plan builds; the third shows "You've built 2 plans in the last 30 days. You can build another from …" with a date 30 days after the first, and no new `plan_generation_runs` row. Cheaper: insert two `plan_build` rows for it in `coach_usage` by hand, then tap build.
+5. [ ] **A disabled user can't refresh.** Disable the throwaway (`admin-disable-user`), then close and reopen the app (or call `initiate-auth` with `REFRESH_TOKEN_AUTH` and its refresh token) → refused, and the app goes to Login.
+6. [ ] **Cold sign-up is fast.** The `cadence-sign-up` logs show only `sign-up: allowed`, and a cold sign-up is well under 5 s (Cognito's limit).
+7. [ ] **Already registered.** Sign up with Jas's email → Cognito answers `UsernameExistsException` (not a pretend success).
+7b. [ ] **Password rules** (from CAD-110). `aws cognito-idp describe-user-pool --user-pool-id <user_pool_id>` → the password policy is at least 10 characters with no other required character types (or note what else it demands, for the app's rules line).
+7c. [ ] **Old key** (from CAD-110). Remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod` if it's still there.
+8. [ ] **Clean up right after, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`). Then choose on purpose: delete its `coach_usage` rows, then its `users` row (that order: usage rows point at the user; it starts fresh if signed up again) or keep them (its usage stays counted; the README's "Removing someone").
+9. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), note that sign-up is open, `CADENCE_INVITED_EMAILS` now means exempt from the usage limits, and removing someone means disabling their Cognito user.
 
 ## iPhone Duo outer screen (CAD-115)
 

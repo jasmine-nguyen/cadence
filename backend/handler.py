@@ -4,7 +4,7 @@
 (`backend/app_api.py`) behind API Gateway's login check. `plan_generation_handler` runs a plan
 build the app started (`POST /plan/generate`), as its own Lambda from the same zip. `reminder_handler` sends the
 daily reminder (`backend/daily_reminder.py`) every 15 minutes, likewise. `pre_sign_up_handler` is the login
-service's pre-sign-up trigger: it refuses any email not on the invite list (`CADENCE_INVITED_EMAILS`).
+service's pre-sign-up trigger: a pass-through (sign-up is open; the emailed code proves the email).
 """
 
 import base64
@@ -14,7 +14,7 @@ import sqlite3
 import sys
 from datetime import datetime
 
-from backend import app_api, db, secrets
+from backend import app_api, coach_limits, db, secrets
 from backend.account_logins import AccountLoginsError, user_credentials
 from backend.db import TursoError
 from backend.secrets import SecretsError
@@ -188,21 +188,6 @@ def _start_strength_fill(plan_id: str) -> None:
     _start_worker({"strength_fill_plan_id": plan_id})
 
 
-def _invited_emails(email: str) -> frozenset[str]:
-    """The secret's invite list. On a miss the saved secret is dropped and read again once, so an email just added
-    to the secret gets in on a warm instance."""
-    invited = _read_invited_emails()
-    if email.lower() in invited:
-        return invited
-    secrets.clear_cache()
-    return _read_invited_emails()
-
-
-def _read_invited_emails() -> frozenset[str]:
-    """The secret's invite list (`CADENCE_INVITED_EMAILS`), parsed."""
-    return app_api.parse_invited_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
-
-
 class _LoginCheckError(Exception):
     """A live login check failed; `kind` is refused, timeout or unavailable. Fixed text only."""
 
@@ -260,7 +245,6 @@ def api_handler(event, context):
             return _response(400, {"error": "bad request body"})
 
     try:
-        invited_emails = _invited_emails(str(claims.get("email") or ""))
         secrets_ = secrets.get_secrets()
         response = app_api.handle_request(
             db.connect(secrets_),
@@ -268,7 +252,7 @@ def api_handler(event, context):
             event.get("rawPath", ""),
             claims,
             body,
-            invited_emails=invited_emails,
+            exempt_emails=coach_limits.exempt_emails(secrets_),  # an edit applies from the next fresh read
             start_plan_generation=_start_plan_generation,
             start_check_in=_start_check_in,
             check_login=_check_login,
@@ -284,22 +268,9 @@ def api_handler(event, context):
     return _response(response.status, response.body)
 
 
-NOT_INVITED_MARKER = "not invited"  # the app looks for this text in Cognito's refusal (src/auth/cognito.ts)
-
-
 def pre_sign_up_handler(event, context):
-    """Cognito's pre-sign-up trigger: refuse an email that isn't on the invite list before a code is sent.
-    Logs the outcome only, never the email or the event."""
-    secrets.clear_cache()  # a warm Lambda keeps memory: a newly added invite must count right away
-    try:
-        invited = _read_invited_emails()
-    except SecretsError as error:
-        print(f"sign-up: unavailable ({type(error).__name__})", file=sys.stderr)
-        raise RuntimeError("sign-up unavailable") from None
-    email = str(((event.get("request") or {}).get("userAttributes") or {}).get("email") or "")
-    if email.lower() not in invited:
-        print("sign-up: refused")
-        raise Exception(NOT_INVITED_MARKER)
+    """Cognito's pre-sign-up trigger: a pass-through, as sign-up is open (kept so a release is safe whichever of the
+    code and Terraform lands first). Logs the outcome only, never the email or the event."""
     print("sign-up: allowed")
     return event  # unchanged: no auto-confirm, so Cognito still emails the code
 

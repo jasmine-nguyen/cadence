@@ -39,11 +39,21 @@ function serverErrorKind(status: number, code?: string): ServerErrorKind {
   return "other";
 }
 
+/** What the server's 409 says about a usage limit (`backend/coach_limits.py` holds the numbers). */
+export interface LimitDetails {
+  /** The day it lifts, YYYY-MM-DD. */
+  availableFrom: string;
+  /** Her own limits only: how many jobs in how many days. */
+  limit?: number;
+  windowDays?: number;
+}
+
 /**
  * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`);
  * 409 'profile conflict' means her email belongs to another login (`profileConflict`).
  * `code` is the reply's `error` text when it had one, e.g. 'plan exists';
- * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row'.
+ * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row';
+ * `limitDetails` says when a usage limit's refusal lifts, and its numbers.
  */
 export class ServerError extends Error {
   readonly kind: ServerErrorKind;
@@ -52,6 +62,7 @@ export class ServerError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly rule?: string,
+    readonly limitDetails?: LimitDetails,
   ) {
     const kind = serverErrorKind(status, code);
     super(SERVER_ERROR_MESSAGES[kind]);
@@ -99,28 +110,39 @@ async function serverFetch<T>(
   let res = await send(path, init, false);
   if (res.status === 401 && retryOn401) res = await send(path, init, true);
   if (!res.ok) {
-    const { error, rule } = await errorFields(res);
-    throw new ServerError(res.status, error, rule);
+    const { error, rule, limitDetails } = await errorFields(res);
+    throw new ServerError(res.status, error, rule, limitDetails);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
-/** The `error` and `rule` texts of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
+/**
+ * The `error` and `rule` texts of a refused reply, and a usage limit's details; none when the body isn't JSON (e.g.
+ * API Gateway's own errors).
+ */
 async function errorFields(
   res: Response,
-): Promise<{ error?: string; rule?: string }> {
+): Promise<{ error?: string; rule?: string; limitDetails?: LimitDetails }> {
   const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+  const number = (v: unknown) => (typeof v === "number" ? v : undefined);
   try {
     const body = (await res.json()) as {
       code?: unknown;
       error?: unknown;
       rule?: unknown;
+      availableFrom?: unknown;
+      limit?: unknown;
+      windowDays?: unknown;
     } | null;
+    const availableFrom = text(body?.availableFrom);
     // A refusal with a `code` (e.g. 'adjusted_tonight') names it there; others in `error`.
     return {
       error: text(body?.code) ?? text(body?.error),
       rule: text(body?.rule),
+      limitDetails: availableFrom
+        ? { availableFrom, limit: number(body?.limit), windowDays: number(body?.windowDays) }
+        : undefined,
     };
   } catch {
     return {};

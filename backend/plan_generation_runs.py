@@ -17,14 +17,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
+from backend import coach_limits
 from backend.db import Database, TursoSqlError
 from backend.strength_days import needs_workout_where
+from backend.user_time_zone import utc_stamp
 
 STALE_AFTER = timedelta(minutes=16)  # the worker Lambda's 15-minute limit, plus a minute
-
-
-def utc_stamp(now: datetime) -> str:
-    return now.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
 # Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan
@@ -38,6 +36,8 @@ _STALE_ENDINGS = {
 # The coach jobs, by the refusal code an app change gets while one runs: `plan_overview.read_coach_state`'s flags.
 COACH_JOBS = {"plan_building": "plan_generation_runs", "check_in_running": "check_ins",
               "pace_change_running": "pace_changes"}
+# What each table's jobs count as under the usage limits (`coach_limits`).
+_USAGE_KINDS = {"plan_generation_runs": "plan_build", "check_ins": "check_in", "pace_changes": "pace_change"}
 
 
 def _worker_table(table: str) -> str:
@@ -55,16 +55,29 @@ def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime)
     )
 
 
-def start_run(database: Database, user_id: str, goal: dict, now: datetime) -> str | None:
-    """Record a new running build and return its id, or None when one is already running."""
+def save_job_start(database: Database, insert: tuple[str, tuple], table: str, job_id: str, user_id: str,
+                   now: datetime, *, limits_exempt: bool) -> bool:
+    """Save a coach job's running row (`insert`, ON CONFLICT DO NOTHING on its one-running index) in one batch with
+    her place under the usage limits (`coach_limits`) unless she's exempt. True when the row was saved, False when a
+    running one held the index (no place taken). Raises `coach_limits.LimitReached`, nothing saved, when a limit stops
+    it."""
+    job_row = f"SELECT id FROM {_worker_table(table)} WHERE id = ?"
+    return bool(coach_limits.save_with_claim(
+        database, [insert], job_id, user_id, _USAGE_KINDS[table], now, limits_exempt=limits_exempt,
+        read=(job_row, (job_id,)), when_sql=f"EXISTS ({job_row})", when_args=(job_id,)))
+
+
+def start_run(database: Database, user_id: str, goal: dict, now: datetime, *, limits_exempt: bool) -> str | None:
+    """Record a new running build and return its id, or None when one is already running. Unless she's exempt, the
+    build claims its place in the same batch (`coach_limits`); raises `coach_limits.LimitReached`, nothing saved,
+    when a limit stops it."""
     fail_stale_runs(database, "plan_generation_runs", user_id, now)
     run_id, stamp = str(uuid.uuid4()), utc_stamp(now)
-    rows = database.execute(  # no row back: another build won the one-running index
-        "INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
-        " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
-        (run_id, user_id, json.dumps(goal), stamp, stamp),
-    )
-    return rows[0]["id"] if rows else None
+    insert = ("INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
+              " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING",
+              (run_id, user_id, json.dumps(goal), stamp, stamp))
+    saved = save_job_start(database, insert, "plan_generation_runs", run_id, user_id, now, limits_exempt=limits_exempt)
+    return run_id if saved else None  # not saved: another build won the one-running index
 
 
 def set_step(database: Database, run_id: str, step: str, now: datetime) -> None:
@@ -124,7 +137,7 @@ def running_job_sql(table: str, user_id: str, now: datetime) -> tuple[str, tuple
 
 
 def finish_job(database: Database, table: str, job_id: str, status: str, now: datetime) -> None:
-    """End a running check-in or pace change (`table`); one already ended (e.g. marked stale) is left as it is."""
+    """End a running coach job (a row in `table`); one already ended (e.g. marked stale) is left as it is."""
     database.execute(
         f"UPDATE {_worker_table(table)} SET status = ?, updated_at = ? WHERE id = ? AND status = 'running'",
         (status, utc_stamp(now), job_id))

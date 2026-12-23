@@ -1,8 +1,8 @@
 """The app's server addresses: one function per address, listed in `ROUTES`. No AWS knowledge.
 
 `handle_request` checks the login, then calls the route. The user always comes from the
-login's `sub`, never from the request. Only a verified email on the invite list is served, so a
-stranger's login never creates a row; an invited login's first `/me` creates its own.
+login's `sub`, never from the request. Any login with a verified email is served (sign-up is open);
+its first `/me` creates its own row. An unverified one is refused and never creates a row.
 
 To add an address: write `def get_thing(database, request) -> Response`, add one line to
 `ROUTES` (e.g. `"GET /workouts/{id}": get_workout`; `{id}` lands in `request.path_params`),
@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from backend import account_logins
+from backend import account_logins, coach_limits
 from backend import (activity_history, check_in, ease_offer, hold_week, menstrual_cycle, pace_change, plan_generation_runs,
                      running_shoes, strength_schedule, weather_forecast, workout_feedback, workout_reschedule)
 from backend.ad_hoc_runs import add_ad_hoc_run
@@ -75,6 +75,8 @@ class Request:
     start_strength_fill: Callable[[str], None] = _no_strength_fill_starter
     # Starts the background pace change re-plan for a pace change id, likewise.
     start_pace_change: Callable[[str], None] = _no_pace_change_starter
+    # On the secret's CADENCE_INVITED_EMAILS: her coach jobs are never counted or refused (`coach_limits`).
+    limits_exempt: bool = False
 
 
 @dataclass(frozen=True)
@@ -376,6 +378,19 @@ def post_plan_resume(database: Database, request: Request) -> Response:
                           "firstPlanDay": summary.plan_start})
 
 
+def _start_worker(database: Database, start: Callable[[str], None], table: str, job_id: str,
+                  error: str) -> Response | None:
+    """Start the background Lambda for a coach job just saved in `table`. When it can't start, the job is marked
+    failed, its place under the usage limits goes back (the coach was never asked) and the 503 `error` comes back."""
+    try:
+        start(job_id)
+    except Exception:
+        plan_generation_runs.finish_job(database, table, job_id, "failed", datetime.now(timezone.utc))
+        coach_limits.release_claim(database, job_id)
+        return Response(503, {"error": error})
+    return None
+
+
 def post_plan_strength_days(database: Database, request: Request) -> Response:
     """Set her active plan's strength days a week and, optionally, its session length (`{"strengthDays": n,
     "sessionMinutes"?: 20|30|45}`), and reply with the saved `strengthDaysPerWeek`, `strengthSessionMinutes` and
@@ -393,12 +408,13 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     user_id, now = request.user_id, datetime.now(timezone.utc)
     try:
         change = strength_schedule.change_strength_days(database, user_id, count, now,
-                                                        session_minutes=body.get("sessionMinutes"))
+                                                        session_minutes=body.get("sessionMinutes"),
+                                                        limits_exempt=request.limits_exempt)
     except strength_schedule.StrengthDaysError as error:
         if error.code in ("bad_count", "bad_minutes"):
             return Response(400, {"error": "bad strength days"})
         return Response(409, {"error": "can't change strength days", "code": error.code})
-    plan_id = change.pop("planId")
+    plan_id, claim_id = change.pop("planId"), change.pop("claimId")
     pending = change.pop("fillNeeded")
     minutes = change.pop("sessionMinutes")
     if pending:
@@ -408,6 +424,7 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
             print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
                   file=sys.stderr)
             pending = False
+            coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
     return Response(200, {"strengthDaysPerWeek": count, "strengthSessionMinutes": minutes,
                           "strengthChange": {**change, "exercisesPending": pending}})
 
@@ -505,6 +522,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     (`plan exists`) unless `goal.replacePlan` is exactly true, or a build is already running. With `replacePlan`, the
     current (active or paused) plan runs on until the new one is saved, then is retired or removed in that same save
     (`plan_cleanup.retire_or_remove_statements`); if it changed meanwhile the build fails and nothing is saved.
+    Past a usage limit (checked last): 409 `limit reached` (`handle_request`).
     Errors never echo input.
     """
     from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
@@ -537,7 +555,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         goal = dict(goal, replaces_plan=replaces)
     if jobs["check_in_running"]:
         return Response(409, {"error": "check-in running"})
-    run_id = plan_generation_runs.start_run(database, user_id, goal, now)
+    run_id = plan_generation_runs.start_run(database, user_id, goal, now, limits_exempt=request.limits_exempt)
     if run_id is None:
         return Response(409, {"error": "already building"})
     # Heart rate is both keys or neither (`_valid_profile`); left out, her saved values stay.
@@ -549,11 +567,9 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
          goal["runs_per_week_now"], json.dumps(goal["injuries"]), *heart_rate, user_id),
     )
-    try:
-        request.start_plan_generation(run_id)
-    except Exception:
-        plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
-        return Response(503, {"error": "couldn't start the build"})
+    if failed := _start_worker(database, request.start_plan_generation, "plan_generation_runs", run_id,
+                               "couldn't start the build"):
+        return failed
     return Response(202, {"id": run_id, "status": "running", "step": "analysing"})
 
 
@@ -617,14 +633,13 @@ def post_check_in(database: Database, request: Request) -> Response:
     if not isinstance(body, dict) or body.get("reason") not in check_in.REASONS:
         return Response(400, {"error": "bad reason"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    check_in_id, refusal = check_in.start_check_in(database, user_id, body["reason"], now)
+    check_in_id, refusal = check_in.start_check_in(database, user_id, body["reason"], now,
+                                                   limits_exempt=request.limits_exempt)
     if refusal:
         return Response(409, {"error": "can't check in", "code": refusal})
-    try:
-        request.start_check_in(check_in_id)
-    except Exception:
-        check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
-        return Response(503, {"error": "couldn't start the check-in"})
+    if failed := _start_worker(database, request.start_check_in, "check_ins", check_in_id,
+                               "couldn't start the check-in"):
+        return failed
     return Response(202, {"id": check_in_id, "status": "running"})
 
 
@@ -641,14 +656,13 @@ def post_plan_pace(database: Database, request: Request) -> Response:
     if cap is not None and not valid_run_cap(cap):
         return Response(400, {"error": "bad pace"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    pace_change_id, refusal = pace_change.start_pace_change(database, user_id, body["progression"], cap, now)
+    pace_change_id, refusal = pace_change.start_pace_change(database, user_id, body["progression"], cap, now,
+                                                            limits_exempt=request.limits_exempt)
     if refusal:
         return Response(409, {"error": "can't change pace", "code": refusal})
-    try:
-        request.start_pace_change(pace_change_id)
-    except Exception:
-        pace_change.finish_pace_change(database, pace_change_id, "failed", datetime.now(timezone.utc))
-        return Response(503, {"error": "couldn't start the pace change"})
+    if failed := _start_worker(database, request.start_pace_change, "pace_changes", pace_change_id,
+                               "couldn't start the pace change"):
+        return failed
     ease_offer.quiet_after_easing(database, user_id, now)
     return Response(202, {"id": pace_change_id, "status": "running"})
 
@@ -906,13 +920,8 @@ def _match(method: str, path: str) -> tuple[Handler, dict[str, str]] | None:
     return None
 
 
-def parse_invited_emails(raw: str) -> frozenset[str]:
-    """The secret's comma-separated invite list, lowercased, blanks dropped."""
-    return frozenset(email for part in raw.split(",") if (email := part.strip().lower()))
-
-
 def handle_request(
-    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, invited_emails: frozenset[str],
+    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, exempt_emails: frozenset[str],
     start_plan_generation: Callable[[str], None] = _no_plan_generation_starter,
     start_check_in: Callable[[str], None] = _no_check_in_starter,
     check_login: Callable[[str, dict], None] = _no_login_checker,
@@ -928,11 +937,16 @@ def handle_request(
     if not user_id:
         return Response(401, {"error": "not logged in"})
     email = str(claims.get("email") or "")
-    if email.lower() not in invited_emails or str(claims.get("email_verified")).lower() != "true":
+    if str(claims.get("email_verified")).lower() != "true":
         return Response(403, {"error": "not allowed"})
     matched = _match(method.upper(), path)
     if matched is None:
         return Response(404, {"error": "not found"})
     route, params = matched
-    return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation,
-                                   start_check_in, check_login, creds_key, start_strength_fill, start_pace_change))
+    request = Request(method.upper(), path, user_id, email, body, params, start_plan_generation, start_check_in,
+                      check_login, creds_key, start_strength_fill, start_pace_change,
+                      limits_exempt=coach_limits.is_exempt(email, exempt_emails))
+    try:
+        return route(database, request)
+    except coach_limits.LimitReached as limit:  # any coach job's start: nothing was saved
+        return Response(409, {"error": "limit reached", **limit.refusal})

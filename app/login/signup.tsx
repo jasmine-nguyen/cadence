@@ -5,7 +5,7 @@ import { signUp } from '@/auth/cognito';
 import { checkSignUpForm, PASSWORD_RULES } from '@/auth/signUpForm';
 import { useAuthStep } from '@/auth/useAuthStep';
 
-/** Create account: invited emails only (the login service refuses others), then the emailed code. */
+/** Create account: any email, then the emailed code. */
 export default function SignUp() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,7 +40,7 @@ export default function SignUp() {
             Create account
           </Text>
           <Text variant="body" color="textSecondary">
-            Cadence is invite-only. Use the email you were invited with.
+            We'll email you a code to confirm it's yours.
           </Text>
         </View>
 
