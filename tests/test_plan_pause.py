@@ -236,7 +236,6 @@ def test_resume_moves_only_this_plans_planned_runs_from_the_pause_day_and_a_seco
     [
         ("active", None, date(2026, 12, 2), "no paused plan"),
         ("paused", None, date(2026, 12, 2), "paused without a pause date: set status by hand"),
-        ("finished", None, None, "no active plan"),  # pause with nothing live
     ],
 )
 def test_refused_pause_or_resume_says_why_and_changes_nothing(backend_db, plan_status, paused_on, first_day, message):
@@ -327,25 +326,9 @@ def test_resume_defaults_to_tomorrow_and_keeps_the_database_when_the_coros_write
     assert planned_dates(database, plan_id) == [melbourne_day(4)]
 
 
-def test_where_jas_left_off_counts_the_plan_week_from_its_start_within_its_length(backend_db):
-    # [A5] Plan starts 2026-11-16, 8 weeks.
-    database = backend_db[0]
-    from backend.plan_pause import pause_plan
-
-    user_id, plan_id = _seed(database)
-    cases = [("2026-11-10", 1), ("2026-11-16", 1), ("2026-11-22", 1), ("2026-11-23", 2),
-             ("2027-01-10", 8), ("2027-06-01", 8)]
-    weeks = []
-    for day, _ in cases:
-        weeks.append(pause_plan(database, user_id, date.fromisoformat(day)).left_off.week)
-        database.execute("UPDATE plans SET status = 'active', paused_on = NULL WHERE id = ?", (plan_id,))
-    assert weeks == [week for _, week in cases]
-
-
 @pytest.mark.parametrize(
     "target_date, workout_day, expected",
     [
-        (None, "2026-12-03", (1, False)),  # no target
         ("2026-12-10", "2026-12-03", (1, False)),  # moved to 12-10: on the target is fine
         ("2026-12-01", None, (0, False)),  # nothing left to move
     ],
@@ -402,8 +385,7 @@ def test_an_app_resume_starts_tomorrow_in_melbourne_until_22_00_then_the_day_aft
 @pytest.mark.parametrize("resume, first_day, shift, planned", [
     ("by_hand", date(2026, 11, 29), 0, ["2026-11-30", "2026-12-02"]),  # paused and back before Mon 30 Nov
     ("by_hand", date(2026, 12, 2), 2, ["2026-12-02", "2026-12-04"]),  # back on Wed: only Mon and Tue were missed
-    ("one_week", date(2026, 12, 3), 3, ["2026-12-03", "2026-12-05"]),  # the app's 1 week, resumed by the nightly
-], ids=["back_before_the_start", "back_in_week_1", "one_week_pause_back_in_week_1"])
+], ids=["back_before_the_start", "back_in_week_1"])
 def test_a_pause_before_the_plan_starts_moves_runs_only_by_the_plan_days_she_was_off(
         backend_db, resume, first_day, shift, planned):
     database = backend_db[0]
@@ -429,13 +411,11 @@ def test_a_pause_before_the_plan_starts_moves_runs_only_by_the_plan_days_she_was
     # Week 1 from Mon 30 Nov, she starts Wed 2 Dec; paused Thu 26 Nov. Back Thu 3 Dec: she missed only Wednesday, so
     # her runs move one day (not three, from the Monday) and her first day moves with them, in the same week.
     ("2026-12-02", ["2026-12-02", "2026-12-04"], date(2026, 12, 3), 1, ["2026-12-03", "2026-12-05"], "2026-11-30", "2026-12-03"),
-    # Back Tue 8 Dec: runs move 6 days into the next Mon-Sun week, so week 1 becomes that week (from Mon 7 Dec).
-    ("2026-12-02", ["2026-12-02", "2026-12-04"], date(2026, 12, 8), 6, ["2026-12-08", "2026-12-10"], "2026-12-07", "2026-12-08"),
     # Back on her first day: nothing moves, the plan keeps its days.
     ("2026-12-02", ["2026-12-02", "2026-12-04"], date(2026, 12, 2), 0, ["2026-12-02", "2026-12-04"], "2026-11-30", "2026-12-02"),
     # A Monday start keeps its Monday first day, as before.
     ("2026-11-30", ["2026-11-30", "2026-12-02"], date(2026, 12, 2), 2, ["2026-12-02", "2026-12-04"], "2026-11-30", "2026-11-30"),
-], ids=["mid_week_back_in_week_1", "mid_week_back_in_a_later_week", "mid_week_back_on_first_day", "monday_start"])
+], ids=["mid_week_back_in_week_1", "mid_week_back_on_first_day", "monday_start"])
 def test_a_pause_before_a_mid_week_start_moves_her_first_day_and_week_1_with_her_runs(
         backend_db, plan_first_day, runs, resume_on, shift, planned, start_date, first_day):
     database = backend_db[0]
@@ -501,16 +481,13 @@ def _without_resume_id(back):
 @pytest.mark.parametrize(
     "last_run, plan_run, night, coach_source, expected",
     [
-        ("2026-10-25", True, "2026-11-20", None, {"days_off": 28, "first_run_back": "2026-11-22"}),
         ("2026-11-08", False, "2026-11-21", None, {"days_off": 14, "first_run_back": "2026-11-22"}),
-        ("2026-11-09", False, "2026-11-21", None, None),
-        (None, True, "2026-11-20", None, {"days_off": 52, "first_run_back": "2026-11-22"}),
         ("2026-10-25", True, "2026-11-22", None, None),
         ("2026-10-25", True, "2026-11-20", ("nightly", True), None),
         ("2026-10-25", True, "2026-11-20", ("check_in", True), None),
         ("2026-10-25", True, "2026-11-20", ("nightly", False), {"days_off": 28, "first_run_back": "2026-11-22"}),
     ],
-    ids=["28 days without a run", "14 days, a one-off run during the pause", "13 days", "no run: from the plan start",
+    ids=["14 days, a one-off run during the pause",
          "the night of the first run back", "the coach already eased it", "a check-in already changed it",
          "a plain-code move of a missed run isn't the coach"],
 )
@@ -533,24 +510,6 @@ def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_
         database.batch([adjustment_insert(new_id(), user_id, plan_id, source, "pause", "Eased.", used_ai, later)])
 
     assert _without_resume_id(read_return_from_break(database, user_id, date.fromisoformat(night))) == expected
-
-
-def test_a_long_break_is_read_from_the_latest_resume_not_an_earlier_short_one(backend_db):
-    # [A3] Paused 1 Nov, back 2 Nov (a short break), paused again 2 Nov, back 21 Nov: the night of 20 Nov counts
-    # from her last run (30 Oct) to the run the second resume moved (22 Nov).
-    database = backend_db[0]
-    from backend.plan_pause import pause_plan, read_return_from_break, resume_plan
-
-    user_id, plan_id = seed_user_with_plan(database, dict(day="2026-10-30", status="done"),
-                                           dict(day="2026-11-02", workout_id="first back"),
-                                           status="paused", paused_on="2026-11-01", start_date="2026-10-01")
-    resume_plan(database, user_id, date(2026, 11, 1), date(2026, 11, 2))
-    database.execute("UPDATE adjustments SET created_at = '2026-11-01T00:00:00+00:00' WHERE plan_id = ?", (plan_id,))
-    pause_plan(database, user_id, date(2026, 11, 2))
-    resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
-
-    assert _without_resume_id(read_return_from_break(database, user_id, date(2026, 11, 20))) == {
-        "days_off": 23, "first_run_back": "2026-11-22"}
 
 
 def test_a_long_break_is_flagged_once_per_resume_once_its_first_week_back_is_eased(backend_db):

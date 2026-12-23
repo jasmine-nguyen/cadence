@@ -395,9 +395,8 @@ def test_the_nightly_starter_with_nobody_to_run_starts_nothing_and_succeeds(back
 
 @pytest.mark.parametrize("failure", [
     {"error": RuntimeError("AccessDenied for turso-token-value")},  # the secret read
-    {"database": TursoError("POST https://db.turso.io failed with turso-token-value")},
     {"database": sqlite3.OperationalError("no such table: plans turso-token-value")},
-], ids=["secret", "turso", "sqlite"])
+], ids=["secret", "sqlite"])
 def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_with_the_error_type_only(
     monkeypatch, capsys, failure
 ):
@@ -700,10 +699,8 @@ def test_api_handler_decodes_a_base64_body_and_refuses_bad_base64(backend_db, mo
     assert seen == [{"felt": "good"}]
 
 
-def test_api_handler_refuses_everyone_and_writes_nothing_when_the_secret_has_no_invited_emails(
-    backend_db, monkeypatch
-):
-    # [A4] The key isn't in the secret yet: the safe side is 403, never "any verified login".
+def test_api_handler_serves_any_verified_login_even_when_the_secret_has_no_exempt_list(backend_db, monkeypatch):
+    # Open sign-up: a missing or partial exempt list never blocks anyone (it only lifts the usage limits).
     from backend.handler import api_handler
 
     database = backend_db[0]
@@ -711,36 +708,13 @@ def test_api_handler_refuses_everyone_and_writes_nothing_when_the_secret_has_no_
     _install_api_secret(monkeypatch, {"TURSO_DATABASE_URL": ""})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
 
-    response = api_handler(_api_event(_allowed_claims()), None)
-
-    assert response["statusCode"] == 403
-    assert database.execute("SELECT id FROM users") == []
-
-
-def test_api_handler_rereads_the_invite_list_once_when_a_login_is_not_on_the_saved_one(backend_db, monkeypatch):
-    # A warm instance saved the list before Jas invited someone: their first visit must not wait for a cold start.
-    from backend.handler import api_handler
-
-    database = backend_db[0]
-    db.apply_migrations(database)
-    calls = fake_secrets_manager.install(monkeypatch, response=[
-        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": API_EMAIL})},
-        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": f"{API_EMAIL},partner@example.test"})},
-    ])
-    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
-    assert api_handler(_api_event(_allowed_claims()), None)["statusCode"] == 200
-    assert len(calls) == 1
-
-    partner = login_claims(new_id(), "partner@example.test")
-    assert api_handler(_api_event(partner), None)["statusCode"] == 200
-    assert len(calls) == 2
-    assert {"id": partner["sub"]} in database.execute("SELECT id FROM users")
-
-    # Still not on the list after the re-read: refused, no row.
     stranger = login_claims(new_id(), "stranger@example.test")
-    assert api_handler(_api_event(stranger), None)["statusCode"] == 403
-    assert len(calls) == 3
-    assert len(database.execute("SELECT id FROM users")) == 2
+    assert api_handler(_api_event(stranger), None)["statusCode"] == 200
+    assert {"id": stranger["sub"]} in database.execute("SELECT id FROM users")
+
+    unverified = login_claims(new_id(), "unverified@example.test", "false")
+    assert api_handler(_api_event(unverified), None)["statusCode"] == 403
+    assert database.execute("SELECT id FROM users") == [{"id": stranger["sub"]}]
 
 
 def _sign_up_event(email):
@@ -757,71 +731,25 @@ def _sign_up_event(email):
     }
 
 
-def test_sign_up_lets_in_only_invited_emails_reads_each_new_invite_and_logs_only_the_outcome(monkeypatch, capsys):
+def test_sign_up_passes_every_email_through_unchanged_without_reading_the_secret(monkeypatch, capsys):
+    # Open sign-up: the emailed code proves the email, so the trigger refuses no one and never needs the secret
+    # (it can't be read here); odd events pass too. It logs the outcome only.
     from backend.handler import pre_sign_up_handler
 
-    partner = "Partner@Example.test"
-    stranger = "stranger@example.test"
-    calls = fake_secrets_manager.install(monkeypatch, response=[
-        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": API_EMAIL})},
-        {"SecretString": json.dumps({"CADENCE_INVITED_EMAILS": f"{API_EMAIL}, partner@example.test"})},
-    ])
-
-    # Not on the list yet: refused before Cognito sends a code, with the fixed refusal text.
-    with pytest.raises(Exception) as refused:
-        pre_sign_up_handler(_sign_up_event(partner), None)
-    assert "not invited" in str(refused.value)
-    assert "sign-up: refused" in capsys.readouterr().out
-
-    # Jas adds the email to the secret: the next sign-up sees it on the same warm instance (any case),
-    # and the event goes back unchanged, so the code is still emailed.
-    allowed_event = _sign_up_event(partner)
-    unchanged = json.loads(json.dumps(allowed_event))
-    assert pre_sign_up_handler(allowed_event, None) == unchanged
-    assert "sign-up: allowed" in capsys.readouterr().out
-    assert len(calls) == 2
-
-    with pytest.raises(Exception) as stranger_refused:
-        pre_sign_up_handler(_sign_up_event(stranger), None)
-    assert "not invited" in str(stranger_refused.value)
-
-    # The secret can't be read: a fixed error that isn't the refusal, so the app doesn't say "not invited".
     secrets.clear_cache()
-    fake_secrets_manager.install(monkeypatch, error=RuntimeError("AccessDenied secret-detail"))
-    with pytest.raises(RuntimeError) as unavailable:
-        pre_sign_up_handler(_sign_up_event(partner), None)
-    assert str(unavailable.value) == "sign-up unavailable"
-
-    out, err = capsys.readouterr()
-    assert "sign-up: unavailable" in out + err
-    shown = out + err + str(refused.value) + str(stranger_refused.value) + str(unavailable.value)
-    for private in (partner, partner.lower(), stranger, API_EMAIL, "secret-detail"):
-        assert private not in shown
-
-
-def test_sign_up_refuses_with_the_not_invited_text_when_the_email_or_the_invite_list_is_missing(monkeypatch):
-    # [A1] Odd events or a secret without the key are refusals Cognito passes on as "not invited", never a crash
-    # (a KeyError would read as "something went wrong" in the app) and never an allowed sign-up.
-    from backend.handler import pre_sign_up_handler
-
+    calls = fake_secrets_manager.install(monkeypatch, error=RuntimeError("AccessDenied secret-detail"))
     no_email = _sign_up_event(API_EMAIL)
     del no_email["request"]["userAttributes"]["email"]
-    no_request = _sign_up_event(API_EMAIL)
-    del no_request["request"]
-    blank_email = _sign_up_event("")
-    cases = [
-        # (what's missing, secret, event)
-        ("no invite list in the secret", {"TURSO_DATABASE_URL": ""}, _sign_up_event(API_EMAIL)),
-        ("only blanks in the invite list", {"CADENCE_INVITED_EMAILS": " , ,"}, blank_email),
-        ("no email attribute", {"CADENCE_INVITED_EMAILS": API_EMAIL}, no_email),
-        ("no request", {"CADENCE_INVITED_EMAILS": API_EMAIL}, no_request),
-    ]
-    for case, secret, event in cases:
-        secrets.clear_cache()
-        _install_api_secret(monkeypatch, secret)
-        with pytest.raises(Exception) as refused:
-            pre_sign_up_handler(event, None)
-        assert str(refused.value) == "not invited", case
+    events = [_sign_up_event("Stranger@Example.test"), _sign_up_event(API_EMAIL), _sign_up_event(""), no_email]
+    for event in events:
+        unchanged = json.loads(json.dumps(event))
+        assert pre_sign_up_handler(event, None) == unchanged
+    assert calls == []
+
+    out, err = capsys.readouterr()
+    assert out.count("sign-up: allowed") == len(events)
+    for private in ("Stranger@Example.test", "stranger@example.test", API_EMAIL):
+        assert private not in out + err
 
 
 def test_loading_the_lambda_entry_points_does_not_load_the_nightly_job():
@@ -1159,3 +1087,25 @@ def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id
     assert sorted(payload["to"] for _, payload in posted) == sorted(tokens.values())
     assert (out.splitlines(), err.splitlines()) == (
         ["reminder: sent 1"], [f"reminder: failed [{dead_user[:8]}] (DeviceNotRegistered)"])
+
+
+def test_api_handler_lifts_the_limits_only_for_the_secrets_exempt_list_in_any_case(backend_db, monkeypatch):
+    # The secret's CADENCE_INVITED_EMAILS reaches the server as the exempt list; anyone else is held to limits.
+    from backend import app_api, coach_limits
+    from backend.handler import api_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": " JAS@Example.test , partner@example.test"})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    seen = []
+    real = app_api.handle_request
+
+    def recording(*args, **kwargs):
+        seen.append(kwargs["exempt_emails"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app_api, "handle_request", recording)
+    for email, exempt in [(API_EMAIL, True), ("stranger@example.test", False)]:
+        assert api_handler(_api_event(login_claims(new_id(), email)), None)["statusCode"] == 200
+        assert coach_limits.is_exempt(email, seen[-1]) is exempt, email

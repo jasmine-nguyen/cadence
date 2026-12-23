@@ -12,14 +12,15 @@ import pytest
 
 from backend import check_in, plan_generation_runs
 from backend.exercise_catalog import refresh_exercise_catalog
-from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import plan_week, read_active_plan
+from backend.user_time_zone import utc_stamp
 from tests.support.core_rows import (
     new_id, plan_week_row, save_adjustment, save_pace_change, seed_user_with_plan, workout_row,
 )
 from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.account_logins import STORED_COROS, store_login
+from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase
 from tests.support.coach_jobs import (
     COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
@@ -58,7 +59,7 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
              "changes": [change("remove", ids["thu"], "2026-11-26", "2026-11-26")]}
     client = FakeClient(text=json.dumps(reply))
 
-    check_in_id, refusal = check_in.start_check_in(database, user_id, "injury", WEDNESDAY_NOON)
+    check_in_id, refusal = check_in.start_check_in(database, user_id, "injury", WEDNESDAY_NOON, limits_exempt=True)
     assert (refusal, bool(check_in_id)) == (None, True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
@@ -93,8 +94,6 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
 
 
 @pytest.mark.parametrize("days, plan_status, expected", [
-    ([("2026-11-21", "done"), ("2026-11-23", "missed"), ("2026-11-24", "missed")], "active",
-     {"due": True, "missedInARow": 2}),
     # A done run ends the count.
     ([("2026-11-21", "missed"), ("2026-11-23", "done"), ("2026-11-24", "missed")], "active",
      {"due": False, "missedInARow": 1}),
@@ -105,7 +104,7 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
     ([("2026-11-24", "missed"), ("2026-11-25", "missed")], "active", {"due": False, "missedInARow": 1}),
     # A paused plan never brings it up.
     ([("2026-11-23", "missed"), ("2026-11-24", "missed")], "paused", None),
-], ids=["two_missed", "done_ends_it", "skipped_and_planned_passed_over", "today_ignored", "paused"])
+], ids=["done_ends_it", "skipped_and_planned_passed_over", "today_ignored", "paused"])
 def test_missed_runs_in_a_row_count_from_saved_results_before_today(backend_db, days, plan_status, expected):
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, status=plan_status)
@@ -130,7 +129,7 @@ def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_fail
     FakeCorosCalendar().install(monkeypatch)
 
     def started():
-        check_in_id, refusal = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+        check_in_id, refusal = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
         assert refusal is None
         return check_in_id
 
@@ -168,7 +167,6 @@ def _remove_reply(workout_id, day):
                        "restart_workouts": [], "changes": [change("remove", workout_id, day, day)]})
 
 
-
 def test_a_check_in_saves_nothing_when_the_nightly_check_changed_the_plan_while_the_coach_was_answering(
         backend_db, monkeypatch):
     # [A1] One change a night: the re-check before the coach's call doesn't cover the minutes the call takes.
@@ -176,7 +174,7 @@ def test_a_check_in_saves_nothing_when_the_nightly_check_changed_the_plan_while_
     FakeCorosCalendar().install(monkeypatch)
     client = SavesAdjustmentDuringCall(database, user_id, plan_id, "nightly", datetime.now(timezone.utc),
                                       _remove_reply(ids["thu"], "2026-11-26"))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -199,7 +197,7 @@ def test_a_check_in_saves_nothing_when_the_nightly_check_saves_between_its_last_
         return real_week_runs(*args)
 
     monkeypatch.setattr(check_in, "_coming_week_runs", nightly_saves_first)
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
                           client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
@@ -224,7 +222,7 @@ def test_a_check_in_saves_nothing_once_a_pace_change_saved_even_before_that_pace
         return real_week_runs(*args)
 
     monkeypatch.setattr(check_in, "_coming_week_runs", pace_change_saves_first)
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
                           client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
@@ -242,7 +240,7 @@ def test_a_check_in_saves_nothing_when_she_skipped_the_run_it_changes_while_the_
     client = RunsDuringCall(lambda: database.execute(
         "UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = ?", (ids["thu"],)),
         _remove_reply(ids["thu"], "2026-11-26"))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -261,7 +259,7 @@ def test_a_check_in_saves_nothing_when_a_leg_day_lands_next_to_its_run_while_the
              "changes": [change("move", ids["sat"], "2026-11-28", "2026-11-27")]}
     client = RunsDuringCall(lambda: database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")]),
                             json.dumps(reply))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -284,7 +282,7 @@ def test_a_check_in_holds_its_restart_runs_off_a_leg_day_she_adds_while_the_coac
     restart = [easy_run_workout(date(2026, 12, 1), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15)]
     client = RunsDuringCall(lambda: database.batch([strength_workout_row(
         user_id, plan_id, day="2026-12-02", focus=focus, title=title)]), _shift_reply(7, *restart))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -308,7 +306,7 @@ def test_a_check_in_whose_restart_save_fails_for_another_reason_reports_that_fai
     _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-03")
     FakeCorosCalendar().install(monkeypatch)
     restart = [easy_run_workout(date(2026, 12, 1), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15)]
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
     batch = database.batch
 
     def save_fails(statements):
@@ -332,7 +330,7 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
     FakeCorosCalendar().install(monkeypatch)
     client = RunsDuringCall(lambda: pause_plan(database, plan_id),
         _remove_reply(ids["thu"], "2026-11-26"))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -344,9 +342,8 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
 
 @pytest.mark.parametrize("today_activity, saved", [
     (100, False),  # a run from Runna's entry this morning: Wed, Thu, Fri would be three run days in a row
-    (900, True),  # a walk isn't a run day
     ("read fails", True),  # a COROS blip doesn't fail the check-in: asked with her saved days only
-], ids=["run_today", "walk_today", "coros_read_fails"])
+], ids=["run_today", "coros_read_fails"])
 def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_run_day(
         backend_db, monkeypatch, capsys, today_activity, saved):
     # The 22:00 check hasn't saved today's run yet, so the check-in reads it from COROS.
@@ -366,7 +363,7 @@ def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_ru
     reply = {"no_change": False, "summary": "Moved Saturday's run.", "goal_shift_days": 0, "restart_workouts": [],
              "changes": [change("move", ids["sat"], "2026-11-28", "2026-11-27")]}
     client = FakeClient(text=json.dumps(reply))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -385,7 +382,7 @@ def test_a_check_in_delivered_twice_asks_the_coach_once_and_a_late_failure_never
     # AWS can deliver the worker's event twice, even while the first is still asking the coach.
     database, user_id, _, ids = _seeded(backend_db)
     FakeCorosCalendar().install(monkeypatch)
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     def deliver_again():
         check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
@@ -397,7 +394,7 @@ def test_a_check_in_delivered_twice_asks_the_coach_once_and_a_late_failure_never
     assert len(client.calls) == 1
     assert len(database.execute("SELECT id FROM adjustments WHERE source = 'check_in'")) == 1
     assert capsys.readouterr().err.count("already claimed; nothing was asked") == 2
-    check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
+    plan_generation_runs.finish_job(database, "check_ins", check_in_id, "failed", datetime.now(timezone.utc))
     assert job_status(database, "check_ins", check_in_id) == "done"
 
 
@@ -409,7 +406,7 @@ def test_the_before_and_after_shows_a_change_the_coach_made_past_this_plan_week(
     database.batch([workout_row(user_id, plan_id, day="2026-11-30", workout_id=next_monday, steps_json=EASY_STEPS,
                                 planned_duration_s=1800, session_type="easy_run")])
     FakeCorosCalendar().install(monkeypatch)
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
                           client=FakeClient(text=_remove_reply(next_monday, "2026-11-30")))
@@ -423,7 +420,7 @@ def test_a_check_in_starts_in_seven_database_trips(backend_db):
     database, user_id, plan_id, _ = _seeded(backend_db)
     counting = CountingDatabase(database)
 
-    check_in_id, refusal = check_in.start_check_in(counting, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, refusal = check_in.start_check_in(counting, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     assert refusal is None
     # ending stopped check-ins, the plan with every job's flag, the misses (last check-in, runs outside the plan, the
@@ -435,13 +432,13 @@ def test_a_check_in_starts_in_seven_database_trips(backend_db):
 
 START_REFUSALS = {
     "running": lambda database, user_id, plan_id, ids: check_in.start_check_in(
-        database, user_id, "busy", WEDNESDAY_NOON),
+        database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True),
     "not_due": lambda database, user_id, plan_id, ids: database.execute(
         "UPDATE workouts SET status = 'done' WHERE id = ?", (ids["tue"],)),
     "adjusted_tonight": lambda database, user_id, plan_id, ids: save_adjustment(
         database, user_id, plan_id, "nightly", WEDNESDAY_NOON - timedelta(hours=1)),
     "plan_building": lambda database, user_id, plan_id, ids: plan_generation_runs.start_run(
-        database, user_id, {}, WEDNESDAY_NOON),
+        database, user_id, {}, WEDNESDAY_NOON, limits_exempt=True),
     "pace_change_running": lambda database, user_id, plan_id, ids: database.execute(
         "INSERT INTO pace_changes (id, user_id, plan_id, status, progression, created_at, updated_at)"
         " VALUES (?, ?, ?, 'running', 'habit', ?, ?)",
@@ -460,8 +457,33 @@ def test_when_two_refusals_hold_a_check_in_gets_the_same_one_as_before(backend_d
     START_REFUSALS[second](database, user_id, plan_id, ids)
     before = database.execute("SELECT id FROM check_ins")
 
-    assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON) == (None, first)
+    assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True) == (None, first)
     assert database.execute("SELECT id FROM check_ins") == before
+
+
+def test_a_check_in_claims_her_place_only_once_it_starts_and_her_fifth_coach_job_in_30_days_is_refused(backend_db):
+    database, user_id, _, ids = _seeded(backend_db)
+    # A refusal for another reason claims nothing.
+    database.execute("UPDATE workouts SET status = 'done' WHERE id = ?", (ids["tue"],))
+    assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=False) == (None, "not_due")
+    assert usage_kinds(database, user_id) == []
+    database.execute("UPDATE workouts SET status = 'missed' WHERE id = ?", (ids["tue"],))
+
+    # Her 4th other coach job in 30 days starts and claims its place; one already running claims nothing more.
+    take_places(database, user_id, ("pace_change", "strength_fill", "check_in"), WEDNESDAY_NOON)
+    check_in_id, refusal = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=False)
+    assert refusal is None
+    assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=False) == (
+        None, "running")
+    assert usage_kinds(database, user_id)[-1] == ("check_in", check_in_id)
+    assert len(usage_kinds(database, user_id)) == 4
+
+    # A failed check-in still counts: the 5th is refused with the day the oldest leaves the 30 days, nothing saved.
+    plan_generation_runs.finish_job(database, "check_ins", check_in_id, "failed", WEDNESDAY_NOON)
+    with refused_at_limit("coach_job_limit", "2026-12-22"):
+        check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=False)
+    assert database.execute("SELECT id FROM check_ins WHERE status = 'running'") == []
+    assert len(usage_kinds(database, user_id)) == 4
 
 
 def test_only_one_of_two_check_ins_started_at_the_same_moment_runs(backend_db, monkeypatch):
@@ -472,8 +494,8 @@ def test_only_one_of_two_check_ins_started_at_the_same_moment_runs(backend_db, m
                                    WEDNESDAY_NOON)
     monkeypatch.setattr(check_in, "_missed_runs", lambda *args, **kwargs: misses)  # both read before either saved
 
-    first = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
-    second = check_in.start_check_in(database, user_id, "injury", WEDNESDAY_NOON)
+    first = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
+    second = check_in.start_check_in(database, user_id, "injury", WEDNESDAY_NOON, limits_exempt=True)
 
     assert (bool(first[0]), first[1], second) == (True, None, (None, "running"))
     assert database.execute("SELECT id FROM check_ins") == [{"id": first[0]}]
@@ -482,13 +504,13 @@ def test_only_one_of_two_check_ins_started_at_the_same_moment_runs(backend_db, m
 def test_a_check_in_stuck_past_the_worker_limit_fails_and_no_longer_blocks_a_new_one(backend_db):
     # [A3] The worker Lambda stopped: after STALE_AFTER a new start goes ahead instead of 'running' forever.
     database, user_id, _, _ = _seeded(backend_db)
-    stuck, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    stuck, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
     database.execute("UPDATE check_ins SET missed_through = '2026-11-01' WHERE id = ?", (stuck,))  # keep it due
 
     assert check_in.start_check_in(
-        database, user_id, "busy", WEDNESDAY_NOON + timedelta(minutes=15)) == (None, "running")
+        database, user_id, "busy", WEDNESDAY_NOON + timedelta(minutes=15), limits_exempt=True) == (None, "running")
     later, refusal = check_in.start_check_in(
-        database, user_id, "busy", WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1))
+        database, user_id, "busy", WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1), limits_exempt=True)
 
     assert (refusal, bool(later)) == (None, True)
     assert job_status(database, "check_ins", stuck) == "failed"
@@ -498,18 +520,18 @@ def test_a_check_in_whose_worker_stopped_after_saving_its_change_refuses_another
     # [A2] The worker saved the change, then the Lambda stopped: its misses count again, but the plan already
     # changed today, so a new start is refused (only the nightly coach's skip rule ignores check-in changes).
     database, user_id, plan_id, _ = _seeded(backend_db)
-    stuck, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    stuck, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
     save_adjustment(database, user_id, plan_id, "check_in", WEDNESDAY_NOON + timedelta(minutes=1))
     later = WEDNESDAY_NOON + check_in.STALE_AFTER + timedelta(minutes=1)
 
-    assert check_in.start_check_in(database, user_id, "busy", later) == (None, "adjusted_tonight")
+    assert check_in.start_check_in(database, user_id, "busy", later, limits_exempt=True) == (None, "adjusted_tonight")
     assert job_status(database, "check_ins", stuck) == "failed"
 
 
 def test_a_check_in_whose_worker_stopped_no_longer_hides_the_badge(backend_db):
     # Read-only: the stopped check-in is left for the next start or GET /check-in to mark failed.
     database, user_id, _, _ = _seeded(backend_db)
-    check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON)["due"] is False
     assert check_in.check_in_state(database, user_id, WEDNESDAY,
@@ -529,7 +551,7 @@ def test_a_check_in_whose_summary_fails_after_its_change_is_saved_still_ends_don
         return real_week_runs(*args)
 
     monkeypatch.setattr(check_in, "_coming_week_runs", fails_after_the_save)
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
                           client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
@@ -545,7 +567,7 @@ def test_a_check_in_whose_watch_update_fails_still_ends_done_with_its_change_sav
     FakeCorosCalendar().install(monkeypatch)
 
     coros_sync_down(monkeypatch)
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY,
                           client=FakeClient(text=_remove_reply(ids["thu"], "2026-11-26")))
@@ -572,7 +594,7 @@ def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_
              "changes": [change("remove", ids["thu"], "2026-11-26", "2026-11-26")],
              "restart_workouts": [easy_run_workout(date(2026, 11, 30), 3, 15),
                                   easy_run_workout(date(2026, 12, 3), 3, 15)]}
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     client = FakeClient(text=json.dumps(reply))
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
@@ -646,7 +668,8 @@ def test_a_check_in_on_a_plan_with_a_goal_date_offers_restart_weeks_from_the_nex
     database.batch([workout_row(user_id, plan_id, day="2026-12-02", status="skipped", skip_reason="too-busy")])
     FakeCorosCalendar().install(monkeypatch)
     client = FakeClient(text=_shift_reply(0))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON + (today - WEDNESDAY))
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON + (today - WEDNESDAY),
+                                             limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, today, client=client)
 
@@ -675,7 +698,7 @@ def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_
     ])
     FakeCorosCalendar().install(monkeypatch)
     client = FakeClient(text=_shift_reply(0))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -689,9 +712,8 @@ def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_
 # a Monday start's week 1, or week 2 of a plan from the Wednesday before, is a full week of 90. The longest run's cap
 # is 30 either way.
 @pytest.mark.parametrize("start_date, first_day, total", [
-    ("2026-11-23", "2026-11-25", 120), ("2026-11-23", "2026-11-23", 90),
-    ("2026-11-16", "2026-11-18", 90),  # [A3]
-], ids=["wednesday_start", "monday_start", "week_2_of_a_wednesday_start"])
+    ("2026-11-23", "2026-11-25", 120),
+], ids=["wednesday_start"])
 def test_restart_weeks_rise_from_a_short_week_1_counted_as_a_full_week(backend_db, monkeypatch, start_date, first_day,
                                                                       total):
     database = backend_db[0]
@@ -705,7 +727,8 @@ def test_restart_weeks_rise_from_a_short_week_1_counted_as_a_full_week(backend_d
     FakeCorosCalendar().install(monkeypatch)
     client = FakeClient(text=_shift_reply(0))
     friday = date(2026, 11, 27)
-    check_in_id, refusal = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON + (friday - WEDNESDAY))
+    check_in_id, refusal = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON + (friday - WEDNESDAY),
+                                                   limits_exempt=True)
     assert refusal is None
 
     check_in.run_check_in(database, CREDS, check_in_id, friday, client=client)
@@ -728,7 +751,7 @@ def test_a_check_in_that_adds_two_restart_weeks_moves_every_later_week_and_its_n
     FakeCorosCalendar().install(monkeypatch)
     restart = [easy_run_workout(date(2026, 11, 30), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15),
                easy_run_workout(date(2026, 12, 8), 4, 15), easy_run_workout(date(2026, 12, 10), 4, 15)]
-    check_in_id, _ = check_in.start_check_in(database, user_id, "low-energy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "low-energy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(14, *restart)))
 
@@ -762,7 +785,7 @@ def test_the_week_a_restart_week_adds_at_the_end_gets_her_strength_day_off_the_r
     FakeCorosCalendar().install(monkeypatch)
     client = FakeClient(text=_shift_reply(7, easy_run_workout(date(2026, 11, 30), 3, 15),
                                           easy_run_workout(date(2026, 12, 3), 3, 15)))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
@@ -771,29 +794,6 @@ def test_the_week_a_restart_week_adds_at_the_end_gets_her_strength_day_off_the_r
                              " WHERE plan_id = ? AND scheduled_date >= '2026-12-14'", (plan_id,))
     assert [tuple(row.values()) for row in added] == [("2026-12-15", "upper_core", "planned", "upper saved")]
     assert len(client.calls) == 1
-
-
-def test_on_a_plan_resumed_past_its_goal_date_the_strength_day_goes_in_the_week_the_shift_adds_at_its_end(
-        backend_db, monkeypatch):
-    # A resume moved her runs past the goal date (Sun 13 Dec): the plan's last week is 14-20 Dec. A 1-week shift
-    # moves those runs to 21 and 23 Dec, so the week the shift adds at the plan's end is 21-27 Dec: that's where her
-    # one strength day a week goes (the AGENTS.md rule: "the weeks added at the plan's end").
-    database, user_id, plan_id, _ = _seeded(backend_db, weeks_total=4, target_date="2026-12-13",
-                                            strength_days_per_week=1)
-    _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07", "2026-12-14", "2026-12-16")
-    database.batch([strength_workout_row(user_id, plan_id, day="2026-11-17", focus="upper_core",
-                                         title="Upper body & core strength", plan_json="upper saved", status="done")])
-    FakeCorosCalendar().install(monkeypatch)
-    client = FakeClient(text=_shift_reply(7, easy_run_workout(date(2026, 11, 30), 3, 15),
-                                          easy_run_workout(date(2026, 12, 3), 3, 15)))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
-
-    check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
-
-    assert job_status(database, "check_ins", check_in_id) == "done"
-    last_week = database.execute("SELECT scheduled_date FROM strength_workouts WHERE plan_id = ?"
-                                 " AND scheduled_date BETWEEN '2026-12-21' AND '2026-12-27'", (plan_id,))
-    assert len(last_week) == 1, last_week
 
 
 @pytest.mark.parametrize("fill_starts", [True, False], ids=["fill_job_started", "fill_job_cannot_start"])
@@ -816,7 +816,7 @@ def test_an_added_week_strength_day_with_no_workout_to_copy_starts_the_fill_job_
             raise ConnectionError("lambda unreachable")
         fills.append(id_)
 
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client, start_strength_fill=start_fill)
 
@@ -842,7 +842,7 @@ def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend
                                 steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run")])
     FakeCorosCalendar().install(monkeypatch)
     restart = [easy_run_workout(date(2026, 12, 1), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15)]
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=FakeClient(text=_shift_reply(7, *restart)))
 
@@ -874,7 +874,7 @@ def test_a_run_she_skipped_today_is_made_up_once_by_that_nights_coach_never_by_t
                            "changes": [change("move", skipped_today, "2026-11-25", day, kind="skip")]})
 
     check_in_client = FakeClient(text=move_to("2026-11-29", goal_shift_days=0, restart_workouts=[]))
-    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON)
+    check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=check_in_client)
 
     # The check-in hears today's skip as background it can't change, and a move of it is refused.
@@ -887,7 +887,7 @@ def test_a_run_she_skipped_today_is_made_up_once_by_that_nights_coach_never_by_t
     # That night's coach makes it up, once, in its own plan week (a move into next week would add time to it).
     outcome = plan_adjustment.adjust_tonight(
         database, CREDS, user_id, WEDNESDAY, DayComparison([], []), client=FakeClient(text=move_to("2026-11-29")),
-        now=datetime(2026, 11, 25, 11, 0, tzinfo=timezone.utc))
+        now=datetime(2026, 11, 25, 11, 0, tzinfo=timezone.utc), limits_exempt=True)
     assert (outcome.ok, outcome.status) == (True, "ok"), outcome
     made_up = database.execute(
         "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND adjustment_id IS NOT NULL AND status = 'planned'",

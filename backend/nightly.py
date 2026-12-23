@@ -36,6 +36,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
+from backend import coach_limits
 from backend.benchmark_results import save_benchmark_results
 from backend.calendar_sync import sync_calendar
 from backend.cli_errors import CliStage, cli_failures, resolve_user_id, stored_coros_credentials
@@ -44,7 +45,9 @@ from backend.db import Database, TursoError, backend_name, connect
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.nightly_failure_reasons import FailureReport, Reason, reason_for
 from backend.nightly_plan_changes import apply_nightly_plan_changes
-from backend.plan_adjustment import PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason
+from backend.plan_adjustment import (
+    MONTHLY_LIMIT_REASON, PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason,
+)
 from backend.plan_pause import read_pause_state, resume_due, resume_if_due
 from backend.planned_workouts import finish_past_plan, read_day_workouts, read_skipped_workouts
 from backend.recovery_signals import (
@@ -100,7 +103,7 @@ def _minutes(value) -> str:
 
 def run_nightly(database: Database, creds: dict, user_id: str, today: date, client=None,
                 stage: CliStage | None = None, practice: bool = False,
-                report: FailureReport | None = None) -> NightlyResult:
+                report: FailureReport | None = None, *, limits_exempt: bool) -> NightlyResult:
     """Compare today's plan with today's COROS activities and save each workout's result.
 
     Prints the weekly split, one line per outcome and extra, then the saved counts. Rerunning on the
@@ -108,6 +111,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     isn't asked again once it changed the plan that night. `client` is the Claude client (tests); `stage` names main's error stage.
     `practice`: print "would …" lines instead of saving, resuming, asking the planner or writing to COROS.
     `report` collects every failure's fixed reason as it's caught, for the failure email (what's raised is unchanged).
+    `limits_exempt` False: the Sunday review counts towards the shared monthly cap (`coach_limits`); with the cap full
+    the night runs as a weekday night (the missed-run rule, the sync, the push), never a failure.
     """
     stage = stage or CliStage(name="COROS read")
     report = report or FailureReport()
@@ -154,6 +159,11 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
         result = NightlyResult(comparison, not pause.paused and needs_planner(today), split, practice=practice)
+        if result.needs_planner and not limits_exempt and coach_limits.limit_refusal(
+                database, user_id, "sunday_review", datetime.now(MELBOURNE), night=today.isoformat()):
+            # Read-only: the place is taken just before the coach is asked.
+            print(f"run_nightly: {MONTHLY_LIMIT_REASON}")
+            result.needs_planner = False
         resumed = None
         if pause.paused:
             print(f"run_nightly: plan paused since {pause.paused_on or 'an unknown date'}")
@@ -184,7 +194,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             print("run_nightly: planner needed")
             stage.name = "planner"
             planner_failure = _adjust_tonight(database, creds, user_id, today, comparison, client, result,
-                                              eased_until)
+                                              eased_until, limits_exempt)
             if planner_failure:
                 report.add(Reason.PLANNER, f"status={planner_failure}")  # a fixed code from the planner
     except Exception as error:  # the GM2 still gets tomorrow's workout
@@ -245,10 +255,11 @@ def _preview_planner(database: Database, user_id: str) -> None:
 
 
 def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
-                    client, result: NightlyResult, eased_until: date | None) -> str | None:
+                    client, result: NightlyResult, eased_until: date | None, limits_exempt: bool) -> str | None:
     """Ask the planner and print what it changed (no reasons; a cycle change prints as `ease`, so nothing about her
     cycle reaches the logs). Returns the failure status, or None."""
-    outcome = adjust_tonight(database, creds, user_id, today, comparison, client, eased_until=eased_until)
+    outcome = adjust_tonight(database, creds, user_id, today, comparison, client, eased_until=eased_until,
+                             limits_exempt=limits_exempt)
     if not outcome.ok:  # printed now: a sync or push failure raised later would hide it
         print(f"run_nightly: planner failed (status={outcome.status})")
         return outcome.status
@@ -325,9 +336,11 @@ def main(argv: list[str] | None = None, report: FailureReport | None = None) -> 
             print(f"database: {backend_name(database)}")
             user_id = report.user_id = resolve_user_id(database, args.user_id, hint=None)
             creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
+            [user] = database.execute("SELECT email FROM users WHERE id = ?", (user_id,))  # never printed
+            limits_exempt = coach_limits.is_exempt(user["email"], coach_limits.exempt_emails(secrets))
             stage.name = "COROS read"
             return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,
-                               practice=args.practice, report=report)
+                               practice=args.practice, report=report, limits_exempt=limits_exempt)
         except Exception as error:  # the email's reason; cli_failures still prints the fixed line and exits
             report.add(*reason_for(error, stage.name))
             raise

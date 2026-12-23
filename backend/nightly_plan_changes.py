@@ -23,12 +23,12 @@ from backend.missed_run_moves import MissedRunOutcome, handle_missed_run
 from backend.plan_adjustment import nightly_adjusted_tonight, nightly_not_adjusted_guard
 from backend.hold_week import hold_caps, hold_to_level
 from backend.plan_easing import EASED_WHY_TODAY, SHORTENED_WHY_TODAY, break_window, ease_rule, ease_windows, eased_run
-from backend.plan_generation_runs import utc_stamp
 from backend.plan_pause import mark_break_eased, read_return_from_break
 from backend.planned_workouts import (
     parse_steps, plan_week_start, read_active_plan, read_ad_hoc_workouts, read_plan_workouts, read_week_level,
     save_replaced_rows, whole_minutes, with_steps,
 )
+from backend.user_time_zone import utc_stamp
 from backend.workout_comparison import DayComparison
 from backend.workout_steps import heart_rate_bands, read_heart_rate, round_minutes
 

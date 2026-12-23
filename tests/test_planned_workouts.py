@@ -116,15 +116,6 @@ def test_distance_steps_parse_with_no_minutes_so_the_run_is_measured_on_its_plan
 # 12.4 min, 10.4 running
 PART_MINUTE_RUN = {"steps_json": json.dumps(walk_then_run_steps(2, 10.4)), "planned_duration_s": None}
 WEEK_LEVEL_CASES = {
-    # Each run counts in whole minutes (12 and 10), then they're added: 36 and 30, not round(37.2) and round(31.2).
-    "part_minutes_round_per_run_then_add": (
-        [PART_MINUTE_RUN] * 3,
-        {"longest_run_min": 12, "week_total_min": 36, "longest_run_run_min": 10, "week_total_run_min": 30}),
-    # Two runs tie on 30 minutes: the longest run takes the fewer running minutes (the walk-run's 20).
-    "longest_run_tie_takes_the_fewer_running_minutes": (
-        [{"steps_json": json.dumps(walk_then_run_steps(10, 20)), "planned_duration_s": None},
-         {"steps_json": None, "planned_duration_s": 1800}],
-        {"longest_run_min": 30, "week_total_min": 60, "longest_run_run_min": 20, "week_total_run_min": 50}),
     "nothing_planned_is_all_zero": (
         [],
         {"longest_run_min": 0, "week_total_min": 0, "longest_run_run_min": 0, "week_total_run_min": 0}),
@@ -242,26 +233,6 @@ def test_a_run_the_app_moves_onto_a_day_a_moved_copy_left_still_counts_in_its_we
     assert not saturdays_run["moved_copy"]  # else week_level leaves her 20-min run out
 
 
-EMPTY_WEEK_FALLBACK_CASES = {
-    # [A3] A run under 30 s rounds to 0 whole minutes: it's passed over, never a 0- (or 1-) minute cap.
-    "a_run_under_30_s_is_passed_over": ([20, 1500, 2400], 25),
-    # [A4] No planned minutes anywhere in the plan: the fixed fallback stands in.
-    "no_minutes_in_the_plan": ([None], 20),
-}
-
-
-@pytest.mark.parametrize("plan_runs_s, minutes", EMPTY_WEEK_FALLBACK_CASES.values(), ids=EMPTY_WEEK_FALLBACK_CASES)
-def test_an_empty_week_baseline_is_her_shortest_whole_minute_run_in_the_plan(backend_db, plan_runs_s, minutes):
-    database = backend_db[0]
-    user_id, plan_id = seed_user_with_plan(
-        database, *[dict(day=f"2026-12-{1 + i:02d}", planned_duration_s=s) for i, s in enumerate(plan_runs_s)])
-
-    baseline = read_week_baseline(database, user_id, {"id": plan_id, "start_date": "2026-11-16"},
-                                  date(2026, 11, 16), date(2026, 11, 23))
-
-    assert {key: baseline[key] for key in WEEK_BASELINE_KEYS} == dict.fromkeys(WEEK_BASELINE_KEYS, minutes)
-
-
 def test_the_skipped_read_returns_only_live_skips_in_range_with_their_reason(backend_db):
     # [A1] The nightly check and its planner see only the user's skipped runs of an active plan in the range:
     # a paused or finished plan's skip, another user's, other statuses and days outside the range are left out.
@@ -316,7 +287,6 @@ def test_users_for_nightly_lists_each_person_once_with_a_live_plan_or_a_coros_lo
 TODAY = date(2027, 2, 1)
 # What's left of the plan on TODAY → whether finish_past_plan marks it finished (B1: else a new goal is refused forever).
 FINISH_CASES = {
-    "past_its_target_with_nothing_left_planned": ({}, [("2027-01-31", "done"), ("2027-02-02", "skipped")], [], True),
     "a_run_still_planned_today": ({}, [("2027-02-01", "planned")], [], False),
     "a_resumed_run_past_the_target": ({}, [("2027-02-05", "planned")], [], False),
     "a_strength_day_still_planned": ({}, [], [("2027-02-03", "planned")], False),

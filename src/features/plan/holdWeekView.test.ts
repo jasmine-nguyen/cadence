@@ -24,7 +24,7 @@ describe('holdWeekRefusalMessage', () => {
     ['not_started', /hasn't started/i],
     ['cant_hold', /can't be shortened/i],
   ])('a %s refusal explains why in plain words', (code, explains) => {
-    expect(holdWeekRefusalMessage(code)).toMatch(explains);
+    expect(holdWeekRefusalMessage({ code })).toMatch(explains);
   });
 
   it.each([
@@ -33,10 +33,10 @@ describe('holdWeekRefusalMessage', () => {
     ['check_in_running', SHARED_REFUSALS.checkInRunning.message],
     ['plan_changed', SHARED_REFUSALS.planChanged.message],
   ])('a %s refusal uses the same words as the other screens', (code, message) => {
-    expect(holdWeekRefusalMessage(code)).toBe(message);
+    expect(holdWeekRefusalMessage({ code })).toBe(message);
   });
 
   it.each(['something_new', undefined])('an unknown refusal (%s) gets the general message', (code) => {
-    expect(holdWeekRefusalMessage(code)).toMatch(/can't be held right now/);
+    expect(holdWeekRefusalMessage({ code })).toMatch(/can't be held right now/);
   });
 });

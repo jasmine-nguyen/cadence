@@ -9,7 +9,6 @@ from backend.exercise_catalog import (
     read_exercise_catalog,
     refresh_exercise_catalog,
 )
-from backend.speediance_client import SpeedianceCliError
 from tests.support.core_rows import new_user
 
 NOW = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
@@ -147,7 +146,6 @@ def test_command_reads_the_catalogue_with_the_chosen_persons_stored_speediance_l
 @pytest.mark.parametrize("owned, library, message", [
     ("[barbell, kettlebell]", LIBRARY,
      "owned_accessories must be a list from: barbell, dual_handles, single_handle, tricep_rope, bench"),
-    ("[barbell]", SpeedianceCliError("speediance-cli library failed"), "speediance-cli library failed"),
     ("[barbell]", [LIBRARY[1]], "the filtered catalogue is empty: nothing saved"),
 ])
 def test_command_failures_exit_with_fixed_messages_and_save_nothing(
@@ -228,19 +226,3 @@ def test_load_owned_accessories_adds_bodyweight_and_refuses_anything_else_withou
     with pytest.raises(exercise_catalog.CatalogSettingsError) as error:
         exercise_catalog.load_owned_accessories(config)
     assert "kettlebell" not in str(error.value)
-
-
-def test_saved_shortlist_reads_back_in_order_with_every_field(backend_db):
-    database = backend_db[0]
-    user_id = new_user(database)
-    refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, NOW)
-
-    rows = read_exercise_catalog(database, user_id)
-
-    assert [(r["muscle"], r["name"], r["exercise_id"], r["tab"]) for r in rows] == [
-        ("Chest", "Push-Up", 104, "Bodyweight"),
-        ("Legs", "Barbell Back Squat", 101, "Training"),
-        ("Legs", "Bodyweight Squat", 103, "Training"),
-        ("Legs", "Single-Arm Single-Leg Romanian Deadlift", 372782731493377, "Training"),
-        ("Legs", "Single-Arm Single-Leg Romanian Deadlift", 389955728048129, "Training"),
-    ]

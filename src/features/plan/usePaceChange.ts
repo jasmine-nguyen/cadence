@@ -71,7 +71,7 @@ export function usePaceChange(onChanged: () => void, setNote: (note: string | nu
         setNote(null);
         setAdjusting(true);
       },
-      (refusal) => paceRefusalMessage(refusal.code),
+      paceRefusalMessage,
       "Couldn't change your plan's pace. Try again.",
     );
     // A failed start's reply may be lost after the server started it: follow it if it's running.

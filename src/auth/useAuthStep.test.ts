@@ -1,5 +1,5 @@
 import { act } from 'react-test-renderer';
-import { AuthError, NOT_INVITED } from '@/auth/cognito';
+import { AuthError, WRONG_CREDENTIALS } from '@/auth/cognito';
 import { useAuthStep } from '@/auth/useAuthStep';
 import { isConfigured } from '@/config';
 import { renderHook } from '@/test-support/hooks';
@@ -37,11 +37,11 @@ test('a failed step shows its message and stops the spinner', async () => {
 
   await act(async () => {
     await result.current.attempt(async () => {
-      throw new AuthError('notInvited', NOT_INVITED);
+      throw new AuthError('wrongCredentials', WRONG_CREDENTIALS);
     });
   });
 
-  expect(result.current.error).toBe(NOT_INVITED);
+  expect(result.current.error).toBe(WRONG_CREDENTIALS);
   expect(result.current.loading).toBe(false);
 });
 

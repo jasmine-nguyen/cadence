@@ -16,6 +16,7 @@ import type { OnboardingState } from '@/state/types';
 import { RUNS_ON_THEIR_WAY } from '@/state/watchSync';
 import { DEFAULT_STRENGTH_SESSION_MINUTES } from '@/state/weeklySplit';
 import { usePolling } from '@/features/usePolling';
+import { limitRefusal, type RefusalText } from '@/features/refusalMessages';
 
 const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncing'];
 
@@ -123,7 +124,8 @@ export type PlanGenerationState =
   | 'planExists'
   | 'accountsMissing'
   | 'checkInRunning'
-  | 'paceChangeRunning';
+  | 'paceChangeRunning'
+  | RefusalText; // a usage limit refused the build: which one, and the day it lifts
 
 /**
  * Starts building her plan once, then follows the build every 2s until it's done or failed.
@@ -162,12 +164,14 @@ export function usePlanGeneration(runsOnly = false) {
       setState('running');
     } catch (e) {
       if (!mounted.current) return;
+      const limitText = e instanceof ServerError ? limitRefusal(e) : undefined;
       if (e instanceof ServerError && e.code === 'already building') setState('running');
       else if (e instanceof ServerError && e.code === 'plan exists') setState('planExists');
       else if (e instanceof ServerError && (e.code === 'accounts not connected' || e.code === 'gym not connected'))
         setState('accountsMissing');
       else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
       else if (e instanceof ServerError && e.code === 'pace change running') setState('paceChangeRunning');
+      else if (limitText) setState(limitText);
       else await refused(e);
     }
   }, [onboarding, runsOnly, refused, setOnboarding]);

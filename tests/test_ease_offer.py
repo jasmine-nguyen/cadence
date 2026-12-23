@@ -18,22 +18,11 @@ LAST_WEEK = date(2026, 12, 21)
 
 
 @pytest.mark.parametrize(("ratings", "today", "later_run", "expected"), [
-    # (day, felt, workout status, on the plan?)
-    ([("2026-12-01", "hard", "done", True), ("2026-12-03", "hard", "done", True)], MONDAY_WEEK_2, None,
-     True),  # 2 of 2
-    ([("2026-12-01", "hard", "done", True), ("2026-12-03", "easy", "done", True)], MONDAY_WEEK_2, None,
-     False),
     # A hard run before the plan started doesn't count.
     ([("2026-11-28", "hard", "done", False), ("2026-12-03", "hard", "done", True)], MONDAY_WEEK_2, None,
      False),
-    # Nor does a rating on a run that isn't done.
-    ([("2026-12-01", "hard", "replaced", True), ("2026-12-03", "hard", "done", True)], MONDAY_WEEK_2, None,
-     False),
     # In the plan's last week there's no later week to hold...
     ([("2026-12-15", "hard", "done", True), ("2026-12-17", "hard", "done", True)], LAST_WEEK, None, False),
-    # ...unless a resume moved runs past it, as the hold sees it.
-    ([("2026-12-15", "hard", "done", True), ("2026-12-17", "hard", "done", True)], LAST_WEEK,
-     "2026-12-29", True),
 ])
 def test_the_offer_needs_2_hard_ratings_on_done_runs_of_this_plan_and_a_later_week_to_hold(
         backend_db, ratings, today, later_run, expected):

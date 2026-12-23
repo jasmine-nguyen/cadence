@@ -120,7 +120,8 @@ export default function Generating() {
     state === 'planExists' ||
     state === 'accountsMissing' ||
     state === 'checkInRunning' ||
-    state === 'paceChangeRunning'
+    state === 'paceChangeRunning' ||
+    typeof state === 'object'
   ) {
     return (
       <Screen>
@@ -133,6 +134,8 @@ export default function Generating() {
                   message: 'Cadence builds one plan at a time. Your current plan is on Today.',
                   action: { label: 'Go to Today', onPress: () => void openToday() },
                 }
+              : typeof state === 'object'
+              ? { ...state, action: { label: 'Go to Today', onPress: () => void openToday() } }
               : state === 'checkInRunning' || state === 'paceChangeRunning'
               ? {
                   ...SHARED_REFUSALS[state],

@@ -24,7 +24,7 @@ import {
   startCheckIn,
 } from '@/api/server';
 import { usePolling } from '@/features/usePolling';
-import { RefusalText, SHARED_REFUSALS } from '@/features/refusalMessages';
+import { RefusalText, SHARED_REFUSALS, limitRefusal } from '@/features/refusalMessages';
 import { useStore } from '@/state/store';
 import { dayMonth } from '@/state/dates';
 import { CheckinReason } from '@/state/types';
@@ -74,7 +74,7 @@ type Phase =
   | { name: 'running' }
   | { name: EmptyPhase }
   | { name: 'prompt'; missed: number }
-  | { name: 'refused'; refusal: CheckInRefusal }
+  | { name: 'refused'; refusal: RefusalText }
   | {
       name: 'done';
       before: CheckInWeek;
@@ -194,11 +194,13 @@ export default function Checkin() {
       await startCheckIn(reason);
       if (mounted.current) setPhase({ name: 'running' });
     } catch (e) {
-      const code = e instanceof ServerError && e.status === 409 ? (e.code as CheckInRefusal) : undefined;
+      const refused = e instanceof ServerError && e.status === 409 ? e : undefined;
+      const code = refused?.code as CheckInRefusal | undefined;
+      const refusal = (code && REFUSALS[code]) || (refused && limitRefusal(refused));
       if (!mounted.current) return;
       if (code === 'running') setPhase({ name: 'running' }); // already reshaping: follow it
       else if (code === 'not_due') setPhase({ name: 'notDue' });
-      else if (code && REFUSALS[code]) setPhase({ name: 'refused', refusal: code });
+      else if (refusal) setPhase({ name: 'refused', refusal });
       // The reply may be lost after the server started it: Try again reloads and picks it up.
       else await failed(e, { name: 'error' });
     } finally {
@@ -247,7 +249,7 @@ export default function Checkin() {
     };
     const empty =
       phase.name === 'refused'
-        ? { ...REFUSALS[phase.refusal]!, action: close }
+        ? { ...phase.refusal, action: close }
         : { ...EMPTY_STATES[phase.name], action: actions[phase.name] };
     return (
       <Screen>

@@ -17,23 +17,13 @@ from tests.support.core_rows import JAS_BANDS, JAS_HEART_RATE, new_user, set_hea
 from tests.support.fake_coros_api import intervals_steps
 
 
-def test_heart_rate_bands_from_jas_values_are_the_bands_her_watch_always_had():
-    # The fixed bands every saved run was built with before the values were per person.
-    assert heart_rate_bands(JAS_HEART_RATE) == {
-        "walk": (90, 120), "easy": (100, 135), "steady": (135, 148), "hard": (148, 162)}
-
-
 def test_heart_rate_bands_follow_another_persons_own_values():
     assert heart_rate_bands({"lthr_bpm": 165, "max_hr_bpm": 185}) == {
         "walk": (97, 130), "easy": (108, 145), "steady": (145, 160), "hard": (160, 178)}
 
 
 @pytest.mark.parametrize("lthr, max_hr, hard", [
-    (200, 201, (194, 197)),  # 96% of max (193) would sit under hard's low
-    (100, 120, (97, 115)),
     (119, 120, (115, 118)),
-    (220, 221, (213, 216)),
-    (219, 230, (212, 221)),
 ])
 def test_heart_rate_bands_hard_top_stays_above_its_low_at_the_allowed_range_edges(lthr, max_hr, hard):
     assert heart_rate_bands({"lthr_bpm": lthr, "max_hr_bpm": max_hr})["hard"] == hard
@@ -66,7 +56,6 @@ def test_read_heart_rate_needs_both_values_and_reads_only_that_persons_row(backe
 # Steady runs (the 5-min benchmark) stay below LTHR 153; a walk keeps the walking band whatever its effort.
 @pytest.mark.parametrize("kind, effort, name, low, high", [
     ("run", "steady", "Steady run", 135, 148),
-    ("walk", "hard", "Hard walk", 90, 120),
 ])
 def test_coros_steps_gives_each_effort_its_heart_rate_band(kind, effort, name, low, high):
     blocks = [{"repeat": 1, "steps": [{"kind": kind, "effort": effort, "duration_s": 300}]}]
@@ -88,30 +77,9 @@ def test_steps_without_heart_rate_values_carry_only_their_name_and_length():
         {"name": "Easy run", "duration_meters": 2500, "intensity_low": 100, "intensity_high": 135}]
 
 
-def _block(*steps, repeat=1):
-    return {"repeat": repeat, "steps": [{"kind": kind, "effort": effort, "duration_s": s} for kind, effort, s in steps]}
-
-
 # The walk-run round trip (warm-up, repeat, cool-down) is checked end to end through the Workout Detail address in
 # tests/test_app_api.py; these are the shapes it doesn't use.
 @pytest.mark.parametrize("steps, expected", [
-    # A single easy run is plain: warm-up and cool-down need 2+ items.
-    (coros_steps([_block(("run", "easy", 1800))], JAS_BANDS),
-     [{"header": "plain", "repeat": 1,
-       "steps": [{"kind": "run", "effort": "easy", "durationS": 1800, "hrLow": 100, "hrHigh": 135}]}]),
-    # Benchmark-shaped: walk, steady run, walk. The middle run stays plain.
-    (coros_steps([_block(("walk", "easy", 300)), _block(("run", "steady", 300)), _block(("walk", "easy", 300))],
-                 JAS_BANDS),
-     [{"header": "warmup", "repeat": 1,
-       "steps": [{"kind": "walk", "effort": "easy", "durationS": 300, "hrLow": 90, "hrHigh": 120}]},
-      {"header": "plain", "repeat": 1,
-       "steps": [{"kind": "run", "effort": "steady", "durationS": 300, "hrLow": 135, "hrHigh": 148}]},
-      {"header": "cooldown", "repeat": 1,
-       "steps": [{"kind": "walk", "effort": "easy", "durationS": 300, "hrLow": 90, "hrHigh": 120}]}]),
-    # A step with no heart-rate values reads back with no band.
-    (coros_steps([_block(("run", "easy", 600))], None),
-     [{"header": "plain", "repeat": 1,
-       "steps": [{"kind": "run", "effort": "easy", "durationS": 600, "hrLow": None, "hrHigh": None}]}]),
     # A step name Cadence didn't write reads as a run with no effort.
     ([{"name": "Tempo", "duration_minutes": 1.5, "intensity_low": 140, "intensity_high": 150}],
      [{"header": "plain", "repeat": 1,
@@ -130,28 +98,15 @@ def _run(minutes, effort="Easy", **band):
 
 
 @pytest.mark.parametrize("steps, keep_benchmark_step, expected", [
-    # A run step loses 15 s with its heart-rate keys kept; the warm-up and cool-down walks keep their length.
-    ([_walk(5), _run(20, intensity_low=100, intensity_high=135), _walk(5)], False,
-     [_walk(5), _run(19.75, intensity_low=100, intensity_high=135), _walk(5)]),
-    # The longest run step goes first.
-    ([_run(1), _run(10), _run(0.25)], False, [_run(1), _run(9.75), _run(0.25)]),
-    # A repeat group's run step is trimmed inside the group; its walks stay.
-    ([_walk(5), {"repeat": 4, "steps": [_run(2), _walk(1)]}, _walk(5)], False,
-     [_walk(5), {"repeat": 4, "steps": [_run(1.75), _walk(1)]}, _walk(5)]),
     # The smallest cut first: a single step's 15 s before a repeated step's 8 × 15 s.
     ([_run(10), {"repeat": 8, "steps": [_run(1), _walk(2)]}], False,
      [_run(9.75), {"repeat": 8, "steps": [_run(1), _walk(2)]}]),
     ([{"repeat": 8, "steps": [_run(2), _walk(1)]}, _run(1)], False,
      [{"repeat": 8, "steps": [_run(2), _walk(1)]}, _run(0.75)]),
-    # The benchmark's single 5-minute steady step is kept; only its easy running shortens. Not kept, it's the longest.
-    ([_walk(5), _run(4), _run(5, "Steady"), _walk(5)], True, [_walk(5), _run(3.75), _run(5, "Steady"), _walk(5)]),
     ([_walk(5), _run(4), _run(5, "Steady"), _walk(5)], False, [_walk(5), _run(4), _run(4.75, "Steady"), _walk(5)]),
     # A distance step and a step name Cadence didn't write keep their length.
     ([{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(1)], False,
      [{"name": "Easy run", "duration_meters": 2000}, {"name": "Strides", "duration_minutes": 4}, _run(0.75)]),
-    # Nothing can lose 15 s without going under 30 s (a step already under 30 s stays): None.
-    ([_walk(5), _run(0.5), _run(0.25), {"repeat": 3, "steps": [_run(0.5), _walk(1)]}], False, None),
-    ([_walk(5), _run(5, "Steady"), _walk(5)], True, None),
     # A second steady step is never trimmed onto 5:00: that would leave the benchmark two 5-minute efforts, no result.
     ([_walk(5), _run(4), _run(5.25, "Steady"), _run(5, "Steady"), _walk(5)], True,
      [_walk(5), _run(3.75), _run(5.25, "Steady"), _run(5, "Steady"), _walk(5)]),

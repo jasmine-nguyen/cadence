@@ -19,13 +19,14 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend import plan_generation_runs
 from backend.db import Database
-from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
+from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs
 from backend.plan_overview import coach_job_refusal, last_plan_day, read_coach_state
 from backend.planned_workouts import (
     EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, planner_workout_insert,
     read_active_plan, read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
 from backend.strength_schedule import added_weeks_strength_statements
+from backend.user_time_zone import utc_stamp
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 CHECK_IN_THRESHOLD = 2
@@ -65,16 +66,15 @@ def check_in_state(database: Database, user_id: str, today: date, now: datetime)
     return {"due": count >= CHECK_IN_THRESHOLD, "missedInARow": count}
 
 
-def _insert(database: Database, user_id: str, plan_id: str, status: str, reason: str | None, missed: list[dict],
-            now: datetime) -> str | None:
-    """Save a check-in row and return its id; None when a running one already holds the one-running index."""
-    stamp = utc_stamp(now)
-    rows = database.execute(
+def _insert_statement(user_id: str, plan_id: str, status: str, reason: str | None, missed: list[dict],
+                      now: datetime) -> tuple[str, tuple[str, tuple]]:
+    """(id, the INSERT) for a check-in row; it writes nothing while a running one holds the one-running index."""
+    stamp, check_in_id = utc_stamp(now), str(uuid.uuid4())
+    return check_in_id, (
         "INSERT INTO check_ins (id, user_id, plan_id, status, reason, missed_through, missed_count, created_at,"
-        " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
-        (str(uuid.uuid4()), user_id, plan_id, status, reason, missed[0]["scheduled_date"], len(missed), stamp, stamp),
+        " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        (check_in_id, user_id, plan_id, status, reason, missed[0]["scheduled_date"], len(missed), stamp, stamp),
     )
-    return rows[0]["id"] if rows else None
 
 
 def dismiss_check_in(database: Database, user_id: str, today: date, now: datetime) -> dict | None:
@@ -84,14 +84,17 @@ def dismiss_check_in(database: Database, user_id: str, today: date, now: datetim
         return None
     missed = _missed_runs(database, user_id, plan["id"], today, now)
     if len(missed) >= CHECK_IN_THRESHOLD:
-        _insert(database, user_id, plan["id"], "dismissed", None, missed, now)
+        database.execute(*_insert_statement(user_id, plan["id"], "dismissed", None, missed, now)[1])
     return check_in_state(database, user_id, today, now)
 
 
-def start_check_in(database: Database, user_id: str, reason: str, now: datetime) -> tuple[str | None, str | None]:
+def start_check_in(database: Database, user_id: str, reason: str, now: datetime, *,
+                   limits_exempt: bool) -> tuple[str | None, str | None]:
     """Record a running check-in for the worker: (id, None), or (None, refusal) with nothing saved. Refusals:
     'running' (one already is), 'not_due', 'adjusted_tonight' (the plan already changed since Melbourne midnight),
-    'plan_building' (a new plan is being built) and 'pace_change_running' (the coach is changing the plan's pace)."""
+    'plan_building' (a new plan is being built) and 'pace_change_running' (the coach is changing the plan's pace).
+    Unless she's exempt, it claims its place in the same batch, last; raises `coach_limits.LimitReached`, nothing
+    saved, when a limit stops it."""
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
     fail_stale_runs(database, "check_ins", user_id, now)  # frees the one-running index for a new start
@@ -106,9 +109,11 @@ def start_check_in(database: Database, user_id: str, reason: str, now: datetime)
         return None, "adjusted_tonight"
     if code := coach_job_refusal(state["jobs"], ("plan_building", "pace_change_running")):
         return None, code
-    check_in_id = _insert(database, user_id, plan["id"], "running", reason, missed, now)
-    # None: another start won the one-running index
-    return (check_in_id, None) if check_in_id else (None, "running")
+    check_in_id, insert = _insert_statement(user_id, plan["id"], "running", reason, missed, now)
+    # Not saved: another start won the one-running index
+    saved = plan_generation_runs.save_job_start(database, insert, "check_ins", check_in_id, user_id, now,
+                                                limits_exempt=limits_exempt)
+    return (check_in_id, None) if saved else (None, "running")
 
 
 def check_in_running(database: Database, user_id: str, now: datetime) -> bool:
@@ -128,11 +133,6 @@ def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | N
         return None
     summary = json.loads(rows[0]["summary_json"]) if rows[0]["summary_json"] else {}
     return {"status": rows[0]["status"], **summary}
-
-
-def finish_check_in(database: Database, check_in_id: str, status: str, now: datetime) -> None:
-    """End a running check-in; one already ended (e.g. marked stale) is left as it is."""
-    plan_generation_runs.finish_job(database, "check_ins", check_in_id, status, now)
 
 
 def _coming_week_runs(database: Database, user_id: str, plan_id: str, today: date) -> dict:

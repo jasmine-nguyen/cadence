@@ -279,7 +279,7 @@ returns a `dict[str, str]`:
 
 The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
 `CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
-(the invite list: comma-separated emails, any case, that may sign up and that the app's server serves), `CADENCE_CREDS_KEY` (encrypts the stored
+(people exempt from the usage limits: comma-separated emails, any case; empty or missing means nobody), `CADENCE_CREDS_KEY` (encrypts the stored
 logins, below) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
 `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
 `SPEEDIANCE_REGION` are read only by `copy-from-secret`, which stores them in the database; no
@@ -641,11 +641,10 @@ the same database, and `app_api.handle_request` runs the route.
 
 - **The user is the login.** `user_id` is always the login's `sub`; a `user_id` in
   the request is ignored.
-- **Invited only.** Only a verified login whose email is in `CADENCE_INVITED_EMAILS`
-  (any case) is served. Anyone else gets 403 and nothing is written. A missing key refuses
-  everyone. Each invited person gets their own nightly check and reminders; the command-line
-  tools need `--user-id` once there's more than one user.
-- **First `GET /me`** creates the `users` row from the login, for each invited person. If a row already has
+- **Open sign-up.** Any login with a verified email is served; an unverified one gets 403 and
+  nothing is written. The `cadence-sign-up` trigger is a pass-through. Each person gets their own
+  nightly check and reminders; the command-line tools need `--user-id` once there's more than one user.
+- **First `GET /me`** creates the `users` row from the login, for each person. If a row already has
   that email under another id (a hand-made test user), it returns 409 and changes nothing.
 - **`PATCH /me`** saves only `units` ('km'/'mi'), `reminderTime` ('HH:MM' turns the reminder on; null turns it off and keeps the time, shown as `dailyReminder: false`) and
   `shoeThresholdKm` (300–800, steps of 10) and replies like `GET /me`. Any other key or
@@ -690,22 +689,34 @@ the same database, and `app_api.handle_request` runs the route.
   It logs the error's type only (e.g. `api: server unavailable (TursoError)`) and forgets the saved
   secret, so the next request reads it again (a rotated Turso token is picked up without a cold start).
   The event (which holds the token) is never logged.
-- **Inviting someone:** add their email to `CADENCE_INVITED_EMAILS` in `cadence/prod`. It works
-  right away for both sign-up (the `cadence-sign-up` trigger reads the secret on every sign-up and
-  refuses anyone else before a code is sent) and the server (a login not on the saved list makes it
-  read the secret once more). `aws cognito-idp admin-create-user` runs the trigger too, so the email
-  must be invited first. **Removing someone** reaches the server only when it next reads the secret
-  (a cold start, a login not on its saved list, or after an outage), and an ID token already issued stays
-  valid up to an hour, so also sign out and disable their Cognito user
-  (`admin-user-global-sign-out` / `admin-disable-user`) to lock them out. Full steps: Removing someone, below.
+- **Exempting someone from the limits:** add their email to `CADENCE_INVITED_EMAILS` in `cadence/prod`.
+  The server reads the secret on a cold start and after an outage, so an edit applies within about an hour in
+  practice (a warm server keeps the old list until then).
+
+#### Usage limits (`coach_limits.py`)
+
+Every coach job is a paid Claude call, so people not on `CADENCE_INVITED_EMAILS` are held to limits (numbers in
+the constants block at the top of `coach_limits.py` only; a refusal carries them to the app):
+
+- 2 plan builds, and 4 other coach jobs (check-ins, pace changes, strength-day changes that need the coach to
+  write exercises), per person in any 30 Melbourne days (today and the 29 before).
+- 30 coach jobs a Melbourne calendar month for everyone not exempt together, their Sunday reviews included.
+
+Each start claims its place in `coach_usage` (migration 0033) in the same batch that starts the job, after
+every other refusal; the claim's write checks the limits, so two starts can't share the last place. A refusal
+is a 409 with `code` (`plan_build_limit`, `coach_job_limit`, `monthly_limit`) and `availableFrom` (the
+Melbourne day it lifts), plus `limit` and `windowDays` for her own limits; nothing is saved. A job that failed
+still counts; one whose Lambda never started gives its place back. A Sunday review takes its place just before
+the coach is asked (once a night); with the month full it's skipped and the night stays normal (`run_nightly:
+weekly review skipped (monthly limit reached)`). Exempt people get no rows and are never refused.
+`coach_usage` has no link to plans, so replacing or cleaning up a plan never resets a count.
 
 #### Removing someone
 
-Their rows stay (runs, plans, period starts); this only stops everything that runs for them.
+Their rows stay (runs, plans, period starts, `coach_usage`); this stops their logins and everything that runs for
+them. The exempt list no longer keeps anyone out: take them off it too if they were on it.
 
-1. Take their email off `CADENCE_INVITED_EMAILS` in `cadence/prod` (no new sign-up; the server drops them on
-   its next secret read).
-1b. Sign them out everywhere and disable their Cognito user, so the app can't get new tokens:
+1. Sign them out everywhere and disable their Cognito user:
 
    ```sh
    POOL_ID=$(terraform -chdir=infra/main output -raw user_pool_id)
@@ -713,9 +724,10 @@ Their rows stay (runs, plans, period starts); this only stops everything that ru
    aws cognito-idp admin-disable-user --region ap-southeast-2 --user-pool-id "$POOL_ID" --username '<their email>'
    ```
 
-   An ID token already issued stays valid up to an hour, and a warm server keeps the old invite list until it
-   next reads the secret, so for up to an hour their app can still save (reconnect COROS, build a plan). Wait an
-   hour before step 2, or do steps 2 and 3 now and step 3 again after an hour (redo step 2 if it prints `True`).
+   Sign-out revokes their refresh tokens, and Cognito refuses a disabled user's refresh anyway, so the app can't
+   get new tokens. An ID token already issued stays valid up to an hour, so for up to an hour their app can still
+   save (reconnect COROS, build a plan). Wait an hour before step 2, or do steps 2 and 3 now and step 3 again
+   after an hour (redo step 2 if it prints `True`).
 2. Stop their nights and reminders. `list_users_for_nightly` lists anyone with an active or paused plan **or** a
    stored COROS login, so both must go. In the Turso shell (`turso db shell cadence`), with their `users.id`
    (`SELECT id FROM users WHERE lower(email) = lower('<their email>');`):
@@ -735,8 +747,12 @@ Their rows stay (runs, plans, period starts); this only stops everything that ru
    CADENCE_AWS_SECRET_ID=cadence/prod AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
    ```
 
-4. Optional: delete their Cognito user (`POOL_ID` as in step 1b):
-   `aws cognito-idp admin-delete-user --region ap-southeast-2 --user-pool-id "$POOL_ID" --username '<their email>'`.
+4. Don't delete their `users` or `coach_usage` rows: their usage stays counted. The same email can't start over
+   either: the disabled Cognito user holds it, and if you delete that user (optional,
+   `aws cognito-idp admin-delete-user --region ap-southeast-2 --user-pool-id "$POOL_ID" --username '<their email>'`),
+   the kept `users` row makes a new login with that email a 409 `profile conflict`.
+
+Sign-up is open, so they could sign up again with another email and get a fresh allowance. Nothing stops that.
 
 **Adding an address:** write one function `def get_thing(database, request) -> Response`
 in `app_api.py`, add one line to `ROUTES` (`"GET /workouts/{id}": get_workout`; the
@@ -745,8 +761,8 @@ The API has one `$default` route, so there's no Terraform change.
 
 ### First time
 
-1. Add `CADENCE_INVITED_EMAILS` (Jas's login email) to the `cadence/prod` secret
-   (see Secrets).
+1. Add `CADENCE_INVITED_EMAILS` (Jas's login email, so she's exempt from the usage limits) to the
+   `cadence/prod` secret (see Secrets).
 2. Remove any hand-made test user (like a `'jas'` row from the old calendar-sync check). First check it has no
    plans:
 
@@ -761,9 +777,7 @@ The API has one `$default` route, so there's no Terraform change.
    DELETE FROM users WHERE id = 'jas';
    ```
 
-3. Create the account (self sign-up is open to invited emails only: sign up in the app, or as an
-   admin as below; `admin-create-user` runs the same invite check, so invite the email first), log in
-   and call the server:
+3. Create the account (sign up in the app, or as an admin as below), log in and call the server:
 
    ```sh
    POOL_ID=$(terraform -chdir=infra/main output -raw user_pool_id)
