@@ -1,8 +1,8 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
 import { ServerError, type TodayReply } from '@/api/server';
 import { ProgressRing } from '@/components';
+import { mockAlert } from '@/test-support/alert';
 import { buttonsLabelled, textIn } from '@/test-support/rendered';
 import { seedSettings } from '@/state/data';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
@@ -131,7 +131,7 @@ describe("Today screen's offer to ease the plan", () => {
   });
 
   it('keeps the card and reloads Today when "Not now" fails, as the save may have landed with its reply lost', async () => {
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const alert = mockAlert();
     mockDismissEaseOffer.mockImplementationOnce(() => Promise.reject(new ServerError(503)));
     const tree = renderTodayScreen({ ...completedReply(1, 4), easeOffer: true });
 

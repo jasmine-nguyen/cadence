@@ -44,22 +44,22 @@ describe('workoutViewFromReply', () => {
           index: 1,
           header: 'warmup',
           title: 'Warm-Up',
-          steps: [{ label: '5 min', detail: 'easy · 90–120 bpm', kind: 'walk' }],
+          steps: [{ name: 'Easy walk', detail: '5 min · 90–120 bpm', kind: 'walk' }],
         },
         {
           index: 2,
           header: 'repeat',
           repeat: 2,
           steps: [
-            { label: '2 min 30 s', detail: 'easy · 100–135 bpm', kind: 'run' },
-            { label: '1 min', detail: 'easy · 90–120 bpm', kind: 'walk' },
+            { name: 'Easy run', detail: '2 min 30 s · 100–135 bpm', kind: 'run' },
+            { name: 'Easy walk', detail: '1 min · 90–120 bpm', kind: 'walk' },
           ],
         },
         {
           index: 3,
           header: 'plain',
           dimmed: true,
-          steps: [{ label: '30 s', detail: 'easy · 90–120 bpm', kind: 'walk' }],
+          steps: [{ name: 'Easy walk', detail: '30 s · 90–120 bpm', kind: 'walk' }],
         },
       ],
     });
@@ -114,12 +114,12 @@ describe('workoutViewFromReply', () => {
 describe('workoutViewFromReply step rows', () => {
   // [A6] A step Cadence didn't name (no effort) or with no heart-rate band still reads cleanly, and so does a long one.
   it.each([
-    [{ kind: 'run', effort: null, durationS: 90, hrLow: 140, hrHigh: 150 }, '1 min 30 s', '140–150 bpm'],
-    [{ kind: 'run', effort: 'steady', durationS: 3600, hrLow: null, hrHigh: null }, '60 min', 'steady'],
-    [{ kind: 'walk', effort: null, durationS: 45, hrLow: null, hrHigh: null }, '45 s', undefined],
-  ] as const)('%o reads as %s · %s', (step, label, detail) => {
+    [{ kind: 'run', effort: null, durationS: 90, hrLow: 140, hrHigh: 150 }, 'Run', '1 min 30 s · 140–150 bpm'],
+    [{ kind: 'run', effort: 'steady', durationS: 3600, hrLow: null, hrHigh: null }, 'Steady run', '60 min'],
+    [{ kind: 'walk', effort: null, durationS: 45, hrLow: null, hrHigh: null }, 'Walk', '45 s'],
+  ] as const)('%o reads as %s, %s', (step, name, detail) => {
     const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] }, 'km');
-    expect(view.blocks).toEqual([{ index: 1, header: 'plain', steps: [{ label, detail, kind: step.kind }] }]);
+    expect(view.blocks).toEqual([{ index: 1, header: 'plain', steps: [{ name, detail, kind: step.kind }] }]);
   });
 
   // A run she added by distance: one easy step in metres, shown in her units.
@@ -129,7 +129,7 @@ describe('workoutViewFromReply step rows', () => {
   ] as const)('a distance step reads in %s as %s', (units, label) => {
     const step = { kind: 'run', effort: 'easy', durationS: null, distanceM: 5000, hrLow: 100, hrHigh: 135 } as const;
     const view = workoutViewFromReply({ ...reply, blocks: [{ header: 'plain', repeat: 1, steps: [step] }] }, units);
-    expect(view.blocks[0].steps).toEqual([{ label, detail: 'easy · 100–135 bpm', kind: 'run' }]);
+    expect(view.blocks[0].steps).toEqual([{ name: 'Easy run', detail: `${label} · 100–135 bpm`, kind: 'run' }]);
   });
 
   it.each([

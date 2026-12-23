@@ -1,10 +1,11 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
 import type { PlanReply } from '@/api/server';
+import { mockAlert } from '@/test-support/alert';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { advanceTimers } from '@/test-support/hooks';
 import { ReplyDay, restDay as rest } from '@/test-support/planReply';
+import { textIn } from '@/test-support/rendered';
 import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
@@ -125,8 +126,8 @@ async function mountPlan(reply: PlanReply) {
   return tree;
 }
 
-async function renderPlan() {
-  const tree = await mountPlan(newPlanReply());
+async function renderPlan(reply: PlanReply = newPlanReply()) {
+  const tree = await mountPlan(reply);
   // React Native's test stand-ins never answer a measure: answer every one (the screen measures the list, its
   // scroll view and the week's frame when a long press starts a drag).
   tree.root
@@ -180,8 +181,10 @@ function inDragMode(tree: TestRenderer.ReactTestRenderer) {
 }
 
 let appState: ReturnType<typeof mockAppStateChanges>;
+let alert: ReturnType<typeof mockAlert>;
 beforeEach(() => {
   appState = mockAppStateChanges();
+  alert = mockAlert();
   jest.useFakeTimers();
   mockMoveRun.mockClear();
   mockPush.mockClear();
@@ -189,6 +192,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   appState.restore();
+  alert.mockRestore();
   jest.useRealTimers();
 });
 
@@ -280,17 +284,77 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(inDragMode(tree)).toBe(false);
   });
 
-  it('a tap on a run she added opens it, and a tap on a plan run neither opens nor drags', async () => {
+  it('a tap on a run she added opens it, without starting a drag', async () => {
     const { tree, list } = await renderPlan();
-    let y = pressRow(list, 3);
-    act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
+    tapRow(list, 3);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout', params: { id: ADDED_RUN } });
-    mockPush.mockClear();
-    y = pressRow(list, 0, 3);
-    act(() => list.props.onResponderRelease(touchEvent(y, false, 4)));
+    await waitPastLongPress();
+    expect(inDragMode(tree)).toBe(false);
+  });
+
+  /** The new plan with Monday changed. */
+  const withMonday = (monday: Partial<ReplyDay>): PlanReply => {
+    const reply = newPlanReply();
+    reply.weeks[0].days[0] = { ...reply.weeks[0].days[0], ...monday } as ReplyDay;
+    return reply;
+  };
+
+  // Which page each kind of day opens is `dayTap`'s (dayTap.test.ts); here, that the tap reaches it.
+  it.each([
+    ['upcoming', { pathname: '/workout', params: { id: MON_RUN } }],
+    ['done', `/activity/${MON_RUN}`],
+  ] as const)('a tap on a plan run that is %s opens %p, without starting a drag', async (status, opened) => {
+    const { tree, list } = await renderPlan(withMonday({ status }));
+    tapRow(list, 0);
+    expect(mockPush).toHaveBeenCalledTimes(1);
+    expect(mockPush).toHaveBeenCalledWith(opened);
+    await waitPastLongPress();
+    expect(inDragMode(tree)).toBe(false);
+  });
+
+  it('a tap on a rest day opens nothing', async () => {
+    const { list } = await renderPlan();
+    tapRow(list, 1);
     await waitPastLongPress();
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('a tap on a past strength day asks to mark it done, opening nothing', async () => {
+    const strength = { id: 's-mon', title: 'Legs', status: 'past', canMarkDone: true, exercises: [] };
+    const { list } = await renderPlan(withMonday({ strength } as unknown as Partial<ReplyDay>));
+    tapRow(list, 0);
+    expect(alert).toHaveBeenCalledWith('Mark Legs done?', undefined, expect.anything());
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  // Back from the run page: Plan reloads on focus (`useServerData`), and the week she was on stays.
+  it('a reload after a skip shows the run skipped, still on the week she chose', async () => {
+    const twoWeeks = (status: ReplyDay['status']): PlanReply => {
+      const reply = newPlanReply();
+      const days = [{ ...walkRun('w-week-2', '2026-12-28'), title: 'Week 2 run', status }, rest('2026-12-29')];
+      reply.weeks.push({ ...reply.weeks[0], number: 2, days } as PlanReply['weeks'][number]);
+      return reply;
+    };
+    const tree = await mountPlan(twoWeeks('upcoming'));
+    act(() => tree.root.findAll((n) => n.props.label === 'Week 2' && n.props.onPress)[0].props.onPress());
+    expect(textIn(tree.root)).toContain('Week 2 run');
+    expect(textIn(tree.root)).not.toContain('skipped');
+
+    mockReply = twoWeeks('skipped');
+    await act(async () => tree.update(<Plan />));
+    expect(textIn(tree.root)).toContain('Week 2 run');
+    expect(textIn(tree.root)).toContain('skipped');
+  });
+
+  // [A1] A long press that picks a plan run up and lifts where it started is a drag, not a tap: nothing opens.
+  it('a long press on a plan run lifted in place ends the drag, saving and opening nothing', async () => {
+    const { tree, list } = await renderPlan();
+    await longPressMondayTitle(tree, list);
+    act(() => list.props.onResponderRelease(touchEvent(ROW_H / 2, false, 3)));
+    await flush();
     expect(inDragMode(tree)).toBe(false);
+    expect(mockMoveRun).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('a drag dropped on a run she added ends, saving and opening nothing', async () => {
@@ -338,29 +402,24 @@ describe("Plan header's New plan button", () => {
   });
 
   it('confirming starts onboarding asking to replace the plan; cancelling does nothing', async () => {
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    try {
-      const tree = await mountPlan(newPlanReply());
-      act(() => newPlanPill(tree)!.button.props.onPress());
-      expect(alert).toHaveBeenCalledTimes(1);
-      const [, message, buttons] = alert.mock.calls[0];
-      // The confirm says what happens to the old plan: kept in her history if she did a session in it, else deleted.
-      expect(message).toMatch(/history/i);
-      expect(message).toMatch(/deleted/i);
+    const tree = await mountPlan(newPlanReply());
+    act(() => newPlanPill(tree)!.button.props.onPress());
+    expect(alert).toHaveBeenCalledTimes(1);
+    const [, message, buttons] = alert.mock.calls[0];
+    // The confirm says what happens to the old plan: kept in her history if she did a session in it, else deleted.
+    expect(message).toMatch(/history/i);
+    expect(message).toMatch(/deleted/i);
 
-      const cancel = buttons!.find((b) => b.style === 'cancel' || /cancel/i.test(b.text ?? ''));
-      act(() => cancel?.onPress?.());
-      expect(mockSetReplacePlan).not.toHaveBeenCalled();
-      expect(mockPush).not.toHaveBeenCalled();
+    const cancel = buttons!.find((b) => b.style === 'cancel' || /cancel/i.test(b.text ?? ''));
+    act(() => cancel?.onPress?.());
+    expect(mockSetReplacePlan).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
 
-      const confirm = buttons!.find((b) => b !== cancel && typeof b.onPress === 'function')!;
-      act(() => confirm.onPress!());
-      expect(mockSetReplacePlan).toHaveBeenCalledTimes(1);
-      expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
-      expect(mockPush).toHaveBeenCalledWith('/onboarding');
-    } finally {
-      alert.mockRestore();
-    }
+    const confirm = buttons!.find((b) => b !== cancel && typeof b.onPress === 'function')!;
+    act(() => confirm.onPress!());
+    expect(mockSetReplacePlan).toHaveBeenCalledTimes(1);
+    expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
+    expect(mockPush).toHaveBeenCalledWith('/onboarding');
   });
 });
 
@@ -372,6 +431,12 @@ function pressRow(list: TestRenderer.ReactTestInstance, row: number, at = 1) {
     list.props.onResponderGrant(touchEvent(y, true, at));
   });
   return y;
+}
+
+/** A tap on row `row`: down, then up a few points away (a finger never lifts exactly where it landed). */
+function tapRow(list: TestRenderer.ReactTestInstance, row: number) {
+  const y = pressRow(list, row);
+  act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
 }
 
 /** Waits out the long press (240 ms) and lets its measuring settle. */
