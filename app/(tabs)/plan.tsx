@@ -208,8 +208,8 @@ export default function Plan() {
     >
       {/* Wide: the goal and the stats share one row to save height. Styles switch, the tree doesn't. */}
       <View style={[styles.header, { paddingTop: headerTop }, wide && styles.headerWide]}>
-        <View style={[styles.headerRow, clearance, wide && styles.headerRowWide]}>
-          <View style={styles.headerText}>
+        <View style={[clearance, wide && styles.headerMainWide]}>
+          <View>
             <Text variant="overline" color="textMuted" style={styles.overline}>
               Your plan
             </Text>
@@ -218,19 +218,16 @@ export default function Plan() {
                 {view.goalTitle}
               </Text>
             ) : null}
-            {view?.goalLabel ? (
+            {view && plan ? (
               <Text variant="bodySmall" color="textSecondary">
-                {view.goalLabel}
-                {view.pastTarget ? ' · your runs now go past this date' : ''}
-              </Text>
-            ) : null}
-            {plan ? (
-              <Text variant="bodySmall" color="textSecondary">
+                {view.goalLabel ? `${view.goalLabel} · ` : ''}
+                {view.pastTarget ? 'your runs now go past this date · ' : ''}
                 {planPaceLine(plan.progression, plan.maxRunMin)}
               </Text>
             ) : null}
           </View>
-          <View style={styles.pills}>
+          {/* One line that scrolls sideways, so the week below keeps the height. */}
+          <ScreenScroll horizontal style={styles.pillsScroll} contentContainerStyle={styles.pills}>
             {view ? (
               <HeaderPill
                 label={paused ? 'Paused' : 'Pause'}
@@ -283,7 +280,7 @@ export default function Plan() {
                 }
               />
             ) : null}
-          </View>
+          </ScreenScroll>
         </View>
 
         {view && !paused && (
@@ -869,9 +866,7 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 24,
   },
   headerWide: { flexDirection: 'row', alignItems: 'center', gap: 20 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  headerRowWide: { flex: 1, alignItems: 'center' },
-  headerText: { flex: 1 },
+  headerMainWide: { flex: 1 },
   overline: { letterSpacing: 0.4 },
   goal: { fontSize: 23, marginTop: 3 },
   pill: {
@@ -882,7 +877,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 14,
   },
-  pills: { alignItems: 'flex-end', gap: 8 },
+  // Runs out to the header's edges, so a cut-off pill shows there's more to scroll to.
+  pillsScroll: { flexGrow: 0, marginTop: 12, marginHorizontal: -screenPadding.content },
+  pills: { paddingHorizontal: screenPadding.content, gap: 8 },
   pillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
   pillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
   pillMuted: { borderWidth: 1, borderColor: colors.stroke },
