@@ -23,7 +23,7 @@ describe('dayTap', () => {
     ['a done run (what she ran)', runDay('done'), { kind: 'activity', id: 'w-1' }],
     ['a plan run with a run she added', runDay('upcoming', { addedRunId: 'a-1' }), { kind: 'run', id: 'a-1' }],
     ['a rest day showing a run she added', restDay({ type: 'run', addedRunId: 'a-1' }), { kind: 'run', id: 'a-1' }],
-    ['a rest day showing a done extra run', restDay({ type: 'run', status: 'done' }), null],
+    ['a rest day showing a done extra run', restDay({ type: 'run', status: 'done', doneExtraId: 'x-1' }), { kind: 'activity', id: 'x-1' }],
     ['a past strength day she can mark done', restDay({ strength: legs('s-1') }), { kind: 'markDone', id: 's-1', title: 'Legs' }],
     ['a run with a past strength day to mark done', runDay('done', { strength: legs('s-1') }), { kind: 'markDone', id: 's-1', title: 'Legs' }],
     ['a strength day she can no longer mark done', restDay({ strength: legs() }), null],

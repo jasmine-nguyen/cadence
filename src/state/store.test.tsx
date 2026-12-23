@@ -1,6 +1,5 @@
 import React from "react";
 import TestRenderer, { act } from "react-test-renderer";
-import { Alert } from "react-native";
 import { AuthError, OFFLINE_MESSAGE } from "@/auth/cognito";
 import { clearSession, restoreSession, saveSession } from "@/auth/session";
 import {
@@ -12,6 +11,7 @@ import {
   SettingsChange,
   updateMe,
 } from "@/api/server";
+import { mockAlert } from "@/test-support/alert";
 import {
   notificationsModule as notifications,
   permission,
@@ -99,13 +99,13 @@ async function readyToLogIn() {
   });
 }
 
-let alert: jest.SpyInstance;
+let alert: ReturnType<typeof mockAlert>;
 beforeEach(() => {
   jest.clearAllMocks();
   clearSecureStore(); // no token remembered from another test's registration
   // Unless a test sets a reply, /me is out of reach (e.g. the re-read after a failed save).
   mockFetchMe.mockReset().mockRejectedValue(offline());
-  alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  alert = mockAlert();
 });
 afterEach(restoreFetch);
 

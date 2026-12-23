@@ -1,7 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
 import type { PlanReply } from '@/api/server';
+import { mockAlert } from '@/test-support/alert';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { advanceTimers } from '@/test-support/hooks';
 import { ReplyDay, restDay as rest } from '@/test-support/planReply';
@@ -181,10 +181,10 @@ function inDragMode(tree: TestRenderer.ReactTestRenderer) {
 }
 
 let appState: ReturnType<typeof mockAppStateChanges>;
-let alert: jest.SpyInstance<void, Parameters<typeof Alert.alert>>;
+let alert: ReturnType<typeof mockAlert>;
 beforeEach(() => {
   appState = mockAppStateChanges();
-  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  alert = mockAlert();
   jest.useFakeTimers();
   mockMoveRun.mockClear();
   mockPush.mockClear();
