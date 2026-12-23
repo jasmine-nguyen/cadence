@@ -696,20 +696,20 @@ the same database, and `app_api.handle_request` runs the route.
 #### Usage limits (`coach_limits.py`)
 
 Every coach job is a paid Claude call, so people not on `CADENCE_INVITED_EMAILS` are held to limits (numbers in
-the constants block at the top of `coach_limits.py`; the app's texts mirror them in `LIMIT_NUMBERS`,
-`src/features/refusalMessages.ts`):
+the constants block at the top of `coach_limits.py` only; a refusal carries them to the app):
 
 - 2 plan builds, and 4 other coach jobs (check-ins, pace changes, strength-day changes that need the coach to
   write exercises), per person in any 30 Melbourne days (today and the 29 before).
 - 30 coach jobs a Melbourne calendar month for everyone not exempt together, their Sunday reviews included.
 
-Each start claims its place in `coach_usage` (migration 0033) in the same batch that starts the job, after every
-other refusal; the claim's write checks the limits, so two starts can't share the last place. A refusal is a 409
-with `code` (`plan_build_limit`, `coach_job_limit`, `monthly_limit`) and `availableFrom` (the Melbourne day it
-lifts); nothing is saved. A job that failed still counts; one whose Lambda never started gives its place back. A
-Sunday review takes its place just before the coach is asked (once a night); with the month full it's skipped and
-the night stays normal (`run_nightly: weekly review skipped (monthly limit reached)`). Exempt people get no rows
-and are never refused. `coach_usage` has no link to plans, so replacing or cleaning up a plan never resets a count.
+Each start claims its place in `coach_usage` (migration 0033) in the same batch that starts the job, after
+every other refusal; the claim's write checks the limits, so two starts can't share the last place. A refusal
+is a 409 with `code` (`plan_build_limit`, `coach_job_limit`, `monthly_limit`) and `availableFrom` (the
+Melbourne day it lifts), plus `limit` and `windowDays` for her own limits; nothing is saved. A job that failed
+still counts; one whose Lambda never started gives its place back. A Sunday review takes its place just before
+the coach is asked (once a night); with the month full it's skipped and the night stays normal (`run_nightly:
+weekly review skipped (monthly limit reached)`). Exempt people get no rows and are never refused.
+`coach_usage` has no link to plans, so replacing or cleaning up a plan never resets a count.
 
 #### Removing someone
 

@@ -199,7 +199,7 @@ def test_a_pace_change_claims_her_place_as_it_starts_and_her_fifth_coach_job_in_
     pace_change.finish_pace_change(database, pace_change_id, "failed", WEDNESDAY_NOON)
     with pytest.raises(coach_limits.LimitReached) as refused:
         pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON, limits_exempt=False)
-    assert (refused.value.code, refused.value.available_from) == ("coach_job_limit", "2026-12-22")
+    assert (refused.value.refusal["code"], refused.value.refusal["availableFrom"]) == ("coach_job_limit", "2026-12-22")
     assert database.execute("SELECT id FROM pace_changes WHERE status = 'running'") == []
     assert len(usage_kinds(database, user_id)) == 4
 

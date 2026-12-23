@@ -9,11 +9,10 @@ refused. Days and months are counted in Melbourne time. Never logs or returns an
 
 import sqlite3
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 
 from backend.db import Database, TursoSqlError
-from backend.plan_generation_runs import utc_stamp  # every created_at's format, so stamps compare as text
-from backend.user_time_zone import user_zone
+from backend.user_time_zone import local_midnight, local_today, utc_stamp  # zone None: Melbourne
 
 PLAN_BUILDS_PER_PERSON = 2  # plan builds a person may start in any ROLLING_DAYS
 OTHER_JOBS_PER_PERSON = 4  # check-ins, pace changes and strength fills, together, in any ROLLING_DAYS
@@ -21,24 +20,20 @@ ROLLING_DAYS = 30  # counted by Melbourne date: today and the 29 days before
 MONTHLY_CAP = 30  # coach jobs of everyone not exempt, together, in a Melbourne calendar month
 OTHER_JOB_KINDS = ("check_in", "pace_change", "strength_fill")
 
-_MELBOURNE = user_zone(None)
 # kind -> (the kinds counted with it, the personal limit, its refusal code); a Sunday review has only the cap.
 _PERSONAL_LIMITS = {
     "plan_build": (("plan_build",), PLAN_BUILDS_PER_PERSON, "plan_build_limit"),
     **{kind: (OTHER_JOB_KINDS, OTHER_JOBS_PER_PERSON, "coach_job_limit") for kind in OTHER_JOB_KINDS},
     "sunday_review": None,
 }
-_JOB_TABLES = ("plan_generation_runs", "check_ins", "pace_changes")
 
 
 class LimitReached(Exception):
-    """A start refused by a usage limit (nothing saved): `code` is plan_build_limit, coach_job_limit or
-    monthly_limit, `available_from` the Melbourne day (YYYY-MM-DD) it lifts."""
+    """A start refused by a usage limit (nothing saved); `refusal` is `limit_refusal`'s, for the app's reply."""
 
     def __init__(self, refusal: dict):
         super().__init__(refusal["code"])
-        self.code = refusal["code"]
-        self.available_from = refusal["availableFrom"]
+        self.refusal = refusal
 
 
 def parse_exempt_emails(raw: str | None) -> frozenset[str]:
@@ -53,34 +48,31 @@ def is_exempt(email: str, exempt_emails: frozenset[str]) -> bool:
 
 def usage_month(now: datetime) -> str:
     """The Melbourne calendar month (YYYY-MM) at `now`."""
-    return now.astimezone(_MELBOURNE).strftime("%Y-%m")
+    return local_today(None, now).strftime("%Y-%m")
 
 
 def _window_start(now: datetime) -> str:
     """The first moment a job counts towards a personal limit at `now`: Melbourne midnight, ROLLING_DAYS - 1 days
     before today."""
-    first_day = now.astimezone(_MELBOURNE).date() - timedelta(days=ROLLING_DAYS - 1)
-    return utc_stamp(datetime.combine(first_day, time.min, tzinfo=_MELBOURNE))
-
-
-def _melbourne_date(stamp: str) -> date:
-    return datetime.fromisoformat(stamp).astimezone(_MELBOURNE).date()
+    return utc_stamp(local_midnight(None, local_today(None, now) - timedelta(days=ROLLING_DAYS - 1)))
 
 
 def _in_list(values) -> str:
     return ", ".join("?" * len(values))
 
 
-def claim_statement(user_id: str, kind: str, now: datetime, *, job_table: str | None = None,
-                    job_id: str | None = None, when_sql: str | None = None, when_args: tuple = (),
+def _holds_night_sql(user_id: str, night: str) -> tuple[str, tuple]:
+    """A SELECT (with its args) that finds a row when she already took `night`'s Sunday review place."""
+    return "SELECT 1 FROM coach_usage WHERE user_id = ? AND kind = 'sunday_review' AND night = ?", (user_id, night)
+
+
+def claim_statement(user_id: str, kind: str, now: datetime, *, usage_id: str | None = None,
+                    when_sql: str | None = None, when_args: tuple = (),
                     night: str | None = None) -> tuple[str, tuple[str, tuple]]:
-    """(the claim's id, its INSERT) for a start's batch. It writes nothing when `job_table` has no row `job_id`
-    (the job's own insert lost its one-running conflict), when `when_sql` is false, or when this job (or her Sunday
-    review on `night`) already has its claim; a job's claim takes the job's id, so `release_claim(job_id)` frees it.
-    When a limit is reached it writes `allowed` NULL, which fails the batch: nothing in it is saved."""
-    if kind not in _PERSONAL_LIMITS:
-        raise ValueError("unknown coach job kind")
-    usage_id = job_id or str(uuid.uuid4())
+    """(the claim's id, its INSERT) for a start's batch. It writes nothing when `when_sql` is false or when her Sunday
+    review on `night` already has its claim. A job's claim takes the job's id (`usage_id`), so `release_claim(job_id)`
+    frees it. When a limit is reached it writes `allowed` NULL, which fails the batch: nothing in it is saved."""
+    usage_id = usage_id or str(uuid.uuid4())
     month = usage_month(now)
     allowed_sql, allowed_args = "(SELECT COUNT(*) FROM coach_usage WHERE month = ?) < ?", [month, MONTHLY_CAP]
     if personal := _PERSONAL_LIMITS[kind]:
@@ -88,85 +80,79 @@ def claim_statement(user_id: str, kind: str, now: datetime, *, job_table: str | 
         allowed_sql += (f" AND (SELECT COUNT(*) FROM coach_usage WHERE user_id = ? AND kind IN ({_in_list(kinds)})"
                         " AND created_at >= ?) < ?")
         allowed_args += [user_id, *kinds, _window_start(now), limit]
-    source, where, where_args = "", ["1"], []
-    if job_table is not None:
-        if job_table not in _JOB_TABLES:  # the table name goes into the SQL: only fixed names
-            raise ValueError("not a coach job table")
-        source = f" FROM {job_table}"
-        where.append(f"{job_table}.id = ?")
-        where_args.append(job_id)
-    if job_id is not None:
-        where.append("NOT EXISTS (SELECT 1 FROM coach_usage WHERE id = ? OR job_id = ?)")
-        where_args += [job_id, job_id]
+    where, where_args = ["1"], []
     if night is not None:
-        where.append("NOT EXISTS (SELECT 1 FROM coach_usage WHERE user_id = ? AND kind = 'sunday_review'"
-                     " AND night = ?)")
-        where_args += [user_id, night]
+        holds_sql, holds_args = _holds_night_sql(user_id, night)
+        where.append(f"NOT EXISTS ({holds_sql})")
+        where_args += holds_args
     if when_sql is not None:
         where.append(f"({when_sql})")
-        where_args += list(when_args)
-    # The WHERE is always there: SQLite would read ON CONFLICT after a bare SELECT ... FROM as a join.
-    sql = ("INSERT INTO coach_usage (id, user_id, kind, job_id, month, night, allowed, created_at)"
-           f" SELECT ?, ?, ?, ?, ?, ?, CASE WHEN {allowed_sql} THEN 1 END, ?{source} WHERE {' AND '.join(where)}"
+        where_args += when_args
+    sql = ("INSERT INTO coach_usage (id, user_id, kind, month, night, allowed, created_at)"
+           f" SELECT ?, ?, ?, ?, ?, CASE WHEN {allowed_sql} THEN 1 END, ? WHERE {' AND '.join(where)}"
            " ON CONFLICT DO NOTHING")
-    args = (usage_id, user_id, kind, job_id, month, night, *allowed_args, utc_stamp(now), *where_args)
-    return usage_id, (sql, args)
+    return usage_id, (sql, (usage_id, user_id, kind, month, night, *allowed_args, utc_stamp(now), *where_args))
 
 
-def limit_refusal(database: Database, user_id: str, kind: str, now: datetime) -> dict | None:
-    """{code, availableFrom} when a limit stops her starting a `kind` job at `now`, else None. Read-only. Her own
-    limit is checked first; when the monthly cap is reached too, the one that lifts later is given (her own on a
-    tie). Says nothing about other people's use beyond the month's cap being reached."""
-    month = usage_month(now)
-    statements = [("SELECT COUNT(*) AS used FROM coach_usage WHERE month = ?", (month,))]
+def limit_refusal(database: Database, user_id: str, kind: str, now: datetime, night: str | None = None) -> dict | None:
+    """Why a limit stops her starting a `kind` job at `now`, else None: {code, availableFrom}, `code` plan_build_limit,
+    coach_job_limit or monthly_limit and `availableFrom` the Melbourne day it lifts, plus {limit, windowDays} for her
+    own limits. Read-only. Her own limit is checked first; when the monthly cap is reached too, the one that lifts
+    later is given (her own on a tie). A Sunday review she already took `night`'s place for is never refused. Says
+    nothing about other people's use beyond the month's cap being reached."""
+    statements = [("SELECT COUNT(*) AS used FROM coach_usage WHERE month = ?", (usage_month(now),))]
     personal = _PERSONAL_LIMITS[kind]
     if personal:
         kinds, _, _ = personal
         statements.append((f"SELECT created_at FROM coach_usage WHERE user_id = ? AND kind IN ({_in_list(kinds)})"
                            " AND created_at >= ? ORDER BY created_at", (user_id, *kinds, _window_start(now))))
-    results = database.read_many(statements)
+    elif night is not None:
+        statements.append(_holds_night_sql(user_id, night))
+    [month_use], *rest = database.read_many(statements)
+    if night is not None and rest[0]:
+        return None  # a rerun: that place is already paid for
     refusals = []
     if personal:
         _, limit, code = personal
-        counted = results[1]
+        [counted] = rest
         if len(counted) >= limit:  # a place frees when the job that brings her under the limit leaves the window
-            lifts = _melbourne_date(counted[len(counted) - limit]["created_at"]) + timedelta(days=ROLLING_DAYS)
-            refusals.append((lifts, code))
-    if results[0][0]["used"] >= MONTHLY_CAP:
-        this_month = now.astimezone(_MELBOURNE).date().replace(day=1)
-        refusals.append(((this_month + timedelta(days=32)).replace(day=1), "monthly_limit"))
+            freed = datetime.fromisoformat(counted[len(counted) - limit]["created_at"])
+            lifts = local_today(None, freed) + timedelta(days=ROLLING_DAYS)
+            refusals.append((lifts, {"code": code, "limit": limit, "windowDays": ROLLING_DAYS}))
+    if month_use["used"] >= MONTHLY_CAP:
+        this_month = local_today(None, now).replace(day=1)
+        refusals.append(((this_month + timedelta(days=32)).replace(day=1), {"code": "monthly_limit"}))
     if not refusals:
         return None
-    lifts, code = max(refusals, key=lambda refusal: refusal[0])  # the first of equals: her own limit
-    return {"code": code, "availableFrom": lifts.isoformat()}
+    lifts, refusal = max(refusals, key=lambda each: each[0])  # the first of equals: her own limit
+    return {**refusal, "availableFrom": lifts.isoformat()}
 
 
-def save_with_claim(database: Database, statements: list[tuple[str, tuple]], user_id: str, kind: str,
-                    now: datetime) -> list[dict]:
-    """Run a start's batch holding its claim; raises LimitReached (nothing saved) when a limit stopped it, and
-    re-raises any other constraint failure."""
+def save_with_claim(database: Database, statements: list, user_id: str, kind: str, now: datetime, *,
+                    limits_exempt: bool, read: tuple[str, tuple] | None = None,
+                    **claim) -> tuple[list[dict], str | None]:
+    """Save `statements` in one batch, with her claim (`claim_statement`'s options in `claim`) after them unless she's
+    exempt: (`read`'s rows, the claim's id or None when exempt). Raises LimitReached (nothing saved) when a limit
+    stopped it, and re-raises any other failure."""
+    reads = [read] if read else []
+    if limits_exempt:
+        return database.batch([*statements, *reads]), None
+    usage_id, statement = claim_statement(user_id, kind, now, **claim)
     try:
-        return database.batch(statements)
+        return database.batch([*statements, statement, *reads]), usage_id
     except (sqlite3.IntegrityError, TursoSqlError):
         if refusal := limit_refusal(database, user_id, kind, now):
             raise LimitReached(refusal) from None
         raise
 
 
-def save_job_start(database: Database, insert: tuple[str, tuple], job_table: str, job_id: str, user_id: str,
-                   kind: str, now: datetime, *, limits_exempt: bool) -> bool:
-    """Save a coach job's running row (`insert`, ON CONFLICT DO NOTHING on its one-running index) in one batch with
-    her claim unless she's exempt; True when the row was saved, False when a running one held the index (no claim
-    either). Raises LimitReached, nothing saved, when a limit stops it."""
-    if job_table not in _JOB_TABLES:  # the table name goes into the SQL: only fixed names
-        raise ValueError("not a coach job table")
-    statements = [insert]
-    if not limits_exempt:
-        statements.append(claim_statement(user_id, kind, now, job_table=job_table, job_id=job_id)[1])
-    statements.append((f"SELECT id FROM {job_table} WHERE id = ?", (job_id,)))
-    if limits_exempt:
-        return bool(database.batch(statements))
-    return bool(save_with_claim(database, statements, user_id, kind, now))
+def take_sunday_review(database: Database, user_id: str, today: date, now: datetime) -> bool:
+    """Take tonight's Sunday review place under the monthly cap (kept if she already has it); False when it's full."""
+    try:
+        save_with_claim(database, [], user_id, "sunday_review", now, limits_exempt=False, night=today.isoformat())
+    except LimitReached:
+        return False
+    return True
 
 
 def release_claim(database: Database, usage_id: str) -> None:

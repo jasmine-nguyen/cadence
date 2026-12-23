@@ -17,14 +17,13 @@ import sqlite3
 import sys
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from backend import coach_limits
 from backend.coros_client import MELBOURNE
 from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
-from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import (
     PLAIN_MOVE_KINDS, WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
     next_plan_week_start, plan_week, plan_week_start, planner_workout_insert,
@@ -40,6 +39,7 @@ from backend.workout_feedback import read_recent_feedback
 from backend.workout_planner import GOAL_SHIFT_DAYS, format_failure
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import strength_clash_guard, strength_clash_where, strength_rule_items
+from backend.user_time_zone import local_midnight, local_today, utc_stamp
 from backend.workout_planners.claude import ask_claude
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
@@ -507,7 +507,7 @@ def _coach_adjusted_tonight(database: Database, user_id: str, now: datetime) -> 
 
 
 def _melbourne_midnight(now: datetime) -> datetime:
-    return datetime.combine(now.astimezone(MELBOURNE).date(), time.min, tzinfo=MELBOURNE)
+    return local_midnight(None, local_today(None, now))
 
 
 def adjusted_tonight(database: Database, user_id: str, now: datetime) -> bool:
@@ -572,7 +572,7 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
         return AdjustmentOutcome(False, "situation_error", error_type=type(error).__name__)
     if situation is None:
         return AdjustmentOutcome(True, "skipped", skipped_reason="no active plan")
-    if not limits_exempt and not _claim_sunday_review(database, user_id, today, now):
+    if not limits_exempt and not coach_limits.take_sunday_review(database, user_id, today, now):
         return AdjustmentOutcome(True, "skipped", skipped_reason=MONTHLY_LIMIT_REASON)
     result = adjust_plan(creds, situation, client)
     if not result["ok"]:
@@ -599,16 +599,6 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise
     return AdjustmentOutcome(True, "ok", changes)
-
-
-def _claim_sunday_review(database: Database, user_id: str, today: date, now: datetime) -> bool:
-    """Take tonight's Sunday review place under the monthly cap (kept if she already has it); False when the cap is
-    full."""
-    try:
-        database.batch([coach_limits.claim_statement(user_id, "sunday_review", now, night=today.isoformat())[1]])
-    except (sqlite3.IntegrityError, TursoSqlError):  # `allowed` NULL: the cap filled
-        return False
-    return True
 
 
 def format_adjustment(result: dict) -> str:

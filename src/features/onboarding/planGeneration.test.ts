@@ -268,8 +268,8 @@ test('usePlanGeneration shows plan exists, accounts missing, failure with retry,
   expect(result.current.state).toBe('paceChangeRunning');
   unmount();
 
-  // [A7] A usage limit says which one and the day it lifts, not "Couldn't build your plan".
-  mockStart.mockRejectedValueOnce(new ServerError(409, 'plan_build_limit', undefined, '2027-01-14'));
+  // A usage limit says which one and the day it lifts, not "Couldn't build your plan".
+  mockStart.mockRejectedValueOnce(new ServerError(409, 'plan_build_limit', undefined, { availableFrom: '2027-01-14', limit: 2, windowDays: 30 }));
   await renderGeneration();
   expect(result.current.state).toBe('limitReached');
   expect(result.current.limit?.message).toBe(

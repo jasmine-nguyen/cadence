@@ -1090,7 +1090,7 @@ def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id
 
 
 def test_api_handler_lifts_the_limits_only_for_the_secrets_exempt_list_in_any_case(backend_db, monkeypatch):
-    # [A3] The secret's CADENCE_INVITED_EMAILS reaches the server as the exempt list; anyone else is held to limits.
+    # The secret's CADENCE_INVITED_EMAILS reaches the server as the exempt list; anyone else is held to limits.
     from backend import app_api, coach_limits
     from backend.handler import api_handler
 

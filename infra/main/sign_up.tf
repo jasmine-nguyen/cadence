@@ -46,7 +46,6 @@ resource "aws_lambda_function" "sign_up" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.cadence.arn
       PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
     }
   }

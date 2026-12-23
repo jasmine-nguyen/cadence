@@ -378,9 +378,17 @@ def post_plan_resume(database: Database, request: Request) -> Response:
                           "firstPlanDay": summary.plan_start})
 
 
-def _limit_reply(error: str, limit: coach_limits.LimitReached) -> Response:
-    """A start refused by a usage limit: 409 {error, code, availableFrom (the Melbourne day it lifts)}."""
-    return Response(409, {"error": error, "code": limit.code, "availableFrom": limit.available_from})
+def _start_worker(database: Database, start: Callable[[str], None], table: str, job_id: str,
+                  error: str) -> Response | None:
+    """Start the background Lambda for a coach job just saved in `table`. When it can't start, the job is marked
+    failed, its place under the usage limits goes back (the coach was never asked) and the 503 `error` comes back."""
+    try:
+        start(job_id)
+    except Exception:
+        plan_generation_runs.finish_job(database, table, job_id, "failed", datetime.now(timezone.utc))
+        coach_limits.release_claim(database, job_id)
+        return Response(503, {"error": error})
+    return None
 
 
 def post_plan_strength_days(database: Database, request: Request) -> Response:
@@ -402,8 +410,6 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
         change = strength_schedule.change_strength_days(database, user_id, count, now,
                                                         session_minutes=body.get("sessionMinutes"),
                                                         limits_exempt=request.limits_exempt)
-    except coach_limits.LimitReached as error:
-        return _limit_reply("can't change strength days", error)
     except strength_schedule.StrengthDaysError as error:
         if error.code in ("bad_count", "bad_minutes"):
             return Response(400, {"error": "bad strength days"})
@@ -517,7 +523,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
     (`plan exists`) unless `goal.replacePlan` is exactly true, or a build is already running. With `replacePlan`, the
     current (active or paused) plan runs on until the new one is saved, then is retired or removed in that same save
     (`plan_cleanup.retire_or_remove_statements`); if it changed meanwhile the build fails and nothing is saved.
-    Past a usage limit (checked last, `coach_limits`): 409 `limit reached` with `code` and `availableFrom`.
+    Past a usage limit (checked last): 409 `limit reached` (`handle_request`).
     Errors never echo input.
     """
     from backend import plan_generation  # here: it loads COROS and Claude, which the API's cold start skips
@@ -550,10 +556,7 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         goal = dict(goal, replaces_plan=replaces)
     if jobs["check_in_running"]:
         return Response(409, {"error": "check-in running"})
-    try:
-        run_id = plan_generation_runs.start_run(database, user_id, goal, now, limits_exempt=request.limits_exempt)
-    except coach_limits.LimitReached as error:
-        return _limit_reply("limit reached", error)
+    run_id = plan_generation_runs.start_run(database, user_id, goal, now, limits_exempt=request.limits_exempt)
     if run_id is None:
         return Response(409, {"error": "already building"})
     # Heart rate is both keys or neither (`_valid_profile`); left out, her saved values stay.
@@ -565,12 +568,9 @@ def post_plan_generate(database: Database, request: Request) -> Response:
         (goal["age"], profile.get("weightKg"), profile.get("heightCm"), profile.get("sex"), goal["ability"],
          goal["runs_per_week_now"], json.dumps(goal["injuries"]), *heart_rate, user_id),
     )
-    try:
-        request.start_plan_generation(run_id)
-    except Exception:
-        plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
-        coach_limits.release_claim(database, run_id)  # the coach was never asked: her place goes back
-        return Response(503, {"error": "couldn't start the build"})
+    if failed := _start_worker(database, request.start_plan_generation, "plan_generation_runs", run_id,
+                               "couldn't start the build"):
+        return failed
     return Response(202, {"id": run_id, "status": "running", "step": "analysing"})
 
 
@@ -628,26 +628,19 @@ def post_check_in(database: Database, request: Request) -> Response:
     """"Adjust my plan" with her reason ({"reason": busy|low-energy|injury}): start the background re-plan.
 
     Replies 202 {id, status}; follow it with `GET /check-in`. 409 {error, code} when refused, nothing started:
-    code is not_due, adjusted_tonight (the plan changed since Melbourne midnight), plan_building or running, or a
-    usage limit's (`coach_limits`, with `availableFrom`).
+    code is not_due, adjusted_tonight (the plan changed since Melbourne midnight), plan_building or running.
     Errors never echo the reason."""
     body = request.body
     if not isinstance(body, dict) or body.get("reason") not in check_in.REASONS:
         return Response(400, {"error": "bad reason"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    try:
-        check_in_id, refusal = check_in.start_check_in(database, user_id, body["reason"], now,
-                                                       limits_exempt=request.limits_exempt)
-    except coach_limits.LimitReached as error:
-        return _limit_reply("can't check in", error)
+    check_in_id, refusal = check_in.start_check_in(database, user_id, body["reason"], now,
+                                                   limits_exempt=request.limits_exempt)
     if refusal:
         return Response(409, {"error": "can't check in", "code": refusal})
-    try:
-        request.start_check_in(check_in_id)
-    except Exception:
-        check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
-        coach_limits.release_claim(database, check_in_id)  # the coach was never asked: her place goes back
-        return Response(503, {"error": "couldn't start the check-in"})
+    if failed := _start_worker(database, request.start_check_in, "check_ins", check_in_id,
+                               "couldn't start the check-in"):
+        return failed
     return Response(202, {"id": check_in_id, "status": "running"})
 
 
@@ -656,7 +649,7 @@ def post_plan_pace(database: Database, request: Request) -> Response:
     20-180 or null}): start the background re-plan.
 
     Replies 202 {id, status}; follow it with `GET /plan/pace`. 409 {error, code} when refused, nothing started (codes:
-    `pace_change.start_pace_change`'s, or a usage limit's with `availableFrom`). Errors never echo the input."""
+    `pace_change.start_pace_change`'s). Errors never echo the input."""
     body = request.body
     if not isinstance(body, dict) or body.get("progression") not in PROGRESSIONS or "maxRunMin" not in body:
         return Response(400, {"error": "bad pace"})
@@ -664,19 +657,13 @@ def post_plan_pace(database: Database, request: Request) -> Response:
     if cap is not None and not valid_run_cap(cap):
         return Response(400, {"error": "bad pace"})
     user_id, now = request.user_id, datetime.now(timezone.utc)
-    try:
-        pace_change_id, refusal = pace_change.start_pace_change(database, user_id, body["progression"], cap, now,
-                                                                limits_exempt=request.limits_exempt)
-    except coach_limits.LimitReached as error:
-        return _limit_reply("can't change pace", error)
+    pace_change_id, refusal = pace_change.start_pace_change(database, user_id, body["progression"], cap, now,
+                                                            limits_exempt=request.limits_exempt)
     if refusal:
         return Response(409, {"error": "can't change pace", "code": refusal})
-    try:
-        request.start_pace_change(pace_change_id)
-    except Exception:
-        pace_change.finish_pace_change(database, pace_change_id, "failed", datetime.now(timezone.utc))
-        coach_limits.release_claim(database, pace_change_id)  # the coach was never asked: her place goes back
-        return Response(503, {"error": "couldn't start the pace change"})
+    if failed := _start_worker(database, request.start_pace_change, "pace_changes", pace_change_id,
+                               "couldn't start the pace change"):
+        return failed
     ease_offer.quiet_after_easing(database, user_id, now)
     return Response(202, {"id": pace_change_id, "status": "running"})
 
@@ -957,6 +944,10 @@ def handle_request(
     if matched is None:
         return Response(404, {"error": "not found"})
     route, params = matched
-    return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation,
-                                   start_check_in, check_login, creds_key, start_strength_fill, start_pace_change,
-                                   limits_exempt=coach_limits.is_exempt(email, exempt_emails)))
+    request = Request(method.upper(), path, user_id, email, body, params, start_plan_generation, start_check_in,
+                      check_login, creds_key, start_strength_fill, start_pace_change,
+                      limits_exempt=coach_limits.is_exempt(email, exempt_emails))
+    try:
+        return route(database, request)
+    except coach_limits.LimitReached as limit:  # any coach job's start: nothing was saved
+        return Response(409, {"error": "limit reached", **limit.refusal})

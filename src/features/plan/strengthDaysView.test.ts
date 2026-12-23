@@ -46,8 +46,7 @@ describe('strengthRefusalMessage', () => {
   });
 
   it('a usage limit says the day it lifts', () => {
-    // [A8]
-    expect(strengthRefusalMessage('coach_job_limit', '2027-01-14')).toBe(
+    expect(strengthRefusalMessage('coach_job_limit', { availableFrom: '2027-01-14', limit: 4, windowDays: 30 })).toBe(
       "You've asked your coach for 4 changes in the last 30 days. You can ask again from 14 Jan.",
     );
   });

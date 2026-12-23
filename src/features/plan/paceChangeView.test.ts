@@ -52,8 +52,7 @@ describe('paceRefusalMessage', () => {
   });
 
   it('a usage limit says the day it lifts', () => {
-    // [A8]
-    expect(paceRefusalMessage('monthly_limit', '2027-02-01')).toBe(
+    expect(paceRefusalMessage('monthly_limit', { availableFrom: '2027-02-01' })).toBe(
       'Cadence has reached its limit for this month. Try again from 1 Feb.',
     );
   });

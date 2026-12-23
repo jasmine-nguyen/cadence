@@ -20,7 +20,6 @@ from typing import Literal
 
 from backend.db import Database
 from backend.plan_adjustment import nightly_adjusted_tonight, nightly_not_adjusted_guard
-from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import (
     EASY_SESSION_TYPES,
     TOO_BUSY_SKIP_REASON,
@@ -38,6 +37,7 @@ from backend.planned_workouts import (
     whole_minutes,
 )
 from backend.strength_days import strength_clash_guard
+from backend.user_time_zone import utc_stamp
 from backend.week_rules import read_week_rules
 from backend.weekly_split import check_weekly_split
 from backend.workout_comparison import DayComparison

@@ -17,14 +17,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable
 
+from backend import coach_limits
 from backend.db import Database, TursoSqlError
 from backend.strength_days import needs_workout_where
+from backend.user_time_zone import utc_stamp
 
 STALE_AFTER = timedelta(minutes=16)  # the worker Lambda's 15-minute limit, plus a minute
-
-
-def utc_stamp(now: datetime) -> str:
-    return now.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
 # Tables of jobs the worker Lambda runs, and how a stopped one ends: a build stopped while syncing saved its plan
@@ -55,19 +53,30 @@ def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime)
     )
 
 
+def save_job_start(database: Database, insert: tuple[str, tuple], table: str, job_id: str, user_id: str, kind: str,
+                   now: datetime, *, limits_exempt: bool) -> bool:
+    """Save a coach job's running row (`insert`, ON CONFLICT DO NOTHING on its one-running index) in one batch with
+    her place under the usage limits (`coach_limits`) unless she's exempt. True when the row was saved, False when a
+    running one held the index (no place taken). Raises `coach_limits.LimitReached`, nothing saved, when a limit stops
+    it."""
+    job_row = f"SELECT id FROM {_worker_table(table)} WHERE id = ?"
+    rows, _ = coach_limits.save_with_claim(
+        database, [insert], user_id, kind, now, limits_exempt=limits_exempt, read=(job_row, (job_id,)),
+        usage_id=job_id, when_sql=f"EXISTS ({job_row})", when_args=(job_id,))
+    return bool(rows)
+
+
 def start_run(database: Database, user_id: str, goal: dict, now: datetime, *, limits_exempt: bool) -> str | None:
     """Record a new running build and return its id, or None when one is already running. Unless she's exempt, the
     build claims its place in the same batch (`coach_limits`); raises `coach_limits.LimitReached`, nothing saved,
     when a limit stops it."""
-    from backend import coach_limits  # here: it imports this file
-
     fail_stale_runs(database, "plan_generation_runs", user_id, now)
     run_id, stamp = str(uuid.uuid4()), utc_stamp(now)
     insert = ("INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
               " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING",
               (run_id, user_id, json.dumps(goal), stamp, stamp))
-    saved = coach_limits.save_job_start(database, insert, "plan_generation_runs", run_id, user_id, "plan_build", now,
-                                        limits_exempt=limits_exempt)
+    saved = save_job_start(database, insert, "plan_generation_runs", run_id, user_id, "plan_build", now,
+                           limits_exempt=limits_exempt)
     return run_id if saved else None  # not saved: another build won the one-running index
 
 

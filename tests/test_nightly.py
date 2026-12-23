@@ -15,7 +15,7 @@ import pytest
 from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
-from tests.support.core_rows import freeze_plan_read, paired_sends, user_row, workout_row
+from tests.support.core_rows import freeze_plan_read, new_user, paired_sends, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import (
@@ -1443,8 +1443,8 @@ def test_a_sunday_review_with_the_monthly_cap_reached_is_skipped_as_a_normal_nig
 def test_a_sunday_review_is_asked_while_a_place_is_left_this_melbourne_month_and_its_place_counts_for_everyone(
     backend_db, monkeypatch, filled
 ):
-    # [A1] The cap is this month's: a full last month never skips tonight's review, and the 30th place is still hers.
-    # [A2] Her review's place is one of the 30 everyone not exempt shares: with it taken, someone's build is refused.
+    # The cap is this month's: a full last month never skips tonight's review, and the 30th place is still hers.
+    # Her review's place is one of the 30 everyone not exempt shares: with it taken, someone's build is refused.
     from backend import coach_limits
     from backend.nightly import run_nightly
 
@@ -1465,8 +1465,7 @@ def test_a_sunday_review_is_asked_while_a_place_is_left_this_melbourne_month_and
 
     assert len(client.calls) == 1, backend_name
     assert _sunday_reviews(database, user_id) == [{"night": melbourne_day(0)}]
-    newcomer = new_id()
-    database.execute(*user_row(newcomer))
+    newcomer = new_user(database)
     refusal = coach_limits.limit_refusal(database, newcomer, "plan_build", datetime.now(MELBOURNE))
     assert (refusal or {}).get("code") == ("monthly_limit" if filled == "one place left" else None)
 

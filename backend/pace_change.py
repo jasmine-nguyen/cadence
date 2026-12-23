@@ -19,9 +19,9 @@ import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from backend import coach_limits, plan_generation_runs
+from backend import plan_generation_runs
 from backend.db import Database
-from backend.plan_generation_runs import fail_stale_runs, utc_stamp
+from backend.plan_generation_runs import fail_stale_runs
 from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_day, read_coach_state
 from backend.planned_workouts import (
     fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_start, plan_week_upsert,
@@ -31,6 +31,7 @@ from backend.planned_workouts import (
 from backend.plan_validation import RULE_REACH_DAYS, run_whole_minutes
 from backend.strength_days import strength_clash_guard, strength_rule_items
 from backend.strength_schedule import added_weeks_strength_statements
+from backend.user_time_zone import utc_stamp
 from backend.workout_planner import GOAL_SHIFT_DAYS
 
 _FAR_FUTURE = "9999-12-31"
@@ -99,7 +100,7 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
         " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING",
         (pace_change_id, user_id, plan["id"], progression, max_run_min, stamp, stamp))
     # Not saved: another start won the one-running index
-    saved = coach_limits.save_job_start(database, insert, "pace_changes", pace_change_id, user_id, "pace_change",
+    saved = plan_generation_runs.save_job_start(database, insert, "pace_changes", pace_change_id, user_id, "pace_change",
                                         now, limits_exempt=limits_exempt)
     return (pace_change_id, None) if saved else (None, "pace_change_running")
 

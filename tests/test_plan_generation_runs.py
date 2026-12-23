@@ -145,18 +145,16 @@ def test_a_build_starts_in_two_database_trips_and_a_second_start_is_refused(back
 
 def test_a_build_claims_her_place_as_it_starts_and_her_third_in_30_days_is_refused_with_nothing_saved(backend_db):
     database = backend_db[0]
-    db.apply_migrations(database)
-    user_id = new_id()
-    database.batch([user_row(user_id)])
-    take_places(database, user_id, ("plan_build",), STARTED)
+    user_id = new_user(database)
+    [earlier] = take_places(database, user_id, ("plan_build",), STARTED)
 
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), STARTED, limits_exempt=False)
     # One already running: refused as before, no second place.
     assert plan_generation_runs.start_run(database, user_id, sample_goal(), STARTED, limits_exempt=False) is None
-    assert usage_kinds(database, user_id) == [("plan_build", None), ("plan_build", run_id)]
+    assert usage_kinds(database, user_id) == [("plan_build", earlier), ("plan_build", run_id)]
 
     plan_generation_runs.finish_run(database, run_id, "failed", STARTED)
     with pytest.raises(coach_limits.LimitReached) as refused:
         plan_generation_runs.start_run(database, user_id, sample_goal(), STARTED, limits_exempt=False)
-    assert (refused.value.code, refused.value.available_from) == ("plan_build_limit", "2026-12-29")
+    assert (refused.value.refusal["code"], refused.value.refusal["availableFrom"]) == ("plan_build_limit", "2026-12-29")
     assert database.execute("SELECT id FROM plan_generation_runs") == [{"id": run_id}]

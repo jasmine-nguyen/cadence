@@ -166,14 +166,15 @@ export function usePlanGeneration(runsOnly = false) {
       setState('running');
     } catch (e) {
       if (!mounted.current) return;
+      const limitText = e instanceof ServerError ? limitRefusal(e.code, e.limitDetails) : undefined;
       if (e instanceof ServerError && e.code === 'already building') setState('running');
       else if (e instanceof ServerError && e.code === 'plan exists') setState('planExists');
       else if (e instanceof ServerError && (e.code === 'accounts not connected' || e.code === 'gym not connected'))
         setState('accountsMissing');
       else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
       else if (e instanceof ServerError && e.code === 'pace change running') setState('paceChangeRunning');
-      else if (e instanceof ServerError && e.status === 409 && limitRefusal(e.code, e.availableFrom)) {
-        setLimit(limitRefusal(e.code, e.availableFrom));
+      else if (limitText) {
+        setLimit(limitText);
         setState('limitReached');
       } else await refused(e);
     }

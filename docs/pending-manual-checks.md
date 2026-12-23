@@ -423,7 +423,7 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 7. [ ] **Already registered.** Sign up with Jas's email → Cognito answers `UsernameExistsException` (not a pretend success).
 7b. [ ] **Password rules** (from CAD-110). `aws cognito-idp describe-user-pool --user-pool-id <user_pool_id>` → the password policy is at least 10 characters with no other required character types (or note what else it demands, for the app's rules line).
 7c. [ ] **Old key** (from CAD-110). Remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod` if it's still there.
-8. [ ] **Clean up right after, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`). Then choose on purpose: delete its `users` and `coach_usage` rows (it starts fresh if signed up again) or keep them (its usage stays counted; the README's "Removing someone").
+8. [ ] **Clean up right after, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`). Then choose on purpose: delete its `coach_usage` rows, then its `users` row (that order: usage rows point at the user; it starts fresh if signed up again) or keep them (its usage stays counted; the README's "Removing someone").
 9. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), note that sign-up is open, `CADENCE_INVITED_EMAILS` now means exempt from the usage limits, and removing someone means disabling their Cognito user.
 
 ## iPhone Duo outer screen (CAD-115)

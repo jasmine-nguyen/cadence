@@ -42,18 +42,24 @@ const SHARED_MESSAGES_BY_CODE: Record<string, string> = {
   plan_changed: SHARED_REFUSALS.planChanged.message,
 };
 
-/** The usage limits, as `backend/coach_limits.py` sets them: keep the two in step. */
-export const LIMIT_NUMBERS = { planBuilds: 2, otherJobs: 4, rollingDays: 30 };
+/** What the server's 409 says about a usage limit (`backend/coach_limits.py` holds the numbers). */
+export interface LimitDetails {
+  /** The day it lifts, YYYY-MM-DD. */
+  availableFrom: string;
+  /** Her own limits only: how many jobs in how many days. */
+  limit?: number;
+  windowDays?: number;
+}
 
 /** A usage limit's refusal by its 409 `code`, given the day it lifts (e.g. "14 Jan"). */
-const LIMIT_REFUSALS: Record<string, (from: string) => RefusalText> = {
-  plan_build_limit: (from) => ({
+const LIMIT_REFUSALS: Record<string, (from: string, details: LimitDetails) => RefusalText> = {
+  plan_build_limit: (from, { limit, windowDays }) => ({
     title: 'Plan limit reached',
-    message: `You've built ${LIMIT_NUMBERS.planBuilds} plans in the last ${LIMIT_NUMBERS.rollingDays} days. You can build another from ${from}.`,
+    message: `You've built ${limit} plans in the last ${windowDays} days. You can build another from ${from}.`,
   }),
-  coach_job_limit: (from) => ({
+  coach_job_limit: (from, { limit, windowDays }) => ({
     title: 'Coach limit reached',
-    message: `You've asked your coach for ${LIMIT_NUMBERS.otherJobs} changes in the last ${LIMIT_NUMBERS.rollingDays} days. You can ask again from ${from}.`,
+    message: `You've asked your coach for ${limit} changes in the last ${windowDays} days. You can ask again from ${from}.`,
   }),
   monthly_limit: (from) => ({
     title: 'Monthly limit reached',
@@ -61,23 +67,23 @@ const LIMIT_REFUSALS: Record<string, (from: string) => RefusalText> = {
   }),
 };
 
-/** A usage limit's refusal (its 409 `code` and `availableFrom`, YYYY-MM-DD), or undefined for any other refusal. */
-export function limitRefusal(code: string | undefined, availableFrom: string | undefined): RefusalText | undefined {
+/** A usage limit's refusal (its 409 `code` and details), or undefined for any other refusal. */
+export function limitRefusal(code: string | undefined, details: LimitDetails | undefined): RefusalText | undefined {
   const text = code ? LIMIT_REFUSALS[code] : undefined;
-  return text && availableFrom ? text(dayMonth(availableFrom)) : undefined;
+  return text && details ? text(dayMonth(details.availableFrom), details) : undefined;
 }
 
 /**
  * A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else a usage limit's
- * (with `availableFrom`), else `fallback`.
+ * (with its `limitDetails`), else `fallback`.
  */
 export function refusalMessage(
   code: string | undefined,
   own: Record<string, string>,
   fallback: string,
-  availableFrom?: string,
+  limitDetails?: LimitDetails,
 ): string {
   return (
-    (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code] ?? limitRefusal(code, availableFrom)?.message)) || fallback
+    (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code] ?? limitRefusal(code, limitDetails)?.message)) || fallback
   );
 }

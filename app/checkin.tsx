@@ -196,7 +196,7 @@ export default function Checkin() {
     } catch (e) {
       const refused = e instanceof ServerError && e.status === 409 ? e : undefined;
       const code = refused?.code as CheckInRefusal | undefined;
-      const refusal = (code && REFUSALS[code]) || limitRefusal(code, refused?.availableFrom);
+      const refusal = (code && REFUSALS[code]) || limitRefusal(code, refused?.limitDetails);
       if (!mounted.current) return;
       if (code === 'running') setPhase({ name: 'running' }); // already reshaping: follow it
       else if (code === 'not_due') setPhase({ name: 'notDue' });

@@ -1,6 +1,6 @@
 import type { StrengthChange } from '@/api/server';
 import { weekdayDayMonth } from '@/state/dates';
-import { refusalMessage } from '@/features/refusalMessages';
+import { LimitDetails, refusalMessage } from '@/features/refusalMessages';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 
@@ -24,7 +24,7 @@ const REFUSALS: Record<string, string> = {
   gym_not_connected: 'Connect your Gym Monster in Settings → Connected accounts first.',
 };
 
-/** Why the server refused a strength days change (its 409 `code`, and `availableFrom` for a usage limit). */
-export function strengthRefusalMessage(code: string | undefined, availableFrom?: string): string {
-  return refusalMessage(code, REFUSALS, "Your strength days can't be changed right now.", availableFrom);
+/** Why the server refused a strength days change (its 409 `code`, and `limitDetails` for a usage limit). */
+export function strengthRefusalMessage(code: string | undefined, limitDetails?: LimitDetails): string {
+  return refusalMessage(code, REFUSALS, "Your strength days can't be changed right now.", limitDetails);
 }

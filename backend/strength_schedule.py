@@ -14,12 +14,12 @@ from datetime import date, datetime, timedelta
 from backend import coach_limits
 from backend.account_logins import gym_login_missing
 from backend.db import Database, TursoSqlError
-from backend.plan_generation_runs import utc_stamp
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
 from backend.planned_workouts import plan_week_start
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
+from backend.user_time_zone import utc_stamp
 from backend.weekly_split import (
     WeeklySplit, WeeklySplitError, check_weekly_split, first_week_split, is_session_minutes,
 )
@@ -197,21 +197,15 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     statements.append(copy_workouts_statement(plan["id"], first_day.isoformat()))
     needs_sql, needs_args = needs_workout_where(plan["id"], first_day.isoformat())
     needed_sql = f"EXISTS (SELECT 1 FROM strength_workouts WHERE {needs_sql})"
-    claim_id = None
-    if not limits_exempt:  # only a change that will ask the coach claims a place
-        claim_id, claim = coach_limits.claim_statement(user_id, "strength_fill", now, when_sql=needed_sql,
-                                                       when_args=needs_args)
-        statements.append(claim)
-    statements.append((f"SELECT {needed_sql} AS needed, (SELECT id FROM coach_usage WHERE id = ?) AS claim_id",
-                       (*needs_args, claim_id)))
-    try:
-        [saved] = (database.batch(statements) if limits_exempt  # one transaction: a failure saves nothing
-                   else coach_limits.save_with_claim(database, statements, user_id, "strength_fill", now))
+    try:  # one transaction: a failure saves nothing; only a change that will ask the coach claims a place
+        [saved], claim_id = coach_limits.save_with_claim(
+            database, statements, user_id, "strength_fill", now, limits_exempt=limits_exempt,
+            read=(f"SELECT {needed_sql} AS needed", needs_args), when_sql=needed_sql, when_args=needs_args)
     except (sqlite3.IntegrityError, TursoSqlError):
         raise StrengthDaysError("plan_changed") from None
     fill_needed = bool(saved["needed"])
     return {"planId": plan["id"], "added": len(change["inserts"]), "removed": len(change["replaced_ids"]),
             "weeksShort": change["weeks_short"], "firstDay": first_day.isoformat(), "fillNeeded": fill_needed,
             "sessionMinutes": saved_minutes, "lengthChanged": saved_minutes != plan["strength_session_minutes"],
-            "claimId": saved["claim_id"]}
+            "claimId": claim_id if fill_needed else None}
 

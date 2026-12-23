@@ -17,15 +17,16 @@ import sys
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from backend import coach_limits, plan_generation_runs
+from backend import plan_generation_runs
 from backend.db import Database
-from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs, utc_stamp
+from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs
 from backend.plan_overview import coach_job_refusal, last_plan_day, read_coach_state
 from backend.planned_workouts import (
     EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, planner_workout_insert,
     read_active_plan, read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
 from backend.strength_schedule import added_weeks_strength_statements
+from backend.user_time_zone import utc_stamp
 from backend.workout_steps import heart_rate_bands, read_heart_rate
 
 CHECK_IN_THRESHOLD = 2
@@ -110,7 +111,7 @@ def start_check_in(database: Database, user_id: str, reason: str, now: datetime,
         return None, code
     check_in_id, insert = _insert_statement(user_id, plan["id"], "running", reason, missed, now)
     # Not saved: another start won the one-running index
-    saved = coach_limits.save_job_start(database, insert, "check_ins", check_in_id, user_id, "check_in", now,
+    saved = plan_generation_runs.save_job_start(database, insert, "check_ins", check_in_id, user_id, "check_in", now,
                                         limits_exempt=limits_exempt)
     return (check_in_id, None) if saved else (None, "running")
 

@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 
 from backend import db, plan_generation_runs
 from backend.fingerprints import content_hash
-from backend.plan_generation_runs import utc_stamp
+from backend.user_time_zone import utc_stamp
 from backend.weekly_split import DEFAULT_STRENGTH_SESSION_MINUTES
 from backend.workout_steps import heart_rate_bands
 

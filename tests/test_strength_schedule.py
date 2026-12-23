@@ -528,13 +528,13 @@ def test_a_strength_change_claims_a_place_only_when_it_needs_the_coach_and_at_he
     take_places(database, user_id, ("check_in", "pace_change", "check_in"), MONDAY_10AM)
     shorter = change_strength_days(database, user_id, 1, MONDAY_10AM, session_minutes=20, limits_exempt=False)
     assert shorter["fillNeeded"] and shorter["claimId"]
-    assert usage_kinds(database, user_id)[-1] == ("strength_fill", None)
+    assert usage_kinds(database, user_id)[-1] == ("strength_fill", shorter["claimId"])
 
     # Her 5th coach job in 30 days: refused, and neither the length nor any day changes.
     days = _strength(database, plan_id)
     with pytest.raises(coach_limits.LimitReached) as refused:
         change_strength_days(database, user_id, 2, MONDAY_10AM, session_minutes=45, limits_exempt=False)
-    assert refused.value.code == "coach_job_limit"
+    assert refused.value.refusal["code"] == "coach_job_limit"
     assert _strength(database, plan_id) == days
     assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_session_minutes": 20}]

@@ -12,8 +12,8 @@ import pytest
 
 from backend import check_in, coach_limits, plan_generation_runs
 from backend.exercise_catalog import refresh_exercise_catalog
-from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import plan_week, read_active_plan
+from backend.user_time_zone import utc_stamp
 from tests.support.core_rows import (
     new_id, plan_week_row, save_adjustment, save_pace_change, seed_user_with_plan, workout_row,
 )
@@ -482,7 +482,7 @@ def test_a_check_in_claims_her_place_only_once_it_starts_and_her_fifth_coach_job
     check_in.finish_check_in(database, check_in_id, "failed", WEDNESDAY_NOON)
     with pytest.raises(coach_limits.LimitReached) as refused:
         check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=False)
-    assert (refused.value.code, refused.value.available_from) == ("coach_job_limit", "2026-12-22")
+    assert (refused.value.refusal["code"], refused.value.refusal["availableFrom"]) == ("coach_job_limit", "2026-12-22")
     assert database.execute("SELECT id FROM check_ins WHERE status = 'running'") == []
     assert len(usage_kinds(database, user_id)) == 4
 

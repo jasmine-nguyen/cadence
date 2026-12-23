@@ -32,9 +32,9 @@ from backend.coros_client import MELBOURNE, CorosSession, cadence_name
 from backend.db import Database, backend_name, connect
 from backend.distance_units import in_units, read_units
 from backend.fingerprints import content_hash
-from backend.plan_generation_runs import utc_stamp
 from backend.planned_workouts import parse_steps, read_planned_workouts
 from backend.secrets import get_secrets
+from backend.user_time_zone import utc_stamp
 
 Pair = tuple[str, str]  # (ISO date, full COROS name)
 

@@ -159,9 +159,9 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
         result = NightlyResult(comparison, not pause.paused and needs_planner(today), split, practice=practice)
-        if result.needs_planner and not limits_exempt and not _holds_tonights_place(
-                database, user_id, today) and coach_limits.limit_refusal(
-                database, user_id, "sunday_review", datetime.now(MELBOURNE)):  # read-only: the place is taken later
+        if result.needs_planner and not limits_exempt and coach_limits.limit_refusal(
+                database, user_id, "sunday_review", datetime.now(MELBOURNE), night=today.isoformat()):
+            # Read-only: the place is taken just before the coach is asked.
             print(f"run_nightly: {MONTHLY_LIMIT_REASON}")
             result.needs_planner = False
         resumed = None
@@ -231,12 +231,6 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     return result
 
 
-def _holds_tonights_place(database: Database, user_id: str, today: date) -> bool:
-    """She already took tonight's Sunday review place (a rerun): it's paid for, so a full cap doesn't stop it."""
-    return bool(database.execute("SELECT 1 FROM coach_usage WHERE user_id = ? AND kind = 'sunday_review'"
-                                 " AND night = ?", (user_id, today.isoformat())))
-
-
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,
                    practice: bool) -> StrengthPushError | None:
     """Send tomorrow's strength workout to the GM2 and print its lines; the failure, raised after the sync."""
@@ -271,9 +265,6 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
         return outcome.status
     if outcome.skipped_reason in (SAVE_CONFLICT_REASON, PAUSED_MEANWHILE_REASON):  # the coach was asked
         print(f"run_nightly: {outcome.skipped_reason}; nothing saved")
-        return None
-    if outcome.skipped_reason == MONTHLY_LIMIT_REASON:  # the cap filled since the night began: no planner call
-        print(f"run_nightly: {MONTHLY_LIMIT_REASON}")
         return None
     if outcome.skipped_reason:
         print(f"run_nightly: {outcome.skipped_reason}, no planner call")
