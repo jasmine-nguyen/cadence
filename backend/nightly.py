@@ -159,7 +159,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         cycle = summarise_cycle(read_period_starts(database, user_id), today)  # never printed: health data
 
         result = NightlyResult(comparison, not pause.paused and needs_planner(today), split, practice=practice)
-        if result.needs_planner and not limits_exempt and coach_limits.limit_refusal(
+        if result.needs_planner and not limits_exempt and not _holds_tonights_place(
+                database, user_id, today) and coach_limits.limit_refusal(
                 database, user_id, "sunday_review", datetime.now(MELBOURNE)):  # read-only: the place is taken later
             print(f"run_nightly: {MONTHLY_LIMIT_REASON}")
             result.needs_planner = False
@@ -228,6 +229,12 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     if push_failure:
         raise push_failure
     return result
+
+
+def _holds_tonights_place(database: Database, user_id: str, today: date) -> bool:
+    """She already took tonight's Sunday review place (a rerun): it's paid for, so a full cap doesn't stop it."""
+    return bool(database.execute("SELECT 1 FROM coach_usage WHERE user_id = ? AND kind = 'sunday_review'"
+                                 " AND night = ?", (user_id, today.isoformat())))
 
 
 def _push_strength(database: Database, creds: dict, user_id: str, today: date,

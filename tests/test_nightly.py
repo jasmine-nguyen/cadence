@@ -1439,9 +1439,42 @@ def test_a_sunday_review_with_the_monthly_cap_reached_is_skipped_as_a_normal_nig
     assert _sunday_reviews(database, user_id) == []
 
 
+@pytest.mark.parametrize("filled", ["one place left", "last month full"])
+def test_a_sunday_review_is_asked_while_a_place_is_left_this_melbourne_month_and_its_place_counts_for_everyone(
+    backend_db, monkeypatch, filled
+):
+    # [A1] The cap is this month's: a full last month never skips tonight's review, and the 30th place is still hers.
+    # [A2] Her review's place is one of the 30 everyone not exempt shares: with it taken, someone's build is refused.
+    from backend import coach_limits
+    from backend.nightly import run_nightly
+
+    database, backend_name, _, _ = backend_db
+    user_id, _, coros = _missed_today_and_a_run_in_three_days(database, monkeypatch)
+    coros.install(monkeypatch)
+    now = datetime.now(MELBOURNE)
+    if filled == "one place left":
+        fill_the_month(database, now)
+        [someone_place] = database.execute("SELECT id FROM coach_usage LIMIT 1")
+        coach_limits.release_claim(database, someone_place["id"])
+    else:
+        fill_the_month(database, now - timedelta(days=32))
+    client = _no_change_coach()
+
+    run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, melbourne_today(),
+                client=client, limits_exempt=False)
+
+    assert len(client.calls) == 1, backend_name
+    assert _sunday_reviews(database, user_id) == [{"night": melbourne_day(0)}]
+    newcomer = new_id()
+    database.execute(*user_row(newcomer))
+    refusal = coach_limits.limit_refusal(database, newcomer, "plan_build", datetime.now(MELBOURNE))
+    assert (refusal or {}).get("code") == ("monthly_limit" if filled == "one place left" else None)
+
+
 SUNDAY_REVIEW_PLACES = {
     # (how the night runs, the coach calls, her sunday_review places afterwards)
     "asked_then_rerun_counts_once": ("rerun", 2, 1),
+    "rerun_after_the_cap_filled_is_still_asked": ("rerun_full", 2, 1),  # her place is already paid for
     "practice_run": ("practice", 0, 0),
     "no_active_plan": ("finished", 0, 0),
     "already_adjusted_tonight": ("adjusted", 0, 0),
@@ -1463,7 +1496,9 @@ def test_a_sunday_review_takes_one_place_a_night_only_when_the_coach_is_really_a
     client = _no_change_coach()  # a no-change reply: a rerun asks the coach again
     from backend.nightly import run_nightly
 
-    for _ in range(2 if night == "rerun" else 1):
+    for run in range(2 if night.startswith("rerun") else 1):
+        if run and night == "rerun_full":
+            fill_the_month(database, datetime.now(MELBOURNE))
         run_nightly(database, dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"), user_id, melbourne_today(),
                     client=client, practice=night == "practice", limits_exempt=night == "exempt")
 

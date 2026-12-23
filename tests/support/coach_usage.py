@@ -18,10 +18,12 @@ def usage_kinds(database, user_id: str) -> list[tuple[str, str | None]]:
 
 
 def fill_the_month(database, now: datetime) -> None:
-    """Someone else (a new person, not exempt) takes every place under the shared monthly cap at `now`."""
+    """Someone else (a new person, not exempt) takes every place left under the shared monthly cap at `now`."""
     from tests.support.core_rows import new_id, user_row
 
     someone_else = new_id()
     database.execute(*user_row(someone_else))
-    for _ in range(coach_limits.MONTHLY_CAP):
+    [taken] = database.execute("SELECT COUNT(*) AS n FROM coach_usage WHERE month = ?",
+                               (coach_limits.usage_month(now),))
+    for _ in range(coach_limits.MONTHLY_CAP - taken["n"]):
         database.batch([coach_limits.claim_statement(someone_else, "sunday_review", now)[1]])
