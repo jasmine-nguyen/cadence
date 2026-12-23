@@ -4129,3 +4129,31 @@ def test_a_strength_change_whose_fill_never_started_gives_its_place_back_and_one
     assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_days_per_week": 1}]
     assert database.execute("SELECT id, status FROM strength_workouts ORDER BY id") == days_before
+
+
+def test_a_verified_stranger_on_no_list_is_served_and_held_to_the_limits_while_a_listed_login_in_any_case_is_not(
+        backend_db, monkeypatch):
+    # [A2] Open sign-up, no mocked exemption: a stranger's third build in 30 days is refused, while the exempt
+    # list (any case) still lifts the limits for whoever is on it.
+    database = backend_db[0]
+    now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    jas = _jas_with_a_profile(database, monkeypatch, now)
+    stranger_email = "stranger@example.test"
+    stranger = new_id()
+    assert handle_request(database, "GET", "/me",_claims(stranger, email=stranger_email), None, INVITED).status == 200
+    exempt = coach_limits.parse_exempt_emails("JAS@Example.TEST")
+    for sub in (jas, stranger):
+        store_logins_from(database, STORED_LOGIN_KEYS, sub)
+        take_places(database, sub, ("plan_build", "plan_build"), now)
+    started = []
+
+    def build(sub, email):
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub, email=email), ONBOARDING_BODY, exempt,
+                              start_plan_generation=started.append)
+
+    refused = build(stranger, stranger_email)
+    assert (refused.status, refused.body["code"]) == (409, "plan_build_limit")
+    assert started == []
+    assert build(jas, JAS_EMAIL).status == 202
+    assert len(usage_kinds(database, jas)) == 2  # the exempt build wasn't counted
+    assert len(usage_kinds(database, stranger)) == 2

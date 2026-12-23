@@ -15,9 +15,9 @@ resource "aws_cognito_user_pool" "app" {
   mfa_configuration        = "OFF"
   deletion_protection      = "ACTIVE"
 
-  # Anyone may try to sign up, but the pre-sign-up trigger (sign_up.tf) refuses any email
-  # not in the secret's CADENCE_INVITED_EMAILS before a code is sent, so strangers can't
-  # use up the pool's daily emails or call the API. It runs for admin-create-user too.
+  # Anyone may sign up; the emailed code proves the email. The pre-sign-up trigger (sign_up.tf)
+  # is a pass-through and runs for admin-create-user too. Every sign-up's code comes out of the
+  # pool's COGNITO_DEFAULT daily email allowance (email_configuration below).
   admin_create_user_config {
     allow_admin_create_user_only = false
   }

@@ -1087,3 +1087,25 @@ def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id
     assert sorted(payload["to"] for _, payload in posted) == sorted(tokens.values())
     assert (out.splitlines(), err.splitlines()) == (
         ["reminder: sent 1"], [f"reminder: failed [{dead_user[:8]}] (DeviceNotRegistered)"])
+
+
+def test_api_handler_lifts_the_limits_only_for_the_secrets_exempt_list_in_any_case(backend_db, monkeypatch):
+    # [A3] The secret's CADENCE_INVITED_EMAILS reaches the server as the exempt list; anyone else is held to limits.
+    from backend import app_api, coach_limits
+    from backend.handler import api_handler
+
+    database = backend_db[0]
+    db.apply_migrations(database)
+    _install_api_secret(monkeypatch, {"CADENCE_INVITED_EMAILS": " JAS@Example.test , partner@example.test"})
+    monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
+    seen = []
+    real = app_api.handle_request
+
+    def recording(*args, **kwargs):
+        seen.append(kwargs["exempt_emails"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(app_api, "handle_request", recording)
+    for email, exempt in [(API_EMAIL, True), ("stranger@example.test", False)]:
+        assert api_handler(_api_event(login_claims(new_id(), email)), None)["statusCode"] == 200
+        assert coach_limits.is_exempt(email, seen[-1]) is exempt, email
