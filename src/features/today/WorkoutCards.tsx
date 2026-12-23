@@ -272,7 +272,7 @@ export function EaseOfferCard({
       <View style={[styles.niceActions, styles.easeActions]}>
         <Button label="Hold next week" full={false} onPress={() => onEase('hold')} style={styles.feelBtn} />
         <Button
-          label="Slow the pace"
+          label="Lower intensity"
           variant="secondary"
           full={false}
           onPress={() => onEase('pace')}

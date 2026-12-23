@@ -151,7 +151,7 @@ test('a change whose reply was lost after the server started it still shows adju
   });
   await advanceTimers(2000);
 
-  expect(alert).toHaveBeenCalledWith("Couldn't change your plan's pace. Try again.");
+  expect(alert).toHaveBeenCalledWith("Couldn't change your plan's intensity. Try again.");
   expect(mockLoadToday).toHaveBeenCalled(); // a failed start reloads: its reply may be lost after it started
   expect(onChanged).toHaveBeenCalled();
   expect(result.current.adjusting).toBe(true);

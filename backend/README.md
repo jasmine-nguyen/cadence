@@ -1083,8 +1083,8 @@ moved runs, the coach and new strength days never land before the first day (a s
 only its share); a pause before it shifts runs from it; a pace change before a mid-week start or in its week 1
 re-plans from week 2, rising from week 1 as a full week (`full_week_minutes`). The goal-date estimate counts a short week 1 as a full
 week (a guide only). `check_new_plan` works week 1's share out from the goal's first day (its stored
-`first_week_split` is for the prompt only); run moves (`week_rules`, app and nightly) hold week 1 to that share; "This
-is too much" and a check-in's restart weeks count a short week 1's total as a full week (`is_short_week_1`), their
+`first_week_split` is for the prompt only); run moves (`week_rules`, app and nightly) hold week 1 to that share; a
+hold week and a check-in's restart weeks count a short week 1's total as a full week (`is_short_week_1`), their
 longest-run caps as planned.
 With no `target_date` it runs 10 weeks (5K), 12 (10K) or 8 (habit) from week 1's Monday, at most 26.
 `progression` sets how fast it ramps (`habit`: +5% a week, 10% under 60 min, every 3rd week a hold, the long run

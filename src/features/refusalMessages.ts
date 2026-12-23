@@ -25,8 +25,8 @@ export const SHARED_REFUSALS = {
     message: 'Your plan was already changed today. Try again tomorrow.',
   },
   paceChangeRunning: {
-    title: 'Your coach is changing your pace',
-    message: 'Your coach is still changing your plan’s pace. Try again in a few minutes.',
+    title: 'Your coach is changing your plan’s intensity',
+    message: 'Your coach is still changing your plan’s intensity. Try again in a few minutes.',
   },
   planChanged: {
     title: 'Your plan changed',

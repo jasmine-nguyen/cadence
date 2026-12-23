@@ -9,6 +9,7 @@ import { textIn } from '@/test-support/rendered';
 import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
+import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
@@ -44,7 +45,9 @@ jest.mock('@/state/store', () => ({
   }),
 }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ pause: jest.fn(), resume: jest.fn(), busy: false }) }));
-jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ hold: jest.fn(), confirm: jest.fn(), busy: false }) }));
+const mockConfirmHold = jest.fn();
+jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ hold: jest.fn(), confirm: mockConfirmHold, busy: false }) }));
+jest.mock('@/features/plan/usePaceEstimate', () => ({ usePaceEstimate: () => null }));
 jest.mock('@/features/plan/usePaceChange', () => ({ usePaceChange: () => ({ change: jest.fn(), adjusting: false, busy: false }) }));
 jest.mock('@/features/plan/useStrengthDays', () => ({ useStrengthDays: () => ({ change: jest.fn(), busy: false }) }));
 const mockMoveRun = jest.fn(async () => null);
@@ -421,6 +424,22 @@ describe("Plan header's New plan button", () => {
     expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
     expect(mockPush).toHaveBeenCalledWith('/onboarding');
   });
+});
+
+// One Intensity pill holds both changes: its sheet stays open under the hold's confirm and closes once confirmed.
+it('Ease next week only on the Intensity sheet closes the sheet only once confirmed', async () => {
+  const tree = await mountPlan(newPlanReply());
+  const sheet = () => tree.root.findByType(PlanPaceSheet).props;
+  expect(textIn(tree.root)).not.toContain('This is too much');
+  const pill = tree.root.findAll((n) => n.props.label === 'Intensity' && n.props.onPress)[0];
+  act(() => pill.props.onPress());
+  expect(sheet().visible).toBe(true);
+
+  act(() => sheet().onHoldWeek());
+  expect(sheet().visible).toBe(true);
+  act(() => mockConfirmHold.mock.calls[0][0]());
+  expect(sheet().visible).toBe(false);
+  act(() => tree.unmount());
 });
 
 /** Puts a finger down on row `row` (the list's responder takes it) without waiting for the long press. */

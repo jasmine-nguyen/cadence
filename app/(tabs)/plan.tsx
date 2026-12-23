@@ -240,19 +240,14 @@ export default function Plan() {
             {plan && !paused ? (
               <>
                 <HeaderPill
-                  label="Pace"
-                  disabled={pace.busy}
+                  label="Intensity"
+                  disabled={pace.busy || holdWeek.busy}
                   onPress={() => setPaceOpen(true)}
                 />
                 <HeaderPill
                   label={`Strength · ${plan.strengthDaysPerWeek} · ${plan.strengthSessionMinutes} min`}
                   disabled={strengthDays.busy}
                   onPress={() => setStrengthOpen(true)}
-                />
-                <HeaderPill
-                  label="This is too much"
-                  disabled={holdWeek.busy}
-                  onPress={holdWeek.confirm}
                 />
               </>
             ) : null}
@@ -332,6 +327,7 @@ export default function Plan() {
             progression={plan.progression}
             maxRunMin={plan.maxRunMin}
             onDismiss={() => setPaceOpen(false)}
+            onHoldWeek={() => holdWeek.confirm(() => setPaceOpen(false))}
             onSave={(progression, maxRunMin) => void pace.change(progression, maxRunMin)}
           />
         </>
@@ -351,7 +347,7 @@ export default function Plan() {
 }
 
 /**
- * A gold pill in the Plan header (Pause, pace, Strength days): filled while `on`. `muted`: grey text and border
+ * A gold pill in the Plan header (Pause, Intensity, Strength days): filled while `on`. `muted`: grey text and border
  * (New plan), same shape and size, for a less everyday action.
  */
 function HeaderPill({
