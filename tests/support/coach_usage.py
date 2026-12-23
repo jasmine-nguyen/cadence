@@ -15,3 +15,13 @@ def usage_kinds(database, user_id: str) -> list[tuple[str, str | None]]:
     """Her claimed places as (kind, job_id), oldest first."""
     return [(row["kind"], row["job_id"]) for row in database.execute(
         "SELECT kind, job_id FROM coach_usage WHERE user_id = ? ORDER BY created_at", (user_id,))]
+
+
+def fill_the_month(database, now: datetime) -> None:
+    """Someone else (a new person, not exempt) takes every place under the shared monthly cap at `now`."""
+    from tests.support.core_rows import new_id, user_row
+
+    someone_else = new_id()
+    database.execute(*user_row(someone_else))
+    for _ in range(coach_limits.MONTHLY_CAP):
+        database.batch([coach_limits.claim_statement(someone_else, "sunday_review", now)[1]])

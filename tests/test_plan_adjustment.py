@@ -321,7 +321,7 @@ def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_
 
     outcome = plan_adjustment.adjust_tonight(
         database, dict(COROS_CREDS, **CREDS), user_id, date(2026, 11, 24), comparison,
-        client=client, now=datetime(2026, 11, 24, 11, 0, tzinfo=timezone.utc))  # 22:00 in Melbourne
+        client=client, now=datetime(2026, 11, 24, 11, 0, tzinfo=timezone.utc), limits_exempt=True)  # 22:00 in Melbourne
 
     assert (outcome.ok, outcome.status, len(outcome.changes)) == (True, "ok", 2), outcome
 
@@ -399,9 +399,9 @@ def _workouts(database, user_id):
         "SELECT scheduled_date, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date, status", (user_id,))]
 
 
-def _adjust(database, user_id, comparison, client, today=TUESDAY, now=TUESDAY_NIGHT):
+def _adjust(database, user_id, comparison, client, today=TUESDAY, now=TUESDAY_NIGHT, limits_exempt=True):
     return plan_adjustment.adjust_tonight(database, dict(COROS_CREDS, **CREDS), user_id, today, comparison,
-                                          client=client, now=now)
+                                          client=client, now=now, limits_exempt=limits_exempt)
 
 
 def _new_run(day, session_type="easy_run", title="Easy run"):
@@ -444,6 +444,22 @@ def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editi
     assert len(adjustments) == 3 and {(a["kind"], a["source"], a["used_ai"]) for a in adjustments} == {
         ("missed", "nightly", 1)}
     assert {r["adjustment_id"] for r in new.values()} < {a["id"] for a in adjustments}
+
+
+def test_adjust_tonight_asks_no_coach_and_saves_nothing_when_the_monthly_cap_filled_since_the_night_began(backend_db):
+    # The night's own check passed, then the last place went before the coach was asked: a skip, never a failure.
+    from tests.support.coach_usage import fill_the_month
+
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
+    fill_the_month(database, TUESDAY_NIGHT)
+    client = FakeClient(text=json.dumps(sample_adjustment(change("remove", ids["thu"], "2026-11-26", "2026-11-26"))))
+
+    outcome = _adjust(database, user_id, _missed(ids["today"]), client, limits_exempt=False)
+
+    assert (outcome.ok, outcome.skipped_reason, client.calls) == (
+        True, plan_adjustment.MONTHLY_LIMIT_REASON, []), outcome
+    assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
+    assert database.execute("SELECT 1 FROM coach_usage WHERE user_id = ?", (user_id,)) == []
 
 
 def test_adjust_tonight_saves_a_chain_of_moves_onto_days_the_same_reply_frees(backend_db):

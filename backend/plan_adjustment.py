@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 
+from backend import coach_limits
 from backend.coros_client import MELBOURNE
 from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
@@ -331,6 +332,7 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
 
 SAVE_CONFLICT_REASON = "the plan changed while the coach answered"
 PAUSED_MEANWHILE_REASON = "the plan was paused while the coach answered"
+MONTHLY_LIMIT_REASON = "weekly review skipped (monthly limit reached)"  # the shared cap: a normal night
 
 
 def _must_still_be_planned(change: dict, today: str) -> bool:
@@ -544,7 +546,8 @@ class AdjustmentOutcome:
 
 
 def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, comparison: DayComparison,
-                   client=None, now: datetime | None = None, eased_until: date | None = None) -> AdjustmentOutcome:
+                   client=None, now: datetime | None = None, eased_until: date | None = None, *,
+                   limits_exempt: bool) -> AdjustmentOutcome:
     """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
     `eased_until`: the last day tonight's plain-code change eased after a skip or a long break; the coach is held to
     keep it easy.
@@ -555,6 +558,9 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
     and the nightly check still syncs the watch. Not ok when tonight's data can't be
     read from the database (no COROS call here: recovery comes from the saved daily signals) or the planner fails:
     nothing is saved then.
+
+    `limits_exempt` False: the call takes tonight's place under the shared monthly cap (`coach_limits`) just before
+    the coach is asked, once a night (a rerun finds its place); with the cap full it skips (ok) instead.
     """
     now = now or datetime.now(timezone.utc)
     skip = planner_skip_reason(database, user_id, now)
@@ -566,6 +572,8 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
         return AdjustmentOutcome(False, "situation_error", error_type=type(error).__name__)
     if situation is None:
         return AdjustmentOutcome(True, "skipped", skipped_reason="no active plan")
+    if not limits_exempt and not _claim_sunday_review(database, user_id, today, now):
+        return AdjustmentOutcome(True, "skipped", skipped_reason=MONTHLY_LIMIT_REASON)
     result = adjust_plan(creds, situation, client)
     if not result["ok"]:
         return AdjustmentOutcome(False, result["status"], error_type=result.get("error_type"))
@@ -591,6 +599,16 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
             return AdjustmentOutcome(True, "skipped", skipped_reason=SAVE_CONFLICT_REASON)
         raise
     return AdjustmentOutcome(True, "ok", changes)
+
+
+def _claim_sunday_review(database: Database, user_id: str, today: date, now: datetime) -> bool:
+    """Take tonight's Sunday review place under the monthly cap (kept if she already has it); False when the cap is
+    full."""
+    try:
+        database.batch([coach_limits.claim_statement(user_id, "sunday_review", now, night=today.isoformat())[1]])
+    except (sqlite3.IntegrityError, TursoSqlError):  # `allowed` NULL: the cap filled
+        return False
+    return True
 
 
 def format_adjustment(result: dict) -> str:
