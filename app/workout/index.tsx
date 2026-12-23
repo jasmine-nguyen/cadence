@@ -160,16 +160,13 @@ function WorkoutScreen({
             </View>
           ) : null}
 
-          {view.guidance ? (
-            <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
-          ) : null}
-
           <View style={styles.divider} />
 
-          <View style={styles.descHead}>
+          {/* The steps come before the guidance, so they're near the top on a short screen (the Duo's outer one). */}
+          <View style={styles.stepsHead}>
             <FileText size={18} color={colors.text} strokeWidth={1.8} />
             <Text variant="cardTitle" weight="700">
-              Description
+              Steps
             </Text>
           </View>
 
@@ -178,6 +175,10 @@ function WorkoutScreen({
               <StepBlock key={b.index} block={b} />
             ))}
           </View>
+
+          {view.guidance ? (
+            <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
+          ) : null}
         </View>
       </ScreenScroll>
 
@@ -236,7 +237,7 @@ const styles = StyleSheet.create({
   guidance: { marginHorizontal: screenPadding.content, marginTop: 18 },
   actionWrap: { paddingHorizontal: 14, marginTop: 18 },
   divider: { height: 1, backgroundColor: colors.stroke, marginHorizontal: screenPadding.content, marginTop: 18 },
-  descHead: {
+  stepsHead: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,

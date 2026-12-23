@@ -21,3 +21,9 @@ export function stepLength(step: Step, units: Units): string {
 export function heartRateBand(step: Step): string | null {
   return step.hrLow != null && step.hrHigh != null ? `${step.hrLow}–${step.hrHigh} bpm` : null;
 }
+
+/** "Easy walk", or just "Run" for a step with no effort: the step's name on the run page, like a watch's step card. */
+export function stepName(step: Step): string {
+  const name = step.effort ? `${step.effort} ${step.kind}` : step.kind;
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}

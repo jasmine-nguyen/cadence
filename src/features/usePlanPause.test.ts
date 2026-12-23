@@ -1,8 +1,8 @@
 import { act } from 'react-test-renderer';
-import { Alert } from 'react-native';
 import { pausePlan, PauseReply, resumePlan, ServerError } from '@/api/server';
 import { AuthError } from '@/auth/cognito';
 import { resumedMessage, usePlanPause } from '@/features/usePlanPause';
+import { mockAlert } from '@/test-support/alert';
 import { renderHook } from '@/test-support/hooks';
 
 jest.mock('@/api/server', () => ({
@@ -53,10 +53,10 @@ async function renderPause() {
 
 const pauseReply: PauseReply = { status: 'paused', pausedOn: '2026-11-30' };
 
-let alert: jest.SpyInstance;
+let alert: ReturnType<typeof mockAlert>;
 beforeEach(() => {
   jest.clearAllMocks();
-  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  alert = mockAlert();
 });
 afterEach(() => alert.mockRestore());
 

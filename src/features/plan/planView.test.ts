@@ -141,7 +141,7 @@ describe('toPlanView', () => {
     expect(toPlanView(reply({ targetDate: null }), 'km')).toMatchObject({ goalLabel: null, pastTarget: false });
   });
 
-  it('shows runs outside the plan on their day; only a run she added that is not done yet opens', () => {
+  it('shows runs outside the plan on their day, with the id a tap opens (to do or done)', () => {
     const base = reply();
     const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
     const added = { id: 'added-1', title: 'Added run', minutes: 45, distanceKm: null, status: 'upcoming' as const };
@@ -158,7 +158,7 @@ describe('toPlanView', () => {
     expect(view.weeks[2].days.slice(1, 5)).toMatchObject([
       { type: 'run', title: 'Added run', meta: 'added · 45 min', status: 'upcoming', addedRunId: 'added-1' },
       { type: 'run', title: 'Easy run', meta: '30 min · + extra run', addedRunId: 'added-2' },
-      { type: 'run', title: 'Outdoor run', meta: '2.0 mi · done', status: 'done', addedRunId: undefined },
+      { type: 'run', title: 'Outdoor run', meta: '2.0 mi · done', status: 'done', addedRunId: undefined, doneExtraId: 'stray' },
       { type: 'run', title: 'Added run', meta: 'added · 2.0 mi', addedRunId: 'added-3' },
     ]);
     // The pips still measure the plan itself.

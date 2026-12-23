@@ -41,6 +41,7 @@ import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
+import { dayTap, RunTap } from '@/features/plan/dayTap';
 import { DragEvent, DragOutcome, DragSession, isDragging, stepDrag } from '@/features/plan/dragSession';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
@@ -90,7 +91,8 @@ export default function Plan() {
   const [strengthOpen, setStrengthOpen] = useState(false);
   const [paceOpen, setPaceOpen] = useState(false);
   const router = useRouter();
-  const openAdded = (id: string) => router.push({ pathname: '/workout', params: { id } });
+  const openRun = (id: string) => router.push({ pathname: '/workout', params: { id } });
+  const openTap = (tap: RunTap) => (tap.kind === 'activity' ? router.push(`/activity/${tap.id}`) : openRun(tap.id));
 
   // Today's week card opens Plan on its week (`week` = the plan week number). The param is
   // cleared once used, so tapping it again works and a week chosen here isn't overridden.
@@ -139,7 +141,7 @@ export default function Plan() {
         onResume={resume}
         busy={busy}
         onReloadFailed={onReloadFailed}
-        onOpenAdded={openAdded}
+        onOpenAdded={openRun}
       />
     );
   } else {
@@ -186,7 +188,7 @@ export default function Plan() {
             days={view.weeks[selected].days}
             earliestChangeDate={view.earliestChangeDate}
             onChanged={result.reload}
-            onOpenAdded={openAdded}
+            onOpen={openTap}
             endDragRef={endDragRef}
             footer={<Button label="Add a run" variant="outline" onPress={() => setAddOpen(true)} style={styles.addBtn} />}
           />
@@ -497,7 +499,7 @@ function ReschedulableWeek({
   days: serverDays,
   earliestChangeDate,
   onChanged,
-  onOpenAdded,
+  onOpen,
   endDragRef,
   footer,
 }: {
@@ -505,8 +507,8 @@ function ReschedulableWeek({
   earliestChangeDate: string;
   /** Reloads the plan from the server. */
   onChanged: () => void;
-  /** A tap on a day with a run she added opens it. */
-  onOpenAdded: (id: string) => void;
+  /** Opens the page of the run she tapped. */
+  onOpen: (tap: RunTap) => void;
   /** Set here to end a drag left showing; the screen calls it on any new touch. */
   endDragRef: React.MutableRefObject<() => void>;
   /** Below the days, outside the drag gesture so its taps get through. */
@@ -528,14 +530,13 @@ function ReschedulableWeek({
   daysRef.current = days;
   const earliestRef = useRef(earliestChangeDate);
   earliestRef.current = earliestChangeDate;
-  const onOpenAddedRef = useRef(onOpenAdded);
-  onOpenAddedRef.current = onOpenAdded;
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
   // Saved as done → Today and the plan reload, and the day shows done.
   const { run: runMarkDone, busy: markingDone } = useServerChange(onChanged);
-  const askMarkDone = (day: PlanDay) => {
-    const id = day.strength?.markDoneId;
-    if (!id || markingDone) return; // the row is disabled while a Mark done saves
-    Alert.alert(`Mark ${day.strength?.title} done?`, undefined, [
+  const askMarkDone = (id: string, title: string) => {
+    if (markingDone) return; // the row is disabled while a Mark done saves
+    Alert.alert(`Mark ${title} done?`, undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Mark done',
@@ -747,9 +748,9 @@ function ReschedulableWeek({
         // Back to idle first, so nothing thrown below can leave the drag showing.
         const outcome = apply({ type: 'release', pageY, index: indexAtPageY(pageY) });
         if (outcome?.kind === 'tap') {
-          const tapped = daysRef.current[outcome.index];
-          if (tapped?.addedRunId) onOpenAddedRef.current(tapped.addedRunId);
-          else if (tapped) askMarkDoneRef.current(tapped);
+          const tap = dayTap(daysRef.current[outcome.index]);
+          if (tap?.kind === 'markDone') askMarkDoneRef.current(tap.id, tap.title);
+          else if (tap) onOpenRef.current(tap);
         } else if (outcome?.kind === 'drop') {
           const { from, to } = outcome;
           const move = dropMove(daysRef.current, from, to, earliestRef.current);
@@ -784,7 +785,8 @@ function ReschedulableWeek({
           </Text>
         ) : null}
         {/* The list takes the touch whole: it outlives the drag's swap of a card for "Moving from here…", so the
-            touch's end still reaches it (lost if the view it began on goes). Rows can hold no buttons of their own. */}
+            touch's end still reaches it (lost if the view it began on goes). Rows can hold no buttons of their own:
+            a tap opens the day through `dayTap`. */}
         <View
           ref={listRef}
           pointerEvents="box-only"

@@ -69,8 +69,10 @@ export interface PlanState {
 export type StepKind = 'walk' | 'run';
 
 export interface IntervalStep {
-  label: string;
-  detail?: string;
+  /** "Easy walk": the step's effort and kind. */
+  name: string;
+  /** Its length and heart-rate band, "5 min · 90–120 bpm"; the length alone without her heart-rate values. */
+  detail: string;
   kind: StepKind;
 }
 
@@ -92,7 +94,6 @@ export interface Workout {
   durationLabel: string;
   why: string;
   weather: { temp: string; summary: string; detail: string };
-  blocks: WorkoutBlock[];
 }
 
 export type SkipReason = 'not-up-to-it' | 'too-busy' | 'injury';
@@ -116,6 +117,8 @@ export interface PlanDay {
   isoDate?: string;
   /** A run she added that day, not done yet: tapping the day opens it in Workout Detail. */
   addedRunId?: string;
+  /** The done run outside the plan a rest day shows: tapping the day opens its activity page. */
+  doneExtraId?: string;
   /** Her strength day on a day with no run (the day stays a rest day for runs: no run can be moved onto it). */
   strength?: {
     title: string;
