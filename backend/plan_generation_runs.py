@@ -55,16 +55,26 @@ def fail_stale_runs(database: Database, table: str, user_id: str, now: datetime)
     )
 
 
-def start_run(database: Database, user_id: str, goal: dict, now: datetime) -> str | None:
-    """Record a new running build and return its id, or None when one is already running."""
+def start_run(database: Database, user_id: str, goal: dict, now: datetime, *, limits_exempt: bool) -> str | None:
+    """Record a new running build and return its id, or None when one is already running. Unless she's exempt, the
+    build claims its place in the same batch (`coach_limits`); raises `coach_limits.LimitReached`, nothing saved,
+    when a limit stops it."""
+    from backend import coach_limits  # here: it imports this file
+
     fail_stale_runs(database, "plan_generation_runs", user_id, now)
     run_id, stamp = str(uuid.uuid4()), utc_stamp(now)
-    rows = database.execute(  # no row back: another build won the one-running index
-        "INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
-        " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
-        (run_id, user_id, json.dumps(goal), stamp, stamp),
-    )
-    return rows[0]["id"] if rows else None
+    insert = ("INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
+              " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING",
+              (run_id, user_id, json.dumps(goal), stamp, stamp))
+    if limits_exempt:
+        rows = database.execute(insert[0] + " RETURNING id", insert[1])
+    else:
+        _, claim = coach_limits.claim_statement(user_id, "plan_build", now, job_table="plan_generation_runs",
+                                                job_id=run_id)
+        rows = coach_limits.save_with_claim(
+            database, [insert, claim, ("SELECT id FROM plan_generation_runs WHERE id = ?", (run_id,))],
+            user_id, "plan_build", now)
+    return rows[0]["id"] if rows else None  # no row back: another build won the one-running index
 
 
 def set_step(database: Database, run_id: str, step: str, now: datetime) -> None:

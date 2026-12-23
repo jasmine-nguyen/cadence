@@ -43,7 +43,8 @@ function serverErrorKind(status: number, code?: string): ServerErrorKind {
  * A server reply that isn't 2xx. 403 means the login isn't Jas's (`notAllowed`);
  * 409 'profile conflict' means her email belongs to another login (`profileConflict`).
  * `code` is the reply's `error` text when it had one, e.g. 'plan exists';
- * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row'.
+ * `rule` names the week rule a refused move breaks, e.g. 'three_in_a_row';
+ * `availableFrom` (YYYY-MM-DD) is when a usage limit's refusal lifts.
  */
 export class ServerError extends Error {
   readonly kind: ServerErrorKind;
@@ -52,6 +53,7 @@ export class ServerError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly rule?: string,
+    readonly availableFrom?: string,
   ) {
     const kind = serverErrorKind(status, code);
     super(SERVER_ERROR_MESSAGES[kind]);
@@ -99,28 +101,33 @@ async function serverFetch<T>(
   let res = await send(path, init, false);
   if (res.status === 401 && retryOn401) res = await send(path, init, true);
   if (!res.ok) {
-    const { error, rule } = await errorFields(res);
-    throw new ServerError(res.status, error, rule);
+    const { error, rule, availableFrom } = await errorFields(res);
+    throw new ServerError(res.status, error, rule, availableFrom);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
-/** The `error` and `rule` texts of a refused reply; none when the body isn't JSON (e.g. API Gateway's own errors). */
+/**
+ * The `error`, `rule` and `availableFrom` texts of a refused reply; none when the body isn't JSON (e.g. API
+ * Gateway's own errors).
+ */
 async function errorFields(
   res: Response,
-): Promise<{ error?: string; rule?: string }> {
+): Promise<{ error?: string; rule?: string; availableFrom?: string }> {
   const text = (v: unknown) => (typeof v === "string" ? v : undefined);
   try {
     const body = (await res.json()) as {
       code?: unknown;
       error?: unknown;
       rule?: unknown;
+      availableFrom?: unknown;
     } | null;
     // A refusal with a `code` (e.g. 'adjusted_tonight') names it there; others in `error`.
     return {
       error: text(body?.code) ?? text(body?.error),
       rule: text(body?.rule),
+      availableFrom: text(body?.availableFrom),
     };
   } catch {
     return {};

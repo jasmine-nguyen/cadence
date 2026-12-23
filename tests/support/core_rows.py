@@ -217,7 +217,8 @@ def busy_plan_refusals(database, user_id, plan_id, now):
     set_up just before its try."""
     builds = []
     return [
-        ("plan_building", lambda: builds.append(plan_generation_runs.start_run(database, user_id, {}, now))),
+        ("plan_building", lambda: builds.append(plan_generation_runs.start_run(database, user_id, {}, now,
+                                                                               limits_exempt=True))),
         ("check_in_running", lambda: (plan_generation_runs.finish_run(database, builds[0], "done", now),
                                       database.execute(*running_check_in_row(user_id, plan_id, now)))),
         ("pace_change_running", lambda: (database.execute("UPDATE check_ins SET status = 'done' WHERE user_id = ?",

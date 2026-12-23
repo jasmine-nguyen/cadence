@@ -14,7 +14,7 @@ import sqlite3
 import sys
 from datetime import datetime
 
-from backend import app_api, db, secrets
+from backend import app_api, coach_limits, db, secrets
 from backend.account_logins import AccountLoginsError, user_credentials
 from backend.db import TursoError
 from backend.secrets import SecretsError
@@ -200,7 +200,7 @@ def _invited_emails(email: str) -> frozenset[str]:
 
 def _read_invited_emails() -> frozenset[str]:
     """The secret's invite list (`CADENCE_INVITED_EMAILS`), parsed."""
-    return app_api.parse_invited_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
+    return coach_limits.parse_exempt_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
 
 
 class _LoginCheckError(Exception):

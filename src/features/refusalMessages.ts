@@ -3,6 +3,8 @@
  * same words wherever they come up. Each screen keeps its own map for the rest.
  * Alerts use the message only.
  */
+import { dayMonth } from '@/state/dates';
+
 export interface RefusalText {
   title: string;
   message: string;
@@ -40,11 +42,42 @@ const SHARED_MESSAGES_BY_CODE: Record<string, string> = {
   plan_changed: SHARED_REFUSALS.planChanged.message,
 };
 
-/** A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else `fallback`. */
+/** The usage limits, as `backend/coach_limits.py` sets them: keep the two in step. */
+export const LIMIT_NUMBERS = { planBuilds: 2, otherJobs: 4, rollingDays: 30 };
+
+/** A usage limit's refusal by its 409 `code`, given the day it lifts (e.g. "14 Jan"). */
+const LIMIT_REFUSALS: Record<string, (from: string) => RefusalText> = {
+  plan_build_limit: (from) => ({
+    title: 'Plan limit reached',
+    message: `You've built ${LIMIT_NUMBERS.planBuilds} plans in the last ${LIMIT_NUMBERS.rollingDays} days. You can build another from ${from}.`,
+  }),
+  coach_job_limit: (from) => ({
+    title: 'Coach limit reached',
+    message: `You've asked your coach for ${LIMIT_NUMBERS.otherJobs} changes in the last ${LIMIT_NUMBERS.rollingDays} days. You can ask again from ${from}.`,
+  }),
+  monthly_limit: (from) => ({
+    title: 'Monthly limit reached',
+    message: `Cadence has reached its limit for this month. Try again from ${from}.`,
+  }),
+};
+
+/** A usage limit's refusal (its 409 `code` and `availableFrom`, YYYY-MM-DD), or undefined for any other refusal. */
+export function limitRefusal(code: string | undefined, availableFrom: string | undefined): RefusalText | undefined {
+  const text = code ? LIMIT_REFUSALS[code] : undefined;
+  return text && availableFrom ? text(dayMonth(availableFrom)) : undefined;
+}
+
+/**
+ * A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else a usage limit's
+ * (with `availableFrom`), else `fallback`.
+ */
 export function refusalMessage(
   code: string | undefined,
   own: Record<string, string>,
   fallback: string,
+  availableFrom?: string,
 ): string {
-  return (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code])) || fallback;
+  return (
+    (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code] ?? limitRefusal(code, availableFrom)?.message)) || fallback
+  );
 }

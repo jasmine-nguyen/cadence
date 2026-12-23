@@ -24,7 +24,7 @@ const REFUSALS: Record<string, string> = {
   gym_not_connected: 'Connect your Gym Monster in Settings → Connected accounts first.',
 };
 
-/** Why the server refused a strength days change (its 409 `code`), in plain words. */
-export function strengthRefusalMessage(code: string | undefined): string {
-  return refusalMessage(code, REFUSALS, "Your strength days can't be changed right now.");
+/** Why the server refused a strength days change (its 409 `code`, and `availableFrom` for a usage limit). */
+export function strengthRefusalMessage(code: string | undefined, availableFrom?: string): string {
+  return refusalMessage(code, REFUSALS, "Your strength days can't be changed right now.", availableFrom);
 }

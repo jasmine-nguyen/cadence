@@ -16,6 +16,7 @@ import type { OnboardingState } from '@/state/types';
 import { RUNS_ON_THEIR_WAY } from '@/state/watchSync';
 import { DEFAULT_STRENGTH_SESSION_MINUTES } from '@/state/weeklySplit';
 import { usePolling } from '@/features/usePolling';
+import { limitRefusal, type RefusalText } from '@/features/refusalMessages';
 
 const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncing'];
 
@@ -123,7 +124,8 @@ export type PlanGenerationState =
   | 'planExists'
   | 'accountsMissing'
   | 'checkInRunning'
-  | 'paceChangeRunning';
+  | 'paceChangeRunning'
+  | 'limitReached';
 
 /**
  * Starts building her plan once, then follows the build every 2s until it's done or failed.
@@ -136,6 +138,8 @@ export function usePlanGeneration(runsOnly = false) {
   const [step, setStep] = useState<PlanGenerationStep>('analysing');
   // Failed because the server couldn't be reached (offline, a 5xx), not because the build failed.
   const [unreachable, setUnreachable] = useState(false);
+  // Why a usage limit refused the build, with the day it lifts ('limitReached').
+  const [limit, setLimit] = useState<RefusalText>();
   const mounted = useRef(true);
 
   const refused = useCallback(
@@ -168,7 +172,10 @@ export function usePlanGeneration(runsOnly = false) {
         setState('accountsMissing');
       else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
       else if (e instanceof ServerError && e.code === 'pace change running') setState('paceChangeRunning');
-      else await refused(e);
+      else if (e instanceof ServerError && e.status === 409 && limitRefusal(e.code, e.availableFrom)) {
+        setLimit(limitRefusal(e.code, e.availableFrom));
+        setState('limitReached');
+      } else await refused(e);
     }
   }, [onboarding, runsOnly, refused, setOnboarding]);
 
@@ -192,5 +199,5 @@ export function usePlanGeneration(runsOnly = false) {
     refused,
   );
 
-  return { state, step, unreachable, retry: start };
+  return { state, step, unreachable, limit, retry: start };
 }

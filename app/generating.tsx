@@ -84,7 +84,7 @@ export default function Generating() {
   const { onboarding, activateNewPlan, loadToday } = useStore();
   // Set by onboarding step 4 when Speediance isn't connected: the build asks for no strength days.
   const { runsOnly } = useLocalSearchParams<{ runsOnly?: string }>();
-  const { state, step, unreachable, retry } = usePlanGeneration(runsOnly === '1');
+  const { state, step, unreachable, limit, retry } = usePlanGeneration(runsOnly === '1');
   const goal = onboarding.goal.type ?? '5k';
   const runDays = onboarding.goal.runDaysPerWeek ?? 4;
   const steps = planChecklist(runDays);
@@ -120,7 +120,8 @@ export default function Generating() {
     state === 'planExists' ||
     state === 'accountsMissing' ||
     state === 'checkInRunning' ||
-    state === 'paceChangeRunning'
+    state === 'paceChangeRunning' ||
+    state === 'limitReached'
   ) {
     return (
       <Screen>
@@ -133,6 +134,8 @@ export default function Generating() {
                   message: 'Cadence builds one plan at a time. Your current plan is on Today.',
                   action: { label: 'Go to Today', onPress: () => void openToday() },
                 }
+              : state === 'limitReached' && limit
+              ? { ...limit, action: { label: 'Go to Today', onPress: () => void openToday() } }
               : state === 'checkInRunning' || state === 'paceChangeRunning'
               ? {
                   ...SHARED_REFUSALS[state],

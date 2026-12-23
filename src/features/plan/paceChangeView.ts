@@ -29,7 +29,7 @@ const REFUSALS: Record<string, string> = {
   no_weeks_ahead: 'Your plan has no runs left after this week to re-plan.',
 };
 
-/** Why the server refused a pace change (its 409 `code`), in plain words. */
-export function paceRefusalMessage(code: string | undefined): string {
-  return refusalMessage(code, REFUSALS, "Your plan's pace can't be changed right now.");
+/** Why the server refused a pace change (its 409 `code`, and `availableFrom` for a usage limit), in plain words. */
+export function paceRefusalMessage(code: string | undefined, availableFrom?: string): string {
+  return refusalMessage(code, REFUSALS, "Your plan's pace can't be changed right now.", availableFrom);
 }

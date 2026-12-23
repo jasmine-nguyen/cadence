@@ -688,7 +688,7 @@ def test_run_generation_steps_through_the_build_and_records_how_it_ended(
     user_id = _seed_user(database)
     store_login(database, user_id, "coros", STORED_COROS)
     goal = sample_goal(injuries=["left knee"], age=34, health_conditions=["asthma"])
-    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc), limits_exempt=True)
     if already_failed:
         plan_generation_runs.finish_run(database, run_id, "failed", datetime.now(timezone.utc))
 
@@ -768,7 +768,7 @@ def test_me_and_today_say_the_watch_sync_is_pending_from_done_until_the_builds_s
     assert handle_request(database, "GET", "/me", login_claims(user_id, email), None, invited).status == 200
     store_login(database, user_id, "coros", STORED_COROS)
     monkeypatch.setattr(plan_generation, "datetime", frozen_datetime(built_at))
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), built_at)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), built_at, limits_exempt=True)
     during_sync = []
 
     def fake_sync(*args, **kwargs):
@@ -799,7 +799,7 @@ def test_run_generation_asks_nothing_for_a_build_started_more_than_16_minutes_ag
     database = backend_db[0]
     user_id = _seed_user(database)
     started = datetime.now(timezone.utc) - plan_generation_runs.STALE_AFTER - timedelta(minutes=1)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), started)
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), started, limits_exempt=True)
     client = FakeClient(text=json.dumps(sample_plan()))
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
@@ -815,7 +815,8 @@ def test_run_generation_delivered_twice_asks_the_coach_once(backend_db, monkeypa
     database = backend_db[0]
     user_id = _seed_user(database)
     store_login(database, user_id, "coros", STORED_COROS)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
 
     secret = dict(CREDS, **KEY_SECRETS)
@@ -840,7 +841,8 @@ def test_run_generation_whose_stored_login_cant_be_read_ends_failed_before_askin
     database = backend_db[0]
     user_id = _seed_user(database)
     store_login(database, user_id, "coros", STORED_COROS)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     client = FakeClient(text=json.dumps(sample_plan()))
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
@@ -951,7 +953,7 @@ def test_run_generation_retries_a_habit_plan_that_rises_too_fast_and_saves_only_
     database = backend_db[0]
     user_id = _seed_user(database)
     goal = sample_goal(progression="habit", max_run_min=45)
-    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc), limits_exempt=True)
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
     client = FakeClient(texts=[json.dumps(sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2)),
                                json.dumps(sample_plan(run_minutes=second_reply))])
@@ -982,7 +984,8 @@ def test_run_generation_refuses_a_plan_that_appeared_after_the_build_started(bac
 
     database = backend_db[0]
     user_id = _seed_user(database)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     plan_id = new_id()
     database.batch([plan_row(plan_id, user_id)])
     client = FakeClient(text=json.dumps(sample_plan()))
@@ -1019,7 +1022,7 @@ def test_run_generation_saves_each_strength_day_with_its_focus_and_one_coach_wor
     user_id = _seed_user(database)
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime.now(timezone.utc))
     goal = sample_goal(strength_days=1, injuries=["left knee"], age=34, health_conditions=["asthma"])
-    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc), limits_exempt=True)
     client = FakeClient(texts=[json.dumps(_plan_with_upper_core_days()), strength_reply])
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
 
@@ -1354,7 +1357,8 @@ def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_t
 
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     client = FakeClient(text=json.dumps(plan_with_strength("2026-11-24", "Upper body and core")))
     synced = []
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: synced.append(args[2]))
@@ -1406,7 +1410,8 @@ def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_plann
         "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, status, created_at)"
         " VALUES (?, ?, ?, '2026-11-24', 'upper_core', 'Upper body and core', 'planned', '2026-11-01T00:00:00')",
         (new_id(), user_id, old_plan))])
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     client = FakeClient(text=json.dumps(plan_with_strength("2026-11-24", "Upper body and core")))
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
@@ -1433,7 +1438,8 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
     plan = _plan_with_a_leg_and_an_upper_core_day()
     # The plan reply itself is tested above; here it's taken as checked so both foci reach the strength coach.
     monkeypatch.setattr(plan_generation, "generate_plan", lambda *args, **kwargs: {"ok": True, "plan": plan})
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     steps, written_at_sync, status_at_strength = [], [], []
     set_step = plan_generation_runs.set_step
     monkeypatch.setattr(plan_generation_runs, "set_step",
@@ -1479,7 +1485,8 @@ def test_run_generation_gives_the_strength_calls_only_what_is_left_of_the_plan_c
 
     monkeypatch.setattr(plan_generation, "generate_plan", slow_plan_call)
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=2), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     client = _FocusClient()
 
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
@@ -1501,7 +1508,8 @@ def test_run_generation_syncs_the_watch_from_the_plans_first_day_when_built_past
 
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     synced = []
     monkeypatch.setattr(plan_generation, "sync_calendar",
                         lambda database, creds, sync_user, today, *args, **kwargs: synced.append(today))
@@ -1608,7 +1616,8 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
         rows.append(strength_workout_row(user_id, old_plan, day=day, status=status) if kind == "strength"
                     else workout_row(user_id, plan_id, day=day, status=status))
     database.batch(rows)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: None)
     client = FakeClient(text=json.dumps(plan))
 
@@ -1653,7 +1662,8 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
         monkeypatch.setattr(CorosSession, "list_activities", coros_down)
     else:
         coros_fake.add_activity((built_on - melbourne_today()).days, sport_type=today_activity)
-    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc))
+    run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
+                                            limits_exempt=True)
     client = FakeClient(text=json.dumps(sample_plan()))
 
     plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), run_id, built_on, client=client)
@@ -1746,7 +1756,8 @@ def _start_replacing_build(database, old_plan_rows, old_plan, old_status):
     store_login(database, user_id, "coros", STORED_COROS)
     database.batch(old_plan_rows(user_id))
     goal = dict(sample_goal(), replaces_plan={"id": old_plan, "status": old_status})
-    return user_id, plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc))
+    return user_id, plan_generation_runs.start_run(database, user_id, goal, datetime.now(timezone.utc),
+                                                   limits_exempt=True)
 
 
 def _set_plan_status(status):

@@ -1,0 +1,17 @@
+"""Usage-limit setup shared by the coach jobs' start tests: places already taken in `coach_usage`, and a read of them."""
+
+from datetime import datetime, timedelta
+
+from backend import coach_limits
+
+
+def take_places(database, user_id: str, kinds, now: datetime) -> None:
+    """Claim one place per kind for her, one day apart, ending the day before `now` (all within the 30 days)."""
+    for days_back, kind in enumerate(kinds, start=1):
+        database.batch([coach_limits.claim_statement(user_id, kind, now - timedelta(days=days_back))[1]])
+
+
+def usage_kinds(database, user_id: str) -> list[tuple[str, str | None]]:
+    """Her claimed places as (kind, job_id), oldest first."""
+    return [(row["kind"], row["job_id"]) for row in database.execute(
+        "SELECT kind, job_id FROM coach_usage WHERE user_id = ? ORDER BY created_at", (user_id,))]

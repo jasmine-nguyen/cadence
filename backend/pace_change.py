@@ -19,7 +19,7 @@ import json
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from backend import plan_generation_runs
+from backend import coach_limits, plan_generation_runs
 from backend.db import Database
 from backend.plan_generation_runs import fail_stale_runs, utc_stamp
 from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_day, read_coach_state
@@ -66,11 +66,13 @@ def pace_change_running(database: Database, user_id: str, now: datetime) -> bool
 
 
 def start_pace_change(database: Database, user_id: str, progression: str, max_run_min: int | None,
-                      now: datetime) -> tuple[str | None, str | None]:
+                      now: datetime, *, limits_exempt: bool) -> tuple[str | None, str | None]:
     """Record a running pace change for the worker: (id, None), or (None, refusal) with nothing saved. Refusals:
     'pace_change_running', 'no_active_plan' (none, or paused), 'unchanged' (the plan's own pace and cap),
     'adjusted_tonight' (the plan already changed since Melbourne midnight), 'plan_building', 'check_in_running' and
-    'no_weeks_ahead' (no planned run from next Monday). `progression` and `max_run_min` are checked by the caller."""
+    'no_weeks_ahead' (no planned run from next Monday). `progression` and `max_run_min` are checked by the caller.
+    Unless she's exempt, it claims its place in the same batch, last; raises `coach_limits.LimitReached`, nothing
+    saved, when a limit stops it."""
     from backend.plan_adjustment import adjusted_tonight  # here: it loads COROS and Claude code
 
     fail_stale_runs(database, "pace_changes", user_id, now)  # frees the one-running index for a new start
@@ -91,12 +93,19 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
             "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
             " LIMIT 1", (user_id, plan["id"], replan_from.isoformat())):
         return None, "no_weeks_ahead"
-    stamp = utc_stamp(now)
-    rows = database.execute(  # no row back: another start won the one-running index
+    stamp, pace_change_id = utc_stamp(now), str(uuid.uuid4())
+    statements = [(
         "INSERT INTO pace_changes (id, user_id, plan_id, status, progression, max_run_min, created_at, updated_at)"
-        " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
-        (str(uuid.uuid4()), user_id, plan["id"], progression, max_run_min, stamp, stamp))
-    return (rows[0]["id"], None) if rows else (None, "pace_change_running")
+        " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        (pace_change_id, user_id, plan["id"], progression, max_run_min, stamp, stamp))]
+    if not limits_exempt:
+        statements.append(coach_limits.claim_statement(user_id, "pace_change", now, job_table="pace_changes",
+                                                       job_id=pace_change_id)[1])
+    statements.append(("SELECT id FROM pace_changes WHERE id = ?", (pace_change_id,)))
+    # No row back: another start won the one-running index
+    saved = (database.batch(statements) if limits_exempt
+             else coach_limits.save_with_claim(database, statements, user_id, "pace_change", now))
+    return (pace_change_id, None) if saved else (None, "pace_change_running")
 
 
 def latest_pace_change(database: Database, user_id: str, now: datetime) -> dict | None:

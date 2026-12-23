@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from backend import app_api, db, plan_generation_runs, workout_detail
+from backend import app_api, coach_limits, db, plan_generation_runs, workout_detail
 from backend.account_logins import user_credentials
 from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps, easy_distance_steps, read_heart_rate
@@ -48,9 +48,9 @@ def test_any_invited_verified_login_gets_its_own_profile_on_first_visit_and_stra
     db.apply_migrations(database)
     partner_email = "partner@example.test"
     # The secret's list: comma-separated, any case, stray spaces and blanks.
-    invited = app_api.parse_invited_emails(" JAS@example.test, ,Partner@Example.Test ,")
+    invited = coach_limits.parse_exempt_emails(" JAS@example.test, ,Partner@Example.Test ,")
     assert invited == frozenset({JAS_EMAIL, partner_email})
-    assert app_api.parse_invited_emails("") == frozenset()
+    assert coach_limits.parse_exempt_emails("") == frozenset()
     sub = new_id()
 
     refused = [
@@ -3050,7 +3050,8 @@ def test_a_check_in_and_a_plan_build_never_run_at_the_same_time(backend_db, monk
         return handle_request(database, method, path, _claims(sub), body, INVITED,
                               start_plan_generation=started.append, start_check_in=started.append)
 
-    build_id = plan_generation_runs.start_run(database, sub, {}, datetime(2026, 11, 25, 0, 59, tzinfo=timezone.utc))
+    build_id = plan_generation_runs.start_run(database, sub, {}, datetime(2026, 11, 25, 0, 59, tzinfo=timezone.utc),
+                                              limits_exempt=True)
     refused = call("POST", CHECK_IN, {"reason": "busy"})
     assert (refused.status, refused.body["code"], started) == (409, "plan_building", [])
 
@@ -3729,7 +3730,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     assert started == []
     store_login(database, sub, "speediance", STORED_SPEEDIANCE)
 
-    build_id = plan_generation_runs.start_run(database, sub, {}, monday_10am)
+    build_id = plan_generation_runs.start_run(database, sub, {}, monday_10am, limits_exempt=True)
     building = call({"strengthDays": 1})
     assert (building.status, building.body) == (409, {"error": "can't change strength days", "code": "plan_building"})
     plan_generation_runs.finish_run(database, build_id, "done", monday_10am)
