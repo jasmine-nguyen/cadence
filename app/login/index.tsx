@@ -7,7 +7,7 @@ import { AuthError, forgotPassword, resendCode, WRONG_CREDENTIALS } from '@/auth
 import { useAuthStep } from '@/auth/useAuthStep';
 import { useStore } from '@/state/store';
 
-/** Login: email + password against the Cognito login (invited people create their own account). */
+/** Login: email + password against the Cognito login (anyone creates their own account). */
 export default function Login() {
   const router = useRouter();
   const { logIn } = useStore();

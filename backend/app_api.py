@@ -1,8 +1,8 @@
 """The app's server addresses: one function per address, listed in `ROUTES`. No AWS knowledge.
 
 `handle_request` checks the login, then calls the route. The user always comes from the
-login's `sub`, never from the request. Only a verified email on the invite list is served, so a
-stranger's login never creates a row; an invited login's first `/me` creates its own.
+login's `sub`, never from the request. Any login with a verified email is served (sign-up is open);
+its first `/me` creates its own row. An unverified one is refused and never creates a row.
 
 To add an address: write `def get_thing(database, request) -> Response`, add one line to
 `ROUTES` (e.g. `"GET /workouts/{id}": get_workout`; `{id}` lands in `request.path_params`),
@@ -935,7 +935,7 @@ def _match(method: str, path: str) -> tuple[Handler, dict[str, str]] | None:
 
 
 def handle_request(
-    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, invited_emails: frozenset[str],
+    database: Database, method: str, path: str, claims: dict[str, Any], body: Any, exempt_emails: frozenset[str],
     start_plan_generation: Callable[[str], None] = _no_plan_generation_starter,
     start_check_in: Callable[[str], None] = _no_check_in_starter,
     check_login: Callable[[str, dict], None] = _no_login_checker,
@@ -951,7 +951,7 @@ def handle_request(
     if not user_id:
         return Response(401, {"error": "not logged in"})
     email = str(claims.get("email") or "")
-    if email.lower() not in invited_emails or str(claims.get("email_verified")).lower() != "true":
+    if str(claims.get("email_verified")).lower() != "true":
         return Response(403, {"error": "not allowed"})
     matched = _match(method.upper(), path)
     if matched is None:
@@ -959,4 +959,4 @@ def handle_request(
     route, params = matched
     return route(database, Request(method.upper(), path, user_id, email, body, params, start_plan_generation,
                                    start_check_in, check_login, creds_key, start_strength_fill, start_pace_change,
-                                   limits_exempt=coach_limits.is_exempt(email, invited_emails)))
+                                   limits_exempt=coach_limits.is_exempt(email, exempt_emails)))

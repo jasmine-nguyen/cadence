@@ -6,7 +6,7 @@ locals {
   api_name = "cadence-api"
 }
 
-# --- Login: email + password; invited emails only, checked by the pre-sign-up trigger ---
+# --- Login: email + password; open sign-up, the emailed code proves the email ---
 
 resource "aws_cognito_user_pool" "app" {
   name                     = "cadence"

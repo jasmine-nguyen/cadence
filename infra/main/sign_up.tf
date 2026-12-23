@@ -1,5 +1,6 @@
-# The login's pre-sign-up trigger (backend.handler.pre_sign_up_handler): refuses any email not in the secret's
-# CADENCE_INVITED_EMAILS before Cognito sends a code. Same zip, its own handler. Logs the outcome only.
+# The login's pre-sign-up trigger (backend.handler.pre_sign_up_handler): a pass-through now that sign-up is open,
+# kept so the release is safe in either order (code or Terraform first). Same zip, its own handler. Logs the outcome
+# only.
 
 locals {
   sign_up_name = "cadence-sign-up"
@@ -10,7 +11,7 @@ resource "aws_cloudwatch_log_group" "sign_up" {
   retention_in_days = 30
 }
 
-# --- Role: its own logs, read the one secret --------------------------------------------------
+# --- Role: its own logs only ------------------------------------------------------------------
 
 resource "aws_iam_role" "sign_up" {
   name               = local.sign_up_name
@@ -21,11 +22,6 @@ data "aws_iam_policy_document" "sign_up" {
   statement {
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.sign_up.arn}:*"]
-  }
-
-  statement {
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.cadence.arn]
   }
 }
 
