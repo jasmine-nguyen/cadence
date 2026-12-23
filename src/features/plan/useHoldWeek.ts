@@ -14,7 +14,7 @@ export function useHoldWeek(onChanged: () => void, setNote: (note: string) => vo
   const hold = async () => {
     await run(
       async () => setNote(holdWeekNote(await holdNextWeek())),
-      (refusal) => holdWeekRefusalMessage(refusal.code),
+      holdWeekRefusalMessage,
       "Couldn't hold next week. Try again.",
     );
   };

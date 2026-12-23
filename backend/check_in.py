@@ -111,8 +111,8 @@ def start_check_in(database: Database, user_id: str, reason: str, now: datetime,
         return None, code
     check_in_id, insert = _insert_statement(user_id, plan["id"], "running", reason, missed, now)
     # Not saved: another start won the one-running index
-    saved = plan_generation_runs.save_job_start(database, insert, "check_ins", check_in_id, user_id, "check_in", now,
-                                        limits_exempt=limits_exempt)
+    saved = plan_generation_runs.save_job_start(database, insert, "check_ins", check_in_id, user_id, now,
+                                                limits_exempt=limits_exempt)
     return (check_in_id, None) if saved else (None, "running")
 
 
@@ -133,11 +133,6 @@ def latest_check_in(database: Database, user_id: str, now: datetime) -> dict | N
         return None
     summary = json.loads(rows[0]["summary_json"]) if rows[0]["summary_json"] else {}
     return {"status": rows[0]["status"], **summary}
-
-
-def finish_check_in(database: Database, check_in_id: str, status: str, now: datetime) -> None:
-    """End a running check-in; one already ended (e.g. marked stale) is left as it is."""
-    plan_generation_runs.finish_job(database, "check_ins", check_in_id, status, now)
 
 
 def _coming_week_runs(database: Database, user_id: str, plan_id: str, today: date) -> dict:

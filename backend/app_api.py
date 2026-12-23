@@ -424,8 +424,7 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
             print(f"strength fill: couldn't start ({type(error).__name__}); --strength-only fills the days",
                   file=sys.stderr)
             pending = False
-            if claim_id:  # the coach was never asked: her place goes back
-                coach_limits.release_claim(database, claim_id)
+            coach_limits.release_claim(database, claim_id)  # the coach was never asked: her place goes back
     return Response(200, {"strengthDaysPerWeek": count, "strengthSessionMinutes": minutes,
                           "strengthChange": {**change, "exercisesPending": pending}})
 

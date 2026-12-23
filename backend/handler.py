@@ -188,12 +188,6 @@ def _start_strength_fill(plan_id: str) -> None:
     _start_worker({"strength_fill_plan_id": plan_id})
 
 
-def _exempt_emails() -> frozenset[str]:
-    """The people exempt from the usage limits (`CADENCE_INVITED_EMAILS`), parsed from the saved secret: an edit
-    applies from the next fresh read (a cold start, or after a 503)."""
-    return coach_limits.parse_exempt_emails(secrets.get_secrets().get("CADENCE_INVITED_EMAILS", ""))
-
-
 class _LoginCheckError(Exception):
     """A live login check failed; `kind` is refused, timeout or unavailable. Fixed text only."""
 
@@ -251,7 +245,6 @@ def api_handler(event, context):
             return _response(400, {"error": "bad request body"})
 
     try:
-        exempt_emails = _exempt_emails()
         secrets_ = secrets.get_secrets()
         response = app_api.handle_request(
             db.connect(secrets_),
@@ -259,7 +252,7 @@ def api_handler(event, context):
             event.get("rawPath", ""),
             claims,
             body,
-            exempt_emails=exempt_emails,
+            exempt_emails=coach_limits.exempt_emails(secrets_),  # an edit applies from the next fresh read
             start_plan_generation=_start_plan_generation,
             start_check_in=_start_check_in,
             check_login=_check_login,

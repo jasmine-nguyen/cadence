@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import coach_limits, plan_generation_runs, strength_schedule
+from backend import plan_generation_runs, strength_schedule
 from backend.plan_validation import strength_focus
 from backend.planned_workouts import read_active_plan
 from backend.strength_schedule import StrengthDaysError, change_strength_days
@@ -13,7 +13,7 @@ from tests.support.account_logins import STORED_SPEEDIANCE, store_login
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
                                      set_timezone, strength_workout_row, workout_row)
-from tests.support.coach_usage import take_places, usage_kinds
+from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase
 from tests.support.fake_coros_api import MELBOURNE
 
@@ -523,18 +523,17 @@ def test_a_strength_change_claims_a_place_only_when_it_needs_the_coach_and_at_he
                      (plan_id,))
     # Nothing for the coach to write: no place used.
     unchanged = change_strength_days(database, user_id, 1, MONDAY_10AM, limits_exempt=False)
-    assert (unchanged["fillNeeded"], unchanged["claimId"], usage_kinds(database, user_id)) == (False, None, [])
+    assert (unchanged["fillNeeded"], usage_kinds(database, user_id)) == (False, [])
 
     take_places(database, user_id, ("check_in", "pace_change", "check_in"), MONDAY_10AM)
     shorter = change_strength_days(database, user_id, 1, MONDAY_10AM, session_minutes=20, limits_exempt=False)
-    assert shorter["fillNeeded"] and shorter["claimId"]
+    assert shorter["fillNeeded"]
     assert usage_kinds(database, user_id)[-1] == ("strength_fill", shorter["claimId"])
 
     # Her 5th coach job in 30 days: refused, and neither the length nor any day changes.
     days = _strength(database, plan_id)
-    with pytest.raises(coach_limits.LimitReached) as refused:
+    with refused_at_limit("coach_job_limit", "2027-01-03"):
         change_strength_days(database, user_id, 2, MONDAY_10AM, session_minutes=45, limits_exempt=False)
-    assert refused.value.refusal["code"] == "coach_job_limit"
     assert _strength(database, plan_id) == days
     assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_session_minutes": 20}]

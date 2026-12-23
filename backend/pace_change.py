@@ -100,8 +100,8 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
         " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING",
         (pace_change_id, user_id, plan["id"], progression, max_run_min, stamp, stamp))
     # Not saved: another start won the one-running index
-    saved = plan_generation_runs.save_job_start(database, insert, "pace_changes", pace_change_id, user_id, "pace_change",
-                                        now, limits_exempt=limits_exempt)
+    saved = plan_generation_runs.save_job_start(database, insert, "pace_changes", pace_change_id, user_id, now,
+                                                limits_exempt=limits_exempt)
     return (pace_change_id, None) if saved else (None, "pace_change_running")
 
 
@@ -119,11 +119,6 @@ def latest_pace_change(database: Database, user_id: str, now: datetime) -> dict 
     summary = json.loads(row["summary_json"]) if row["summary_json"] else {}
     return {"id": row["id"], "status": row["status"], "progression": row["progression"],
             "maxRunMin": row["max_run_min"], **summary}
-
-
-def finish_pace_change(database: Database, pace_change_id: str, status: str, now: datetime) -> None:
-    """End a running pace change; one already ended (e.g. marked stale) is left as it is."""
-    plan_generation_runs.finish_job(database, "pace_changes", pace_change_id, status, now)
 
 
 def build_pace_situation(database: Database, user_id: str, plan: dict, today: date, progression: str,

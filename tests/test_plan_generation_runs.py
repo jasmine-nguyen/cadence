@@ -4,10 +4,8 @@ reads are covered through `POST`/`GET /plan/generate` in tests/test_app_api.py; 
 
 from datetime import datetime, timedelta, timezone
 
-import pytest
-
-from backend import coach_limits, db, plan_generation_runs
-from tests.support.coach_usage import take_places, usage_kinds
+from backend import db, plan_generation_runs
+from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.core_rows import new_id, new_user, plan_row, user_row
 from tests.support.database import CountingDatabase
 from tests.support.plan_goals import sample_goal
@@ -154,7 +152,6 @@ def test_a_build_claims_her_place_as_it_starts_and_her_third_in_30_days_is_refus
     assert usage_kinds(database, user_id) == [("plan_build", earlier), ("plan_build", run_id)]
 
     plan_generation_runs.finish_run(database, run_id, "failed", STARTED)
-    with pytest.raises(coach_limits.LimitReached) as refused:
+    with refused_at_limit("plan_build_limit", "2026-12-29"):
         plan_generation_runs.start_run(database, user_id, sample_goal(), STARTED, limits_exempt=False)
-    assert (refused.value.refusal["code"], refused.value.refusal["availableFrom"]) == ("plan_build_limit", "2026-12-29")
     assert database.execute("SELECT id FROM plan_generation_runs") == [{"id": run_id}]

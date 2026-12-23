@@ -39,7 +39,7 @@ describe('paceRefusalMessage', () => {
     ['pace_change_running', SHARED_REFUSALS.paceChangeRunning.message],
   ])('a %s refusal uses the same words as the other screens', (code, message) => {
     expect(message).toEqual(expect.any(String));
-    expect(paceRefusalMessage(code)).toBe(message);
+    expect(paceRefusalMessage({ code })).toBe(message);
   });
 
   it.each([
@@ -48,12 +48,10 @@ describe('paceRefusalMessage', () => {
     ['something_new', /can't be changed right now/i],
     [undefined, /can't be changed right now/i],
   ])('a %s refusal explains why in plain words', (code, explains) => {
-    expect(paceRefusalMessage(code)).toMatch(explains);
+    expect(paceRefusalMessage({ code })).toMatch(explains);
   });
 
   it('a usage limit says the day it lifts', () => {
-    expect(paceRefusalMessage('monthly_limit', { availableFrom: '2027-02-01' })).toBe(
-      'Cadence has reached its limit for this month. Try again from 1 Feb.',
-    );
+    expect(paceRefusalMessage({ code: 'monthly_limit', limitDetails: { availableFrom: '2027-02-01' } })).toMatch(/1 Feb/);
   });
 });

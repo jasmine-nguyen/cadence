@@ -1,5 +1,5 @@
 import type { PaceChangeReply, PaceEstimate } from '@/api/server';
-import { LimitDetails, refusalMessage } from '@/features/refusalMessages';
+import { refusalMessage, type Refusal } from '@/features/refusalMessages';
 import { weekdayDayMonth } from '@/state/dates';
 import { planPaceLine } from '@/state/planProgression';
 
@@ -29,7 +29,7 @@ const REFUSALS: Record<string, string> = {
   no_weeks_ahead: 'Your plan has no runs left after this week to re-plan.',
 };
 
-/** Why the server refused a pace change (its 409 `code`, and `limitDetails` for a usage limit), in plain words. */
-export function paceRefusalMessage(code: string | undefined, limitDetails?: LimitDetails): string {
-  return refusalMessage(code, REFUSALS, "Your plan's pace can't be changed right now.", limitDetails);
+/** Why the server refused a pace change (its 409), in plain words. */
+export function paceRefusalMessage(refusal: Refusal): string {
+  return refusalMessage(refusal, REFUSALS, "Your plan's pace can't be changed right now.");
 }

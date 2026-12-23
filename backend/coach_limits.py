@@ -36,19 +36,20 @@ class LimitReached(Exception):
         self.refusal = refusal
 
 
-def parse_exempt_emails(raw: str | None) -> frozenset[str]:
-    """The secret's comma-separated list of people exempt from the limits, lowercased, blanks dropped (empty or
-    missing: nobody)."""
-    return frozenset(email for part in (raw or "").split(",") if (email := part.strip().lower()))
+def exempt_emails(secrets: dict) -> frozenset[str]:
+    """The people exempt from the limits: the secret's comma-separated `CADENCE_INVITED_EMAILS`, lowercased, blanks
+    dropped (empty or missing: nobody)."""
+    listed = secrets.get("CADENCE_INVITED_EMAILS") or ""
+    return frozenset(email for part in listed.split(",") if (email := part.strip().lower()))
 
 
-def is_exempt(email: str, exempt_emails: frozenset[str]) -> bool:
-    return bool(email) and email.lower() in exempt_emails
+def is_exempt(email: str, exempt: frozenset[str]) -> bool:
+    return email.lower() in exempt
 
 
-def usage_month(now: datetime) -> str:
-    """The Melbourne calendar month (YYYY-MM) at `now`."""
-    return local_today(None, now).strftime("%Y-%m")
+def month_start(now: datetime) -> str:
+    """The first moment of the Melbourne calendar month at `now`: jobs from then on count towards the shared cap."""
+    return utc_stamp(local_midnight(None, local_today(None, now).replace(day=1)))
 
 
 def _window_start(now: datetime) -> str:
@@ -57,8 +58,10 @@ def _window_start(now: datetime) -> str:
     return utc_stamp(local_midnight(None, local_today(None, now) - timedelta(days=ROLLING_DAYS - 1)))
 
 
-def _in_list(values) -> str:
-    return ", ".join("?" * len(values))
+def _counted_where(user_id: str, kinds: tuple[str, ...], now: datetime) -> tuple[str, tuple]:
+    """The WHERE (with its args) for her jobs that count towards a personal limit at `now`."""
+    marks = ", ".join("?" * len(kinds))
+    return f"user_id = ? AND kind IN ({marks}) AND created_at >= ?", (user_id, *kinds, _window_start(now))
 
 
 def _holds_night_sql(user_id: str, night: str) -> tuple[str, tuple]:
@@ -66,20 +69,19 @@ def _holds_night_sql(user_id: str, night: str) -> tuple[str, tuple]:
     return "SELECT 1 FROM coach_usage WHERE user_id = ? AND kind = 'sunday_review' AND night = ?", (user_id, night)
 
 
-def claim_statement(user_id: str, kind: str, now: datetime, *, usage_id: str | None = None,
-                    when_sql: str | None = None, when_args: tuple = (),
-                    night: str | None = None) -> tuple[str, tuple[str, tuple]]:
-    """(the claim's id, its INSERT) for a start's batch. It writes nothing when `when_sql` is false or when her Sunday
-    review on `night` already has its claim. A job's claim takes the job's id (`usage_id`), so `release_claim(job_id)`
-    frees it. When a limit is reached it writes `allowed` NULL, which fails the batch: nothing in it is saved."""
-    usage_id = usage_id or str(uuid.uuid4())
-    month = usage_month(now)
-    allowed_sql, allowed_args = "(SELECT COUNT(*) FROM coach_usage WHERE month = ?) < ?", [month, MONTHLY_CAP]
+def claim_statement(usage_id: str, user_id: str, kind: str, now: datetime, *, when_sql: str | None = None,
+                    when_args: tuple = (), night: str | None = None) -> tuple[str, tuple]:
+    """The INSERT that claims a place, for a start's batch. It writes nothing when `when_sql` is false or when her
+    Sunday review on `night` already has its claim. A job's claim takes the job's id (`usage_id`), so
+    `release_claim(job_id)` frees it. When a limit is reached it writes `allowed` NULL, which fails the batch: nothing
+    in it is saved."""
+    allowed_sql = "(SELECT COUNT(*) FROM coach_usage WHERE created_at >= ?) < ?"
+    allowed_args = [month_start(now), MONTHLY_CAP]
     if personal := _PERSONAL_LIMITS[kind]:
         kinds, limit, _ = personal
-        allowed_sql += (f" AND (SELECT COUNT(*) FROM coach_usage WHERE user_id = ? AND kind IN ({_in_list(kinds)})"
-                        " AND created_at >= ?) < ?")
-        allowed_args += [user_id, *kinds, _window_start(now), limit]
+        counted_sql, counted_args = _counted_where(user_id, kinds, now)
+        allowed_sql += f" AND (SELECT COUNT(*) FROM coach_usage WHERE {counted_sql}) < ?"
+        allowed_args += [*counted_args, limit]
     where, where_args = ["1"], []
     if night is not None:
         holds_sql, holds_args = _holds_night_sql(user_id, night)
@@ -88,10 +90,9 @@ def claim_statement(user_id: str, kind: str, now: datetime, *, usage_id: str | N
     if when_sql is not None:
         where.append(f"({when_sql})")
         where_args += when_args
-    sql = ("INSERT INTO coach_usage (id, user_id, kind, month, night, allowed, created_at)"
-           f" SELECT ?, ?, ?, ?, ?, CASE WHEN {allowed_sql} THEN 1 END, ? WHERE {' AND '.join(where)}"
-           " ON CONFLICT DO NOTHING")
-    return usage_id, (sql, (usage_id, user_id, kind, month, night, *allowed_args, utc_stamp(now), *where_args))
+    sql = ("INSERT INTO coach_usage (id, user_id, kind, night, allowed, created_at)"
+           f" SELECT ?, ?, ?, ?, CASE WHEN {allowed_sql} THEN 1 END, ? WHERE {' AND '.join(where)}")
+    return sql, (usage_id, user_id, kind, night, *allowed_args, utc_stamp(now), *where_args)
 
 
 def limit_refusal(database: Database, user_id: str, kind: str, now: datetime, night: str | None = None) -> dict | None:
@@ -100,12 +101,12 @@ def limit_refusal(database: Database, user_id: str, kind: str, now: datetime, ni
     own limits. Read-only. Her own limit is checked first; when the monthly cap is reached too, the one that lifts
     later is given (her own on a tie). A Sunday review she already took `night`'s place for is never refused. Says
     nothing about other people's use beyond the month's cap being reached."""
-    statements = [("SELECT COUNT(*) AS used FROM coach_usage WHERE month = ?", (usage_month(now),))]
+    statements = [("SELECT COUNT(*) AS used FROM coach_usage WHERE created_at >= ?", (month_start(now),))]
     personal = _PERSONAL_LIMITS[kind]
     if personal:
         kinds, _, _ = personal
-        statements.append((f"SELECT created_at FROM coach_usage WHERE user_id = ? AND kind IN ({_in_list(kinds)})"
-                           " AND created_at >= ? ORDER BY created_at", (user_id, *kinds, _window_start(now))))
+        counted_sql, counted_args = _counted_where(user_id, kinds, now)
+        statements.append((f"SELECT created_at FROM coach_usage WHERE {counted_sql} ORDER BY created_at", counted_args))
     elif night is not None:
         statements.append(_holds_night_sql(user_id, night))
     [month_use], *rest = database.read_many(statements)
@@ -128,18 +129,16 @@ def limit_refusal(database: Database, user_id: str, kind: str, now: datetime, ni
     return {**refusal, "availableFrom": lifts.isoformat()}
 
 
-def save_with_claim(database: Database, statements: list, user_id: str, kind: str, now: datetime, *,
-                    limits_exempt: bool, read: tuple[str, tuple] | None = None,
-                    **claim) -> tuple[list[dict], str | None]:
-    """Save `statements` in one batch, with her claim (`claim_statement`'s options in `claim`) after them unless she's
-    exempt: (`read`'s rows, the claim's id or None when exempt). Raises LimitReached (nothing saved) when a limit
+def save_with_claim(database: Database, statements: list, usage_id: str, user_id: str, kind: str, now: datetime, *,
+                    limits_exempt: bool, read: tuple[str, tuple] | None = None, **claim) -> list[dict]:
+    """Save `statements` in one batch, with her claim `usage_id` (`claim_statement`'s options in `claim`) after them
+    unless she's exempt, and return `read`'s rows. Raises LimitReached (nothing saved) when a limit
     stopped it, and re-raises any other failure."""
     reads = [read] if read else []
     if limits_exempt:
-        return database.batch([*statements, *reads]), None
-    usage_id, statement = claim_statement(user_id, kind, now, **claim)
+        return database.batch([*statements, *reads])
     try:
-        return database.batch([*statements, statement, *reads]), usage_id
+        return database.batch([*statements, claim_statement(usage_id, user_id, kind, now, **claim), *reads])
     except (sqlite3.IntegrityError, TursoSqlError):
         if refusal := limit_refusal(database, user_id, kind, now):
             raise LimitReached(refusal) from None
@@ -149,12 +148,14 @@ def save_with_claim(database: Database, statements: list, user_id: str, kind: st
 def take_sunday_review(database: Database, user_id: str, today: date, now: datetime) -> bool:
     """Take tonight's Sunday review place under the monthly cap (kept if she already has it); False when it's full."""
     try:
-        save_with_claim(database, [], user_id, "sunday_review", now, limits_exempt=False, night=today.isoformat())
+        save_with_claim(database, [], str(uuid.uuid4()), user_id, "sunday_review", now, limits_exempt=False,
+                        night=today.isoformat())
     except LimitReached:
         return False
     return True
 
 
 def release_claim(database: Database, usage_id: str) -> None:
-    """Give a claimed place back: only for a job whose Lambda never started (Claude was never called)."""
+    """Give a claimed place back: only for a job whose Lambda never started (Claude was never called).
+    Someone exempt has no place, so nothing changes."""
     database.execute("DELETE FROM coach_usage WHERE id = ?", (usage_id,))

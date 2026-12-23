@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import coach_limits, pace_change, plan_generation_runs
+from backend import pace_change, plan_generation_runs
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import read_active_plan
 from backend.strength_generation import to_speediance_plan
@@ -24,7 +24,7 @@ from tests.support.core_rows import (
 )
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps
-from tests.support.coach_usage import take_places, usage_kinds
+from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase
 from tests.support.plan_replies import pace_change_reply, run_days
 from tests.support.strength_replies import LIBRARY, OWNED, sample_upper_core_reply
@@ -196,10 +196,9 @@ def test_a_pace_change_claims_her_place_as_it_starts_and_her_fifth_coach_job_in_
                                                       limits_exempt=False)
     assert usage_kinds(database, user_id)[-1] == ("pace_change", pace_change_id)
 
-    pace_change.finish_pace_change(database, pace_change_id, "failed", WEDNESDAY_NOON)
-    with pytest.raises(coach_limits.LimitReached) as refused:
+    plan_generation_runs.finish_job(database, "pace_changes", pace_change_id, "failed", WEDNESDAY_NOON)
+    with refused_at_limit("coach_job_limit", "2026-12-22"):
         pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON, limits_exempt=False)
-    assert (refused.value.refusal["code"], refused.value.refusal["availableFrom"]) == ("coach_job_limit", "2026-12-22")
     assert database.execute("SELECT id FROM pace_changes WHERE status = 'running'") == []
     assert len(usage_kinds(database, user_id)) == 4
 

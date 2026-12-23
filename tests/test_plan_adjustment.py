@@ -448,7 +448,7 @@ def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editi
 
 def test_adjust_tonight_asks_no_coach_and_saves_nothing_when_the_monthly_cap_filled_since_the_night_began(backend_db):
     # The night's own check passed, then the last place went before the coach was asked: a skip, never a failure.
-    from tests.support.coach_usage import fill_the_month
+    from tests.support.coach_usage import fill_the_month, usage_kinds
 
     database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "missed"), ("thu", "2026-11-26", "planned"))
     fill_the_month(database, TUESDAY_NIGHT)
@@ -459,7 +459,7 @@ def test_adjust_tonight_asks_no_coach_and_saves_nothing_when_the_monthly_cap_fil
     assert (outcome.ok, outcome.skipped_reason, client.calls) == (
         True, plan_adjustment.MONTHLY_LIMIT_REASON, []), outcome
     assert _workouts(database, user_id) == [("2026-11-24", "missed"), ("2026-11-26", "planned")]
-    assert database.execute("SELECT 1 FROM coach_usage WHERE user_id = ?", (user_id,)) == []
+    assert usage_kinds(database, user_id) == []
 
 
 def test_adjust_tonight_saves_a_chain_of_moves_onto_days_the_same_reply_frees(backend_db):

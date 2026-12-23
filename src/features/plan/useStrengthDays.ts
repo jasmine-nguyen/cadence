@@ -16,7 +16,7 @@ export function useStrengthDays(onChanged: () => void, setNote: (note: string) =
         const reply = await setStrengthDays(strengthDays, sessionMinutes);
         setNote(strengthChangeNote(reply.strengthChange, reply.strengthSessionMinutes));
       },
-      (refusal) => strengthRefusalMessage(refusal.code, refusal.limitDetails),
+      strengthRefusalMessage,
       "Couldn't change your strength days. Try again.",
     );
   };

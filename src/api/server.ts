@@ -18,7 +18,6 @@ import type {
   SkipReason,
 } from "@/state/types";
 import type { Progression } from "@/state/planProgression";
-import type { LimitDetails } from "@/features/refusalMessages";
 
 /** Calls to the app's server. Later cards add theirs here, not one copy per screen. */
 
@@ -38,6 +37,15 @@ function serverErrorKind(status: number, code?: string): ServerErrorKind {
   if (status === 403) return "notAllowed";
   if (status === 409 && code === "profile conflict") return "profileConflict";
   return "other";
+}
+
+/** What the server's 409 says about a usage limit (`backend/coach_limits.py` holds the numbers). */
+export interface LimitDetails {
+  /** The day it lifts, YYYY-MM-DD. */
+  availableFrom: string;
+  /** Her own limits only: how many jobs in how many days. */
+  limit?: number;
+  windowDays?: number;
 }
 
 /**

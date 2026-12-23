@@ -7,11 +7,10 @@ CREATE TABLE coach_usage (
   id         TEXT PRIMARY KEY, -- the build's, check-in's or pace change's own id; a new one for the other kinds
   user_id    TEXT NOT NULL REFERENCES users(id),
   kind       TEXT NOT NULL CHECK (kind IN ('plan_build','check_in','pace_change','strength_fill','sunday_review')),
-  month      TEXT NOT NULL,    -- the Melbourne YYYY-MM at created_at
   night      TEXT,             -- sunday_review only: the Melbourne date
   allowed    INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
-CREATE INDEX coach_usage_by_month ON coach_usage(month);
+CREATE INDEX coach_usage_by_time ON coach_usage(created_at);
 CREATE INDEX coach_usage_by_user ON coach_usage(user_id, kind, created_at);
 CREATE UNIQUE INDEX one_sunday_review_a_night ON coach_usage(user_id, night) WHERE kind = 'sunday_review';

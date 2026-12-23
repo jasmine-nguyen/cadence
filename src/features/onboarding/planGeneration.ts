@@ -125,7 +125,7 @@ export type PlanGenerationState =
   | 'accountsMissing'
   | 'checkInRunning'
   | 'paceChangeRunning'
-  | 'limitReached';
+  | RefusalText; // a usage limit refused the build: which one, and the day it lifts
 
 /**
  * Starts building her plan once, then follows the build every 2s until it's done or failed.
@@ -138,8 +138,6 @@ export function usePlanGeneration(runsOnly = false) {
   const [step, setStep] = useState<PlanGenerationStep>('analysing');
   // Failed because the server couldn't be reached (offline, a 5xx), not because the build failed.
   const [unreachable, setUnreachable] = useState(false);
-  // Why a usage limit refused the build, with the day it lifts ('limitReached').
-  const [limit, setLimit] = useState<RefusalText>();
   const mounted = useRef(true);
 
   const refused = useCallback(
@@ -166,17 +164,15 @@ export function usePlanGeneration(runsOnly = false) {
       setState('running');
     } catch (e) {
       if (!mounted.current) return;
-      const limitText = e instanceof ServerError ? limitRefusal(e.code, e.limitDetails) : undefined;
+      const limitText = e instanceof ServerError ? limitRefusal(e) : undefined;
       if (e instanceof ServerError && e.code === 'already building') setState('running');
       else if (e instanceof ServerError && e.code === 'plan exists') setState('planExists');
       else if (e instanceof ServerError && (e.code === 'accounts not connected' || e.code === 'gym not connected'))
         setState('accountsMissing');
       else if (e instanceof ServerError && e.code === 'check-in running') setState('checkInRunning');
       else if (e instanceof ServerError && e.code === 'pace change running') setState('paceChangeRunning');
-      else if (limitText) {
-        setLimit(limitText);
-        setState('limitReached');
-      } else await refused(e);
+      else if (limitText) setState(limitText);
+      else await refused(e);
     }
   }, [onboarding, runsOnly, refused, setOnboarding]);
 
@@ -200,5 +196,5 @@ export function usePlanGeneration(runsOnly = false) {
     refused,
   );
 
-  return { state, step, unreachable, limit, retry: start };
+  return { state, step, unreachable, retry: start };
 }

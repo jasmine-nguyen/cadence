@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from backend import check_in, coach_limits, plan_generation_runs
+from backend import check_in, plan_generation_runs
 from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import plan_week, read_active_plan
 from backend.user_time_zone import utc_stamp
@@ -20,7 +20,7 @@ from tests.support.core_rows import (
 from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
 from tests.support.account_logins import STORED_COROS, store_login
-from tests.support.coach_usage import take_places, usage_kinds
+from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase
 from tests.support.coach_jobs import (
     COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
@@ -394,7 +394,7 @@ def test_a_check_in_delivered_twice_asks_the_coach_once_and_a_late_failure_never
     assert len(client.calls) == 1
     assert len(database.execute("SELECT id FROM adjustments WHERE source = 'check_in'")) == 1
     assert capsys.readouterr().err.count("already claimed; nothing was asked") == 2
-    check_in.finish_check_in(database, check_in_id, "failed", datetime.now(timezone.utc))
+    plan_generation_runs.finish_job(database, "check_ins", check_in_id, "failed", datetime.now(timezone.utc))
     assert job_status(database, "check_ins", check_in_id) == "done"
 
 
@@ -479,10 +479,9 @@ def test_a_check_in_claims_her_place_only_once_it_starts_and_her_fifth_coach_job
     assert len(usage_kinds(database, user_id)) == 4
 
     # A failed check-in still counts: the 5th is refused with the day the oldest leaves the 30 days, nothing saved.
-    check_in.finish_check_in(database, check_in_id, "failed", WEDNESDAY_NOON)
-    with pytest.raises(coach_limits.LimitReached) as refused:
+    plan_generation_runs.finish_job(database, "check_ins", check_in_id, "failed", WEDNESDAY_NOON)
+    with refused_at_limit("coach_job_limit", "2026-12-22"):
         check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=False)
-    assert (refused.value.refusal["code"], refused.value.refusal["availableFrom"]) == ("coach_job_limit", "2026-12-22")
     assert database.execute("SELECT id FROM check_ins WHERE status = 'running'") == []
     assert len(usage_kinds(database, user_id)) == 4
 

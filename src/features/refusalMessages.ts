@@ -3,6 +3,7 @@
  * same words wherever they come up. Each screen keeps its own map for the rest.
  * Alerts use the message only.
  */
+import type { LimitDetails, ServerError } from '@/api/server';
 import { dayMonth } from '@/state/dates';
 
 export interface RefusalText {
@@ -42,14 +43,8 @@ const SHARED_MESSAGES_BY_CODE: Record<string, string> = {
   plan_changed: SHARED_REFUSALS.planChanged.message,
 };
 
-/** What the server's 409 says about a usage limit (`backend/coach_limits.py` holds the numbers). */
-export interface LimitDetails {
-  /** The day it lifts, YYYY-MM-DD. */
-  availableFrom: string;
-  /** Her own limits only: how many jobs in how many days. */
-  limit?: number;
-  windowDays?: number;
-}
+/** What a refusal's wording needs from the server's 409 (a `ServerError`). */
+export type Refusal = Pick<ServerError, 'code' | 'limitDetails'>;
 
 /** A usage limit's refusal by its 409 `code`, given the day it lifts (e.g. "14 Jan"). */
 const LIMIT_REFUSALS: Record<string, (from: string, details: LimitDetails) => RefusalText> = {
@@ -68,22 +63,16 @@ const LIMIT_REFUSALS: Record<string, (from: string, details: LimitDetails) => Re
 };
 
 /** A usage limit's refusal (its 409 `code` and details), or undefined for any other refusal. */
-export function limitRefusal(code: string | undefined, details: LimitDetails | undefined): RefusalText | undefined {
+export function limitRefusal({ code, limitDetails }: Refusal): RefusalText | undefined {
   const text = code ? LIMIT_REFUSALS[code] : undefined;
-  return text && details ? text(dayMonth(details.availableFrom), details) : undefined;
+  return text && limitDetails ? text(dayMonth(limitDetails.availableFrom), limitDetails) : undefined;
 }
 
 /**
- * A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else a usage limit's
- * (with its `limitDetails`), else `fallback`.
+ * A refusal's message from its 409 `code`: the screen's own wording, else the shared one, else a usage limit's, else
+ * `fallback`.
  */
-export function refusalMessage(
-  code: string | undefined,
-  own: Record<string, string>,
-  fallback: string,
-  limitDetails?: LimitDetails,
-): string {
-  return (
-    (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code] ?? limitRefusal(code, limitDetails)?.message)) || fallback
-  );
+export function refusalMessage(refusal: Refusal, own: Record<string, string>, fallback: string): string {
+  const { code } = refusal;
+  return (code && (own[code] ?? SHARED_MESSAGES_BY_CODE[code] ?? limitRefusal(refusal)?.message)) || fallback;
 }

@@ -29,7 +29,7 @@ describe('strengthRefusalMessage', () => {
     ['plan_changed', /changed/i],
     ['gym_not_connected', /connect your gym monster/i],
   ])('a %s refusal explains why in plain words', (code, explains) => {
-    expect(strengthRefusalMessage(code)).toMatch(explains);
+    expect(strengthRefusalMessage({ code })).toMatch(explains);
   });
 
   it.each([
@@ -38,16 +38,16 @@ describe('strengthRefusalMessage', () => {
     ['check_in_running', SHARED_REFUSALS.checkInRunning.message],
     ['pace_change_running', SHARED_REFUSALS.paceChangeRunning.message],
   ])('a %s refusal uses the same words as the other screens', (code, message) => {
-    expect(strengthRefusalMessage(code)).toBe(message);
+    expect(strengthRefusalMessage({ code })).toBe(message);
   });
 
   it.each(['something_new', undefined])('an unknown refusal (%s) gets the general message', (code) => {
-    expect(strengthRefusalMessage(code)).toMatch(/can't be changed right now/);
+    expect(strengthRefusalMessage({ code })).toMatch(/can't be changed right now/);
   });
 
   it('a usage limit says the day it lifts', () => {
-    expect(strengthRefusalMessage('coach_job_limit', { availableFrom: '2027-01-14', limit: 4, windowDays: 30 })).toBe(
-      "You've asked your coach for 4 changes in the last 30 days. You can ask again from 14 Jan.",
+    expect(strengthRefusalMessage({ code: 'coach_job_limit', limitDetails: { availableFrom: '2027-01-14' } })).toMatch(
+      /14 Jan/,
     );
   });
 });

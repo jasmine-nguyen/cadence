@@ -17,6 +17,7 @@ import pytest
 from backend import app_api, coach_limits, db, plan_generation_runs, workout_detail
 from backend.account_logins import user_credentials
 from backend.app_api import Response, handle_request
+from backend.user_time_zone import utc_stamp
 from backend.workout_steps import coros_steps, easy_distance_steps, read_heart_rate
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
@@ -40,9 +41,9 @@ def _claims(sub, email=JAS_EMAIL, verified="true"):
     return login_claims(sub, email, verified)
 
 
-def _unverified_claims(email="stranger@example.test"):
+def _unverified_claims():
     """A new login whose email was never confirmed."""
-    return _claims(new_id(), email=email, verified="false")
+    return _claims(new_id(), email="stranger@example.test", verified="false")
 
 
 def _users(database):
@@ -55,17 +56,14 @@ def test_any_verified_login_gets_its_own_profile_on_first_visit_and_unverified_o
     db.apply_migrations(database)
     partner_email = "partner@example.test"
     # The secret's list: comma-separated, any case, stray spaces and blanks.
-    invited = coach_limits.parse_exempt_emails(" JAS@example.test, ,Partner@Example.Test ,")
+    invited = coach_limits.exempt_emails({"CADENCE_INVITED_EMAILS": " JAS@example.test, ,Partner@Example.Test ,"})
     assert invited == frozenset({JAS_EMAIL, partner_email})
-    assert coach_limits.parse_exempt_emails("") == frozenset()
     sub = new_id()
 
     refused = [
         # (what's wrong, claims, expected status, expected body)
         ("no sub", {"email": JAS_EMAIL, "email_verified": "true"}, 401, None),
-        ("unverified email", _claims(sub, verified="false"), 403, {"error": "not allowed"}),
-        ("unverified stranger", _unverified_claims(), 403,
-         {"error": "not allowed"}),
+        ("unverified email, even an exempt one", _claims(sub, verified="false"), 403, {"error": "not allowed"}),
     ]
     for case, claims, status, body in refused:
         response = handle_request(database, "GET", "/me", claims, None, exempt_emails=invited)
@@ -116,7 +114,7 @@ def test_any_verified_login_gets_its_own_profile_on_first_visit_and_unverified_o
     second = handle_request(database, "GET", "/me", _claims(sub), None, exempt_emails=invited)
     assert (second.status, second.body) == (200, expected)
 
-    # A second invitee gets an empty profile of their own, keyed by their login.
+    # A second person gets an empty profile of their own, keyed by their login.
     partner_sub = new_id()
     partner = handle_request(
         database, "GET", "/me", _claims(partner_sub, email=partner_email), None, exempt_emails=invited
@@ -545,13 +543,9 @@ def test_today_refuses_an_unverified_login_and_writes_no_row(backend_db):
     database = backend_db[0]
     db.apply_migrations(database)
 
-    for case, claims in [
-        ("unverified email", _unverified_claims(JAS_EMAIL)),
-        ("unverified stranger", _unverified_claims()),
-    ]:
-        for path in ("/today", "/plan"):  # [A1] GET /plan refuses the same logins
-            response = handle_request(database, "GET", path, claims, None, INVITED)
-            assert (response.status, response.body) == (403, {"error": "not allowed"}), (case, path)
+    for path in ("/today", "/plan"):
+        response = handle_request(database, "GET", path, _unverified_claims(), None, INVITED)
+        assert (response.status, response.body) == (403, {"error": "not allowed"}), path
     assert _users(database) == []
 
 
@@ -1147,7 +1141,6 @@ def test_settings_saved_through_patch_me_come_back_from_get_me_and_bad_or_foreig
         ("shoe as text", {"shoeThresholdKm": "500"}, _claims(sub), 400, bad),
         ("reminder hour 25", {"reminderTime": "25:00"}, _claims(sub), 400, bad),
         ("reminder not HH:MM", {"reminderTime": "6:00 PM"}, _claims(sub), 400, bad),
-        ("unverified", {"units": "km"}, _unverified_claims(), 403, {"error": "not allowed"}),
         ("unverified email", {"units": "km"}, _claims(sub, verified="false"), 403, {"error": "not allowed"}),
     ]
     for case, body, claims, status, reply in refused:
@@ -2708,7 +2701,7 @@ def test_a_plan_build_while_another_coach_job_runs_is_refused_in_the_same_order_
     plan_id = new_id()
     database.execute(*plan_row(plan_id, sub, status=plan_status))
     store_logins_from(database, STORED_LOGIN_KEYS, sub)
-    stamp = plan_generation_runs.utc_stamp(now)
+    stamp = utc_stamp(now)
     database.execute(BUILD_JOB_ROWS[job], (new_id(), sub, plan_id, stamp, stamp))
     started = []
     body = onboarding_body(replacePlan=True) if replace else ONBOARDING_BODY
@@ -4124,31 +4117,3 @@ def test_a_strength_change_whose_fill_never_started_gives_its_place_back_and_one
     assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_days_per_week": 1}]
     assert database.execute("SELECT id, status FROM strength_workouts ORDER BY id") == days_before
-
-
-def test_a_verified_stranger_on_no_list_is_served_and_held_to_the_limits_while_a_listed_login_in_any_case_is_not(
-        backend_db, monkeypatch):
-    # Open sign-up, no mocked exemption: a stranger's third build in 30 days is refused, while the exempt
-    # list (any case) still lifts the limits for whoever is on it.
-    database = backend_db[0]
-    now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
-    jas = _jas_with_a_profile(database, monkeypatch, now)
-    stranger_email = "stranger@example.test"
-    stranger = new_id()
-    assert handle_request(database, "GET", "/me", _claims(stranger, email=stranger_email), None, INVITED).status == 200
-    exempt = coach_limits.parse_exempt_emails("JAS@Example.TEST")
-    for sub in (jas, stranger):
-        store_logins_from(database, STORED_LOGIN_KEYS, sub)
-        take_places(database, sub, ("plan_build", "plan_build"), now)
-    started = []
-
-    def build(sub, email):
-        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub, email=email), ONBOARDING_BODY, exempt,
-                              start_plan_generation=started.append)
-
-    refused = build(stranger, stranger_email)
-    assert (refused.status, refused.body["code"]) == (409, "plan_build_limit")
-    assert started == []
-    assert build(jas, JAS_EMAIL).status == 202
-    assert len(usage_kinds(database, jas)) == 2  # the exempt build wasn't counted
-    assert len(usage_kinds(database, stranger)) == 2

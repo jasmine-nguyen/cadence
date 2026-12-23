@@ -1,6 +1,6 @@
 import type { HoldWeekReply } from '@/api/server';
 import { watchUpdateWhen } from '@/features/plan/watchUpdate';
-import { refusalMessage } from '@/features/refusalMessages';
+import { refusalMessage, type Refusal } from '@/features/refusalMessages';
 
 /** The confirm before a hold: there's no undo in the app. */
 export const HOLD_CONFIRM = { title: "Hold next week at this week's level?", action: 'Hold' };
@@ -21,6 +21,6 @@ const REFUSALS: Record<string, string> = {
 };
 
 /** Why the server refused to hold next week (its 409 `code`), in plain words. */
-export function holdWeekRefusalMessage(code: string | undefined): string {
-  return refusalMessage(code, REFUSALS, "Next week can't be held right now.");
+export function holdWeekRefusalMessage(refusal: Refusal): string {
+  return refusalMessage(refusal, REFUSALS, "Next week can't be held right now.");
 }

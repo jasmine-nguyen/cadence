@@ -337,8 +337,7 @@ def main(argv: list[str] | None = None, report: FailureReport | None = None) -> 
             user_id = report.user_id = resolve_user_id(database, args.user_id, hint=None)
             creds = stored_coros_credentials(database, secrets, user_id)  # her stored logins, never the secret's
             [user] = database.execute("SELECT email FROM users WHERE id = ?", (user_id,))  # never printed
-            limits_exempt = coach_limits.is_exempt(
-                user["email"], coach_limits.parse_exempt_emails(secrets.get("CADENCE_INVITED_EMAILS")))
+            limits_exempt = coach_limits.is_exempt(user["email"], coach_limits.exempt_emails(secrets))
             stage.name = "COROS read"
             return run_nightly(database, creds, user_id, datetime.now(MELBOURNE).date(), stage=stage,
                                practice=args.practice, report=report, limits_exempt=limits_exempt)

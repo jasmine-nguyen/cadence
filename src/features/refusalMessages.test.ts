@@ -1,4 +1,5 @@
-import { LimitDetails, refusalMessage } from './refusalMessages';
+import type { LimitDetails } from '@/api/server';
+import { refusalMessage } from './refusalMessages';
 
 describe('refusalMessage', () => {
   it('explains each usage limit in plain words with the day it lifts, on any screen', () => {
@@ -19,8 +20,8 @@ describe('refusalMessage', () => {
         'Cadence has reached its limit for this month. Try again from 1 Feb.',
       ],
     ];
-    for (const [code, details, expected] of cases) {
-      expect(refusalMessage(code, {}, 'fallback', details)).toBe(expected);
+    for (const [code, limitDetails, expected] of cases) {
+      expect(refusalMessage({ code, limitDetails }, {}, 'fallback')).toBe(expected);
     }
   });
 });
