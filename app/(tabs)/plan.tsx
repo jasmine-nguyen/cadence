@@ -41,7 +41,7 @@ import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
-import { DayTap, dayTap } from '@/features/plan/dayTap';
+import { dayTap, RunTap } from '@/features/plan/dayTap';
 import { DragEvent, DragOutcome, DragSession, isDragging, stepDrag } from '@/features/plan/dragSession';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
@@ -92,6 +92,7 @@ export default function Plan() {
   const [paceOpen, setPaceOpen] = useState(false);
   const router = useRouter();
   const openRun = (id: string) => router.push({ pathname: '/workout', params: { id } });
+  const openTap = (tap: RunTap) => (tap.kind === 'activity' ? router.push(`/activity/${tap.id}`) : openRun(tap.id));
 
   // Today's week card opens Plan on its week (`week` = the plan week number). The param is
   // cleared once used, so tapping it again works and a week chosen here isn't overridden.
@@ -187,7 +188,7 @@ export default function Plan() {
             days={view.weeks[selected].days}
             earliestChangeDate={view.earliestChangeDate}
             onChanged={result.reload}
-            onOpen={(tap) => (tap.kind === 'activity' ? router.push(`/activity/${tap.id}`) : openRun(tap.id))}
+            onOpen={openTap}
             endDragRef={endDragRef}
             footer={<Button label="Add a run" variant="outline" onPress={() => setAddOpen(true)} style={styles.addBtn} />}
           />
@@ -507,7 +508,7 @@ function ReschedulableWeek({
   /** Reloads the plan from the server. */
   onChanged: () => void;
   /** Opens the page of the run she tapped. */
-  onOpen: (tap: Extract<DayTap, { kind: 'run' | 'activity' }>) => void;
+  onOpen: (tap: RunTap) => void;
   /** Set here to end a drag left showing; the screen calls it on any new touch. */
   endDragRef: React.MutableRefObject<() => void>;
   /** Below the days, outside the drag gesture so its taps get through. */

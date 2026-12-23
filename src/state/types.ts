@@ -71,10 +71,8 @@ export type StepKind = 'walk' | 'run';
 export interface IntervalStep {
   /** "Easy walk": the step's effort and kind. */
   name: string;
-  /** Its length, e.g. "5 min". */
-  label: string;
-  /** Its heart-rate band, e.g. "90–120 bpm"; none without her heart-rate values. */
-  detail?: string;
+  /** Its length and heart-rate band, "5 min · 90–120 bpm"; the length alone without her heart-rate values. */
+  detail: string;
   kind: StepKind;
 }
 

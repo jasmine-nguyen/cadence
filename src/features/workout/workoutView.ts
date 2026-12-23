@@ -44,8 +44,7 @@ export interface WorkoutView {
 function stepFromReply(step: WorkoutStepBlock['steps'][number], units: Units): IntervalStep {
   return {
     name: stepName(step),
-    label: stepLength(step, units),
-    detail: heartRateBand(step) ?? undefined,
+    detail: [stepLength(step, units), heartRateBand(step)].filter(Boolean).join(' · '),
     kind: step.kind,
   };
 }

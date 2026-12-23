@@ -15,7 +15,7 @@ function IntervalRow({ step }: { step: IntervalStep }) {
           {step.name}
         </Text>
         <Text variant="meta" color="textSecondary">
-          {[step.label, step.detail].filter(Boolean).join(' · ')}
+          {step.detail}
         </Text>
       </View>
       {step.kind === 'run' ? <RunFigure size={14} /> : <WalkFigure size={14} />}
@@ -98,6 +98,6 @@ const styles = StyleSheet.create({
   stepDivider: { width: 2, backgroundColor: colors.textMuted, marginRight: 13, borderRadius: 1 },
   stepContent: { flex: 1, justifyContent: 'center' },
   intervalList: { gap: 9 },
-  intervalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  intervalRow: { flexDirection: 'row', alignItems: 'center' },
   stepText: { flex: 1, gap: 2 },
 });

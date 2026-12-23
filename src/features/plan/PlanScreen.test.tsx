@@ -181,8 +181,10 @@ function inDragMode(tree: TestRenderer.ReactTestRenderer) {
 }
 
 let appState: ReturnType<typeof mockAppStateChanges>;
+let alert: jest.SpyInstance<void, Parameters<typeof Alert.alert>>;
 beforeEach(() => {
   appState = mockAppStateChanges();
+  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.useFakeTimers();
   mockMoveRun.mockClear();
   mockPush.mockClear();
@@ -190,6 +192,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   appState.restore();
+  alert.mockRestore();
   jest.useRealTimers();
 });
 
@@ -283,8 +286,7 @@ describe("Plan week view's drag-to-reschedule", () => {
 
   it('a tap on a run she added opens it, without starting a drag', async () => {
     const { tree, list } = await renderPlan();
-    const y = pressRow(list, 3);
-    act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
+    tapRow(list, 3);
     expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout', params: { id: ADDED_RUN } });
     await waitPastLongPress();
     expect(inDragMode(tree)).toBe(false);
@@ -303,8 +305,7 @@ describe("Plan week view's drag-to-reschedule", () => {
     ['done', `/activity/${MON_RUN}`],
   ] as const)('a tap on a plan run that is %s opens %p, without starting a drag', async (status, opened) => {
     const { tree, list } = await renderPlan(withMonday({ status }));
-    const y = pressRow(list, 0);
-    act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
+    tapRow(list, 0);
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith(opened);
     await waitPastLongPress();
@@ -313,24 +314,17 @@ describe("Plan week view's drag-to-reschedule", () => {
 
   it('a tap on a rest day opens nothing', async () => {
     const { list } = await renderPlan();
-    const y = pressRow(list, 1);
-    act(() => list.props.onResponderRelease(touchEvent(y, false, 2)));
+    tapRow(list, 1);
     await waitPastLongPress();
     expect(mockPush).not.toHaveBeenCalled();
   });
 
   it('a tap on a past strength day asks to mark it done, opening nothing', async () => {
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    try {
-      const strength = { id: 's-mon', title: 'Legs', status: 'past', canMarkDone: true, exercises: [] };
-      const { list } = await renderPlan(withMonday({ strength } as unknown as Partial<ReplyDay>));
-      const y = pressRow(list, 0);
-      act(() => list.props.onResponderRelease(touchEvent(y, false, 2)));
-      expect(alert).toHaveBeenCalledWith('Mark Legs done?', undefined, expect.anything());
-      expect(mockPush).not.toHaveBeenCalled();
-    } finally {
-      alert.mockRestore();
-    }
+    const strength = { id: 's-mon', title: 'Legs', status: 'past', canMarkDone: true, exercises: [] };
+    const { list } = await renderPlan(withMonday({ strength } as unknown as Partial<ReplyDay>));
+    tapRow(list, 0);
+    expect(alert).toHaveBeenCalledWith('Mark Legs done?', undefined, expect.anything());
+    expect(mockPush).not.toHaveBeenCalled();
   });
 
   // Back from the run page: Plan reloads on focus (`useServerData`), and the week she was on stays.
@@ -408,29 +402,24 @@ describe("Plan header's New plan button", () => {
   });
 
   it('confirming starts onboarding asking to replace the plan; cancelling does nothing', async () => {
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    try {
-      const tree = await mountPlan(newPlanReply());
-      act(() => newPlanPill(tree)!.button.props.onPress());
-      expect(alert).toHaveBeenCalledTimes(1);
-      const [, message, buttons] = alert.mock.calls[0];
-      // The confirm says what happens to the old plan: kept in her history if she did a session in it, else deleted.
-      expect(message).toMatch(/history/i);
-      expect(message).toMatch(/deleted/i);
+    const tree = await mountPlan(newPlanReply());
+    act(() => newPlanPill(tree)!.button.props.onPress());
+    expect(alert).toHaveBeenCalledTimes(1);
+    const [, message, buttons] = alert.mock.calls[0];
+    // The confirm says what happens to the old plan: kept in her history if she did a session in it, else deleted.
+    expect(message).toMatch(/history/i);
+    expect(message).toMatch(/deleted/i);
 
-      const cancel = buttons!.find((b) => b.style === 'cancel' || /cancel/i.test(b.text ?? ''));
-      act(() => cancel?.onPress?.());
-      expect(mockSetReplacePlan).not.toHaveBeenCalled();
-      expect(mockPush).not.toHaveBeenCalled();
+    const cancel = buttons!.find((b) => b.style === 'cancel' || /cancel/i.test(b.text ?? ''));
+    act(() => cancel?.onPress?.());
+    expect(mockSetReplacePlan).not.toHaveBeenCalled();
+    expect(mockPush).not.toHaveBeenCalled();
 
-      const confirm = buttons!.find((b) => b !== cancel && typeof b.onPress === 'function')!;
-      act(() => confirm.onPress!());
-      expect(mockSetReplacePlan).toHaveBeenCalledTimes(1);
-      expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
-      expect(mockPush).toHaveBeenCalledWith('/onboarding');
-    } finally {
-      alert.mockRestore();
-    }
+    const confirm = buttons!.find((b) => b !== cancel && typeof b.onPress === 'function')!;
+    act(() => confirm.onPress!());
+    expect(mockSetReplacePlan).toHaveBeenCalledTimes(1);
+    expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
+    expect(mockPush).toHaveBeenCalledWith('/onboarding');
   });
 });
 
@@ -442,6 +431,12 @@ function pressRow(list: TestRenderer.ReactTestInstance, row: number, at = 1) {
     list.props.onResponderGrant(touchEvent(y, true, at));
   });
   return y;
+}
+
+/** A tap on row `row`: down, then up a few points away (a finger never lifts exactly where it landed). */
+function tapRow(list: TestRenderer.ReactTestInstance, row: number) {
+  const y = pressRow(list, row);
+  act(() => list.props.onResponderRelease(touchEvent(y + 4, false, 2)));
 }
 
 /** Waits out the long press (240 ms) and lets its measuring settle. */
