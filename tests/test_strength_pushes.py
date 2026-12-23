@@ -2,7 +2,7 @@
 
 Seams: `push_strength_workouts(database, creds, user_id, today, dry_run, run)` and
 `mark_done_from_machine(database, creds, user_id, today, dry_run, run)`. Only the system boundaries are
-faked: speediance-cli (a stand-in for subprocess.run) and Turso (`backend_db` runs it on both back ends).
+faked: speediance-cli (a stand-in for subprocess.run) and Turso (`backend_db`).
 """
 
 import json

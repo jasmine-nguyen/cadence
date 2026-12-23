@@ -23,6 +23,8 @@ One exception: a comment may name the card that will finish pending work, e.g. `
 - Acceptance, edge-case and adversarial tests all go in that one file. Never add a second file for the same module (`_qa`, `_adversarial`, `_edge_cases`, `_acceptance`).
 - A test lives with the function it calls: a `generate_plan` test goes in `test_plan_generation.py` even when it checks the Claude request.
 - Fakes and sample data used by more than one file live in `tests/support/`.
+- Database tests take `backend_db` (the fake Turso, as in production). `both_backends_db` runs a test twice, so it's for the connection tests in `test_db.py` only: nothing past `backend/db.py` knows which back end it has.
+- Extend an existing test before adding one. Add a parametrized case only when it would fail for a break no other case catches: one case on each side of a limit, not several.
 - Test names say what happens and when: `test_local_mode_returns_env_file_credentials_without_aws`.
 
 ## Environment variables and secret keys

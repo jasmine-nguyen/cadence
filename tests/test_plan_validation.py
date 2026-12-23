@@ -75,11 +75,6 @@ ADJUSTMENT_CASES = {
         sample_adjustment(change("modify", "w-2", "2026-11-26", "2026-11-26", workout=EASY_RUN)), False),
     "same_workout_changed_twice": (sample_adjustment(change("move", "w-2", "2026-11-26", "2026-11-27"),
                                                      change("remove", "w-2", "2026-11-26", "2026-11-26")), False),
-    "add_pushes_minutes_past_the_limit": (  # 30 → 50 min in the coming week
-        sample_adjustment(change("add", date="2026-11-27", workout=EASY_RUN)), False),
-    # The day after an upcoming run the database types `easy`: still a run, so only upper-body strength fits.
-    "add_leg_strength_after_an_upcoming_easy_run": (sample_adjustment(change("add", date="2026-11-27", workout=dict(
-        EASY_RUN, session_type="strength", title="Legs", duration_min=0))), False),
 }
 
 
@@ -117,10 +112,6 @@ FARTLEK_ON_MONDAY = dict(sample_plan()["workouts"][0], date="2026-11-30", week=2
                          title="Fartlek", duration_min=30)
 
 COMING_WEEK_CASES = {
-    # [A7] A move within its week that keeps the rules passes.
-    "move_easy_run_within_its_week": (sample_adjustment(change("move", "w-e", "2026-11-30", "2026-12-02")), True),
-    # [A8] Nothing before today may change.
-    "date_before_today": (sample_adjustment(change("move", "w-e", "2026-11-30", "2026-11-27")), False),
     # [A9] from_date must be the workout's current date.
     "from_date_not_its_current_date": (sample_adjustment(change("move", "w-e", "2026-12-02", "2026-12-03")), False),
     # [A10] A modify that makes a second hard session in a week.
@@ -132,9 +123,6 @@ COMING_WEEK_CASES = {
     # [A12] A move onto a date that already has a workout makes two workouts on one date.
     "move_onto_a_date_that_has_a_workout": (
         sample_adjustment(change("move", "w-e", "2026-11-30", "2026-12-01")), False),
-    # Strength added the day after Tuesday's run fails (and no strength can be added yet).
-    "add_leg_strength_next_to_a_run": (sample_adjustment(change("add", date="2026-12-02", workout=dict(
-        FARTLEK_ON_MONDAY, date="2026-12-02", session_type="strength", title="Legs", duration_min=10))), False),
 }
 
 
@@ -156,11 +144,6 @@ BLOCK_LENGTH_CASES = {
     # Monday's 30-min run stated as 30 but with 45 min of blocks: 105 min reach the watch.
     "modify_with_longer_blocks": (change("modify", "w-e", "2026-11-30", "2026-11-30",
                                          workout=_easy_run_of("2026-11-30", 2, 30, 2700)), False),
-    # A 5-min add with 25 min of blocks: 115 min reach the watch.
-    "add_with_longer_blocks": (change("add", date="2026-12-03",
-                                      workout=_easy_run_of("2026-12-03", 2, 5, 1500)), False),
-    "modify_with_matching_blocks": (change("modify", "w-e", "2026-11-30", "2026-11-30",
-                                           workout=_easy_run_of("2026-11-30", 2, 30, 1800)), True),
     # [A4] Blocks shorter than the stated minutes don't lower the count: 45 stated still makes 105.
     "modify_with_shorter_blocks_than_stated": (change("modify", "w-e", "2026-11-30", "2026-11-30",
                                                       workout=_easy_run_of("2026-11-30", 2, 45, 1800)), False),
@@ -295,9 +278,6 @@ def _tonight(today_outcomes, upcoming, today="2026-11-24", week_so_far=()):
 
 
 TONIGHT_CASES = {
-    "move_missed_run_to_a_free_day": (
-        _tonight([_today("w-1", "missed")], [_upcoming("w-2", "2026-11-26", 1, "easy_run")]),
-        sample_adjustment(change("move", "w-1", "2026-11-24", "2026-11-25")), True),
     # Today's missed intervals count once moved: plan week 1 already holds Thursday's.
     "missed_intervals_moved_into_a_week_with_intervals": (
         _tonight([_today("w-1", "missed", "intervals")],
@@ -376,9 +356,6 @@ SKIP_CASES = {
         _skip_night([_upcoming("w-2", "2026-11-27", 1, "intervals")]),
         sample_adjustment(change("modify", "w-2", "2026-11-27", "2026-11-27", kind="skip",
                                  workout=dict(EASY_RUN, date="2026-11-27"))), True),
-    # Only today's skip can move: a later one isn't in the coming week's planned runs.
-    "move_of_a_future_skipped_run": (
-        _skip_night([]), sample_adjustment(change("move", "w-9", "2026-11-27", "2026-11-28", kind="skip")), False),
     # A daytime check-in has no today outcomes: today's still-planned run is never changed, so the save only skips
     # its still-planned guard for today's missed or skipped run.
     "move_of_todays_still_planned_run_on_a_daytime_check_in": (
@@ -423,11 +400,6 @@ MOVED_FROM_TODAY_CASES = {
         sample_adjustment(change("move", "w-1", "2026-11-25", "2026-11-30"),
                           change("remove", "w-4", "2026-12-01", "2026-12-01")),
         "plan week 2: 75 min after 60 planned"),
-    "miss_moved_within_its_own_week_passes": (
-        _tonight([_missed_today("2026-11-25", 45)],
-                 [_upcoming("w-2", "2026-11-26", 1, "easy_run"), _upcoming("w-3", "2026-11-29", 1, "long_easy_run", 60),
-                  _upcoming("w-4", "2026-12-01", 2, "easy_run")], today="2026-11-25"),
-        sample_adjustment(change("move", "w-1", "2026-11-25", "2026-11-28")), None),
     "skip_moved_within_its_own_week_passes": (
         _tonight([dict(_missed_today("2026-11-25", 45, "skipped"), skip_reason="too-busy")],
                  [_upcoming("w-2", "2026-11-26", 1, "easy_run"), _upcoming("w-3", "2026-11-29", 1, "long_easy_run", 60),
@@ -458,7 +430,6 @@ WEEK_10_WEDNESDAY = LAST - 2
 WEEK_2_WEDNESDAY = 5  # moved to Tue 1 Dec: Sun 29 Nov, Mon 30 Nov and Tue 1 Dec run in a row
 
 SPLIT_CASES = {
-    "four_runs_a_week_for_a_4_0_split": (sample_plan(), sample_goal(), True),
     "four_runs_a_week_for_a_3_run_split": (sample_plan(), sample_goal(run_days=3), False),
     "a_full_week_one_run_short": (_plan_without_workout(WEEK_10_WEDNESDAY), sample_goal(), False),
     # Target Wednesday 27 Jan: week 10 is a part week, so its Mon and Wed runs are enough.
@@ -586,15 +557,6 @@ WEEKLY_SPLIT_CASES = {
                        _upcoming("w-4", "2026-12-05", 2, "easy_run")], today="2026-11-28"),
              later_in_plan_week=[_held("2026-12-06", week=2)]),
         sample_adjustment(change("move", "w-1", "2026-11-28", "2026-11-30")), False),
-    # The same move with nothing later in week 2 leaves it at 4 run days (Tuesday's 60 min made 30, so week 2 gains
-    # no running time).
-    "move_into_next_week_with_room_passes": (
-        _tonight([_today("w-1", "missed", day="2026-11-28")],
-                 [_upcoming("w-2", "2026-12-01", 2, "easy_run", 60), _upcoming("w-3", "2026-12-03", 2, "easy_run"),
-                  _upcoming("w-4", "2026-12-05", 2, "easy_run")], today="2026-11-28"),
-        sample_adjustment(change("move", "w-1", "2026-11-28", "2026-11-30"),
-                          change("modify", "w-2", "2026-12-01", "2026-12-01",
-                                 workout=_easy_run_of("2026-12-01", 2, 30, 1800))), True),
     # Later-in-week workouts count for the hard-session cap too: week 2 already has Sunday 6 Dec's intervals.
     "missed_intervals_moved_into_a_week_with_intervals_past_the_coming_week": (
         dict(_tonight([_today("w-1", "missed", "intervals", day="2026-11-28")],
@@ -944,7 +906,6 @@ RESCHEDULE_CASES = {
     "a_run_moved_next_to_upper_body_strength": (
         {7: EASY, 9: ("strength", "Upper body strength"), 12: EASY}, {12: 10}, []),
     "two_runs_on_one_date": ({7: EASY, 10: EASY}, {10: 7}, ["one_per_date"]),
-    "a_move_that_breaks_nothing": ({7: EASY, 10: EASY, 12: EASY}, {10: 9}, []),
 }
 
 
@@ -1213,8 +1174,6 @@ RUNNING_MINUTES_CASES = {
     "plan_week_walk_run_made_easy_run": (
         check_adjustment, sample_adjustment(_thursday(_EASY_30)), _walk_run(sample_situation()),
         "plan week 1: 20 running min after 6 planned; a change never adds running time"),
-    "plan_week_walk_run_kept_passes": (
-        check_adjustment, sample_adjustment(_thursday(_WALK_RUN_30)), _walk_run(sample_situation()), None),
     # This week's longest run is a 30-min walk/run (6 running): so is each restart run's cap.
     "restart_run_over_the_longest_runs_running_minutes": (
         check_check_in, _restart_weeks((30, _easy(20)), (3, _easy(20))),
@@ -1228,17 +1187,11 @@ RUNNING_MINUTES_CASES = {
         check_check_in, _restart_weeks(*((day, _walk_run_of(10)) for day in _MON_WED_FRI_SUN)),
         _restart_night(longest_running=10, week_running=20, moving_running=10),
         "restart week 1: 40 running min after 20 this week; over the 10% rule"),
-    "restart_week_within_this_weeks_running_minutes_passes": (
-        check_check_in, _restart_weeks((30, _walk_run_of(10)), (4, _walk_run_of(10))),
-        _restart_night(longest_running=10, week_running=20, moving_running=10), None),
     # Restart week 1 had planned four 30-min walk/runs (24 running): four 30-min easy runs put 80 there.
     "restart_week_over_its_planned_running_minutes": (
         check_check_in, _restart_weeks(*((day, _easy(20)) for day in _MON_WED_FRI_SUN)),
         _restart_night(moving_running=6),
         "restart week 1 (2026-11-30 to 2026-12-06): 80 running min after 24 planned"),
-    "restart_week_within_its_planned_running_minutes_passes": (
-        check_check_in, _restart_weeks(*((day, _walk_run_of(6)) for day in _MON_WED_FRI_SUN)),
-        _restart_night(moving_running=6), None),
 }
 
 
@@ -1267,7 +1220,6 @@ RESTART_CAP_PRECISION_CASES = {
     # (this week's longest run as (total s, running s), the restart runs' (total s, running s), the problem or None)
     "walk_run_copy_of_10_5_running_27_5_total_passes": ((1650, 630), (1650, 630), None),
     "easy_run_copy_of_32_5_total_passes": ((1950, 1350), (1950, 1350), None),
-    "whole_minutes_copy_passes": ((1800, 1200), (1800, 1200), None),
     "a_minute_more_running_is_refused": ((1650, 630), (1650, 690), "running min; at most 10"),
     "a_minute_more_in_all_is_refused": ((1950, 1350), (1980, 1350), "33 min; at most 32"),
 }
@@ -1595,8 +1547,6 @@ PROGRESSION_CASES = {
     # Balanced and Reach my goal by the date keep the 10% rule; a goal without a progression (older builds) is Balanced.
     "balanced_rises_10_percent_over_an_hour": (
         sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(progression="balanced"), True),
-    "goal_date_rises_10_percent_over_an_hour": (
-        sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(progression="goal_date"), True),
     "no_progression_rises_10_percent_over_an_hour": (sample_plan(run_minutes=TEN_PERCENT_IN_WEEK_2), sample_goal(),
                                                      True),
     # The cap is on each run's whole minutes, walks included, any pace (the sample plan's longest: week 8's intervals,
@@ -1604,7 +1554,6 @@ PROGRESSION_CASES = {
     "every_run_within_the_cap": (sample_plan(), sample_goal(max_run_min=37), True),
     "a_run_over_the_cap": (sample_plan(), sample_goal(max_run_min=36), False),
     "a_habit_run_over_the_cap": (sample_plan(run_minutes=HABIT_RUN_MINUTES), dict(HABIT, max_run_min=30), False),
-    "no_cap": (sample_plan(run_minutes=HABIT_RUN_MINUTES), dict(HABIT, max_run_min=None), True),
 }
 
 

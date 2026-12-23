@@ -1,7 +1,4 @@
-"""Recovery signals: saving the nightly COROS daily numbers, one row per user per day, and summarising them.
-
-The database tests run on both back ends (`backend_db`: local SQLite and fake Turso).
-"""
+"""Recovery signals: saving the nightly COROS daily numbers, one row per user per day, and summarising them."""
 
 import json
 from datetime import date, datetime, timedelta, timezone

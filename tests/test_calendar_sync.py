@@ -1,7 +1,7 @@
 """The calendar sync (`backend/calendar_sync.py`): COROS's Cadence entries match the planned runs.
 
 The seam is `sync_calendar`. Only the system boundaries are faked: coros-mcp (the shared
-in-memory calendar) and Turso (the `backend_db` fixture runs each test on both back ends).
+in-memory calendar) and Turso (the `backend_db` fixture).
 """
 
 import json
