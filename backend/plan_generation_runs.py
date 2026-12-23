@@ -66,15 +66,9 @@ def start_run(database: Database, user_id: str, goal: dict, now: datetime, *, li
     insert = ("INSERT INTO plan_generation_runs (id, user_id, status, step, goal_json, created_at, updated_at)"
               " VALUES (?, ?, 'running', 'analysing', ?, ?, ?) ON CONFLICT DO NOTHING",
               (run_id, user_id, json.dumps(goal), stamp, stamp))
-    if limits_exempt:
-        rows = database.execute(insert[0] + " RETURNING id", insert[1])
-    else:
-        _, claim = coach_limits.claim_statement(user_id, "plan_build", now, job_table="plan_generation_runs",
-                                                job_id=run_id)
-        rows = coach_limits.save_with_claim(
-            database, [insert, claim, ("SELECT id FROM plan_generation_runs WHERE id = ?", (run_id,))],
-            user_id, "plan_build", now)
-    return rows[0]["id"] if rows else None  # no row back: another build won the one-running index
+    saved = coach_limits.save_job_start(database, insert, "plan_generation_runs", run_id, user_id, "plan_build", now,
+                                        limits_exempt=limits_exempt)
+    return run_id if saved else None  # not saved: another build won the one-running index
 
 
 def set_step(database: Database, run_id: str, step: str, now: datetime) -> None:

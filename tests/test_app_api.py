@@ -20,6 +20,7 @@ from backend.app_api import Response, handle_request
 from backend.workout_steps import coros_steps, easy_distance_steps, read_heart_rate
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, STORED_SPEEDIANCE, TEST_CREDS_KEY, store_login
 from tests.support.account_logins import STORED_LOGIN_KEYS, store_logins_from
+from tests.support.coach_usage import take_places, usage_kinds
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
 from tests.support.core_rows import plan_week_row, push_tokens
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
@@ -3998,3 +3999,119 @@ def test_a_started_pace_change_quiets_the_ease_offer_and_a_failed_quieting_never
     assert pace({"progression": "goal_date", "maxRunMin": None}).status == 202
     database.execute("UPDATE pace_changes SET status = 'done'")
     assert handle_request(database, "POST", HOLD_WEEK, _claims(sub), None, INVITED).status == 200
+
+
+def _hold_to_limits(monkeypatch):
+    """Hold this login to the usage limits while it's still on the invite list that lets it in."""
+    monkeypatch.setattr(app_api.coach_limits, "is_exempt", lambda email, emails: False)
+
+
+def test_a_build_past_her_limit_is_a_409_with_the_day_it_lifts_and_a_build_that_never_started_gives_its_place_back(
+        backend_db, monkeypatch):
+    # [A1] [A2] [A6] Wednesday 25 Nov, 12:00 Melbourne; one build was claimed the day before.
+    database = backend_db[0]
+    now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, now)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    take_places(database, sub, ("plan_build",), now)
+    is_exempt = coach_limits.is_exempt
+    _hold_to_limits(monkeypatch)
+    started = []
+
+    def post(body=ONBOARDING_BODY, starter=started.append):
+        return handle_request(database, "POST", PLAN_GENERATE, _claims(sub), body, INVITED,
+                              start_plan_generation=starter)
+
+    # The build's Lambda never started: the coach was never asked, so her place goes back.
+    assert post(starter=_failing_starter()).status == 503
+    assert usage_kinds(database, sub) == [("plan_build", None)]
+
+    first = post()
+    assert first.status == 202
+    assert usage_kinds(database, sub) == [("plan_build", None), ("plan_build", first.body["id"])]
+    plan_generation_runs.finish_run(database, first.body["id"], "failed", now)  # a failed build still counts
+
+    profile_before = database.execute("SELECT age, weight_kg FROM users WHERE id = ?", (sub,))
+    runs_before = database.execute("SELECT id FROM plan_generation_runs ORDER BY id")
+    older = {**ONBOARDING_BODY, "profile": {**ONBOARDING_BODY["profile"], "age": 35, "weightKg": 70}}
+    refused = post(older)
+    assert (refused.status, refused.body) == (409, {"error": "limit reached", "code": "plan_build_limit",
+                                                    "availableFrom": "2026-12-24"})
+    assert started == [first.body["id"]]
+    assert database.execute("SELECT id FROM plan_generation_runs ORDER BY id") == runs_before
+    assert database.execute("SELECT age, weight_kg FROM users WHERE id = ?", (sub,)) == profile_before
+    assert len(usage_kinds(database, sub)) == 2
+
+    # On the exempt list: never refused, never counted.
+    monkeypatch.setattr(app_api.coach_limits, "is_exempt", is_exempt)
+    assert post(older).status == 202
+    assert len(usage_kinds(database, sub)) == 2
+
+
+def test_check_ins_and_pace_changes_past_her_limit_are_409s_with_the_day_and_ones_that_never_started_count_nothing(
+        backend_db, monkeypatch):
+    # [A3] [A5] Wednesday 25 Nov, 12:00 Melbourne: two missed runs (a check-in is due), next week planned.
+    database = backend_db[0]
+    now = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, now)
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub)] + [
+        workout_row(sub, plan_id, day=day, status="missed") for day in ("2026-11-23", "2026-11-24")] + [
+        workout_row(sub, plan_id, day="2026-11-30")])
+    _hold_to_limits(monkeypatch)
+    pace = {"progression": "habit", "maxRunMin": 40}
+
+    def call(path, body, **starter):
+        return handle_request(database, "POST", path, _claims(sub), body, INVITED, **starter)
+
+    assert call(CHECK_IN, {"reason": "busy"}, start_check_in=_failing_starter()).status == 503
+    assert call(PLAN_PACE, pace, start_pace_change=_failing_starter()).status == 503
+    assert usage_kinds(database, sub) == []
+
+    take_places(database, sub, ("check_in", "pace_change", "strength_fill", "check_in"), now)
+    started = []
+    check = call(CHECK_IN, {"reason": "busy"}, start_check_in=started.append)
+    assert (check.status, check.body) == (409, {"error": "can't check in", "code": "coach_job_limit",
+                                                "availableFrom": "2026-12-21"})
+    changed = call(PLAN_PACE, pace, start_pace_change=started.append)
+    assert (changed.status, changed.body) == (409, {"error": "can't change pace", "code": "coach_job_limit",
+                                                    "availableFrom": "2026-12-21"})
+    assert started == []
+    assert database.execute("SELECT id FROM check_ins WHERE status = 'running'") == []
+    assert database.execute("SELECT id FROM pace_changes WHERE status = 'running'") == []
+    assert len(usage_kinds(database, sub)) == 4
+
+
+def test_a_strength_change_whose_fill_never_started_gives_its_place_back_and_one_past_her_limit_saves_nothing(
+        backend_db, monkeypatch):
+    # [A4] Monday 7 Dec, 10:00 Melbourne: new strength days have no exercises yet, so the change starts the fill.
+    database = backend_db[0]
+    monday_10am = datetime(2026, 12, 6, 23, 0, tzinfo=timezone.utc)
+    sub = _jas_with_a_profile(database, monkeypatch, monday_10am)
+    plan_id, _, rows = _four_week_plan_from_30_nov(sub)
+    database.batch(rows)
+    store_logins_from(database, STORED_LOGIN_KEYS, sub)
+    _hold_to_limits(monkeypatch)
+    started = []
+
+    def call(body, starter=started.append):
+        return handle_request(database, "POST", STRENGTH_DAYS, _claims(sub), body, INVITED,
+                              start_strength_fill=starter)
+
+    not_started = call({"strengthDays": 1}, starter=_failing_starter())
+    assert (not_started.status, not_started.body["strengthChange"]["exercisesPending"]) == (200, False)
+    assert usage_kinds(database, sub) == []
+
+    assert call({"strengthDays": 1}).status == 200  # the days still need exercises: the fill starts and counts
+    assert started == [plan_id]
+    assert usage_kinds(database, sub) == [("strength_fill", None)]
+
+    take_places(database, sub, ("check_in", "pace_change", "check_in"), monday_10am)
+    days_before = database.execute("SELECT id, status FROM strength_workouts ORDER BY id")
+    refused = call({"strengthDays": 2})
+    assert (refused.status, refused.body) == (409, {"error": "can't change strength days", "code": "coach_job_limit",
+                                                    "availableFrom": "2027-01-03"})
+    assert started == [plan_id]
+    assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
+        {"strength_days_per_week": 1}]
+    assert database.execute("SELECT id, status FROM strength_workouts ORDER BY id") == days_before

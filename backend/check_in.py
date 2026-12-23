@@ -109,14 +109,9 @@ def start_check_in(database: Database, user_id: str, reason: str, now: datetime,
     if code := coach_job_refusal(state["jobs"], ("plan_building", "pace_change_running")):
         return None, code
     check_in_id, insert = _insert_statement(user_id, plan["id"], "running", reason, missed, now)
-    statements = [insert]
-    if not limits_exempt:
-        statements.append(coach_limits.claim_statement(user_id, "check_in", now, job_table="check_ins",
-                                                       job_id=check_in_id)[1])
-    statements.append(("SELECT id FROM check_ins WHERE id = ?", (check_in_id,)))
-    # No row back: another start won the one-running index
-    saved = (database.batch(statements) if limits_exempt
-             else coach_limits.save_with_claim(database, statements, user_id, "check_in", now))
+    # Not saved: another start won the one-running index
+    saved = coach_limits.save_job_start(database, insert, "check_ins", check_in_id, user_id, "check_in", now,
+                                        limits_exempt=limits_exempt)
     return (check_in_id, None) if saved else (None, "running")
 
 

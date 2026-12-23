@@ -44,4 +44,11 @@ describe('strengthRefusalMessage', () => {
   it.each(['something_new', undefined])('an unknown refusal (%s) gets the general message', (code) => {
     expect(strengthRefusalMessage(code)).toMatch(/can't be changed right now/);
   });
+
+  it('a usage limit says the day it lifts', () => {
+    // [A8]
+    expect(strengthRefusalMessage('coach_job_limit', '2027-01-14')).toBe(
+      "You've asked your coach for 4 changes in the last 30 days. You can ask again from 14 Jan.",
+    );
+  });
 });

@@ -94,17 +94,13 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
             " LIMIT 1", (user_id, plan["id"], replan_from.isoformat())):
         return None, "no_weeks_ahead"
     stamp, pace_change_id = utc_stamp(now), str(uuid.uuid4())
-    statements = [(
+    insert = (
         "INSERT INTO pace_changes (id, user_id, plan_id, status, progression, max_run_min, created_at, updated_at)"
         " VALUES (?, ?, ?, 'running', ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-        (pace_change_id, user_id, plan["id"], progression, max_run_min, stamp, stamp))]
-    if not limits_exempt:
-        statements.append(coach_limits.claim_statement(user_id, "pace_change", now, job_table="pace_changes",
-                                                       job_id=pace_change_id)[1])
-    statements.append(("SELECT id FROM pace_changes WHERE id = ?", (pace_change_id,)))
-    # No row back: another start won the one-running index
-    saved = (database.batch(statements) if limits_exempt
-             else coach_limits.save_with_claim(database, statements, user_id, "pace_change", now))
+        (pace_change_id, user_id, plan["id"], progression, max_run_min, stamp, stamp))
+    # Not saved: another start won the one-running index
+    saved = coach_limits.save_job_start(database, insert, "pace_changes", pace_change_id, user_id, "pace_change",
+                                        now, limits_exempt=limits_exempt)
     return (pace_change_id, None) if saved else (None, "pace_change_running")
 
 

@@ -153,6 +153,22 @@ def save_with_claim(database: Database, statements: list[tuple[str, tuple]], use
         raise
 
 
+def save_job_start(database: Database, insert: tuple[str, tuple], job_table: str, job_id: str, user_id: str,
+                   kind: str, now: datetime, *, limits_exempt: bool) -> bool:
+    """Save a coach job's running row (`insert`, ON CONFLICT DO NOTHING on its one-running index) in one batch with
+    her claim unless she's exempt; True when the row was saved, False when a running one held the index (no claim
+    either). Raises LimitReached, nothing saved, when a limit stops it."""
+    if job_table not in _JOB_TABLES:  # the table name goes into the SQL: only fixed names
+        raise ValueError("not a coach job table")
+    statements = [insert]
+    if not limits_exempt:
+        statements.append(claim_statement(user_id, kind, now, job_table=job_table, job_id=job_id)[1])
+    statements.append((f"SELECT id FROM {job_table} WHERE id = ?", (job_id,)))
+    if limits_exempt:
+        return bool(database.batch(statements))
+    return bool(save_with_claim(database, statements, user_id, kind, now))
+
+
 def release_claim(database: Database, usage_id: str) -> None:
     """Give a claimed place back: only for a job whose Lambda never started (Claude was never called)."""
     database.execute("DELETE FROM coach_usage WHERE id = ?", (usage_id,))
