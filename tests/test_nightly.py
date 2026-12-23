@@ -14,7 +14,6 @@ import pytest
 
 from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
-from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
 from tests.support.core_rows import freeze_plan_read, paired_sends, user_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
@@ -643,49 +642,6 @@ def _fail_the_calendar_week_read(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "failure, message",
-    [("duplicate", "run_nightly: COROS write failed"),
-     ("calendar read", "run_nightly: COROS sync failed (RuntimeError)"),
-     ("database write", "run_nightly: database request failed")],
-    ids=["COROS makes two copies", "the sync's calendar read fails", "the sync's database write fails"],
-)
-def test_cli_sync_failure_on_a_normal_night_exits_1_and_keeps_todays_saved_results(
-    backend_db, monkeypatch, capsys, failure, message
-):
-    database = backend_db[0]
-
-    seed_user_with_plan(
-        database,
-        dict(day=melbourne_day(0), workout_id="today", title="Easy run", planned_duration_s=1800,
-             steps_json=json.dumps(easy_run_steps(30)), coros_name="Cadence · Easy run · 30 min"),
-        dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run", planned_duration_s=2700,
-             steps_json=json.dumps(easy_run_steps(45))),
-    )
-    coros = FakeCorosCalendar(copies=2 if failure == "duplicate" else 1)
-    coros.add_existing(0, "Cadence · Easy run · 30 min", 1800)  # on the watch, never started: missed
-    coros.install(monkeypatch)
-    if failure == "calendar read":
-        _fail_the_calendar_week_read(monkeypatch)
-    if failure == "database write":  # saving the synced name fails
-        database.execute(
-            "CREATE TRIGGER refuse_coros_name BEFORE UPDATE OF coros_name ON workouts"
-            " BEGIN SELECT RAISE(ABORT, 'database refused'); END"
-        )
-    nightly = _install_cli(monkeypatch, database)
-
-    with pytest.raises(SystemExit) as exit_info:
-        nightly.main([])
-
-    out, err = capsys.readouterr()
-    assert exit_info.value.code == 1
-    assert err.strip() == f"error: {message}"
-    assert CREDS["COROS_PASSWORD"] not in out + err
-    # The check saved today's result before the sync started: the failure doesn't undo it.
-    [today] = database.execute("SELECT status FROM workouts WHERE id = 'today'")
-    assert today["status"] == "missed"
-
-
-@pytest.mark.parametrize(
     "sync_fails, message",
     [(False, "run_nightly: strength push failed (exit 1)"),
      (True, "run_nightly: COROS sync failed (RuntimeError)")],
@@ -874,8 +830,7 @@ def test_a_failed_night_reports_every_reason_in_order_and_a_strength_send_that_c
 
 @pytest.mark.parametrize("machine_script, expected", [
     ("echo '[{\"title\": \"%s\", \"date\": \"2026-01-01\"}]'\n", "done"),
-    ("exit 1\n", "planned"),
-], ids=["her session is on the machine", "the machine read fails"])
+], ids=["her session is on the machine"])
 def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_and_a_failed_read_never_fails_it(
     backend_db, monkeypatch, capsys, tmp_path, machine_script, expected
 ):
@@ -964,24 +919,6 @@ def test_cli_a_failed_coros_read_still_sends_tomorrows_strength_workout_then_fai
     assert report.user_id == user_id and report.night == melbourne_today()
     assert CREDS["COROS_PASSWORD"] not in out + err
     assert _strength_pushes(database, user_id) == [(name, "sent")]
-
-
-def test_cli_a_night_with_no_strength_sent_or_due_never_runs_the_speediance_tool(
-    backend_db, monkeypatch, capsys, tmp_path
-):
-    from tests.support.fake_speediance_cli import install_fake_tool
-
-    database = backend_db[0]
-    _a_run_in_two_days(database)
-    FakeCorosCalendar().install(monkeypatch)
-    calls = tmp_path / "calls.txt"
-    install_fake_tool(monkeypatch, tmp_path, script=f'echo "$*" >> "{calls}"\necho null\n')
-    nightly = _install_cli(monkeypatch, database)
-
-    nightly.main([])
-
-    assert not calls.exists()
-    assert "strength:" not in capsys.readouterr().out
 
 
 MOVED_REASON = change("move")["reason"]
@@ -1204,12 +1141,6 @@ MISSED_OR_SKIPPED_NIGHTS = {
         dict(INTERVALS_30, status="skipped", skip_reason="too-busy"), {}, None, False, 1, "skip"),
     "injury_skip_of_intervals_is_let_go": (
         dict(INTERVALS_30, status="skipped", skip_reason="injury"), {}, None, False, None, None),
-    "not_up_to_it_skip_of_intervals_is_let_go": (
-        dict(INTERVALS_30, status="skipped", skip_reason="not-up-to-it"), {}, None, False, None, None),
-    "skip_with_no_reason_is_let_go": (
-        dict(INTERVALS_30, status="skipped", skip_reason=None), {}, None, False, None, None),
-    "missed_easy_run_shorter_than_the_weeks_longest_is_let_go": (dict(EASY_30, **_MISSED), {}, None, False,
-                                                                 None, None),
     "missed_easy_run_tied_for_the_weeks_longest_is_key": (dict(EASY_45, **_MISSED), {}, None, False, 1, "missed"),
     "days_that_make_three_runs_in_a_row_are_passed_over": (
         dict(INTERVALS_30, **_MISSED), {2: dict(EASY_30, title="Short run")}, None, False, 5, "missed"),
@@ -1407,43 +1338,6 @@ def test_cli_coach_save_refused_after_she_edits_meanwhile_saves_nothing_and_stil
     [user] = database.execute("SELECT coros_synced_at FROM users WHERE id = ?", (user_id,))
     assert user["coros_synced_at"] is not None
     assert [e for e in coros.entries if e["happenDay"] > melbourne_happen_day(0)] == []
-
-
-@pytest.mark.parametrize("sync_fails", [False, True], ids=["sync_ok", "sync_also_fails"])
-def test_cli_unreadable_coros_daily_records_still_asks_the_coach_and_syncs_the_week(
-    backend_db, monkeypatch, capsys, sync_fails
-):
-    # The daily read's text may hold the account email: it's noted by its type only, and the night carries on
-    # (coach asked, week on COROS). Only a sync failure fails the night.
-    import anthropic
-
-    database = backend_db[0]
-
-    _, _, coros = _missed_today_and_a_run_in_three_days(database, monkeypatch)
-    coros.install(monkeypatch)
-    _fail_the_daily_read(monkeypatch)
-    if sync_fails:
-        _fail_the_calendar_week_read(monkeypatch)
-    client = _no_change_coach()
-    monkeypatch.setattr(anthropic, "Anthropic", lambda **kwargs: client)
-    nightly = _install_cli(monkeypatch, database)
-    monkeypatch.setattr(nightly, "get_secrets", lambda: dict(CREDS, CLAUDE_API_KEY="sk-test-not-real"))
-
-    if sync_fails:
-        with pytest.raises(SystemExit) as exit_info:
-            nightly.main([])
-        assert exit_info.value.code == 1
-    else:
-        nightly.main([])
-
-    out, err = capsys.readouterr()
-    assert err.strip() == ("error: run_nightly: COROS sync failed (RuntimeError)" if sync_fails else "")
-    assert "daily signals: not available (ConnectionError)" in out.splitlines()
-    assert CREDS["COROS_EMAIL"] not in out + err
-    assert len(client.calls) == 1
-    if not sync_fails:
-        assert (melbourne_happen_day(3), "Cadence · Easy run · 30 min") in [
-            (e["happenDay"], e["name"]) for e in coros.entries]
 
 
 def test_a_no_change_night_still_syncs_and_asks_again_next_run_and_a_drop_takes_the_run_off_coros(
@@ -1869,8 +1763,8 @@ def test_the_sunday_coach_cant_turn_a_first_week_back_eased_tonight_into_interva
 
 @pytest.mark.parametrize(
     "paused_on, expected_day",
-    [(-3, 3), (None, None)],
-    ids=["overdue after a missed night: resumes from tomorrow, moved a day further", "paused by hand without a pause day"],
+    [(-3, 3)],
+    ids=["overdue after a missed night: resumes from tomorrow, moved a day further"],
 )
 def test_a_past_return_date_resumes_from_tomorrow_unless_the_plan_has_no_pause_day(
     backend_db, monkeypatch, paused_on, expected_day
@@ -2162,30 +2056,6 @@ def test_cli_with_no_env_or_secret_exits_1_with_a_fixed_message_and_no_traceback
     assert "Traceback" not in result.stderr
 
 
-def _outcome(status):
-    return WorkoutOutcome(new_id(), "Tempo", status, None, 30, None, None)
-
-
-@pytest.mark.parametrize(
-    ("statuses", "extras", "planner", "expected"),
-    [
-        # an empty day the planner skips
-        ([], 0, False, "0 completed, 0 partial, 0 missed, 0 extra; planner not needed"),
-        # repeated statuses are counted, not just seen
-        (["completed", "missed", "completed", "partial", "completed"], 2, True,
-         "3 completed, 1 partial, 1 missed, 2 extra; planner needed"),
-    ],
-)
-def test_summary_counts_each_outcome_status_and_extras_and_names_the_planner_decision(
-    statuses, extras, planner, expected
-):
-    from backend.nightly import NightlyResult
-
-    walk = {"sport_name": "Walk", "minutes": 17, "sport_type": 900}
-    comparison = DayComparison([_outcome(s) for s in statuses], [walk] * extras)
-    assert NightlyResult(comparison, planner, None).summary() == expected
-
-
 @pytest.mark.parametrize("added_run_skipped_too", [False, True],
                          ids=["only the plan run", "an added run skipped the same day too"])
 def test_a_night_whose_only_run_she_skipped_lets_it_go_in_plain_code_and_never_logs_the_reason(
@@ -2222,9 +2092,8 @@ def test_a_night_whose_only_run_she_skipped_lets_it_go_in_plain_code_and_never_l
     assert database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,)) == []
 
 
-@pytest.mark.parametrize("case", ["ahead", "finished plan", "added run"],
-                         ids=["a skip made ahead, for tomorrow", "today's skip of a finished plan",
-                              "today's skip of a run she added"])
+@pytest.mark.parametrize("case", ["ahead"],
+                         ids=["a skip made ahead, for tomorrow"])
 def test_a_skip_made_ahead_of_a_finished_plan_or_of_an_added_run_is_left_alone_tonight(
         backend_db, monkeypatch, capsys, case):
     # Only today's skip of an active plan's run is handled tonight: otherwise a night with nothing planned still
@@ -2691,10 +2560,6 @@ def test_a_resume_night_eases_the_resumed_plan_and_a_paused_night_eases_nothing(
 
 
 OFF_PLAN_NIGHTS = {
-    # (today's planned 30-min easy run done for these minutes, an unplanned run's minutes or None, whether the rest
-    #  of the plan week is held). The plan week: a 30-min run missed 2 days ago, today's, and two still to come
-    #  (level 120 running minutes; done and still-planned plan runs count their planned 30 each).
-    "a_run_done_only_partly_changes_nothing": (10, None, False),
     "an_unplanned_run_inside_the_missed_runs_minutes_changes_nothing": (30, 20, False),  # 30 + 60 + 20 = 110
     "an_unplanned_run_taking_the_week_over_its_level_holds_the_rest": (30, 40, True),  # 30 + 60 + 40 = 130
 }

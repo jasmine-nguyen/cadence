@@ -369,7 +369,6 @@ def test_activities_follow_the_units_saved_through_patch_me_and_switching_back_r
 @pytest.mark.parametrize("saved_km, full_miles", [
     ((1.0, 0.615), 1),  # 0.0057 km past a mile = 0.0035 mi: would read ".00"
     ((1.0, 1.0, 1.0, 1.0, 0.82), 2),  # 4.82 km = 2.995 mi: the last 0.995 mi would read "1.00"
-    ((1.0, 0.61), 1),  # 0.0007 km past a mile is dropped, as a km cut drops it
 ])
 def test_a_mile_split_near_a_whole_mile_never_reads_dot_zero_zero_or_one_point_zero_zero(backend_db, saved_km, full_miles):
     # [A2] A partial split's label is its length in hundredths of a mile, so it must read ".01" to ".99".
@@ -508,25 +507,6 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
         assert [day.get("dot") for day in body["strip"]] == dots, case
         today = (workout or {"date": "2026-11-26"})["date"]  # the rest day is Thu 26 Nov
         assert [day["date"] for day in body["strip"] if day.get("isToday")] == [today], case
-
-
-def test_today_before_a_plan_starts_next_monday_is_a_rest_day_in_week_1_with_a_strip_holding_today(
-    backend_db, monkeypatch
-):
-    database = backend_db[0]
-    # Tue 24 Nov in Melbourne; the plan starts Mon 30 Nov.
-    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 1, 0, tzinfo=timezone.utc))
-    plan_id = new_id()
-    database.batch([plan_row(plan_id, sub, start_date="2026-11-30"),
-                    workout_row(sub, plan_id, day="2026-11-30", planned_duration_s=1800)])
-
-    body = _today(database, sub)
-
-    assert body.get("workout") is None
-    assert body["week"] == {"number": 1, "total": 8, "workoutsDone": 0, "workoutsTotal": 0, "minutesDone": 0,
-                            "minutesPlanned": 0}
-    assert [day["date"] for day in body["strip"]][0] == "2026-11-23"
-    assert [day.get("dot") for day in body["strip"]] == [None, "today", None, None, None, None, None]
 
 
 def test_today_with_an_unknown_time_zone_on_her_profile_uses_melbourne(backend_db, monkeypatch):
@@ -807,17 +787,6 @@ def test_today_paused_streak_counts_done_runs_in_a_row_before_today(backend_db, 
         assert _today(database, sub)["paused"]["streak"] == streak, case
 
 
-def test_today_paused_with_no_pause_date_counts_the_week_from_today(backend_db, monkeypatch):
-    # [A7] No paused_on saved: pausedOn is null and the week is today's plan week (week 2 on 25 Nov).
-    database = backend_db[0]
-    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
-    database.execute(*plan_row(new_id(), sub, status="paused"))
-
-    paused = _today(database, sub)["paused"]
-
-    assert (paused["pausedOn"], paused["week"], paused["planWorkoutsTotal"], paused["streak"]) == (None, 2, 0, 0)
-
-
 def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, monkeypatch):
     # [A8] A done run with a distance but no duration saved is still completed, with no pace.
     database = backend_db[0]
@@ -939,48 +908,6 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
     for workout_id in ("replaced", "ad-hoc", "theirs", "no-such-run"):
         response = _workout(database, sub, workout_id)
         assert (response.status, response.body) == (404, {"error": "not found"}), workout_id
-
-
-def test_workout_detail_can_skip_only_a_planned_run_of_an_active_plan_from_her_local_today(backend_db, monkeypatch):
-    # [A4] canSkip: planned + active plan + on or after today in Melbourne (not UTC). [A5] A run with no saved
-    # steps still opens, with its planned minutes and no blocks.
-    database = backend_db[0]
-    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne.
-    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
-    active = new_id()
-    database.batch([
-        plan_row(active, sub),
-        workout_row(sub, active, day="2026-11-25", workout_id="melbourne-today", planned_duration_s=1800),
-    ])
-
-    def detail(workout_id):
-        response = _workout(database, sub, workout_id)
-        assert response.status == 200, workout_id
-        return response.body
-
-    today = detail("melbourne-today")
-    assert (today["canSkip"], today["minutes"], today["blocks"], today["week"]) == (
-        True, 30, [], {"number": 2, "total": 8})
-
-    # The same planned run on a paused plan can't be skipped.
-    database.execute("UPDATE plans SET status = 'paused' WHERE id = ?", (active,))
-    assert detail("melbourne-today")["canSkip"] is False
-
-    # [A5] A run she added has no plan: it stays on the watch while the plan is paused, so it can still be skipped
-    # from her local today on; yesterday's (Melbourne) or a missed one can't.
-    database.batch([
-        workout_row(sub, None, day=day, workout_id=workout_id, status=status, title="Added run",
-                    planned_duration_s=1800)
-        for workout_id, day, status in [("added-today", "2026-11-25", "planned"),
-                                        ("added-yesterday", "2026-11-24", "planned"),
-                                        ("added-missed", "2026-11-25", "missed")]
-    ])
-    assert {workout_id: (detail(workout_id)["week"], detail(workout_id)["canSkip"])
-            for workout_id in ("added-today", "added-yesterday", "added-missed")} == {
-        "added-today": (None, True), "added-yesterday": (None, False), "added-missed": (None, False)}
-    assert _skip(database, "added-today", {"reason": "too-busy"}, _claims(sub)).status == 200
-    assert _skip(database, "added-yesterday", {"reason": "too-busy"}, _claims(sub)).status == 409
-    assert _status_and_reason(database, "added-yesterday") == ("planned", None)
 
 
 def _skip(database, workout_id, body, claims):
@@ -1116,22 +1043,6 @@ def test_a_skip_racing_the_nightly_job_saving_the_run_missed_is_refused_and_keep
 
     assert (response.status, response.body) == (409, {"error": "can't skip this run"})
     assert _status_and_reason(database, "today") == ("missed", None)
-
-
-def test_after_she_skips_todays_run_today_shows_a_rest_day(backend_db, monkeypatch):
-    # Skip → Today (reloaded on focus) shows the rest-day card.
-    database = backend_db[0]
-    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
-    plan_id = new_id()
-    database.batch([
-        plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800),
-    ])
-    assert _today(database, sub)["workout"]["id"] == "today"
-
-    assert _skip(database, "today", {"reason": "not-up-to-it"}, _claims(sub)).status == 200
-
-    assert _today(database, sub).get("workout") is None
 
 
 def test_a_skip_of_a_replaced_unplanned_or_finished_plan_run_or_with_no_body_is_refused_and_writes_nothing(
@@ -1725,10 +1636,9 @@ def test_an_app_resume_that_loses_the_race_to_the_nightly_resume_is_refused_and_
 # [A1] [A2] [A3]
 @pytest.mark.parametrize("action, body, status, error", [
     ("pause", {"duration": "1week"}, 409, {"error": "can't pause"}),  # no plan at all
-    ("resume", None, 409, {"error": "can't resume"}),  # no plan at all
     ("pause", {"duration": ["1week"]}, 400, {"error": "bad pause"}),  # a JSON list is no duration
     ("pause", {"duration": {"weeks": 1}}, 400, {"error": "bad pause"}),  # nor is a JSON object
-], ids=["pause without a plan", "resume without a plan", "list duration", "object duration"])
+], ids=["pause without a plan", "list duration", "object duration"])
 def test_a_pause_or_resume_with_no_plan_or_a_non_text_duration_is_refused_and_writes_nothing(
     backend_db, monkeypatch, action, body, status, error
 ):

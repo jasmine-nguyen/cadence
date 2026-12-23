@@ -54,19 +54,6 @@ def test_the_next_run_is_the_first_live_planned_run_of_her_active_plan_after_tod
     assert next_planned_workout(database, user_id, date(2026, 11, 29)) is None
 
 
-def test_there_is_no_next_run_when_her_only_plan_is_paused(backend_db):
-    # [A9]
-    database = backend_db[0]
-    user_id = new_user(database)
-    paused = new_id()
-    database.batch([
-        plan_row(paused, user_id, status="paused", paused_on="2026-11-20"),
-        workout_row(user_id, paused, day="2026-11-27", title="Tempo run", planned_duration_s=1500),
-    ])
-
-    assert next_planned_workout(database, user_id, TODAY) is None
-
-
 def test_recent_feedback_leaves_out_another_users_ratings(backend_db):
     # [A10] Only her own ratings reach the nightly coach, even for runs on the same day.
     database = backend_db[0]

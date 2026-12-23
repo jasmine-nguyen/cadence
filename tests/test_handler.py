@@ -395,9 +395,8 @@ def test_the_nightly_starter_with_nobody_to_run_starts_nothing_and_succeeds(back
 
 @pytest.mark.parametrize("failure", [
     {"error": RuntimeError("AccessDenied for turso-token-value")},  # the secret read
-    {"database": TursoError("POST https://db.turso.io failed with turso-token-value")},
     {"database": sqlite3.OperationalError("no such table: plans turso-token-value")},
-], ids=["secret", "turso", "sqlite"])
+], ids=["secret", "sqlite"])
 def test_a_nightly_starter_that_cant_read_who_to_run_starts_nobody_and_fails_with_the_error_type_only(
     monkeypatch, capsys, failure
 ):

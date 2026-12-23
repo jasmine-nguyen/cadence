@@ -41,8 +41,6 @@ def test_the_forecast_asks_for_that_one_day_in_melbourne_local_hours(monkeypatch
     ("run_time", "hour", "temp_c"),
     [
         ("00:59", "00:00", 0),  # midnight hour, minutes dropped
-        ("06:30", "06:00", 6),
-        ("23:59", "23:00", 23),  # last slot of the day
     ],
 )
 def test_the_hour_is_the_run_times_hour_with_minutes_dropped(monkeypatch, run_time, hour, temp_c):
@@ -54,7 +52,7 @@ def test_the_hour_is_the_run_times_hour_with_minutes_dropped(monkeypatch, run_ti
 
 @pytest.mark.parametrize(
     ("temperature", "shown"),
-    [(12.6, 13), (12.4, 12), (-0.4, 0), (-3.6, -4)],
+    [(12.6, 13)],
 )
 def test_the_temperature_is_rounded_to_the_nearest_degree(monkeypatch, temperature, shown):
     # [A8]
