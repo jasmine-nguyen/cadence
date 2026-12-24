@@ -3,7 +3,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { ServerError, type TodayReply } from '@/api/server';
 import { ProgressRing } from '@/components';
 import { mockAlert } from '@/test-support/alert';
-import { buttonsLabelled, textIn } from '@/test-support/rendered';
+import { buttonsLabelled, pressableLabelled, textIn } from '@/test-support/rendered';
 import { seedSettings } from '@/state/data';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
 import Today from '../../../app/(tabs)/index';
@@ -99,6 +99,14 @@ describe("Today screen's Nice work card on a finished day", () => {
     act(() => tree.update(<Today />));
     expect(buttonsLabelled(tree, 'Summary')).toHaveLength(0);
   });
+});
+
+it("opens the strength day's page from its card", () => {
+  mockPush.mockClear();
+  const strength = { id: 'legs-1', title: 'Legs', status: 'done' as const, exercises: [] };
+  const tree = renderTodayScreen({ ...completedReply(4, 4), state: 'planned', workout: null, strength } as TodayReply);
+  act(() => pressableLabelled(tree.root, 'View full workout').props.onPress());
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout/strength', params: { id: 'legs-1' } });
 });
 
 describe("Today screen's offer to ease the plan", () => {

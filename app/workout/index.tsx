@@ -1,21 +1,10 @@
 import React, { useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  Text,
-  BackButton,
-  ScreenScroll,
-  HeroGradient,
-  ServerLoadState,
-  ErrorBanner,
-  SERVER_ERROR,
-  useHeaderTopPadding,
-  useTopRightClearance,
-} from '@/components';
+import { Text } from '@/components';
 import { FileText } from '@/components/icons';
-import { fetchWorkout, ServerError, skipWorkout } from '@/api/server';
-import { reloadFailed, serverLoadState } from '@/api/serverLoadState';
+import { fetchWorkout, skipWorkout } from '@/api/server';
+import { reloadFailed } from '@/api/serverLoadState';
 import { useServerData } from '@/api/useServerData';
 import { ActionRow } from '@/features/workout/ActionRow';
 import { StepBlock } from '@/features/workout/WorkoutSteps';
@@ -23,14 +12,13 @@ import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 import { useSkip } from '@/features/workout/useSkip';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
+import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading } from '@/features/workout/WorkoutPage';
 import { WorkoutView, workoutViewFromReply, workoutViewFromSeed } from '@/features/workout/workoutView';
 import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
 import { conditionIcon, weatherCard } from '@/state/weather';
 import { SkipReason } from '@/state/types';
-import { centredColumn, colors, contentWidth, radius as radii, screenPadding, alpha } from '@/theme';
-
-const GRADIENT_HEIGHT = 210;
+import { colors, radius as radii, screenPadding, alpha } from '@/theme';
 
 /** Workout Detail: the run Today opened (by id), or the designed sample run without one (dev preview). */
 export default function WorkoutDetail() {
@@ -40,16 +28,14 @@ export default function WorkoutDetail() {
 
 /** Loads the run from the server; a spinner while it loads, an error view if it can't. */
 function ServerWorkout({ id }: { id: string }) {
-  const paddingTop = useHeaderTopPadding(8);
   const { settings } = useStore();
-  const { data, error, reload } = useServerData(() => fetchWorkout(id));
+  const result = useServerData(() => fetchWorkout(id));
+  const { data, error, reload } = result;
   // Only a still-planned run gets a forecast; it hides on any failure.
   const weather = useWeather(data?.status === 'planned' ? data.date : null);
   const replyView = useMemo(() => (data ? workoutViewFromReply(data, settings.units) : null), [data, settings.units]);
 
-  // A run replaced or removed since Today loaded is gone for good: no Try again, even over stale data.
-  const gone = error instanceof ServerError && error.status === 404;
-  if (replyView && !gone) {
+  if (replyView && !isGone(error)) {
     return (
       <WorkoutScreen
         view={{ ...replyView, weather: weather ? weatherCard(weather) : undefined }}
@@ -58,18 +44,7 @@ function ServerWorkout({ id }: { id: string }) {
       />
     );
   }
-  return (
-    <View style={[styles.root, { paddingTop }]}>
-      <View style={styles.topBar}>
-        <BackButton color={colors.text} />
-      </View>
-      <ServerLoadState
-        state={gone ? 'empty' : serverLoadState({ data, error }) === 'error' ? 'error' : 'loading'}
-        onRetry={reload}
-        empty={{ title: "This run isn't in your plan any more", message: 'Go back to see your plan.', titleVariant: 'h2' }}
-      />
-    </View>
-  );
+  return <WorkoutPageLoading result={result} goneTitle="This run isn't in your plan any more" />;
 }
 
 /** The structured session: header, watch hint, skip, then warm-up, repeats and cool-down. */
@@ -84,9 +59,6 @@ function WorkoutScreen({
   onReloadFailed?: () => void;
 }) {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const paddingTop = useHeaderTopPadding(8);
-  const clearance = useTopRightClearance();
   const WeatherIcon = conditionIcon(view.weather?.condition ?? 'cloudy');
   // Saved as skipped → back to Today, which reloads on focus and shows the rest-day card.
   // The sample run (no id) saves nothing.
@@ -97,121 +69,61 @@ function WorkoutScreen({
   );
 
   return (
-    <View style={styles.root}>
-      <ScreenScroll contentContainerStyle={{ paddingTop, paddingBottom: insets.bottom + 32 }}>
-        <HeroGradient height={GRADIENT_HEIGHT} />
-        <View style={styles.column}>
-          <View style={styles.topBar}>
-            <View style={styles.topLeft}>
-              <BackButton color={colors.text} />
-              <Text variant="cardTitle" weight="700">
-                {view.weekLabel}
-              </Text>
-            </View>
+    <WorkoutPage
+      view={view}
+      onReloadFailed={onReloadFailed}
+      sheet={
+        <SkipSheet
+          visible={skip.open}
+          onDismiss={skip.close}
+          onConfirm={skip.confirm}
+          busy={skip.busy}
+          error={skip.error}
+          watchNote={view.skipWatchNote}
+        />
+      }
+    >
+      {view.weather ? (
+        <View style={styles.weatherCard}>
+          <View style={styles.weatherTile}>
+            <WeatherIcon size={20} color={colors.accentCyan} strokeWidth={1.9} />
           </View>
-
-          {onReloadFailed ? (
-            <ErrorBanner {...SERVER_ERROR} onRetry={onReloadFailed} style={styles.reloadBanner} />
-          ) : null}
-
-          <View style={[styles.titleBlock, clearance]}>
-            <View style={styles.dateRow}>
-              <Text variant="overline" weight="700" color="textSecondary" style={styles.dateText}>
-                {view.dateLabel}
-              </Text>
-              <Text variant="overline" weight="700" color="accentCyan" style={styles.dateText}>
-                {`  · ${view.weekdayLabel}`}
-              </Text>
-            </View>
-            <Text variant="h1Large" style={styles.title}>
-              {view.title}
+          <View style={styles.weatherText}>
+            <Text variant="bodySmall" weight="600">
+              {view.weather.summary}
             </Text>
-            <Text variant="body" color="textSecondary">
-              {view.meta}
-            </Text>
-            {view.statusNote ? (
-              <Text variant="bodySmall" weight="600" color="textSecondary" style={styles.statusNote}>
-                {view.statusNote}
-              </Text>
-            ) : null}
-          </View>
-
-          {view.weather ? (
-            <View style={styles.weatherCard}>
-              <View style={styles.weatherTile}>
-                <WeatherIcon size={20} color={colors.accentCyan} strokeWidth={1.9} />
-              </View>
-              <View style={styles.weatherText}>
-                <Text variant="bodySmall" weight="600">
-                  {view.weather.summary}
-                </Text>
-                <Text variant="meta" color="textSecondary" style={styles.weatherDetail}>
-                  {view.weather.detail}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-
-          {view.watchHint ? <WatchGuidance style={styles.watchHint} /> : null}
-
-          {view.canSkip ? (
-            <View style={styles.actionWrap}>
-              <ActionRow onSkip={skip.show} />
-            </View>
-          ) : null}
-
-          <View style={styles.divider} />
-
-          {/* The steps come before the guidance, so they're near the top on a short screen (the Duo's outer one). */}
-          <View style={styles.stepsHead}>
-            <FileText size={18} color={colors.text} strokeWidth={1.8} />
-            <Text variant="cardTitle" weight="700">
-              Steps
+            <Text variant="meta" color="textSecondary" style={styles.weatherDetail}>
+              {view.weather.detail}
             </Text>
           </View>
-
-          <View style={styles.blocks}>
-            {view.blocks.map((b) => (
-              <StepBlock key={b.index} block={b} />
-            ))}
-          </View>
-
-          {view.guidance ? (
-            <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
-          ) : null}
         </View>
-      </ScreenScroll>
+      ) : null}
 
-      <SkipSheet
-        visible={skip.open}
-        onDismiss={skip.close}
-        onConfirm={skip.confirm}
-        busy={skip.busy}
-        error={skip.error}
-        watchNote={view.skipWatchNote}
-      />
-    </View>
+      {view.watchHint ? <WatchGuidance style={styles.watchHint} /> : null}
+
+      {view.canSkip ? (
+        <View style={styles.actionWrap}>
+          <ActionRow onSkip={skip.show} />
+        </View>
+      ) : null}
+
+      {/* The steps come before the guidance, so they're near the top on a short screen (the Duo's outer one). */}
+      <WorkoutListHeading icon={<FileText size={18} color={colors.text} strokeWidth={1.8} />} label="Steps" />
+
+      <View style={styles.blocks}>
+        {view.blocks.map((b) => (
+          <StepBlock key={b.index} block={b} />
+        ))}
+      </View>
+
+      {view.guidance ? (
+        <RunFeelGuidance guidance={view.guidance} showNote surface="card" style={styles.guidance} />
+      ) : null}
+    </WorkoutPage>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  // The page's content: full width on a phone, a centred column on the Duo's inner screen (the shading stays full width).
-  column: centredColumn(contentWidth.page),
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 22,
-    paddingTop: 12,
-  },
-  topLeft: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  reloadBanner: { marginHorizontal: screenPadding.content, marginTop: 16 },
-  titleBlock: { paddingHorizontal: 22, paddingTop: 22 },
-  dateRow: { flexDirection: 'row', alignItems: 'center' },
-  dateText: { letterSpacing: 0.4 },
-  title: { marginTop: 8, marginBottom: 2 },
-  statusNote: { marginTop: 6 },
   weatherCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -236,13 +148,5 @@ const styles = StyleSheet.create({
   watchHint: { marginHorizontal: screenPadding.content, marginTop: 12 },
   guidance: { marginHorizontal: screenPadding.content, marginTop: 18 },
   actionWrap: { paddingHorizontal: 14, marginTop: 18 },
-  divider: { height: 1, backgroundColor: colors.stroke, marginHorizontal: screenPadding.content, marginTop: 18 },
-  stepsHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    paddingHorizontal: screenPadding.content,
-    marginTop: 18,
-  },
   blocks: { paddingHorizontal: screenPadding.content, marginTop: 10, gap: 10 },
 });

@@ -121,11 +121,13 @@ export interface PlanDay {
   doneExtraId?: string;
   /** Her strength day on a day with no run (the day stays a rest day for runs: no run can be moved onto it). */
   strength?: {
+    /** Tapping the day opens its page. */
+    id: string;
     title: string;
     meta: string;
     status: SessionStatus | 'past';
-    /** Its id while she can still mark this past strength day done (the last 7 days, active plan). */
-    markDoneId?: string;
+    /** She can still mark this past strength day done on its page (the last 7 days, active plan). */
+    canMarkDone?: boolean;
   };
 }
 

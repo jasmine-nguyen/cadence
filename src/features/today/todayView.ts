@@ -1,9 +1,10 @@
-import type { StrengthDay, StrengthExercise, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
+import type { StrengthDay, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout, seedWorkoutSteps } from '@/state/data';
 import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
 import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
+import { exerciseDetail } from '@/features/workout/strengthView';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -65,17 +66,6 @@ export interface StrengthCard {
   toDo: boolean;
   /** Each exercise's name and sets ("3 × 10 @ 5 kg"); empty until the coach has written the workout. */
   exercises: { title: string; detail: string }[];
-}
-
-/** "3 × 10 @ 5 kg", runs of equal sets grouped ("2 × 10 @ 5 kg, 1 × 8 @ 6 kg"); bodyweight sets have no weight. */
-function exerciseDetail(exercise: StrengthExercise): string {
-  const groups: { count: number; reps: number; weight: number }[] = [];
-  for (const set of exercise.sets) {
-    const last = groups[groups.length - 1];
-    if (last && last.reps === set.reps && last.weight === set.weight) last.count += 1;
-    else groups.push({ count: 1, reps: set.reps, weight: set.weight });
-  }
-  return groups.map((g) => `${g.count} × ${g.reps}${g.weight ? ` @ ${g.weight} kg` : ''}`).join(', ');
 }
 
 function strengthFromReply(strength: StrengthDay): StrengthCard {

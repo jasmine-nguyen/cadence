@@ -58,14 +58,21 @@ function blockFromReply(block: WorkoutStepBlock, i: number, units: Units): Worko
   return { index, header: 'plain', steps };
 }
 
+/** A workout page's date line: "2 DEC 2026" and "WED". */
+export function dayLabels(iso: string): Pick<WorkoutView, 'dateLabel' | 'weekdayLabel'> {
+  const d = calendarDay(iso);
+  return {
+    dateLabel: `${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}`,
+    weekdayLabel: WEEKDAYS[d.getDay()],
+  };
+}
+
 export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): WorkoutView {
-  const d = calendarDay(reply.date);
   const reason = REASONS.find((r) => r.value === reply.skipReason);
   return {
     // A run she added has no plan week.
     weekLabel: reply.week ? `Week ${reply.week.number}` : 'Added run',
-    dateLabel: `${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}`,
-    weekdayLabel: WEEKDAYS[d.getDay()],
+    ...dayLabels(reply.date),
     title: reply.title,
     meta: [
       reply.title,

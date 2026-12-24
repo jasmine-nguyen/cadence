@@ -245,8 +245,10 @@ Needs a plan with a strength day tomorrow whose exercises are saved, and her Spe
 1. [ ] **Practice.** The `{"practice_run": true, "user_id": "<her user id>"}` nightly event prints `would send Cadence · <tomorrow> · <focus>`, and nothing new shows in the Speediance app.
 2. [ ] **The first real night** puts one `Cadence · <tomorrow> · Legs` (or `Upper/Core`) workout on the GM2, and `SELECT name, status FROM strength_pushes WHERE user_id = '<her user id>'` shows it `sent`.
 3. [ ] **A rerun** of the nightly event (`{"user_id": "<her user id>"}`, only after 22:00 Melbourne) prints `strength: already sent …` and adds no second workout.
-4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it dims both rows while it saves, then leaves the card with neither row, and Plan shows that day done. On Plan, a past strength day from the last 7 days shows Mark done; tapping that day asks first, then shows it done. An older strength day not marked stays greyed out, with no Mark done.
+4. [ ] **Mark done.** On a strength day, Today's strength card shows Mark done above Skip strength. Tapping it dims both rows while it saves, then leaves the card with neither row, and Plan shows that day done. On Plan, a past strength day from the last 7 days shows Mark done; tapping that day opens its page, where Mark done shows it done. An older strength day not marked stays greyed out, with no Mark done.
 5. [ ] **Done from the machine.** Do a sent `Cadence · <date> · <focus>` workout on the GM2 without tapping Mark done; that night prints `strength: 1 marked done from the machine` and Plan shows the day done (confirms the session keeps the name we sent). If it prints 0, check the session's name in the Speediance app.
+6. [ ] **Strength page.** View full workout on Today's strength card, and a tap on a strength day in Plan, open its page: sets,
+   weight and rest match the GM2. Mark done there turns it to Done; Skip goes back.
 
 ## Email already linked to another login (CAD-92)
 
@@ -462,7 +464,7 @@ On the Duo outer screen and another iPhone, Plan's week view with runs still to 
 2. [ ] **Long-press and lift.** Long-press a run and lift without moving: drag mode ends and nothing moves.
 3. [ ] **Safety nets.** Mid-drag, with a second finger tap the header; then, in another drag, switch tab; then, in another, swipe home: each time drag mode is gone (on return) and nothing moved.
 4. [ ] **Still works after.** After each of those, a fresh long-press, drag and lift still moves a run, and a tap on a run you added still opens it.
-5. [ ] **Swipes and taps.** A swipe on the week list scrolls; a tap on a past strength day asks Mark done.
+5. [ ] **Swipes and taps.** A swipe on the week list scrolls; a tap on a strength day opens its page (Mark done and Skip there).
 
 ## Tapping a run on Plan opens its steps
 

@@ -23,49 +23,67 @@ function IntervalRow({ step }: { step: IntervalStep }) {
   );
 }
 
-/** One structured block: warm-up strip, gradient repeat strip, or plain row. */
-export function StepBlock({ block }: { block: WorkoutBlock }) {
+/** A numbered card on a workout page: an optional strip (`header`), then the number beside its content. */
+export function NumberedCard({
+  index,
+  header,
+  dimmed,
+  children,
+}: {
+  index: number;
+  header?: React.ReactNode;
+  dimmed?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <View style={[styles.block, block.dimmed && styles.dimmed]}>
-      {block.header === 'warmup' && (
-        <View style={styles.warmupStrip}>
-          <Text variant="meta" weight="700">
-            {block.title}
-          </Text>
-        </View>
-      )}
-      {block.header === 'repeat' && (
-        <LinearGradient
-          colors={[colors.accentGreen, colors.accentCyan]}
-          start={{ x: 0, y: 0.5 }}
-          end={{ x: 1, y: 0.5 }}
-          style={styles.repeatStrip}
-        >
-          <Repeat size={14} color={colors.onAccent} strokeWidth={2.4} />
-          <Text variant="meta" weight="700" color="onAccent">
-            {`Repeat ${block.repeat} times`}
-          </Text>
-        </LinearGradient>
-      )}
-
+    <View style={[styles.block, dimmed && styles.dimmed]}>
+      {header}
       <View style={styles.blockBody}>
         <Text variant="cardTitle" weight="700" style={styles.stepNumber}>
-          {block.index}
+          {index}
         </Text>
         <View style={styles.stepDivider} />
-        <View style={styles.stepContent}>
-          {block.steps.length === 1 && block.header !== 'repeat' ? (
-            <IntervalRow step={block.steps[0]} />
-          ) : (
-            <View style={styles.intervalList}>
-              {block.steps.map((s, i) => (
-                <IntervalRow key={i} step={s} />
-              ))}
-            </View>
-          )}
-        </View>
+        <View style={styles.stepContent}>{children}</View>
       </View>
     </View>
+  );
+}
+
+/** One structured block: warm-up strip, gradient repeat strip, or plain row. */
+export function StepBlock({ block }: { block: WorkoutBlock }) {
+  const header =
+    block.header === 'warmup' ? (
+      <View style={styles.warmupStrip}>
+        <Text variant="meta" weight="700">
+          {block.title}
+        </Text>
+      </View>
+    ) : block.header === 'repeat' ? (
+      <LinearGradient
+        colors={[colors.accentGreen, colors.accentCyan]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={styles.repeatStrip}
+      >
+        <Repeat size={14} color={colors.onAccent} strokeWidth={2.4} />
+        <Text variant="meta" weight="700" color="onAccent">
+          {`Repeat ${block.repeat} times`}
+        </Text>
+      </LinearGradient>
+    ) : null;
+
+  return (
+    <NumberedCard index={block.index} header={header} dimmed={block.dimmed}>
+      {block.steps.length === 1 && block.header !== 'repeat' ? (
+        <IntervalRow step={block.steps[0]} />
+      ) : (
+        <View style={styles.intervalList}>
+          {block.steps.map((s, i) => (
+            <IntervalRow key={i} step={s} />
+          ))}
+        </View>
+      )}
+    </NumberedCard>
   );
 }
 

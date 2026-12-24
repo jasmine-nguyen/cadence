@@ -125,10 +125,25 @@ def strength_reply(row: dict, status: str) -> dict:
 MARK_DONE_DAYS = 7  # she can mark a strength day done from today back this many days
 
 
-def _her_strength_day(database: Database, user_id: str, strength_id: str) -> dict | None:
-    """Her live (not replaced) strength day with its plan's status, or None."""
+def can_skip_strength(row: dict, today: date) -> bool:
+    """Only a planned strength day (`read_her_strength_day`), today or later, of an active plan can be skipped."""
+    return (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
+            and row["plan_status"] == "active")
+
+
+def can_mark_strength_done(row: dict, today: date) -> bool:
+    """Only a planned strength day (`read_her_strength_day`), today or up to `MARK_DONE_DAYS` back, of an active plan
+    can be marked done."""
+    first_day = (today - timedelta(days=MARK_DONE_DAYS)).isoformat()
+    return (row["status"] == "planned" and first_day <= row["scheduled_date"] <= today.isoformat()
+            and row["plan_status"] == "active")
+
+
+def read_her_strength_day(database: Database, user_id: str, strength_id: str) -> dict | None:
+    """Her live (not replaced) strength day with its plan's id, status, weeks and pause day, or None."""
     rows = database.execute(
-        "SELECT s.id, s.scheduled_date, s.title, s.plan_json, s.status, p.status AS plan_status"
+        "SELECT s.id, s.plan_id, s.scheduled_date, s.title, s.why_today, s.plan_json, s.session_minutes, s.status,"
+        " p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
         " FROM strength_workouts s JOIN plans p ON p.id = s.plan_id"
         " WHERE s.id = ? AND s.user_id = ? AND s.status != 'replaced'", (strength_id, user_id))
     return rows[0] if rows else None
@@ -137,12 +152,11 @@ def _her_strength_day(database: Database, user_id: str, strength_id: str) -> dic
 def skip_strength_day(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
     """Skip her strength day like a run (the reason is checked by the caller; strength days keep none): (status
     code, the refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
-    row = _her_strength_day(database, user_id, strength_id)
+    row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
     if row["status"] != "skipped":
-        if not (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
-                and row["plan_status"] == "active"):
+        if not can_skip_strength(row, today):
             return 409, {"error": "can't skip this strength day"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
                 "UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status IN ('planned', 'skipped')"
@@ -154,13 +168,11 @@ def skip_strength_day(database: Database, user_id: str, strength_id: str, today:
 def mark_strength_done(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
     """Mark her planned strength day done (today or up to `MARK_DONE_DAYS` back, active plan): (status code, the
     refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
-    row = _her_strength_day(database, user_id, strength_id)
+    row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
     if row["status"] != "done":
-        first_day = (today - timedelta(days=MARK_DONE_DAYS)).isoformat()
-        if not (row["status"] == "planned" and first_day <= row["scheduled_date"] <= today.isoformat()
-                and row["plan_status"] == "active"):
+        if not can_mark_strength_done(row, today):
             return 409, {"error": "can't mark this strength day done"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
                 "UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status IN ('planned', 'done')"

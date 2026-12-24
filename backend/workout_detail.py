@@ -1,4 +1,5 @@
-"""The Workout Detail reply: one of her plan's runs or a run she added, with its watch steps as display blocks.
+"""The Workout Detail reply: one of her plan's runs or a run she added, with its watch steps as display blocks, or one
+of her strength days with its exercises (`build_strength_detail`).
 Read-only. A stray run the nightly check saved as a done one-off isn't a planned run, so it doesn't open here.
 
 Imports only the database, the workout readers and the watch-day rule, so the app server's cold start stays free of
@@ -9,7 +10,7 @@ from datetime import date, datetime
 
 from backend.db import Database
 from backend.plan_pause import still_on_watch
-from backend.plan_overview import plan_week_and_count
+from backend.plan_overview import pause_day, plan_week_and_count, strength_status
 from backend.planned_workouts import (
     EASY_SESSION_TYPES,
     NO_ONE_OFFS_SQL,
@@ -18,7 +19,14 @@ from backend.planned_workouts import (
     parse_steps,
     planned_minutes,
 )
-from backend.strength_days import mark_strength_done, skip_strength_day
+from backend.strength_days import (
+    can_mark_strength_done,
+    can_skip_strength,
+    mark_strength_done,
+    read_her_strength_day,
+    skip_strength_day,
+    strength_reply,
+)
 
 _WORKOUT_SQL = (
     "SELECT w.id, w.plan_id, w.title, w.scheduled_date, w.session_type, w.status, w.skip_reason, w.steps_json,"
@@ -41,6 +49,13 @@ def _stays_on_watch(row: dict, today: date, now: datetime) -> bool:
         date.fromisoformat(row["scheduled_date"]), row["coros_name"], now, today)
 
 
+def _week(database: Database, row: dict) -> dict:
+    """The plan week a run or strength day falls in, numbered as Plan does."""
+    number, total = plan_week_and_count(database, row["plan_id"], row["start_date"], row["weeks_total"],
+                                        date.fromisoformat(row["scheduled_date"]))
+    return {"number": number, "total": total}
+
+
 def build_workout(database: Database, user_id: str, workout_id: str, today: date, now: datetime) -> dict | None:
     """The run's reply, its blocks rebuilt from the steps sent to COROS; `week` is None for a run she added. None for
     a replaced, unplanned (a stray run's one-off), unknown or other user's run. `today` is her local date and `now`
@@ -53,9 +68,7 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
     minutes = planned_minutes(row, steps)
     week = None
     if row["plan_id"] is not None:
-        number, total = plan_week_and_count(database, row["plan_id"], row["start_date"], row["weeks_total"],
-                                            date.fromisoformat(row["scheduled_date"]))
-        week = {"number": number, "total": total}
+        week = _week(database, row)
     return {
         "id": row["id"],
         "title": row["title"],
@@ -70,6 +83,24 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "onWatchToday": _stays_on_watch(row, today, now),
         "blocks": display_blocks(steps),
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
+    }
+
+
+def build_strength_detail(database: Database, user_id: str, strength_id: str, today: date) -> dict | None:
+    """Her strength day's reply: the day as Plan shows it (`strength_reply`) plus its date, week, session length,
+    WHY TODAY line and what she can still do. None for a replaced, unknown or other user's day."""
+    row = read_her_strength_day(database, user_id, strength_id)
+    if row is None:
+        return None
+    paused_on = pause_day(row["plan_status"], row["paused_on"])
+    return {
+        **strength_reply(row, strength_status(row, date.fromisoformat(row["scheduled_date"]), today, paused_on)),
+        "date": row["scheduled_date"],
+        "week": _week(database, row),
+        "minutes": row["session_minutes"],
+        "why": row["why_today"],
+        "canSkip": can_skip_strength(row, today),
+        "canMarkDone": can_mark_strength_done(row, today),
     }
 
 

@@ -4,7 +4,7 @@ import { useIsFocused, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, Columns, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
 import { User, CalendarPlus } from '@/components/icons';
-import { markStrengthDone, skipStrengthDay, type WeatherCondition } from '@/api/server';
+import { type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
 import { useEaseOfferDismiss } from '@/features/today/useEaseOfferDismiss';
@@ -31,12 +31,10 @@ import { TodayView, todayViewFromReply, todayViewFromSeed } from '@/features/tod
 import { TodayStateSwitcher } from '@/features/today/TodayStateSwitcher';
 import { WatchGuidance } from '@/features/workout/WatchGuidance';
 import { SkipSheet } from '@/features/workout/SkipSheet';
-import { useSkip } from '@/features/workout/useSkip';
+import { useStrengthActions } from '@/features/workout/useStrengthActions';
 import { usePlanPause } from '@/features/usePlanPause';
-import { useServerChange } from '@/features/useServerChange';
 import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
-import { SkipReason } from '@/state/types';
 import { watchSyncStatus } from '@/state/watchSync';
 import { conditionIcon, weatherChip } from '@/state/weather';
 import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
@@ -124,26 +122,11 @@ export default function Today() {
     setReplacePlan,
   } = useStore();
   const { resume, busy: resuming } = usePlanPause();
-  // Saved as skipped → Today reloads and the strength card goes; closed after a failed try too (it may have saved).
+  // Skip and Mark done: once saved Today reloads and the strength card goes (skipped) or shows done.
   const strengthId = today && today.state !== 'empty' ? today.strength?.id : undefined;
-  const strengthSkip = useSkip(
-    strengthId ? (reason: SkipReason) => skipStrengthDay(strengthId, reason) : undefined,
-    () => void loadToday(),
-    "This strength day can't be skipped any more",
-    () => void loadToday(),
-  );
-  // Saved as done → Today reloads and the strength card shows it done.
-  const { run: runStrengthChange, busy: markingDone } = useServerChange();
-  const strengthBusy = markingDone || strengthSkip.busy; // one save at a time: Mark done or Skip
-  const markStrengthDay = () => {
-    if (!strengthId || strengthBusy) return;
-    void runStrengthChange(
-      async () => {
-        await markStrengthDone(strengthId);
-      },
-      "This strength day can't be marked done any more.",
-      "Couldn't mark it done. Try again.",
-    );
+  const strength = useStrengthActions(strengthId, () => void loadToday());
+  const openStrength = () => {
+    if (strengthId) router.push({ pathname: '/workout/strength', params: { id: strengthId } });
   };
 
   const easeDismiss = useEaseOfferDismiss(today);
@@ -239,9 +222,10 @@ export default function Today() {
                   {view.strength ? (
                     <StrengthWorkoutCard
                       strength={view.strength}
-                      busy={strengthBusy}
-                      onSkip={strengthSkip.show}
-                      onMarkDone={markStrengthDay}
+                      busy={strength.busy}
+                      onOpen={openStrength}
+                      onSkip={strength.skip.show}
+                      onMarkDone={strength.markDone}
                     />
                   ) : null}
                   {easeOffer}
@@ -440,11 +424,11 @@ export default function Today() {
     <View style={styles.root}>
       {content}
       <SkipSheet
-        visible={strengthSkip.open}
-        onDismiss={strengthSkip.close}
-        onConfirm={strengthSkip.confirm}
-        busy={strengthSkip.busy}
-        error={strengthSkip.error}
+        visible={strength.skip.open}
+        onDismiss={strength.skip.close}
+        onConfirm={strength.skip.confirm}
+        busy={strength.skip.busy}
+        error={strength.skip.error}
       />
       {__DEV__ && <TodayStateSwitcher />}
     </View>

@@ -7,6 +7,7 @@ import { Workout } from '@/state/types';
 import type { StrengthCard, TodayCard } from './todayView';
 import type { EaseAction } from '@/features/plan/easeAction';
 import { RunFeelGuidance } from '@/features/workout/RunFeelGuidance';
+import { NO_EXERCISES_YET } from '@/features/workout/strengthView';
 import { colors, radius as radii, alpha } from '@/theme';
 
 /** Green→transparent accent rail down the left edge of the workout card. */
@@ -25,6 +26,24 @@ function AccentRail({ solid = false }: { solid?: boolean }) {
 /** "Wednesday 25 Nov · ~40 min", or just the date when there are no minutes. */
 function metaLine(workout: TodayCard): string {
   return workout.metaLabel ? `${workout.dateLabel} · ${workout.metaLabel}` : workout.dateLabel;
+}
+
+/** The row that opens a card's detail page. */
+function ViewWorkoutRow({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel="View full workout"
+      style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}
+    >
+      <AlignLeft size={18} color={colors.textSecondary} strokeWidth={1.8} />
+      <Text variant="bodySmall" style={styles.viewLabel}>
+        View full workout
+      </Text>
+      <ChevronRight size={16} color={colors.textMuted} strokeWidth={2.2} />
+    </Pressable>
+  );
 }
 
 /** Today · Planned — workout card with the "why today" briefing (hidden when there's none); dimmed once missed. */
@@ -58,31 +77,24 @@ export function PlannedWorkoutCard({
 
         {workout.guidance ? <RunFeelGuidance guidance={workout.guidance} style={styles.guidance} /> : null}
 
-        <Pressable
-          onPress={onOpen}
-          style={({ pressed }) => [styles.viewRow, pressed && styles.pressed]}
-        >
-          <AlignLeft size={18} color={colors.textSecondary} strokeWidth={1.8} />
-          <Text variant="bodySmall" style={styles.viewLabel}>
-            View full workout
-          </Text>
-          <ChevronRight size={16} color={colors.textMuted} strokeWidth={2.2} />
-        </Pressable>
+        <ViewWorkoutRow onPress={onOpen} />
       </View>
     </View>
   );
 }
 
-/** Today's strength day: its title, then each exercise with its sets; a Mark done row, and a skip row that opens the
- * skip sheet. Both rows are disabled while either is saving (`busy`). */
+/** Today's strength day: its title, then each exercise with its sets; a row opening its page, a Mark done row, and a skip row that opens the
+ * skip sheet. Mark done and skip are disabled while either is saving (`busy`). */
 export function StrengthWorkoutCard({
   strength,
   busy,
+  onOpen,
   onSkip,
   onMarkDone,
 }: {
   strength: StrengthCard;
   busy: boolean;
+  onOpen: () => void;
   onSkip: () => void;
   onMarkDone: () => void;
 }) {
@@ -112,9 +124,10 @@ export function StrengthWorkoutCard({
           </View>
         ) : (
           <Text variant="body" color="textSecondary" style={styles.meta}>
-            Your coach hasn't written the exercises yet.
+            {NO_EXERCISES_YET}
           </Text>
         )}
+        <ViewWorkoutRow onPress={onOpen} />
         {strength.toDo ? (
           <>
             <Pressable

@@ -14,8 +14,6 @@ interface DayRowProps {
   ghost?: Ghost;
   /** Show the drag grip handle (draggable upcoming/today sessions). */
   showGrip?: boolean;
-  /** A Mark done is saving: its label is dimmed. */
-  markingDone?: boolean;
 }
 
 function DayColumn({ day }: { day: PlanDay }) {
@@ -33,7 +31,7 @@ function DayColumn({ day }: { day: PlanDay }) {
 }
 
 /** A single day + its session card. Handles done/rest/today/upcoming/long + drag ghosts. */
-export function DayRow({ day, dimmed, ghost, showGrip, markingDone }: DayRowProps) {
+export function DayRow({ day, dimmed, ghost, showGrip }: DayRowProps) {
   // Drag ghost states take over the card slot.
   if (ghost === 'source') {
     return (
@@ -70,7 +68,7 @@ export function DayRow({ day, dimmed, ghost, showGrip, markingDone }: DayRowProp
     return (
       <View style={[styles.row, dimmed && styles.dim]}>
         <DayColumn day={day} />
-        <StrengthCard strength={day.strength} markingDone={markingDone} />
+        <StrengthCard strength={day.strength} />
       </View>
     );
   }
@@ -135,7 +133,7 @@ export function DayRow({ day, dimmed, ghost, showGrip, markingDone }: DayRowProp
         <DayColumn day={day} />
         <View style={styles.stack}>
           <View style={isMuted && styles.dim}>{runCard}</View>
-          <StrengthCard strength={day.strength} markingDone={markingDone} />
+          <StrengthCard strength={day.strength} />
         </View>
       </View>
     );
@@ -151,9 +149,9 @@ export function DayRow({ day, dimmed, ghost, showGrip, markingDone }: DayRowProp
 
 /**
  * A strength day's card: dumbbell, title and its exercises line; muted once skipped, on hold or past. A past day she
- * can still mark done says so (a tap on the day asks; the week's drag gesture owns the touches).
+ * can still mark done says so (a tap on the day opens its page; the week's drag gesture owns the touches).
  */
-function StrengthCard({ strength, markingDone }: { strength: NonNullable<PlanDay['strength']>; markingDone?: boolean }) {
+function StrengthCard({ strength }: { strength: NonNullable<PlanDay['strength']> }) {
   const today = strength.status === 'today';
   const muted = strength.status === 'skipped' || strength.status === 'onhold' || strength.status === 'past';
   return (
@@ -171,8 +169,8 @@ function StrengthCard({ strength, markingDone }: { strength: NonNullable<PlanDay
           </Text>
         </View>
       </View>
-      {strength.markDoneId ? (
-        <View style={[styles.markDone, markingDone && styles.dim]} accessibilityState={{ disabled: !!markingDone }}>
+      {strength.canMarkDone ? (
+        <View style={styles.markDone}>
           <Check size={16} color={colors.accentGreen} strokeWidth={2.2} />
           <Text variant="meta" weight="600" color="accentGreen">
             Mark done

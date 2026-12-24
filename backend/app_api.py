@@ -32,7 +32,7 @@ from backend.plan_pause import PlanPauseError, earliest_change_day, nightly_chec
 from backend.plan_validation import PROGRESSIONS, valid_run_cap
 from backend.today_summary import build_today
 from backend.user_time_zone import local_today
-from backend.workout_detail import build_workout, mark_workout_done, skip_workout
+from backend.workout_detail import build_strength_detail, build_workout, mark_workout_done, skip_workout
 from backend.workout_steps import valid_heart_rate_pair
 
 def _no_plan_generation_starter(run_id: str) -> None:
@@ -276,10 +276,11 @@ def get_insights(database: Database, request: Request) -> Response:
 
 
 def get_workout(database: Database, request: Request) -> Response:
-    """Workout Detail for one of her plan's runs. A replaced, unplanned, unknown or other user's run is 404."""
-    user_id = request.user_id
-    workout = build_workout(database, user_id, request.path_params["id"], _user_today(database, user_id),
-                            datetime.now(timezone.utc))
+    """Workout Detail for one of her plan's runs or strength days. A replaced, unplanned, unknown or other user's one
+    is 404."""
+    user_id, workout_id, today = request.user_id, request.path_params["id"], _user_today(database, request.user_id)
+    workout = (build_workout(database, user_id, workout_id, today, datetime.now(timezone.utc))
+               or build_strength_detail(database, user_id, workout_id, today))
     return Response(200, workout) if workout else Response(404, {"error": "not found"})
 
 
