@@ -399,12 +399,11 @@ describe("Plan header's New plan button", () => {
   it.each([
     ['an active plan', newPlanReply],
     ['a paused plan', pausedReply],
-  ])('shows a muted grey New plan pill on %s', async (_case, reply) => {
+  ])('shows New plan in the same gold as the other pills on %s', async (_case, reply) => {
     const tree = await mountPlan(reply());
     const pill = headerPill(tree, NEW_PLAN);
     expect(pill).not.toBeNull();
-    // Muted: the secondary text colour, not the gold of Intensity.
-    expect(pill!.label.props.color).toBe('textSecondary');
+    expect(pill!.label.props.color).toBe('gold');
   });
 
   it('confirming starts onboarding asking to replace the plan; cancelling does nothing', async () => {

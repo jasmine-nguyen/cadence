@@ -229,7 +229,6 @@ export default function Plan() {
             {view ? (
               <HeaderPill
                 label={paused ? 'Paused' : 'Pause'}
-                icon={<Pause size={13} color={colors.gold} fill={colors.gold} strokeWidth={0} />}
                 on={paused}
                 disabled={paused}
                 onPress={() => setPauseOpen(true)}
@@ -255,7 +254,6 @@ export default function Plan() {
             {view ? (
               <HeaderPill
                 label="New plan"
-                muted
                 disabled={false}
                 onPress={() =>
                   // The server keeps or deletes the old plan at the save, so one message covers both.
@@ -347,21 +345,17 @@ export default function Plan() {
 }
 
 /**
- * A gold pill in the Plan header (Pause, Intensity, Add strength): filled while `on`. `muted`: grey text and border
- * (New plan), same shape and size, for a less everyday action.
+ * A pill in the Plan header (Pause, Intensity, Add strength, New plan): all gold outlines, so they read as one set.
+ * Filled while `on` (Paused).
  */
 function HeaderPill({
   label,
-  icon,
   on = false,
-  muted = false,
   disabled,
   onPress,
 }: {
   label: string;
-  icon?: React.ReactNode;
   on?: boolean;
-  muted?: boolean;
   disabled: boolean;
   onPress: () => void;
 }) {
@@ -371,10 +365,9 @@ function HeaderPill({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
-      style={[styles.pill, muted ? styles.pillMuted : on ? styles.pillOn : styles.pillOff]}
+      style={[styles.pill, on ? styles.pillOn : styles.pillOff]}
     >
-      {icon}
-      <Text variant="meta" weight="600" color={muted ? 'textSecondary' : 'gold'}>
+      <Text variant="meta" weight="600" color="gold">
         {label}
       </Text>
     </Pressable>
@@ -867,9 +860,6 @@ const styles = StyleSheet.create({
   overline: { letterSpacing: 0.4 },
   goal: { fontSize: 23, marginTop: 3 },
   pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
     borderRadius: radii.chip,
     paddingVertical: 8,
     paddingHorizontal: 14,
@@ -878,7 +868,6 @@ const styles = StyleSheet.create({
   pillsScroll: { flexGrow: 0, marginTop: 12, marginHorizontal: -screenPadding.content },
   pillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
   pillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
-  pillMuted: { borderWidth: 1, borderColor: colors.stroke },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },
   statsWide: { marginTop: 0, width: 380 },
   tabsRow: { paddingTop: 16, ...centredColumn(contentWidth.page) },
