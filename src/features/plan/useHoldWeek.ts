@@ -32,5 +32,5 @@ export function useHoldWeek(onChanged: () => void, setNote: (note: string) => vo
       },
     ]);
 
-  return { hold, confirm, busy };
+  return { confirm, busy };
 }

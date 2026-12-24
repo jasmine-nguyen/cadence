@@ -9,7 +9,6 @@ describe('strengthChangeNote', () => {
     // [case, the reply's strengthChange, the note]
     ['days added say from when, and that exercises follow', { ...none, added: 2, exercisesPending: true },
       '2 strength days added from Wed 9 Dec. Exercises arrive in a few minutes.'],
-    ['one day removed', { ...none, removed: 1 }, '1 strength day removed.'],
     ['nothing changed', none, 'No change.'],
     ['a week with no free day says so', { ...none, added: 1, weeksShort: 2, exercisesPending: true },
       '1 strength day added from Wed 9 Dec. Exercises arrive in a few minutes. Some weeks had no free day for every strength day.'],

@@ -48,7 +48,7 @@ jest.mock('@/state/store', () => ({
 }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ pause: jest.fn(), resume: jest.fn(), busy: false }) }));
 const mockConfirmHold = jest.fn();
-jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ hold: jest.fn(), confirm: mockConfirmHold, busy: false }) }));
+jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ confirm: mockConfirmHold, busy: false }) }));
 jest.mock('@/features/plan/usePaceEstimate', () => ({ usePaceEstimate: () => null }));
 jest.mock('@/features/plan/usePaceChange', () => ({ usePaceChange: () => ({ change: jest.fn(), adjusting: false, busy: false }) }));
 const mockAddStrength = jest.fn();

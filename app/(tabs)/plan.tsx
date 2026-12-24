@@ -212,17 +212,17 @@ export default function Plan() {
           <Text variant="overline" color="textMuted" style={styles.overline}>
             Your plan
           </Text>
-          {view ? (
-            <Text variant="h2" style={styles.goal}>
-              {view.goalTitle}
-            </Text>
-          ) : null}
           {view && plan ? (
-            <Text variant="bodySmall" color="textSecondary">
-              {view.goalLabel ? `${view.goalLabel} · ` : ''}
-              {view.pastTarget ? 'your runs now go past this date · ' : ''}
-              {planPaceLine(plan.progression, plan.maxRunMin)}
-            </Text>
+            <>
+              <Text variant="h2" style={styles.goal}>
+                {view.goalTitle}
+              </Text>
+              <Text variant="bodySmall" color="textSecondary">
+                {view.goalLabel ? `${view.goalLabel} · ` : ''}
+                {view.pastTarget ? 'your runs now go past this date · ' : ''}
+                {planPaceLine(plan.progression, plan.maxRunMin)}
+              </Text>
+            </>
           ) : null}
           {/* One line that scrolls sideways, so the week below keeps the height. */}
           <ScreenScroll horizontal style={styles.pillsScroll} contentContainerStyle={styles.scrollRow}>

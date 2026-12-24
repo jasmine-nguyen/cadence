@@ -4,12 +4,14 @@ import { refusalMessage, type Refusal } from '@/features/refusalMessages';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 
-/** Plan's note after she adds strength days, from the reply (which can also hold a removal or a new length). */
+/** Plan's note when the plan turns out to have strength days already: nothing was saved. */
+export const ALREADY_HAS_STRENGTH = 'Your plan already has strength days. No change.';
+
+/** Plan's note after she adds strength days, from the reply. */
 export function strengthChangeNote(change: StrengthChange, sessionMinutes: number): string {
   const parts: string[] = [];
   const from = weekdayDayMonth(change.firstDay);
   if (change.added > 0) parts.push(`${days(change.added)} added from ${from}.`);
-  if (change.removed > 0) parts.push(`${days(change.removed)} removed.`);
   if (change.lengthChanged) parts.push(`Sessions are ${sessionMinutes} min from ${from}.`);
   if ((change.added > 0 || change.lengthChanged) && change.exercisesPending) {
     parts.push('Exercises arrive in a few minutes.');
