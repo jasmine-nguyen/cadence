@@ -20,8 +20,9 @@ interface PlanPaceSheetProps {
 }
 
 /**
- * Plan's Intensity sheet: easing just next week (the hold week), or the whole plan's pace from there: onboarding's pace cards and run-length cap, and on a plan with a goal date whether the picked
- * pace still makes it (`usePaceEstimate`); Save is off until something changed.
+ * Plan's Intensity sheet: ease just next week (the hold week), or change the whole plan's pace with onboarding's pace
+ * cards and run-length cap. With a goal date it says whether the picked pace still makes it (`usePaceEstimate`).
+ * Change intensity is off until something changed.
  */
 export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onHoldWeek, onSave }: PlanPaceSheetProps) {
   const [picked, setPicked] = useState(progression);
@@ -53,9 +54,7 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onHo
       <Text variant="overline" color="textMuted" style={[styles.section, styles.label]}>
         The rest of your plan
       </Text>
-      <View>
-        <ProgressionCards value={picked} onChange={setPicked} />
-      </View>
+      <ProgressionCards value={picked} onChange={setPicked} />
       <View style={styles.section}>
         <RunCapField value={cap} onChange={setCap} />
       </View>

@@ -103,7 +103,7 @@ export default function Plan() {
     router.setParams({ week: undefined });
   }, [week, view, router]);
 
-  // Today's ease card opens Plan with `ease`: once the plan has loaded, ask to hold or open the pace sheet (only on
+  // Today's ease card opens Plan with `ease`: once the plan has loaded, ask to hold or open the Intensity sheet (only on
   // an active plan), then clear it so it acts once.
   useEffect(() => {
     if (!ease || !data) return;
@@ -158,7 +158,7 @@ export default function Plan() {
           </Text>
         ) : null}
         <View style={styles.tabsRow}>
-          <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
+          <ScreenScroll horizontal contentContainerStyle={styles.scrollRow}>
             {view.weeks.map((w, i) => (
               <Chip
                 key={w.index}
@@ -209,25 +209,23 @@ export default function Plan() {
       {/* Wide: the goal and the stats share one row to save height. Styles switch, the tree doesn't. */}
       <View style={[styles.header, { paddingTop: headerTop }, wide && styles.headerWide]}>
         <View style={[clearance, wide && styles.headerMainWide]}>
-          <View>
-            <Text variant="overline" color="textMuted" style={styles.overline}>
-              Your plan
+          <Text variant="overline" color="textMuted" style={styles.overline}>
+            Your plan
+          </Text>
+          {view ? (
+            <Text variant="h2" style={styles.goal}>
+              {view.goalTitle}
             </Text>
-            {view ? (
-              <Text variant="h2" style={styles.goal}>
-                {view.goalTitle}
-              </Text>
-            ) : null}
-            {view && plan ? (
-              <Text variant="bodySmall" color="textSecondary">
-                {view.goalLabel ? `${view.goalLabel} · ` : ''}
-                {view.pastTarget ? 'your runs now go past this date · ' : ''}
-                {planPaceLine(plan.progression, plan.maxRunMin)}
-              </Text>
-            ) : null}
-          </View>
+          ) : null}
+          {view && plan ? (
+            <Text variant="bodySmall" color="textSecondary">
+              {view.goalLabel ? `${view.goalLabel} · ` : ''}
+              {view.pastTarget ? 'your runs now go past this date · ' : ''}
+              {planPaceLine(plan.progression, plan.maxRunMin)}
+            </Text>
+          ) : null}
           {/* One line that scrolls sideways, so the week below keeps the height. */}
-          <ScreenScroll horizontal style={styles.pillsScroll} contentContainerStyle={styles.pills}>
+          <ScreenScroll horizontal style={styles.pillsScroll} contentContainerStyle={styles.scrollRow}>
             {view ? (
               <HeaderPill
                 label={paused ? 'Paused' : 'Pause'}
@@ -861,7 +859,8 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
-  headerWide: { flexDirection: 'row', alignItems: 'center', gap: 20 },
+  // The gap is the header's side padding, which the pill row runs over (`pillsScroll`), so it ends at the stats.
+  headerWide: { flexDirection: 'row', alignItems: 'center', gap: screenPadding.content },
   headerMainWide: { flex: 1 },
   overline: { letterSpacing: 0.4 },
   goal: { fontSize: 23, marginTop: 3 },
@@ -873,16 +872,16 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 14,
   },
-  // Runs out to the header's edges, so a cut-off pill shows there's more to scroll to.
+  // Runs over the header's side padding, so a cut-off pill shows there's more to scroll to.
   pillsScroll: { flexGrow: 0, marginTop: 12, marginHorizontal: -screenPadding.content },
-  pills: { paddingHorizontal: screenPadding.content, gap: 8 },
   pillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
   pillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
   pillMuted: { borderWidth: 1, borderColor: colors.stroke },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },
   statsWide: { marginTop: 0, width: 380 },
   tabsRow: { paddingTop: 16, ...centredColumn(contentWidth.page) },
-  tabs: { paddingHorizontal: screenPadding.content, gap: 8 },
+  // A sideways-scrolling row's contents: the header's pills and the week tabs.
+  scrollRow: { paddingHorizontal: screenPadding.content, gap: 8 },
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
   reloadBanner: { marginTop: 16 },

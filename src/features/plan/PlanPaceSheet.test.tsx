@@ -1,8 +1,9 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { fetchPaceEstimate, ServerError } from '@/api/server';
-import { Button, OptionCard, SegmentedControl } from '@/components';
+import { OptionCard, SegmentedControl } from '@/components';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
+import { buttonsLabelled } from '@/test-support/rendered';
 import type { Progression } from '@/state/planProgression';
 
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
@@ -41,9 +42,8 @@ function renderSheet(progression: Progression, maxRunMin: number | null, onSave 
   const pickPace = (title: string) =>
     act(() => tree.root.findAllByType(OptionCard).find((c) => c.props.title === title)!.props.onPress());
   const pickCap = (value: string) => act(() => tree.root.findByType(SegmentedControl).props.onChange(value));
-  const button = (label: string) => tree.root.findAllByType(Button).find((b) => b.props.label === label)!;
-  const save = () => button('Change intensity');
-  const holdWeek = () => button('Ease next week only');
+  const save = () => buttonsLabelled(tree, 'Change intensity')[0];
+  const holdWeek = () => buttonsLabelled(tree, 'Ease next week only')[0];
   const reopen = () => {
     act(() => tree.update(sheet(false)));
     act(() => tree.update(sheet(true)));

@@ -373,19 +373,19 @@ describe("Plan week view's drag-to-reschedule", () => {
   });
 });
 
+/** A header pill's label (its text component) and button (its nearest pressable ancestor); null if absent. */
+function headerPill(tree: TestRenderer.ReactTestRenderer, label: string) {
+  const labels = tree.root.findAll(
+    (n) => typeof n.type !== 'string' && n.props.children === label && 'color' in n.props,
+  );
+  if (labels.length === 0) return null;
+  let button = labels[0].parent;
+  while (button && typeof button.props.onPress !== 'function') button = button.parent;
+  return { label: labels[0], button: button! };
+}
+
 describe("Plan header's New plan button", () => {
   const NEW_PLAN = 'New plan';
-
-  /** The New plan pill's label (its text component) and button (its nearest pressable ancestor); null if absent. */
-  function newPlanPill(tree: TestRenderer.ReactTestRenderer) {
-    const labels = tree.root.findAll(
-      (n) => typeof n.type !== 'string' && n.props.children === NEW_PLAN && 'color' in n.props,
-    );
-    if (labels.length === 0) return null;
-    let button = labels[0].parent;
-    while (button && typeof button.props.onPress !== 'function') button = button.parent;
-    return { label: labels[0], button: button! };
-  }
 
   const pausedReply = (): PlanReply => ({ ...newPlanReply(), status: 'paused', pausedOn: '2026-12-20' }) as PlanReply;
 
@@ -398,15 +398,15 @@ describe("Plan header's New plan button", () => {
     ['a paused plan', pausedReply],
   ])('shows a muted grey New plan pill on %s', async (_case, reply) => {
     const tree = await mountPlan(reply());
-    const pill = newPlanPill(tree);
+    const pill = headerPill(tree, NEW_PLAN);
     expect(pill).not.toBeNull();
-    // Muted: the secondary text colour, not the gold of Pace and Strength.
+    // Muted: the secondary text colour, not the gold of Intensity and Strength.
     expect(pill!.label.props.color).toBe('textSecondary');
   });
 
   it('confirming starts onboarding asking to replace the plan; cancelling does nothing', async () => {
     const tree = await mountPlan(newPlanReply());
-    act(() => newPlanPill(tree)!.button.props.onPress());
+    act(() => headerPill(tree, NEW_PLAN)!.button.props.onPress());
     expect(alert).toHaveBeenCalledTimes(1);
     const [, message, buttons] = alert.mock.calls[0];
     // The confirm says what happens to the old plan: kept in her history if she did a session in it, else deleted.
@@ -431,8 +431,7 @@ it('Ease next week only on the Intensity sheet closes the sheet only once confir
   const tree = await mountPlan(newPlanReply());
   const sheet = () => tree.root.findByType(PlanPaceSheet).props;
   expect(textIn(tree.root)).not.toContain('This is too much');
-  const pill = tree.root.findAll((n) => n.props.label === 'Intensity' && n.props.onPress)[0];
-  act(() => pill.props.onPress());
+  act(() => headerPill(tree, 'Intensity')!.button.props.onPress());
   expect(sheet().visible).toBe(true);
 
   act(() => sheet().onHoldWeek());

@@ -4,10 +4,10 @@ import { HOLD_CONFIRM, holdWeekNote, holdWeekRefusalMessage } from '@/features/p
 import { useServerChange } from '@/features/useServerChange';
 
 /**
- * "Ease next week only" on Plan's Intensity sheet: holds next plan week at this week's level, then (whatever the outcome) reloads Today
- * and calls `onChanged`. `setNote` gets a note on what changed: the screen's one `useTransientNote`, so the newest
- * change's note wins. `confirm` asks first (the sheet and Today's ease card), then calls
- * `onConfirmed` (the sheet closes) and holds.
+ * "Ease next week only" on Plan's Intensity sheet: holds next plan week at this week's level, then (whatever the
+ * outcome) reloads Today and calls `onChanged`. `setNote` gets a note on what changed: the screen's one
+ * `useTransientNote`, so the newest change's note wins. `confirm` asks first (the sheet and Today's ease card), then
+ * calls `onConfirmed` (the sheet closes) and holds.
  */
 export function useHoldWeek(onChanged: () => void, setNote: (note: string) => void) {
   const { run, busy } = useServerChange(onChanged);
