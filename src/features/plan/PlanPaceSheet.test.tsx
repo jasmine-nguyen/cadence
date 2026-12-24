@@ -1,8 +1,9 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { fetchPaceEstimate, ServerError } from '@/api/server';
-import { Button, OptionCard, SegmentedControl } from '@/components';
+import { OptionCard, SegmentedControl } from '@/components';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
+import { buttonsLabelled } from '@/test-support/rendered';
 import type { Progression } from '@/state/planProgression';
 
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
@@ -23,12 +24,14 @@ beforeEach(() => {
 });
 
 function renderSheet(progression: Progression, maxRunMin: number | null, onSave = jest.fn(), startVisible = true) {
+  const onHoldWeek = jest.fn();
   const sheet = (visible: boolean) => (
     <PlanPaceSheet
       visible={visible}
       progression={progression}
       maxRunMin={maxRunMin}
       onDismiss={() => {}}
+      onHoldWeek={onHoldWeek}
       onSave={onSave}
     />
   );
@@ -39,17 +42,18 @@ function renderSheet(progression: Progression, maxRunMin: number | null, onSave 
   const pickPace = (title: string) =>
     act(() => tree.root.findAllByType(OptionCard).find((c) => c.props.title === title)!.props.onPress());
   const pickCap = (value: string) => act(() => tree.root.findByType(SegmentedControl).props.onChange(value));
-  const save = () => tree.root.findByType(Button);
+  const save = () => buttonsLabelled(tree, 'Change intensity')[0];
+  const holdWeek = () => buttonsLabelled(tree, 'Ease next week only')[0];
   const reopen = () => {
     act(() => tree.update(sheet(false)));
     act(() => tree.update(sheet(true)));
   };
   const open = () => act(() => tree.update(sheet(true)));
-  return { tree, pickPace, pickCap, save, reopen, open, onSave };
+  return { tree, pickPace, pickCap, save, holdWeek, reopen, open, onSave, onHoldWeek };
 }
 
-// [A1] The sheet opens on the plan's own pace and cap; Change pace is off until she changes one.
-test('the sheet opens on the plan pace and cap, and Change pace stays off until something changes', () => {
+// [A1] The sheet opens on the plan's own pace and cap; Change intensity is off until she changes one.
+test('the sheet opens on the plan pace and cap, and Change intensity stays off until something changes', () => {
   const { tree, pickPace, pickCap, save } = renderSheet('habit', 45);
   const selected = tree.root.findAllByType(OptionCard).filter((c) => c.props.selected);
   expect(selected.map((c) => c.props.title)).toEqual(['Go gently']);
@@ -76,6 +80,15 @@ test.each([
   pickCap(choice);
   act(() => save().props.onPress());
   expect(onSave).toHaveBeenCalledWith(sentPace, sentCap);
+});
+
+// Easing just next week is its own action: ready without a pick, and it never saves the picked pace.
+test('Ease next week only asks for the hold and saves no pace', () => {
+  const { pickPace, holdWeek, onHoldWeek, onSave } = renderSheet('balanced', null);
+  pickPace('Go gently');
+  act(() => holdWeek().props.onPress());
+  expect(onHoldWeek).toHaveBeenCalledTimes(1);
+  expect(onSave).not.toHaveBeenCalled();
 });
 
 // [A3] A pick she closed without saving doesn't come back: reopening shows the plan's pace again.

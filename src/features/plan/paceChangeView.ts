@@ -5,7 +5,7 @@ import { planPaceLine } from '@/state/planProgression';
 
 /** Plan's note once a pace change has finished: the new pace from when, and any new goal date. No distances. */
 export function paceChangeNote(change: PaceChangeReply): string {
-  if (change.status !== 'done') return "Couldn't change your pace. Nothing was changed, so try again.";
+  if (change.status !== 'done') return "Couldn't change your plan's intensity. Nothing was changed, so try again.";
   const from = change.fromDate ? ` from ${weekdayDayMonth(change.fromDate)}` : '';
   const parts = [`Your plan is now ${planPaceLine(change.progression, change.maxRunMin)}${from}.`];
   if (change.newTargetDate) {
@@ -24,12 +24,12 @@ export function paceEstimateNote(estimate: PaceEstimate): string | null {
 }
 
 const REFUSALS: Record<string, string> = {
-  no_active_plan: 'Resume your plan first, then change its pace.',
-  unchanged: 'That’s already your plan’s pace.',
+  no_active_plan: 'Resume your plan first, then change its intensity.',
+  unchanged: 'That’s already your plan’s intensity.',
   no_weeks_ahead: 'Your plan has no runs left after this week to re-plan.',
 };
 
 /** Why the server refused a pace change (its 409), in plain words. */
 export function paceRefusalMessage(refusal: Refusal): string {
-  return refusalMessage(refusal, REFUSALS, "Your plan's pace can't be changed right now.");
+  return refusalMessage(refusal, REFUSALS, "Your plan's intensity can't be changed right now.");
 }

@@ -5,7 +5,7 @@ import { refusalMessage, type Refusal } from '@/features/refusalMessages';
 /** The confirm before a hold: there's no undo in the app. */
 export const HOLD_CONFIRM = { title: "Hold next week at this week's level?", action: 'Hold' };
 
-/** Plan's note after "This is too much", from `POST /plan/hold-week`'s reply. */
+/** Plan's note after "Ease next week only", from `POST /plan/hold-week`'s reply. */
 export function holdWeekNote(reply: HoldWeekReply): string {
   const { shortened, alreadyHeld } = reply.holdWeek;
   if (alreadyHeld) return "Next week is already at this week's level. No change.";

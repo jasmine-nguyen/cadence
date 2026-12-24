@@ -8,28 +8,30 @@ import { alpha, colors } from '@/theme';
 interface StrengthSheetProps {
   visible: boolean;
   runDays: number;
-  strengthDays: number;
   sessionMinutes: number;
   onDismiss: () => void;
-  /** Called only when she changed something. */
+  /** Called after the sheet closes itself. */
   onSave: (strengthDays: number, sessionMinutes: number) => void;
 }
 
-/** Plan's Strength sheet: strength days a week and each session's length, saved together. */
-export function StrengthSheet({ visible, runDays, strengthDays, sessionMinutes, onDismiss, onSave }: StrengthSheetProps) {
-  const [days, setDays] = useState(strengthDays);
+/** The fewest days the sheet adds, and its first pick: hold back rather than push. */
+const MIN_DAYS = 1;
+
+/** Plan's Add strength sheet, for a plan without strength days: days a week and each session's length. */
+export function StrengthSheet({ visible, runDays, sessionMinutes, onDismiss, onSave }: StrengthSheetProps) {
+  const [days, setDays] = useState(MIN_DAYS);
   const [minutes, setMinutes] = useState(sessionMinutes);
 
   useEffect(() => {
     if (visible) {
-      setDays(strengthDays);
+      setDays(MIN_DAYS);
       setMinutes(sessionMinutes);
     }
-  }, [visible, strengthDays, sessionMinutes]);
+  }, [visible, sessionMinutes]);
 
   const save = () => {
     onDismiss();
-    if (days !== strengthDays || minutes !== sessionMinutes) onSave(days, minutes);
+    onSave(days, minutes);
   };
 
   return (
@@ -37,12 +39,16 @@ export function StrengthSheet({ visible, runDays, strengthDays, sessionMinutes, 
       <SheetHeader
         icon={<Dumbbell size={26} color={colors.gold} />}
         tileColor={alpha.goldTile}
-        title="Strength"
-        copy="Days you've already done stay as they are."
+        title="Add strength"
+        copy="They go on days without a run. Your runs stay where they are."
       />
       <View style={styles.field}>
         <FieldLabel label="Strength days / week" />
-        <SegmentedControl options={strengthDayChoices(runDays)} value={String(days)} onChange={(v) => setDays(Number(v))} />
+        <SegmentedControl
+          options={strengthDayChoices(runDays, MIN_DAYS)}
+          value={String(days)}
+          onChange={(v) => setDays(Number(v))}
+        />
       </View>
       <View style={styles.field}>
         <FieldLabel label="Session length" />
@@ -52,7 +58,7 @@ export function StrengthSheet({ visible, runDays, strengthDays, sessionMinutes, 
           onChange={(v) => setMinutes(Number(v))}
         />
       </View>
-      <Button label="Save" onPress={save} full />
+      <Button label="Add strength" onPress={save} full />
       <SheetDismiss onPress={onDismiss} />
     </BottomSheet>
   );

@@ -179,7 +179,7 @@ export default function Today() {
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
-  // Hold and Slow the pace open Plan, which asks to hold or opens its pace sheet.
+  // Both choices (`EaseAction`) open Plan, which asks to hold or opens its Intensity sheet.
   const easeOffer = view.easeOffer && !easeDismiss.hidden ? (
     <EaseOfferCard
       onEase={(ease) => router.navigate({ pathname: '/plan', params: { ease } })}

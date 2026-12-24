@@ -115,7 +115,7 @@ describe("Today screen's offer to ease the plan", () => {
 
     act(() => buttonsLabelled(tree, 'Hold next week')[0].props.onPress());
     expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'hold' } });
-    act(() => buttonsLabelled(tree, 'Slow the pace')[0].props.onPress());
+    act(() => buttonsLabelled(tree, 'Lower intensity')[0].props.onPress());
     expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { ease: 'pace' } });
 
     // "Not now" saves the dismissal and hides the card at once, with no reload of Today.

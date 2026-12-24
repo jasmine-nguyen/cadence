@@ -13,15 +13,18 @@ interface PlanPaceSheetProps {
   progression: Progression;
   maxRunMin: number | null;
   onDismiss: () => void;
+  /** "Ease next week only": asks first over the open sheet, so Cancel comes back to it. */
+  onHoldWeek: () => void;
   /** Called after the sheet closes itself, only when she changed something. */
   onSave: (progression: Progression, maxRunMin: number | null) => void;
 }
 
 /**
- * Plan's pace sheet: onboarding's pace cards and run-length cap, and on a plan with a goal date whether the picked
- * pace still makes it (`usePaceEstimate`); Save is off until something changed.
+ * Plan's Intensity sheet: ease just next week (the hold week), or change the whole plan's pace with onboarding's pace
+ * cards and run-length cap. With a goal date it says whether the picked pace still makes it (`usePaceEstimate`).
+ * Change intensity is off until something changed.
  */
-export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSave }: PlanPaceSheetProps) {
+export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onHoldWeek, onSave }: PlanPaceSheetProps) {
   const [picked, setPicked] = useState(progression);
   const [cap, setCap] = useState(maxRunMin);
   useEffect(() => {
@@ -41,12 +44,17 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
       <SheetHeader
         icon={<Activity size={26} color={colors.accentCyan} />}
         tileColor={alpha.cyanTile}
-        title="Your plan's pace"
+        title="Your plan's intensity"
         copy="From next Monday; this week stays as it is."
       />
-      <View style={styles.section}>
-        <ProgressionCards value={picked} onChange={setPicked} />
-      </View>
+      <Text variant="overline" color="textMuted" style={styles.label}>
+        Too much right now?
+      </Text>
+      <Button label="Ease next week only" variant="outline" onPress={onHoldWeek} />
+      <Text variant="overline" color="textMuted" style={[styles.section, styles.label]}>
+        The rest of your plan
+      </Text>
+      <ProgressionCards value={picked} onChange={setPicked} />
       <View style={styles.section}>
         <RunCapField value={cap} onChange={setCap} />
       </View>
@@ -55,7 +63,7 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
           {goalDateLine}
         </Text>
       ) : null}
-      <Button label="Change pace" disabled={!changed} onPress={save} style={styles.save} />
+      <Button label="Change intensity" disabled={!changed} onPress={save} style={styles.save} />
       <SheetDismiss onPress={onDismiss} />
     </BottomSheet>
   );
@@ -63,5 +71,6 @@ export function PlanPaceSheet({ visible, progression, maxRunMin, onDismiss, onSa
 
 const styles = StyleSheet.create({
   section: { marginTop: spacing.lg },
+  label: { marginBottom: spacing.sm },
   save: { marginTop: spacing.xl },
 });

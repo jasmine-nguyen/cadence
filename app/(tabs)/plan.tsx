@@ -103,7 +103,7 @@ export default function Plan() {
     router.setParams({ week: undefined });
   }, [week, view, router]);
 
-  // Today's ease card opens Plan with `ease`: once the plan has loaded, ask to hold or open the pace sheet (only on
+  // Today's ease card opens Plan with `ease`: once the plan has loaded, ask to hold or open the Intensity sheet (only on
   // an active plan), then clear it so it acts once.
   useEffect(() => {
     if (!ease || !data) return;
@@ -158,7 +158,7 @@ export default function Plan() {
           </Text>
         ) : null}
         <View style={styles.tabsRow}>
-          <ScreenScroll horizontal contentContainerStyle={styles.tabs}>
+          <ScreenScroll horizontal contentContainerStyle={styles.scrollRow}>
             {view.weeks.map((w, i) => (
               <Chip
                 key={w.index}
@@ -208,33 +208,27 @@ export default function Plan() {
     >
       {/* Wide: the goal and the stats share one row to save height. Styles switch, the tree doesn't. */}
       <View style={[styles.header, { paddingTop: headerTop }, wide && styles.headerWide]}>
-        <View style={[styles.headerRow, clearance, wide && styles.headerRowWide]}>
-          <View style={styles.headerText}>
-            <Text variant="overline" color="textMuted" style={styles.overline}>
-              Your plan
-            </Text>
-            {view ? (
+        <View style={[clearance, wide && styles.headerMainWide]}>
+          <Text variant="overline" color="textMuted" style={styles.overline}>
+            Your plan
+          </Text>
+          {view && plan ? (
+            <>
               <Text variant="h2" style={styles.goal}>
                 {view.goalTitle}
               </Text>
-            ) : null}
-            {view?.goalLabel ? (
               <Text variant="bodySmall" color="textSecondary">
-                {view.goalLabel}
-                {view.pastTarget ? ' · your runs now go past this date' : ''}
-              </Text>
-            ) : null}
-            {plan ? (
-              <Text variant="bodySmall" color="textSecondary">
+                {view.goalLabel ? `${view.goalLabel} · ` : ''}
+                {view.pastTarget ? 'your runs now go past this date · ' : ''}
                 {planPaceLine(plan.progression, plan.maxRunMin)}
               </Text>
-            ) : null}
-          </View>
-          <View style={styles.pills}>
+            </>
+          ) : null}
+          {/* One line that scrolls sideways, so the week below keeps the height. */}
+          <ScreenScroll horizontal style={styles.pillsScroll} contentContainerStyle={styles.scrollRow}>
             {view ? (
               <HeaderPill
                 label={paused ? 'Paused' : 'Pause'}
-                icon={<Pause size={13} color={colors.gold} fill={colors.gold} strokeWidth={0} />}
                 on={paused}
                 disabled={paused}
                 onPress={() => setPauseOpen(true)}
@@ -243,26 +237,23 @@ export default function Plan() {
             {plan && !paused ? (
               <>
                 <HeaderPill
-                  label="Pace"
-                  disabled={pace.busy}
+                  label="Intensity"
+                  disabled={pace.busy || holdWeek.busy}
                   onPress={() => setPaceOpen(true)}
                 />
-                <HeaderPill
-                  label={`Strength · ${plan.strengthDaysPerWeek} · ${plan.strengthSessionMinutes} min`}
-                  disabled={strengthDays.busy}
-                  onPress={() => setStrengthOpen(true)}
-                />
-                <HeaderPill
-                  label="This is too much"
-                  disabled={holdWeek.busy}
-                  onPress={holdWeek.confirm}
-                />
+                {/* Strength is chosen when the plan is built: only a plan without any offers it here. */}
+                {plan.strengthDaysPerWeek === 0 ? (
+                  <HeaderPill
+                    label="Add strength"
+                    disabled={strengthDays.busy}
+                    onPress={() => setStrengthOpen(true)}
+                  />
+                ) : null}
               </>
             ) : null}
             {view ? (
               <HeaderPill
                 label="New plan"
-                muted
                 disabled={false}
                 onPress={() =>
                   // The server keeps or deletes the old plan at the save, so one message covers both.
@@ -283,7 +274,7 @@ export default function Plan() {
                 }
               />
             ) : null}
-          </View>
+          </ScreenScroll>
         </View>
 
         {view && !paused && (
@@ -325,7 +316,6 @@ export default function Plan() {
           <StrengthSheet
             visible={strengthOpen}
             runDays={plan.runDaysPerWeek}
-            strengthDays={plan.strengthDaysPerWeek}
             sessionMinutes={plan.strengthSessionMinutes}
             onDismiss={() => setStrengthOpen(false)}
             onSave={(count, minutes) => void strengthDays.change(count, minutes)}
@@ -335,6 +325,7 @@ export default function Plan() {
             progression={plan.progression}
             maxRunMin={plan.maxRunMin}
             onDismiss={() => setPaceOpen(false)}
+            onHoldWeek={() => holdWeek.confirm(() => setPaceOpen(false))}
             onSave={(progression, maxRunMin) => void pace.change(progression, maxRunMin)}
           />
         </>
@@ -354,21 +345,17 @@ export default function Plan() {
 }
 
 /**
- * A gold pill in the Plan header (Pause, pace, Strength days): filled while `on`. `muted`: grey text and border
- * (New plan), same shape and size, for a less everyday action.
+ * A pill in the Plan header (Pause, Intensity, Add strength, New plan): all gold outlines, so they read as one set.
+ * Filled while `on` (Paused).
  */
 function HeaderPill({
   label,
-  icon,
   on = false,
-  muted = false,
   disabled,
   onPress,
 }: {
   label: string;
-  icon?: React.ReactNode;
   on?: boolean;
-  muted?: boolean;
   disabled: boolean;
   onPress: () => void;
 }) {
@@ -378,10 +365,9 @@ function HeaderPill({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
-      style={[styles.pill, muted ? styles.pillMuted : on ? styles.pillOn : styles.pillOff]}
+      style={[styles.pill, on ? styles.pillOn : styles.pillOff]}
     >
-      {icon}
-      <Text variant="meta" weight="600" color={muted ? 'textSecondary' : 'gold'}>
+      <Text variant="meta" weight="600" color="gold">
         {label}
       </Text>
     </Pressable>
@@ -868,28 +854,25 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
   },
-  headerWide: { flexDirection: 'row', alignItems: 'center', gap: 20 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  headerRowWide: { flex: 1, alignItems: 'center' },
-  headerText: { flex: 1 },
+  // The gap is the header's side padding, which the pill row runs over (`pillsScroll`), so it ends at the stats.
+  headerWide: { flexDirection: 'row', alignItems: 'center', gap: screenPadding.content },
+  headerMainWide: { flex: 1 },
   overline: { letterSpacing: 0.4 },
   goal: { fontSize: 23, marginTop: 3 },
   pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
     borderRadius: radii.chip,
     paddingVertical: 8,
     paddingHorizontal: 14,
   },
-  pills: { alignItems: 'flex-end', gap: 8 },
+  // Runs over the header's side padding, so a cut-off pill shows there's more to scroll to.
+  pillsScroll: { flexGrow: 0, marginTop: 12, marginHorizontal: -screenPadding.content },
   pillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
-  pillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
-  pillMuted: { borderWidth: 1, borderColor: colors.stroke },
+  pillOn: { backgroundColor: alpha.goldTile },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },
   statsWide: { marginTop: 0, width: 380 },
   tabsRow: { paddingTop: 16, ...centredColumn(contentWidth.page) },
-  tabs: { paddingHorizontal: screenPadding.content, gap: 8 },
+  // A sideways-scrolling row's contents: the header's pills and the week tabs.
+  scrollRow: { paddingHorizontal: screenPadding.content, gap: 8 },
   weekChip: { borderRadius: 11, paddingHorizontal: 18, paddingVertical: 9 },
   body: { paddingHorizontal: screenPadding.content },
   reloadBanner: { marginTop: 16 },

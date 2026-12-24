@@ -636,7 +636,7 @@ export interface HoldWeekReply {
 }
 
 /**
- * `POST /plan/hold-week` ("This is too much"): shortens next plan week's runs to this week's level. A 409's `code`
+ * `POST /plan/hold-week` ("Ease next week only"): shortens next plan week's runs to this week's level. A 409's `code`
  * says why it was refused (nothing saved).
  */
 export function holdNextWeek(): Promise<HoldWeekReply> {

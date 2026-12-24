@@ -1,4 +1,4 @@
-"""Seam: `hold_next_week(database, user_id, now)`: "This is too much" turns next plan week into a hold week
+"""Seam: `hold_next_week(database, user_id, now)`: "Ease next week only" turns next plan week into a hold week
 (running minutes no more than this week's, no run longer than this week's longest), checked in the database. Her
 local date comes from her saved time zone."""
 

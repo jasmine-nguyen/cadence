@@ -5,10 +5,13 @@ import { mockAlert } from '@/test-support/alert';
 import { mockAppStateChanges } from '@/test-support/appState';
 import { advanceTimers } from '@/test-support/hooks';
 import { ReplyDay, restDay as rest } from '@/test-support/planReply';
-import { textIn } from '@/test-support/rendered';
+import { buttonsLabelled, textIn } from '@/test-support/rendered';
 import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
+import { SegmentedControl } from '@/components';
+import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
+import { StrengthSheet } from '@/features/plan/StrengthSheet';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
@@ -44,9 +47,12 @@ jest.mock('@/state/store', () => ({
   }),
 }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ pause: jest.fn(), resume: jest.fn(), busy: false }) }));
-jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ hold: jest.fn(), confirm: jest.fn(), busy: false }) }));
+const mockConfirmHold = jest.fn();
+jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ confirm: mockConfirmHold, busy: false }) }));
+jest.mock('@/features/plan/usePaceEstimate', () => ({ usePaceEstimate: () => null }));
 jest.mock('@/features/plan/usePaceChange', () => ({ usePaceChange: () => ({ change: jest.fn(), adjusting: false, busy: false }) }));
-jest.mock('@/features/plan/useStrengthDays', () => ({ useStrengthDays: () => ({ change: jest.fn(), busy: false }) }));
+const mockAddStrength = jest.fn();
+jest.mock('@/features/plan/useStrengthDays', () => ({ useStrengthDays: () => ({ change: mockAddStrength, busy: false }) }));
 const mockMoveRun = jest.fn(async () => null);
 jest.mock('@/features/plan/useRunMove', () => ({ useRunMove: () => mockMoveRun }));
 
@@ -370,19 +376,19 @@ describe("Plan week view's drag-to-reschedule", () => {
   });
 });
 
+/** A header pill's button (the nearest pressable ancestor of its label); null if absent. */
+function headerPill(tree: TestRenderer.ReactTestRenderer, label: string) {
+  const labels = tree.root.findAll(
+    (n) => typeof n.type !== 'string' && n.props.children === label && 'color' in n.props,
+  );
+  if (labels.length === 0) return null;
+  let button = labels[0].parent;
+  while (button && typeof button.props.onPress !== 'function') button = button.parent;
+  return button!;
+}
+
 describe("Plan header's New plan button", () => {
   const NEW_PLAN = 'New plan';
-
-  /** The New plan pill's label (its text component) and button (its nearest pressable ancestor); null if absent. */
-  function newPlanPill(tree: TestRenderer.ReactTestRenderer) {
-    const labels = tree.root.findAll(
-      (n) => typeof n.type !== 'string' && n.props.children === NEW_PLAN && 'color' in n.props,
-    );
-    if (labels.length === 0) return null;
-    let button = labels[0].parent;
-    while (button && typeof button.props.onPress !== 'function') button = button.parent;
-    return { label: labels[0], button: button! };
-  }
 
   const pausedReply = (): PlanReply => ({ ...newPlanReply(), status: 'paused', pausedOn: '2026-12-20' }) as PlanReply;
 
@@ -393,17 +399,14 @@ describe("Plan header's New plan button", () => {
   it.each([
     ['an active plan', newPlanReply],
     ['a paused plan', pausedReply],
-  ])('shows a muted grey New plan pill on %s', async (_case, reply) => {
+  ])('shows New plan on %s', async (_case, reply) => {
     const tree = await mountPlan(reply());
-    const pill = newPlanPill(tree);
-    expect(pill).not.toBeNull();
-    // Muted: the secondary text colour, not the gold of Pace and Strength.
-    expect(pill!.label.props.color).toBe('textSecondary');
+    expect(headerPill(tree, NEW_PLAN)).not.toBeNull();
   });
 
   it('confirming starts onboarding asking to replace the plan; cancelling does nothing', async () => {
     const tree = await mountPlan(newPlanReply());
-    act(() => newPlanPill(tree)!.button.props.onPress());
+    act(() => headerPill(tree, NEW_PLAN)!.props.onPress());
     expect(alert).toHaveBeenCalledTimes(1);
     const [, message, buttons] = alert.mock.calls[0];
     // The confirm says what happens to the old plan: kept in her history if she did a session in it, else deleted.
@@ -420,6 +423,41 @@ describe("Plan header's New plan button", () => {
     expect(mockSetReplacePlan).toHaveBeenCalledTimes(1);
     expect(mockSetReplacePlan).toHaveBeenCalledWith(true);
     expect(mockPush).toHaveBeenCalledWith('/onboarding');
+  });
+});
+
+// One Intensity pill holds both changes: its sheet stays open under the hold's confirm and closes once confirmed.
+it('Ease next week only on the Intensity sheet closes the sheet only once confirmed', async () => {
+  const tree = await mountPlan(newPlanReply());
+  const sheet = () => tree.root.findByType(PlanPaceSheet).props;
+  expect(textIn(tree.root)).not.toContain('This is too much');
+  act(() => headerPill(tree, 'Intensity')!.props.onPress());
+  expect(sheet().visible).toBe(true);
+
+  act(() => sheet().onHoldWeek());
+  expect(sheet().visible).toBe(true);
+  act(() => mockConfirmHold.mock.calls[0][0]());
+  expect(sheet().visible).toBe(false);
+  act(() => tree.unmount());
+});
+
+// Strength is chosen when the plan is built, so Plan offers it only on a plan without any.
+describe('Add strength', () => {
+  it('is not offered on a plan that has strength days', async () => {
+    const tree = await mountPlan({ ...newPlanReply(), strengthDaysPerWeek: 1 } as PlanReply);
+    expect(headerPill(tree, 'Intensity')).not.toBeNull();
+    expect(headerPill(tree, 'Add strength')).toBeNull();
+  });
+
+  it('on a plan without any, adds at least one day a week', async () => {
+    const tree = await mountPlan(newPlanReply());
+    act(() => headerPill(tree, 'Add strength')!.props.onPress());
+    const sheet = tree.root.findByType(StrengthSheet);
+    expect(sheet.props.visible).toBe(true);
+    expect(sheet.findAllByType(SegmentedControl)[0].props.options[0].value).toBe('1'); // no 0
+    act(() => buttonsLabelled(tree, 'Add strength')[0].props.onPress());
+    expect(mockAddStrength).toHaveBeenCalledWith(1, 30);
+    act(() => tree.unmount());
   });
 });
 

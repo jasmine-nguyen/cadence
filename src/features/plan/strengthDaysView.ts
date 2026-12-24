@@ -4,12 +4,14 @@ import { refusalMessage, type Refusal } from '@/features/refusalMessages';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 
-/** Plan's note after she changes her strength days or session length, from the reply. */
+/** Plan's note when the plan turns out to have strength days already: nothing was saved. */
+export const ALREADY_HAS_STRENGTH = 'Your plan already has strength days. No change.';
+
+/** Plan's note after she adds strength days, from the reply. */
 export function strengthChangeNote(change: StrengthChange, sessionMinutes: number): string {
   const parts: string[] = [];
   const from = weekdayDayMonth(change.firstDay);
   if (change.added > 0) parts.push(`${days(change.added)} added from ${from}.`);
-  if (change.removed > 0) parts.push(`${days(change.removed)} removed.`);
   if (change.lengthChanged) parts.push(`Sessions are ${sessionMinutes} min from ${from}.`);
   if ((change.added > 0 || change.lengthChanged) && change.exercisesPending) {
     parts.push('Exercises arrive in a few minutes.');
@@ -20,11 +22,11 @@ export function strengthChangeNote(change: StrengthChange, sessionMinutes: numbe
 }
 
 const REFUSALS: Record<string, string> = {
-  no_active_plan: 'Resume your plan first, then change your strength days.',
+  no_active_plan: 'Resume your plan first, then add strength days.',
   gym_not_connected: 'Connect your Gym Monster in Settings → Connected accounts first.',
 };
 
-/** Why the server refused a strength days change (its 409). */
+/** Why the server refused to add strength days (its 409). */
 export function strengthRefusalMessage(refusal: Refusal): string {
-  return refusalMessage(refusal, REFUSALS, "Your strength days can't be changed right now.");
+  return refusalMessage(refusal, REFUSALS, "Strength days can't be added right now.");
 }

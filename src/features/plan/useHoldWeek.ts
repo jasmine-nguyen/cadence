@@ -4,9 +4,10 @@ import { HOLD_CONFIRM, holdWeekNote, holdWeekRefusalMessage } from '@/features/p
 import { useServerChange } from '@/features/useServerChange';
 
 /**
- * Plan's "This is too much": holds next plan week at this week's level, then (whatever the outcome) reloads Today
- * and calls `onChanged`. `setNote` gets a note on what changed: the screen's one `useTransientNote`, so the newest
- * change's note wins. `confirm` asks first (Plan's pill and Today's ease card), then holds.
+ * "Ease next week only" on Plan's Intensity sheet: holds next plan week at this week's level, then (whatever the
+ * outcome) reloads Today and calls `onChanged`. `setNote` gets a note on what changed: the screen's one
+ * `useTransientNote`, so the newest change's note wins. `confirm` asks first (the sheet and Today's ease card), then
+ * calls `onConfirmed` (the sheet closes) and holds.
  */
 export function useHoldWeek(onChanged: () => void, setNote: (note: string) => void) {
   const { run, busy } = useServerChange(onChanged);
@@ -19,11 +20,17 @@ export function useHoldWeek(onChanged: () => void, setNote: (note: string) => vo
     );
   };
 
-  const confirm = () =>
+  const confirm = (onConfirmed?: () => void) =>
     Alert.alert(HOLD_CONFIRM.title, undefined, [
       { text: 'Cancel', style: 'cancel' },
-      { text: HOLD_CONFIRM.action, onPress: () => void hold() },
+      {
+        text: HOLD_CONFIRM.action,
+        onPress: () => {
+          onConfirmed?.();
+          void hold();
+        },
+      },
     ]);
 
-  return { hold, confirm, busy };
+  return { confirm, busy };
 }

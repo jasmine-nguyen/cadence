@@ -72,7 +72,7 @@ export function usePaceChange(onChanged: () => void, setNote: (note: string | nu
         setAdjusting(true);
       },
       paceRefusalMessage,
-      "Couldn't change your plan's pace. Try again.",
+      "Couldn't change your plan's intensity. Try again.",
     );
     // A failed start's reply may be lost after the server started it: follow it if it's running.
     if (!ok) {
@@ -83,6 +83,6 @@ export function usePaceChange(onChanged: () => void, setNote: (note: string | nu
     }
   };
 
-  // Busy while starting and while the coach works: the pace pill is off for both.
+  // Busy while starting and while the coach works: the Intensity pill is off for both.
   return { change, adjusting, busy: busy || adjusting };
 }
