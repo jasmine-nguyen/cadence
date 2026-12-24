@@ -1,9 +1,8 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
-import { BottomSheet, Chip, SheetDismiss, SheetHeader, Text } from '@/components';
+import { StyleSheet } from 'react-native';
+import { BottomSheet, MonthCalendar, SheetDismiss, SheetHeader, Text } from '@/components';
 import { CalendarRange } from '@/components/icons';
-import { startDayChoices, weekOneNote } from '@/features/onboarding/startDay';
-import { weekdayDayMonth } from '@/state/dates';
+import { weekOneNote } from '@/features/onboarding/startDay';
 import { colors, alpha } from '@/theme';
 
 interface StartDaySheetProps {
@@ -16,9 +15,8 @@ interface StartDaySheetProps {
   onPick: (date: string) => void;
 }
 
-/** Step 3's start-day sheet: each day the plan can begin on, with which days a short week 1 has. */
+/** Step 3's start-day sheet: a month calendar of the days the plan can begin on, with which days week 1 has. */
 export function StartDaySheet({ visible, onDismiss, earliest, latest, value, onPick }: StartDaySheetProps) {
-  const note = weekOneNote(value);
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss}>
       <SheetHeader
@@ -27,22 +25,15 @@ export function StartDaySheet({ visible, onDismiss, earliest, latest, value, onP
         title="When do you want to start?"
         copy="Weeks run Monday to Sunday, so a start later in the week makes week 1 shorter."
       />
-      <View style={styles.chips}>
-        {startDayChoices(earliest, latest).map((date) => (
-          <Chip key={date} label={weekdayDayMonth(date)} selected={value === date} onPress={() => onPick(date)} />
-        ))}
-      </View>
-      {note ? (
-        <Text variant="meta" weight="500" color="textSecondary" style={styles.note}>
-          {note}
-        </Text>
-      ) : null}
-      <SheetDismiss onPress={onDismiss} />
+      <MonthCalendar earliest={earliest} latest={latest} value={value} onPick={onPick} />
+      <Text variant="meta" weight="500" color="textSecondary" center style={styles.note}>
+        {weekOneNote(value) ?? 'Week 1 is a full week'}
+      </Text>
+      <SheetDismiss label="Done" onPress={onDismiss} />
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-  note: { marginBottom: 22 },
+  note: { marginTop: 10, marginBottom: 14 },
 });

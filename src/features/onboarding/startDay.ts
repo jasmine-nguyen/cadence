@@ -1,10 +1,5 @@
 import type { GoalDateEstimate } from '@/api/server';
-import { isoDaysBetween, weekdayName } from '@/state/dates';
-
-/** Every day she can start on (ISO), from the earliest the server takes to the latest, both included. */
-export function startDayChoices(earliest: string, latest: string): string[] {
-  return isoDaysBetween(earliest, latest);
-}
+import { weekdayName } from '@/state/dates';
 
 /** Which days a short week 1 has (weeks run Mon–Sun); null for a Monday start, a full week. */
 export function weekOneNote(iso: string): string | null {

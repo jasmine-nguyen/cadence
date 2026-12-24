@@ -3,6 +3,10 @@
 export const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
 
 /** "MON" → "Mon". */
 export function titleCaseWeekday(weekday: string): string {
@@ -55,4 +59,30 @@ export function isoDaysBetween(from: string, to: string, stepDays = 1): string[]
   const days: string[] = [];
   for (let day = from; day <= to; day = addIsoDays(day, stepDays)) days.push(day);
   return days;
+}
+
+/** The first day (ISO) of the month `iso` is in. */
+function monthStart(iso: string): string {
+  return `${iso.slice(0, 8)}01`;
+}
+
+/** The first day (ISO) of every month from the one `from` is in to the one `to` is in. */
+export function monthsBetween(from: string, to: string): string[] {
+  const months: string[] = [];
+  // 31 days after a 1st is always in the next month.
+  for (let month = monthStart(from); month <= to; month = monthStart(addIsoDays(month, 31))) months.push(month);
+  return months;
+}
+
+/** A month (its first day, ISO) as Mon–Sun weeks of ISO dates; null outside the month. */
+export function monthWeeks(month: string): (string | null)[][] {
+  const blanks = (calendarDay(month).getDay() + 6) % 7; // days before the 1st in its Mon–Sun week
+  const monday = addIsoDays(month, -blanks);
+  const weeks: (string | null)[][] = [];
+  for (let start = monday; start.slice(0, 7) <= month.slice(0, 7); start = addIsoDays(start, 7)) {
+    weeks.push(
+      isoDaysBetween(start, addIsoDays(start, 6)).map((day) => (day.slice(0, 7) === month.slice(0, 7) ? day : null)),
+    );
+  }
+  return weeks;
 }
