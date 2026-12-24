@@ -1,9 +1,8 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
-import { BottomSheet, Chip, SheetDismiss, SheetHeader } from '@/components';
+import { StyleSheet, View } from 'react-native';
+import { BottomSheet, Chip, MonthCalendar, SheetDismiss, SheetHeader } from '@/components';
 import { CalendarRange } from '@/components/icons';
 import { sundayChoices } from '@/features/onboarding/goalDate';
-import { dayMonth } from '@/state/dates';
 import { colors, alpha } from '@/theme';
 
 interface GoalDateSheetProps {
@@ -17,12 +16,8 @@ interface GoalDateSheetProps {
   onPick: (date: string | undefined) => void;
 }
 
-/** Step 3's goal-date sheet: each Sunday the plan can end on (a plan week ends on Sunday), or no date. */
+/** Step 3's goal-date sheet: a month calendar of the Sundays the plan can end on (a plan week ends on Sunday), or no date. */
 export function GoalDateSheet({ visible, onDismiss, startDate, latestTargetDate, value, onPick }: GoalDateSheetProps) {
-  const pick = (date: string | undefined) => {
-    onPick(date);
-    onDismiss();
-  };
   return (
     <BottomSheet visible={visible} onDismiss={onDismiss}>
       <SheetHeader
@@ -31,17 +26,17 @@ export function GoalDateSheet({ visible, onDismiss, startDate, latestTargetDate,
         title="Goal date"
         copy="The Sunday you'd like to be ready by. With no date, the plan runs the goal's usual length."
       />
-      <View style={styles.chips}>
-        <Chip label="No date" selected={!value} onPress={() => pick(undefined)} />
-        {sundayChoices(startDate, latestTargetDate).map((date) => (
-          <Chip key={date} label={dayMonth(date)} selected={value === date} onPress={() => pick(date)} />
-        ))}
+      <MonthCalendar choices={sundayChoices(startDate, latestTargetDate)} value={value} onPick={onPick} />
+      {/* One row, so Done shows without scrolling on the Duo's short outer screen. */}
+      <View style={styles.actions}>
+        <Chip label="No date" selected={!value} onPress={() => onPick(undefined)} />
+        <SheetDismiss label="Done" onPress={onDismiss} style={styles.done} />
       </View>
-      <SheetDismiss onPress={onDismiss} />
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 22 },
+  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  done: { paddingHorizontal: 15 },
 });

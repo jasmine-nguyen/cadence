@@ -17,6 +17,7 @@ export { BottomSheet } from './BottomSheet';
 export { SheetHeader, SheetDismiss } from './SheetParts';
 export { BackButton } from './BackButton';
 export { Toggle } from './Toggle';
+export { MonthCalendar } from './MonthCalendar';
 export { Slider } from './Slider';
 export { StatTile } from './StatTile';
 export { GradientTile } from './GradientTile';

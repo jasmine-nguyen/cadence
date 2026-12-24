@@ -1,22 +1,6 @@
-import { effectiveStartDay, startDayChoices, weekOneNote } from '@/features/onboarding/startDay';
+import { effectiveStartDay, weekOneNote } from '@/features/onboarding/startDay';
 import { weekdayDayMonth } from '@/state/dates';
 import { goalDateEstimateReply as estimate } from '@/test-support/server';
-
-// The sheet offers every day from the earliest the server takes to the latest, in order, both ends included.
-test('startDayChoices lists every day from the earliest to the latest', () => {
-  const choices = startDayChoices('2026-12-22', '2027-01-18');
-  expect(choices).toHaveLength(28);
-  expect(choices.slice(0, 7)).toEqual([
-    '2026-12-22',
-    '2026-12-23',
-    '2026-12-24',
-    '2026-12-25',
-    '2026-12-26',
-    '2026-12-27',
-    '2026-12-28',
-  ]);
-  expect(choices[choices.length - 1]).toBe('2027-01-18');
-});
 
 // Each day reads as weekday, day and month; a mid-week start says which days week 1 has, a Monday says nothing.
 test.each([

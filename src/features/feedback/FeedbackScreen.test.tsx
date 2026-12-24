@@ -1,6 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { textIn } from '@/test-support/rendered';
+import { pressableLabelled, textIn } from '@/test-support/rendered';
 import { Modal } from 'react-native';
 // How did it feel (Expo Router owns app/, so its test lives here).
 import Feedback from '../../../app/feedback';
@@ -35,8 +35,7 @@ const skip = (root: TestRenderer.ReactTestInstance) =>
   root.findAll(
     (n) => typeof n.props.onPress === 'function' && n.findAll((c) => c.props.children === 'Skip').length > 0,
   )[0];
-const backdrop = (root: TestRenderer.ReactTestInstance) =>
-  root.findAll((n) => n.props.accessibilityLabel === 'Dismiss' && typeof n.props.onPress === 'function')[0];
+const backdrop = (root: TestRenderer.ReactTestInstance) => pressableLabelled(root, 'Dismiss');
 
 // [A4] Skip or a tap outside slides the sheet away first, then leaves the route once (never back twice, never mid-slide).
 test.each([

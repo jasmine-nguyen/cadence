@@ -1,6 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { textIn } from '@/test-support/rendered';
+import { pressableLabelled, textIn } from '@/test-support/rendered';
 import { AuthError, OFFLINE_MESSAGE } from '@/auth/cognito';
 import { ServerError } from '@/api/server';
 import { Button, ServerLoadState } from '@/components';
@@ -43,9 +43,7 @@ test('the check-in shows its questions and a couldn’t-save message when closin
   mockFetchCheckIn.mockResolvedValue({ checkIn: { due: true, missedInARow: 2 }, latest: null });
   mockDismissCheckIn.mockRejectedValue(new Error('offline'));
   const root = await renderCheckin();
-  const close = root.findAll(
-    (n) => n.props.accessibilityLabel === 'Dismiss' && typeof n.props.onPress === 'function',
-  )[0];
+  const close = pressableLabelled(root, 'Dismiss');
   await act(async () => close.props.onPress());
   expect(textIn(root)).toContain('A niggle or minor injury');
   expect(textIn(root)).toContain("Couldn't save that");
@@ -128,16 +126,13 @@ test('an older check-in load that lands after the newer one is ignored', async (
   expect(textIn(root)).not.toContain('Adjust my plan');
 });
 
-const pressable = (root: TestRenderer.ReactTestInstance, label: string) =>
-  root.findAll((n) => n.props.accessibilityLabel === label && typeof n.props.onPress === 'function')[0];
-
 // A full-screen modal: offline or on a server error, the ✕ is her only way out.
 test("Couldn't reach Cadence has a close that goes back", async () => {
   mockFetchCheckIn.mockReset().mockRejectedValue(new ServerError(503));
   mockRouter.back.mockClear();
   const root = await renderCheckin();
   expect(textIn(root)).toContain("Couldn't reach Cadence");
-  await act(async () => pressable(root, 'Close').props.onPress());
+  await act(async () => pressableLabelled(root, 'Close').props.onPress());
   expect(mockRouter.back).toHaveBeenCalledTimes(1);
 });
 
