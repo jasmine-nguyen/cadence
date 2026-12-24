@@ -8,18 +8,17 @@ import { Text } from './Text';
 const WEEKDAY_LETTERS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
 interface MonthCalendarProps {
-  /** The days that can be picked (ISO), both included; the others show muted. */
-  earliest: string;
-  latest: string;
-  /** The picked day (ISO); its month shows first. */
-  value: string;
+  /** The days that can be picked (ISO, in order, at least one); the others show muted. */
+  choices: string[];
+  /** The picked day (ISO), whose month shows first; without one, the first choice's month does. */
+  value: string | undefined;
   onPick: (date: string) => void;
 }
 
 /** A date picker: one month at a time, Monday first, with arrows between the months that hold a day to pick. */
-export function MonthCalendar({ earliest, latest, value, onPick }: MonthCalendarProps) {
-  const months = monthsBetween(earliest, latest);
-  const [shown, setShown] = useState(() => monthStart(value));
+export function MonthCalendar({ choices, value, onPick }: MonthCalendarProps) {
+  const months = monthsBetween(choices[0], choices[choices.length - 1]);
+  const [shown, setShown] = useState(() => monthStart(value ?? choices[0]));
   // Kept as a month, not an index: a reload can drop the first month from the range.
   const index = Math.max(months.indexOf(shown), 0);
   const grids = months.map((month) => monthWeeks(month));
@@ -59,7 +58,7 @@ export function MonthCalendar({ earliest, latest, value, onPick }: MonthCalendar
             {week.map((day, i) => {
               if (!day) return <View key={i} style={styles.cell} />;
               const selected = day === value;
-              const disabled = day < earliest || day > latest;
+              const disabled = !choices.includes(day);
               return (
                 <Pressable
                   key={day}

@@ -3,6 +3,7 @@ import { StyleSheet } from 'react-native';
 import { BottomSheet, MonthCalendar, SheetDismiss, SheetHeader, Text } from '@/components';
 import { CalendarRange } from '@/components/icons';
 import { weekOneNote } from '@/features/onboarding/startDay';
+import { isoDaysBetween } from '@/state/dates';
 import { colors, alpha } from '@/theme';
 
 interface StartDaySheetProps {
@@ -25,7 +26,7 @@ export function StartDaySheet({ visible, onDismiss, earliest, latest, value, onP
         title="When do you want to start?"
         copy="Weeks run Monday to Sunday, so a start later in the week makes week 1 shorter."
       />
-      <MonthCalendar earliest={earliest} latest={latest} value={value} onPick={onPick} />
+      <MonthCalendar choices={isoDaysBetween(earliest, latest)} value={value} onPick={onPick} />
       <Text variant="meta" weight="500" color="textSecondary" center style={styles.note}>
         {weekOneNote(value) ?? 'Week 1 is a full week'}
       </Text>

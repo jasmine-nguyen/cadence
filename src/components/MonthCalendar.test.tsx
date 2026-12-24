@@ -1,17 +1,20 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { MonthCalendar } from '@/components';
+import { isoDaysBetween } from '@/state/dates';
 import { pressableLabelled, textIn } from '@/test-support/rendered';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
+
+const EVERY_DAY = isoDaysBetween('2026-12-26', '2027-01-20');
 
 function renderCalendar(value = '2026-12-26') {
   const onPick = jest.fn();
   let tree!: TestRenderer.ReactTestRenderer;
   act(() => {
     tree = TestRenderer.create(
-      <MonthCalendar earliest="2026-12-26" latest="2027-01-20" value={value} onPick={onPick} />,
+      <MonthCalendar choices={EVERY_DAY} value={value} onPick={onPick} />,
     );
   });
   const buttons = () =>
