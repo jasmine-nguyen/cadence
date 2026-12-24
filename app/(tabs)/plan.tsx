@@ -242,11 +242,14 @@ export default function Plan() {
                   disabled={pace.busy || holdWeek.busy}
                   onPress={() => setPaceOpen(true)}
                 />
-                <HeaderPill
-                  label={`Strength · ${plan.strengthDaysPerWeek} · ${plan.strengthSessionMinutes} min`}
-                  disabled={strengthDays.busy}
-                  onPress={() => setStrengthOpen(true)}
-                />
+                {/* Strength is chosen when the plan is built: only a plan without any offers it here. */}
+                {plan.strengthDaysPerWeek === 0 ? (
+                  <HeaderPill
+                    label="Add strength"
+                    disabled={strengthDays.busy}
+                    onPress={() => setStrengthOpen(true)}
+                  />
+                ) : null}
               </>
             ) : null}
             {view ? (
@@ -315,7 +318,6 @@ export default function Plan() {
           <StrengthSheet
             visible={strengthOpen}
             runDays={plan.runDaysPerWeek}
-            strengthDays={plan.strengthDaysPerWeek}
             sessionMinutes={plan.strengthSessionMinutes}
             onDismiss={() => setStrengthOpen(false)}
             onSave={(count, minutes) => void strengthDays.change(count, minutes)}
@@ -345,7 +347,7 @@ export default function Plan() {
 }
 
 /**
- * A gold pill in the Plan header (Pause, Intensity, Strength days): filled while `on`. `muted`: grey text and border
+ * A gold pill in the Plan header (Pause, Intensity, Add strength): filled while `on`. `muted`: grey text and border
  * (New plan), same shape and size, for a less everyday action.
  */
 function HeaderPill({

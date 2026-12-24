@@ -20,9 +20,9 @@ export function runDayChoices(): DayChoice[] {
   return choices(1, MAX_RUN_DAYS);
 }
 
-/** Strength days: 0 up to what leaves a rest day after `runDays`. */
-export function strengthDayChoices(runDays: number): DayChoice[] {
-  return choices(0, MAX_TRAINING_DAYS - runDays);
+/** Strength days: `from` (0 when building a plan) up to what leaves a rest day after `runDays`. */
+export function strengthDayChoices(runDays: number, from = 0): DayChoice[] {
+  return choices(from, MAX_TRAINING_DAYS - runDays);
 }
 
 /** A strength session's length in minutes (`STRENGTH_SESSION_MINUTES` in `backend/weekly_split.py`). */

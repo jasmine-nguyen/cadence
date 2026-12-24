@@ -10,6 +10,8 @@ import { panTouch } from '@/test-support/touches';
 // The Plan screen (Expo Router owns app/, so its test lives here with its week list's parts).
 import Plan from '../../../app/(tabs)/plan';
 import { PlanPaceSheet } from '@/features/plan/PlanPaceSheet';
+import { StrengthSheet } from '@/features/plan/StrengthSheet';
+import { buttonsLabelled } from '@/test-support/rendered';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
@@ -49,7 +51,8 @@ const mockConfirmHold = jest.fn();
 jest.mock('@/features/plan/useHoldWeek', () => ({ useHoldWeek: () => ({ hold: jest.fn(), confirm: mockConfirmHold, busy: false }) }));
 jest.mock('@/features/plan/usePaceEstimate', () => ({ usePaceEstimate: () => null }));
 jest.mock('@/features/plan/usePaceChange', () => ({ usePaceChange: () => ({ change: jest.fn(), adjusting: false, busy: false }) }));
-jest.mock('@/features/plan/useStrengthDays', () => ({ useStrengthDays: () => ({ change: jest.fn(), busy: false }) }));
+const mockAddStrength = jest.fn();
+jest.mock('@/features/plan/useStrengthDays', () => ({ useStrengthDays: () => ({ change: mockAddStrength, busy: false }) }));
 const mockMoveRun = jest.fn(async () => null);
 jest.mock('@/features/plan/useRunMove', () => ({ useRunMove: () => mockMoveRun }));
 
@@ -400,7 +403,7 @@ describe("Plan header's New plan button", () => {
     const tree = await mountPlan(reply());
     const pill = headerPill(tree, NEW_PLAN);
     expect(pill).not.toBeNull();
-    // Muted: the secondary text colour, not the gold of Intensity and Strength.
+    // Muted: the secondary text colour, not the gold of Intensity.
     expect(pill!.label.props.color).toBe('textSecondary');
   });
 
@@ -439,6 +442,27 @@ it('Ease next week only on the Intensity sheet closes the sheet only once confir
   act(() => mockConfirmHold.mock.calls[0][0]());
   expect(sheet().visible).toBe(false);
   act(() => tree.unmount());
+});
+
+// Strength is chosen when the plan is built, so Plan offers it only on a plan without any.
+describe('Add strength', () => {
+  it('is not offered on a plan that has strength days', async () => {
+    const tree = await mountPlan({ ...newPlanReply(), strengthDaysPerWeek: 1 } as PlanReply);
+    expect(headerPill(tree, 'Intensity')).not.toBeNull();
+    expect(headerPill(tree, 'Add strength')).toBeNull();
+    expect(textIn(tree.root)).not.toMatch(/strength ·/i);
+  });
+
+  it('on a plan without any, adds at least one day a week', async () => {
+    const tree = await mountPlan(newPlanReply());
+    act(() => headerPill(tree, 'Add strength')!.button.props.onPress());
+    const sheet = tree.root.findByType(StrengthSheet);
+    expect(sheet.props.visible).toBe(true);
+    expect(textIn(sheet)).not.toMatch(/(^| )0( |$)/); // no "0 days" choice
+    act(() => buttonsLabelled(tree, 'Add strength')[0].props.onPress());
+    expect(mockAddStrength).toHaveBeenCalledWith(1, 30);
+    act(() => tree.unmount());
+  });
 });
 
 /** Puts a finger down on row `row` (the list's responder takes it) without waiting for the long press. */
