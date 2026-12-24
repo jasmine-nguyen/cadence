@@ -452,7 +452,7 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 ## Strength session length
 
 1. [ ] **The time estimate holds.** Do the first real 20-min GM2 session with a stopwatch, from the first exercise's set-up to the last set's rest. If it's well off 20 min, tune `STRENGTH_SECONDS_PER_REP` and `STRENGTH_SETUP_S_PER_EXERCISE` in `backend/plan_validation.py` (the coach gets the same figures).
-2. [ ] **Changing it on Plan.** On an iPhone and the Duo outer screen, the `Strength · N · M min` pill fits beside Pause without squeezing the goal title. Open it, pick another length, Save: Plan's note says `Sessions are M min from <day>.`, and a few minutes later `SELECT scheduled_date, session_minutes FROM strength_workouts WHERE user_id = '<her user id>' AND status = 'planned' ORDER BY scheduled_date` shows the new length from that day on (tomorrow's day stays as it was once it was sent at 22:00).
+2. [ ] **Adding strength on Plan.** On a plan with no strength days (iPhone and the Duo outer screen), Plan's header row shows Add strength. Open it, pick the days and a length other than the plan's, Add strength: the pill goes, Plan's note says `N strength days added from <day>. Sessions are M min from <day>.`, and a few minutes later `SELECT scheduled_date, session_minutes FROM strength_workouts WHERE user_id = '<her user id>' AND status = 'planned' ORDER BY scheduled_date` shows the new days at that length. A plan that already has strength days shows no pill.
 
 ## Dragging a run on Plan always ends
 
@@ -477,7 +477,7 @@ In the Simulator and on the Duo outer screen (466×678 pt), Plan's week view on 
 
 On Jas's phone (not checked in the Simulator: Metro wasn't running from the build's checkout).
 
-1. [ ] **The pill fits.** On the Duo outer screen and another iPhone, Plan (active, then paused) shows a grey New plan pill last among the header pills, the same size as Pace, clear of the time badge.
+1. [ ] **The pill fits.** On the Duo outer screen and another iPhone, Plan (active, then paused) shows New plan last in the header's row of gold pills, the same style as Pause; the row scrolls sideways and stays clear of the time badge.
 2. [ ] **Replace an active plan.** New plan → the confirm says the plan stays in her history or is deleted → Start a new plan opens onboarding with her answers filled in → the build ends on Today with the new plan; Plan shows only the new plan's weeks.
 3. [ ] **Replace a paused plan.** The same from a paused plan: the new plan is active, the paused one gone or retired.
 4. [ ] **Old plans pile-up.** On main, against prod: `python -m backend.plan_cleanup --user-id <her id>` lists only replaced or finished plans she never trained on (dates, statuses and counts only); `--apply` removes them, and a second `--apply` says `0 old plans removed`.

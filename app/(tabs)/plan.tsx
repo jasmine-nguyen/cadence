@@ -867,7 +867,7 @@ const styles = StyleSheet.create({
   // Runs over the header's side padding, so a cut-off pill shows there's more to scroll to.
   pillsScroll: { flexGrow: 0, marginTop: 12, marginHorizontal: -screenPadding.content },
   pillOff: { borderWidth: 1, borderColor: alpha.goldBorder },
-  pillOn: { backgroundColor: 'rgba(224,175,104,0.15)' },
+  pillOn: { backgroundColor: alpha.goldTile },
   stats: { flexDirection: 'row', gap: 9, marginTop: 16 },
   statsWide: { marginTop: 0, width: 380 },
   tabsRow: { paddingTop: 16, ...centredColumn(contentWidth.page) },

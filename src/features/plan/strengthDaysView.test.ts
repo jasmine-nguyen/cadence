@@ -42,7 +42,7 @@ describe('strengthRefusalMessage', () => {
   });
 
   it.each(['something_new', undefined])('an unknown refusal (%s) gets the general message', (code) => {
-    expect(strengthRefusalMessage({ code })).toMatch(/can't be changed right now/);
+    expect(strengthRefusalMessage({ code })).toMatch(/can't be added right now/);
   });
 
   it('a usage limit says the day it lifts', () => {

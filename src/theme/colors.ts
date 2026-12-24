@@ -4,7 +4,7 @@
  * Accent usage (from the design handoff):
  *  - cyan   → primary actions, active tab, selection, progress ring, links
  *  - green  → workouts & progress (run segments, completion, progress bars)
- *  - gold   → paused state, achievements / benchmarks
+ *  - gold   → paused state, achievements / benchmarks, Plan's header buttons
  *  - red    → destructive (skip) + errors
  * Purple is deliberately NOT used as an accent.
  */

@@ -157,7 +157,7 @@ test.each([
   // Plan's pace change and its progress.
   ['changePlanPace', () => changePlanPace('habit', null), '/plan/pace', 'POST', { progression: 'habit', maxRunMin: null }],
   ['fetchPaceChange', () => fetchPaceChange(), '/plan/pace', undefined, undefined],
-  // Plan's Strength sheet saves the days a week and the session length together.
+  // Plan's Add strength sheet saves the days a week and the session length together.
   ['setStrengthDays', () => setStrengthDays(2, 20), '/plan/strength-days', 'POST',
     { strengthDays: 2, sessionMinutes: 20 }],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {

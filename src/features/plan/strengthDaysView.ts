@@ -4,7 +4,7 @@ import { refusalMessage, type Refusal } from '@/features/refusalMessages';
 
 const days = (n: number) => `${n} strength ${n === 1 ? 'day' : 'days'}`;
 
-/** Plan's note after she changes her strength days or session length, from the reply. */
+/** Plan's note after she adds strength days, from the reply (which can also hold a removal or a new length). */
 export function strengthChangeNote(change: StrengthChange, sessionMinutes: number): string {
   const parts: string[] = [];
   const from = weekdayDayMonth(change.firstDay);
@@ -20,11 +20,11 @@ export function strengthChangeNote(change: StrengthChange, sessionMinutes: numbe
 }
 
 const REFUSALS: Record<string, string> = {
-  no_active_plan: 'Resume your plan first, then change your strength days.',
+  no_active_plan: 'Resume your plan first, then add strength days.',
   gym_not_connected: 'Connect your Gym Monster in Settings → Connected accounts first.',
 };
 
-/** Why the server refused a strength days change (its 409). */
+/** Why the server refused to add strength days (its 409). */
 export function strengthRefusalMessage(refusal: Refusal): string {
-  return refusalMessage(refusal, REFUSALS, "Your strength days can't be changed right now.");
+  return refusalMessage(refusal, REFUSALS, "Strength days can't be added right now.");
 }
