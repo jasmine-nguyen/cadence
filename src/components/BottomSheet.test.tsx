@@ -2,6 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { KeyboardAvoidingView, Modal, Text } from 'react-native';
 import { BottomSheet } from '@/components/BottomSheet';
+import { pressableLabelled } from '@/test-support/rendered';
 
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
 
@@ -38,9 +39,7 @@ test('a backdrop tap asks to close, and onClosed fires once the closing sheet ha
     act(() => {
       jest.advanceTimersByTime(1000);
     });
-    const backdrop = tree.root.find(
-      (n) => n.props.accessibilityLabel === 'Dismiss' && typeof n.props.onPress === 'function',
-    );
+    const backdrop = pressableLabelled(tree.root, 'Dismiss');
     act(() => backdrop.props.onPress());
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(onClosed).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { calendarDay, MONTH_NAMES, monthsBetween, monthWeeks, weekdayDayMonth } from '@/state/dates';
+import { calendarDay, monthsBetween, monthStart, monthWeeks, monthYear, weekdayDayMonth } from '@/state/dates';
 import { colors, radius as radii } from '@/theme';
 import { ChevronLeft, ChevronRight } from './icons';
 import { Text } from './Text';
@@ -19,13 +19,12 @@ interface MonthCalendarProps {
 /** A date picker: one month at a time, Monday first, with arrows between the months that hold a day to pick. */
 export function MonthCalendar({ earliest, latest, value, onPick }: MonthCalendarProps) {
   const months = monthsBetween(earliest, latest);
-  const [shown, setShown] = useState(value);
-  // Kept as a day, not an index: a reload can drop the first month from the range.
-  const index = Math.max(months.findIndex((month) => month.slice(0, 7) === shown.slice(0, 7)), 0);
-  const month = months[index];
-  const firstDay = calendarDay(month);
+  const [shown, setShown] = useState(() => monthStart(value));
+  // Kept as a month, not an index: a reload can drop the first month from the range.
+  const index = Math.max(months.indexOf(shown), 0);
+  const grids = months.map((month) => monthWeeks(month));
   // Every month takes the tallest one's rows, so the arrows stay put.
-  const rows = Math.max(...months.map((m) => monthWeeks(m).length));
+  const rows = Math.max(...grids.map((weeks) => weeks.length));
 
   const arrow = (label: string, Icon: typeof ChevronLeft, target: string | undefined) => (
     <Pressable
@@ -44,7 +43,7 @@ export function MonthCalendar({ earliest, latest, value, onPick }: MonthCalendar
     <View>
       <View style={styles.header}>
         {arrow('Previous month', ChevronLeft, months[index - 1])}
-        <Text variant="cardTitle">{`${MONTH_NAMES[firstDay.getMonth()]} ${firstDay.getFullYear()}`}</Text>
+        <Text variant="cardTitle">{monthYear(months[index])}</Text>
         {arrow('Next month', ChevronRight, months[index + 1])}
       </View>
       <View style={styles.week}>
@@ -55,7 +54,7 @@ export function MonthCalendar({ earliest, latest, value, onPick }: MonthCalendar
         ))}
       </View>
       <View style={{ minHeight: rows * CELL_HEIGHT }}>
-        {monthWeeks(month).map((week, w) => (
+        {grids[index].map((week, w) => (
           <View key={w} style={styles.week}>
             {week.map((day, i) => {
               if (!day) return <View key={i} style={styles.cell} />;

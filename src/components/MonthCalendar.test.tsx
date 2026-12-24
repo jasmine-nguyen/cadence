@@ -1,7 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { MonthCalendar } from '@/components';
-import { textIn } from '@/test-support/rendered';
+import { pressableLabelled, textIn } from '@/test-support/rendered';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);
 jest.mock('react-native-safe-area-context', () => require('@/test-support/nativeMocks').safeAreaMock);
@@ -16,7 +16,7 @@ function renderCalendar(value = '2026-12-26') {
   });
   const buttons = () =>
     tree.root.findAll((n) => n.props.accessibilityRole === 'button' && 'disabled' in n.props, { deep: false });
-  const button = (label: string) => buttons().find((n) => n.props.accessibilityLabel === label)!;
+  const button = (label: string) => pressableLabelled(tree.root, label);
   const days = () => buttons().filter((n) => !n.props.accessibilityLabel.endsWith('month'));
   const press = (label: string) => act(() => button(label).props.onPress());
   return { tree, button, days, press, onPick };

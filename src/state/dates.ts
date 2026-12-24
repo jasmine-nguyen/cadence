@@ -2,11 +2,11 @@
 
 export const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 export const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export const MONTH_NAMES = [
+const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
+export const MONTHS = MONTH_NAMES.map((name) => name.slice(0, 3));
 
 /** "MON" → "Mon". */
 export function titleCaseWeekday(weekday: string): string {
@@ -41,6 +41,12 @@ export function dayMonth(iso: string): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
+/** "December 2026". */
+export function monthYear(iso: string): string {
+  const d = calendarDay(iso);
+  return `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 /** "Tue 22 Dec". */
 export function weekdayDayMonth(iso: string): string {
   const d = calendarDay(iso);
@@ -62,7 +68,7 @@ export function isoDaysBetween(from: string, to: string, stepDays = 1): string[]
 }
 
 /** The first day (ISO) of the month `iso` is in. */
-function monthStart(iso: string): string {
+export function monthStart(iso: string): string {
   return `${iso.slice(0, 8)}01`;
 }
 
