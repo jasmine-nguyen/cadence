@@ -5,14 +5,14 @@ tests/test_nightly.py; this file covers the save's all-or-nothing guard directly
 """
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
 from backend.coros_client import MELBOURNE
 from backend.nightly_plan_changes import apply_nightly_plan_changes
-from backend.workout_comparison import DayComparison
-from tests.support.core_rows import save_adjustment, seed_user_with_plan
+from backend.workout_comparison import DayComparison, WorkoutOutcome
+from tests.support.core_rows import feedback_row, save_adjustment, seed_user_with_plan
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.fake_coros_api import (
     INTERVALS_30, melbourne_day, melbourne_today, timed_run, unplanned_run, walk_then_run_steps,
@@ -78,6 +78,62 @@ def test_the_ease_saves_once_a_night_and_never_over_her_edit(backend_db, monkeyp
     [row] = database.execute("SELECT status, session_type FROM workouts WHERE id = 'intervals'")
     assert (row["status"], row["session_type"]) == (status, "intervals")
     assert len(database.execute("SELECT id FROM adjustments WHERE source = 'nightly'")) == nightly_saved
+
+
+MISSED_TODAY = DayComparison([WorkoutOutcome("today", "Intervals", "missed", None, 30, None, None)], [])
+
+
+@pytest.mark.parametrize("hurts, action", [(False, "moved"), (True, "let go")])
+def test_a_missed_key_run_moves_unless_something_hurts_even_with_nothing_to_ease(backend_db, hurts, action):
+    database, backend_name, _, _ = backend_db
+    night, now = date(2026, 11, 18), datetime(2026, 11, 18, 22, tzinfo=MELBOURNE)  # a Wednesday
+    user_id, _ = seed_user_with_plan(
+        database, dict(timed_run("Easy run", "easy_run", 30), day="2026-11-10", workout_id="rated", status="done"),
+        dict(INTERVALS_30, day=night.isoformat(), workout_id="today", status="missed"), start_date="2026-11-02")
+    if hurts:
+        database.batch([feedback_row(user_id, "rated", "easy", hurts_at="2026-11-18T00:00:00+00:00")])
+
+    outcome = apply_nightly_plan_changes(database, user_id, night, MISSED_TODAY, [], None, None, now)
+
+    assert len(outcome.lines) == 1 and action in outcome.lines[0], (backend_name, outcome.lines)
+
+
+@pytest.mark.parametrize("reported_days_ago, eased", [
+    (0, {2, 3}),  # said today: the same night eases the next 3 days
+    (1, {2}),  # last night's check failed: tonight still eases the days left
+    (3, set()),  # the days are over
+])
+def test_something_hurts_eases_hard_and_long_runs_and_lets_a_missed_key_run_go(backend_db, reported_days_ago, eased):
+    # Fri 20 Nov 2026, 22:00 in Melbourne. The run she rated is from days ago: only the report's time counts.
+    database, backend_name, _, _ = backend_db
+    night = date(2026, 11, 20)
+    now = datetime(2026, 11, 20, 22, tzinfo=MELBOURNE)
+
+    def day(offset):
+        return (night + timedelta(days=offset)).isoformat()
+
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(timed_run("Easy run", "easy_run", 30), day=day(-9), workout_id="rated", status="done"),
+        dict(INTERVALS_30, day=day(0), workout_id="today", status="missed"),
+        dict(INTERVALS_30, day=day(2), workout_id="hard"),
+        dict(timed_run("Long run", "long_easy_run", 45), day=day(3), workout_id="long"),
+        dict(INTERVALS_30, day=day(4), workout_id="later"), start_date="2026-11-02")
+    said_at = (now - timedelta(days=reported_days_ago, hours=12)).astimezone(timezone.utc)
+    database.batch([feedback_row(user_id, "rated", "easy", hurts_at=said_at.isoformat())])
+    outcome = apply_nightly_plan_changes(database, user_id, night, MISSED_TODAY, [], None, None, now)
+
+    planned = database.execute("SELECT scheduled_date, session_type, title, why_today FROM workouts"
+                               " WHERE plan_id = ? AND status = 'planned'", (plan_id,))
+    assert {row["scheduled_date"] for row in planned if row["session_type"] == "easy_run"} == {
+        day(offset) for offset in eased}, backend_name
+    assert outcome.eased_until == (night + timedelta(days=3 - reported_days_ago) if eased else None)
+    if eased:
+        # Not moved to the free day before the eased runs; nothing saved or printed says why.
+        assert outcome.lines[-1] == "run_nightly: missed run let go, no planner call"
+        assert day(1) not in {row["scheduled_date"] for row in planned}
+        texts = [*outcome.lines, *(f"{row['title']} {row['why_today']}" for row in planned),
+                 *(row["reason"] for row in database.execute("SELECT reason FROM adjustments"))]
+        assert not any(word in text.lower() for text in texts for word in ("hurt", "pain", "injur"))
 
 
 # A long break: the plan starts Mon 5 Oct, is paused 1 Nov and resumed on the night of Fri 20 Nov from 21 Nov, so

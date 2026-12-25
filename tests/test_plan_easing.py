@@ -49,6 +49,17 @@ def test_each_reason_eases_only_its_sessions_in_the_next_3_days(recovery, cycle,
     assert (ease_rule(row, TODAY, ease_windows(TODAY, recovery, cycle, skip_reasons)) is not None) is eased
 
 
+@pytest.mark.parametrize("days_ahead, session_type, eased", [
+    (2, "intervals", True), (2, "long_easy_run", True), (3, "intervals", False), (1, "easy_run", False),
+])
+def test_pain_eases_hard_and_long_runs_to_its_last_day(days_ahead, session_type, eased):
+    row = {"scheduled_date": (TODAY + timedelta(days=days_ahead)).isoformat(), "session_type": session_type,
+           "status": "planned"}
+    windows = ease_windows(TODAY, CALM_RECOVERY, None, [], TODAY + timedelta(days=2))
+
+    assert (ease_rule(row, TODAY, windows) is not None) is eased
+
+
 def _run(session_type, steps, day="2026-12-04"):
     return {"id": session_type, "scheduled_date": day, "status": "planned", "type": "run", "title": "Planned",
             "session_type": session_type, "steps_json": json.dumps(steps), "planned_duration_s": 0,

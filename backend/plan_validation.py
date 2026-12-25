@@ -5,7 +5,7 @@ Problems name only dates, workout ids, session types, minutes and rules, never h
 because they are sent back to the planner for its one retry.
 
 Running minutes = minutes of run steps only (walks excluded), measured from saved steps for planned runs
-(`run_min`) and from blocks for the coach's runs, exactly as the new-plan 10% rule does. Every coach-change rule
+(`run_min`) and from blocks for the coach's runs, exactly as the new plan's progression rule does. Every coach-change rule
 that limits time limits running minutes as well as total minutes. (Saved steps: `workout_steps.run_step_minutes`;
 blocks: `run_seconds`.)
 """

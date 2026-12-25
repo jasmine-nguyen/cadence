@@ -2,7 +2,8 @@
 
 A reason to ease opens a window of days from tomorrow, each with the sessions it eases: poor recovery
 (`RECOVERY_EASY_DAYS`: hard sessions, the benchmark and long runs), her cycle's easing window (`CYCLE_EASY_DAYS`: hard
-sessions and the benchmark), today's plan run skipped as not up to it or injured (`SKIP_EASE_DAYS`: the same), and
+sessions and the benchmark), today's plan run skipped as not up to it or injured (`SKIP_EASE_DAYS`: the same), her
+"Something hurts" with a run's feedback (as many days from the report: hard sessions, the benchmark and long runs), and
 the first week back after a long break (`break_window`: the same, and every run held to a cap, `cap`).
 
 An eased run stays on its day as an easy run: its run steps become "Easy run" steps with her easy heart-rate band
@@ -26,7 +27,7 @@ from backend.workout_steps import easy_steps, run_step_trims
 
 _LONG_RUN_TYPES = ("long_easy_run", "long")  # `long`: the database type of older rows with no session type
 # What a window eases: hard sessions and the best-effort benchmark (her cycle, a skip, a long break: what the coach's
-# easy-only check refuses too), plus long runs on poor recovery.
+# easy-only check refuses too), plus long runs on poor recovery or when something hurts.
 HARD_EASED_SESSION_TYPES = EASY_ONLY_REFUSED_TYPES
 RECOVERY_EASED_SESSION_TYPES = (*HARD_EASED_SESSION_TYPES, *_LONG_RUN_TYPES)
 SKIP_EASE_DAYS = 3  # after today's skip as not up to it or injured, tomorrow and the next 2 days are eased
@@ -39,9 +40,11 @@ SHORTENED_WHY_TODAY = "Shortened tonight."  # an easy run only trimmed to a cap;
 _EASY_RUN_TYPES = (*EASY_SESSION_TYPES, "long", "walk")
 
 
-def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_reasons: list[str | None]) -> dict:
-    """The reasons to ease tonight, by name ("recovery", "cycle", "skip"): each {last_day, session_types}.
-    `recovery` and `cycle` are the coach's summaries; `skip_reasons` the reasons of today's skipped plan runs."""
+def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_reasons: list[str | None],
+                 pain_until: date | None = None) -> dict:
+    """The reasons to ease tonight, by name ("recovery", "cycle", "skip", "pain"): each {last_day, session_types}.
+    `recovery` and `cycle` are the coach's summaries; `skip_reasons` the reasons of today's skipped plan runs;
+    `pain_until` the last day to keep easy after she said something hurts (`read_pain_ease_until`)."""
     windows = {}
     if recovery and recovery["poor"]:
         windows["recovery"] = {"last_day": today + timedelta(days=recovery["easy_days"]),
@@ -52,6 +55,8 @@ def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_re
     if any(reason in SKIP_EASE_REASONS for reason in skip_reasons):
         windows["skip"] = {"last_day": today + timedelta(days=SKIP_EASE_DAYS),
                            "session_types": HARD_EASED_SESSION_TYPES}
+    if pain_until is not None and pain_until > today:
+        windows["pain"] = {"last_day": pain_until, "session_types": RECOVERY_EASED_SESSION_TYPES}
     return windows
 
 

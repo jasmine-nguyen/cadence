@@ -4,7 +4,7 @@ Reads saved workouts only (the nightly check writes them), never COROS. Rows mat
 `Activity` type (`src/state/types.ts`). Moving time is COROS's total duration. Distances and
 paces are in her units ('km' or 'mi'); `totalKm` stays km for older app builds. A missing start
 time shows the date alone; a missing distance, pace or heart rate shows "–". Only a run's page
-carries its splits: per km as saved, or re-cut per mile (even pace assumed inside each saved km).
+carries her note, whether she said something hurts (both to reopen her feedback) and its splits: per km as saved, or re-cut per mile (even pace assumed inside each saved km).
 Each shows that split's pace per unit, with a bar as wide as its pace over the slowest split's
 pace; a split under one unit (the last one) is labelled by its distance (".04").
 """
@@ -20,7 +20,7 @@ MISSING = "–"
 
 _DONE_SQL = (
     "SELECT w.id, w.title, w.type, w.scheduled_date, w.actual_started_at, w.actual_duration_s,"
-    " w.actual_distance_km, w.actual_avg_hr, w.actual_splits_json, f.felt"
+    " w.actual_distance_km, w.actual_avg_hr, w.actual_splits_json, f.felt, f.note, f.hurts_at"
     " FROM workouts w LEFT JOIN feedback f ON f.workout_id = w.id"
     " WHERE w.user_id = ? AND w.status = 'done'"
 )
@@ -130,4 +130,8 @@ def list_activities(database: Database, user_id: str, units: str) -> dict:
 def get_activity(database: Database, user_id: str, workout_id: str, units: str) -> dict | None:
     """One done workout of the user's in `units` ('km' or 'mi'), or None."""
     rows = database.execute(_DONE_SQL + " AND w.id = ?", (user_id, workout_id))
-    return {**_activity(rows[0], units, with_splits=True), "units": units} if rows else None
+    if not rows:
+        return None
+    [row] = rows
+    return {**_activity(row, units, with_splits=True), "units": units, "note": row["note"],
+            "hurts": row["hurts_at"] is not None}

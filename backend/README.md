@@ -491,7 +491,8 @@ and the night still reports the earlier one.
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
 - **Easing** (`plan_easing.py`, `nightly_plan_changes.py`; plain code, no Claude): on an active plan (a resume
-  night too) poor recovery eases the plan's intervals, fartlek, benchmarks and long runs in the next 3 days; her
+  night too) poor recovery eases the plan's intervals, fartlek, benchmarks and long runs in the next 3 days, and so
+  does "Something hurts" for the 3 days after she said it (by the report's time, so a failed night catches up); her
   cycle's easing window, and today's plan run skipped as not up to it or injured, ease intervals, fartlek and
   benchmarks in the next 3 days; a long break's first week back likewise, and held to a cap (**Back after a long
   break** below). Each stays on its day as an easy run (`Easy run`, run steps renamed with her easy
@@ -501,8 +502,8 @@ and the night still reports the earlier one.
   `nightly` adjustment with no AI, all or nothing, before the sync (kind `period` when the cycle is the only
   reason, else `fatigue`), WHY TODAY `Eased to an easy run tonight.` (never the reason). It prints
   `run_nightly: eased N run(s) to easy runs` (`would ease` in a practice run). Today's missed or skipped run is then
-  let go (a move never shares a night with an ease or hold). The Sunday coach still sees the eased week; after a skip or a
-  long break's ease it gets `eased_until` and its reply must keep those days easy.
+  let go (a move never shares a night with an ease or hold, nor happens while something hurts). The Sunday coach still
+  sees the eased week; after a skip, pain or a long break's ease it gets `eased_until` and its reply must keep those days easy.
 - **Off-plan runs (plain code, no Claude):** a plan run done only partly changes nothing. After an unplanned run,
   the night weighs the plan week's running (whole running minutes, walks left out): its planned level is
   `week_level`'s running total (every plan run at its planned length, missed and skipped ones too, a moved run
@@ -678,7 +679,7 @@ the same database, and `app_api.handle_request` runs the route.
   saved. Logs carry the service and the failure kind only.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
   moving h:mm) and the user's `done` workouts grouped by month, newest first;
-  `GET /activities/{id}` returns one, or 404 for another user's, a not-done or an unknown id.
+  `GET /activities/{id}` returns one with her feedback's `note` and `hurts` (to reopen it), or 404 for another user's, a not-done or an unknown id.
   Both read saved workouts only, never COROS: a run shows the morning after the nightly
   check saved it, and runs it never saved (after 22:00, failed nights, walks outside the
   plan) don't show. Older runs saved before start times show the date alone. "Moving time"
@@ -1057,14 +1058,17 @@ her planned runs to another day of its Mon–Sun plan week; a planned run alread
 
 **`POST /workouts/{id}/feedback`** (`backend/workout_feedback.py`) saves how one of her done runs felt.
 
-- Body: `{"felt": "easy" | "just_right" | "hard", "note"?: text or null}`. The note is trimmed
+- Body: `{"felt": "easy" | "just_right" | "hard", "note"?: text or null, "hurts"?: true or false}`. The note is trimmed
   (blank is stored as null) and holds at most 500 characters.
 - 200 `{felt, note, nextUp}`. `nextUp` = `{date, title, minutes}` for her first live planned run
   of the active plan after today, or null. Saving again overwrites the rating and note (one row per run).
-- 400 `bad request body` (not an object, unknown or missing `felt`, a note that isn't text or is too
+- `hurts` true ("Something hurts") saves when she said it (`feedback.hurts_at`, migration 0035; said again: the later
+  time), false clears it, left out keeps it (older apps). The nightly check eases the next 3 days (**Easing** above):
+  a report before 22:00 that same night, a later one the next night, a day later.
+- 400 `bad request body` (not an object, unknown or missing `felt`, a `hurts` that isn't true or false, a note that isn't text or is too
   long), 404 `not found` (unknown or someone else's run), 409 `workout not done`. No error writes a row
   or echoes the note.
-- The nightly coach's input carries the last 7 days of ratings and notes (`recent_feedback`, one-offs
+- The nightly coach's input carries the last 7 days of ratings, notes and `hurts` (`recent_feedback`, one-offs
   included). Hard is a reason to hold back; Easy alone never makes the plan harder.
 
 ## Plan generation
@@ -1285,7 +1289,7 @@ that day's plan week) causes no new break of one workout a date, the interval/fa
 limit, the weekly split, three runs in a row or leg strength next to a run, and never adds running
 time (a minute allowed for rounding: the plan already rises at its progression's rate, so a change on top could take a
 week past it); an added or changed run stays within the plan's run cap and, on a habit plan, no longer than its
-plan week's longest run (total and running minutes): Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Running minutes = minutes of run steps only (walks excluded), measured from saved steps for planned runs (`run_min`) and from blocks for the coach's runs, exactly as the new-plan 10% rule does. Every coach-change rule that limits time limits running minutes as well as total minutes. Each problem names its break (a
+plan week's longest run (total and running minutes): Per plan week, a change never makes the week's planned running time larger than it was planned, except that today's missed or skipped run may move to another day in its own plan week (its minutes were already that week's). Moving it into a later plan week counts as added time for that week. Running minutes = minutes of run steps only (walks excluded), measured from saved steps for planned runs (`run_min`) and from blocks for the coach's runs, exactly as the new plan's progression rule does. Every coach-change rule that limits time limits running minutes as well as total minutes. Each problem names its break (a
 leg day and the run beside it, a date and its count, a week and its count of hard
 sessions, three run dates), so a break the week already had never hides another of the
 same kind (common after a resume: runs shift, strength days don't); the app's run move

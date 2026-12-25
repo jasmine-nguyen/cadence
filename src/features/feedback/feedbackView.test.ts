@@ -1,5 +1,5 @@
 import type { FeedbackReply } from '@/api/server';
-import { nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
+import { hurtsCopy, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
 
 type NextUp = FeedbackReply['nextUp'];
 
@@ -22,6 +22,12 @@ describe('saved screen after How did it feel?', () => {
     const noNextRun = savedCopy('just_right', null);
     expect(noNextRun).toMatch(/at the next plan check\.$/);
     expect(noNextRun).not.toMatch(/day/);
+  });
+
+  it('after "Something hurts" says what the plan check will do, only when there is a run to ease', () => {
+    expect(hurtsCopy(friday)).toMatch(/ease your hard and long runs for 3 days.*skip your run.*doctor or physio/);
+    expect(hurtsCopy(null)).not.toMatch(/plan check/);
+    expect(hurtsCopy(null)).toMatch(/doctor or physio/);
   });
 
   it('labels the next run with its weekday, title and planned minutes', () => {

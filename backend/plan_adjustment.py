@@ -286,7 +286,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "strength_days": strength_days,
         "recent_feedback": [
             {"date": row["scheduled_date"], "session_type": row["session_type"] or row["type"], "felt": row["felt"],
-             "note": row["note"]}
+             "note": row["note"], "hurts": row["hurts_at"] is not None}
             for row in read_recent_feedback(database, user_id, (today - timedelta(days=6)).isoformat(),
                                             today.isoformat())
         ],
@@ -549,7 +549,7 @@ def adjust_tonight(database: Database, creds: dict, user_id: str, today: date, c
                    client=None, now: datetime | None = None, eased_until: date | None = None, *,
                    limits_exempt: bool) -> AdjustmentOutcome:
     """Ask the planner about tonight and save its checked changes. Prints nothing (reasons stay out of the logs).
-    `eased_until`: the last day tonight's plain-code change eased after a skip or a long break; the coach is held to
+    `eased_until`: the last day tonight's plain-code change eased after a skip, pain or a long break; the coach is held to
     keep it easy.
 
     Skips (ok) when tonight was already adjusted or there's no active plan, and also when, while the coach answered,

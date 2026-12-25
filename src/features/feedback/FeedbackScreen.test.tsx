@@ -1,7 +1,8 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { pressableLabelled, textIn } from '@/test-support/rendered';
+import { buttonsLabelled, pressableLabelled, textIn } from '@/test-support/rendered';
 import { Modal } from 'react-native';
+import { postFeedback } from '@/api/server';
 // How did it feel (Expo Router owns app/, so its test lives here).
 import Feedback from '../../../app/feedback';
 
@@ -11,12 +12,20 @@ jest.mock('@/state/store', () => ({ useStore: () => ({ signOut: jest.fn() }) }))
 const mockBack = jest.fn();
 jest.mock('expo-router', () => ({
   useRouter: () => ({ back: mockBack }),
-  useLocalSearchParams: () => ({ workoutId: 'w1' }),
+  useLocalSearchParams: () => mockParams,
 }));
+let mockParams: Record<string, string> = { workoutId: 'w1' };
+jest.mock('@/api/server', () => ({ postFeedback: jest.fn(), loginRefused: () => false }));
 
 beforeEach(() => {
   jest.useFakeTimers();
   mockBack.mockClear();
+  mockParams = { workoutId: 'w1' };
+  jest.mocked(postFeedback).mockReset().mockResolvedValue({
+    felt: 'easy',
+    note: null,
+    nextUp: { date: '2026-11-27', title: 'Intervals', minutes: 30 },
+  });
 });
 afterEach(() => jest.useRealTimers());
 
@@ -53,4 +62,26 @@ test.each([
   });
   expect(tree.root.findAllByType(Modal)).toHaveLength(0);
   expect(mockBack).toHaveBeenCalledTimes(1);
+});
+
+// "Something hurts" is sent when it's on, or when she turned it off; else it's left out, so an earlier report stays.
+test.each([
+  ['never touched', {}, 0, ['w1', 'just_right', null, undefined], 'Logged — nice work'],
+  ['turned on', {}, 1, ['w1', 'just_right', null, true], 'Logged — take it easy'],
+  [
+    'opened from a run she said hurt, then turned off',
+    { felt: 'hard', note: 'knee sore', hurts: '1' },
+    1,
+    ['w1', 'hard', 'knee sore', false],
+    'Logged — nice work',
+  ],
+])('Something hurts, %s', async (_how, saved, taps, sent, heading) => {
+  mockParams = { workoutId: 'w1', ...saved };
+  const tree = renderOpenFeedback();
+  for (let i = 0; i < taps; i++) act(() => pressableLabelled(tree.root, 'Something hurts').props.onPress());
+
+  await act(async () => buttonsLabelled(tree, 'Save feedback')[0].props.onPress());
+
+  expect(postFeedback).toHaveBeenCalledWith(...sent);
+  expect(textIn(tree.root)).toContain(heading);
 });

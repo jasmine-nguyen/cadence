@@ -1,13 +1,13 @@
 """The nightly check's plain-code plan changes, before the Sunday coach and the COROS sync: no Claude (ADR-009).
 
 Tonight's eases (`plan_easing`: poor recovery, her cycle's easing window, today's run skipped as not up to it or
-injured, and on a night before her first run back from a resume after a long break (`read_return_from_break`), the
+injured, something hurting (said with a run's feedback), and on a night before her first run back from a resume after a long break (`read_return_from_break`), the
 first week back held to the longest run of the plan week before the break), and the hold after an unplanned run
 that takes the plan week's running over its planned level (`_held_runs`: the rest of the week held back to it) are
 saved as one 'nightly' adjustment with no AI (`used_ai` 0), all or nothing: kind 'period' when her cycle is the only
 reason, else 'fatigue'. Its reason and the changed runs' WHY TODAY are neutral, never the reason. A run done only
 partly changes nothing. Then today's missed or skipped plan run (`handle_missed_run`): let go on a night that eases
-or holds runs, so a move never shares a night with another change (a move's kind, 'missed' or 'skip', is how a
+or holds runs or while something hurts, so a move never shares a night with another change (a move's kind, 'missed' or 'skip', is how a
 week's level spots its copy: `level_rows`). On a Sunday, when the coach is asked, it handles today's run instead.
 
 The first week back is eased once per resume: marked handled (`mark_break_eased`) once saved, or when nothing in
@@ -30,6 +30,7 @@ from backend.planned_workouts import (
 )
 from backend.user_time_zone import utc_stamp
 from backend.workout_comparison import DayComparison
+from backend.workout_feedback import read_pain_ease_until
 from backend.workout_steps import heart_rate_bands, read_heart_rate, round_minutes
 
 _BREAK_EASED_LINE = "run_nightly: back after a long break, the first week back eased"
@@ -40,8 +41,8 @@ _CHANGED_MEANWHILE_LINE = "run_nightly: the plan changed meanwhile (another chan
 class NightlyPlanChanges:
     lines: list[str] = field(default_factory=list)  # print-safe
     changes: int | None = None  # runs saved changed (eased, or the one moved); None when nothing saved
-    eased_until: date | None = None  # after a not-up-to-it or injury skip or a long break: the coach keeps these
-    # days easy too
+    eased_until: date | None = None  # after a not-up-to-it or injury skip, pain or a long break: the coach keeps
+    # these days easy too
 
 
 def apply_nightly_plan_changes(database: Database, user_id: str, today: date, comparison: DayComparison,
@@ -53,7 +54,8 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
     result = NightlyPlanChanges()
     plan = read_active_plan(database, user_id)
     windows = {} if plan is None else ease_windows(
-        today, recovery, cycle, [row["skip_reason"] for row in skipped if row["plan_id"] == plan["id"]])
+        today, recovery, cycle, [row["skip_reason"] for row in skipped if row["plan_id"] == plan["id"]],
+        read_pain_ease_until(database, user_id))
     back = None if plan is None else read_return_from_break(database, user_id, today, plan)
     if back is not None:
         windows["break"] = break_window(date.fromisoformat(back["first_run_back"]),
@@ -62,7 +64,7 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
     held = (_held_runs(database, user_id, plan, today, comparison, {row["id"]: row for row in eases})
             if plan is not None and comparison.unplanned_runs else [])
     changed = _merged(eases, held)
-    kept_easy_until = [windows[name]["last_day"] for name in ("skip", "break") if name in windows]
+    kept_easy_until = [windows[name]["last_day"] for name in ("skip", "pain", "break") if name in windows]
     result.eased_until = max(kept_easy_until, default=None)
     if back is not None and dry_run:
         result.lines.append("run_nightly: back after a long break, would ease the first week back")
@@ -86,7 +88,7 @@ def apply_nightly_plan_changes(database: Database, user_id: str, today: date, co
         result.lines.append(_BREAK_EASED_LINE)
     if missed_run:
         outcome = handle_missed_run(database, user_id, today, comparison, skipped, recovery, cycle, now,
-                                    dry_run=dry_run, easing_tonight=bool(changed), plan=plan)
+                                    dry_run=dry_run, easing_tonight=bool(changed) or "pain" in windows, plan=plan)
         result.lines.append(_missed_run_line(outcome, today, dry_run))
         if outcome.action == "moved" and not dry_run:
             result.changes = 1
