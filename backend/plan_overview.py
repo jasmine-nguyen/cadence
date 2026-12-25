@@ -23,7 +23,7 @@ from backend.planned_workouts import (
     read_current_plan,
     read_plan_workouts,
 )
-from backend.strength_days import MARK_DONE_DAYS, read_strength_days, strength_reply
+from backend.strength_days import can_mark_strength_done, read_strength_days, strength_reply
 from backend.user_time_zone import local_today
 
 # Older plans saved no week names: the phase stands in when one was saved.
@@ -124,6 +124,11 @@ def last_plan_day(database: Database, plan: dict) -> date:
     return plan_last_day(plan["start_date"], plan["weeks_total"], _read_last_run_day(database, plan["id"]))
 
 
+def pause_day(plan_status: str, paused_on: str | None) -> date | None:
+    """The day a paused plan was paused, from which its days are on hold; None when it isn't paused."""
+    return date.fromisoformat(paused_on) if plan_status == "paused" and paused_on else None
+
+
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     """A run's or strength day's status on the Plan screen."""
     if row["status"] == "done":
@@ -135,14 +140,15 @@ def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     return "today" if day == today else "upcoming"
 
 
-def _strength_day(row: dict, day: date, today: date, paused_on: date | None, active: bool) -> dict:
-    """A strength day's reply; `canMarkDone` on a past day she can still mark done (`mark_strength_done`'s window)."""
-    status = _strength_status(row, day, today, paused_on)
+def _strength_day(row: dict, day: date, today: date, paused_on: date | None, plan_status: str) -> dict:
+    """A strength day's reply; `canMarkDone` on a past day she can still mark done (today's is offered on
+    Today and its page, not here)."""
+    status = strength_status(row, day, today, paused_on)
     return {**strength_reply(row, status),
-            "canMarkDone": active and status == "past" and day >= today - timedelta(days=MARK_DONE_DAYS)}
+            "canMarkDone": status == "past" and can_mark_strength_done(row, plan_status, today)}
 
 
-def _strength_status(row: dict, day: date, today: date, paused_on: date | None) -> str:
+def strength_status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     """A strength day's status: a run's, except a past day still planned is `past` (shown muted). Done comes from
     the app or the GM2's session with the exact sent name, so an unmarked past day isn't `upcoming` and isn't
     called missed either."""
@@ -189,7 +195,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         return {"state": "none"}
     start, first = date.fromisoformat(plan["start_date"]), date.fromisoformat(plan["first_day"])
     weeks_total = plan["weeks_total"]
-    paused_on = date.fromisoformat(plan["paused_on"]) if plan["status"] == "paused" and plan["paused_on"] else None
+    paused_on = pause_day(plan["status"], plan["paused_on"])
 
     rows = read_plan_workouts(database, user_id, plan["id"], start.isoformat(), "9999-12-31")
     current_week, weeks_count = plan_week_and_count(database, plan["id"], plan["start_date"], weeks_total, today)
@@ -216,7 +222,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             days.append({
                 **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
                 "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
-                "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"] == "active"),
+                "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"]),
             })
         weeks.append({
             "number": number,

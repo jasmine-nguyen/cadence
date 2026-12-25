@@ -959,7 +959,9 @@ week: {number, total} (null for an added run), canSkip, blocks}`; a replaced, un
 stray run's done one-off, is 404. `blocks` are rebuilt from
 `steps_json`, the steps sent to COROS (`step_blocks` in `workout_steps.py`): one per top-level step or repeat
 group, an opening and closing single walk as `warmup` / `cooldown`. `canSkip` = planned, today or later, active
-plan (or an added run).
+plan (or an added run). A strength day's id replies with that day instead: the strength day as on `GET /plan`, plus
+`{date, week, minutes, why, canSkip, canMarkDone}` (`minutes` the session's length, `why` its WHY TODAY line,
+`canMarkDone` today and the last 7 days).
 
 **`GET /weather/{date}`** (`backend/weather_forecast.py`) is the forecast for her run on that day:
 `{date, time, tempC, rainChance, condition}`, `condition` one of `clear`, `partly-cloudy`, `cloudy`, `fog`,
@@ -993,7 +995,7 @@ not kept) and replies with the refreshed strength day (as on `GET /plan`); other
 **`POST /workouts/{id}/done`** (no body) marks her strength day `done`: planned, today or up to 7 days back, active
 plan. It replies with the refreshed strength day (as on `GET /plan`); a day already done is a safe 200. A future,
 older, skipped day or a paused or finished plan is 409 `{"error": "can't mark this strength day done"}`; a run
-(the nightly check saves runs), another user's or an unknown id is 404. The app offers it on Today's strength card.
+(the nightly check saves runs), another user's or an unknown id is 404. The app offers it on Today's strength card and the strength page.
 
 **`GET /insights`** (`backend/insights_summary.py`) reads only, for the Mon–Sun week around today in her time
 zone. `{today, consistency, weeklyVolume, easyEffort, recovery, benchmark, shoe}`; a metric without enough data is

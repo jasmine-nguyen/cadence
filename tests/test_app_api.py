@@ -1050,7 +1050,7 @@ def test_a_skip_racing_the_nightly_job_saving_the_run_missed_is_refused_and_keep
         database.execute("UPDATE workouts SET status = 'missed' WHERE id = 'today'")
         return True
 
-    monkeypatch.setattr(workout_detail, "_can_skip", nightly_saves_missed_first)
+    monkeypatch.setattr(workout_detail, "can_skip", nightly_saves_missed_first)
 
     response = _skip(database, "today", {"reason": "too-busy"}, _claims(sub))
 
@@ -2034,6 +2034,57 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     assert [day["dot"] for day in today["strip"]] == [None, None, None, None, "scheduled", None, None]  # now a rest day
 
 
+def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(backend_db, monkeypatch):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne, in week 2 of the plan.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id, stranger_plan = new_id(), new_id()
+    leg_workout = sample_strength_workout()
+    database.batch([
+        plan_row(plan_id, sub, strength_days_per_week=2),
+        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="today", plan_json=json.dumps(leg_workout),
+                             session_minutes=45),
+        strength_workout_row(sub, plan_id, day="2026-11-24", strength_id="yesterday"),
+        strength_workout_row(sub, plan_id, day="2026-11-17", strength_id="too-old"),
+        strength_workout_row(sub, plan_id, day="2026-12-02", strength_id="next-week"),
+        strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="done", status="done"),
+        strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="skipped", status="skipped"),
+        strength_workout_row(sub, plan_id, day="2026-11-28", strength_id="replaced", status="replaced"),
+        user_row("someone-else"),
+        plan_row(stranger_plan, "someone-else"),
+        strength_workout_row("someone-else", stranger_plan, day="2026-11-25", strength_id="theirs"),
+    ])
+
+    def detail(strength_id):
+        return _workout(database, sub, strength_id)
+
+    body = detail("today").body
+    assert body.pop("week")["number"] == 2
+    assert body == {
+        "id": "today", "title": "Legs and glutes", "status": "today", "exercises": leg_workout["exercises"],
+        "date": "2026-11-25", "minutes": 45, "why": "Keeps her legs strong for running.",
+        "canSkip": True, "canMarkDone": True,
+    }
+
+    def offers(strength_id):
+        reply = detail(strength_id).body
+        return reply["status"], reply["canSkip"], reply["canMarkDone"]
+
+    assert detail("next-week").body["week"]["number"] == 3
+    assert {day: offers(day) for day in ("yesterday", "too-old", "next-week", "done", "skipped")} == {
+        "yesterday": ("past", False, True),
+        "too-old": ("past", False, False),
+        "next-week": ("upcoming", True, False),
+        "done": ("done", False, False),
+        "skipped": ("skipped", False, False),
+    }
+    assert [detail(day).status for day in ("replaced", "theirs", "no-such-day")] == [404, 404, 404]
+
+    # Paused: the day is on hold and neither can be done.
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
+    assert offers("today") == ("onhold", False, False)
+
+
 def _mark_done(database, sub, workout_id):
     return handle_request(database, "POST", f"/workouts/{workout_id}/done", _claims(sub), None, INVITED)
 
@@ -2196,8 +2247,8 @@ def test_a_strength_day_done_between_the_read_and_the_save_refuses_a_skip_or_mar
     plan_id = new_id()
     database.batch([plan_row(plan_id, sub, strength_days_per_week=1),
                     strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="legs-today")])
-    planned_row = strength_days._her_strength_day(database, sub, "legs-today")
-    monkeypatch.setattr(strength_days, "_her_strength_day", lambda *args: planned_row)
+    planned_row = strength_days.read_her_strength_day(database, sub, "legs-today")
+    monkeypatch.setattr(strength_days, "read_her_strength_day", lambda *args: planned_row)
 
     database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = 'legs-today'")
     assert _skip(database, "legs-today", {"reason": "too-busy"}, _claims(sub)).status == 409

@@ -325,12 +325,11 @@ describe("Plan week view's drag-to-reschedule", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it('a tap on a past strength day asks to mark it done, opening nothing', async () => {
+  it('a tap on a strength day opens its page', async () => {
     const strength = { id: 's-mon', title: 'Legs', status: 'past', canMarkDone: true, exercises: [] };
     const { list } = await renderPlan(withMonday({ strength } as unknown as Partial<ReplyDay>));
     tapRow(list, 0);
-    expect(alert).toHaveBeenCalledWith('Mark Legs done?', undefined, expect.anything());
-    expect(mockPush).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout/strength', params: { id: 's-mon' } });
   });
 
   // Back from the run page: Plan reloads on focus (`useServerData`), and the week she was on stays.

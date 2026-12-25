@@ -1,9 +1,10 @@
 import type { WeatherCondition, WorkoutDetailReply, WorkoutStepBlock } from '@/api/server';
 import { seedWorkout, seedWorkoutSteps } from '@/state/data';
-import { calendarDay, MONTHS, WEEKDAYS } from '@/state/dates';
+import { dayLabels } from '@/state/dates';
 import { IntervalStep, SkipReason, Units, WorkoutBlock } from '@/state/types';
 import { formatDistance } from '@/state/units';
 import { RunGuidance, runGuidance } from './runTarget';
+import type { WorkoutHeader } from './WorkoutPage';
 import { heartRateBand, stepLength, stepName } from './stepFormat';
 
 /** The skip sheet's reasons, also shown in the "Skipped · …" note. Values match the database's skip_reason. */
@@ -18,18 +19,8 @@ export const REASONS: { value: SkipReason; label: string }[] = [
 export const SKIP_WATCH_NOTE = 'This run stays on your watch. Just ignore it.';
 
 /** What Workout Detail shows, from the server's reply or from the seed (dev preview). */
-export interface WorkoutView {
-  weekLabel: string;
-  /** "2 DEC 2026". */
-  dateLabel: string;
-  /** "WED". */
-  weekdayLabel: string;
-  title: string;
-  /** Distance in her units, e.g. "Easy run · 2.0 km · ~15 min". */
-  meta: string;
+export interface WorkoutView extends WorkoutHeader {
   canSkip: boolean;
-  /** "Skipped · Too busy today", or "Missed"; null unless she skipped it or the nightly check saved it missed. */
-  statusNote: string | null;
   /** "Start this on your watch": only for a run still planned. */
   watchHint: boolean;
   /** Shown in the skip sheet; null unless today's run is already on the watch. */
@@ -59,13 +50,11 @@ function blockFromReply(block: WorkoutStepBlock, i: number, units: Units): Worko
 }
 
 export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): WorkoutView {
-  const d = calendarDay(reply.date);
   const reason = REASONS.find((r) => r.value === reply.skipReason);
   return {
     // A run she added has no plan week.
     weekLabel: reply.week ? `Week ${reply.week.number}` : 'Added run',
-    dateLabel: `${d.getDate()} ${MONTHS[d.getMonth()].toUpperCase()} ${d.getFullYear()}`,
-    weekdayLabel: WEEKDAYS[d.getDay()],
+    ...dayLabels(reply.date),
     title: reply.title,
     meta: [
       reply.title,

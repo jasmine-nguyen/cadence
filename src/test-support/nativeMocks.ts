@@ -13,3 +13,8 @@ export const safeAreaMock = {
 export const focusedRouterMock = {
   useFocusEffect: (effect: () => void | (() => void)) => require('react').useEffect(effect, [effect]),
 };
+
+/** `@/features/useFocusOrForegroundEffect` with the screen always focused: its effect runs like `useEffect`. */
+export const focusEffectMock = {
+  useFocusOrForegroundEffect: (effect: () => void | (() => void)) => require('react').useEffect(effect, [effect]),
+};

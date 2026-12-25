@@ -414,6 +414,25 @@ export function fetchWorkout(id: string): Promise<WorkoutDetailReply> {
   return serverFetch<WorkoutDetailReply>(`/workouts/${encodeURIComponent(id)}`);
 }
 
+/** `GET /workouts/{id}` with a strength day's id: the day with what she can still do. */
+export interface StrengthDetailReply extends StrengthDay {
+  /** ISO date. */
+  date: string;
+  week: { number: number; total: number };
+  /** The session's length. */
+  minutes: number;
+  /** The coach's WHY TODAY line. */
+  why: string | null;
+  /** Planned, today or later, active plan. */
+  canSkip: boolean;
+  /** Planned, today or the last 7 days, active plan. */
+  canMarkDone: boolean;
+}
+
+export function fetchStrengthDay(id: string): Promise<StrengthDetailReply> {
+  return serverFetch<StrengthDetailReply>(`/workouts/${encodeURIComponent(id)}`);
+}
+
 export type WeatherCondition = 'clear' | 'partly-cloudy' | 'cloudy' | 'fog' | 'drizzle' | 'rain' | 'snow' | 'storm';
 
 /** The Melbourne forecast at her planned run time (her reminder time, else 6pm). */

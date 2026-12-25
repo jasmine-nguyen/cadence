@@ -1,3 +1,4 @@
+import { strengthSet } from '@/test-support/strengthSets';
 import type { PlanReply, StrengthDay } from '@/api/server';
 import { draggable, dropMove, onHoldDays, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { ReplyDay, restDay as rest } from '@/test-support/planReply';
@@ -182,7 +183,7 @@ describe('toPlanView', () => {
     const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
     const strength = (date: string, status: StrengthDay['status'], exercises: StrengthDay['exercises']) =>
       ({ ...rest(date), status, strength: { id: `s-${date}`, title: 'Legs and glutes', status, exercises } }) as ReplyDay;
-    const set = { reps: 10, weight: 5, mode: 1, rest: 60 };
+    const set = strengthSet(10, 5);
     week3.days[1] = strength('2026-12-01', 'upcoming', [
       { id: 201, title: 'Jumping Jack', sets: [set] }, { id: 202, title: 'Barbell Back Squat', sets: [set] }]);
     week3.days[3] = strength('2026-12-03', 'upcoming', []);
@@ -191,10 +192,10 @@ describe('toPlanView', () => {
 
     expect(view.weeks[2].days.map((d) => d.strength)).toEqual([
       undefined,
-      { title: 'Legs and glutes', meta: 'Jumping Jack, Barbell Back Squat', status: 'upcoming' },
+      { id: 's-2026-12-01', title: 'Legs and glutes', meta: 'Jumping Jack, Barbell Back Squat', status: 'upcoming' },
       undefined,
-      { title: 'Legs and glutes', meta: 'Strength · exercises not written yet', status: 'upcoming' },
-      { title: 'Legs and glutes', meta: 'skipped', status: 'skipped' },
+      { id: 's-2026-12-03', title: 'Legs and glutes', meta: 'Strength · exercises not written yet', status: 'upcoming' },
+      { id: 's-2026-12-04', title: 'Legs and glutes', meta: 'skipped', status: 'skipped' },
       undefined,
       undefined,
     ]);
@@ -215,7 +216,7 @@ describe('toPlanView', () => {
     week3.days[3] = past('2026-12-03', false);
     const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'km');
 
-    expect([1, 3].map((i) => view.weeks[2].days[i].strength?.markDoneId)).toEqual(['s-2026-12-01', undefined]);
+    expect([1, 3].map((i) => view.weeks[2].days[i].strength?.canMarkDone)).toEqual([true, false]);
   });
 
   it('keeps a strength day on Plan when she has added her own run on that day, or a plan run shares it', () => {
@@ -359,7 +360,7 @@ describe('dropMove', () => {
 
   it('never drops a run on a strength day', () => {
     const days = toPlanView(week3Reply, 'km').weeks[2].days.map((d) =>
-      d.isoDate === '2026-12-03' ? { ...d, strength: { title: 'Upper body and core', meta: '', status: 'upcoming' as const } } : d,
+      d.isoDate === '2026-12-03' ? { ...d, strength: { id: 's-1', title: 'Upper body and core', meta: '', status: 'upcoming' as const } } : d,
     );
 
     expect(dropMove(days, 2, 3, '2026-12-02')).toBeNull();
