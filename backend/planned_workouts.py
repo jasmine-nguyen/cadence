@@ -131,6 +131,13 @@ TOO_BUSY_SKIP_REASON = "too-busy"  # the one skip the nightly check makes up lik
 SKIP_REASONS = ("not-up-to-it", TOO_BUSY_SKIP_REASON, "injury")  # the workouts.skip_reason CHECK
 
 
+def can_skip(row: dict, today: date) -> bool:
+    """Only a planned run or strength day, today or later, of an active plan (`plan_status`) or added by her (no
+    `plan_id`), can be skipped."""
+    return (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
+            and (row["plan_id"] is None or row["plan_status"] == "active"))
+
+
 def read_skipped_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """The user's live skipped workouts from first_day to last_day (ISO dates), by date, with their `skip_reason`."""
     return database.execute(_LIVE_SKIPPED_SQL, (user_id, first_day, last_day))

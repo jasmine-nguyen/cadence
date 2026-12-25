@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
+import type { LucideIcon } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Text,
@@ -13,20 +14,25 @@ import {
   useTopRightClearance,
 } from '@/components';
 import { ServerError } from '@/api/server';
-import { serverLoadState } from '@/api/serverLoadState';
 import { centredColumn, colors, contentWidth, screenPadding } from '@/theme';
 
 const GRADIENT_HEIGHT = 210;
 
+/** What the top of a workout page says; a run's and a strength day's views extend it. */
+export interface WorkoutHeader {
+  weekLabel: string;
+  /** "2 DEC 2026". */
+  dateLabel: string;
+  /** "WED". */
+  weekdayLabel: string;
+  title: string;
+  meta: string;
+  /** Under the title once it's over or on hold, e.g. "Skipped"; null for one still to come. */
+  statusNote: string | null;
+}
+
 interface WorkoutPageProps {
-  view: {
-    weekLabel: string;
-    dateLabel: string;
-    weekdayLabel: string;
-    title: string;
-    meta: string;
-    statusNote: string | null;
-  };
+  view: WorkoutHeader;
   /** Set when the latest reload failed: shows the server warning with Try again above the stale page. */
   onReloadFailed?: () => void;
   /** Below the title block, inside the scroll. */
@@ -89,12 +95,12 @@ export function WorkoutPage({ view, onReloadFailed, children, sheet }: WorkoutPa
 }
 
 /** The divider and heading ("Steps", "Exercises") above a page's list. */
-export function WorkoutListHeading({ icon, label }: { icon: React.ReactNode; label: string }) {
+export function WorkoutListHeading({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
   return (
     <>
       <View style={styles.divider} />
       <View style={styles.listHead}>
-        {icon}
+        <Icon size={18} color={colors.text} strokeWidth={1.8} />
         <Text variant="cardTitle" weight="700">
           {label}
         </Text>
@@ -110,10 +116,10 @@ export function isGone(error: unknown): boolean {
 
 /** The page before there's anything to show: a spinner, an error with Try again, or `goneTitle` when it's gone. */
 export function WorkoutPageLoading({
-  result: { data, error, reload },
+  result: { error, reload },
   goneTitle,
 }: {
-  result: { data: object | null; error: Error | null; reload: () => void };
+  result: { error: Error | null; reload: () => void };
   goneTitle: string;
 }) {
   const paddingTop = useHeaderTopPadding(8);
@@ -123,7 +129,7 @@ export function WorkoutPageLoading({
         <BackButton color={colors.text} />
       </View>
       <ServerLoadState
-        state={isGone(error) ? 'empty' : serverLoadState({ data, error }) === 'error' ? 'error' : 'loading'}
+        state={isGone(error) ? 'empty' : error ? 'error' : 'loading'}
         onRetry={reload}
         empty={{ title: goneTitle, message: 'Go back to see your plan.', titleVariant: 'h2' }}
       />

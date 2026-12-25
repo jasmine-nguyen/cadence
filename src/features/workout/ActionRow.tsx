@@ -4,15 +4,39 @@ import { Text } from '@/components';
 import { ArrowRight, Check } from '@/components/icons';
 import { colors, alpha } from '@/theme';
 
-interface Action {
-  key: string;
-  /** In two lines under the circle. */
+/** One circle with its label in two lines under it. */
+function ActionButton({
+  icon,
+  label,
+  accessibilityLabel,
+  color,
+  ring,
+  busy,
+  onPress,
+}: {
+  icon: React.ReactNode;
   label: string;
   accessibilityLabel: string;
-  icon: React.ReactNode;
   color: 'red' | 'accentGreen';
   ring: string;
+  busy: boolean;
   onPress: () => void;
+}) {
+  return (
+    <Pressable
+      style={[styles.action, busy && styles.busy]}
+      onPress={onPress}
+      disabled={busy}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ disabled: busy }}
+    >
+      <View style={[styles.circle, { borderColor: ring }]}>{icon}</View>
+      <Text variant="overline" weight="600" color={color} center style={styles.label}>
+        {label}
+      </Text>
+    </Pressable>
+  );
 }
 
 /** Circular icon actions: MARK DONE (green, strength days) and SKIP WORKOUT (red), each shown when given, and disabled
@@ -27,54 +51,36 @@ export function ActionRow({
   onMarkDone?: () => void;
   busy?: boolean;
 }) {
-  const actions: Action[] = [];
-  if (onMarkDone) {
-    actions.push({
-      key: 'done',
-      label: 'MARK\nDONE',
-      accessibilityLabel: 'Mark done',
-      icon: <Check size={20} color={colors.accentGreen} strokeWidth={2} />,
-      color: 'accentGreen',
-      ring: colors.accentGreen,
-      onPress: onMarkDone,
-    });
-  }
-  if (onSkip) {
-    actions.push({
-      key: 'skip',
-      label: 'SKIP\nWORKOUT',
-      accessibilityLabel: 'Skip workout',
-      icon: <ArrowRight size={20} color={colors.red} strokeWidth={1.7} />,
-      color: 'red',
-      ring: alpha.redRing,
-      onPress: onSkip,
-    });
-  }
-
   return (
     <View style={styles.row}>
-      {actions.map((a) => (
-        <Pressable
-          key={a.key}
-          style={[styles.action, busy && styles.busy]}
-          onPress={a.onPress}
-          disabled={busy}
-          accessibilityRole="button"
-          accessibilityLabel={a.accessibilityLabel}
-          accessibilityState={{ disabled: busy }}
-        >
-          <View style={[styles.circle, { borderColor: a.ring }]}>{a.icon}</View>
-          <Text variant="overline" weight="600" color={a.color} center style={styles.label}>
-            {a.label}
-          </Text>
-        </Pressable>
-      ))}
+      {onMarkDone ? (
+        <ActionButton
+          icon={<Check size={20} color={colors.accentGreen} strokeWidth={2} />}
+          label={'MARK\nDONE'}
+          accessibilityLabel="Mark done"
+          color="accentGreen"
+          ring={colors.accentGreen}
+          busy={busy}
+          onPress={onMarkDone}
+        />
+      ) : null}
+      {onSkip ? (
+        <ActionButton
+          icon={<ArrowRight size={20} color={colors.red} strokeWidth={1.7} />}
+          label={'SKIP\nWORKOUT'}
+          accessibilityLabel="Skip workout"
+          color="red"
+          ring={alpha.redRing}
+          busy={busy}
+          onPress={onSkip}
+        />
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', justifyContent: 'space-between' },
+  row: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, marginTop: 18 },
   action: { flex: 1, alignItems: 'center', gap: 7 },
   circle: {
     width: 46,

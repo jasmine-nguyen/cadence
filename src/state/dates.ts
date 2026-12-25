@@ -41,6 +41,12 @@ export function dayMonth(iso: string): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 }
 
+/** A workout page's date line: "2 DEC 2026" and "WED". */
+export function dayLabels(iso: string): { dateLabel: string; weekdayLabel: string } {
+  const d = calendarDay(iso);
+  return { dateLabel: `${dayMonth(iso).toUpperCase()} ${d.getFullYear()}`, weekdayLabel: WEEKDAYS[d.getDay()] };
+}
+
 /** "December 2026". */
 export function monthYear(iso: string): string {
   const d = calendarDay(iso);

@@ -6,7 +6,7 @@ import { useSkip } from './useSkip';
 
 /**
  * Skip and Mark done for a strength day (`id`; undefined: neither does anything), one save at a time (`busy`).
- * `skip` is the skip sheet's state; `onSkipped` runs once a skip is saved. Today reloads, then `onChanged` runs, after
+ * `skip` is the skip sheet's state; `onSkipped` runs once a skip is saved. Today reloads and `onChanged` runs after
  * any Mark done and after closing the sheet on a failed skip: either may have saved with its reply lost.
  */
 export function useStrengthActions(id: string | undefined, onSkipped: () => void, onChanged?: () => void) {

@@ -1,3 +1,4 @@
+import { strengthSet } from '@/test-support/strengthSets';
 import type { CheckInState, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { RUN_FEEL_TIPS } from '@/features/workout/runTarget';
 import { walkRunBlocks } from '@/test-support/workoutSteps';
@@ -61,7 +62,6 @@ describe('todayViewFromReply', () => {
   });
 
   it("shows today's strength day with each exercise's sets, grouping equal sets and leaving bodyweight unweighted", () => {
-    const set = (reps: number, weight: number) => ({ reps, weight, mode: 1, rest: 60 });
     const reply: TodayReply = {
       state: 'planned',
       week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 1, minutesDone: 0, minutesPlanned: 30 },
@@ -72,8 +72,8 @@ describe('todayViewFromReply', () => {
       strength: {
         id: 'legs-1', title: 'Legs and glutes', status: 'today',
         exercises: [
-          { id: 201, title: 'Jumping Jack', sets: [set(20, 0)] },
-          { id: 202, title: 'Barbell Back Squat', sets: [set(10, 10), set(10, 10), set(8, 10)] },
+          { id: 201, title: 'Jumping Jack', sets: [strengthSet(20, 0)] },
+          { id: 202, title: 'Barbell Back Squat', sets: [strengthSet(10, 10), strengthSet(10, 10), strengthSet(8, 10)] },
         ],
       },
     };

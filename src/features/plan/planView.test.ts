@@ -1,3 +1,4 @@
+import { strengthSet } from '@/test-support/strengthSets';
 import type { PlanReply, StrengthDay } from '@/api/server';
 import { draggable, dropMove, onHoldDays, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { ReplyDay, restDay as rest } from '@/test-support/planReply';
@@ -182,7 +183,7 @@ describe('toPlanView', () => {
     const week3 = { ...base.weeks[2], days: [...base.weeks[2].days] };
     const strength = (date: string, status: StrengthDay['status'], exercises: StrengthDay['exercises']) =>
       ({ ...rest(date), status, strength: { id: `s-${date}`, title: 'Legs and glutes', status, exercises } }) as ReplyDay;
-    const set = { reps: 10, weight: 5, mode: 1, rest: 60 };
+    const set = strengthSet(10, 5);
     week3.days[1] = strength('2026-12-01', 'upcoming', [
       { id: 201, title: 'Jumping Jack', sets: [set] }, { id: 202, title: 'Barbell Back Squat', sets: [set] }]);
     week3.days[3] = strength('2026-12-03', 'upcoming', []);

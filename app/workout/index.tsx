@@ -72,16 +72,7 @@ function WorkoutScreen({
     <WorkoutPage
       view={view}
       onReloadFailed={onReloadFailed}
-      sheet={
-        <SkipSheet
-          visible={skip.open}
-          onDismiss={skip.close}
-          onConfirm={skip.confirm}
-          busy={skip.busy}
-          error={skip.error}
-          watchNote={view.skipWatchNote}
-        />
-      }
+      sheet={<SkipSheet skip={skip} watchNote={view.skipWatchNote} />}
     >
       {view.weather ? (
         <View style={styles.weatherCard}>
@@ -101,14 +92,10 @@ function WorkoutScreen({
 
       {view.watchHint ? <WatchGuidance style={styles.watchHint} /> : null}
 
-      {view.canSkip ? (
-        <View style={styles.actionWrap}>
-          <ActionRow onSkip={skip.show} />
-        </View>
-      ) : null}
+      {view.canSkip ? <ActionRow onSkip={skip.show} /> : null}
 
       {/* The steps come before the guidance, so they're near the top on a short screen (the Duo's outer one). */}
-      <WorkoutListHeading icon={<FileText size={18} color={colors.text} strokeWidth={1.8} />} label="Steps" />
+      <WorkoutListHeading icon={FileText} label="Steps" />
 
       <View style={styles.blocks}>
         {view.blocks.map((b) => (
@@ -147,6 +134,5 @@ const styles = StyleSheet.create({
   weatherDetail: { marginTop: 2 },
   watchHint: { marginHorizontal: screenPadding.content, marginTop: 12 },
   guidance: { marginHorizontal: screenPadding.content, marginTop: 18 },
-  actionWrap: { paddingHorizontal: 14, marginTop: 18 },
   blocks: { paddingHorizontal: screenPadding.content, marginTop: 10, gap: 10 },
 });

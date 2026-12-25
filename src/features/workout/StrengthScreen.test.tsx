@@ -2,6 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { ServerError, type StrengthDetailReply } from '@/api/server';
 import { pressableLabelled, textIn } from '@/test-support/rendered';
+import { strengthSet } from '@/test-support/strengthSets';
 import { SkipSheet } from '@/features/workout/SkipSheet';
 // The strength page (Expo Router owns app/, so its test lives here with the parts it shares with the run page).
 import StrengthDetail from '../../../app/workout/strength';
@@ -13,9 +14,7 @@ jest.mock('expo-router', () => ({
   useRouter: () => ({ back: mockBack }),
   useLocalSearchParams: () => ({ id: 'legs-1' }),
 }));
-jest.mock('@/features/useFocusOrForegroundEffect', () => ({
-  useFocusOrForegroundEffect: (effect: () => void) => require('react').useEffect(effect, [effect]),
-}));
+jest.mock('@/features/useFocusOrForegroundEffect', () => require('@/test-support/nativeMocks').focusEffectMock);
 const mockStore = { signOut: jest.fn(async () => {}), loadToday: jest.fn(async () => {}) };
 jest.mock('@/state/store', () => ({ useStore: () => mockStore }));
 const mockFetch = jest.fn();
@@ -28,7 +27,6 @@ jest.mock('@/api/server', () => ({
   skipStrengthDay: (id: string, reason: string) => mockSkip(id, reason),
 }));
 
-const set = (reps: number, weight: number, rest: number) => ({ reps, weight, mode: 1, rest });
 const legDay = (extra: Partial<StrengthDetailReply> = {}): StrengthDetailReply => ({
   id: 'legs-1',
   title: 'Leg strength',
@@ -40,8 +38,8 @@ const legDay = (extra: Partial<StrengthDetailReply> = {}): StrengthDetailReply =
   canSkip: true,
   canMarkDone: true,
   exercises: [
-    { id: 201, title: 'Jumping Jack', sets: [set(20, 0, 0)] },
-    { id: 202, title: 'Barbell Back Squat', sets: [set(10, 10, 90), set(10, 10, 90), set(10, 10, 120)] },
+    { id: 201, title: 'Jumping Jack', sets: [strengthSet(20, 0, 0)] },
+    { id: 202, title: 'Barbell Back Squat', sets: [strengthSet(10, 10, 90), strengthSet(10, 10, 90), strengthSet(10, 10, 120)] },
   ],
   ...extra,
 });
@@ -89,7 +87,7 @@ describe('the strength page', () => {
     const tree = await renderPage(legDay());
     mockSkip.mockResolvedValue({});
     act(() => pressableLabelled(tree.root, 'Skip workout').props.onPress());
-    await act(async () => tree.root.findByType(SkipSheet).props.onConfirm('too-busy'));
+    await act(async () => tree.root.findByType(SkipSheet).props.skip.confirm('too-busy'));
     expect(mockSkip).toHaveBeenCalledWith('legs-1', 'too-busy');
     expect(mockBack).toHaveBeenCalledTimes(1);
   });

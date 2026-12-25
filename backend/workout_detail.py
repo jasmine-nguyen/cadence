@@ -15,13 +15,13 @@ from backend.planned_workouts import (
     EASY_SESSION_TYPES,
     NO_ONE_OFFS_SQL,
     SKIP_REASONS,
+    can_skip,
     display_blocks,
     parse_steps,
     planned_minutes,
 )
 from backend.strength_days import (
     can_mark_strength_done,
-    can_skip_strength,
     mark_strength_done,
     read_her_strength_day,
     skip_strength_day,
@@ -34,12 +34,6 @@ _WORKOUT_SQL = (
     " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'done', 'missed', 'skipped')"
 ) + NO_ONE_OFFS_SQL
-
-
-def _can_skip(row: dict, today: date) -> bool:
-    """Only a planned run, today or later, of an active plan or added by her, can be skipped."""
-    return (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
-            and (row["plan_id"] is None or row["plan_status"] == "active"))
 
 
 def _stays_on_watch(row: dict, today: date, now: datetime) -> bool:
@@ -66,9 +60,6 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
     row = rows[0]
     steps = parse_steps(row["steps_json"])
     minutes = planned_minutes(row, steps)
-    week = None
-    if row["plan_id"] is not None:
-        week = _week(database, row)
     return {
         "id": row["id"],
         "title": row["title"],
@@ -78,8 +69,8 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "skipReason": row["skip_reason"],
         "minutes": round(minutes) if minutes is not None else None,
         "distanceKm": row["planned_distance_km"],
-        "week": week,
-        "canSkip": _can_skip(row, today),
+        "week": _week(database, row) if row["plan_id"] is not None else None,
+        "canSkip": can_skip(row, today),
         "onWatchToday": _stays_on_watch(row, today, now),
         "blocks": display_blocks(steps),
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
@@ -99,8 +90,8 @@ def build_strength_detail(database: Database, user_id: str, strength_id: str, to
         "week": _week(database, row),
         "minutes": row["session_minutes"],
         "why": row["why_today"],
-        "canSkip": can_skip_strength(row, today),
-        "canMarkDone": can_mark_strength_done(row, today),
+        "canSkip": can_skip(row, today),
+        "canMarkDone": can_mark_strength_done(row, row["plan_status"], today),
     }
 
 
@@ -119,7 +110,7 @@ def skip_workout(
         return skip_strength_day(database, user_id, workout_id, today) or (404, {"error": "not found"})
     row = rows[0]
     if not (row["status"] == "skipped" and row["skip_reason"] == reason):
-        if not _can_skip(row, today):
+        if not can_skip(row, today):
             return 409, _CANT_SKIP
         # The status guard keeps a run the nightly job saved at the same moment.
         database.execute(

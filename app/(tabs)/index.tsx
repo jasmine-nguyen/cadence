@@ -423,13 +423,7 @@ export default function Today() {
   return (
     <View style={styles.root}>
       {content}
-      <SkipSheet
-        visible={strength.skip.open}
-        onDismiss={strength.skip.close}
-        onConfirm={strength.skip.confirm}
-        busy={strength.skip.busy}
-        error={strength.skip.error}
-      />
+      <SkipSheet skip={strength.skip} />
       {__DEV__ && <TodayStateSwitcher />}
     </View>
   );

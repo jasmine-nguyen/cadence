@@ -1,5 +1,6 @@
 import type { StrengthDetailReply, StrengthExercise } from '@/api/server';
-import { dayLabels } from './workoutView';
+import { dayLabels } from '@/state/dates';
+import type { WorkoutHeader } from './WorkoutPage';
 
 /** Shown in place of a strength day's exercises until the coach has written them. */
 export const NO_EXERCISES_YET = "Your coach hasn't written the exercises yet.";
@@ -39,15 +40,7 @@ function setLines(exercise: StrengthExercise): { load: string; rest: string | nu
 }
 
 /** What the strength page shows, from the server's reply. */
-export interface StrengthView {
-  weekLabel: string;
-  dateLabel: string;
-  weekdayLabel: string;
-  title: string;
-  /** "Strength · ~30 min". */
-  meta: string;
-  /** "Done", "Skipped", "On hold…" or "Not marked done"; null for a day still to come. */
-  statusNote: string | null;
+export interface StrengthView extends WorkoutHeader {
   why: string | null;
   exercises: { title: string; sets: { load: string; rest: string | null }[] }[];
   canSkip: boolean;

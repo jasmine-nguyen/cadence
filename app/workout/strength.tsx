@@ -12,7 +12,7 @@ import { NO_EXERCISES_YET, strengthViewFromReply } from '@/features/workout/stre
 import { useStrengthActions } from '@/features/workout/useStrengthActions';
 import { isGone, WorkoutListHeading, WorkoutPage, WorkoutPageLoading } from '@/features/workout/WorkoutPage';
 import { NumberedCard } from '@/features/workout/WorkoutSteps';
-import { colors, screenPadding } from '@/theme';
+import { screenPadding } from '@/theme';
 
 /** Strength Detail: a strength day opened from Today or Plan (by id), with its exercises, Mark done and Skip. */
 export default function StrengthDetail() {
@@ -32,15 +32,7 @@ export default function StrengthDetail() {
     <WorkoutPage
       view={view}
       onReloadFailed={reloadFailed(result) ? reload : undefined}
-      sheet={
-        <SkipSheet
-          visible={skip.open}
-          onDismiss={skip.close}
-          onConfirm={skip.confirm}
-          busy={skip.busy}
-          error={skip.error}
-        />
-      }
+      sheet={<SkipSheet skip={skip} />}
     >
       {view.why ? (
         <BriefingPanel icon={Lightbulb} label="Why this day" surface="card" style={styles.why}>
@@ -49,19 +41,14 @@ export default function StrengthDetail() {
       ) : null}
 
       {view.canSkip || view.canMarkDone ? (
-        <View style={styles.actions}>
-          <ActionRow
-            onMarkDone={view.canMarkDone ? markDone : undefined}
-            onSkip={view.canSkip ? skip.show : undefined}
-            busy={busy}
-          />
-        </View>
+        <ActionRow
+          onMarkDone={view.canMarkDone ? markDone : undefined}
+          onSkip={view.canSkip ? skip.show : undefined}
+          busy={busy}
+        />
       ) : null}
 
-      <WorkoutListHeading
-        icon={<Dumbbell size={18} color={colors.text} strokeWidth={1.8} />}
-        label="Exercises"
-      />
+      <WorkoutListHeading icon={Dumbbell} label="Exercises" />
       <View style={styles.exercises}>
         {view.exercises.length ? (
           view.exercises.map((exercise, index) => (
@@ -95,7 +82,6 @@ export default function StrengthDetail() {
 
 const styles = StyleSheet.create({
   why: { marginHorizontal: screenPadding.content, marginTop: 18 },
-  actions: { paddingHorizontal: 14, marginTop: 18 },
   exercises: { paddingHorizontal: screenPadding.content, marginTop: 10, gap: 10 },
   setRow: { flexDirection: 'row', gap: 10, marginTop: 3 },
   load: { flex: 1 },

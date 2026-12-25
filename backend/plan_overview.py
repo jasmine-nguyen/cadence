@@ -23,7 +23,7 @@ from backend.planned_workouts import (
     read_current_plan,
     read_plan_workouts,
 )
-from backend.strength_days import MARK_DONE_DAYS, read_strength_days, strength_reply
+from backend.strength_days import can_mark_strength_done, read_strength_days, strength_reply
 from backend.user_time_zone import local_today
 
 # Older plans saved no week names: the phase stands in when one was saved.
@@ -140,11 +140,12 @@ def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     return "today" if day == today else "upcoming"
 
 
-def _strength_day(row: dict, day: date, today: date, paused_on: date | None, active: bool) -> dict:
-    """A strength day's reply; `canMarkDone` on a past day she can still mark done (`mark_strength_done`'s window)."""
+def _strength_day(row: dict, day: date, today: date, paused_on: date | None, plan_status: str) -> dict:
+    """A strength day's reply; `canMarkDone` on a past day she can still mark done (today's is offered on
+    Today and its page, not here)."""
     status = strength_status(row, day, today, paused_on)
     return {**strength_reply(row, status),
-            "canMarkDone": active and status == "past" and day >= today - timedelta(days=MARK_DONE_DAYS)}
+            "canMarkDone": status == "past" and can_mark_strength_done(row, plan_status, today)}
 
 
 def strength_status(row: dict, day: date, today: date, paused_on: date | None) -> str:
@@ -221,7 +222,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             days.append({
                 **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
                 "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
-                "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"] == "active"),
+                "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"]),
             })
         weeks.append({
             "number": number,

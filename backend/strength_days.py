@@ -11,7 +11,7 @@ from datetime import date, timedelta
 
 from backend.db import Database
 from backend.plan_validation import strength_focus, strength_run_gap_days
-from backend.planned_workouts import fail_batch_if_exists, plan_week
+from backend.planned_workouts import can_skip, fail_batch_if_exists, plan_week
 
 _STRENGTH_SQL = (
     "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
@@ -125,18 +125,11 @@ def strength_reply(row: dict, status: str) -> dict:
 MARK_DONE_DAYS = 7  # she can mark a strength day done from today back this many days
 
 
-def can_skip_strength(row: dict, today: date) -> bool:
-    """Only a planned strength day (`read_her_strength_day`), today or later, of an active plan can be skipped."""
-    return (row["status"] == "planned" and row["scheduled_date"] >= today.isoformat()
-            and row["plan_status"] == "active")
-
-
-def can_mark_strength_done(row: dict, today: date) -> bool:
-    """Only a planned strength day (`read_her_strength_day`), today or up to `MARK_DONE_DAYS` back, of an active plan
-    can be marked done."""
+def can_mark_strength_done(row: dict, plan_status: str, today: date) -> bool:
+    """Only a planned strength day, today or up to `MARK_DONE_DAYS` back, of an active plan can be marked done."""
     first_day = (today - timedelta(days=MARK_DONE_DAYS)).isoformat()
     return (row["status"] == "planned" and first_day <= row["scheduled_date"] <= today.isoformat()
-            and row["plan_status"] == "active")
+            and plan_status == "active")
 
 
 def read_her_strength_day(database: Database, user_id: str, strength_id: str) -> dict | None:
@@ -156,7 +149,7 @@ def skip_strength_day(database: Database, user_id: str, strength_id: str, today:
     if row is None:
         return None
     if row["status"] != "skipped":
-        if not can_skip_strength(row, today):
+        if not can_skip(row, today):
             return 409, {"error": "can't skip this strength day"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
                 "UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status IN ('planned', 'skipped')"
@@ -172,7 +165,7 @@ def mark_strength_done(database: Database, user_id: str, strength_id: str, today
     if row is None:
         return None
     if row["status"] != "done":
-        if not can_mark_strength_done(row, today):
+        if not can_mark_strength_done(row, row["plan_status"], today):
             return 409, {"error": "can't mark this strength day done"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
                 "UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status IN ('planned', 'done')"

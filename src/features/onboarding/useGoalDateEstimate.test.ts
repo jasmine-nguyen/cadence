@@ -12,9 +12,7 @@ jest.mock('@/api/server', () => ({
 }));
 const mockEstimate = fetchGoalDateEstimate as jest.MockedFunction<typeof fetchGoalDateEstimate>;
 
-jest.mock('@/features/useFocusOrForegroundEffect', () => ({
-  useFocusOrForegroundEffect: (effect: () => void) => require('react').useEffect(effect, [effect]),
-}));
+jest.mock('@/features/useFocusOrForegroundEffect', () => require('@/test-support/nativeMocks').focusEffectMock);
 
 // The store's onboarding answers; setOnboarding applies the change, and the test renders again.
 const answers = (targetDate?: string): OnboardingState =>

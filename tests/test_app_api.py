@@ -1050,7 +1050,7 @@ def test_a_skip_racing_the_nightly_job_saving_the_run_missed_is_refused_and_keep
         database.execute("UPDATE workouts SET status = 'missed' WHERE id = 'today'")
         return True
 
-    monkeypatch.setattr(workout_detail, "_can_skip", nightly_saves_missed_first)
+    monkeypatch.setattr(workout_detail, "can_skip", nightly_saves_missed_first)
 
     response = _skip(database, "today", {"reason": "too-busy"}, _claims(sub))
 
