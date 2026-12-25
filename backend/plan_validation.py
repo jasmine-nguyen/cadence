@@ -275,7 +275,7 @@ def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
         if day is None:
             continue
         # One problem per run beside it, so a second run beside a leg day that already had one is a new problem.
-        problems += [f"{workout['date']}: leg strength next to a run day ({run}); make it upper-body-and-core "
+        problems += [f"{workout['date']}: leg strength next to a run day ({run}); make it upper body and core "
                      "(say so in its title) or move it"
                      for run in sorted({day + timedelta(days=offset) for offset in range(-gap, gap + 1) if offset}
                                        & run_dates)]
