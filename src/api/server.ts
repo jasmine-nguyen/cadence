@@ -778,17 +778,18 @@ export interface FeedbackReply {
   nextUp: FeedbackNextUp | null;
 }
 
-/** Save how her done run felt. Saving again overwrites it. */
+/** Save how her done run felt. Saving again overwrites it. `hurts` left out: what she said before stays. */
 export function postFeedback(
   workoutId: string,
   felt: FeltRating,
   note: string | null,
+  hurts?: boolean,
 ): Promise<FeedbackReply> {
   return serverFetch<FeedbackReply>(
     `/workouts/${encodeURIComponent(workoutId)}/feedback`,
     {
       method: "POST",
-      body: JSON.stringify({ felt, note }),
+      body: JSON.stringify({ felt, note, hurts }),
     },
   );
 }

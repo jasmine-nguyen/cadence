@@ -5,10 +5,11 @@ import { colors } from '@/theme';
 interface ToggleProps {
   value: boolean;
   onValueChange: (v: boolean) => void;
+  accessibilityLabel?: string;
 }
 
 /** iOS-style switch — ON = cyan track, white knob. */
-export function Toggle({ value, onValueChange }: ToggleProps) {
+export function Toggle({ value, onValueChange, accessibilityLabel }: ToggleProps) {
   const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
 
   useEffect(() => {
@@ -28,6 +29,7 @@ export function Toggle({ value, onValueChange }: ToggleProps) {
   return (
     <Pressable
       accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ checked: value }}
       onPress={() => onValueChange(!value)}
     >

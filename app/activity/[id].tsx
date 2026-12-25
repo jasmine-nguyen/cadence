@@ -1,10 +1,11 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Text,
   BackButton,
+  Button,
   ScreenScroll,
   HeroGradient,
   ServerLoadState,
@@ -31,6 +32,7 @@ const FELT_LABEL: Record<NonNullable<Activity['felt']>, string> = {
 /** Activity detail — stats grid + felt tag + splits, from the server. */
 export default function ActivityDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const paddingTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
@@ -101,6 +103,24 @@ export default function ActivityDetail() {
               </View>
             </View>
           ) : null}
+
+          {/* Today offers this only on the run's own evening; pain often shows up the next day. */}
+          <Button
+            label={activity.felt ? 'Change how it felt' : 'How did it feel?'}
+            variant="secondary"
+            onPress={() =>
+              router.push({
+                pathname: '/feedback',
+                params: {
+                  workoutId: activity.id,
+                  ...(activity.felt ? { felt: activity.felt } : {}),
+                  ...(activity.note ? { note: activity.note } : {}),
+                  ...(activity.hurts ? { hurts: '1' } : {}),
+                },
+              })
+            }
+            style={styles.feedbackButton}
+          />
         </View>
       </ScreenScroll>
     </View>
@@ -188,6 +208,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     paddingHorizontal: 18,
   },
+  feedbackButton: { marginHorizontal: screenPadding.content, marginTop: 14 },
   splitsTitle: { marginBottom: 14 },
   splits: { gap: 11 },
   splitRow: { flexDirection: 'row', alignItems: 'center', gap: 11 },

@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Text, Button, TextField, Screen, ScreenScroll, BottomSheet } from '@/components';
+import { Text, Button, TextField, Screen, ScreenScroll, BottomSheet, Toggle } from '@/components';
 import { Smile, Meh, Frown, Check, Clock } from '@/components/icons';
 import { FeedbackNextUp, loginRefused, postFeedback } from '@/api/server';
 import { errorMessage } from '@/auth/cognito';
-import { FELT_LABEL, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
+import { FELT_LABEL, hurtsCopy, nextUpLabel, savedCopy } from '@/features/feedback/feedbackView';
 import { useStore } from '@/state/store';
 import { FeltRating } from '@/state/types';
 import { colors, radius as radii } from '@/theme';
@@ -25,13 +25,20 @@ const NOTE_MAX_CHARS = 500; // the server's limit
 /** The dev preview's next run (no workout id, so nothing is saved): a Friday, like the design. */
 const PREVIEW_NEXT_UP: FeedbackNextUp = { date: '2026-11-27', title: 'Walk-Run', minutes: 26 };
 
-/** Post-Workout Feedback — prompt (bottom sheet) → saved confirmation. Skip saves nothing. */
+/**
+ * Post-Workout Feedback — prompt (bottom sheet) → saved confirmation. Skip saves nothing. A run's page passes what she
+ * saved before (`felt`, `note`, `hurts` = '1'), as a save overwrites it.
+ */
 export default function Feedback() {
   const router = useRouter();
-  const { workoutId } = useLocalSearchParams<{ workoutId?: string }>();
+  const params = useLocalSearchParams<{ workoutId?: string; felt?: FeltRating; note?: string; hurts?: string }>();
+  const { workoutId } = params;
   const { signOut } = useStore();
-  const [felt, setFelt] = useState<FeltRating>('just_right');
-  const [note, setNote] = useState('');
+  const [felt, setFelt] = useState<FeltRating>(params.felt ?? 'just_right');
+  const [note, setNote] = useState(params.note ?? '');
+  const [hurts, setHurts] = useState(params.hurts === '1');
+  // Off and never touched: she may have said it hurts before (Today doesn't pass it), so nothing is sent about it.
+  const [hurtsTouched, setHurtsTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set once saved; its nextUp is null when no run is planned.
@@ -47,7 +54,7 @@ export default function Feedback() {
     setSaving(true);
     setError(null);
     try {
-      const reply = await postFeedback(workoutId, felt, note.trim() || null);
+      const reply = await postFeedback(workoutId, felt, note.trim() || null, hurts || hurtsTouched ? hurts : undefined);
       setSaved({ nextUp: reply.nextUp });
     } catch (e) {
       // The root layout sends a signed-out route back to Login.
@@ -72,14 +79,14 @@ export default function Feedback() {
             </View>
           </View>
           <Text variant="h1" center style={styles.savedTitle}>
-            Logged — nice work
+            {hurts ? 'Logged — take it easy' : 'Logged — nice work'}
           </Text>
           <Text variant="body" color="textSecondary" center style={styles.savedCopy}>
             You marked this one{' '}
             <Text variant="body" weight="600" color="accentCyan">
               {FELT_LABEL[felt]}
             </Text>
-            . {savedCopy(felt, saved.nextUp)}
+            . {hurts ? hurtsCopy(saved.nextUp) : savedCopy(felt, saved.nextUp)}
           </Text>
 
           {next ? (
@@ -98,7 +105,7 @@ export default function Feedback() {
             </View>
           ) : null}
 
-          <Button label="Back to today" onPress={() => router.back()} />
+          <Button label="Done" onPress={() => router.back()} />
         </ScreenScroll>
       </Screen>
     );
@@ -130,6 +137,25 @@ export default function Feedback() {
             </Pressable>
           );
         })}
+      </View>
+
+      <View style={styles.hurtsRow}>
+        <View style={styles.hurtsText}>
+          <Text variant="body" weight="600">
+            Something hurts
+          </Text>
+          <Text variant="meta" color="textSecondary">
+            Eases your hard and long runs for a few days.
+          </Text>
+        </View>
+        <Toggle
+          value={hurts}
+          onValueChange={(on) => {
+            setHurts(on);
+            setHurtsTouched(true);
+          }}
+          accessibilityLabel="Something hurts"
+        />
       </View>
 
       <TextField
@@ -165,6 +191,8 @@ const styles = StyleSheet.create({
   optionIdle: { borderWidth: 1, borderColor: colors.stroke },
   optionSelected: { borderWidth: 1.5, borderColor: colors.accentCyan, backgroundColor: 'rgba(42,195,222,0.1)' },
   optionLabel: { fontSize: 14 },
+  hurtsRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 },
+  hurtsText: { flex: 1, gap: 2 },
   noteField: { marginBottom: 18 },
   error: { marginBottom: 12 },
   saveBtn: { borderRadius: 15, marginBottom: 4 },

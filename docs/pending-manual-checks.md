@@ -483,3 +483,11 @@ On Jas's phone (not checked in the Simulator: Metro wasn't running from the buil
 4. [ ] **Old plans pile-up.** On main, against prod: `python -m backend.plan_cleanup --user-id <her id>` lists only replaced or finished plans she never trained on (dates, statuses and counts only); `--apply` removes them, and a second `--apply` says `0 old plans removed`.
 5. [ ] **The watch follows.** After a replace, the build's sync leaves only the new plan's `Cadence · ` runs on the watch for tomorrow plus 6 days.
 6. [ ] **Send history copied.** Right after the release (before any plan is deleted), `SELECT COUNT(*)` on `strength_pushes` and `strength_push_history` match.
+
+## Something hurts on How did it feel?
+
+On Jas's phone, the Duo outer screen included (not checked in the Simulator).
+
+1. [ ] **The sheet fits.** The switch row sits between the ratings and the note; Save feedback and Skip can be reached, with the keyboard open too.
+2. [ ] **From an older run.** Activities → a done run → How did it feel? → turn on Something hurts → save: the page says to take it easy; Done returns to the run, which now shows its rating and Change how it felt. Opening it again shows the same rating, note and switch.
+3. [ ] **That night.** The next morning, Plan shows any hard run in the next 3 days as an Easy run, and the watch agrees.

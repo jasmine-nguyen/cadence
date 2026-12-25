@@ -4,7 +4,7 @@ A miss, or a skip she marked too busy: an easy run is let go; a key run (any run
 longest, ties included) moves to the first later day of its plan week, from tomorrow, that's free and keeps the
 week's rules (`week_rules.read_week_rules`, the app's move rules). Never into next week; with no such day it's let
 go. Any other skip (not up to it, injury, no reason) is let go, whatever the run, and so is any run on a night that
-eases or holds runs (`nightly_plan_changes`) or a day she ran outside the plan (she may have run it anyway). When unsure, hold back: no day inside poor recovery's or her cycle's easy days
+eases or holds runs or while something hurts (`nightly_plan_changes`), or a day she ran outside the plan (she may have run it anyway). When unsure, hold back: no day inside poor recovery's or her cycle's easy days
 is used, and a key run is let go after such a skip in the 6 days before today.
 
 A move is saved like every plan change: today's row stays missed or skipped, and a planned copy on the new day
@@ -77,7 +77,7 @@ def handle_missed_run(database: Database, user_id: str, today: date, comparison:
                       plan: dict | None = None) -> MissedRunOutcome:
     """Let go or move today's missed or skipped plan run (module docstring). `skipped` is today's skipped rows with
     their `skip_reason` (only the active plan's carry a `plan_id`); `recovery` and `cycle` the coach's summaries.
-    `easing_tonight`: the night eases runs in plain code (`nightly_plan_changes`), so any run is let go. `plan`: her
+    `easing_tonight`: the night eases runs in plain code (`nightly_plan_changes`) or something hurts, so any run is let go. `plan`: her
     active plan when the caller already read it. With `dry_run`, decides and saves nothing."""
     missed_ids = [o.workout_id for o in comparison.outcomes if o.status == "missed" and not o.ad_hoc]
     skip_reasons = {row["id"]: row["skip_reason"] for row in skipped if row["plan_id"] is not None}

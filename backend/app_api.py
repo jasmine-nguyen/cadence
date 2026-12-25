@@ -449,7 +449,8 @@ def post_plan_hold_week(database: Database, request: Request) -> Response:
 
 
 def post_workout_feedback(database: Database, request: Request) -> Response:
-    """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text}. Saving again overwrites.
+    """Save how her done run felt: {"felt": "easy"|"just_right"|"hard", "note"?: text, "hurts"?: bool}. Saving again overwrites;
+    without `hurts` (older apps) what she said before stays. The nightly check eases the days after a `hurts`.
 
     The reply carries her next planned run (`nextUp`, null when none). Errors never echo the note.
     """
@@ -462,8 +463,11 @@ def post_workout_feedback(database: Database, request: Request) -> Response:
     note = (note or "").strip() or None
     if note and len(note) > workout_feedback.NOTE_MAX_CHARS:
         return Response(400, {"error": "bad request body"})
-    result = workout_feedback.save_feedback(
-        database, request.user_id, request.path_params["id"], body["felt"], note, datetime.now(timezone.utc))
+    hurts = body.get("hurts")
+    if hurts is not None and not isinstance(hurts, bool):
+        return Response(400, {"error": "bad request body"})
+    result = workout_feedback.save_feedback(database, request.user_id, request.path_params["id"], body["felt"], note,
+                                            datetime.now(timezone.utc), hurts)
     if result == "not_found":
         return Response(404, {"error": "not found"})
     if result == "not_done":

@@ -216,7 +216,7 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
 
     # A run's page: the same row. Another user's, a not-done or an unknown id is 404.
     detail = handle_request(database, "GET", "/activities/aug-easy", _claims(sub), None, INVITED)
-    assert (detail.status, detail.body) == (200, {**aug_easy, "units": "km"})
+    assert (detail.status, detail.body) == (200, {**aug_easy, "units": "km", "note": None, "hurts": False})
     for workout_id in ("theirs", "missed", "planned", "nope"):
         refused = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, INVITED)
         assert (refused.status, refused.body) == (404, {"error": "not found"}), workout_id
@@ -1705,6 +1705,7 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
         ("no rating", "done-today", {"note": "tired"}, 400, {"error": "bad request body"}),
         ("note not text", "done-today", {"felt": "easy", "note": 5}, 400, {"error": "bad request body"}),
         ("note too long", "done-today", {"felt": "easy", "note": "x" * 501}, 400, {"error": "bad request body"}),
+        ("hurts not true or false", "done-today", {"felt": "easy", "hurts": "yes"}, 400, {"error": "bad request body"}),
         ("not an object", "done-today", ["easy"], 400, {"error": "bad request body"}),
         ("no body", "done-today", None, 400, {"error": "bad request body"}),
     ]
@@ -1726,6 +1727,14 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
 
     detail = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED)
     assert (detail.status, detail.body["felt"]) == (200, "hard")
+
+    # "Something hurts" stays when a save leaves it out (Today, older apps), and goes when she turns it off. Her run's
+    # page carries it with her note, to reopen what she saved.
+    for body, hurts in (({"felt": "hard", "hurts": True}, True), ({"felt": "easy", "note": "knee"}, True),
+                        ({"felt": "easy", "note": "knee", "hurts": False}, False)):
+        assert post("done-today", body).status == 200
+        page = handle_request(database, "GET", "/activities/done-today", _claims(sub), None, INVITED).body
+        assert (page["note"], page["hurts"]) == (body.get("note"), hurts), body
 
 
 def _reschedule(database, sub, workout_id, body):

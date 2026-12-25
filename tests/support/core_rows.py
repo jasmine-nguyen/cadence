@@ -228,10 +228,10 @@ def busy_plan_refusals(database, user_id, plan_id, now):
     ]
 
 
-def feedback_row(user_id, workout_id, felt, note=None):
+def feedback_row(user_id, workout_id, felt, note=None, hurts_at=None):
     return (
-        "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (new_id(), user_id, workout_id, felt, note, CREATED_AT),
+        "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at, hurts_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (new_id(), user_id, workout_id, felt, note, CREATED_AT, hurts_at),
     )
 
 

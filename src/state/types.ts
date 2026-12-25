@@ -191,7 +191,12 @@ export interface ActivityHistory {
 }
 
 /** One run's page from the server: distance, pace and splits in `units`. */
-export type ActivityDetail = Activity & { units: Units };
+export type ActivityDetail = Activity & {
+  units: Units;
+  /** Her feedback's note, and whether she said something hurts: only to reopen her feedback (older servers leave them out). */
+  note?: string | null;
+  hurts?: boolean;
+};
 
 // --- Settings ----------------------------------------------------------------
 export type Units = 'km' | 'mi';

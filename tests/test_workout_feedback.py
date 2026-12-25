@@ -1,8 +1,8 @@
 """Post-run feedback: saving a rating against her done run, and the next run shown after a save."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from backend.workout_feedback import next_planned_workout, read_recent_feedback, save_feedback
+from backend.workout_feedback import next_planned_workout, read_pain_ease_until, read_recent_feedback, save_feedback
 from tests.support.core_rows import feedback_row, new_id, new_user, plan_row, user_row, workout_row
 
 FIRST_SAVE = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
@@ -68,3 +68,27 @@ def test_recent_feedback_leaves_out_another_users_ratings(backend_db):
 
     assert [row["felt"] for row in read_recent_feedback(database, user_id, "2026-11-18", "2026-11-24")] == [
         "just_right"]
+
+
+def test_something_hurts_eases_3_days_from_the_report_not_the_run_until_she_clears_it(backend_db):
+    database = backend_db[0]
+    user_id, other_id = new_user(database), new_id()
+    database.batch([
+        user_row(other_id),
+        workout_row(user_id, None, day="2026-11-20", status="done", workout_id="hers"),
+        workout_row(other_id, None, day="2026-11-20", status="done", workout_id="theirs"),
+        feedback_row(other_id, "theirs", "hard", hurts_at="2026-12-20T00:00:00+00:00"),
+    ])
+    # 21:59 and 22:00 on Wed 25 Nov in Melbourne: from 22:00 tonight's check has run, so the days start a day later.
+    at_ten = datetime(2026, 11, 25, 11, 0, tzinfo=timezone.utc)
+    before_ten = at_ten - timedelta(minutes=1)
+    assert read_pain_ease_until(database, user_id) is None
+
+    for now, hurts, until in (
+        (before_ten, True, date(2026, 11, 28)),
+        (at_ten, True, date(2026, 11, 29)),  # said again: from the later report
+        (at_ten, None, date(2026, 11, 29)),  # a save that doesn't mention it keeps it
+        (at_ten, False, None),
+    ):
+        assert save_feedback(database, user_id, "hers", "easy", None, now, hurts) == "saved"
+        assert read_pain_ease_until(database, user_id) == until, (now, hurts)
