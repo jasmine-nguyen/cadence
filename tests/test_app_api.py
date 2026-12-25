@@ -2012,7 +2012,8 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     today = _today(database, sub)
     assert (today["strength"]["id"], today["strength"]["title"]) == ("legs-today", "Legs and glutes")
     assert [exercise["title"] for exercise in today["strength"]["exercises"]] == leg_exercises
-    assert [day["dot"] for day in today["strip"] if day["isToday"]] == ["today"]  # a strength day isn't a rest day
+    # Strength days have dots too: today's and Friday's. Monday's run is past and still planned: none.
+    assert [day["dot"] for day in today["strip"]] == [None, None, "today", None, "scheduled", None, None]
 
     # Skipping works like a run's skip: saved with its reason, Plan shows it skipped and Today no longer shows it.
     assert _skip(database, "legs-today", {"reason": "too-busy"}, _claims(sub)).status == 200
@@ -2021,7 +2022,7 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "skipped"
     today = _today(database, sub)
     assert today["strength"] is None
-    assert [day["dot"] for day in today["strip"] if day["isToday"]] == [None]  # now a rest day
+    assert [day["dot"] for day in today["strip"]] == [None, None, None, None, "scheduled", None, None]  # now a rest day
 
 
 def _mark_done(database, sub, workout_id):
@@ -2064,7 +2065,9 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
     assert response.status == 200
     assert (response.body["id"], response.body["status"]) == ("legs-today", "done")
     assert _strength_status(database, "legs-today") == "done"
-    assert _today(database, sub)["strength"]["status"] == "done"
+    today = _today(database, sub)
+    assert today["strength"]["status"] == "done"
+    assert today["strip"][2]["dot"] == "today"  # her run is still to do
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "done"
 
     # The same tap again (a retry) is fine.
@@ -2211,7 +2214,9 @@ def test_a_paused_plans_strength_days_are_on_hold_on_plan_and_off_today_and_a_do
         strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="gone"),
     ])
 
-    assert (_today(database, sub)["strength"]["id"], _today(database, sub)["strength"]["status"]) == ("today", "done")
+    today = _today(database, sub)
+    assert (today["strength"]["id"], today["strength"]["status"]) == ("today", "done")
+    assert today["strip"][2]["dot"] == "done"
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "done"
     # A day gone by that's still planned is `past` (muted), never `upcoming`: nothing marks strength done yet.
     assert _reply_day(_plan(database, sub), "2026-11-23")["strength"]["status"] == "past"

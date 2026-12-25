@@ -835,9 +835,10 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   week holding today. `week` = `{number, total}` (the plan week, clamped to the plan) plus
   `workoutsDone/workoutsTotal` and `minutesDone/minutesPlanned` over that week's runs that
   aren't replaced (missed and skipped count in the totals). Done minutes are the actuals.
-- `strip`: 7 × `{date, isToday, dot}`; `dot` is `done`, `today`, `scheduled` (a planned
-  run after today) or null. `today` only when today has a run or a strength day (null on a
-  rest or skipped day), and a run done today shows `done`, so mark today by `isToday`.
+- `strip`: 7 × `{date, isToday, dot}`; `dot` is `done`, `today`, `scheduled` (a run or
+  strength day planned after today) or null. `today` only when today has a run or a strength
+  day (null on a rest or skipped day), and one done today shows `done`, so mark today by
+  `isToday`. On a day with both, the run decides the dot.
 - `workout`: today's run as `{id, title, sessionType, date, minutes, why, status}`: the plan's
   done or planned one, else a done run outside the plan (added, or a stray run saved done) with
   `adHoc: true` (so a run she did without starting the plan's watch entry shows done, not that

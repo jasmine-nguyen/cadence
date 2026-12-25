@@ -31,12 +31,13 @@ def _minutes(value: float | None) -> int | None:
     return round(value) if value is not None else None
 
 
-def _dot(rows: list[dict], day: date, today: date, rest_today: bool) -> str | None:
+def _dot(rows: list[dict], day: date, today: date) -> str | None:
+    """The day's dot from its runs, or from its strength days; None on a rest day (a skipped day is one too)."""
     statuses = {row["status"] for row in rows}
     if "done" in statuses:
         return "done"
     if day == today:
-        return None if rest_today else "today"
+        return "today" if statuses - {"skipped"} else None
     if day > today and "planned" in statuses:
         return "scheduled"
     return None
@@ -129,10 +130,12 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     done = [row for row in rows if row["status"] == "done"]
     workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today], steps)
     completed = workout is not None and workout["status"] == "done"
-    # Today's strength day still to do, or done; none while paused or once skipped. At most one: the
+    # The week's strength days still to do, or done; none while paused or once skipped. At most one a day: the
     # one_live_strength_workout_per_day index.
-    strength = [] if paused else read_strength_days(database, user_id, plan["id"], today.isoformat(), today.isoformat())
-    rest_today = workout is None and not strength  # a skipped day is a rest day too
+    strength_rows = [] if paused else read_strength_days(
+        database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
+    strength_by_day = {day: [row for row in strength_rows if row["scheduled_date"] == day.isoformat()] for day in days}
+    strength = strength_by_day[today]
     week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], today)
     reply = {
         "state": "paused" if paused else "completed" if completed else "planned",
@@ -145,9 +148,10 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
             "minutesPlanned": _minutes(sum(planned_minutes(row, steps[row["id"]]) or 0 for row in rows)),
         },
         "strip": [
-            # No dots while paused: nothing is scheduled.
+            # No dots while paused: nothing is scheduled. A day's runs decide its dot before its strength day does.
             {"date": day.isoformat(), "isToday": day == today,
-             "dot": None if paused else _dot(by_day[day] + ad_hoc_by_day[day], day, today, rest_today)}
+             "dot": None if paused else (_dot(by_day[day] + ad_hoc_by_day[day], day, today)
+                                         or _dot(strength_by_day[day], day, today))}
             for day in days
         ],
         "workout": workout,
