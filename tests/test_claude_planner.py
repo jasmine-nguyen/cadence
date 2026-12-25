@@ -109,7 +109,7 @@ def test_new_plan_request_allows_a_benchmark_session_and_carries_the_benchmark_r
     assert "benchmark" in workout["properties"]["session_type"]["enum"]
     # Every second week, under a fixed title so the activity can be recognised afterwards.
     assert "5-min benchmark" in system and "2, 4, 6" in system
-    # Never in back-to-back weeks once a deload moves it, and allowed in walk/run weeks too.
+    # Never in back-to-back weeks once a deload moves it, and allowed in walk-run weeks too.
     assert "back-to-back" in system
     assert "allowed in every phase" in system
     # Beginner effort: one steady 5-minute step, best comfortable effort, capped at LTHR.

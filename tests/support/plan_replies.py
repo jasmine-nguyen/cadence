@@ -72,13 +72,13 @@ def pace_change_reply(run_min=(25, 25), shift=0, drop=()) -> dict:
 
 
 def walk_run_workout(day: date, week: int, total_min: int, run_min: int) -> dict:
-    """A planner walk/run of `total_min` with `run_min` running: a 5-min walk either side and `run_min` × (1 min run,
+    """A planner walk-run of `total_min` with `run_min` running: a 5-min walk either side and `run_min` × (1 min run,
     an even walk), so the running minutes are `run_min` and the rest are walks."""
     walk_s = (total_min - 10 - run_min) * 60 // run_min
     blocks = [_walk(300), {"repeat": run_min, "steps": [{"kind": "run", "effort": "easy", "duration_s": 60},
                                                         {"kind": "walk", "effort": "easy", "duration_s": walk_s}]},
               _walk(300)]
-    return dict(_workout(day, week, "walk_run", f"Walk/run {total_min} min", run_min * 60, blocks),
+    return dict(_workout(day, week, "walk_run", f"Walk-run {total_min} min", run_min * 60, blocks),
                 duration_min=total_min)
 
 

@@ -185,7 +185,7 @@ def test_plan_hold_shortens_only_changeable_running_time(this_week, next_week, c
 
 
 def test_plan_hold_caps_each_run_at_the_most_running_minutes_of_any_run_this_week_not_the_longest_runs():
-    # [A1] This week's longest run is a 35-min walk/run with 15 running; an easy run (30 min) has 20 running. The run
+    # [A1] This week's longest run is a 35-min walk-run with 15 running; an easy run (30 min) has 20 running. The run
     # cap is 20, not the longest run's 15: next week's 22-minute run is cut to 20.
     walk_run = {"id": "wr", "status": "planned", "session_type": "walk_run",
                 "steps_json": json.dumps(walk_then_run_steps(20, 15))}

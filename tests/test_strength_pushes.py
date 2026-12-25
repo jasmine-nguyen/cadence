@@ -184,7 +184,7 @@ def test_a_runs_only_plan_with_no_speediance_login_never_calls_the_tool_and_neve
 
 def test_an_upper_core_day_is_named_for_its_focus():
     assert [push_name(date(2026, 12, 6), "upper_core", version) for version in (1, 3)] == [
-        "Cadence · 2026-12-06 · Upper/Core", "Cadence · 2026-12-06 · Upper/Core · v3"]
+        "Cadence · 2026-12-06 · Upper-Core", "Cadence · 2026-12-06 · Upper-Core · v3"]
 
 
 def test_the_same_workout_saved_with_other_spacing_or_key_order_is_not_sent_again(backend_db, monkeypatch, tmp_path):

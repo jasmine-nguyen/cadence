@@ -11,7 +11,7 @@ import { heartRateBand, stepLength, stepName } from './stepFormat';
 export const REASONS: { value: SkipReason; label: string }[] = [
   { value: 'not-up-to-it', label: 'Not feeling up to it' },
   { value: 'too-busy', label: 'Too busy today' },
-  { value: 'injury', label: 'Injury / not recovered' },
+  { value: 'injury', label: 'Injury or not recovered' },
 ];
 
 /** The skip sheet's line when the run is already on the watch (today's, or tomorrow's from 10pm): a skip can't take

@@ -57,7 +57,7 @@ const mockMoveRun = jest.fn(async () => null);
 jest.mock('@/features/plan/useRunMove', () => ({ useRunMove: () => mockMoveRun }));
 
 const DRAGGING = 'dragging…';
-const RUN_TITLE = 'Walk/run 5 × 3 min';
+const RUN_TITLE = 'Walk-run 5 × 3 min';
 const HINT = 'Release to reschedule';
 const ROW_H = 70;
 const MON_RUN = 'w-mon';

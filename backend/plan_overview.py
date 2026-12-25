@@ -27,7 +27,7 @@ from backend.strength_days import can_mark_strength_done, read_strength_days, st
 from backend.user_time_zone import local_today
 
 # Older plans saved no week names: the phase stands in when one was saved.
-_PHASE_LABELS = {"walk_run": "Walk/run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
+_PHASE_LABELS = {"walk_run": "Walk-run", "build": "Build", "intervals": "Intervals", "goal": "Goal week"}
 _DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
 
 

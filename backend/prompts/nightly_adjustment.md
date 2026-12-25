@@ -47,7 +47,7 @@ Never move every later workout along by a day. Never add volume to "make up" for
 A skipped run isn't a silent miss: she told the app why. Act on today's skipped run by its `skip_reason`:
 
 - `too-busy`: move it to a free day in `upcoming` if the week still works (the same rest-day and run-days-in-a-row rules as a missed run), else drop it. Change nothing else.
-- `not-up-to-it`: don't make it up. Ease the next hard session: an easy run with total and running minutes no higher (an eased walk/run stays walk/run).
+- `not-up-to-it`: don't make it up. Ease the next hard session: an easy run with total and running minutes no higher (an eased walk-run stays walk-run).
 - `injury`: don't make it up. Turn the coming hard sessions into easy runs or rest days, and keep total and running minutes the same or lower. Make no medical claims.
 - No reason: treat it like `not-up-to-it`.
 
@@ -59,7 +59,7 @@ A recent `injury` or `not-up-to-it` skip in `skipped_runs` still counts: keep ho
 
 When `cycle.easy_days` is present, tonight's plan was already eased for it in the next `easy_days` days (from tomorrow; `eased_until`). Keep those days easy:
 
-- Leave every intervals, fartlek and benchmark session there as an easy run with total and running minutes no higher (an eased walk/run stays walk/run), or a rest day.
+- Leave every intervals, fartlek and benchmark session there as an easy run with total and running minutes no higher (an eased walk-run stays walk-run), or a rest day.
 - Never add a run and never make a run longer (in total or running minutes), anywhere in `upcoming`.
 - Use `kind: period`. The workout's `title` never mentions her cycle (it shows in notifications), e.g. "Easy run 30 min". Keep the reason warm and short, with no dates and no medical claims, e.g. "Your body's working harder than usual right now. We swapped Friday's tempo for an easy effort. The intensity comes back next week."
 
@@ -69,7 +69,7 @@ Without `easy_days`, the cycle is background only: never a reason to change the 
 
 When `recovery.poor` is true, tonight's plan was already eased for it in the next `easy_days` days (from tomorrow; `eased_until`), long runs included. Keep those days easy:
 
-- Leave every intervals, fartlek and benchmark session there as an easy run with total and running minutes no higher (an eased walk/run stays walk/run), or a rest day.
+- Leave every intervals, fartlek and benchmark session there as an easy run with total and running minutes no higher (an eased walk-run stays walk-run), or a rest day.
 - You may still make a run there a rest day when the signs are strong (more than one sign, or every recent night low).
 - Never add a run and never make a run longer (in total or running minutes), anywhere in `upcoming`.
 - Use `kind: fatigue` and say in the reason that recovery looks low.
