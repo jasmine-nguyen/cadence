@@ -25,7 +25,7 @@ from backend.db import Database
 from backend.fingerprints import content_hash
 from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
 
-FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper/Core"}
+FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper-Core"}
 # Refused login, usage, bad plan, config: the tool stops before pushing. Not found or couldn't start (127): it never
 # ran.
 NOTHING_CREATED_EXITS = {2, 64, 65, 78, 127}
@@ -71,7 +71,7 @@ def _claim_statements(push_id: str, user_id: str, strength_id: str, day: str, na
 
 
 def push_name(day: date, focus: str, version: int = 1) -> str:
-    """The workout's name on the GM2: `Cadence · YYYY-MM-DD · Legs|Upper/Core`, plus ` · vN` from version 2."""
+    """The workout's name on the GM2: `Cadence · YYYY-MM-DD · Legs|Upper-Core`, plus ` · vN` from version 2."""
     name = f"{CADENCE_WORKOUT_PREFIX}{day.isoformat()} · {FOCUS_NAMES[focus]}"
     return name if version == 1 else f"{name} · v{version}"
 

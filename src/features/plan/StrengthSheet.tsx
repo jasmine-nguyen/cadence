@@ -43,7 +43,7 @@ export function StrengthSheet({ visible, runDays, sessionMinutes, onDismiss, onS
         copy="They go on days without a run. Your runs stay where they are."
       />
       <View style={styles.field}>
-        <FieldLabel label="Strength days / week" />
+        <FieldLabel label="Strength days a week" />
         <SegmentedControl
           options={strengthDayChoices(runDays, MIN_DAYS)}
           value={String(days)}

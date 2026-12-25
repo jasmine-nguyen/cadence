@@ -125,7 +125,7 @@ started may still have created the workout, so check the Speediance app before p
 
 After the calendar sync (even a failed one, or none when reading COROS, asking the coach or saving its change
 failed), the nightly check sends **tomorrow's** planned strength
-day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper/Core`), once. Each send is
+day (active plan) to the GM2 as `Cadence · YYYY-MM-DD · Legs` (or `· Upper-Core`), once. Each send is
 recorded in `strength_pushes` (name, date, sha256 of the workout, version, `sending`/`sent`/`failed`)
 before the tool runs, and in `strength_push_history` (the same, without the error, in the same batch). Removing a plan
 she never trained on deletes its `strength_pushes` rows but never the history, and "already sent" and the next
@@ -576,7 +576,7 @@ and the night still reports the earlier one.
   one the break started in (the day after her last done run; with no done run, or a break in week 1,
   `read_week_level`'s fallback: her shortest planned run). Intervals, fartlek and benchmarks
   there become easy runs; easy and long runs over the cap keep their session type and are only
-  shortened (run steps trimmed, else fewer rounds), titled `Walk/run` or `Easy run`, WHY TODAY
+  shortened (run steps trimmed, else fewer rounds), titled `Walk-run` or `Easy run`, WHY TODAY
   `Shortened tonight.` Walks outside repeats never shorten, so a run whose walks alone pass the cap
   stays over it at its shortest (a known limit).
   Saved in the night's one no-AI adjustment before the sync, so a week back past tomorrow + 6
@@ -835,8 +835,10 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   week holding today. `week` = `{number, total}` (the plan week, clamped to the plan) plus
   `workoutsDone/workoutsTotal` and `minutesDone/minutesPlanned` over that week's runs that
   aren't replaced (missed and skipped count in the totals). Done minutes are the actuals.
-- `strip`: 7 × `{date, isToday, dot}`; `dot` is `done`, `today`, `scheduled` (a planned
-  run after today) or null. A run done today shows `done`, so mark today by `isToday`.
+- `strip`: 7 × `{date, isToday, dot}`; `dot` is `done`, `today`, `scheduled` (a run or
+  strength day planned after today) or null. `today` only when today has a run or a strength
+  day (null on a rest or skipped day), and one done today shows `done`, so mark today by
+  `isToday`. On a day with both, the run decides the dot.
 - `workout`: today's run as `{id, title, sessionType, date, minutes, why, status}`: the plan's
   done or planned one, else a done run outside the plan (added, or a stray run saved done) with
   `adHoc: true` (so a run she did without starting the plan's watch entry shows done, not that

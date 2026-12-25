@@ -6,8 +6,8 @@ const cooldown = stepBlock('cooldown', [step('walk', 'easy', 300, [90, 120])]);
 
 describe('runTargetLine', () => {
   it.each([
-    ['a walk/run: the repeat block', walkRunBlocks(), 'km', 'Run 1 min at 122–137 bpm · walk 2 min'],
-    ['a walk/run without heart-rate values', walkRunBlocks(false), 'km', 'Run 1 min · easy · walk 2 min'],
+    ['a walk-run: the repeat block', walkRunBlocks(), 'km', 'Run 1 min at 122–137 bpm · walk 2 min'],
+    ['a walk-run without heart-rate values', walkRunBlocks(false), 'km', 'Run 1 min · easy · walk 2 min'],
     [
       'a single easy run between warm-up and cool-down walks',
       [warmup, stepBlock('plain', [step('run', 'easy', 1200, [100, 135])]), cooldown],

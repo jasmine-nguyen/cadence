@@ -184,7 +184,7 @@ describe('todayViewFromReply', () => {
       week: { number: 2, total: 8, workoutsDone: 0, workoutsTotal: 1, minutesDone: 0, minutesPlanned: 34 },
       strip: [{ date: '2026-11-25', isToday: true, dot: 'today' }],
       workout: {
-        id: 'run-1', title: 'Walk/run', sessionType: 'walk_run', date: '2026-11-25', minutes: 34,
+        id: 'run-1', title: 'Walk-run', sessionType: 'walk_run', date: '2026-11-25', minutes: 34,
         distanceKm: null, why: null, status: 'planned', blocks: walkRunBlocks(), easySession: true, ...workout,
       },
       checkIn: null, easeOffer: false,

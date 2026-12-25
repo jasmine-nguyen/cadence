@@ -129,7 +129,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0025_add_progression_to_plans.sql,"
         " 0026_add_strength_session_minutes.sql, 0028_create_pace_changes.sql,"
         " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql,"
-        " 0032_create_strength_push_history.sql, 0033_create_coach_usage.sql",
+        " 0032_create_strength_push_history.sql, 0033_create_coach_usage.sql, 0034_remove_slashes_from_saved_titles.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -448,6 +448,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0031_add_plan_first_day.sql",
         "0032_create_strength_push_history.sql",
         "0033_create_coach_usage.sql",
+        "0034_remove_slashes_from_saved_titles.sql",
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -739,7 +740,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
         "0025_add_progression_to_plans.sql",
         "0026_add_strength_session_minutes.sql", "0028_create_pace_changes.sql",
         "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql",
-        "0032_create_strength_push_history.sql", "0033_create_coach_usage.sql"]
+        "0032_create_strength_push_history.sql", "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql"]
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -789,7 +790,7 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
         "0024_create_push_tokens.sql", "0025_add_progression_to_plans.sql", "0026_add_strength_session_minutes.sql",
         "0028_create_pace_changes.sql", "0029_create_ease_offer_dismissals.sql",
         "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql",
-        "0033_create_coach_usage.sql"]
+        "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql"]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
@@ -828,6 +829,24 @@ def test_creating_the_strength_push_history_copies_every_send(both_backends_db, 
     columns = "id, user_id, scheduled_date, name, plan_hash, version, status, created_at"
     copied = database.execute(f"SELECT {columns} FROM strength_push_history")
     assert copied == database.execute(f"SELECT {columns} FROM strength_pushes") and len(copied) == 1
+
+
+def test_saved_titles_lose_their_slash_and_the_watch_name_stays(both_backends_db, tmp_path):
+    from tests.support.core_rows import strength_workout_row
+
+    database = both_backends_db[0]
+    _apply_migrations_before(database, tmp_path, "0034_remove_slashes_from_saved_titles.sql")
+    user_id, plan_id = _new_id(), _new_id()
+    watch_name = "Cadence · Walk/run 5 × 3 min · 34 min"
+    database.batch([_user(user_id), _plan(plan_id, user_id),
+                    _workout(user_id, plan_id, title="Walk/run 5 × 3 min", coros_name=watch_name),
+                    strength_workout_row(user_id, plan_id, focus="upper_core", title="Upper-body/core strength")])
+
+    assert db.apply_migrations(database) == ["0034_remove_slashes_from_saved_titles.sql"]
+
+    assert database.execute("SELECT title, coros_name FROM workouts") == [
+        {"title": "Walk-run 5 × 3 min", "coros_name": watch_name}]
+    assert database.execute("SELECT title FROM strength_workouts") == [{"title": "Upper-body and core strength"}]
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):

@@ -18,18 +18,18 @@ Work backwards from the goal: decide what she must be able to do in the goal wee
 - Any `progression`: when `max_run_min` is set, no run's total minutes (from its blocks, warm-up and cool-down walks and walk breaks included) go over it. When it is null there is no cap.
 - Plan a deload week every 3–5 weeks: about 20–30% fewer running minutes than the week before, and no hard work. Mark it with `deload: true`.
 - Count only running time towards weekly running minutes, not walking.
-- Starting points for the middle weeks (after the walk/run weeks, before the goal week): weekday easy runs about 25 minutes and the week's long easy run about 40 minutes, as `duration_min` (the warm-up and cool-down walks included). These are preferences: the `progression` limits above (the 10% rise, or `habit`'s gentler one), `max_run_min` and the phases below come first, so reach them gradually and never sooner than those limits allow. A habit goal may stay shorter.
+- Starting points for the middle weeks (after the walk-run weeks, before the goal week): weekday easy runs about 25 minutes and the week's long easy run about 40 minutes, as `duration_min` (the warm-up and cool-down walks included). These are preferences: the `progression` limits above (the 10% rise, or `habit`'s gentler one), `max_run_min` and the phases below come first, so reach them gradually and never sooner than those limits allow. A habit goal may stay shorter.
 
 ## Phases
 
 For a 10-week 5k plan:
 
-- Weeks 1–4 (`walk_run`): walk/run sessions and easy runs only.
+- Weeks 1–4 (`walk_run`): walk-run sessions and easy runs only.
 - Weeks 5–7 (`build`): longer easy runs plus strides (20–30 s pickups), and at most one fartlek.
 - Weeks 8–10 (`intervals`): one simple interval session a week (4–6 × 30–60 s hard with 90 s easy between); the rest easy.
 - Use `goal` for the goal week if it is lighter than the weeks before it.
 
-For other lengths, scale the phases in proportion. For a 10k goal, use the same shape with more easy volume. For a habit goal, use no intervals or fartleks: walk/run, easy runs and strides only.
+For other lengths, scale the phases in proportion. For a 10k goal, use the same shape with more easy volume. For a habit goal, use no intervals or fartleks: walk-run, easy runs and strides only.
 
 She is a beginner: at most one interval or fartlek session per week, ever.
 
@@ -40,7 +40,7 @@ A short, repeatable effort to see progress. It is allowed in every phase, includ
 - In every even week (2, 4, 6, …), one of the `run_days` runs is a benchmark (`session_type` `benchmark`), titled exactly "5-min benchmark". It replaces a run; it is not an extra day.
 - Never in the goal week. In a deload week, move it to the next non-deload week, and keep at least one full week between benchmarks after that (never two benchmarks in back-to-back weeks).
 - Never the day after an interval or fartlek session, and never on the week's long easy run. Prefer the first run after a rest day.
-- Blocks, the same shape every time so results compare: the 5-minute warm-up walk, a few minutes of easy running/walking, one single 5-minute step on its own (kind `run`, effort `steady`, duration_s 300), easy running/walking, then the 5-minute cool-down walk. The 5-minute step must be its own step so the watch records it as its own lap.
+- Blocks, the same shape every time so results compare: the 5-minute warm-up walk, a few minutes of easy running or walking, one single 5-minute step on its own (kind `run`, effort `steady`, duration_s 300), easy running or walking, then the 5-minute cool-down walk. The 5-minute step must be its own step so the watch records it as its own lap.
 - The 5-minute step is a best comfortable effort: run as much of it as you comfortably can, walk if you need to, not a sprint.
 - `hr_target`: an easy target for the rest of the run, and for the 5-minute step a ceiling no higher than `heart_rate.lthr_bpm` (her LTHR); with `heart_rate` null, "comfortably hard" for that step. Never a pace.
 - The 5 steady minutes count towards `weekly_run_min`. It is not a hard session, so it doesn't use up the week's one interval or fartlek.
@@ -59,8 +59,8 @@ Code checks the run and strength counts, two-in-a-row and leg-strength rules bel
 - A short week 1 (`first_day` after `start_date`) holds exactly `first_week_split.run_days` runs and at most `first_week_split.strength_days` strength days. Week 2 builds from week 1 as if its missing runs were added at its shortest run's length, not from week 1's lower total.
 - `held_before_start` lists her runs (today's too, only when today is within 2 days before `first_day`) and done strength day in the days just before `first_day` (`date`, `session_type`, and a strength day's `title`; one without "upper" or "core" is a leg day). You can't change them, but they count for the two rules below.
 - Never more than two run days in a row.
-- No leg-focused strength the day before or after a run day. A strength day next to a run day must be upper-body/core only (say so in its title).
-- If no arrangement of rest days and upper-body/core strength fits, keep the runs, drop the strength days, and say so in `rationale`.
+- No leg-focused strength the day before or after a run day. A strength day next to a run day must be upper body and core only (say so in its title).
+- If no arrangement of rest days and upper-body-and-core strength fits, keep the runs, drop the strength days, and say so in `rationale`.
 - Strength entries are placeholders only: a title, minutes and a why. No exercises (the strength coach writes them separately).
 
 ## Background
@@ -90,7 +90,7 @@ Reply with one JSON object with these fields:
   - `date`: YYYY-MM-DD, between `first_day` and `target_date`.
   - `week`: the week number it falls in.
   - `session_type`: `walk_run`, `easy_run`, `long_easy_run`, `strides`, `fartlek`, `intervals`, `benchmark` or `strength`.
-  - `title`: a short name, e.g. "Walk/run 6 × 1 min".
+  - `title`: a short name, e.g. "Walk-run 6 × 1 min".
   - `duration_min`: total minutes, including the warm-up and cool-down walks.
   - `hr_target`: a heart-rate target from `heart_rate`, e.g. "below <a bpm figure worked out from `heart_rate`> bpm"; for hard pieces, give the range for the hard steps too. With `heart_rate` null, an effort target instead, e.g. "easy, conversational". Never a pace.
   - `blocks`: the workout's steps, in order. Each block has `repeat` (how many times to do it, 1 for once) and `steps`, each with:

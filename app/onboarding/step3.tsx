@@ -157,7 +157,7 @@ export default function OnboardingStep3() {
           ) : null}
         </View>
         <View>
-          <FieldLabel label="Run days / week" />
+          <FieldLabel label="Run days a week" />
           <SegmentedControl
             options={runDayChoices()}
             value={String(runDays)}
@@ -165,7 +165,7 @@ export default function OnboardingStep3() {
           />
         </View>
         <View>
-          <FieldLabel label="Strength days / week" />
+          <FieldLabel label="Strength days a week" />
           <SegmentedControl
             options={strengthDayChoices(runDays)}
             value={String(strengthDays)}

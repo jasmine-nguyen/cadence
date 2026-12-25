@@ -998,12 +998,12 @@ def test_the_sunday_coach_never_makes_a_run_eased_tonight_hard_again(session_typ
 
 
 def _walk_run(situation, workout_id="w-2"):
-    """`situation` with its coming `workout_id` a 30-min walk/run: 6 of its minutes running."""
+    """`situation` with its coming `workout_id` a 30-min walk-run: 6 of its minutes running."""
     return dict(situation, upcoming=[dict(item, run_min=6) if item["workout_id"] == workout_id else item
                                      for item in situation["upcoming"]])
 
 
-_EASY_30 = easy_run_workout(date(2026, 11, 26), 1, 20)  # Thursday's walk/run made an easy run: 30 min, 20 running
+_EASY_30 = easy_run_workout(date(2026, 11, 26), 1, 20)  # Thursday's walk-run made an easy run: 30 min, 20 running
 _WALK_RUN_30 = walk_run_workout(date(2026, 11, 26), 1, 30, 6)  # the same 30 min, 6 running
 
 
@@ -1027,7 +1027,7 @@ def _walk_run_of(run_min, total_min=30):
 
 _MON_WED_FRI_SUN = (30, 2, 4, 6)
 # Running minutes = minutes of run steps only (walks excluded): planned runs' from their saved steps (`run_min`), the
-# coach's from its blocks. A 30-min walk/run turned into a 30-min easy run keeps its total but more than triples its
+# coach's from its blocks. A 30-min walk-run turned into a 30-min easy run keeps its total but more than triples its
 # running, so every coach-change rule that limits time refuses it; one keeping the running minutes passes.
 RUNNING_MINUTES_CASES = {
     # (check, reply, situation, the problem it must report, or None when it passes)
@@ -1059,7 +1059,7 @@ RUNNING_MINUTES_CASES = {
     "plan_week_walk_run_made_easy_run": (
         check_adjustment, sample_adjustment(_thursday(_EASY_30)), _walk_run(sample_situation()),
         "plan week 1: 20 running min after 6 planned; a change never adds running time"),
-    # This week's longest run is a 30-min walk/run (6 running): so is each restart run's cap.
+    # This week's longest run is a 30-min walk-run (6 running): so is each restart run's cap.
     "restart_run_over_the_longest_runs_running_minutes": (
         check_check_in, _restart_weeks((30, _easy(20)), (3, _easy(20))),
         _restart_night(longest_running=6, week_running=24, moving_running=6),
@@ -1067,12 +1067,12 @@ RUNNING_MINUTES_CASES = {
     "restart_runs_walk_run_like_the_longest_pass": (
         check_check_in, _restart_weeks((30, _walk_run_of(6)), (3, _walk_run_of(6))),
         _restart_night(longest_running=6, week_running=24, moving_running=6), None),
-    # This week ran 20 of its 120 minutes: four 30-min walk/runs of 10 running put 40 in a restart week.
+    # This week ran 20 of its 120 minutes: four 30-min walk-runs of 10 running put 40 in a restart week.
     "restart_week_over_this_weeks_running_minutes": (
         check_check_in, _restart_weeks(*((day, _walk_run_of(10)) for day in _MON_WED_FRI_SUN)),
         _restart_night(longest_running=10, week_running=20, moving_running=10),
         "restart week 1: 40 running min after 20 this week; over the 10% rule"),
-    # Restart week 1 had planned four 30-min walk/runs (24 running): four 30-min easy runs put 80 there.
+    # Restart week 1 had planned four 30-min walk-runs (24 running): four 30-min easy runs put 80 there.
     "restart_week_over_its_planned_running_minutes": (
         check_check_in, _restart_weeks(*((day, _easy(20)) for day in _MON_WED_FRI_SUN)),
         _restart_night(moving_running=6),
@@ -1444,7 +1444,7 @@ _LONGER_MONDAY_SAME_WEEK = sample_adjustment(
 _RESTART_AT_128 = _restart_weeks(*((day, _easy(22)) for day in _MON_WED_FRI_SUN))
 _RESTART_PLANNED_160 = {f"2026-{day}": 40 for day in ("11-30", "12-02", "12-04", "12-06")}
 
-# [A2] Two 40-min walk/runs of 15 running min in plan week 2. Monday made 20 running min and Tuesday 10 keeps the
+# [A2] Two 40-min walk-runs of 15 running min in plan week 2. Monday made 20 running min and Tuesday 10 keeps the
 # week's 80 min and 30 running min: only Monday's running minutes go past the week's longest.
 _WALK_RUN_WEEK = dict(sample_situation(), today="2026-11-28", today_outcomes=[], upcoming=[
     _upcoming("w-e", "2026-11-30", 2, "walk_run", 40, 15), _upcoming("w-b", "2026-12-01", 2, "walk_run", 40, 15)])
@@ -1463,7 +1463,7 @@ _MOVE_LONG_RUN_INTO_WEEK_2 = sample_adjustment(
 _LONG_RUN_INTO_WEEK_OF_40 = dict(_LONG_RUN_INTO_WEEK_2, upcoming=[
     _upcoming("w-a", "2026-11-29", 1, "easy_run", 40), _upcoming("w-e", "2026-11-30", 2, "easy_run", 40),
     _upcoming("w-b", "2026-12-01", 2, "easy_run")])
-# [A4] A restart week of four walk/runs with 27 running min each (108) after this week's 100 running min (200 in all,
+# [A4] A restart week of four walk-runs with 27 running min each (108) after this week's 100 running min (200 in all,
 # 120 running planned to move away): within the total, over habit's +5% (106 with the rounding minute) in running
 # minutes only, within balanced's +10% (111).
 _RESTART_RUNNING_108 = _restart_weeks(*((day, _walk_run_of(27, total_min=40)) for day in _MON_WED_FRI_SUN))
