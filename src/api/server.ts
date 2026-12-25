@@ -275,7 +275,7 @@ export interface TodayWorkout {
   adHoc?: boolean;
   /** Its watch steps, as `GET /workouts/{id}` sends them; [] when they can't be read; missing on older servers. */
   blocks?: WorkoutStepBlock[];
-  /** Run easy all through (easy, walk/run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
+  /** Run easy all through (easy, walk-run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
   easySession?: boolean;
 }
 
@@ -406,7 +406,7 @@ export interface WorkoutDetailReply {
   /** Planned, today, already synced to the watch. */
   onWatchToday: boolean;
   blocks: WorkoutStepBlock[];
-  /** Run easy all through (easy, walk/run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
+  /** Run easy all through (easy, walk-run, long easy): it gets the how-it-should-feel tips. Missing on older servers. */
   easySession?: boolean;
 }
 

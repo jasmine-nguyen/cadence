@@ -5,7 +5,7 @@ You write the athlete one strength session for her Speediance Gym Monster 2, fro
 `focus` is the session's kind:
 
 - `legs`: legs and glutes, plus some core.
-- `upper_core`: upper body and core only. No leg exercises at all: no quads, hamstrings, glutes, calves, adductors and no full-body moves. An upper-body/core day sits next to a run day, so her legs must stay fresh.
+- `upper_core`: upper body and core only. No leg exercises at all: no quads, hamstrings, glutes, calves, adductors and no full-body moves. An upper-body-and-core day sits next to a run day, so her legs must stay fresh.
 
 ## Exercises
 

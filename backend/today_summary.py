@@ -31,12 +31,12 @@ def _minutes(value: float | None) -> int | None:
     return round(value) if value is not None else None
 
 
-def _dot(rows: list[dict], day: date, today: date) -> str | None:
+def _dot(rows: list[dict], day: date, today: date, rest_today: bool) -> str | None:
     statuses = {row["status"] for row in rows}
     if "done" in statuses:
         return "done"
     if day == today:
-        return "today"
+        return None if rest_today else "today"
     if day > today and "planned" in statuses:
         return "scheduled"
     return None
@@ -129,6 +129,10 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     done = [row for row in rows if row["status"] == "done"]
     workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today], steps)
     completed = workout is not None and workout["status"] == "done"
+    # Today's strength day still to do, or done; none while paused or once skipped. At most one: the
+    # one_live_strength_workout_per_day index.
+    strength = [] if paused else read_strength_days(database, user_id, plan["id"], today.isoformat(), today.isoformat())
+    rest_today = workout is None and not strength  # a skipped day is a rest day too
     week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], today)
     reply = {
         "state": "paused" if paused else "completed" if completed else "planned",
@@ -142,17 +146,15 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         },
         "strip": [
             # No dots while paused: nothing is scheduled.
-            {"date": day.isoformat(), "isToday": day == today, "dot": None if paused else _dot(by_day[day] + ad_hoc_by_day[day], day, today)}
+            {"date": day.isoformat(), "isToday": day == today,
+             "dot": None if paused else _dot(by_day[day] + ad_hoc_by_day[day], day, today, rest_today)}
             for day in days
         ],
         "workout": workout,
         "targetDate": plan["target_date"],  # the goal date, None for a plan without one
-        "strength": None,  # today's strength day still to do, or done; never while paused or once skipped
+        "strength": strength_reply(strength[0], "done" if strength[0]["status"] == "done" else "today")
+                    if strength else None,
     }
-    if not paused:
-        strength = read_strength_days(database, user_id, plan["id"], today.isoformat(), today.isoformat())
-        if strength:  # at most one: the one_live_strength_workout_per_day index
-            reply["strength"] = strength_reply(strength[0], "done" if strength[0]["status"] == "done" else "today")
     if completed:
         today_rows = by_day[today] + ad_hoc_by_day[today]
         row = next(row for row in today_rows if row["id"] == workout["id"])

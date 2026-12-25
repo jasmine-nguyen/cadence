@@ -507,7 +507,7 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
          ["done", None, "today", None, "scheduled", None, None]),
         ("Thu: a rest day", datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc), "planned",
          None,
-         ["done", None, None, "today", "scheduled", None, None]),
+         ["done", None, None, None, "scheduled", None, None]),
         ("Fri: an adjusted run", datetime(2026, 11, 26, 14, 30, tzinfo=timezone.utc), "planned",
          {"id": tempo_id, "title": "Tempo run", "sessionType": "tempo", "date": "2026-11-27", "minutes": 25,
           "distanceKm": None, "why": "Moved to rest after a short night.", "status": "planned", "blocks": [],
@@ -535,7 +535,7 @@ def test_today_with_an_unknown_time_zone_on_her_profile_uses_melbourne(backend_d
 
     strip = _today(database, sub)["strip"]
 
-    assert [day["date"] for day in strip if day.get("dot") == "today"] == ["2026-11-25"]
+    assert [day["date"] for day in strip if day["isToday"]] == ["2026-11-25"]
 
 
 def test_today_refuses_an_unverified_login_and_writes_no_row(backend_db):
@@ -698,7 +698,7 @@ def test_today_uses_her_saved_time_zone_for_her_date(backend_db, monkeypatch):
 
     body = _today(database, sub)
 
-    assert [day["date"] for day in body["strip"] if day.get("dot") == "today"] == ["2026-11-24"]
+    assert [day["date"] for day in body["strip"] if day["isToday"]] == ["2026-11-24"]
 
 
 def test_today_with_a_paused_plan_shows_where_she_left_off_with_her_streak_of_runs_done_in_a_row(
@@ -816,7 +816,7 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
     assert body["result"] | {"coachMessage": None} == {"distanceKm": 3.0, "durationS": None, "coachMessage": None}
 
 
-# A walk/run as the planner writes it, and as the app gets it back with her bands (Today and GET /workouts/{id}).
+# A walk-run as the planner writes it, and as the app gets it back with her bands (Today and GET /workouts/{id}).
 _WALK_RUN = [
     {"repeat": 1, "steps": [{"kind": "walk", "effort": "easy", "duration_s": 300}]},
     {"repeat": 2, "steps": [{"kind": "run", "effort": "easy", "duration_s": 90},
@@ -841,7 +841,7 @@ def test_today_gives_todays_run_its_watch_steps_as_blocks_with_heart_rate_bands(
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-25", title="Walk/run", session_type="walk_run",
+        workout_row(sub, plan_id, day="2026-11-25", title="Walk-run", session_type="walk_run",
                     steps_json=json.dumps(coros_steps(_WALK_RUN, JAS_BANDS))),
         workout_row(sub, None, day="2026-11-26", title="Added run", session_type="easy_run",
                     steps_json=json.dumps(easy_distance_steps(2.5, JAS_BANDS)), planned_distance_km=2.5),
@@ -850,7 +850,7 @@ def test_today_gives_todays_run_its_watch_steps_as_blocks_with_heart_rate_bands(
     ])
 
     cases = [
-        ("a planned walk/run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc), _WALK_RUN_DISPLAY),
+        ("a planned walk-run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc), _WALK_RUN_DISPLAY),
         ("a run she added by distance", datetime(2026, 11, 25, 14, 30, tzinfo=timezone.utc), [
             {"header": "plain", "repeat": 1, "steps": [
                 {"kind": "run", "effort": "easy", "durationS": None, "distanceM": 2500, "hrLow": 100,
@@ -2012,13 +2012,16 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     today = _today(database, sub)
     assert (today["strength"]["id"], today["strength"]["title"]) == ("legs-today", "Legs and glutes")
     assert [exercise["title"] for exercise in today["strength"]["exercises"]] == leg_exercises
+    assert [day["dot"] for day in today["strip"] if day["isToday"]] == ["today"]  # a strength day isn't a rest day
 
     # Skipping works like a run's skip: saved with its reason, Plan shows it skipped and Today no longer shows it.
     assert _skip(database, "legs-today", {"reason": "too-busy"}, _claims(sub)).status == 200
     [row] = database.execute("SELECT status FROM strength_workouts WHERE id = 'legs-today'")
     assert row["status"] == "skipped"
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "skipped"
-    assert _today(database, sub).get("strength") is None
+    today = _today(database, sub)
+    assert today["strength"] is None
+    assert [day["dot"] for day in today["strip"] if day["isToday"]] == [None]  # now a rest day
 
 
 def _mark_done(database, sub, workout_id):

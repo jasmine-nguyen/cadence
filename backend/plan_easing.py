@@ -10,7 +10,7 @@ An eased run stays on its day as an easy run: its run steps become "Easy run" st
 easy run (long runs left out when easing a long run), in total and running seconds: the longest 15-second trim of
 its run steps that fits, else fewer rounds of its repeats (then trimmed too), else the shortest of those. A run the
 break window holds only by its cap (an easy or long run too long) keeps its session type and is only shortened, its
-title made plain ("Walk/run" or "Easy run") as the old one may name its rounds. Never removed, moved or added. A benchmark comes back two weeks
+title made plain ("Walk-run" or "Easy run") as the old one may name its rounds. Never removed, moved or added. A benchmark comes back two weeks
 later as usual. Pure: rows in, steps out.
 """
 
@@ -117,7 +117,7 @@ def eased_run(row: dict, week_rows: list[dict], bands: dict | None, convert: boo
             break
     changed = ({"why_today": EASED_WHY_TODAY, "type": "run", "title": EASED_TITLE, "session_type": EASED_SESSION_TYPE}
                if convert else  # trimmed only: a plain title, as the old one may name its rounds
-               {"why_today": SHORTENED_WHY_TODAY, "title": "Walk/run" if _kind(row) == "walk_run" else EASED_TITLE})
+               {"why_today": SHORTENED_WHY_TODAY, "title": "Walk-run" if _kind(row) == "walk_run" else EASED_TITLE})
     return {**with_steps(row, chosen), **changed}
 
 

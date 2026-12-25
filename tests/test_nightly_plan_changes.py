@@ -201,7 +201,7 @@ def test_an_unplanned_run_is_weighed_by_the_weeks_planned_running_minutes_never_
     # running minutes, never its 28 on the watch (28 + 8 + 10 = 46 would be over): 8 + 8 + 10 = 26 fits,
     # 8 + 8 + 21 = 37 doesn't.
     database, backend_name, _, _ = backend_db
-    walk_run = dict(title="Walk/run", session_type="walk_run", planned_duration_s=28 * 60,
+    walk_run = dict(title="Walk-run", session_type="walk_run", planned_duration_s=28 * 60,
                     steps_json=json.dumps(walk_then_run_steps(20, 8)))
     user_id, plan_id = seed_user_with_plan(
         database, dict(timed_run("Easy run", "easy_run", 20), day=melbourne_day(-2), status="missed"),

@@ -118,7 +118,7 @@ WALK_RUN_40 = [{"name": "Easy walk", "duration_minutes": 10}, {"name": "Easy run
     ("intervals", easy_run_steps(30), "2026-12-04", ("easy_run", "Easy run", 20 * 60, "Eased to an easy run tonight.")),
     # An easy run too long keeps its type and 10-min walk: only its run step is trimmed, to 25 min in all, and its
     # title no longer names the old length.
-    ("walk_run", WALK_RUN_40, "2026-12-10", ("walk_run", "Walk/run", 25 * 60, "Shortened tonight.")),
+    ("walk_run", WALK_RUN_40, "2026-12-10", ("walk_run", "Walk-run", 25 * 60, "Shortened tonight.")),
     ("long_easy_run", easy_run_steps(45), "2026-12-10", ("long_easy_run", "Easy run", 20 * 60, "Shortened tonight.")),
     ("easy_run", easy_run_steps(20), "2026-12-10", None),  # within the cap: untouched
     ("intervals", easy_run_steps(30), "2026-12-11", None),  # the day after the week back

@@ -229,7 +229,7 @@ def test_recovery_unlocks_after_three_nights_and_reads_readiness_from_the_coachs
 
 
 @pytest.mark.parametrize("runs, expected", [
-    # Long runs and walk/run sessions are easy-intent; 90 bpm sits under the band.
+    # Long runs and walk-run sessions are easy-intent; 90 bpm sits under the band.
     ([dict(session_type="long_easy_run", actual_avg_hr=140, actual_duration_s=3000),
       dict(session_type="walk_run", actual_avg_hr=90, actual_duration_s=1000)],
      {"dataReady": True, "pct": 25}),

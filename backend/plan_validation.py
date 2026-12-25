@@ -65,7 +65,7 @@ STRENGTH_MIN_FILL = 0.75
 # The same figures for the strength coach (its request's `session_estimate`), so its sums match the check's.
 STRENGTH_SESSION_ESTIMATE = {"setup_seconds_per_exercise": STRENGTH_SETUP_S_PER_EXERCISE,
                              "seconds_per_rep": STRENGTH_SECONDS_PER_REP, "min_share_unless_eased": STRENGTH_MIN_FILL}
-# The catalogue's muscles an upper-body/core day may use: the upper-body and core names in her saved shortlist
+# The catalogue's muscles an upper-body-and-core day may use: the upper-body and core names in her saved shortlist
 # (checked on the live database, 4 Dec 2026). Every other one (Quads, Hamstrings, Glutes, Calves, Adductors,
 # Full Body, or one Speediance adds later) counts as legs: cautious.
 UPPER_CORE_MUSCLES = frozenset({"Abs", "Back Extensors", "Biceps", "Forearms", "Front Delts", "Lats", "Pecs",
@@ -275,7 +275,7 @@ def _strength_next_to_run_problems(workouts: list[dict]) -> list[str]:
         if day is None:
             continue
         # One problem per run beside it, so a second run beside a leg day that already had one is a new problem.
-        problems += [f"{workout['date']}: leg strength next to a run day ({run}); make it upper-body/core "
+        problems += [f"{workout['date']}: leg strength next to a run day ({run}); make it upper-body-and-core "
                      "(say so in its title) or move it"
                      for run in sorted({day + timedelta(days=offset) for offset in range(-gap, gap + 1) if offset}
                                        & run_dates)]
@@ -919,8 +919,8 @@ def check_pace_change(reply, situation: dict) -> list[str]:
 def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: str,
                         moving_from: str | None = None) -> list[str]:
     """An easy-only coming week (`why`: "after an injury", "with poor recovery", "in the eased days"): no added
-    run, no hard session or benchmark put in, no run made longer in total or running minutes (an eased walk/run stays
-    walk/run), and none left in `after` (the week once the
+    run, no hard session or benchmark put in, no run made longer in total or running minutes (an eased walk-run stays
+    walk-run), and none left in `after` (the week once the
     changes apply) before `moving_from` (the first date that moves away or may stay hard, or None)."""
     problems = []
     for index, change in enumerate(changes):
@@ -939,7 +939,7 @@ def _easy_only_problems(changes: list[dict], upcoming: dict, after: dict, why: s
                                     f"({minutes} after {planned['duration_min']})")
                 if run_minutes > planned["run_min"]:
                     problems.append(f"{where}: {why}, keep running minutes the same or lower ({run_minutes} after "
-                                    f"{planned['run_min']}; an eased walk/run stays walk/run)")
+                                    f"{planned['run_min']}; an eased walk-run stays walk-run)")
     problems += [f"{item['date']}: {why}, turn this {item['session_type']} session into an easy run or rest"
                  for item in after.values() if item["session_type"] in EASY_ONLY_REFUSED_TYPES
                  and (moving_from is None or item["date"] < moving_from)]
@@ -984,7 +984,7 @@ def estimate_strength_seconds(exercises: list[dict]) -> int:
 def check_strength_workout(reply, request: dict) -> list[str]:
     """Problems with a GM2 strength workout for `request` (`backend.strength_generation.build_strength_request`):
     its shape, then her shortlist's ids, each attachment's starting weight (0 for bodyweight), the limits, the
-    focus (title, and no leg exercises on an upper-body/core day), the eased-day caps and the session length (at
+    focus (title, and no leg exercises on an upper-body-and-core day), the eased-day caps and the session length (at
     most `session_minutes`, and at least `STRENGTH_MIN_FILL` of it unless eased). Problems never say why a day is
     eased."""
     problems = check_shape(reply, STRENGTH_WORKOUT_JSON_SCHEMA)
@@ -997,7 +997,7 @@ def check_strength_workout(reply, request: dict) -> list[str]:
         if _CYCLE_WORDS.search(reply[field]):
             problems.append(f"{field}: don't name her cycle")
     if strength_focus(reply["title"]) != request["focus"]:
-        problems.append(f"title must match the {request['focus']} focus (an upper-body/core title says "
+        problems.append(f"title must match the {request['focus']} focus (an upper-body-and-core title says "
                         "upper or core; a leg title says neither)")
     shortlist, ceilings = request["exercises_by_id"], request["starting_weights_kg"]
     for exercise in exercises:
@@ -1005,7 +1005,7 @@ def check_strength_workout(reply, request: dict) -> list[str]:
         if row is None:
             problems.append(f"{name}: not on her shortlist; use an id from the catalog")
         elif request["focus"] == "upper_core" and row["muscle"] not in UPPER_CORE_MUSCLES:
-            problems.append(f"{name}: works the legs (or the whole body); not on an upper-body/core day")
+            problems.append(f"{name}: works the legs (or the whole body); not on an upper-body-and-core day")
         if _outside(len(exercise["sets"]), STRENGTH_SETS):
             problems.append(f"{name}: {len(exercise['sets'])} sets; {STRENGTH_SETS[0]} to {STRENGTH_SETS[1]}")
         ceiling = None if row is None else ceilings.get(row["accessory"])
