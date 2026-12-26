@@ -1417,6 +1417,17 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
     assert paused["totals"]["sessionsTotal"] == 7
 
 
+def _plan_strip(database, sub):
+    """Plan's strip fields: each day's dot by date (days without one left out) and each week's ring counts. This
+    week (Mon 23 Nov) must have the same dots and ring in the Today reply."""
+    today, weeks = _today(database, sub), _plan(database, sub)["weeks"]
+    [week] = [week for week in weeks if week["days"][0]["date"] == "2026-11-23"]
+    assert [(day["date"], day["dot"]) for day in week["days"]] == [(day["date"], day["dot"]) for day in today["strip"]]
+    rings = [(week["workoutsDone"], week["workoutsTotal"]) for week in weeks]
+    assert (today["week"]["workoutsDone"], today["week"]["workoutsTotal"]) == rings[weeks.index(week)]
+    return {day["date"]: day["dot"] for week in weeks for day in week["days"] if day["dot"]}, rings
+
+
 def test_today_and_plan_give_the_same_week_strip_dots_and_ring_for_every_kind_of_day_and_none_while_paused(
     backend_db, monkeypatch
 ):
@@ -1445,38 +1456,15 @@ def test_today_and_plan_give_the_same_week_strip_dots_and_ring_for_every_kind_of
             workout_row(sub, plan_id, day="2026-12-01", planned_duration_s=1800),
         ]
     )
-    this_week = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28",
-                 "2026-11-29"]
+    # Plan runs only, every one counted (two on one date count twice); outside-the-plan runs stay out.
+    rings = [(0, 0), (2, 5), (0, 1)]
+    assert _plan_strip(database, sub) == ({
+        "2026-11-19": "done", "2026-11-23": "done", "2026-11-25": "done", "2026-11-27": "scheduled",
+        "2026-11-28": "scheduled", "2026-12-01": "scheduled",
+    }, rings)
 
-    def plan_strip(plan_reply):
-        """Each plan week's dots by date and its ring counts."""
-        return [({d["date"]: d.get("dot") for d in week["days"]},
-                 (week.get("workoutsDone"), week.get("workoutsTotal"))) for week in plan_reply["weeks"]]
-
-    cases = [
-        # (case, expected dots for this week, expected dots for last and next week)
-        ("active", ["done", None, "done", None, "scheduled", "scheduled", None],
-         {"2026-11-19": "done", "2026-12-01": "scheduled"}),
-        ("paused", [None] * 7, {}),
-    ]
-    for case, dots, other_dots in cases:
-        if case == "paused":
-            database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
-        today = _today(database, sub)
-        (last_week, last_ring), (week, ring), (next_week, next_ring) = plan_strip(_plan(database, sub))
-
-        today_dots = {d["date"]: d.get("dot") for d in today["strip"]}
-        assert [today_dots[day] for day in this_week] == dots, case
-        assert week == today_dots, case
-        # Plan runs only, every one counted (two on one date count twice); outside-the-plan runs stay out.
-        assert (today["week"]["workoutsDone"], today["week"]["workoutsTotal"]) == (2, 5), case
-        assert ring == (2, 5), case
-
-        others = {**last_week, **next_week}
-        assert {day: dot for day, dot in others.items() if dot is not None} == other_dots, case
-        assert set(others) == {f"2026-11-{n}" for n in range(16, 23)} | {f"2026-{d}" for d in (
-            "11-30", "12-01", "12-02", "12-03", "12-04", "12-05", "12-06")}, case
-        assert (last_ring, next_ring) == ((0, 0), (0, 1)), case
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
+    assert _plan_strip(database, sub) == ({}, rings)
 
 
 def test_today_and_plan_agree_on_todays_dot_a_done_strength_day_and_a_strength_day_after_a_skipped_run(
@@ -1495,14 +1483,9 @@ def test_today_and_plan_agree_on_todays_dot_a_done_strength_day_and_a_strength_d
         workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
         strength_workout_row(sub, plan_id, day="2026-11-26", focus="upper_core", title="Upper body and core"),
     ])
-    expected = {"2026-11-23": "done", "2026-11-24": "done", "2026-11-25": "today", "2026-11-26": "scheduled",
-                "2026-11-27": None, "2026-11-28": None, "2026-11-29": None}
-    [week] = [w for w in _plan(database, sub)["weeks"] if w["number"] == 2]
-    today = _today(database, sub)
-    assert {d["date"]: d["dot"] for d in today["strip"]} == expected
-    assert {d["date"]: d["dot"] for d in week["days"]} == expected
-    assert (week["workoutsDone"], week["workoutsTotal"]) == (today["week"]["workoutsDone"],
-                                                           today["week"]["workoutsTotal"]) == (0, 2)
+    dots, rings = _plan_strip(database, sub)
+    assert dots == {"2026-11-23": "done", "2026-11-24": "done", "2026-11-25": "today", "2026-11-26": "scheduled"}
+    assert rings[1] == (0, 2)
 
 
 def test_the_plan_reply_keeps_a_skipped_run_skipped_and_a_missed_run_missed(backend_db, monkeypatch):

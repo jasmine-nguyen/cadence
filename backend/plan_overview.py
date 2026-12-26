@@ -22,6 +22,7 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
+    rows_by_day,
 )
 from backend.strength_days import can_mark_strength_done, read_strength_days, strength_reply
 from backend.user_time_zone import local_today
@@ -231,31 +232,24 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
                                        ("planned", "done", "skipped"))
 
     paused = plan["status"] == "paused"
-    rows_by_date, extras_by_date, strength_by_date = {}, {}, {}
-    for by_date, source in ((rows_by_date, rows), (extras_by_date, extras), (strength_by_date, strength_rows)):
-        for row in source:
-            by_date.setdefault(row["scheduled_date"], []).append(row)
+    runs_by_day, extras_by_day, strength_by_day = rows_by_day(rows), rows_by_day(extras), rows_by_day(strength_rows)
 
     weeks = []
     for number in range(1, weeks_count + 1):
         saved = saved_weeks.get(number, {})
         first_day = start + timedelta(days=7 * (number - 1))
+        week_days = [first_day + timedelta(days=offset) for offset in range(7)]
         days = []
-        for offset in range(7):
-            day = first_day + timedelta(days=offset)
+        for day in week_days:
             if day < first:  # a mid-week start: week 1 lists only her days
                 continue
-            day_rows = rows_by_date.get(day.isoformat(), [])
-            day_extras = extras_by_date.get(day.isoformat(), [])
-            day_strength = strength_by_date.get(day.isoformat(), [])
-            strength = pick_day_workout(day_strength, _DAY_PREFERENCE)
+            strength = pick_day_workout(strength_by_day[day], _DAY_PREFERENCE)
             days.append({
-                **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
-                "extras": [_extra(row, today) for row in day_extras],
+                **_day(day, pick_day_workout(runs_by_day[day], _DAY_PREFERENCE), today, paused_on),
+                "extras": [_extra(row, today) for row in extras_by_day[day]],
                 "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"]),
-                "dot": day_dot(day_rows + day_extras, day_strength, day, today, paused),
+                "dot": day_dot(runs_by_day[day] + extras_by_day[day], strength_by_day[day], day, today, paused),
             })
-        week_start, week_end = first_day.isoformat(), (first_day + timedelta(days=6)).isoformat()
         weeks.append({
             "number": number,
             "title": saved.get("title") or _PHASE_LABELS.get(saved.get("phase")),
@@ -263,7 +257,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             "deload": bool(saved.get("deload")),
             "days": days,
             # The week's ring on Today's strip, counted over the whole Mon–Sun week as GET /today counts it.
-            **week_run_counts([row for row in rows if week_start <= row["scheduled_date"] <= week_end]),
+            **week_run_counts([row for day in week_days for row in runs_by_day[day]]),
         })
 
     done = [row for row in rows if row["status"] == "done"]

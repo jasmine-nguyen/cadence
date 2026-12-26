@@ -20,6 +20,7 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
+    rows_by_day,
 )
 from backend.plan_overview import day_dot, last_day_of_weeks, plan_week_and_count, week_run_counts
 from backend.post_run_message import post_run_message
@@ -107,10 +108,10 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     first_day = today - timedelta(days=today.weekday())
     days = [first_day + timedelta(days=offset) for offset in range(7)]
     rows = read_plan_workouts(database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
-    by_day = {day: [row for row in rows if row["scheduled_date"] == day.isoformat()] for day in days}
+    by_day = rows_by_day(rows)
     # Runs outside the plan (added ones, done one-offs) show on their day; the week totals stay plan-only.
     ad_hoc_rows = read_ad_hoc_workouts(database, user_id, days[0].isoformat(), days[-1].isoformat())
-    ad_hoc_by_day = {day: [row for row in ad_hoc_rows if row["scheduled_date"] == day.isoformat()] for day in days}
+    ad_hoc_by_day = rows_by_day(ad_hoc_rows)
 
     # Each row's saved steps, read once for its minutes and today's watch steps.
     steps = {row["id"]: parse_steps(row["steps_json"]) for row in rows + ad_hoc_rows}
@@ -122,7 +123,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     # one_live_strength_workout_per_day index.
     strength_rows = [] if paused else read_strength_days(
         database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
-    strength_by_day = {day: [row for row in strength_rows if row["scheduled_date"] == day.isoformat()] for day in days}
+    strength_by_day = rows_by_day(strength_rows)
     strength = strength_by_day[today]
     week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], today)
     reply = {
