@@ -162,20 +162,27 @@ def test_expo_refusals_raise_fixed_errors_that_never_carry_the_token_or_the_run(
     # [A7] HTTP errors, web pages and odd replies all fail the tick, with text safe to log.
     page = b"<p>Easy run</p>"
     replies = [
-        # (what Expo did, its reply bytes or the error raised, the error class expected)
+        # (what Expo did, its reply bytes or the error raised, the error class expected, its text)
         ("400 with errors naming the token",
          _http_error(400, json.dumps({"errors": [{"code": "VALIDATION_ERROR", "message": f"{TOKEN} bad"}]}).encode()),
-         daily_reminder.PushError),
-        ("500 web page", _http_error(500, page), daily_reminder.PushError),
-        ("429 empty body", _http_error(429, b""), daily_reminder.PushError),
-        ("200 but not JSON", page, daily_reminder.PushError),
-        ("200 with a list of tickets", json.dumps({"data": [{"status": "ok"}]}).encode(), daily_reminder.PushError),
-        ("200 JSON array", b"[]", daily_reminder.PushError),
+         daily_reminder.PushError, "Expo push failed: HTTP 400, VALIDATION_ERROR"),
+        ("a refused ticket", json.dumps({"data": {"status": "error", "message": f"{TOKEN} bad",
+                                                  "details": {"error": "InvalidCredentials"}}}).encode(),
+         daily_reminder.PushError, "Expo push failed: HTTP 200, InvalidCredentials"),
+        ("a code that quotes the token", json.dumps({"errors": [{"code": TOKEN}]}).encode(),
+         daily_reminder.PushError, "Expo push failed: HTTP 200, no error code"),
+        ("500 web page", _http_error(500, page), daily_reminder.PushError, "Expo push failed: HTTP 500"),
+        ("429 empty body", _http_error(429, b""), daily_reminder.PushError,
+         "Expo push failed: HTTP 429, no error code"),
+        ("200 but not JSON", page, daily_reminder.PushError, "Expo push failed: HTTP 200"),
+        ("200 with a list of tickets", json.dumps({"data": [{"status": "ok"}]}).encode(), daily_reminder.PushError,
+         "Expo push failed: HTTP 200, no error code"),
+        ("200 JSON array", b"[]", daily_reminder.PushError, "Expo push failed: HTTP 200, no error code"),
         ("dead phone reported with HTTP 400",
          _http_error(400, json.dumps({"errors": [{"code": "DeviceNotRegistered"}]}).encode()),
-         daily_reminder.DeviceNotRegistered),
+         daily_reminder.DeviceNotRegistered, "Expo push: device not registered"),
     ]
-    for case, reply, expected in replies:
+    for case, reply, expected, text in replies:
         class FakeExpo:  # Expo's push service: the outside boundary
             def open(self, request, timeout, reply=reply):
                 if isinstance(reply, Exception):
@@ -186,7 +193,7 @@ def test_expo_refusals_raise_fixed_errors_that_never_carry_the_token_or_the_run(
         with pytest.raises(daily_reminder.PushError) as error_info:
             daily_reminder.send_expo_push(TOKEN, "Easy run · 30 min", "Tap for why today")
         assert type(error_info.value) is expected, case
-        assert TOKEN not in str(error_info.value) and "Easy run" not in str(error_info.value), case
+        assert str(error_info.value) == text, case
 
 
 def test_each_tick_reminds_every_person_at_their_own_time_and_one_failed_push_doesnt_stop_the_others(
@@ -231,7 +238,7 @@ def test_each_tick_reminds_every_person_at_their_own_time_and_one_failed_push_do
 
         tick = daily_reminder.send_reminders_now({}, now=AT_6_05PM, send=send)
         assert sent == [live_token], dead_user
-        assert (tick.sent, tick.failed) == (1, [(dead_user, "DeviceNotRegistered")]), dead_user
+        assert (tick.sent, tick.failed) == (1, [(dead_user, "DeviceNotRegistered: Expo push: device not registered")]), dead_user
         tokens = {user_id: push_tokens(database, user_id) for user_id in (morning, evening)}
         assert tokens == {dead_user: [], live_user: [live_token]}, dead_user
 

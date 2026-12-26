@@ -2,15 +2,18 @@
 
 Sent through Expo's push service by the reminder Lambda every 15 minutes (`reminder_handler`). The message
 is only the run's title and minutes plus fixed text: never its WHY TODAY line, the adjustment reason or any other
-health text. The token and the message are never logged or put in errors.
+health text. The token and the message are never logged or put in errors; a refusal's HTTP status and Expo
+error code are.
 """
 
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 from backend import db
 from backend.db import Database
@@ -21,12 +24,14 @@ REMINDER_BODY = "Tap for why today"
 WINDOW = timedelta(minutes=15)  # the schedule's period: each reminder time falls in exactly one run's window
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 EXPO_TIMEOUT_SECONDS = 10
+EXPO_ACCESS_TOKEN_KEY = "EXPO_ACCESS_TOKEN"
 
 Send = Callable[[str, str, str], None]  # (token, title, body)
 
 
 class PushError(Exception):
-    """Expo refused or couldn't take the push. Fixed text only: never the token or the message."""
+    """Expo refused or couldn't take the push. Fixed text, plus the HTTP status and Expo's error code: safe to log,
+    never the token or the message."""
 
 
 class DeviceNotRegistered(PushError):
@@ -94,22 +99,26 @@ def send_due_reminder(database: Database, user_id: str, now: datetime, send: Sen
 _opener = db.NO_REDIRECT_OPENER  # a redirect would send the token to a host nobody checked
 
 
-def _is_device_not_registered(reply: dict) -> bool:
-    """Expo names a dead token in the ticket's `details.error`, or as a top-level error."""
+_ERROR_CODE = re.compile(r"[A-Za-z_]{1,60}")  # a bare name: a token (it has brackets) or a sentence never matches
+
+
+def _error_codes(reply: dict) -> list[str]:
+    """Expo's error codes, in the ticket's `details.error` or the top-level errors. Never its messages: they can
+    quote the token."""
     ticket = reply.get("data") if isinstance(reply.get("data"), dict) else {}  # one message sent: one ticket
-    if (ticket.get("details") or {}).get("error") == "DeviceNotRegistered":
-        return True
-    return any(isinstance(error, dict) and error.get("code") == "DeviceNotRegistered"
-               for error in reply.get("errors") or [])
+    codes = [(ticket.get("details") or {}).get("error")]
+    codes += [error.get("code") for error in reply.get("errors") or [] if isinstance(error, dict)]
+    return [code for code in codes if isinstance(code, str) and _ERROR_CODE.fullmatch(code)]
 
 
-def send_expo_push(token: str, title: str, body: str) -> None:
-    """One push through Expo's push service; tapping it opens Today. Raises PushError (fixed text) when refused."""
+def send_expo_push(token: str, title: str, body: str, access_token: str = "") -> None:
+    """One push through Expo's push service; tapping it opens Today. Raises PushError (fixed text) when refused.
+    `access_token` proves the push is ours: without it Expo answers UNAUTHORIZED once enhanced push security is on."""
     payload = {"to": token, "title": title, "body": body, "sound": "default", "data": {"screen": "today"}}
-    request = urllib.request.Request(
-        EXPO_PUSH_URL, data=json.dumps(payload).encode(), method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-    )
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+    request = urllib.request.Request(EXPO_PUSH_URL, data=json.dumps(payload).encode(), method="POST", headers=headers)
     try:
         with _opener.open(request, timeout=EXPO_TIMEOUT_SECONDS) as response:
             raw = response.read()
@@ -125,27 +134,31 @@ def send_expo_push(token: str, title: str, body: str) -> None:
     except ValueError:
         raise PushError(f"Expo push failed: HTTP {status}") from None
     reply = reply if isinstance(reply, dict) else {}
-    if _is_device_not_registered(reply):
+    codes = _error_codes(reply)
+    if "DeviceNotRegistered" in codes:
         raise DeviceNotRegistered("Expo push: device not registered")
     # shortcut: only the ticket is read; a dead phone that Apple reports later, in Expo's push receipts, keeps
     # failing silently. Upgrade if reminders stop arriving: save the ticket id and read getReceipts next tick.
     ticket = reply.get("data")
     if status != 200 or not isinstance(ticket, dict) or ticket.get("status") != "ok":
-        raise PushError(f"Expo push failed: HTTP {status}")
+        raise PushError(f"Expo push failed: HTTP {status}, {codes[0] if codes else 'no error code'}")
 
 
 @dataclass
 class ReminderTick:
-    """One tick's outcome: how many reminders went, and who failed (user id, error type; never the message)."""
+    """One tick's outcome: how many reminders went, and who failed (user id, error type and, for a push, its
+    fixed reason; never the message)."""
     sent: int
     failed: list[tuple[str, str]]
 
 
-def send_reminders_now(secrets: dict[str, str], now: datetime | None = None, send: Send = send_expo_push) -> ReminderTick:
-    """Send every person's reminder that's due at `now` (default: the current time), each at their own time.
+def send_reminders_now(secrets: dict[str, str], now: datetime | None = None, send: Send | None = None) -> ReminderTick:
+    """Send every person's reminder that's due at `now` (default: the current time), each at their own time, through
+    `send` (default: Expo, with the secret's access token).
     One person's failure is recorded and the others still go; a dead token is forgotten (`send_due_reminder`)."""
     database = db.connect(secrets)
     now = now or datetime.now(timezone.utc)
+    send = send or partial(send_expo_push, access_token=secrets.get(EXPO_ACCESS_TOKEN_KEY, "").strip())
     rows = database.execute("SELECT id FROM users WHERE reminder_on = 1 AND reminder_time IS NOT NULL"
                             " AND EXISTS (SELECT 1 FROM push_tokens WHERE user_id = users.id) ORDER BY id")
     tick = ReminderTick(sent=0, failed=[])
@@ -154,5 +167,7 @@ def send_reminders_now(secrets: dict[str, str], now: datetime | None = None, sen
             if send_due_reminder(database, user_id, now, send):
                 tick.sent += 1
         except Exception as error:  # one person's failure never stops the others; the handler reports it
-            tick.failed.append((user_id, type(error).__name__))
+            # Only a PushError's text is safe to log.
+            reason = f": {error}" if isinstance(error, PushError) else ""
+            tick.failed.append((user_id, f"{type(error).__name__}{reason}"))
     return tick
