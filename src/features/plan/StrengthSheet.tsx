@@ -24,19 +24,19 @@ const MIN_DAYS = 1;
 export function StrengthSheet({ visible, runDays, sessionMinutes, goal, onDismiss, onSave }: StrengthSheetProps) {
   const [days, setDays] = useState(MIN_DAYS);
   const [minutes, setMinutes] = useState(sessionMinutes);
-  const [picked, setPicked] = useState(goal);
+  const [strengthGoal, setStrengthGoal] = useState(goal);
 
   useEffect(() => {
     if (visible) {
       setDays(MIN_DAYS);
       setMinutes(sessionMinutes);
-      setPicked(goal);
+      setStrengthGoal(goal);
     }
   }, [visible, sessionMinutes, goal]);
 
   const save = () => {
     onDismiss();
-    onSave(days, minutes, picked);
+    onSave(days, minutes, strengthGoal);
   };
 
   return (
@@ -58,8 +58,8 @@ export function StrengthSheet({ visible, runDays, sessionMinutes, goal, onDismis
       <View style={styles.field}>
         <StrengthChoices
           runDays={runDays}
-          goal={picked}
-          onGoal={setPicked}
+          goal={strengthGoal}
+          onGoal={setStrengthGoal}
           sessionMinutes={minutes}
           onSessionMinutes={setMinutes}
         />

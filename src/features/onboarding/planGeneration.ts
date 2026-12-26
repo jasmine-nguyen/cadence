@@ -25,8 +25,9 @@ const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncin
  * Her answers as `POST /plan/generate`'s body. Blank numbers stay undefined, so JSON leaves them out (heart rate:
  * both or neither);
  * "3+" is already 3. Her goal date (null: the goal's default length); the strength days she chose (0 if unset) and
- * their session length (30 min if unset) and goal (support running if unset); `runsOnly` (no Speediance login) sends 0 strength days but keeps her choice
- * in the store, so connecting Speediance later in onboarding brings it back; her start day (today until step 3's
+ * their session length (30 min if unset) and goal (support running if unset); `runsOnly` (no
+ * Speediance login) sends 0 strength days but keeps her choice in the store, so connecting
+ * Speediance later in onboarding brings it back; her start day (today until step 3's
  * estimate sets one, so the server starts on the earliest day; null is older apps' first-Monday rule); `replacePlan`
  * only when started from Plan's New plan. Also `POST /plan/estimate`'s body.
  */

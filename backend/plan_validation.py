@@ -987,9 +987,9 @@ def estimate_strength_seconds(exercises: list[dict]) -> int:
 def check_strength_workout(reply, request: dict) -> list[str]:
     """Problems with a GM2 strength workout for `request` (`backend.strength_generation.build_strength_request`):
     its shape, then her shortlist's ids, each attachment's starting weight (0 for bodyweight), the limits, the
-    focus (title, and no leg exercises on an upper-body-and-core day), the sets a muscle on a tone goal, the eased-day caps and the session length (at
-    most `session_minutes`, and at least `STRENGTH_MIN_FILL` of it unless eased). Problems never say why a day is
-    eased."""
+    focus (title, and no leg exercises on an upper-body-and-core day), the sets a muscle on a tone goal, the
+    eased-day caps and the session length (at most `session_minutes`, and at least `STRENGTH_MIN_FILL` of it unless
+    eased). Problems never say why a day is eased."""
     problems = check_shape(reply, STRENGTH_WORKOUT_JSON_SCHEMA)
     if problems:
         return problems

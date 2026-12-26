@@ -136,14 +136,13 @@ def added_weeks_strength_statements(database: Database, user_id: str, plan: dict
 def change_strength_days(database: Database, user_id: str, strength_days: int, now: datetime,
                          session_minutes: int | None = None, strength_goal: str | None = None, *,
                          limits_exempt: bool) -> dict:
-    """Set her active plan's strength days a week (and, when given, its session length and strength goal) and place or remove days to
-    match, saved in one batch.
+    """Set her active plan's strength days a week (and, when given, its session length and strength goal) and place or
+    remove days to match, saved in one batch.
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
     leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `bad_goal` (not in
-    `STRENGTH_GOALS`), `gym_not_connected` (strength
-    days without a Speediance login; 0 is always allowed), `plan_building`,
-    `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
+    `STRENGTH_GOALS`), `gym_not_connected` (strength days without a Speediance login; 0 is always allowed),
+    `plan_building`, `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
     A new goal shapes only workouts written from now on: days that have one keep it (the app sets it with the plan's
     first strength days, when there are none).
     New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the

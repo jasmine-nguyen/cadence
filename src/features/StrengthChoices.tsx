@@ -1,8 +1,8 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
-import { FieldLabel, OptionCard, SegmentedControl, Text } from '@/components';
+import { FieldLabel, OptionCards, SegmentedControl, Text } from '@/components';
 import { StrengthGoal, STRENGTH_GOAL_CHOICES } from '@/state/strengthGoal';
-import { noRoomForLegDay, sessionMinuteChoices } from '@/state/weeklySplit';
+import { MAX_RUN_DAYS_WITH_LEGS, noRoomForLegDay, sessionMinuteChoices } from '@/state/weeklySplit';
 
 interface StrengthChoicesProps {
   runDays: number;
@@ -18,20 +18,10 @@ export function StrengthChoices({ runDays, goal, onGoal, sessionMinutes, onSessi
     <View style={styles.fields}>
       <View>
         <FieldLabel label="What do you want from strength?" />
-        <View style={styles.choices}>
-          {STRENGTH_GOAL_CHOICES.map((choice) => (
-            <OptionCard
-              key={choice.value}
-              title={choice.title}
-              subtitle={choice.subtitle}
-              selected={goal === choice.value}
-              onPress={() => onGoal(choice.value)}
-            />
-          ))}
-        </View>
+        <OptionCards options={STRENGTH_GOAL_CHOICES} value={goal} onChange={onGoal} />
         {noRoomForLegDay(runDays) ? (
           <Text variant="meta" weight="500" color="textSecondary" style={styles.note}>
-            {`With ${runDays} run days there's rarely room for a leg day, as legs rest the day before and after a run. Strength will be mostly upper body and core. For leg days, choose 3 run days or fewer.`}
+            {`With ${runDays} run days there's rarely room for a leg day, as legs rest the day before and after a run. Strength will be mostly upper body and core. For leg days, choose ${MAX_RUN_DAYS_WITH_LEGS} run days or fewer.`}
           </Text>
         ) : null}
       </View>
@@ -49,6 +39,5 @@ export function StrengthChoices({ runDays, goal, onGoal, sessionMinutes, onSessi
 
 const styles = StyleSheet.create({
   fields: { gap: 18 },
-  choices: { gap: 11 },
   note: { marginTop: 10 },
 });

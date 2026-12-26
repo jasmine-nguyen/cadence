@@ -393,9 +393,10 @@ def _start_worker(database: Database, start: Callable[[str], None], table: str, 
 
 
 def post_plan_strength_days(database: Database, request: Request) -> Response:
-    """Set her active plan's strength days a week and, optionally, its session length (`{"strengthDays": n,
-    "sessionMinutes"?: 20|30|45, "strengthGoal"?: "running"|"tone"}`), and reply with the saved `strengthDaysPerWeek`, `strengthSessionMinutes` and
-    `strengthChange` {added, removed, weeksShort, firstDay, lengthChanged, exercisesPending}.
+    """Set her active plan's strength days a week and, optionally, its session length and goal (`{"strengthDays": n,
+    "sessionMinutes"?: 20|30|45, "strengthGoal"?: "running"|"tone"}`), and reply with the saved
+    `strengthDaysPerWeek`, `strengthSessionMinutes` and `strengthChange` {added, removed, weeksShort, firstDay,
+    lengthChanged, exercisesPending}.
 
     New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
     days written for another length, get their exercises from the plan-build Lambda (`exercisesPending`; until then a

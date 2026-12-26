@@ -2,6 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { Keyboard, KeyboardAvoidingView, ScrollView, Text, TextInput } from 'react-native';
 import { FooterScreen } from '@/components/FooterScreen';
+import { pressableLabelled } from '@/test-support/rendered';
 
 const hasTestID = (id: string) => (n: TestRenderer.ReactTestInstance) => n.props.testID === id;
 
@@ -37,7 +38,7 @@ test('More below shows while there is more to scroll to, scrolls down on a tap, 
   const scroll = tree.root.findByType(ScrollView);
   const scrollTo = jest.fn();
   scroll.instance.scrollTo = scrollTo;
-  const hint = () => tree.root.findAll((n) => n.props.accessibilityLabel === 'More below' && !!n.props.onPress)[0];
+  const hint = () => pressableLabelled(tree.root, 'More below');
   const measure = (body: number, content: number) =>
     act(() => {
       scroll.props.onLayout({ nativeEvent: { layout: { height: body } } });

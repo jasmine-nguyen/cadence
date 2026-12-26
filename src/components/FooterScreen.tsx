@@ -27,7 +27,8 @@ const MORE_BELOW_MIN = 32;
 /**
  * A scrolling body with a footer (the main button) under it. While the keyboard is open the body
  * shrinks, the footer sits just above the keyboard, and the focused field is scrolled up clear of
- * the footer. With `moreBelowHint`, a "More below" button shows until she's near the end. Goes inside the caller's `Screen`.
+ * the footer. With `moreBelowHint`, a "More below" button shows until she's near the end.
+ * Goes inside the caller's `Screen`.
  */
 export function FooterScreen({ header, footer, children, contentContainerStyle, moreBelowHint }: FooterScreenProps) {
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -37,10 +38,11 @@ export function FooterScreen({ header, footer, children, contentContainerStyle, 
   const contentHeight = useRef(0);
   const [moreBelow, setMoreBelow] = useState(false);
   // Until both heights are measured nothing counts as hidden.
-  const checkMoreBelow = () =>
-    setMoreBelow(
-      bodyHeight.current > 0 && contentHeight.current - bodyHeight.current - scrollY.current > MORE_BELOW_MIN,
-    );
+  const checkMoreBelow = () => {
+    if (!moreBelowHint) return;
+    const hidden = contentHeight.current - bodyHeight.current - scrollY.current;
+    setMoreBelow(bodyHeight.current > 0 && hidden > MORE_BELOW_MIN);
+  };
 
   // Fires again when the focus moves to a field with another keyboard (code pad → New password).
   useEffect(() => {
@@ -82,7 +84,7 @@ export function FooterScreen({ header, footer, children, contentContainerStyle, 
       >
         {children}
       </ScreenScroll>
-      {moreBelowHint && moreBelow ? (
+      {moreBelow ? (
         // No height of its own: it floats over the body's last lines, so showing it never moves the page.
         <View style={styles.moreAnchor} pointerEvents="box-none">
           <Pressable

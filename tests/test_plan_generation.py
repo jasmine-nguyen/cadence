@@ -882,7 +882,8 @@ def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
         "target_date": (date(2026, 11, 23) + timedelta(weeks=weeks, days=-1)).isoformat(), "weeks_total": weeks,
         "run_days": 3, "strength_days": 0, "ability": "new", "runs_per_week_now": 0,
         "injuries": expected_injuries, "age": None, "health_conditions": [],
-        "strength_session_minutes": session_minutes, "strength_goal": "running", "progression": "balanced", "max_run_min": None}
+        "strength_session_minutes": session_minutes, "strength_goal": "running",
+        "progression": "balanced", "max_run_min": None}
 
 
 # Her answers to "What matters most right now?" and "My runs should never be longer than __ min" go into the build's

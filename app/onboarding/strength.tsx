@@ -35,9 +35,7 @@ export default function OnboardingStrength() {
         onChange={(v) => setGoal({ strengthDaysPerWeek: Number(v) })}
       />
       <Text variant="meta" weight="500" color="textMuted" style={styles.note}>
-        {strengthDays > 0
-          ? 'Strength days need a Speediance Gym Monster.'
-          : '0 means a runs-only plan. Strength days need a Speediance Gym Monster.'}
+        0 means a runs-only plan. Strength days need a Speediance Gym Monster.
       </Text>
       {strengthDays > 0 ? (
         <View style={styles.choices}>

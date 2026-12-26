@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Chip, ValueField, FieldLabel, OptionCard, SegmentedControl, Text } from '@/components';
+import { Chip, ValueField, FieldLabel, OptionCards, SegmentedControl, Text } from '@/components';
 import { Zap, Activity, Clock } from '@/components/icons';
 import type { GoalDateOptionKind } from '@/features/onboarding/goalDate';
 import { GoalDateSheet } from '@/features/onboarding/GoalDateSheet';
@@ -14,10 +14,7 @@ import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
 import { ProgressionCards, RunCapField } from '@/features/PaceChoices';
 import { DEFAULT_PROGRESSION, Progression } from '@/state/planProgression';
-import {
-  MAX_TRAINING_DAYS,
-  runDayChoices,
-} from '@/state/weeklySplit';
+import { MAX_TRAINING_DAYS, runDayChoices } from '@/state/weeklySplit';
 import { spacing } from '@/theme';
 
 type GoalDef = {
@@ -96,18 +93,7 @@ export default function OnboardingStep3() {
       ctaLabel="Continue"
       onContinue={() => router.push('/onboarding/strength')}
     >
-      <View style={styles.choices}>
-        {GOALS.map((g) => (
-          <OptionCard
-            key={g.value}
-            title={g.title}
-            subtitle={g.subtitle}
-            Icon={g.Icon}
-            selected={goal.type === g.value}
-            onPress={() => selectGoal(g.value)}
-          />
-        ))}
-      </View>
+      <OptionCards options={GOALS} value={goal.type} onChange={selectGoal} />
 
       <View style={styles.section}>
         <FieldLabel label="What matters most right now?" />
@@ -183,7 +169,6 @@ export default function OnboardingStep3() {
 }
 
 const styles = StyleSheet.create({
-  choices: { gap: 11 },
   section: { marginTop: spacing.xl },
   fields: { gap: 14, marginTop: spacing.xl },
   note: { marginTop: 8 },

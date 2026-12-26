@@ -25,8 +25,9 @@ interface OnboardingChromeProps {
 }
 
 /**
- * Shared onboarding chrome: back chevron + 5-segment progress bar, overline,
- * title/subtitle, scrollable body (with a "More below" button while there's more to see), and a bottom primary CTA kept above the keyboard.
+ * Shared onboarding chrome: back chevron + segmented progress bar, overline, title/subtitle,
+ * scrollable body (with a "More below" button while there's more to see), and a bottom primary CTA
+ * kept above the keyboard.
  */
 export function OnboardingChrome({
   step,
