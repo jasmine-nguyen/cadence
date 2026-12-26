@@ -124,6 +124,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     strip: reply.strip.map((day) => ({
       ...weekdayAndDate(day.date),
       dot: day.dot ?? undefined,
+      dotFor: day.dotFor ?? undefined,
       isToday: day.isToday,
     })),
     weekLabel: `Week ${number}/${total}`,

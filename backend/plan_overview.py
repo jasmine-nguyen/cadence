@@ -141,10 +141,16 @@ def _rows_dot(rows: list[dict], day: date, today: date) -> str | None:
     return None
 
 
-def day_dot(run_rows: list[dict], strength_rows: list[dict], day: date, today: date, paused: bool) -> str | None:
-    """The day's dot on Today's week strip: its runs (the plan's and her own) decide before its strength day;
-    None on a rest or skipped day, and on every day while paused (nothing is scheduled)."""
-    return None if paused else (_rows_dot(run_rows, day, today) or _rows_dot(strength_rows, day, today))
+def day_dot(run_rows: list[dict], strength_rows: list[dict], day: date, today: date, paused: bool) -> dict:
+    """The day's `dot` on Today's week strip and what it stands for (`dotFor`: "run" or "strength", so the app can
+    colour them apart): its runs (the plan's and her own) decide before its strength day; both None on a rest or
+    skipped day, and on every day while paused (nothing is scheduled)."""
+    if not paused:
+        for dot_for, rows in (("run", run_rows), ("strength", strength_rows)):
+            dot = _rows_dot(rows, day, today)
+            if dot:
+                return {"dot": dot, "dotFor": dot_for}
+    return {"dot": None, "dotFor": None}
 
 
 def week_run_counts(rows: list[dict]) -> dict:
@@ -248,7 +254,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
                 **_day(day, pick_day_workout(runs_by_day[day], _DAY_PREFERENCE), today, paused_on),
                 "extras": [_extra(row, today) for row in extras_by_day[day]],
                 "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"]),
-                "dot": day_dot(runs_by_day[day] + extras_by_day[day], strength_by_day[day], day, today, paused),
+                **day_dot(runs_by_day[day] + extras_by_day[day], strength_by_day[day], day, today, paused),
             })
         weeks.append({
             "number": number,

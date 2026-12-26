@@ -41,6 +41,7 @@ export function stripWeeks(
         days: isoDaysBetween(monday, addIsoDays(monday, 6)).map((iso) => ({
           ...weekdayAndDate(iso),
           dot: byDate.get(iso)?.dot ?? undefined,
+          dotFor: byDate.get(iso)?.dotFor ?? undefined,
         })),
       };
     });
