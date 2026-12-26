@@ -1,5 +1,5 @@
 import type { PlanReply, PlanReplyDay, PlanReplyExtra, StrengthDay } from '@/api/server';
-import { calendarDay, dayMonth, goalDateLabel, WEEKDAYS } from '@/state/dates';
+import { calendarDay, dayMonth, goalDateLabel, WEEKDAYS, weekdayAndDate } from '@/state/dates';
 import { goalTitle } from '@/state/journey';
 import { PlanDay, PlanWeek, SessionStatus, Units } from '@/state/types';
 import { formatDistance } from '@/state/units';
@@ -85,7 +85,6 @@ function strengthMeta(strength: StrengthDay): string {
  * `addedRunId` is one she added that isn't done yet; `doneExtraId` the done one a rest day shows. Taps: see `dayTap`.
  */
 function planDay(day: PlanReplyDay, units: Units): PlanDay {
-  const d = calendarDay(day.date);
   const strength = day.strength
     ? {
         id: day.strength.id,
@@ -95,7 +94,7 @@ function planDay(day: PlanReplyDay, units: Units): PlanDay {
         canMarkDone: day.strength.canMarkDone,
       }
     : undefined;
-  const base = { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), id: day.id ?? null, isoDate: day.date, strength };
+  const base = { ...weekdayAndDate(day.date), id: day.id ?? null, strength };
   const [first] = day.extras;
   const addedRunId = day.extras.find((e) => e.status !== 'done')?.id;
   if (day.kind === 'rest') {

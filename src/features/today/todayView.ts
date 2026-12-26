@@ -1,6 +1,6 @@
 import type { StrengthDay, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedFinalWeek, seedPlan, seedResult, seedWorkout, seedWorkoutSteps } from '@/state/data';
-import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
+import { dayMonth, goalDateLabel, longDayMonth, weekdayAndDate } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
 import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
@@ -8,6 +8,8 @@ import { exerciseDetail } from '@/features/workout/strengthView';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
+  /** Her local date, ISO; null on the seed preview. */
+  today: string | null;
   strip: WeekDay[];
   weekLabel: string;
   weekNumber: number;
@@ -76,12 +78,6 @@ function strengthFromReply(strength: StrengthDay): StrengthCard {
   };
 }
 
-/** "Wednesday 25 Nov". */
-function dateLabel(iso: string): string {
-  const d = calendarDay(iso);
-  return `${WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
-}
-
 function resultFromReply(result: TodayResult, units: Units): NonNullable<TodayView['result']> {
   return {
     distance: result.distanceKm ? formatDistance(result.distanceKm, units) : '—',
@@ -109,7 +105,7 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
   return {
     id: workout.id,
     title: workout.title,
-    dateLabel: dateLabel(workout.date),
+    dateLabel: longDayMonth(workout.date),
     metaLabel,
     missed: workout.status === 'missed',
     why: workout.why,
@@ -122,15 +118,12 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
 export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }>, units: Units): TodayView {
   const { number, total, ...overview } = reply.week;
   return {
-    strip: reply.strip.map((day) => {
-      const d = calendarDay(day.date);
-      return {
-        weekday: WEEKDAYS[d.getDay()],
-        date: d.getDate(),
-        dot: day.dot ?? undefined,
-        isToday: day.isToday,
-      };
-    }),
+    today: reply.strip.find((day) => day.isToday)?.date ?? null,
+    strip: reply.strip.map((day) => ({
+      ...weekdayAndDate(day.date),
+      dot: day.dot ?? undefined,
+      isToday: day.isToday,
+    })),
     weekLabel: `Week ${number}/${total}`,
     weekNumber: number,
     progress: weekFill(overview),
@@ -146,8 +139,8 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
   };
 }
 
-/** Runs done ÷ runs planned this week; 0 with none planned. */
-function weekFill(o: { workoutsDone: number; workoutsTotal: number }): number {
+/** Runs done ÷ runs planned in a week; 0 with none planned. */
+export function weekFill(o: { workoutsDone: number; workoutsTotal: number }): number {
   return o.workoutsTotal ? o.workoutsDone / o.workoutsTotal : 0;
 }
 
@@ -164,6 +157,7 @@ export function todayViewFromSeed(state: TodayState): TodayView {
     minutesPlanned: 96,
   };
   return {
+    today: null,
     strip: finished ? seedFinalWeek : seedPlan.week,
     weekLabel: `Week ${weekNumber}/${seedPlan.totalWeeks}`,
     weekNumber,

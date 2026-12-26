@@ -45,6 +45,8 @@ export interface WeekDay {
   /** status dot under the day, if any */
   dot?: 'scheduled' | 'today' | 'done';
   isToday?: boolean;
+  /** ISO date; unset on seeded data. */
+  isoDate?: string;
 }
 
 export interface PlanProgress {

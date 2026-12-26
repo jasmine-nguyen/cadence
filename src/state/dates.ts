@@ -66,6 +66,22 @@ export function addIsoDays(iso: string, days: number): string {
   return isoDate(d);
 }
 
+/** A day row's or strip day's labels: "2026-12-28" → MON, 28 and the ISO date. */
+export function weekdayAndDate(iso: string): { weekday: string; date: number; isoDate: string } {
+  const d = calendarDay(iso);
+  return { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), isoDate: iso };
+}
+
+/** The Monday (ISO) of the Mon–Sun week `iso` is in. */
+export function mondayOf(iso: string): string {
+  return addIsoDays(iso, -((calendarDay(iso).getDay() + 6) % 7));
+}
+
+/** "Wednesday 25 Nov". */
+export function longDayMonth(iso: string): string {
+  return `${WEEKDAY_NAMES[calendarDay(iso).getDay()]} ${dayMonth(iso)}`;
+}
+
 /** Every `stepDays`-th day (ISO) from `from` up to `to`, both included. */
 export function isoDaysBetween(from: string, to: string, stepDays = 1): string[] {
   const days: string[] = [];
@@ -88,8 +104,7 @@ export function monthsBetween(from: string, to: string): string[] {
 
 /** A month (its first day, ISO) as Mon–Sun weeks of ISO dates; null outside the month. */
 export function monthWeeks(month: string): (string | null)[][] {
-  const blanks = (calendarDay(month).getDay() + 6) % 7; // days before the 1st in its Mon–Sun week
-  const monday = addIsoDays(month, -blanks);
+  const monday = mondayOf(month);
   const weeks: (string | null)[][] = [];
   for (let start = monday; start.slice(0, 7) <= month.slice(0, 7); start = addIsoDays(start, 7)) {
     weeks.push(

@@ -7,6 +7,8 @@ import { CalendarPlus } from '@/components/icons';
 import { type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
+import { PickedDay } from '@/features/today/PickedDay';
+import { useWeekBrowse } from '@/features/today/useWeekBrowse';
 import { useEaseOfferDismiss } from '@/features/today/useEaseOfferDismiss';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { usePolling } from '@/features/usePolling';
@@ -158,11 +160,18 @@ export default function Today() {
     () => (real && hasPlan ? todayViewFromReply(today, settings.units) : todayViewFromSeed(todayState)),
     [real, hasPlan, today, settings.units, todayState],
   );
+  const { browse, day, backToToday } = useWeekBrowse(
+    view,
+    settings.units,
+    real && (todayState === 'planned' || todayState === 'completed'),
+  );
   // The real run opens by its id; the seed preview opens the sample run.
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
-  const openWeek = () => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } });
+  const openPlanWeek = (week: number) => router.navigate({ pathname: '/plan', params: { week: String(week) } });
+  // The header's week label opens the week she swiped to; the week card always opens this week.
+  const openShownWeek = () => openPlanWeek(browse?.weeks[browse.index].number ?? view.weekNumber);
   // Both choices (`EaseAction`) open Plan, which asks to hold or opens its Intensity sheet.
   const easeOffer = view.easeOffer && !easeDismiss.hidden ? (
     <EaseOfferCard
@@ -182,6 +191,17 @@ export default function Today() {
         onRetry={loadToday}
       />
     ) : null;
+
+  // Below the week strip: the day she tapped in it, else today's cards.
+  const body = (cards: React.ReactNode) =>
+    day ? (
+      <PickedDay day={day} bottomPadding={bodyPad.paddingBottom} onBack={backToToday} />
+    ) : (
+      <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+        {staleSync}
+        {cards}
+      </ScreenScroll>
+    );
 
   if (today === null && !todayLoadFailed) {
     return (
@@ -203,11 +223,11 @@ export default function Today() {
             weekLabel={view.weekLabel}
             progress={view.progress}
             badge={view.checkInDue}
-            onOpenWeek={openWeek}
+            onOpenWeek={openShownWeek}
+            browse={browse}
             onBell={() => router.push('/checkin')}
           />
-          <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-            {staleSync}
+          {body(
             <Columns
               sideOffset={SIDE_UNDER_HEADER}
               main={
@@ -238,11 +258,11 @@ export default function Today() {
                   week={view.weekNumber}
                   progress={view.overview}
                   goalLabel={view.goalLabel}
-                  onOpen={openWeek}
+                  onOpen={() => openPlanWeek(view.weekNumber)}
                 />
               }
-            />
-          </ScreenScroll>
+            />,
+          )}
         </>
       );
       break;
@@ -296,10 +316,10 @@ export default function Today() {
             week={view.strip}
             weekLabel={view.weekLabel}
             progress={view.progress}
-            onOpenWeek={openWeek}
+            onOpenWeek={openShownWeek}
+            browse={browse}
           />
-          <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-            {staleSync}
+          {body(
             <Columns
               sideOffset={SIDE_UNDER_HEADER}
               main={
@@ -337,8 +357,8 @@ export default function Today() {
                   />
                 </>
               }
-            />
-          </ScreenScroll>
+            />,
+          )}
         </>
       );
       break;
@@ -351,7 +371,7 @@ export default function Today() {
             week={view.strip}
             weekLabel={view.weekLabel}
             progress={view.progress}
-            onOpenWeek={openWeek}
+            onOpenWeek={openShownWeek}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             <Columns

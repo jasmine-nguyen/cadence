@@ -329,7 +329,7 @@ https://github.com/jasmine-nguyen/cadence/pull/121
 1. [ ] **Summary.** On a done day, tap Summary on the Nice work card → that run's Activity page opens (same date and distance).
 2. [ ] **How did it feel.** Save a rating and note → no error; reopening shows it.
 3. [ ] **Skip.** Skip a run from its Workout page → saves; Today shows a rest day.
-4. [ ] **Title bars.** Today with no plan, and with the server unreachable → "Today" title bar with the profile icon, like the other tabs.
+4. [ ] **Title bars.** Today with no plan, and with the server unreachable → "Today" title bar, like the other tabs.
 5. [ ] **No Share.** A run's Workout page and an Activity page have no Share icon; Back and the week label sit normally.
 
 ## Releases wait for the backend tests (CAD-106)
@@ -493,3 +493,12 @@ On Jas's phone, the Duo outer screen included (not checked in the Simulator).
 1. [ ] **The sheet fits.** The switch row sits between the ratings and the note; Save feedback and Skip can be reached, with the keyboard open too.
 2. [ ] **From an older run.** Activities → a done run → How did it feel? → turn on Something hurts → save: the page says to take it easy; Done returns to the run, which now shows its rating and Change how it felt. Opening it again shows the same rating, note and switch.
 3. [ ] **That night.** The next morning, Plan shows any hard run in the next 3 days as an Easy run, and the watch agrees.
+
+## Swiping Today's week strip
+
+On Jas's phone, the Duo outer and inner screens included (not checked in the Simulator).
+
+1. [ ] **Swipe.** On an active plan, Today opens on this week and the days swipe smoothly a week at a time, both ways; the bell above stays put, the week number and ring follow, and the days stay clear of the time badge.
+2. [ ] **Tap a day.** Next Monday shows its run, strength day or rest below; tapping the card opens its page, and Back returns to that Monday. Back to today returns to this week.
+3. [ ] **Fold.** Folding or unfolding on another week stays on that week.
+4. [ ] **Header.** The week label is centred, clear of the time badge, and a tap opens the week showing in Plan. The bell opens the check-in ("You're on track" when none is due).
