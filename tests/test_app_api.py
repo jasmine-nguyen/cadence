@@ -1479,6 +1479,32 @@ def test_today_and_plan_give_the_same_week_strip_dots_and_ring_for_every_kind_of
         assert (last_ring, next_ring) == ((0, 0), (0, 1)), case
 
 
+def test_today_and_plan_agree_on_todays_dot_a_done_strength_day_and_a_strength_day_after_a_skipped_run(
+    backend_db, monkeypatch
+):
+    # Wed 25 Nov in Melbourne, week 2 of a plan from Mon 16 Nov.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([
+        plan_row(plan_id, sub, weeks_total=3),
+        strength_workout_row(sub, plan_id, day="2026-11-23", status="done"),  # done strength only
+        workout_row(sub, None, day="2026-11-24", status="done", title="Run", actual_duration_s=900),  # done one-off
+        workout_row(sub, plan_id, day="2026-11-25", planned_duration_s=1800),  # today, still to run
+        # A skipped run gives no dot, so the day's planned strength decides it.
+        workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
+        strength_workout_row(sub, plan_id, day="2026-11-26", focus="upper_core", title="Upper body and core"),
+    ])
+    expected = {"2026-11-23": "done", "2026-11-24": "done", "2026-11-25": "today", "2026-11-26": "scheduled",
+                "2026-11-27": None, "2026-11-28": None, "2026-11-29": None}
+    [week] = [w for w in _plan(database, sub)["weeks"] if w["number"] == 2]
+    today = _today(database, sub)
+    assert {d["date"]: d["dot"] for d in today["strip"]} == expected
+    assert {d["date"]: d["dot"] for d in week["days"]} == expected
+    assert (week["workoutsDone"], week["workoutsTotal"]) == (today["week"]["workoutsDone"],
+                                                           today["week"]["workoutsTotal"]) == (0, 2)
+
+
 def test_the_plan_reply_keeps_a_skipped_run_skipped_and_a_missed_run_missed(backend_db, monkeypatch):
     # 10:00 on Wed 18 Nov in Melbourne: Mon 16 was missed, Tue 17 she skipped as too busy.
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))
