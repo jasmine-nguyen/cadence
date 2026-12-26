@@ -1044,12 +1044,15 @@ def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_l
     assert capsys.readouterr().out.splitlines() == ["reminder: sent 1", "reminder: not due"]
 
     failures = [
-        # (Expo's reply, the error class logged, whether the token is forgotten)
-        ({"data": {"status": "error", "details": {"error": "DeviceNotRegistered"}}}, "DeviceNotRegistered", True),
+        # (Expo's reply, the reason logged, whether the token is forgotten)
+        ({"data": {"status": "error", "details": {"error": "DeviceNotRegistered"}}},
+         "DeviceNotRegistered: Expo push: device not registered", True),
         ({"errors": [{"code": "DeviceNotRegistered", "message": f"{token} is not registered"}]},
-         "DeviceNotRegistered", True),
-        ({"data": {"status": "error", "message": f"{token} rate limited"}}, "PushError", False),
-        (urllib.error.URLError("down"), "PushError", False),
+         "DeviceNotRegistered: Expo push: device not registered", True),
+        ({"data": {"status": "error", "message": f"{token} rate limited",
+                   "details": {"error": "MessageRateExceeded"}}},
+         "PushError: Expo push failed: HTTP 200, MessageRateExceeded", False),
+        (urllib.error.URLError("down"), "PushError: Expo push unreachable", False),
     ]
     for reply, logged, forgotten in failures:
         database.execute("UPDATE users SET reminder_sent_on = NULL WHERE id = ?", (user_id,))
@@ -1086,7 +1089,8 @@ def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id
     out, err = capsys.readouterr()
     assert sorted(payload["to"] for _, payload in posted) == sorted(tokens.values())
     assert (out.splitlines(), err.splitlines()) == (
-        ["reminder: sent 1"], [f"reminder: failed [{dead_user[:8]}] (DeviceNotRegistered)"])
+        ["reminder: sent 1"],
+        [f"reminder: failed [{dead_user[:8]}] (DeviceNotRegistered: Expo push: device not registered)"])
 
 
 def test_api_handler_lifts_the_limits_only_for_the_secrets_exempt_list_in_any_case(backend_db, monkeypatch):
