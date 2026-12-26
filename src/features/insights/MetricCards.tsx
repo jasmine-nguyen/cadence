@@ -230,7 +230,7 @@ export function BenchmarkCard({ data }: { data: { value: string; delta: string; 
         </Text>
       </View>
       <View style={styles.benchRow}>
-        <Text variant="cardTitleLarge" weight="700">
+        <Text variant="cardTitleLarge" weight="700" style={styles.benchValue}>
           {data.value}
         </Text>
         <Delta label={data.delta} direction={data.direction} />
@@ -364,6 +364,7 @@ const styles = StyleSheet.create({
   recoveryValue: { fontSize: 18, marginTop: 3 },
   hair: { width: 1, alignSelf: 'stretch', backgroundColor: colors.stroke },
 
+  benchValue: { fontSize: 26 },
   benchRow: {
     flexDirection: 'row',
     alignItems: 'baseline',

@@ -233,7 +233,8 @@ export function ErrorWorkoutCard({ workout }: { workout: TodayCard | null }) {
   );
 }
 
-/** Today · Completed — "NICE WORK" briefing with feedback prompt; Summary shows only with `onSummary` (a real run). */
+/** Today · Completed — "NICE WORK" briefing. The feedback prompt shows only with `onFeedback` (not rated yet), Summary only
+ * with `onSummary` (a real run); Summary alone fills the row. */
 export function NiceWorkCard({
   briefing,
   onFeedback,
@@ -250,14 +251,17 @@ export function NiceWorkCard({
         {briefing}
       </Text>
       <View style={styles.niceActions}>
-        <Button
-          label="How did it feel?"
-          onPress={onFeedback}
-          style={styles.feelBtn}
-          full={false}
-        />
+        {onFeedback ? (
+          <Button label="How did it feel?" onPress={onFeedback} style={styles.feelBtn} full={false} />
+        ) : null}
         {onSummary ? (
-          <Button label="Summary" variant="secondary" full={false} onPress={onSummary} style={styles.summaryBtn} />
+          <Button
+            label="Summary"
+            variant="secondary"
+            full={false}
+            onPress={onSummary}
+            style={onFeedback ? styles.summaryBtn : styles.feelBtn}
+          />
         ) : null}
       </View>
     </View>

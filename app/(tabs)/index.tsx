@@ -337,11 +337,15 @@ export default function Today() {
                 <>
                   <NiceWorkCard
                     briefing={view.briefing}
-                    onFeedback={() =>
-                      // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
-                      real && today?.state === 'completed'
-                        ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
-                        : router.push('/feedback')
+                    // Asked once: after that her rating is changed from Summary (the run's Activity page).
+                    onFeedback={
+                      view.rated
+                        ? undefined
+                        : () =>
+                            // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
+                            real && today?.state === 'completed'
+                              ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
+                              : router.push('/feedback')
                     }
                     // Only a real done run has an Activity page (same id); the seeded preview shows no Summary.
                     onSummary={

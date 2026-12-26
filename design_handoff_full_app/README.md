@@ -86,7 +86,7 @@ System font stack (`-apple-system, system-ui, "SF Pro Text"`) → on RN use **Sa
 | Screen title (H1) | 28–30 / 700 / 1.1–1.15 |
 | Header/nav title | 20–24 / 700 |
 | Section title (H2) | 22–23 / 700 |
-| Card title | 26 / 700 (workout), 15–19 / 600–700 (list/card) |
+| Card title | 20 / 700 (workout), 15–19 / 600–700 (list/card) |
 | Big stat number | 18–30 / 700 |
 | Body | 15 / 400 / 1.5 |
 | Secondary/meta | 12–14 / 400 |

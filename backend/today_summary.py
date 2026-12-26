@@ -149,12 +149,15 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         today_rows = by_day[today] + ad_hoc_by_day[today]
         row = next(row for row in today_rows if row["id"] == workout["id"])
         reply["result"] = _result(row)
+        # The rating only: the note may hold health details.
+        rated = database.execute(
+            "SELECT felt FROM feedback WHERE workout_id = ? AND user_id = ?", (row["id"], user_id))
+        felt = rated[0]["felt"] if rated else None
+        if felt:
+            reply["result"]["felt"] = felt  # the app stops asking how it felt
         if not workout.get("adHoc"):  # an added run has no plan minutes to compare: the app's neutral line covers it
-            # The rating only: the note may hold health details.
-            felt = database.execute(
-                "SELECT felt FROM feedback WHERE workout_id = ? AND user_id = ?", (row["id"], user_id))
             reply["result"]["coachMessage"] = post_run_message(
-                row, felt[0]["felt"] if felt else None, next_planned_workout(database, user_id, today), units, today)
+                row, felt, next_planned_workout(database, user_id, today), units, today)
     if paused:
         reply["paused"] = _paused(database, user_id, plan, today)
     else:
