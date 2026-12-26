@@ -54,7 +54,7 @@ resource "aws_cognito_user_pool_client" "app" {
   prevent_user_existence_errors = "ENABLED"
 }
 
-# --- API Lambda: its own logs, read the one secret -----------------------------------
+# --- API Lambda: its own logs, read the one parameter ---
 
 resource "aws_cloudwatch_log_group" "api" {
   name              = "/aws/lambda/${local.api_name}"
@@ -73,8 +73,8 @@ data "aws_iam_policy_document" "api" {
   }
 
   statement {
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.cadence.arn]
+    actions   = ["ssm:GetParameter"]
+    resources = [local.secret_parameter_arn]
   }
 
   # Start the plan build (plan_generation.tf) and nothing else.
@@ -103,7 +103,7 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID            = aws_secretsmanager_secret.cadence.arn
+      CADENCE_AWS_SECRET_ID            = local.secret_parameter_name
       CADENCE_PLAN_GENERATION_FUNCTION = aws_lambda_function.plan_generation.function_name
       PYTHON_KEYRING_BACKEND           = "keyring.backends.null.Keyring"
     }

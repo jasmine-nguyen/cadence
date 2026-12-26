@@ -178,7 +178,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Daily reminder (CAD-18)
 
-Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone. Add an Expo access token to `cadence/prod` as `EXPO_ACCESS_TOKEN` too (Expo → Account settings → Access tokens): without it Expo refuses each push (`UNAUTHORIZED`).
+Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone. Add an Expo access token to `/cadence/prod` as `EXPO_ACCESS_TOKEN` too (Expo → Account settings → Access tokens): without it Expo refuses each push (`UNAUTHORIZED`).
 
 1. [ ] **Turn it on.** Settings → Daily reminder on: iOS asks to allow notifications. Allow.
 2. [ ] **It arrives.** On a day with a planned run, at 6 PM (Melbourne) or within 15 minutes after: "Easy run · 30 min" (the run's name and minutes) with "Tap for why today". No WHY TODAY text or anything about your health in it.
@@ -191,7 +191,7 @@ Notifications are a native add-on: test on a new TestFlight build. Before buildi
 
 ## Speediance reads and dry-run push (CAD-28)
 
-On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_SECRET_ID=cadence/prod`, as in CAD-111's copy), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. Put her Cognito user id (`sub`) in place of `<her user id>`: there's more than one user now.
+On the Mac, from the main checkout, with the Turso keys and `CADENCE_CREDS_KEY` in its `.env` (or the commands prefixed with `CADENCE_AWS_SECRET_ID=/cadence/prod`, as in CAD-111's copy), with the pinned `speediance-cli` on PATH. No cost, and nothing reaches the machine. Put her Cognito user id (`sub`) in place of `<her user id>`: there's more than one user now.
 
 1. [ ] **Catalogue and workouts.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); print(len(s.get_library(k))); print(len(s.get_workouts(k, 7)))"` prints about 914, then the number of strength sessions in the last 7 days. No `library.json` appears in the checkout.
 2. [ ] **Dry-run push.** `.venv/bin/python -c "from backend import account_logins, db, secrets, speediance_client as s; c=secrets.get_secrets(); d=db.connect(c); k=account_logins.user_credentials(d, c, '<her user id>'); p={'name':'Cadence · Test','exercises':[{'id':<an id from the catalogue>,'title':'Test','sets':[{'reps':10,'weight':5,'mode':1,'rest':60}]}]}; print(sorted(s.push_plan(k, p, dry_run=True)))"` prints only the payload's keys, and no workout shows up in the Speediance app.
@@ -320,7 +320,7 @@ https://github.com/jasmine-nguyen/cadence/pull/115
 https://github.com/jasmine-nguyen/cadence/pull/117
 
 1. [ ] **Logged.** In a real outage (or with Turso access briefly broken), open any app screen → cadence-api logs show one `api: server unavailable (TursoError)` line (or SecretsError / OperationalError), with no SQL, URL or token.
-2. [ ] **Token change.** After a new Turso token is saved in `cadence/prod`, open the app → at most the first request fails; the next loads normally with no redeploy.
+2. [ ] **Token change.** After a new Turso token is saved in `/cadence/prod`, open the app → at most the first request fails; the next loads normally with no redeploy.
 
 ## Copied code and dead buttons removed (CAD-108)
 
@@ -387,10 +387,10 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 
 ## Each person's COROS and Speediance logins (CAD-111)
 
-1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
-2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (only while the secret holds only her logins; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
+1. [ ] **Before release.** Make a key (`backend/README.md` → Stored COROS and Speediance logins) and add it to `/cadence/prod` as `CADENCE_CREDS_KEY`, and to `.env`.
+2. [ ] **Right after release, before 10 pm.** `CADENCE_AWS_SECRET_ID=/cadence/prod .venv/bin/python -m backend.account_logins copy-from-secret --user-id <her user id>` (only while the secret holds only her logins; see the warnings in `backend/README.md` → Stored COROS and Speediance logins) → prints `coros: copied` and `speediance: copied`, nothing else. Without it that night fails with `COROS credentials missing` and the alarm email.
 3. [ ] **Next morning.** The night ran normally (log ends `nightly run [xxxxxxxx]: ok · …`, `xxxxxxxx` the first 8 characters of her user id), runs on the watch and tomorrow's strength workout on the GM2 as usual.
-4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
+4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `/cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
 5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.
 7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 3 says Continue and opens "Step 4 of 4 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
@@ -424,7 +424,7 @@ Sign up in the app, or with `aws cognito-idp sign-up --client-id <user_pool_clie
 6. [ ] **Cold sign-up is fast.** The `cadence-sign-up` logs show only `sign-up: allowed`, and a cold sign-up is well under 5 s (Cognito's limit).
 7. [ ] **Already registered.** Sign up with Jas's email → Cognito answers `UsernameExistsException` (not a pretend success).
 7b. [ ] **Password rules** (from CAD-110). `aws cognito-idp describe-user-pool --user-pool-id <user_pool_id>` → the password policy is at least 10 characters with no other required character types (or note what else it demands, for the app's rules line).
-7c. [ ] **Old key** (from CAD-110). Remove the old `CADENCE_API_ALLOWED_EMAIL` key from `cadence/prod` if it's still there.
+7c. [ ] **Old key** (from CAD-110). Remove the old `CADENCE_API_ALLOWED_EMAIL` key from `/cadence/prod` if it's still there.
 8. [ ] **Clean up right after, before 22:00:** delete the throwaway Cognito user (`admin-delete-user`). Then choose on purpose: delete its `coach_usage` rows, then its `users` row (that order: usage rows point at the user; it starts fresh if signed up again) or keep them (its usage stays counted; the README's "Removing someone").
 9. [ ] **Decision records (outside the repo):** in Jas's Obsidian vault (`projects/cadence/adr/`), note that sign-up is open, `CADENCE_INVITED_EMAILS` now means exempt from the usage limits, and removing someone means disabling their Cognito user.
 

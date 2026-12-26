@@ -10,7 +10,7 @@ resource "aws_cloudwatch_log_group" "reminder" {
   retention_in_days = 30
 }
 
-# --- Role: its own logs, read the one secret (Turso and Expo are reached over HTTPS) ---
+# --- Role: its own logs, read the one parameter (Turso and Expo are reached over HTTPS) ---
 
 resource "aws_iam_role" "reminder" {
   name               = local.reminder_name
@@ -24,8 +24,8 @@ data "aws_iam_policy_document" "reminder" {
   }
 
   statement {
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.cadence.arn]
+    actions   = ["ssm:GetParameter"]
+    resources = [local.secret_parameter_arn]
   }
 }
 
@@ -50,7 +50,7 @@ resource "aws_lambda_function" "reminder" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID  = aws_secretsmanager_secret.cadence.arn
+      CADENCE_AWS_SECRET_ID  = local.secret_parameter_name
       PYTHON_KEYRING_BACKEND = "keyring.backends.null.Keyring"
     }
   }

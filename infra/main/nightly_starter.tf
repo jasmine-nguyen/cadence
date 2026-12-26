@@ -10,7 +10,7 @@ resource "aws_cloudwatch_log_group" "nightly_starter" {
   retention_in_days = 30
 }
 
-# --- Role: its own logs, read the one secret (Turso is reached over HTTPS), start the nightly Lambda ---
+# --- Role: its own logs, read the one parameter (Turso is reached over HTTPS), start the nightly Lambda ---
 
 resource "aws_iam_role" "nightly_starter" {
   name               = local.nightly_starter_name
@@ -24,8 +24,8 @@ data "aws_iam_policy_document" "nightly_starter" {
   }
 
   statement {
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.cadence.arn]
+    actions   = ["ssm:GetParameter"]
+    resources = [local.secret_parameter_arn]
   }
 
   statement {
@@ -55,7 +55,7 @@ resource "aws_lambda_function" "nightly_starter" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID    = aws_secretsmanager_secret.cadence.arn
+      CADENCE_AWS_SECRET_ID    = local.secret_parameter_name
       CADENCE_NIGHTLY_FUNCTION = aws_lambda_function.nightly.function_name
     }
   }
