@@ -178,7 +178,7 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
 
 ## Daily reminder (CAD-18)
 
-Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone.
+Notifications are a native add-on: test on a new TestFlight build. Before building it, upload Apple's push key once with `eas credentials` (iOS → Push Notifications → set up a new key), so Expo can reach the phone. Add an Expo access token to `cadence/prod` as `EXPO_ACCESS_TOKEN` too (Expo → Account settings → Access tokens): without it Expo refuses each push (`UNAUTHORIZED`).
 
 1. [ ] **Turn it on.** Settings → Daily reminder on: iOS asks to allow notifications. Allow.
 2. [ ] **It arrives.** On a day with a planned run, at 6 PM (Melbourne) or within 15 minutes after: "Easy run · 30 min" (the run's name and minutes) with "Tap for why today". No WHY TODAY text or anything about your health in it.

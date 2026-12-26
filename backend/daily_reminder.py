@@ -13,6 +13,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 from backend import db
 from backend.db import Database
@@ -23,6 +24,7 @@ REMINDER_BODY = "Tap for why today"
 WINDOW = timedelta(minutes=15)  # the schedule's period: each reminder time falls in exactly one run's window
 EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send"
 EXPO_TIMEOUT_SECONDS = 10
+EXPO_ACCESS_TOKEN_KEY = "EXPO_ACCESS_TOKEN"
 
 Send = Callable[[str, str, str], None]  # (token, title, body)
 
@@ -109,13 +111,14 @@ def _error_codes(reply: dict) -> list[str]:
     return [code for code in codes if isinstance(code, str) and _ERROR_CODE.fullmatch(code)]
 
 
-def send_expo_push(token: str, title: str, body: str) -> None:
-    """One push through Expo's push service; tapping it opens Today. Raises PushError (fixed text) when refused."""
+def send_expo_push(token: str, title: str, body: str, access_token: str = "") -> None:
+    """One push through Expo's push service; tapping it opens Today. Raises PushError (fixed text) when refused.
+    `access_token` proves the push is ours: without it Expo answers UNAUTHORIZED once enhanced push security is on."""
     payload = {"to": token, "title": title, "body": body, "sound": "default", "data": {"screen": "today"}}
-    request = urllib.request.Request(
-        EXPO_PUSH_URL, data=json.dumps(payload).encode(), method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-    )
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+    request = urllib.request.Request(EXPO_PUSH_URL, data=json.dumps(payload).encode(), method="POST", headers=headers)
     try:
         with _opener.open(request, timeout=EXPO_TIMEOUT_SECONDS) as response:
             raw = response.read()
@@ -149,11 +152,13 @@ class ReminderTick:
     failed: list[tuple[str, str]]
 
 
-def send_reminders_now(secrets: dict[str, str], now: datetime | None = None, send: Send = send_expo_push) -> ReminderTick:
-    """Send every person's reminder that's due at `now` (default: the current time), each at their own time.
+def send_reminders_now(secrets: dict[str, str], now: datetime | None = None, send: Send | None = None) -> ReminderTick:
+    """Send every person's reminder that's due at `now` (default: the current time), each at their own time, through
+    `send` (default: Expo, with the secret's access token).
     One person's failure is recorded and the others still go; a dead token is forgotten (`send_due_reminder`)."""
     database = db.connect(secrets)
     now = now or datetime.now(timezone.utc)
+    send = send or partial(send_expo_push, access_token=secrets.get(EXPO_ACCESS_TOKEN_KEY, "").strip())
     rows = database.execute("SELECT id FROM users WHERE reminder_on = 1 AND reminder_time IS NOT NULL"
                             " AND EXISTS (SELECT 1 FROM push_tokens WHERE user_id = users.id) ORDER BY id")
     tick = ReminderTick(sent=0, failed=[])

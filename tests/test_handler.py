@@ -996,15 +996,15 @@ def _seed_due_reminder(database, token):
     return user_id
 
 
-def _install_reminder_tick(monkeypatch, database, replies):
+def _install_reminder_tick(monkeypatch, database, replies, secret=None, authorizations=None):
     """The reminder Lambda's world at 18:05 Melbourne on 2026-12-03: the secret, `database` and a fake Expo.
     `replies` is a list (each push takes the next; an Exception is raised) or a function of the pushed payload.
-    Returns the (url, payload) list of pushes."""
+    Returns the (url, payload) list of pushes; each push's Authorization header is added to `authorizations`."""
     import io
 
     from backend import daily_reminder
 
-    _install_api_secret(monkeypatch, {})
+    _install_api_secret(monkeypatch, secret or {})
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     monkeypatch.setattr(daily_reminder, "datetime", frozen_datetime(datetime(2026, 12, 3, 7, 5, tzinfo=timezone.utc)))
     posted = []
@@ -1013,6 +1013,8 @@ def _install_reminder_tick(monkeypatch, database, replies):
         def open(self, request, timeout):
             payload = json.loads(request.data)
             posted.append((request.full_url, payload))
+            if authorizations is not None:
+                authorizations.append(request.get_header("Authorization"))
             reply = replies(payload) if callable(replies) else replies.pop(0)
             if isinstance(reply, Exception):
                 raise reply
@@ -1066,6 +1068,28 @@ def test_the_reminder_lambda_sends_through_expo_once_and_on_failure_logs_fixed_l
         [row] = database.execute("SELECT reminder_sent_on FROM users WHERE id = ?", (user_id,))
         assert (push_tokens(database, user_id), row["reminder_sent_on"]) == ([] if forgotten else [token],
                                                                              "2026-12-03"), logged
+
+
+@pytest.mark.parametrize("secret, header", [
+    ({"EXPO_ACCESS_TOKEN": "expo-secret\n"}, "Bearer expo-secret"),  # pasted with a line end
+    ({}, None),
+])
+def test_the_reminder_sends_the_secrets_expo_access_token_and_never_logs_it(
+    backend_db, monkeypatch, capsys, secret, header
+):
+    from backend.handler import reminder_handler
+
+    _seed_due_reminder(backend_db[0], "ExponentPushToken[phone]")
+    authorizations = []
+    _install_reminder_tick(monkeypatch, backend_db[0], [{"errors": [{"code": "UNAUTHORIZED"}]}],
+                           secret=secret, authorizations=authorizations)
+
+    with pytest.raises(RuntimeError, match="^reminder failed$"):
+        reminder_handler({"source": "schedule"}, None)
+
+    out, err = capsys.readouterr()
+    assert authorizations == [header]
+    assert "UNAUTHORIZED" in err and "expo-secret" not in out + err
 
 
 def test_a_reminder_tick_with_one_push_sent_and_one_failed_logs_both_by_short_id_and_fails_after(
