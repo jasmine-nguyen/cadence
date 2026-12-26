@@ -7,6 +7,8 @@ import { TodayView, weekFill } from './todayView';
 export interface StripWeek {
   /** ISO date of its Monday: the page's key. */
   monday: string;
+  /** The plan week's number, to open it in Plan. */
+  number: number;
   /** "Week 2/10". */
   label: string;
   /** Week ring fill, 0–1. */
@@ -20,7 +22,7 @@ export interface StripWeek {
  * by the server's one rule; an older server without them gives no dots and an empty ring.
  */
 export function stripWeeks(
-  view: Pick<TodayView, 'strip' | 'weekLabel' | 'progress'>,
+  view: Pick<TodayView, 'strip' | 'weekNumber' | 'weekLabel' | 'progress'>,
   plan: PlanReply,
   today: string,
 ): StripWeek[] {
@@ -33,6 +35,7 @@ export function stripWeeks(
       const byDate = new Map(week.days.map((day) => [day.date, day]));
       return {
         monday,
+        number: week.number,
         label: `Week ${week.number}/${plan.weeks.length}`,
         progress: weekFill({ workoutsDone: week.workoutsDone ?? 0, workoutsTotal: week.workoutsTotal ?? 0 }),
         days: isoDaysBetween(monday, addIsoDays(monday, 6)).map((iso) => ({
@@ -41,6 +44,12 @@ export function stripWeeks(
         })),
       };
     });
-  const thisWeek = { monday: thisMonday, label: view.weekLabel, progress: view.progress, days: view.strip };
+  const thisWeek = {
+    monday: thisMonday,
+    number: view.weekNumber,
+    label: view.weekLabel,
+    progress: view.progress,
+    days: view.strip,
+  };
   return [...others, thisWeek].sort((a, b) => (a.monday < b.monday ? -1 : 1));
 }

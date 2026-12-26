@@ -286,8 +286,8 @@ def reminder_handler(event, context):
     except Exception as error:
         print(f"reminder: failed ({type(error).__name__})", file=sys.stderr)
         raise RuntimeError("reminder failed") from None
-    for user_id, error_type in tick.failed:
-        print(f"reminder: failed [{short_user_id(user_id)}] ({error_type})", file=sys.stderr)
+    for user_id, reason in tick.failed:
+        print(f"reminder: failed [{short_user_id(user_id)}] ({reason})", file=sys.stderr)
     if tick.sent:
         print(f"reminder: sent {tick.sent}")
     elif not tick.failed:

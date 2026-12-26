@@ -280,7 +280,8 @@ returns a `dict[str, str]`:
 The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
 `CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
 (people exempt from the usage limits: comma-separated emails, any case; empty or missing means nobody), `CADENCE_CREDS_KEY` (encrypts the stored
-logins, below) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
+logins, below), `EXPO_ACCESS_TOKEN` (sent with each reminder push; without it Expo refuses them with
+`UNAUTHORIZED` while enhanced push security is on) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
 `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
 `SPEEDIANCE_REGION` are read only by `copy-from-secret`, which stores them in the database; no
 sign-in uses them. Terraform creates it empty; set the value yourself:

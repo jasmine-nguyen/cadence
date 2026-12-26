@@ -5,7 +5,7 @@ import { restDay, runDay, type ReplyDay } from '@/test-support/planReply';
 type Counts = { workoutsDone?: number; workoutsTotal?: number };
 const plan = (...weeks: [ReplyDay[], Counts][]) =>
   ({ weeks: weeks.map(([days, counts], i) => ({ number: i + 1, days, ...counts })) }) as unknown as PlanReply;
-const view = { strip: [], weekLabel: 'Week 1/2', progress: 0 };
+const view = { strip: [], weekNumber: 1, weekLabel: 'Week 1/2', progress: 0 };
 
 test("shows another week's dots and ring exactly as the server sent them", () => {
   // The server's dots, even where the day's own status would suggest another (its rule decides, not the app's).

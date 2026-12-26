@@ -16,7 +16,6 @@ export {
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  User,
   Bell,
   Cloud,
   CloudLightning,

@@ -91,6 +91,17 @@ describe("Today screen's header on a finished day", () => {
   });
 });
 
+it.each([
+  ['planned', { ...completedReply(1, 4), state: 'planned' }, 'Week 2/8', '2'],
+  ['completed', completedReply(1, 4), 'Week 2/8', '2'],
+  ['finished', completedReply(1, 4), 'Week 4/4', '4'], // the seed preview: the plan's last week
+])('opens the week in Plan from the week label when Today is %s', (todayState, reply, label, week) => {
+  mockNavigate.mockClear();
+  const tree = renderTodayScreen(reply as TodayReply, { todayState });
+  act(() => pressableLabelled(tree.root, `${label}, open in your plan`).props.onPress());
+  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week } });
+});
+
 describe("Today screen's Nice work card on a finished day", () => {
   it("opens the done run's Activity page from Summary", () => {
     mockPush.mockClear();
@@ -272,6 +283,14 @@ describe("Today screen's week strip", () => {
     act(() => buttonsLabelled(tree, 'Back to today')[0].props.onPress());
     expect(textIn(tree.root)).toContain("Today's workout");
     expect(textIn(tree.root)).toContain('Week 1/2');
+  });
+
+  it('opens the week she swiped to in Plan from the week label', () => {
+    mockNavigate.mockClear();
+    const tree = renderStrip();
+    swipeTo(tree, 1);
+    act(() => pressableLabelled(tree.root, 'Week 2/2, open in your plan').props.onPress());
+    expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week: '2' } });
   });
 
   it('ignores a scroll that is not her swipe, and a day before the plan starts', () => {
