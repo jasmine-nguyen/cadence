@@ -34,10 +34,10 @@ export const type = {
     fontSize: 22,
     fontWeight: '700',
   },
-  /** Workout card title */
+  /** Workout card title: under h2, as it sits below a section title */
   cardTitleLarge: {
     fontFamily: systemFont,
-    fontSize: 26,
+    fontSize: 20,
     fontWeight: '700',
   },
   /** List / small card title */

@@ -679,9 +679,13 @@ def test_today_completed_line_names_the_next_live_session_and_follows_a_changed_
         ]
     )
 
-    before = _today(database, sub)["result"]["coachMessage"]
+    unrated = _today(database, sub)["result"]
     database.batch([feedback_row(sub, done_id, "hard")])
-    after = _today(database, sub)["result"]["coachMessage"]
+    rated = _today(database, sub)["result"]
+    before, after = unrated["coachMessage"], rated["coachMessage"]
+
+    # The app asks how it felt only while there's no rating.
+    assert "felt" not in unrated and rated["felt"] == "hard"
 
     assert "3.00 km" in before and "10:00 /km" in before and "/mi" not in before
     assert before.endswith("Rest tomorrow, then Long run on Friday."), before

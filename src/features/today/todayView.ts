@@ -24,6 +24,8 @@ export interface TodayView {
   result: { distance: string; time: string; pace: string } | null;
   /** The "Nice work" line after a done run. */
   briefing: string;
+  /** She already said how today's done run felt: the Nice work card stops asking. */
+  rated: boolean;
   /** The missed-runs check-in is due: the bell shows a badge. */
   checkInDue: boolean;
   /** Show the "ease the plan?" card. */
@@ -132,6 +134,7 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
     strength: reply.strength ? strengthFromReply(reply.strength) : null,
     result: reply.state === 'completed' ? resultFromReply(reply.result, units) : null,
     briefing: (reply.state === 'completed' && reply.result.coachMessage) || DONE_BRIEFING,
+    rated: reply.state === 'completed' && !!reply.result.felt,
     paused: reply.state === 'paused' ? pausedFromReply(reply.paused) : null,
     checkInDue: reply.state !== 'paused' && !!reply.checkIn?.due,
     easeOffer: reply.state !== 'paused' && reply.easeOffer,
@@ -175,6 +178,7 @@ export function todayViewFromSeed(state: TodayState): TodayView {
     strength: null,
     result: { distance: seedResult.distance, time: seedResult.time, pace: seedResult.pace },
     briefing: seedResult.briefing,
+    rated: false,
     paused: {
       pausedOn: '15 Jul',
       week: seedPlan.currentWeek,

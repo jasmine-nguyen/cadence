@@ -285,6 +285,8 @@ export interface TodayResult {
   durationS: number | null;
   /** Missing without a distance (e.g. an indoor run). */
   avgPaceSPerKm?: number;
+  /** Her rating; missing until she gives one, and on older servers. */
+  felt?: FeltRating;
   /** The coach's line after this run, in her units. Missing on older servers. */
   coachMessage?: string;
 }

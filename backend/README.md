@@ -854,7 +854,8 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   entry saved missed), else the plan's missed one, else an added run still planned (`adHoc`).
   `why` is `why_today`, else the linked adjustment's reason. Null on a rest day. Strip dots count runs outside the plan; `week`'s totals don't.
 - Today's run done: `state` is `completed` and `result` = `{distanceKm, durationS,
-  avgPaceSPerKm, coachMessage}` from what COROS recorded (no pace without a distance).
+  avgPaceSPerKm, felt, coachMessage}` from what COROS recorded (no pace without a distance).
+  `felt` is her rating, left out until she gives one; once there, Today hides "How did it feel?".
   `coachMessage` is the "Nice work" line (`backend/post_run_message.py`): two plain-code
   sentences in `users.units`, from her actuals vs planned minutes, her rating (never the note)
   and the next planned session. Built on each load, nothing stored, no Claude.

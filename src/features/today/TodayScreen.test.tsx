@@ -113,6 +113,17 @@ describe("Today screen's Nice work card on a finished day", () => {
     expect(mockPush).toHaveBeenCalledWith('/activity/run-42');
   });
 
+  it('asks how it felt until she has rated the run, then keeps only Summary', () => {
+    const tree = renderTodayScreen(completedReply(4, 4));
+    expect(buttonsLabelled(tree, 'How did it feel?')).toHaveLength(1);
+
+    const reply = completedReply(4, 4);
+    mockStore = { ...mockStore, today: { ...reply, result: { ...reply.result, felt: 'just_right' } } };
+    act(() => tree.update(<Today />));
+    expect(buttonsLabelled(tree, 'How did it feel?')).toHaveLength(0);
+    expect(buttonsLabelled(tree, 'Summary')).toHaveLength(1);
+  });
+
   it('shows no Summary on the seeded preview, which has no run to open', () => {
     // [A2] The dev switcher previews "completed" while the server's day is still planned: seed data, no real run.
     const tree = renderTodayScreen(completedReply(4, 4));
