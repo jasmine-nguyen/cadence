@@ -283,6 +283,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
         "runDaysPerWeek": plan["days_per_week"],
         "strengthDaysPerWeek": plan["strength_days_per_week"],
         "strengthSessionMinutes": plan["strength_session_minutes"],
+        "strengthGoal": plan["strength_goal"],  # running | tone; plans made before it: running
         "progression": plan["progression"],  # habit | balanced | goal_date; plans made before it: balanced
         "maxRunMin": plan["max_run_min"],  # null: no cap
         "totals": {

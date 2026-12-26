@@ -12,6 +12,7 @@ import { estimateWithoutDate, goalDateInRange } from '@/features/onboarding/goal
 import { isoDate } from '@/state/dates';
 import { DEFAULT_PROGRESSION } from '@/state/planProgression';
 import { useStore } from '@/state/store';
+import { DEFAULT_STRENGTH_GOAL } from '@/state/strengthGoal';
 import type { OnboardingState } from '@/state/types';
 import { RUNS_ON_THEIR_WAY } from '@/state/watchSync';
 import { DEFAULT_STRENGTH_SESSION_MINUTES } from '@/state/weeklySplit';
@@ -24,8 +25,9 @@ const STEPS: PlanGenerationStep[] = ['analysing', 'paces', 'scheduling', 'syncin
  * Her answers as `POST /plan/generate`'s body. Blank numbers stay undefined, so JSON leaves them out (heart rate:
  * both or neither);
  * "3+" is already 3. Her goal date (null: the goal's default length); the strength days she chose (0 if unset) and
- * their session length (30 min if unset); `runsOnly` (no Speediance login) sends 0 strength days but keeps her choice
- * in the store, so connecting Speediance later in onboarding brings it back; her start day (today until step 3's
+ * their session length (30 min if unset) and goal (support running if unset); `runsOnly` (no
+ * Speediance login) sends 0 strength days but keeps her choice in the store, so connecting
+ * Speediance later in onboarding brings it back; her start day (today until step 3's
  * estimate sets one, so the server starts on the earliest day; null is older apps' first-Monday rule); `replacePlan`
  * only when started from Plan's New plan. Also `POST /plan/estimate`'s body.
  */
@@ -52,6 +54,7 @@ export function planGenerationRequest(onboarding: OnboardingState, runsOnly = fa
       runDays: goal.runDaysPerWeek,
       strengthDays: runsOnly ? 0 : goal.strengthDaysPerWeek ?? 0,
       strengthSessionMinutes: goal.strengthSessionMinutes ?? DEFAULT_STRENGTH_SESSION_MINUTES,
+      strengthGoal: goal.strengthGoal ?? DEFAULT_STRENGTH_GOAL,
       progression: goal.progression ?? DEFAULT_PROGRESSION,
       maxRunMin: goal.maxRunMin ?? null,
       targetDate: goal.targetDate ?? null,

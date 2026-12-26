@@ -247,7 +247,10 @@ back once. The session must fit the plan's length (`plans.strength_session_minut
 picked in onboarding; older plans 30), estimated in plain code (`estimate_strength_seconds`: 45 s
 set-up per exercise, plus 4 s a rep and each set's rest): at most the length, and at least
 three-quarters of it unless eased. Each strength day records the length its workout was written for
-(`strength_workouts.session_minutes`), and a new day copies only a workout of the plan's length. The workout is named
+(`strength_workouts.session_minutes`), and a new day copies only a workout of the plan's length. Her
+strength goal (`plans.strength_goal`: `running` or `tone`, migration 0036; older plans `running`) shapes the session:
+`tone` asks for 10–15 reps over several muscles and holds each muscle to 4 sets a session (`TONE_SETS_PER_MUSCLE`,
+checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
 on those days (`strength_workouts.plan_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
@@ -257,7 +260,7 @@ the machine the night before (see "Nightly push to the GM2"). Print a sample to 
 .venv/bin/python -m backend.strength_generation --user-id <user id> --focus upper_core --speediance-dry-run
 ```
 
-`--minutes 20|30|45` sets the session's length (default 30). `--ease-off` forces an eased session. `--speediance-dry-run` passes it through
+`--minutes 20|30|45` sets the session's length (default 30) and `--goal running|tone` her strength goal (default running). `--ease-off` forces an eased session. `--speediance-dry-run` passes it through
 `speediance-cli push --dry-run` (creates nothing) and prints only whether the tool accepted it.
 
 ## Import gotcha
@@ -315,7 +318,7 @@ fails with `COROS credentials missing`.
    `.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
    Losing it makes every stored login unreadable (connect them again).
 2. Each person connects (or fixes) their logins in the app: Settings → Connected accounts, or onboarding
-   step 4. The save signs in live and refuses a login that doesn't work or that another person uses.
+   step 5. The save signs in live and refuses a login that doesn't work or that another person uses.
    COROS is required; Speediance only for strength days (without it a plan is runs only, and the build and
    the strength-days change refuse strength days).
 3. Keep `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and

@@ -232,7 +232,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 
 ## Strength days in new plans (CAD-30)
 
-1. [ ] **Setup step 3.** Strength days a week offers 0–2 with 4 run days and 0–5 with 1; raising run days lowers a strength choice that would leave no rest day.
+1. [ ] **Setup step 4.** Strength days a week offers 0–2 with 4 run days and 0–5 with 1; raising run days in step 3 lowers a strength choice that would leave no rest day.
 2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, focus, title, plan_json IS NOT NULL FROM strength_workouts WHERE user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
@@ -393,7 +393,7 @@ https://github.com/jasmine-nguyen/cadence/pull/134
 4. [ ] **Then.** Remove `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD`, `SPEEDIANCE_REGION` from `/cadence/prod`; the next night still runs. The manual `{"speediance_login_check": true, "user_id": "<her user id>"}` event signs in once (her own token cache, so expect a fresh login).
 5. [ ] **COROS wrong-password code.** Once, on the Mac, try your COROS email with a wrong password: `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -c "from backend.coros_client import check_login; check_login('<your email>', 'wrong-password', 'us')"` → it should end `CorosLoginError: COROS login refused`. If it says `unavailable`, COROS uses another code for a real account: add it to `_WRONG_LOGIN_CODES` in `backend/coros_client.py` (only `1030`, an unknown account, is confirmed).
 6. [ ] **Settings → Connected accounts (Simulator, after release).** Both rows say `Connected` after the copy. Open COROS and type a wrong password → "That email or password didn't work." within about 15 s, the sheet stays open and the row still says `Connected`. Type the right one → the sheet closes and the next night still runs. Same for Speediance.
-7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 3 says Continue and opens "Step 4 of 4 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
+7. [ ] **Onboarding → Connect your accounts (Simulator, a test account with no logins).** Step 4 says Continue and opens "Step 5 of 5 · Connect your accounts"; Build my plan stays greyed until both rows say `Connected`, then opens Generating. With Jas's account (both connected) the step shows both connected and goes straight on.
 
 ## One nightly check per person (CAD-112)
 
@@ -502,3 +502,11 @@ On Jas's phone, the Duo outer and inner screens included (not checked in the Sim
 2. [ ] **Tap a day.** Next Monday shows its run, strength day or rest below; tapping the card opens its page, and Back returns to that Monday. Back to today returns to this week.
 3. [ ] **Fold.** Folding or unfolding on another week stays on that week.
 4. [ ] **Header.** The week label is centred, clear of the time badge, and a tap opens the week showing in Plan. The bell opens the check-in ("You're on track" when none is due).
+
+## Strength goal in onboarding
+
+On Jas's phone, the Duo outer and inner screens included (not checked in the Simulator).
+
+1. [ ] **Its own screen.** Step 3 is "Your run goal", step 4 "Your strength goal", step 5 the accounts. In step 4, picking 1 or more days shows the goal cards and session length; 4 run days also shows the leg day note.
+2. [ ] **More below.** On a page longer than the screen a "More below" button floats just above Continue; a tap scrolls down and it goes near the end. Check it with large text too.
+3. [ ] **A toned leg session** (paid: one Claude call). `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_generation --user-id <her user id> --focus legs --goal tone`: glutes, hamstrings and quads, at most 4 sets a muscle, mostly 10–15 reps.

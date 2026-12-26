@@ -82,7 +82,7 @@ function PulseItem({ label }: { label: string }) {
 export default function Generating() {
   const router = useRouter();
   const { onboarding, activateNewPlan, loadToday } = useStore();
-  // Set by onboarding step 4 when Speediance isn't connected: the build asks for no strength days.
+  // Set by onboarding step 5 when Speediance isn't connected: the build asks for no strength days.
   const { runsOnly } = useLocalSearchParams<{ runsOnly?: string }>();
   const { state, step, unreachable, retry } = usePlanGeneration(runsOnly === '1');
   const goal = onboarding.goal.type ?? '5k';

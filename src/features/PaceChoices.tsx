@@ -1,6 +1,6 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { FieldLabel, OptionCard, SegmentedControl } from '@/components';
+import { View } from 'react-native';
+import { FieldLabel, OptionCards, SegmentedControl } from '@/components';
 import {
   Progression,
   PROGRESSION_CHOICES,
@@ -12,17 +12,7 @@ import {
 /** The pace cards ("What matters most right now?"), for onboarding and Plan's pace sheet. */
 export function ProgressionCards({ value, onChange }: { value: Progression; onChange: (p: Progression) => void }) {
   return (
-    <View style={styles.choices}>
-      {PROGRESSION_CHOICES.map((p) => (
-        <OptionCard
-          key={p.value}
-          title={p.title}
-          subtitle={p.subtitle}
-          selected={value === p.value}
-          onPress={() => onChange(p.value)}
-        />
-      ))}
-    </View>
+    <OptionCards options={PROGRESSION_CHOICES} value={value} onChange={onChange} />
   );
 }
 
@@ -45,7 +35,3 @@ export function RunCapField({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  choices: { gap: 11 },
-});

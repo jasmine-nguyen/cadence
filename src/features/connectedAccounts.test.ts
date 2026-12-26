@@ -29,7 +29,7 @@ test.each([
   expect(connectionLabel(account)).toBe(label);
 });
 
-// Onboarding step 4: COROS alone builds a plan; without Speediance (no Gym Monster) it's runs only.
+// Onboarding step 5: COROS alone builds a plan; without Speediance (no Gym Monster) it's runs only.
 test.each([
   ['not loaded yet', null, { canBuild: false, runsOnly: false }],
   ['nothing connected', { coros: off, speediance: off }, { canBuild: false, runsOnly: true }],

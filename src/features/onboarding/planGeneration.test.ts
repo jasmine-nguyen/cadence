@@ -41,7 +41,8 @@ const mockEstimate = fetchGoalDateEstimate as jest.MockedFunction<typeof fetchGo
 
 // Her answers become the server's request: blank numbers left out (heart rate too, so it never clears saved values), "3+" sent as 3, "None" as no injuries,
 // the strength days she chose, her pace and run cap (Balanced with no cap when unanswered), her goal date
-// (null when unpicked: the goal's default length), her start day (today until step 3 sets one) and the strength session length (30 min unless she picked one).
+// (null when unpicked: the goal's default length), her start day (today until step 3 sets one) and the strength session length (30 min unless she picked one)
+// and goal (support her running unless she picked tone).
 test.each([
   [
     'blank weight, height and heart rate, 3+ runs, no injuries, no pace, cap or session length',
@@ -58,6 +59,7 @@ test.each([
         targetDate: null,
         startDate: isoDate(new Date()),
         strengthSessionMinutes: 30,
+        strengthGoal: 'running',
       },
     },
   ],
@@ -74,6 +76,7 @@ test.each([
         runDaysPerWeek: 3,
         strengthDaysPerWeek: 0,
         strengthSessionMinutes: 45,
+        strengthGoal: 'tone',
         progression: 'habit',
         maxRunMin: 45,
       },
@@ -90,6 +93,7 @@ test.each([
         targetDate: '2027-03-01',
         startDate: '2026-12-23',
         strengthSessionMinutes: 45,
+        strengthGoal: 'tone',
       },
     },
   ],
@@ -97,7 +101,7 @@ test.each([
   expect(planGenerationRequest(answers)).toEqual(expected);
 });
 
-// No Speediance login (no Gym Monster): the build asks for no strength days, whatever she chose in step 3.
+// No Speediance login (no Gym Monster): the build asks for no strength days, whatever she chose in step 4.
 test('planGenerationRequest for a runs-only build sends 0 strength days', () => {
   expect(planGenerationRequest(onboarding, true).goal.strengthDays).toBe(0);
   expect(planGenerationRequest(onboarding).goal.strengthDays).toBe(2);

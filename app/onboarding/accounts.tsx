@@ -17,7 +17,7 @@ const SERVICES: { service: AccountService; Icon: typeof Watch }[] = [
 ];
 
 /**
- * Onboarding · Step 4 — Connect your accounts. Logins are signed in to and saved by the server before the plan build,
+ * Onboarding · Step 5 — Connect your accounts. Logins are signed in to and saved by the server before the plan build,
  * which needs COROS; Speediance (a Gym Monster) is optional: without it the plan is runs only. Already connected
  * ones show as such, so she can go straight on.
  */
@@ -31,7 +31,7 @@ export default function OnboardingAccounts() {
 
   return (
     <OnboardingChrome
-      step={4}
+      step={5}
       title="Connect your accounts"
       subtitle="Cadence puts your runs on your COROS watch, and your strength workouts on your Gym Monster if you have one."
       ctaLabel="Build my plan"

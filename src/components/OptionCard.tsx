@@ -14,6 +14,12 @@ interface OptionCardProps {
   Icon?: (p: IconProps) => React.ReactElement;
 }
 
+interface OptionCardsProps<T extends string> {
+  options: readonly ({ value: T } & Pick<OptionCardProps, 'title' | 'subtitle' | 'Icon'>)[];
+  value: T | undefined;
+  onChange: (value: T) => void;
+}
+
 /** One answer in a pick-one list of cards (onboarding's goal and pace): cyan outline and fill when picked. */
 export function OptionCard({ title, subtitle, selected, onPress, Icon }: OptionCardProps) {
   return (
@@ -44,7 +50,26 @@ export function OptionCard({ title, subtitle, selected, onPress, Icon }: OptionC
   );
 }
 
+/** A pick-one list of `OptionCard`s. */
+export function OptionCards<T extends string>({ options, value, onChange }: OptionCardsProps<T>) {
+  return (
+    <View style={styles.list}>
+      {options.map(({ value: option, title, subtitle, Icon }) => (
+        <OptionCard
+          key={option}
+          title={title}
+          subtitle={subtitle}
+          Icon={Icon}
+          selected={value === option}
+          onPress={() => onChange(option)}
+        />
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  list: { gap: 11 },
   card: {
     flexDirection: 'row',
     alignItems: 'center',

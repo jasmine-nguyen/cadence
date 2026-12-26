@@ -1209,6 +1209,12 @@ def _set_value(index, key, value):
     return lambda reply: reply["exercises"][index]["sets"][0].update({key: value})
 
 
+def _second_squat(reply):
+    """3 more squat sets with short rests, so a 30-min session still fits."""
+    squat = reply["exercises"][1]
+    reply["exercises"].append({**squat, "sets": [{**one_set, "rest": 30} for one_set in squat["sets"]]})
+
+
 def _upper_core_with(*extra):
     """Turns the reply into the valid upper-body/core sample plus the `extra` exercises."""
     return lambda reply: (reply.clear(), reply.update(sample_upper_core_reply()), reply["exercises"].extend(extra))
@@ -1260,6 +1266,11 @@ STRENGTH_CASES = {
     # Ten exercises of 2 sets: about 41 min, so a 45-min session.
     "ten_exercises": (lambda reply: reply.update(exercises=(sample_strength_reply(2)["exercises"] * 3)[:10]),
                       strength_request(session_minutes=45), True),
+    # A tone goal: 4 sets a muscle at most, counted across exercises (the second squat makes 6 quad sets).
+    "tone_four_sets_a_muscle": (lambda reply: reply["exercises"][1]["sets"].append(
+        reply["exercises"][1]["sets"][0]), strength_request(max_sets_per_muscle=4), True),
+    "tone_sets_a_muscle_across_exercises": (_second_squat, strength_request(max_sets_per_muscle=4), False),
+    "six_sets_a_muscle_without_a_tone_goal": (_second_squat, strength_request(), True),
 }
 
 

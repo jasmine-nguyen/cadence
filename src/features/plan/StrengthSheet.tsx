@@ -2,36 +2,41 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { BottomSheet, Button, FieldLabel, SegmentedControl, SheetDismiss, SheetHeader } from '@/components';
 import { Dumbbell } from '@/components/icons';
-import { sessionMinuteChoices, strengthDayChoices } from '@/state/weeklySplit';
+import { StrengthChoices } from '@/features/StrengthChoices';
+import type { StrengthGoal } from '@/state/strengthGoal';
+import { strengthDayChoices } from '@/state/weeklySplit';
 import { alpha, colors } from '@/theme';
 
 interface StrengthSheetProps {
   visible: boolean;
   runDays: number;
   sessionMinutes: number;
+  goal: StrengthGoal;
   onDismiss: () => void;
   /** Called after the sheet closes itself. */
-  onSave: (strengthDays: number, sessionMinutes: number) => void;
+  onSave: (strengthDays: number, sessionMinutes: number, goal: StrengthGoal) => void;
 }
 
 /** The fewest days the sheet adds, and its first pick: hold back rather than push. */
 const MIN_DAYS = 1;
 
-/** Plan's Add strength sheet, for a plan without strength days: days a week and each session's length. */
-export function StrengthSheet({ visible, runDays, sessionMinutes, onDismiss, onSave }: StrengthSheetProps) {
+/** Plan's Add strength sheet, for a plan without strength days: days a week, her strength goal and each session's length. */
+export function StrengthSheet({ visible, runDays, sessionMinutes, goal, onDismiss, onSave }: StrengthSheetProps) {
   const [days, setDays] = useState(MIN_DAYS);
   const [minutes, setMinutes] = useState(sessionMinutes);
+  const [strengthGoal, setStrengthGoal] = useState(goal);
 
   useEffect(() => {
     if (visible) {
       setDays(MIN_DAYS);
       setMinutes(sessionMinutes);
+      setStrengthGoal(goal);
     }
-  }, [visible, sessionMinutes]);
+  }, [visible, sessionMinutes, goal]);
 
   const save = () => {
     onDismiss();
-    onSave(days, minutes);
+    onSave(days, minutes, strengthGoal);
   };
 
   return (
@@ -51,11 +56,12 @@ export function StrengthSheet({ visible, runDays, sessionMinutes, onDismiss, onS
         />
       </View>
       <View style={styles.field}>
-        <FieldLabel label="Session length" />
-        <SegmentedControl
-          options={sessionMinuteChoices()}
-          value={String(minutes)}
-          onChange={(v) => setMinutes(Number(v))}
+        <StrengthChoices
+          runDays={runDays}
+          goal={strengthGoal}
+          onGoal={setStrengthGoal}
+          sessionMinutes={minutes}
+          onSessionMinutes={setMinutes}
         />
       </View>
       <Button label="Add strength" onPress={save} full />

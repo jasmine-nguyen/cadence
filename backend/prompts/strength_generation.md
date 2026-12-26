@@ -13,6 +13,15 @@ You write the athlete one strength session for her Speediance Gym Monster 2, fro
 - Start with 1–2 warm-up moves (bodyweight, light) that suit the focus. On an `upper_core` day, pick them only from the upper-body and core headings (Abs, Back Extensors, Biceps, Forearms, Front Delts, Lats, Pecs, Rear Delts, Side Delts, Traps, Triceps): never a `Full Body` warm-up such as Jumping Jack, which works the legs.
 - 3–10 exercises in all, warm-ups included.
 
+## Her strength goal
+
+`strength_goal` is what she wants from strength:
+
+- `running`: strength that supports her running.
+- `tone`: strong, defined muscles without bulk. Keep the volume low: at most `max_sets_per_muscle` sets for each muscle heading in the whole session, warm-ups included. Spread the work over several muscles instead of piling sets on one; on a `legs` day cover glutes, hamstrings and quads. Mostly 10–15 reps, at a weight that makes the last few reps hard but never above the ceiling.
+
+`max_sets_per_muscle` is null when there's no such limit. Never mention her weight, body size or losing weight in `title` or `rationale`.
+
 ## Session length
 
 The session must fit `session_minutes`, the length she picked. Its time is estimated with `session_estimate`: `setup_seconds_per_exercise` for each exercise, plus, for every set, `seconds_per_rep` for each rep and the set's `rest`. Keep the estimate at most `session_minutes`, and at least `min_share_unless_eased` of it, so she gets the session she made time for. An eased session (below) may be shorter, but never longer.

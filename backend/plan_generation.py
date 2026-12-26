@@ -60,8 +60,8 @@ from backend.strength_days import (
     copy_workouts_statement, needs_workout_where, plan_session_minutes_sql, strength_day_insert,
 )
 from backend.weekly_split import (
-    DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_SESSION_MINUTES, WeeklySplitError, check_weekly_split,
-    first_week_split, is_session_minutes, plan_monday,
+    DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
+    WeeklySplitError, check_weekly_split, first_week_split, is_session_minutes, plan_monday,
 )
 from backend.workout_comparison import DayComparison
 from backend.workout_planner import format_failure
@@ -152,6 +152,16 @@ def plan_first_day(today: date, now: datetime, chosen=None) -> date:
     return max(day, earliest)
 
 
+def _choice(inputs: dict, key: str, choices: tuple[str, ...], default: str) -> str:
+    """The `key` setting, or `default` when it's left out or blank; PlanInputsError when it isn't one of `choices`."""
+    value = inputs.get(key)
+    if value is None:
+        return default
+    if value not in choices:
+        raise PlanInputsError(f"{key} must be one of {', '.join(choices)}")
+    return value
+
+
 def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     """The planner's goal from the settings: from `plan_first_day` (her `start_date` setting, else the first Monday) to
     the target date (or the goal's default length). `start_date` is week 1's Monday and `first_day` her first day; a
@@ -179,10 +189,8 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
     elif not is_session_minutes(session_minutes):
         raise PlanInputsError(
             f"strength_session_minutes must be one of {', '.join(map(str, STRENGTH_SESSION_MINUTES))}")
-    progression = inputs.get("progression")
-    progression = DEFAULT_PROGRESSION if progression is None else progression
-    if progression not in PROGRESSIONS:
-        raise PlanInputsError(f"progression must be one of {', '.join(PROGRESSIONS)}")
+    strength_goal = _choice(inputs, "strength_goal", STRENGTH_GOALS, DEFAULT_STRENGTH_GOAL)
+    progression = _choice(inputs, "progression", PROGRESSIONS, DEFAULT_PROGRESSION)
     max_run_min = inputs.get("max_run_min")
     if max_run_min is not None and not valid_run_cap(max_run_min):
         raise PlanInputsError("max_run_min must be blank or a whole number from {} to {}".format(*RUN_CAP_MIN_RANGE))
@@ -198,7 +206,7 @@ def goal_from_inputs(inputs: dict, today: date, now: datetime) -> dict:
         "strength_days": split.strength_days, "ability": inputs["running_background"],
         "runs_per_week_now": inputs["runs_per_week_now"], "injuries": inputs.get("injuries", []),
         "age": age, "health_conditions": inputs.get("health_conditions", []),
-        "strength_session_minutes": session_minutes,
+        "strength_session_minutes": session_minutes, "strength_goal": strength_goal,
         "progression": progression, "max_run_min": max_run_min,
     }
 
@@ -228,6 +236,7 @@ def goal_from_onboarding(body, today: date, now: datetime) -> dict:
         "injuries": [injury for injury in injuries if injury in ONBOARDING_INJURIES],
         "age": profile.get("age"), "health_conditions": [],
         "strength_session_minutes": goal.get("strengthSessionMinutes"),
+        "strength_goal": goal.get("strengthGoal"),
         "progression": goal.get("progression"), "max_run_min": goal.get("maxRunMin"),
     }, today, now)
 
@@ -339,11 +348,12 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
             *retire_or_remove_statements(old_id, skipped_from=goal_first_day(goal))]
     statements += [(
         "INSERT INTO plans (id, user_id, goal_type, target_date, days_per_week, strength_days_per_week,"
-        " strength_session_minutes, status, start_date, weeks_total, rationale, created_at, progression, max_run_min,"
-        " first_day) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
+        " strength_session_minutes, strength_goal, status, start_date, weeks_total, rationale, created_at,"
+        " progression, max_run_min, first_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)",
         (plan_id, user_id, goal["goal_type"], goal["target_date"], goal["run_days"], goal["strength_days"],
-         # A build started before these keys has a goal without them: 30-min sessions, balanced, no cap.
+         # A build started before these keys has a goal without them: 30-min sessions, running, balanced, no cap.
          goal.get("strength_session_minutes", DEFAULT_STRENGTH_SESSION_MINUTES),
+         goal.get("strength_goal", DEFAULT_STRENGTH_GOAL),
          goal["start_date"], goal["weeks_total"], plan["rationale"], created_at,
          goal.get("progression", DEFAULT_PROGRESSION), goal.get("max_run_min"), goal_first_day(goal)),
     )]
@@ -415,14 +425,17 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     rows = database.batch([
         copy_workouts_statement(plan_id, rewrite_from),  # one workout per focus, as a new plan stores it
-        (f"SELECT DISTINCT focus, {plan_session_minutes_sql('?')} AS session_minutes FROM strength_workouts"
-         f" WHERE {needs_sql} ORDER BY focus", (plan_id, *needs_args)),
+        (f"SELECT DISTINCT focus, {plan_session_minutes_sql('?')} AS session_minutes,"
+         " (SELECT strength_goal FROM plans WHERE id = ?) AS strength_goal FROM strength_workouts"
+         f" WHERE {needs_sql} ORDER BY focus", (plan_id, plan_id, *needs_args)),
     ])
     requests, failed = {}, {}  # focus → (session minutes, its request); focus → why it got no workout
-    for focus, session_minutes in ((row["focus"], row["session_minutes"]) for row in rows):
+    for row in rows:
+        focus, session_minutes = row["focus"], row["session_minutes"]
         try:  # the database reads stay on this thread
             requests[focus] = (session_minutes, build_strength_request(
-                database, user_id, focus, today, for_whole_plan=True, session_minutes=session_minutes))
+                database, user_id, focus, today, for_whole_plan=True, session_minutes=session_minutes,
+                strength_goal=row["strength_goal"]))
         except Exception as error:  # the type only: a message could quote her data
             failed[focus] = type(error).__name__
     left_s = ends - time.monotonic()

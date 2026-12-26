@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Pressable, View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Chip, ValueField, FieldLabel, OptionCard, SegmentedControl, Text } from '@/components';
+import { Chip, ValueField, FieldLabel, OptionCards, SegmentedControl, Text } from '@/components';
 import { Zap, Activity, Clock } from '@/components/icons';
 import type { GoalDateOptionKind } from '@/features/onboarding/goalDate';
 import { GoalDateSheet } from '@/features/onboarding/GoalDateSheet';
@@ -14,13 +14,7 @@ import { useStore } from '@/state/store';
 import { GoalType } from '@/state/types';
 import { ProgressionCards, RunCapField } from '@/features/PaceChoices';
 import { DEFAULT_PROGRESSION, Progression } from '@/state/planProgression';
-import {
-  DEFAULT_STRENGTH_SESSION_MINUTES,
-  MAX_TRAINING_DAYS,
-  runDayChoices,
-  sessionMinuteChoices,
-  strengthDayChoices,
-} from '@/state/weeklySplit';
+import { MAX_TRAINING_DAYS, runDayChoices } from '@/state/weeklySplit';
 import { spacing } from '@/theme';
 
 type GoalDef = {
@@ -51,7 +45,7 @@ const GOALS: GoalDef[] = [
   },
 ];
 
-/** Onboarding · Step 3 — Your goal. Continues to connecting her accounts. */
+/** Onboarding · Step 3 — Her run goal. Continues to her strength goal. */
 export default function OnboardingStep3() {
   const router = useRouter();
   const { onboarding, setOnboarding } = useStore();
@@ -80,7 +74,6 @@ export default function OnboardingStep3() {
     setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, maxRunMin } }));
 
   const runDays = goal.runDaysPerWeek ?? 4;
-  const strengthDays = goal.strengthDaysPerWeek ?? 0;
   // More run days can squeeze out strength days: keep at least one rest day.
   const setRunDays = (run: number) =>
     setOnboarding((prev) => ({
@@ -91,31 +84,16 @@ export default function OnboardingStep3() {
         strengthDaysPerWeek: Math.min(prev.goal.strengthDaysPerWeek ?? 0, MAX_TRAINING_DAYS - run),
       },
     }));
-  const setStrengthDays = (strength: number) =>
-    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthDaysPerWeek: strength } }));
-  const setSessionMinutes = (minutes: number) =>
-    setOnboarding((prev) => ({ ...prev, goal: { ...prev.goal, strengthSessionMinutes: minutes } }));
 
   return (
     <OnboardingChrome
       step={3}
-      title="Your goal"
+      title="Your run goal"
       subtitle="What are we building toward?"
       ctaLabel="Continue"
-      onContinue={() => router.push('/onboarding/accounts')}
+      onContinue={() => router.push('/onboarding/strength')}
     >
-      <View style={styles.choices}>
-        {GOALS.map((g) => (
-          <OptionCard
-            key={g.value}
-            title={g.title}
-            subtitle={g.subtitle}
-            Icon={g.Icon}
-            selected={goal.type === g.value}
-            onPress={() => selectGoal(g.value)}
-          />
-        ))}
-      </View>
+      <OptionCards options={GOALS} value={goal.type} onChange={selectGoal} />
 
       <View style={styles.section}>
         <FieldLabel label="What matters most right now?" />
@@ -164,27 +142,6 @@ export default function OnboardingStep3() {
             onChange={(v) => setRunDays(Number(v))}
           />
         </View>
-        <View>
-          <FieldLabel label="Strength days a week" />
-          <SegmentedControl
-            options={strengthDayChoices(runDays)}
-            value={String(strengthDays)}
-            onChange={(v) => setStrengthDays(Number(v))}
-          />
-          <Text variant="meta" weight="500" color="textMuted" style={styles.note}>
-            Strength days need a Speediance Gym Monster.
-          </Text>
-        </View>
-        {strengthDays > 0 && (
-          <View>
-            <FieldLabel label="Strength session length" />
-            <SegmentedControl
-              options={sessionMinuteChoices()}
-              value={String(goal.strengthSessionMinutes ?? DEFAULT_STRENGTH_SESSION_MINUTES)}
-              onChange={(v) => setSessionMinutes(Number(v))}
-            />
-          </View>
-        )}
         <RunCapField value={goal.maxRunMin} onChange={setRunCap} />
       </View>
       {goalDate.reply && startDay ? (
@@ -212,7 +169,6 @@ export default function OnboardingStep3() {
 }
 
 const styles = StyleSheet.create({
-  choices: { gap: 11 },
   section: { marginTop: spacing.xl },
   fields: { gap: 14, marginTop: spacing.xl },
   note: { marginTop: 8 },

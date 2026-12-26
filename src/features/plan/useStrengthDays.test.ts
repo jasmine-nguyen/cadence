@@ -21,7 +21,7 @@ async function addStrength(strengthDaysPerWeek: number) {
   const onChanged = jest.fn();
   const setNote = jest.fn();
   const { result } = await renderHook(() => useStrengthDays(onChanged, setNote));
-  await act(async () => result.current.change(1, 30));
+  await act(async () => result.current.change(1, 30, 'tone'));
   return { onChanged, setNote };
 }
 
@@ -29,7 +29,7 @@ beforeEach(() => jest.clearAllMocks());
 
 test('a plan without strength days gets them', async () => {
   const { onChanged, setNote } = await addStrength(0);
-  expect(setStrengthDays).toHaveBeenCalledWith(1, 30);
+  expect(setStrengthDays).toHaveBeenCalledWith(1, 30, 'tone');
   expect(setNote).toHaveBeenCalledWith('1 strength day added from Wed 9 Dec.');
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
