@@ -22,7 +22,7 @@ test("shows another week's dots and ring exactly as the server sent them", () =>
   expect(thisWeek).toMatchObject({ monday: '2026-12-21', label: 'Week 1/2' });
 
   const ahead = plan([[
-    runDay('2026-12-31', { dot: 'scheduled' }), { ...restDay('2027-01-02'), dot: 'scheduled' }, restDay('2027-01-03'),
+    runDay('2026-12-31', { dot: 'scheduled' }), { ...restDay('2027-01-02'), dot: 'scheduled', dotFor: 'strength' }, restDay('2027-01-03'),
   ], { workoutsDone: 0, workoutsTotal: 1 }]);
   const next = stripWeeks(view, ahead, '2026-12-26')[1];
   // A mid-week start still shows all seven days.
@@ -30,6 +30,7 @@ test("shows another week's dots and ring exactly as the server sent them", () =>
   expect(next.days.map((day) => day.dot)).toEqual([
     undefined, undefined, undefined, 'scheduled', undefined, 'scheduled', undefined,
   ]);
+  expect(next.days[5].dotFor).toBe('strength');
   expect(next.progress).toBe(0);
 });
 

@@ -137,7 +137,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         },
         "strip": [
             {"date": day.isoformat(), "isToday": day == today,
-             "dot": day_dot(by_day[day] + ad_hoc_by_day[day], strength_by_day[day], day, today, paused)}
+             **day_dot(by_day[day] + ad_hoc_by_day[day], strength_by_day[day], day, today, paused)}
             for day in days
         ],
         "workout": workout,
