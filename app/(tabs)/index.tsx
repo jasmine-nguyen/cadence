@@ -37,7 +37,7 @@ import { useWeather } from '@/features/useWeather';
 import { useStore } from '@/state/store';
 import { watchSyncStatus } from '@/state/watchSync';
 import { conditionIcon, weatherChip } from '@/state/weather';
-import { seedGoalWorkout, seedGoalResult, seedFinalWeek } from '@/state/data';
+import { seedGoalWorkout, seedGoalResult } from '@/state/data';
 import { goalHeadline } from '@/state/journey';
 import { centredColumn, colors, contentWidth, radius as radii, screenPadding } from '@/theme';
 
@@ -162,8 +162,7 @@ export default function Today() {
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
-  const openPlanWeek = (week: number) => router.navigate({ pathname: '/plan', params: { week: String(week) } });
-  const openWeek = () => openPlanWeek(view.weekNumber);
+  const openWeek = () => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } });
   // Both choices (`EaseAction`) open Plan, which asks to hold or opens its Intensity sheet.
   const easeOffer = view.easeOffer && !easeDismiss.hidden ? (
     <EaseOfferCard
@@ -254,8 +253,6 @@ export default function Today() {
           <TodayHeader
             variant="paused"
             week={view.strip}
-            weekLabel="Paused"
-            progress={view.progress}
             onBell={() => router.push('/checkin')}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
@@ -351,10 +348,10 @@ export default function Today() {
         <>
           <TodayHeader
             variant="completed"
-            week={seedFinalWeek}
-            weekLabel={`Week ${journey.weeksTotal}/${journey.weeksTotal}`}
-            progress={1}
-            onOpenWeek={() => openPlanWeek(journey.weeksTotal)}
+            week={view.strip}
+            weekLabel={view.weekLabel}
+            progress={view.progress}
+            onOpenWeek={openWeek}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             <Columns

@@ -81,18 +81,15 @@ describe("Today screen's header on a finished day", () => {
   });
 });
 
-it.each(['planned', 'completed'] as const)('opens this week in Plan from the week label on a %s day', (state) => {
+it.each([
+  ['planned', { ...completedReply(1, 4), state: 'planned' }, 'Week 2/8', '2'],
+  ['completed', completedReply(1, 4), 'Week 2/8', '2'],
+  ['finished', completedReply(1, 4), 'Week 4/4', '4'], // the seed preview: the plan's last week
+])('opens the week in Plan from the week label when Today is %s', (todayState, reply, label, week) => {
   mockNavigate.mockClear();
-  const tree = renderTodayScreen({ ...completedReply(1, 4), state } as TodayReply);
-  act(() => pressableLabelled(tree.root, 'Week 2/8, open this week in your plan').props.onPress());
-  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week: '2' } });
-});
-
-it('opens the last week in Plan from the week label once the plan is finished', () => {
-  mockNavigate.mockClear();
-  const tree = renderTodayScreen(completedReply(4, 4), { todayState: 'finished' });
-  act(() => pressableLabelled(tree.root, 'Week 8/8, open this week in your plan').props.onPress());
-  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week: '8' } });
+  const tree = renderTodayScreen(reply as TodayReply, { todayState });
+  act(() => pressableLabelled(tree.root, `${label}, open this week in your plan`).props.onPress());
+  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week } });
 });
 
 describe("Today screen's Nice work card on a finished day", () => {

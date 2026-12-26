@@ -1,5 +1,5 @@
 import type { StrengthDay, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
-import { seedPlan, seedResult, seedWorkout, seedWorkoutSteps } from '@/state/data';
+import { seedFinalWeek, seedPlan, seedResult, seedWorkout, seedWorkoutSteps } from '@/state/data';
 import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
@@ -154,17 +154,19 @@ function weekFill(o: { workoutsDone: number; workoutsTotal: number }): number {
 /** The seeded view the dev switcher previews when the real data doesn't support the chosen state. */
 export function todayViewFromSeed(state: TodayState): TodayView {
   const completed = state === 'completed';
+  const finished = state === 'finished'; // the plan's last week, every run done
+  const weekNumber = finished ? seedPlan.totalWeeks : seedPlan.currentWeek;
   const overview = {
     // The completed preview counts today's seeded run as done.
-    workoutsDone: seedPlan.progress.workoutsDone + (completed ? 1 : 0),
+    workoutsDone: finished ? seedPlan.progress.workoutsTotal : seedPlan.progress.workoutsDone + (completed ? 1 : 0),
     workoutsTotal: seedPlan.progress.workoutsTotal,
     minutesDone: completed ? 48 : 24,
     minutesPlanned: 96,
   };
   return {
-    strip: seedPlan.week,
-    weekLabel: `Week ${seedPlan.currentWeek}/${seedPlan.totalWeeks}`,
-    weekNumber: seedPlan.currentWeek,
+    strip: finished ? seedFinalWeek : seedPlan.week,
+    weekLabel: `Week ${weekNumber}/${seedPlan.totalWeeks}`,
+    weekNumber,
     progress: weekFill(overview),
     overview,
     workout: {

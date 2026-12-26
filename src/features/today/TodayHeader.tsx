@@ -7,18 +7,23 @@ import { colors, radius as radii, screenPadding } from '@/theme';
 
 interface HeaderProps {
   week: WeekDay[];
-  weekLabel: string;
   /** Tapping the bell surfaces the coach check-in; the bell shows only when it's set. */
   onBell?: () => void;
   /** A dot on the bell: the missed-runs check-in is due. */
   badge?: boolean;
-  /** Week ring fill, 0–1. */
-  progress: number;
 }
 
-/** The week label always opens its week in Plan; a paused header says "Paused" there instead, which opens nothing. */
-type TodayHeaderProps = HeaderProps &
-  ({ variant: 'planned' | 'completed'; onOpenWeek: () => void } | { variant: 'paused'; onOpenWeek?: undefined });
+interface WeekLabelProps {
+  variant: 'planned' | 'completed';
+  weekLabel: string;
+  /** Week ring fill, 0–1. */
+  progress: number;
+  /** Tapping the week label opens its week in Plan. */
+  onOpenWeek: () => void;
+}
+
+/** A paused header says "Paused" in place of the week label, and that opens nothing. */
+type TodayHeaderProps = HeaderProps & (WeekLabelProps | { variant: 'paused' });
 
 const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
   done: colors.accentGreen,
@@ -27,7 +32,8 @@ const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
 };
 
 /** Elevated header: bell, week ring + label (opens Plan), week strip. */
-export function TodayHeader({ variant, week, weekLabel, onOpenWeek, onBell, badge, progress }: TodayHeaderProps) {
+export function TodayHeader(props: TodayHeaderProps) {
+  const { variant, week, onBell, badge } = props;
   const paddingTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   const paused = variant === 'paused';
@@ -50,7 +56,7 @@ export function TodayHeader({ variant, week, weekLabel, onOpenWeek, onBell, badg
           )}
         </View>
 
-        {paused ? (
+        {props.variant === 'paused' ? (
           <View style={styles.centerLabel}>
             <Pause size={16} color={colors.gold} fill={colors.gold} strokeWidth={0} />
             <Text variant="cardTitle" weight="700" color="textSecondary" style={styles.weekText}>
@@ -61,19 +67,19 @@ export function TodayHeader({ variant, week, weekLabel, onOpenWeek, onBell, badg
           <Pressable
             style={styles.centerLabel}
             hitSlop={10}
-            onPress={onOpenWeek}
+            onPress={props.onOpenWeek}
             accessibilityRole="button"
-            accessibilityLabel={`${weekLabel}, open this week in your plan`}
+            accessibilityLabel={`${props.weekLabel}, open this week in your plan`}
           >
             <ProgressRing
               size={28}
               strokeWidth={4}
-              progress={progress}
+              progress={props.progress}
               color={completed ? colors.accentGreen : colors.accentCyan}
               trackColor={colors.stroke}
             />
             <Text variant="cardTitle" weight="700" style={styles.weekText}>
-              {weekLabel}
+              {props.weekLabel}
             </Text>
             <ChevronRight size={15} color={colors.textSecondary} strokeWidth={2.4} />
           </Pressable>
