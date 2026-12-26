@@ -1,8 +1,7 @@
 import React from 'react';
 import { View, Pressable, StyleSheet } from 'react-native';
 import { Text, ProgressRing, useHeaderTopPadding, useTopRightClearance } from '@/components';
-import { User, Bell, ChevronDown, Pause } from '@/components/icons';
-import { CalendarDotsIcon } from './CalendarDotsIcon';
+import { Bell, ChevronRight, Pause } from '@/components/icons';
 import { WeekDay } from '@/state/types';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
@@ -12,6 +11,8 @@ interface TodayHeaderProps {
   variant: Variant;
   week: WeekDay[];
   weekLabel: string;
+  /** Tapping the week label opens this week in Plan; the arrow shows only when it's set. */
+  onOpenWeek?: () => void;
   /** Tapping the bell surfaces the coach check-in. */
   onBell?: () => void;
   /** A dot on the bell: the missed-runs check-in is due. */
@@ -26,8 +27,8 @@ const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
   today: colors.accentCyan,
 };
 
-/** Elevated header: profile/bell, week ring + label, calendar icon, week strip. */
-export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress }: TodayHeaderProps) {
+/** Elevated header: bell, week ring + label (opens Plan), week strip. */
+export function TodayHeader({ variant, week, weekLabel, onOpenWeek, onBell, badge, progress }: TodayHeaderProps) {
   const paddingTop = useHeaderTopPadding(8);
   const clearance = useTopRightClearance();
   const paused = variant === 'paused';
@@ -36,12 +37,12 @@ export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress 
   return (
     <View style={[styles.header, { paddingTop }]}>
       <View style={[styles.topRow, clearance]}>
-        <View style={styles.leftIcons}>
-          <User size={24} color={colors.text} strokeWidth={1.7} />
+        <View style={styles.side}>
           {!completed && (
             <Pressable
-              hitSlop={10}
+              hitSlop={14}
               onPress={onBell}
+              accessibilityRole="button"
               accessibilityLabel={badge ? 'Coach notifications, check-in waiting' : 'Coach notifications'}
             >
               <Bell size={22} color={colors.text} strokeWidth={1.7} />
@@ -58,7 +59,14 @@ export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress 
             </Text>
           </View>
         ) : (
-          <View style={styles.centerLabel}>
+          <Pressable
+            style={styles.centerLabel}
+            hitSlop={10}
+            onPress={onOpenWeek}
+            disabled={!onOpenWeek}
+            accessibilityRole={onOpenWeek ? 'button' : undefined}
+            accessibilityLabel={onOpenWeek ? `${weekLabel}, open this week in your plan` : undefined}
+          >
             <ProgressRing
               size={28}
               strokeWidth={4}
@@ -69,11 +77,11 @@ export function TodayHeader({ variant, week, weekLabel, onBell, badge, progress 
             <Text variant="cardTitle" weight="700" style={styles.weekText}>
               {weekLabel}
             </Text>
-            {!completed && <ChevronDown size={13} color={colors.textSecondary} strokeWidth={2.4} />}
-          </View>
+            {onOpenWeek && <ChevronRight size={15} color={colors.textSecondary} strokeWidth={2.4} />}
+          </Pressable>
         )}
 
-        <CalendarDotsIcon muted={paused} />
+        <View style={styles.side} />
       </View>
 
       <View style={[styles.weekStrip, clearance, paused && styles.dimmed]}>
@@ -133,7 +141,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  leftIcons: { flexDirection: 'row', gap: 18, alignItems: 'center' },
+  /** Equal sides keep the week label centred, with or without the bell. */
+  side: { flex: 1, alignItems: 'flex-start' },
   badge: {
     position: 'absolute',
     top: -1,

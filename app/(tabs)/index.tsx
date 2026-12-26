@@ -3,7 +3,7 @@ import { View, StyleSheet } from 'react-native';
 import { useIsFocused, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text, Button, Columns, ScreenScroll, ServerLoadState, SERVER_ERROR, ErrorBanner } from '@/components';
-import { User, CalendarPlus } from '@/components/icons';
+import { CalendarPlus } from '@/components/icons';
 import { type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
@@ -66,8 +66,8 @@ function SectionHeader({ temp, condition = 'cloudy' }: { temp?: string; conditio
   );
 }
 
-/** Title bar for the empty and error states: "Today" + profile, like the other tabs. */
-const simpleHeader = <TabHeader title="Today" right={<User size={24} color={colors.text} strokeWidth={1.7} />} />;
+/** Title bar for the empty and error states, like the other tabs. */
+const simpleHeader = <TabHeader title="Today" />;
 
 /** While a new plan's watch sync runs, Today checks again this often, so "sending" goes once it's done. */
 const SENDING_RECHECK_MS = 30 * 1000;
@@ -162,6 +162,7 @@ export default function Today() {
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
+  const openWeek = () => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } });
   // Both choices (`EaseAction`) open Plan, which asks to hold or opens its Intensity sheet.
   const easeOffer = view.easeOffer && !easeDismiss.hidden ? (
     <EaseOfferCard
@@ -202,6 +203,7 @@ export default function Today() {
             weekLabel={view.weekLabel}
             progress={view.progress}
             badge={view.checkInDue}
+            onOpenWeek={openWeek}
             onBell={() => router.push('/checkin')}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
@@ -236,7 +238,7 @@ export default function Today() {
                   week={view.weekNumber}
                   progress={view.overview}
                   goalLabel={view.goalLabel}
-                  onOpen={() => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } })}
+                  onOpen={openWeek}
                 />
               }
             />
@@ -291,7 +293,13 @@ export default function Today() {
     case 'completed':
       content = (
         <>
-          <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} progress={view.progress} />
+          <TodayHeader
+            variant="completed"
+            week={view.strip}
+            weekLabel={view.weekLabel}
+            progress={view.progress}
+            onOpenWeek={openWeek}
+          />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             {staleSync}
             <Columns

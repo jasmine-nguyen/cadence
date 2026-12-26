@@ -81,6 +81,13 @@ describe("Today screen's header on a finished day", () => {
   });
 });
 
+it.each(['planned', 'completed'] as const)('opens this week in Plan from the week label on a %s day', (state) => {
+  mockNavigate.mockClear();
+  const tree = renderTodayScreen({ ...completedReply(1, 4), state } as TodayReply);
+  act(() => pressableLabelled(tree.root, 'Week 2/8, open this week in your plan').props.onPress());
+  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week: '2' } });
+});
+
 describe("Today screen's Nice work card on a finished day", () => {
   it("opens the done run's Activity page from Summary", () => {
     mockPush.mockClear();
