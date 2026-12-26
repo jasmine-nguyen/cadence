@@ -252,7 +252,7 @@ export function NiceWorkCard({
       </Text>
       <View style={styles.niceActions}>
         {onFeedback ? (
-          <Button label="How did it feel?" onPress={onFeedback} style={styles.feelBtn} full={false} />
+          <Button label="How did it feel?" onPress={onFeedback} style={styles.fillBtn} full={false} />
         ) : null}
         {onSummary ? (
           <Button
@@ -260,7 +260,7 @@ export function NiceWorkCard({
             variant="secondary"
             full={false}
             onPress={onSummary}
-            style={onFeedback ? styles.summaryBtn : styles.feelBtn}
+            style={onFeedback ? styles.summaryBtn : styles.fillBtn}
           />
         ) : null}
       </View>
@@ -287,13 +287,13 @@ export function EaseOfferCard({
         Runs have felt tough lately. Ease the plan?
       </Text>
       <View style={[styles.niceActions, styles.easeActions]}>
-        <Button label="Hold next week" full={false} onPress={() => onEase('hold')} style={styles.feelBtn} />
+        <Button label="Hold next week" full={false} onPress={() => onEase('hold')} style={styles.fillBtn} />
         <Button
           label="Lower intensity"
           variant="secondary"
           full={false}
           onPress={() => onEase('pace')}
-          style={styles.feelBtn}
+          style={styles.fillBtn}
         />
       </View>
       <Button label="Not now" variant="outline" onPress={onDismiss} disabled={busy} loading={busy} />
@@ -402,7 +402,7 @@ const styles = StyleSheet.create({
   },
   niceCopy: { marginBottom: 14 },
   niceActions: { flexDirection: 'row', gap: 10 },
-  feelBtn: { flex: 1, paddingVertical: 13, borderRadius: 12 },
+  fillBtn: { flex: 1, paddingVertical: 13, borderRadius: 12 },
   easeActions: { marginBottom: 10 },
   summaryBtn: { paddingVertical: 13, paddingHorizontal: 16, borderRadius: 12 },
   goalHeader: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 10 },

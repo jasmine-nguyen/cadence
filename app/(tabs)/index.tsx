@@ -169,6 +169,10 @@ export default function Today() {
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
+  // Today's real done run; the seeded preview has none, so its feedback saves nothing and it shows no Summary.
+  const doneRunId = real && today?.state === 'completed' ? today.workout.id : undefined;
+  const openFeedback = () =>
+    router.push(doneRunId ? { pathname: '/feedback', params: { workoutId: doneRunId } } : '/feedback');
   const openPlanWeek = (week: number) => router.navigate({ pathname: '/plan', params: { week: String(week) } });
   // The header's week label opens the week she swiped to; the week card always opens this week.
   const openShownWeek = () => openPlanWeek(browse?.weeks[browse.index].number ?? view.weekNumber);
@@ -338,21 +342,9 @@ export default function Today() {
                   <NiceWorkCard
                     briefing={view.briefing}
                     // Asked once: after that her rating is changed from Summary (the run's Activity page).
-                    onFeedback={
-                      view.rated
-                        ? undefined
-                        : () =>
-                            // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
-                            real && today?.state === 'completed'
-                              ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
-                              : router.push('/feedback')
-                    }
-                    // Only a real done run has an Activity page (same id); the seeded preview shows no Summary.
-                    onSummary={
-                      real && today?.state === 'completed'
-                        ? () => router.push(`/activity/${today.workout.id}`)
-                        : undefined
-                    }
+                    onFeedback={view.rated ? undefined : openFeedback}
+                    // A done run's Activity page has the same id.
+                    onSummary={doneRunId ? () => router.push(`/activity/${doneRunId}`) : undefined}
                   />
                   <WeekOverviewCard
                     week={view.weekNumber}
