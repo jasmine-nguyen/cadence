@@ -291,6 +291,7 @@ value yourself:
 
 ```sh
 aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod --type SecureString --overwrite --value file://creds.json > /dev/null
+aws secretsmanager put-secret-value --region ap-southeast-2 --secret-id cadence/prod --secret-string file://creds.json > /dev/null   # the rollback copy, until it's deleted
 rm creds.json   # creds.json is gitignored, but don't keep it around
 ```
 

@@ -254,8 +254,8 @@ default).
 
 ## No VPC
 
-The job only reaches public endpoints (COROS, Claude, Turso, Secrets
-Manager). A VPC would need a NAT gateway, about US$45/month.
+The job only reaches public endpoints (COROS, Claude, Turso, Parameter
+Store). A VPC would need a NAT gateway, about US$45/month.
 
 ## Cost
 
