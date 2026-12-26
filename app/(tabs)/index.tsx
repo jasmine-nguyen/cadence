@@ -162,7 +162,8 @@ export default function Today() {
   const workoutId = view.workout?.id;
   const openWorkout = () =>
     router.push(workoutId ? { pathname: '/workout', params: { id: workoutId } } : '/workout');
-  const openWeek = () => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } });
+  const openPlanWeek = (week: number) => router.navigate({ pathname: '/plan', params: { week: String(week) } });
+  const openWeek = () => openPlanWeek(view.weekNumber);
   // Both choices (`EaseAction`) open Plan, which asks to hold or opens its Intensity sheet.
   const easeOffer = view.easeOffer && !easeDismiss.hidden ? (
     <EaseOfferCard
@@ -353,6 +354,7 @@ export default function Today() {
             week={seedFinalWeek}
             weekLabel={`Week ${journey.weeksTotal}/${journey.weeksTotal}`}
             progress={1}
+            onOpenWeek={() => openPlanWeek(journey.weeksTotal)}
           />
           <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
             <Columns

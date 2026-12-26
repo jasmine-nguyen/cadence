@@ -5,14 +5,9 @@ import { Bell, ChevronRight, Pause } from '@/components/icons';
 import { WeekDay } from '@/state/types';
 import { colors, radius as radii, screenPadding } from '@/theme';
 
-type Variant = 'planned' | 'paused' | 'completed';
-
-interface TodayHeaderProps {
-  variant: Variant;
+interface HeaderProps {
   week: WeekDay[];
   weekLabel: string;
-  /** Tapping the week label opens this week in Plan; the arrow shows only when it's set. */
-  onOpenWeek?: () => void;
   /** Tapping the bell surfaces the coach check-in; the bell shows only when it's set. */
   onBell?: () => void;
   /** A dot on the bell: the missed-runs check-in is due. */
@@ -20,6 +15,10 @@ interface TodayHeaderProps {
   /** Week ring fill, 0–1. */
   progress: number;
 }
+
+/** The week label always opens its week in Plan; a paused header says "Paused" there instead, which opens nothing. */
+type TodayHeaderProps = HeaderProps &
+  ({ variant: 'planned' | 'completed'; onOpenWeek: () => void } | { variant: 'paused'; onOpenWeek?: undefined });
 
 const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
   done: colors.accentGreen,
@@ -63,9 +62,8 @@ export function TodayHeader({ variant, week, weekLabel, onOpenWeek, onBell, badg
             style={styles.centerLabel}
             hitSlop={10}
             onPress={onOpenWeek}
-            disabled={!onOpenWeek}
-            accessibilityRole={onOpenWeek ? 'button' : undefined}
-            accessibilityLabel={onOpenWeek ? `${weekLabel}, open this week in your plan` : undefined}
+            accessibilityRole="button"
+            accessibilityLabel={`${weekLabel}, open this week in your plan`}
           >
             <ProgressRing
               size={28}
@@ -77,7 +75,7 @@ export function TodayHeader({ variant, week, weekLabel, onOpenWeek, onBell, badg
             <Text variant="cardTitle" weight="700" style={styles.weekText}>
               {weekLabel}
             </Text>
-            {onOpenWeek && <ChevronRight size={15} color={colors.textSecondary} strokeWidth={2.4} />}
+            <ChevronRight size={15} color={colors.textSecondary} strokeWidth={2.4} />
           </Pressable>
         )}
 

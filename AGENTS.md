@@ -149,6 +149,7 @@ Follow these for every Python file and environment variable you name:
 - Writes to COROS / Speediance should be idempotent: a retried run must not create duplicate workouts.
 - Coaching is conservative by default: when unsure, hold back rather than push harder.
 - No `/` in text she reads (app, watch, GM2, coach): "Walk-run", "days a week". Only counts out of a total ("0/1") and units ("/km") keep it.
+- No icon or label that looks tappable but does nothing; plain status icons (e.g. paused) are fine.
 - App screens never send Jas out to COROS or a browser: show the data in the app. iPhone sizes only, no iPad.
 - Keep docs up to date in the same change (AGENTS.md, READMEs, ADRs and cards): short and to the point.
 - Open PRs as drafts while iterating; mark ready to run CI (Actions minutes).

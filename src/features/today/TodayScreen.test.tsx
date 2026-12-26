@@ -88,6 +88,13 @@ it.each(['planned', 'completed'] as const)('opens this week in Plan from the wee
   expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week: '2' } });
 });
 
+it('opens the last week in Plan from the week label once the plan is finished', () => {
+  mockNavigate.mockClear();
+  const tree = renderTodayScreen(completedReply(4, 4), { todayState: 'finished' });
+  act(() => pressableLabelled(tree.root, 'Week 8/8, open this week in your plan').props.onPress());
+  expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/plan', params: { week: '8' } });
+});
+
 describe("Today screen's Nice work card on a finished day", () => {
   it("opens the done run's Activity page from Summary", () => {
     mockPush.mockClear();
