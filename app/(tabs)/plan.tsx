@@ -41,7 +41,7 @@ import { useHoldWeek } from '@/features/plan/useHoldWeek';
 import { usePaceChange } from '@/features/plan/usePaceChange';
 import { useRunMove } from '@/features/plan/useRunMove';
 import { useStrengthDays } from '@/features/plan/useStrengthDays';
-import { dayTap, DayTap } from '@/features/plan/dayTap';
+import { dayTap, DayTap, openDayTap } from '@/features/plan/dayTap';
 import { DragEvent, DragOutcome, DragSession, isDragging, stepDrag } from '@/features/plan/dragSession';
 import { draggable, dropMove, onHoldDays, PlanView, toPlanView, weekTabIndex } from '@/features/plan/planView';
 import { PausePlanSheet } from '@/features/PausePlanSheet';
@@ -91,11 +91,6 @@ export default function Plan() {
   const [paceOpen, setPaceOpen] = useState(false);
   const router = useRouter();
   const openRun = (id: string) => router.push({ pathname: '/workout', params: { id } });
-  const openTap = (tap: DayTap) => {
-    if (tap.kind === 'activity') router.push(`/activity/${tap.id}`);
-    else if (tap.kind === 'strength') router.push({ pathname: '/workout/strength', params: { id: tap.id } });
-    else openRun(tap.id);
-  };
 
   // Today's week card opens Plan on its week (`week` = the plan week number). The param is
   // cleared once used, so tapping it again works and a week chosen here isn't overridden.
@@ -191,7 +186,7 @@ export default function Plan() {
             days={view.weeks[selected].days}
             earliestChangeDate={view.earliestChangeDate}
             onChanged={result.reload}
-            onOpen={openTap}
+            onOpen={(tap) => openDayTap(router, tap)}
             endDragRef={endDragRef}
             footer={<Button label="Add a run" variant="outline" onPress={() => setAddOpen(true)} style={styles.addBtn} />}
           />

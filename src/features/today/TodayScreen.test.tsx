@@ -1,7 +1,10 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
-import { ServerError, type TodayReply } from '@/api/server';
+import { ServerError, type PlanReply, type TodayReply } from '@/api/server';
 import { ProgressRing } from '@/components';
+import { ScrollView } from 'react-native';
+import { mockAppStateChanges } from '@/test-support/appState';
+import { restDay, type ReplyDay } from '@/test-support/planReply';
 import { mockAlert } from '@/test-support/alert';
 import { buttonsLabelled, pressableLabelled, textIn } from '@/test-support/rendered';
 import { seedSettings } from '@/state/data';
@@ -26,6 +29,12 @@ jest.mock('@/features/useFocusOrForegroundEffect', () => ({ useFocusOrForeground
 jest.mock('@/features/useWeather', () => ({ useWeather: () => null }));
 jest.mock('@/features/usePlanPause', () => ({ usePlanPause: () => ({ resume: jest.fn(), busy: false }) }));
 jest.mock('@/state/store', () => ({ useStore: () => mockStore }));
+
+// `GET /plan`'s reply for the week strip; null until a test sets one.
+let mockPlan: PlanReply | null = null;
+jest.mock('@/api/useServerData', () => ({
+  useServerData: () => ({ data: mockPlan, error: null, reload: jest.fn() }),
+}));
 
 let mockStore: Record<string, unknown>;
 
@@ -199,4 +208,94 @@ it("Today's Create your plan clears a left-over replace flag before opening onbo
   expect(setReplacePlan).toHaveBeenCalledTimes(1);
   expect(setReplacePlan).toHaveBeenCalledWith(false);
   expect(mockPush).toHaveBeenCalledWith('/onboarding');
+});
+
+// The strip swipes through the plan's weeks, and a tap on a day shows that day below it.
+describe("Today screen's week strip", () => {
+  const WIDTH = 350;
+  const run = (date: string, id: string, status: ReplyDay['status']): ReplyDay => ({
+    ...restDay(date), id, kind: 'run', title: `Run ${id}`, minutes: 25, status,
+  });
+  const week = (number: number, days: ReplyDay[]) => ({ number, title: null, phase: null, deload: false, days });
+  // Today is Saturday 26 Dec: the plan started that day, so week 1 has two days.
+  const plan = {
+    status: 'active', goalType: '5k', today: '2026-12-26', targetDate: null, currentWeek: 1, totals: {},
+    weeks: [
+      week(1, [run('2026-12-26', 'sat', 'today'), restDay('2026-12-27')]),
+      week(2, [run('2026-12-28', 'mon', 'upcoming'), ...[29, 30, 31].map((d) => restDay(`2026-12-${d}`)),
+        restDay('2027-01-01'), restDay('2027-01-02'), restDay('2027-01-03')]),
+    ],
+  } as unknown as PlanReply;
+  const reply = {
+    ...completedReply(0, 1),
+    state: 'planned',
+    week: { number: 1, total: 2, workoutsDone: 0, workoutsTotal: 1, minutesDone: 0, minutesPlanned: 25 },
+    strip: [21, 22, 23, 24, 25, 26, 27].map((d) => ({
+      date: `2026-12-${d}`, isToday: d === 26, dot: d === 26 ? 'today' : null,
+    })),
+    workout: null,
+  } as TodayReply;
+
+  afterEach(() => {
+    mockPlan = null;
+  });
+
+  function renderStrip(status: PlanReply['status'] = 'active') {
+    mockPlan = { ...plan, status };
+    const tree = renderTodayScreen(reply);
+    const measured = tree.root.findAll((n) => (n.type as unknown) === 'View' && !!n.props.onLayout)[0];
+    act(() => measured.props.onLayout({ nativeEvent: { layout: { width: WIDTH } } }));
+    return tree;
+  }
+  const strip = (tree: TestRenderer.ReactTestRenderer) =>
+    tree.root.findAll((n) => n.type === ScrollView && n.props.pagingEnabled)[0];
+  const swipeTo = (tree: TestRenderer.ReactTestRenderer, page: number) =>
+    act(() => {
+      strip(tree).props.onScrollBeginDrag();
+      strip(tree).props.onScroll({ nativeEvent: { contentOffset: { x: page * WIDTH } } });
+    });
+
+  it("swipes to next week, shows its Monday's run on a tap, opens it, and goes back to today", () => {
+    mockPush.mockClear();
+    const tree = renderStrip();
+    swipeTo(tree, 1);
+    expect(textIn(tree.root)).toContain('Week 2/2');
+    expect(textIn(tree.root)).toContain("Today's workout"); // a swipe alone picks no day
+
+    act(() => pressableLabelled(tree.root, 'Monday 28 Dec').props.onPress());
+    expect(textIn(tree.root)).toContain('Run mon');
+    expect(textIn(tree.root)).not.toContain("Today's workout");
+    const card = tree.root.findAll(
+      (n) => n.props.accessibilityRole === 'button' && !!n.props.onPress && textIn(n).includes('Run mon'),
+    )[0];
+    act(() => card.props.onPress());
+    expect(mockPush).toHaveBeenCalledWith({ pathname: '/workout', params: { id: 'mon' } });
+
+    act(() => buttonsLabelled(tree, 'Back to today')[0].props.onPress());
+    expect(textIn(tree.root)).toContain("Today's workout");
+    expect(textIn(tree.root)).toContain('Week 1/2');
+  });
+
+  it('ignores a scroll that is not her swipe, and a day before the plan starts', () => {
+    const tree = renderStrip();
+    act(() => strip(tree).props.onScroll({ nativeEvent: { contentOffset: { x: WIDTH } } }));
+    expect(textIn(tree.root)).toContain('Week 1/2');
+    expect(pressableLabelled(tree.root, 'Monday 21 Dec')).toBeUndefined();
+  });
+
+  it('is back on today when the app returns from the background', async () => {
+    const appState = mockAppStateChanges();
+    const tree = renderStrip();
+    swipeTo(tree, 1);
+    act(() => pressableLabelled(tree.root, 'Monday 28 Dec').props.onPress());
+    await appState.send('background');
+    await appState.send('active');
+    expect(textIn(tree.root)).toContain("Today's workout");
+    expect(textIn(tree.root)).toContain('Week 1/2');
+    appState.restore();
+  });
+
+  it("shows this week only while the plan's paused", () => {
+    expect(strip(renderStrip('paused'))).toBeUndefined();
+  });
 });

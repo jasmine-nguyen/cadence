@@ -1,6 +1,6 @@
 import type { StrengthDay, TodayPaused, TodayReply, TodayResult, TodayWorkout } from '@/api/server';
 import { seedPlan, seedResult, seedWorkout, seedWorkoutSteps } from '@/state/data';
-import { calendarDay, dayMonth, goalDateLabel, MONTHS, WEEKDAY_NAMES, WEEKDAYS } from '@/state/dates';
+import { calendarDay, dayMonth, goalDateLabel, longDayMonth, WEEKDAYS } from '@/state/dates';
 import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
 import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
@@ -76,12 +76,6 @@ function strengthFromReply(strength: StrengthDay): StrengthCard {
   };
 }
 
-/** "Wednesday 25 Nov". */
-function dateLabel(iso: string): string {
-  const d = calendarDay(iso);
-  return `${WEEKDAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
-}
-
 function resultFromReply(result: TodayResult, units: Units): NonNullable<TodayView['result']> {
   return {
     distance: result.distanceKm ? formatDistance(result.distanceKm, units) : '—',
@@ -109,7 +103,7 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
   return {
     id: workout.id,
     title: workout.title,
-    dateLabel: dateLabel(workout.date),
+    dateLabel: longDayMonth(workout.date),
     metaLabel,
     missed: workout.status === 'missed',
     why: workout.why,
@@ -122,15 +116,11 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
 export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }>, units: Units): TodayView {
   const { number, total, ...overview } = reply.week;
   return {
-    strip: reply.strip.map((day) => {
-      const d = calendarDay(day.date);
-      return {
-        weekday: WEEKDAYS[d.getDay()],
-        date: d.getDate(),
-        dot: day.dot ?? undefined,
-        isToday: day.isToday,
-      };
-    }),
+    strip: reply.strip.map((day) => ({
+      ...stripDay(day.date),
+      dot: day.dot ?? undefined,
+      isToday: day.isToday,
+    })),
     weekLabel: `Week ${number}/${total}`,
     weekNumber: number,
     progress: weekFill(overview),
@@ -146,8 +136,14 @@ export function todayViewFromReply(reply: Exclude<TodayReply, { state: 'empty' }
   };
 }
 
-/** Runs done ÷ runs planned this week; 0 with none planned. */
-function weekFill(o: { workoutsDone: number; workoutsTotal: number }): number {
+/** A strip day's weekday and date, without a dot. */
+export function stripDay(iso: string): WeekDay {
+  const d = calendarDay(iso);
+  return { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), isoDate: iso };
+}
+
+/** Runs done ÷ runs planned in a week; 0 with none planned. */
+export function weekFill(o: { workoutsDone: number; workoutsTotal: number }): number {
   return o.workoutsTotal ? o.workoutsDone / o.workoutsTotal : 0;
 }
 
