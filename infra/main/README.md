@@ -13,8 +13,11 @@ The main Terraform stack:
   the secret and invokes `cadence-nightly` only; retries are off (a retried
   starter would run nights twice) and it has its own alarm.
 - IAM for the Lambda.
-- An empty Secrets Manager secret. Values are set via CLI/console, never in
-  Terraform, so they stay out of code and state.
+- The IAM read of the one SSM SecureString parameter `/cadence/prod` that holds every key. Jas
+  creates and fills it by hand; Terraform only builds its ARN from the name (never a
+  resource or data source), so values stay out of code and state, and plans work with the
+  preview role's `ssm:GetParameter*` deny. The old Secrets Manager secret `cadence/prod`
+  stays as a rollback copy until a later change removes it: change any key in both.
 - CloudWatch logs.
 - The app's server (`api.tf`): a Cognito user pool (email + password, self
   sign-up open to any email; emailed code for sign-up and password reset; deletion-protected) and its app client (no secret), an HTTP API whose
@@ -93,9 +96,9 @@ read its logs: it ends `nightly practice run [ab12cd34]: ok · …`. Never a rea
 the day it saves today's run as missed if it isn't done yet, and can make a paid coach call that stops the 22:00 night
 asking the coach.
 
-Migrations: every release applies them to Turso with the keys in `cadence/prod`
+Migrations: every release applies them to Turso with the keys in `/cadence/prod`
 (step 2 above); the Lambdas themselves never migrate. First time only, on a new
-stack: `terraform apply` from the Mac creates the empty secret; put its value
+stack: create the `/cadence/prod` parameter by hand
 (Secrets section of `backend/README.md`), then create the tables with
 `backend.db --require-turso` as in "Releasing by hand" below. The secret must include
 `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: Lambda's disk is read-only, so the
@@ -149,7 +152,7 @@ does, from the repo root (Turso keys in your `.env` win over these, so check
 they're prod's or absent):
 
 ```sh
-secret=$(aws secretsmanager get-secret-value --region ap-southeast-2 --secret-id cadence/prod --query SecretString --output text)
+secret=$(aws ssm get-parameter --region ap-southeast-2 --name /cadence/prod --with-decryption --query Parameter.Value --output text)
 TURSO_DATABASE_URL=$(jq -r '.TURSO_DATABASE_URL // empty' <<<"$secret") \
 TURSO_AUTH_TOKEN=$(jq -r '.TURSO_AUTH_TOKEN // empty' <<<"$secret") \
   .venv/bin/python -m backend.db --require-turso

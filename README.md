@@ -26,7 +26,7 @@ COROS watch data ──▶ nightly check (AWS) ──▶ needs a change? ──n
 | Coaching | Claude API, called only for new plans and adjustments |
 | Watch data | COROS via `coros-mcp`: activities, sleep-HRV, resting HR, training load, calendar |
 | Data | Turso (SQLite) |
-| Infrastructure | Terraform; secrets in AWS Secrets Manager |
+| Infrastructure | Terraform; secrets in SSM Parameter Store |
 
 ## Repo layout
 

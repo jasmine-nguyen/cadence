@@ -152,6 +152,8 @@ locals {
   cadence_topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
   cadence_alarm_arn       = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"
   cadence_budget_arn      = "arn:aws:budgets::${local.account_id}:budget/cadence-*"
+  # The same keys in Parameter Store (created by hand, never by Terraform), which the Lambdas and the release now read.
+  cadence_prod_parameter_arn = "arn:aws:ssm:${local.region}:${local.account_id}:parameter/cadence/prod"
 }
 
 # Who may assume each role: GitHub's login token for this repo, with the subject
@@ -389,6 +391,7 @@ resource "aws_iam_role" "github_apply" {
 #
 # It may read one secret value, cadence/prod (the Turso keys among them), so the release can apply database
 # migrations to Turso before the new code goes live. Every other secret value stays denied.
+# The release now reads those keys from the one SSM parameter /cadence/prod: its only SSM access.
 resource "aws_iam_role_policy" "github_apply" {
   name = "cadence-github-apply"
   role = aws_iam_role.github_apply.id
@@ -413,6 +416,13 @@ resource "aws_iam_role_policy" "github_apply" {
           "cognito-idp:*",
         ]
         Resource = "*"
+      },
+      {
+        # The release's migration step reads the Turso keys from here.
+        Sid      = "ReadCadenceParameter"
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = local.cadence_prod_parameter_arn
       },
       {
         # Stops mistakes only: iam:* above can remove this Deny.

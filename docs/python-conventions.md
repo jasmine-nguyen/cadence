@@ -32,7 +32,7 @@ One exception: a comment may name the card that will finish pending work, e.g. `
 `UPPER_SNAKE`, service first, so related keys sort together and anyone can tell which service a key is for:
 
 - **An outside service's credentials:** `<SERVICE>_<THING>`, e.g. `COROS_EMAIL`, `CLAUDE_API_KEY`, `TURSO_AUTH_TOKEN`, `SPEEDIANCE_REGION`.
-- **Cadence's own settings:** `CADENCE_<SERVICE>_<THING>`, e.g. `CADENCE_AWS_SECRET_ID` (which AWS secret holds the credentials). `CADENCE_` marks it as ours. Leave bare `AWS_` names to AWS: its SDK reads them and Lambda reserves some.
+- **Cadence's own settings:** `CADENCE_<SERVICE>_<THING>`, e.g. `CADENCE_AWS_SECRET_ID` (which SSM parameter holds the credentials). `CADENCE_` marks it as ours. Leave bare `AWS_` names to AWS: its SDK reads them and Lambda reserves some.
 - Claude's key is `CLAUDE_API_KEY`. `ANTHROPIC_API_KEY` in the environment switches the build's agents to per-token billing.
 
 Every key is listed in `.env.example` with an empty value. The AWS secret uses the same key names.

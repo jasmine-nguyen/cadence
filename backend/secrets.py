@@ -1,7 +1,7 @@
-"""Secrets: one dict of credentials, from AWS Secrets Manager in Lambda or a local `.env`.
+"""Secrets: one dict of credentials, from SSM Parameter Store (one SecureString) in Lambda or a local `.env`.
 
-`get_secrets()` reads Secrets Manager when `CADENCE_AWS_SECRET_ID` is set (infra/main sets it
-on the Lambda) and `.env` otherwise. Both give the same UPPER_SNAKE keys with string values.
+`get_secrets()` reads the parameter named by `CADENCE_AWS_SECRET_ID` when it's set (infra/main
+sets it on the Lambda) and `.env` otherwise. Both give the same UPPER_SNAKE keys with string values.
 
 Never log or print the returned dict. Error messages carry no secret values.
 Nothing here writes to `os.environ`.
@@ -47,12 +47,12 @@ def load_local_env(path: Path = Path(".env")) -> dict[str, str]:
     return values
 
 
-def _load_from_aws(secret_id: str) -> dict[str, str]:
+def _load_from_aws(name: str) -> dict[str, str]:
     import boto3  # ships with the Lambda runtime; not needed locally
 
     try:
-        response = boto3.client("secretsmanager").get_secret_value(SecretId=secret_id)
-        secret_string = response["SecretString"]
+        response = boto3.client("ssm").get_parameter(Name=name, WithDecryption=True)
+        secret_string = response["Parameter"]["Value"]
     except Exception as error:  # the cause carries an error code, never the value
         raise SecretsError("could not read secret") from error
 

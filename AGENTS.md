@@ -28,7 +28,7 @@ Three goals shape scope: (1) a real app Jas uses, (2) a portfolio piece for arch
 - **Runtime: AWS Lambda**, triggered by **EventBridge Scheduler** at 22:00 **`Australia/Melbourne`** (Scheduler supports time zones; classic EventBridge cron rules are UTC-only). It starts `cadence-nightly-starter`, which invokes `cadence-nightly` once per person with an active or paused plan or a stored COROS login (async, event `user_id`), so each night has its own 15 minutes and fails alone; logs name a person by the first 8 characters of their id only. The Pi is no longer the runtime. To be recorded in ADR-008.
 - **IaC: Terraform.** State in S3 with native locking (`use_lockfile = true`). **No DynamoDB** — DynamoDB locking is deprecated. A one-time `infra/bootstrap` config creates the state bucket (versioning + encryption + block public access); `infra/main` names it in its backend block.
 - **AWS region: Sydney (`ap-southeast-2`)**, where the spike runs succeeded (Jas, 2026-10-03).
-- **Secrets: AWS Secrets Manager**, one secret holding a JSON object with all keys (Claude, Turso, `CADENCE_CREDS_KEY`, …). Terraform creates the empty secret only; values are set via CLI/console so they never appear in code or Terraform state. Each person's COROS and Speediance logins live encrypted in the database (`account_logins`), not in the secret.
+- **Secrets: SSM Parameter Store**, one standard-tier SecureString `/cadence/prod` (default `aws/ssm` key, 4 KB at most) holding a JSON object with all keys (Claude, Turso, `CADENCE_CREDS_KEY`, …). Created and filled by hand via CLI, never a Terraform resource or data source, so values never appear in code or Terraform state; `CADENCE_AWS_SECRET_ID` holds its name. The old Secrets Manager secret `cadence/prod` stays as a rollback copy until a later change deletes it: until then, change any key in both places. Each person's COROS and Speediance logins live encrypted in the database (`account_logins`), not in the secret.
 - **Releases: GitHub Actions** (`.github/workflows/deploy.yml`). Merges to `main` touching `infra/` or `backend/` apply `infra/main` via OIDC roles from `infra/bootstrap` after the backend tests pass; PRs get a plan comment. The backend tests run once: on PRs in `python-tests.yml`, on main only inside the release. The build job has no AWS login. The plan role is Cadence-scoped; the apply role is service-wide and admin-equivalent.
 - **Daily reminder: Expo Push Service.** The app saves its Expo push token on the server; a Lambda (`cadence-reminder`) runs every 15 minutes and sends the push over HTTPS (standard library), so it always follows the latest plan. The message is only the run's title and minutes plus "Tap for why today": never WHY TODAY or other health text.
 - **Database: Turso (serverless SQLite)** — ADR-006. Plain SQLite file for local dev.
@@ -86,7 +86,7 @@ cadence/
 │   ├── coach_limits.py       # usage limits on paid coach jobs for people not exempt (coach_usage)
 │   ├── db.py
 │   ├── migrations/           # numbered SQL files, applied on release before the new code; python -m backend.db locally (the main checkout's .env is prod: only on main, once main's tests are green; try new migrations in a worktree)
-│   ├── secrets.py            # Secrets Manager in AWS, .env locally
+│   ├── secrets.py            # SSM Parameter Store in AWS, .env locally
 │   ├── account_logins.py     # each person's encrypted COROS/Speediance logins; user_credentials + copy-from-secret
 │   ├── config.yaml           # goal settings (gitignored; copy config.example.yaml)
 │   ├── lambda_package.py     # builds the Lambda zip: python -m backend.lambda_package
@@ -172,7 +172,7 @@ Follow these for every Python file and environment variable you name:
 - COROS region `us`, endpoint `teamapi.coros.com`.
 - Turso is reached over HTTPS with the standard library (no libsql: no arm64 wheel); errors never include the URL or token.
 - Core tables exist (`backend/migrations/0001_create_core_tables.sql`). Plan changes never edit a workout: the old row becomes `replaced`, new rows carry the `adjustment_id`. `plans.days_per_week` means run days; `plans.strength_days_per_week` (migration 0002) holds strength days.
-- Migrations apply to Turso on release, before Terraform apply (`deploy.yml`, reading `cadence/prod`); a failed one stops the release. Keep them additive: the old code runs on the new database for a while.
+- Migrations apply to Turso on release, before Terraform apply (`deploy.yml`, reading `/cadence/prod`); a failed one stops the release. Keep them additive: the old code runs on the new database for a while.
 - The cost budget (`cadence-monthly-cost`) counts only `project = cadence`-tagged costs (the account is shared with Abundo); the `project` cost allocation tag is Active in Billing (check: `aws ce list-cost-allocation-tags --tag-keys project`).
 - SQLite enforces foreign keys only with `PRAGMA foreign_keys = ON` per connection; `backend/db.py` sets it at local connect and sends it in every Turso pipeline (each is a fresh stream).
 - Cycle and sleep aren't read from COROS (ADR-010). Don't use the official server, and never use coros-mcp's mobile login: it logs the phone app out.

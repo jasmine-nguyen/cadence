@@ -6,7 +6,17 @@ locals {
   lambda_zip = "${path.module}/../../backend/build/cadence-lambda.zip"
 }
 
-# Empty secret: the value is set by CLI/console so credentials never touch Terraform state.
+data "aws_caller_identity" "current" {}
+
+# Every Lambda reads its keys from one SSM SecureString parameter (standard tier, default
+# aws/ssm key). Jas creates it by hand; it is never a Terraform resource or data source, so
+# its value stays out of state and plans work with the preview role's ssm:GetParameter* deny.
+locals {
+  secret_parameter_name = "/cadence/prod"
+  secret_parameter_arn  = "arn:aws:ssm:ap-southeast-2:${data.aws_caller_identity.current.account_id}:parameter/cadence/prod"
+}
+
+# The old secret: nothing reads it now. Kept as a rollback copy until a later change removes it.
 resource "aws_secretsmanager_secret" "cadence" {
   name                    = "cadence/prod"
   recovery_window_in_days = 7
@@ -21,7 +31,7 @@ resource "aws_cloudwatch_log_group" "nightly" {
   retention_in_days = 30
 }
 
-# --- Lambda execution role: write its own logs, read the one secret -----------
+# --- Lambda execution role: write its own logs, read the one parameter ---
 
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
@@ -45,8 +55,8 @@ data "aws_iam_policy_document" "nightly" {
   }
 
   statement {
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.cadence.arn]
+    actions   = ["ssm:GetParameter"]
+    resources = [local.secret_parameter_arn]
   }
 
   # A failed night emails why (backend/nightly_failure_reasons.py) through the alarm's topic.
@@ -78,7 +88,7 @@ resource "aws_lambda_function" "nightly" {
 
   environment {
     variables = {
-      CADENCE_AWS_SECRET_ID       = aws_secretsmanager_secret.cadence.arn
+      CADENCE_AWS_SECRET_ID       = local.secret_parameter_name
       CADENCE_SNS_ALERT_TOPIC_ARN = aws_sns_topic.nightly_alerts.arn
       PYTHON_KEYRING_BACKEND      = "keyring.backends.null.Keyring"
       # Only /tmp is writable: without this, speediance-cli falls back to the read-only

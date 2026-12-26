@@ -271,28 +271,34 @@ standard library's `secrets` module.
 All credentials come from one function, `backend.secrets.get_secrets()`, which
 returns a `dict[str, str]`:
 
-- **In AWS:** when the env var `CADENCE_AWS_SECRET_ID` is set, it reads that secret
-  from Secrets Manager once and keeps it in memory. Call `clear_cache()` at the
-  start of each run, because a warm Lambda keeps memory between runs.
+- **In AWS:** when the env var `CADENCE_AWS_SECRET_ID` is set, it reads the SSM
+  Parameter Store parameter of that name (decrypted) once and keeps it in memory.
+  Call `clear_cache()` at the start of each run, because a warm Lambda keeps memory
+  between runs.
 - **On the Mac:** otherwise it reads `.env` in the repo root. Copy
   `.env.example`, then `chmod 600 .env`. `.env` is gitignored.
 
-The secret (`cadence/prod`) is one JSON object with the same keys as `.env`:
+The secret (`/cadence/prod`, a standard-tier SecureString with the default `aws/ssm` key, at most
+4 KB) is one JSON object with the same keys as `.env`:
 `CLAUDE_API_KEY`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CADENCE_INVITED_EMAILS`
 (people exempt from the usage limits: comma-separated emails, any case; empty or missing means nobody), `CADENCE_CREDS_KEY` (encrypts the stored
 logins, below), `EXPO_ACCESS_TOKEN` (sent with each reminder push; without it Expo refuses them with
 `UNAUTHORIZED` while enhanced push security is on) and optional `SPEEDIANCE_DEVICE_TYPE` (default `1`, the GM2's catalogue).
 `COROS_EMAIL`, `COROS_PASSWORD`, `COROS_REGION`, `SPEEDIANCE_EMAIL`, `SPEEDIANCE_PASSWORD` and
 `SPEEDIANCE_REGION` are read only by `copy-from-secret`, which stores them in the database; no
-sign-in uses them. Terraform creates it empty; set the value yourself:
+sign-in uses them. Terraform never creates or reads it (its value would land in state); set the
+value yourself:
 
 ```sh
-aws secretsmanager put-secret-value --secret-id cadence/prod --secret-string file://creds.json
+aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod --type SecureString --overwrite --value file://creds.json > /dev/null
 rm creds.json   # creds.json is gitignored, but don't keep it around
 ```
 
-`infra/main` sets `CADENCE_AWS_SECRET_ID` on the Lambda to the ARN of `cadence/prod`
-and allows `secretsmanager:GetSecretValue` on that ARN only.
+`infra/main` sets `CADENCE_AWS_SECRET_ID` on each Lambda to `/cadence/prod` and allows
+`ssm:GetParameter` on that parameter only.
+
+Until the old Secrets Manager secret `cadence/prod` is deleted (it stays as a rollback copy for
+now), change any key in both places: the parameter and the secret.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
 secret inside `with cli_failures(...)`, which turns any `SecretsError` into `error: could not read secret`.
@@ -304,7 +310,7 @@ encrypted in `account_logins` (`backend/account_logins.py`), and `user_credentia
 user_id)` builds the creds dict every sign-in uses. With no stored login there's no fallback: the night
 fails with `COROS credentials missing`.
 
-1. Once: make the key and add it to `cadence/prod` and `.env` as `CADENCE_CREDS_KEY`:
+1. Once: make the key and add it to `/cadence/prod` and `.env` as `CADENCE_CREDS_KEY`:
    `.venv/bin/python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
    Losing it makes every stored login unreadable (connect them again).
 2. Each person connects (or fixes) their logins in the app: Settings → Connected accounts, or onboarding
@@ -349,7 +355,7 @@ turso db tokens create cadence          # -> TURSO_AUTH_TOKEN
 
 You can give the token an expiry with `--expiration 90d`; then create a new one
 before it runs out and update `.env` and the secret. Put both values in `.env` and
-in `cadence/prod` (see Secrets above).
+in `/cadence/prod` (see Secrets above).
 
 ### Migrations and the connection check
 
@@ -691,7 +697,7 @@ the same database, and `app_api.handle_request` runs the route.
   It logs the error's type only (e.g. `api: server unavailable (TursoError)`) and forgets the saved
   secret, so the next request reads it again (a rotated Turso token is picked up without a cold start).
   The event (which holds the token) is never logged.
-- **Exempting someone from the limits:** add their email to `CADENCE_INVITED_EMAILS` in `cadence/prod`.
+- **Exempting someone from the limits:** add their email to `CADENCE_INVITED_EMAILS` in `/cadence/prod`.
   The server reads the secret on a cold start and after an outage, so an edit applies within about an hour in
   practice (a warm server keeps the old list until then).
 
@@ -746,7 +752,7 @@ them. The exempt list no longer keeps anyone out: take them off it too if they w
    `.env` isn't read; must print `turso False`):
 
    ```sh
-   CADENCE_AWS_SECRET_ID=cadence/prod AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
+   CADENCE_AWS_SECRET_ID=/cadence/prod AWS_DEFAULT_REGION=ap-southeast-2 .venv/bin/python -c "from backend.db import backend_name, connect; from backend.secrets import get_secrets; from backend.planned_workouts import list_users_for_nightly; d = connect(get_secrets()); print(backend_name(d), '<their user id>' in list_users_for_nightly(d))"
    ```
 
 4. Don't delete their `users` or `coach_usage` rows: their usage stays counted. The same email can't start over
@@ -764,7 +770,7 @@ The API has one `$default` route, so there's no Terraform change.
 ### First time
 
 1. Add `CADENCE_INVITED_EMAILS` (Jas's login email, so she's exempt from the usage limits) to the
-   `cadence/prod` secret (see Secrets).
+   `/cadence/prod` secret (see Secrets).
 2. Remove any hand-made test user (like a `'jas'` row from the old calendar-sync check). First check it has no
    plans:
 
@@ -971,7 +977,7 @@ plan (or an added run). A strength day's id replies with that day instead: the s
 today, from today + 7, or with no user row; 503 `weather unavailable` on any weather-service failure (3s
 timeout). The app hides the weather on any non-200.
 
-- **Open-Meteo**: free for non-commercial use (about 10k calls a day), no API key (nothing for Secrets Manager),
+- **Open-Meteo**: free for non-commercial use (about 10k calls a day), no API key (nothing for the secret),
   hourly rain chance. Only `weather_forecast.py` knows it, so switching services changes one file.
 - A fixed Melbourne CBD point (-37.81, 144.96): her location is never asked for, sent or stored. Nothing is
   cached; each screen load calls Open-Meteo once. Temperatures are °C whatever her Units.

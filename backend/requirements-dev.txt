@@ -3,4 +3,4 @@
 # Pin exact versions (package==x.y.z).
 pytest==9.2.0
 pytest-cov==7.1.0
-boto3==1.44.19  # runbook commands reading cadence/prod (CADENCE_AWS_SECRET_ID); the Lambda runtime ships its own
+boto3==1.44.19  # runbook commands reading /cadence/prod (CADENCE_AWS_SECRET_ID); the Lambda runtime ships its own

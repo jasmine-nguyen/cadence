@@ -54,7 +54,8 @@ so no AWS key is stored in GitHub. Two roles:
   Terraform state (its Google and Apple keys), one step from Abundo's bank data.
   Its deny on reading secret values only stops mistakes, since `iam:*` can
   remove it. One secret is left readable: `cadence/prod` (it holds the Turso keys),
-  so each release can apply database migrations before the new code goes live. It adds no real exposure, since the role could lift the deny anyway.
+  and its only SSM access is `ssm:GetParameter` on the `/cadence/prod` parameter (the same keys, which
+  the release now reads), so each release can apply database migrations before the new code goes live. It adds no real exposure, since the role could lift the deny anyway.
 
 Anything that runs in the preview or release job of a `main` run holds that
 token. So review a change to any of these as carefully as the preview comment:
