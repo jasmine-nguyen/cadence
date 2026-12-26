@@ -4,10 +4,11 @@ import { ServerError, type PlanReply, type TodayReply } from '@/api/server';
 import { ProgressRing } from '@/components';
 import { ScrollView } from 'react-native';
 import { mockAppStateChanges } from '@/test-support/appState';
-import { restDay, type ReplyDay } from '@/test-support/planReply';
+import { restDay, runDay, type ReplyDay } from '@/test-support/planReply';
 import { mockAlert } from '@/test-support/alert';
 import { buttonsLabelled, pressableLabelled, textIn } from '@/test-support/rendered';
 import { seedSettings } from '@/state/data';
+import { isoDaysBetween } from '@/state/dates';
 // The Today screen (Expo Router owns app/, so its test lives here with its header).
 import Today from '../../../app/(tabs)/index';
 
@@ -213,17 +214,14 @@ it("Today's Create your plan clears a left-over replace flag before opening onbo
 // The strip swipes through the plan's weeks, and a tap on a day shows that day below it.
 describe("Today screen's week strip", () => {
   const WIDTH = 350;
-  const run = (date: string, id: string, status: ReplyDay['status']): ReplyDay => ({
-    ...restDay(date), id, kind: 'run', title: `Run ${id}`, minutes: 25, status,
-  });
   const week = (number: number, days: ReplyDay[]) => ({ number, title: null, phase: null, deload: false, days });
   // Today is Saturday 26 Dec: the plan started that day, so week 1 has two days.
   const plan = {
     status: 'active', goalType: '5k', today: '2026-12-26', targetDate: null, currentWeek: 1, totals: {},
     weeks: [
-      week(1, [run('2026-12-26', 'sat', 'today'), restDay('2026-12-27')]),
-      week(2, [run('2026-12-28', 'mon', 'upcoming'), ...[29, 30, 31].map((d) => restDay(`2026-12-${d}`)),
-        restDay('2027-01-01'), restDay('2027-01-02'), restDay('2027-01-03')]),
+      week(1, [runDay('2026-12-26', { status: 'today' }), restDay('2026-12-27')]),
+      week(2, [runDay('2026-12-28', { id: 'mon', title: 'Run mon' }),
+        ...isoDaysBetween('2026-12-29', '2027-01-03').map(restDay)]),
     ],
   } as unknown as PlanReply;
   const reply = {

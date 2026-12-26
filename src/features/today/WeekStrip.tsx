@@ -25,75 +25,98 @@ export function WeekStrip({
   browse?: WeekBrowse | null;
 }) {
   const [width, setWidth] = useState(0);
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  // Only her own swipe changes the week: a scroll event from a resize (folding) or from the effect below doesn't.
-  const swiping = useRef(false);
-  // Where the strip already is, so a swipe's own week change never scrolls it again under her finger.
-  const at = useRef<string | null>(null);
-
-  const index = browse?.index ?? 0;
-  const position = `${width}:${index}`;
-  // Where the strip starts, so it doesn't flash week 1. Never updated: a new `contentOffset` mid-swipe would jump it.
-  const start = useRef<{ x: number; y: number } | null>(null);
-  if (browse && width && !start.current) start.current = { x: index * width, y: 0 };
-  useEffect(() => {
-    if (!browse) at.current = null; // the scroller is gone (paused): a new one starts over
-    if (!browse || !width || at.current === position) return;
-    at.current = position;
-    swiping.current = false;
-    scroll.current?.scrollTo({ x: index * width, animated: false });
-  }, [browse, width, index, position]);
-
-  const row = (days: WeekDay[]) =>
-    days.map((day) => <Day key={day.isoDate ?? day.weekday} day={day} variant={variant} browse={browse} />);
-
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
       {browse && width ? (
-        <ScreenScroll
-          ref={scroll}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          style={styles.scroll}
-          contentOffset={start.current ?? undefined}
-          scrollEventThrottle={16}
-          onScrollBeginDrag={() => {
-            swiping.current = true;
-          }}
-          onScroll={(e) => {
-            if (!swiping.current) return;
-            const last = browse.weeks.length - 1;
-            const next = Math.min(Math.max(Math.round(e.nativeEvent.contentOffset.x / width), 0), last);
-            if (next === index) return;
-            at.current = `${width}:${next}`;
-            browse.onIndex(next);
-          }}
-        >
-          {browse.weeks.map((w) => (
-            <View key={w.monday} style={[styles.row, { width }]}>
-              {row(w.days)}
-            </View>
-          ))}
-        </ScreenScroll>
+        // Keyed by width: folding starts a new pager on the same week (`browse` holds it).
+        <WeekPager key={width} width={width} variant={variant} browse={browse} />
       ) : (
-        <View style={styles.row}>{row(week)}</View>
+        <WeekPage days={week} variant={variant} />
       )}
     </View>
   );
 }
 
+function WeekPager({ width, variant, browse }: { width: number; variant: StripVariant; browse: WeekBrowse }) {
+  const { weeks, index, onIndex, selected, onSelect, canSelect } = browse;
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  // Never updated: a new `contentOffset` mid-swipe would jump the strip.
+  const [start] = useState({ x: index * width, y: 0 });
+  // The page the strip is on, so a swipe's own week change never scrolls it again under her finger.
+  const at = useRef(index);
+  // Only her own swipe changes the week, not a scroll event from the effect below.
+  const swiping = useRef(false);
+
+  useEffect(() => {
+    if (at.current === index) return;
+    at.current = index;
+    swiping.current = false;
+    scroll.current?.scrollTo({ x: index * width, animated: false });
+  }, [index, width]);
+
+  return (
+    <ScreenScroll
+      ref={scroll}
+      horizontal
+      pagingEnabled
+      showsHorizontalScrollIndicator={false}
+      style={styles.scroll}
+      contentOffset={start}
+      scrollEventThrottle={16}
+      onScrollBeginDrag={() => {
+        swiping.current = true;
+      }}
+      onScroll={(e) => {
+        if (!swiping.current) return;
+        const page = Math.round(e.nativeEvent.contentOffset.x / width);
+        const next = Math.min(Math.max(page, 0), weeks.length - 1);
+        if (next === index) return;
+        at.current = next;
+        onIndex(next);
+      }}
+    >
+      {weeks.map((week) => (
+        <View key={week.monday} style={{ width }}>
+          <WeekPage
+            days={week.days}
+            variant={variant}
+            selected={selected}
+            onSelect={onSelect}
+            canSelect={canSelect}
+          />
+        </View>
+      ))}
+    </ScreenScroll>
+  );
+}
+
+type Picking = Partial<Pick<WeekBrowse, 'selected' | 'onSelect' | 'canSelect'>>;
+
+/** One week's days. Memoised: a swipe changes the week showing, not any page. */
+const WeekPage = React.memo(function WeekPage({
+  days,
+  ...rest
+}: { days: WeekDay[]; variant: StripVariant } & Picking) {
+  return (
+    <View style={styles.row}>
+      {days.map((day) => (
+        <Day key={day.isoDate ?? day.weekday} day={day} {...rest} />
+      ))}
+    </View>
+  );
+});
+
 /** The picked day (today unless she tapped another) gets the filled disc; today keeps an outline when it isn't picked. */
-function Day({ day, variant, browse }: { day: WeekDay; variant: StripVariant; browse?: WeekBrowse | null }) {
+function Day({ day, variant, selected: picked, onSelect, canSelect }: { day: WeekDay; variant: StripVariant } & Picking) {
   const paused = variant === 'paused';
   const { isoDate } = day;
-  const selected = !paused && (browse ? isoDate === browse.selected : !!day.isToday);
-  const pickable = !!browse && !!isoDate && browse.canSelect(isoDate);
+  const selected = !paused && (picked ? isoDate === picked : !!day.isToday);
+  const pickable = !!isoDate && !!canSelect?.(isoDate);
   return (
     <Pressable
       style={styles.day}
       disabled={!pickable}
-      onPress={pickable ? () => browse.onSelect(isoDate) : undefined}
+      onPress={pickable ? () => onSelect?.(isoDate) : undefined}
       accessibilityRole={pickable ? 'button' : undefined}
       accessibilityLabel={isoDate ? longDayMonth(isoDate) : undefined}
       accessibilityState={{ selected }}

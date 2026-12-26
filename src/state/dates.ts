@@ -66,6 +66,12 @@ export function addIsoDays(iso: string, days: number): string {
   return isoDate(d);
 }
 
+/** A day row's or strip day's labels: "2026-12-28" → MON, 28 and the ISO date. */
+export function weekdayAndDate(iso: string): { weekday: string; date: number; isoDate: string } {
+  const d = calendarDay(iso);
+  return { weekday: WEEKDAYS[d.getDay()], date: d.getDate(), isoDate: iso };
+}
+
 /** The Monday (ISO) of the Mon–Sun week `iso` is in. */
 export function mondayOf(iso: string): string {
   return addIsoDays(iso, -((calendarDay(iso).getDay() + 6) % 7));

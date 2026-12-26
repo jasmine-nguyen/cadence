@@ -90,7 +90,6 @@ export default function Plan() {
   const [strengthOpen, setStrengthOpen] = useState(false);
   const [paceOpen, setPaceOpen] = useState(false);
   const router = useRouter();
-  const openRun = (id: string) => router.push({ pathname: '/workout', params: { id } });
 
   // Today's week card opens Plan on its week (`week` = the plan week number). The param is
   // cleared once used, so tapping it again works and a week chosen here isn't overridden.
@@ -139,7 +138,7 @@ export default function Plan() {
         onResume={resume}
         busy={busy}
         onReloadFailed={onReloadFailed}
-        onOpenAdded={openRun}
+        onOpenAdded={(id) => openDayTap(router, { kind: 'run', id })}
       />
     );
   } else {

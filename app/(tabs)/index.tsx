@@ -10,7 +10,6 @@ import { TodayHeader } from '@/features/today/TodayHeader';
 import { PickedDay } from '@/features/today/PickedDay';
 import { useWeekBrowse } from '@/features/today/useWeekBrowse';
 import { useEaseOfferDismiss } from '@/features/today/useEaseOfferDismiss';
-import { openDayTap } from '@/features/plan/dayTap';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { usePolling } from '@/features/usePolling';
 import {
@@ -166,15 +165,6 @@ export default function Today() {
     settings.units,
     real && (todayState === 'planned' || todayState === 'completed'),
   );
-  // The day she tapped in the week strip takes today's place below it.
-  const pickedDay = day ? (
-    <PickedDay
-      day={day}
-      bottomPadding={bodyPad.paddingBottom}
-      onOpen={(tap) => openDayTap(router, tap)}
-      onBack={backToToday}
-    />
-  ) : null;
   // The real run opens by its id; the seed preview opens the sample run.
   const workoutId = view.workout?.id;
   const openWorkout = () =>
@@ -199,6 +189,17 @@ export default function Today() {
       />
     ) : null;
 
+  // Below the week strip: the day she tapped in it, else today's cards.
+  const body = (cards: React.ReactNode) =>
+    day ? (
+      <PickedDay day={day} bottomPadding={bodyPad.paddingBottom} onBack={backToToday} />
+    ) : (
+      <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+        {staleSync}
+        {cards}
+      </ScreenScroll>
+    );
+
   if (today === null && !todayLoadFailed) {
     return (
       <View style={styles.root}>
@@ -222,44 +223,41 @@ export default function Today() {
             browse={browse}
             onBell={() => router.push('/checkin')}
           />
-          {pickedDay ?? (
-            <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-              {staleSync}
-              <Columns
-                sideOffset={SIDE_UNDER_HEADER}
-                main={
-                  <>
-                    <SectionHeader temp={weather ? weatherChip(weather) : undefined} condition={weather?.condition} />
-                    {view.workout ? (
-                      <>
-                        <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />
-                        {view.workout.missed ? null : <WatchGuidance style={styles.watchHint} />}
-                      </>
-                    ) : view.strength ? null : (
-                      <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
-                    )}
-                    {view.strength ? (
-                      <StrengthWorkoutCard
-                        strength={view.strength}
-                        busy={strength.busy}
-                        onOpen={openStrength}
-                        onSkip={strength.skip.show}
-                        onMarkDone={strength.markDone}
-                      />
-                    ) : null}
-                    {easeOffer}
-                  </>
-                }
-                side={
-                  <WeekOverviewCard
-                    week={view.weekNumber}
-                    progress={view.overview}
-                    goalLabel={view.goalLabel}
-                    onOpen={() => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } })}
-                  />
-                }
-              />
-            </ScreenScroll>
+          {body(
+            <Columns
+              sideOffset={SIDE_UNDER_HEADER}
+              main={
+                <>
+                  <SectionHeader temp={weather ? weatherChip(weather) : undefined} condition={weather?.condition} />
+                  {view.workout ? (
+                    <>
+                      <PlannedWorkoutCard workout={view.workout} onOpen={openWorkout} />
+                      {view.workout.missed ? null : <WatchGuidance style={styles.watchHint} />}
+                    </>
+                  ) : view.strength ? null : (
+                    <RestNote message={'Rest day — no run today.\nRecovery is part of training.'} />
+                  )}
+                  {view.strength ? (
+                    <StrengthWorkoutCard
+                      strength={view.strength}
+                      busy={strength.busy}
+                      onOpen={openStrength}
+                      onSkip={strength.skip.show}
+                      onMarkDone={strength.markDone}
+                    />
+                  ) : null}
+                  {easeOffer}
+                </>
+              }
+              side={
+                <WeekOverviewCard
+                  week={view.weekNumber}
+                  progress={view.overview}
+                  goalLabel={view.goalLabel}
+                  onOpen={() => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } })}
+                />
+              }
+            />,
           )}
         </>
       );
@@ -318,48 +316,45 @@ export default function Today() {
             progress={view.progress}
             browse={browse}
           />
-          {pickedDay ?? (
-            <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-              {staleSync}
-              <Columns
-                sideOffset={SIDE_UNDER_HEADER}
-                main={
-                  <>
-                    <View style={styles.sectionOnly}>
-                      <Text variant="h2">Today's workout</Text>
-                    </View>
-                    {view.workout && view.result ? (
-                      <CompletedWorkoutCard workout={view.workout} result={view.result} />
-                    ) : null}
-                    {easeOffer}
-                  </>
-                }
-                side={
-                  <>
-                    <NiceWorkCard
-                      briefing={view.briefing}
-                      onFeedback={() =>
-                        // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
-                        real && today?.state === 'completed'
-                          ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
-                          : router.push('/feedback')
-                      }
-                      // Only a real done run has an Activity page (same id); the seeded preview shows no Summary.
-                      onSummary={
-                        real && today?.state === 'completed'
-                          ? () => router.push(`/activity/${today.workout.id}`)
-                          : undefined
-                      }
-                    />
-                    <WeekOverviewCard
-                      week={view.weekNumber}
-                      progress={view.overview}
-                      goalLabel={view.goalLabel}
-                    />
-                  </>
-                }
-              />
-            </ScreenScroll>
+          {body(
+            <Columns
+              sideOffset={SIDE_UNDER_HEADER}
+              main={
+                <>
+                  <View style={styles.sectionOnly}>
+                    <Text variant="h2">Today's workout</Text>
+                  </View>
+                  {view.workout && view.result ? (
+                    <CompletedWorkoutCard workout={view.workout} result={view.result} />
+                  ) : null}
+                  {easeOffer}
+                </>
+              }
+              side={
+                <>
+                  <NiceWorkCard
+                    briefing={view.briefing}
+                    onFeedback={() =>
+                      // The real run's id saves the rating; without one (a seeded preview) nothing is saved.
+                      real && today?.state === 'completed'
+                        ? router.push({ pathname: '/feedback', params: { workoutId: today.workout.id } })
+                        : router.push('/feedback')
+                    }
+                    // Only a real done run has an Activity page (same id); the seeded preview shows no Summary.
+                    onSummary={
+                      real && today?.state === 'completed'
+                        ? () => router.push(`/activity/${today.workout.id}`)
+                        : undefined
+                    }
+                  />
+                  <WeekOverviewCard
+                    week={view.weekNumber}
+                    progress={view.overview}
+                    goalLabel={view.goalLabel}
+                  />
+                </>
+              }
+            />,
           )}
         </>
       );

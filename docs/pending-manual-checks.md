@@ -498,6 +498,6 @@ On Jas's phone, the Duo outer screen included (not checked in the Simulator).
 
 On Jas's phone, the Duo outer and inner screens included (not checked in the Simulator).
 
-1. [ ] **Swipe.** On an active plan, the days swipe smoothly a week at a time, both ways; the icons above stay put, the week number and ring follow, and the days stay clear of the time badge.
+1. [ ] **Swipe.** On an active plan, Today opens on this week and the days swipe smoothly a week at a time, both ways; the icons above stay put, the week number and ring follow, and the days stay clear of the time badge.
 2. [ ] **Tap a day.** Next Monday shows its run, strength day or rest below; tapping the card opens its page, and Back returns to that Monday. Back to today returns to this week.
 3. [ ] **Fold.** Folding or unfolding on another week stays on that week.

@@ -1,7 +1,7 @@
 import type { PlanReply, PlanReplyDay } from '@/api/server';
-import { addIsoDays, isoDaysBetween, mondayOf } from '@/state/dates';
+import { addIsoDays, isoDaysBetween, mondayOf, weekdayAndDate } from '@/state/dates';
 import { WeekDay } from '@/state/types';
-import { stripDay, TodayView, weekFill } from './todayView';
+import { TodayView, weekFill } from './todayView';
 
 /** One page of Today's week strip. */
 export interface StripWeek {
@@ -49,7 +49,7 @@ export function stripWeeks(
         }),
         days: isoDaysBetween(monday, addIsoDays(monday, 6)).map((iso) => {
           const day = byDate.get(iso);
-          return { ...stripDay(iso), dot: day && dot(day, today) };
+          return { ...weekdayAndDate(iso), dot: day && dot(day, today) };
         }),
       };
     });

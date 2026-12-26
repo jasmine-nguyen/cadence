@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchPlan } from '@/api/server';
 import { useServerData } from '@/api/useServerData';
 import { onForeground } from '@/features/onForeground';
@@ -32,7 +32,8 @@ export function useWeekBrowse(
   enabled: boolean,
 ): { browse: WeekBrowse | null; day: PlanDay | null; backToToday: () => void } {
   const { data } = useServerData(fetchPlan);
-  const plan = enabled && data && !('state' in data) && data.status === 'active' ? data : null;
+  const { today } = view;
+  const plan = enabled && today && data && !('state' in data) && data.status === 'active' ? data : null;
   // Null: this week, today.
   const [monday, setMonday] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -42,14 +43,15 @@ export function useWeekBrowse(
   };
   useEffect(() => onForeground(backToToday), []);
 
-  // Today as `GET /today` says: the plan can be yesterday's after a failed reload.
-  const today = view.strip.find((d) => d.isToday)?.isoDate ?? plan?.today ?? '';
-  const weeks = useMemo(() => (plan ? stripWeeks(view, plan, today) : []), [plan, view, today]);
+  const weeks = useMemo(() => (plan && today ? stripWeeks(view, plan, today) : []), [plan, view, today]);
   const days = useMemo(
     () => new Map(plan ? toPlanView(plan, units).weeks.flatMap((w) => w.days.map((d) => [d.isoDate, d])) : []),
     [plan, units],
   );
-  if (!plan) return { browse: null, day: null, backToToday };
+  // Stable, so a swipe re-renders no strip page.
+  const onSelect = useCallback((iso: string) => setPicked(iso === today ? null : iso), [today]);
+  const canSelect = useCallback((iso: string) => iso === today || days.has(iso), [today, days]);
+  if (!plan || !today) return { browse: null, day: null, backToToday };
 
   const day = picked && picked !== today ? (days.get(picked) ?? null) : null;
   const indexOf = (key: string) => weeks.findIndex((week) => week.monday === key);
@@ -60,8 +62,8 @@ export function useWeekBrowse(
       index: shown === -1 ? indexOf(mondayOf(today)) : shown,
       onIndex: (index) => setMonday(weeks[index]?.monday ?? null),
       selected: day?.isoDate ?? today,
-      onSelect: (iso) => setPicked(iso === today ? null : iso),
-      canSelect: (iso) => iso === today || days.has(iso),
+      onSelect,
+      canSelect,
     },
     day,
     backToToday,

@@ -1,8 +1,9 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Button, ScreenScroll, Text } from '@/components';
 import { DayRow } from '@/features/plan/DayRow';
-import { dayTap, DayTap } from '@/features/plan/dayTap';
+import { dayTap, openDayTap } from '@/features/plan/dayTap';
 import { longDayMonth } from '@/state/dates';
 import { PlanDay } from '@/state/types';
 import { centredColumn, contentWidth, screenPadding } from '@/theme';
@@ -11,14 +12,13 @@ import { centredColumn, contentWidth, screenPadding } from '@/theme';
 export function PickedDay({
   day,
   bottomPadding,
-  onOpen,
   onBack,
 }: {
   day: PlanDay;
   bottomPadding: number;
-  onOpen: (tap: DayTap) => void;
   onBack: () => void;
 }) {
+  const router = useRouter();
   const tap = dayTap(day);
   return (
     <ScreenScroll contentContainerStyle={[styles.body, { paddingBottom: bottomPadding }]}>
@@ -27,13 +27,11 @@ export function PickedDay({
       </Text>
       <Pressable
         disabled={!tap}
-        onPress={tap ? () => onOpen(tap) : undefined}
+        onPress={tap ? () => openDayTap(router, tap) : undefined}
         accessibilityRole={tap ? 'button' : undefined}
         style={({ pressed }) => pressed && styles.pressed}
       >
-        <View pointerEvents="none">
-          <DayRow day={day} />
-        </View>
+        <DayRow day={day} />
       </Pressable>
       <Button label="Back to today" variant="outline" onPress={onBack} style={styles.back} />
     </ScreenScroll>
