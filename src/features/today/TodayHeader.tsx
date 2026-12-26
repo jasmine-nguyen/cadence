@@ -13,7 +13,7 @@ interface TodayHeaderProps {
   weekLabel: string;
   /** Tapping the week label opens this week in Plan; the arrow shows only when it's set. */
   onOpenWeek?: () => void;
-  /** Tapping the bell surfaces the coach check-in. */
+  /** Tapping the bell surfaces the coach check-in; the bell shows only when it's set. */
   onBell?: () => void;
   /** A dot on the bell: the missed-runs check-in is due. */
   badge?: boolean;
@@ -38,7 +38,7 @@ export function TodayHeader({ variant, week, weekLabel, onOpenWeek, onBell, badg
     <View style={[styles.header, { paddingTop }]}>
       <View style={[styles.topRow, clearance]}>
         <View style={styles.side}>
-          {!completed && (
+          {onBell && (
             <Pressable
               hitSlop={14}
               onPress={onBell}
@@ -138,7 +138,6 @@ const styles = StyleSheet.create({
   },
   topRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
   },
   /** Equal sides keep the week label centred, with or without the bell. */
