@@ -38,11 +38,10 @@ export function stripWeeks(
         number: week.number,
         label: `Week ${week.number}/${plan.weeks.length}`,
         progress: weekFill({ workoutsDone: week.workoutsDone ?? 0, workoutsTotal: week.workoutsTotal ?? 0 }),
-        days: isoDaysBetween(monday, addIsoDays(monday, 6)).map((iso) => ({
-          ...weekdayAndDate(iso),
-          dot: byDate.get(iso)?.dot ?? undefined,
-          dotFor: byDate.get(iso)?.dotFor ?? undefined,
-        })),
+        days: isoDaysBetween(monday, addIsoDays(monday, 6)).map((iso) => {
+          const day = byDate.get(iso);
+          return { ...weekdayAndDate(iso), dot: day?.dot ?? undefined, dotFor: day?.dotFor ?? undefined };
+        }),
       };
     });
   const thisWeek = {
