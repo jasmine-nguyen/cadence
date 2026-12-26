@@ -1417,6 +1417,68 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
     assert paused["totals"]["sessionsTotal"] == 7
 
 
+def test_today_and_plan_give_the_same_week_strip_dots_and_ring_for_every_kind_of_day_and_none_while_paused(
+    backend_db, monkeypatch
+):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne. A 3-week plan from Mon 16 Nov: this is week 2.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch(
+        [
+            plan_row(plan_id, sub, weeks_total=3),
+            # Last week: only a done run outside the plan.
+            workout_row(sub, None, day="2026-11-19", status="done", title="Run", actual_duration_s=900),
+            # This week.
+            workout_row(sub, plan_id, day="2026-11-23", status="done", planned_duration_s=1800,
+                        actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-24", status="missed", planned_duration_s=1800),
+            strength_workout_row(sub, plan_id, day="2026-11-24", status="skipped"),
+            # Two plan runs on today's date: one missed (moved on), one done.
+            workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-25", status="done", planned_duration_s=1200,
+                        actual_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
+            strength_workout_row(sub, plan_id, day="2026-11-27"),  # strength only
+            workout_row(sub, None, day="2026-11-28", title="Added run", planned_duration_s=1500),  # added run
+            # Sun 29 Nov: rest. Next week: one plan run on Tuesday.
+            workout_row(sub, plan_id, day="2026-12-01", planned_duration_s=1800),
+        ]
+    )
+    this_week = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28",
+                 "2026-11-29"]
+
+    def plan_strip(plan_reply):
+        """Each plan week's dots by date and its ring counts."""
+        return [({d["date"]: d.get("dot") for d in week["days"]},
+                 (week.get("workoutsDone"), week.get("workoutsTotal"))) for week in plan_reply["weeks"]]
+
+    cases = [
+        # (case, expected dots for this week, expected dots for last and next week)
+        ("active", ["done", None, "done", None, "scheduled", "scheduled", None],
+         {"2026-11-19": "done", "2026-12-01": "scheduled"}),
+        ("paused", [None] * 7, {}),
+    ]
+    for case, dots, other_dots in cases:
+        if case == "paused":
+            database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
+        today = _today(database, sub)
+        (last_week, last_ring), (week, ring), (next_week, next_ring) = plan_strip(_plan(database, sub))
+
+        today_dots = {d["date"]: d.get("dot") for d in today["strip"]}
+        assert [today_dots[day] for day in this_week] == dots, case
+        assert week == today_dots, case
+        # Plan runs only, every one counted (two on one date count twice); outside-the-plan runs stay out.
+        assert (today["week"]["workoutsDone"], today["week"]["workoutsTotal"]) == (2, 5), case
+        assert ring == (2, 5), case
+
+        others = {**last_week, **next_week}
+        assert {day: dot for day, dot in others.items() if dot is not None} == other_dots, case
+        assert set(others) == {f"2026-11-{n}" for n in range(16, 23)} | {f"2026-{d}" for d in (
+            "11-30", "12-01", "12-02", "12-03", "12-04", "12-05", "12-06")}, case
+        assert (last_ring, next_ring) == ((0, 0), (0, 1)), case
+
+
 def test_the_plan_reply_keeps_a_skipped_run_skipped_and_a_missed_run_missed(backend_db, monkeypatch):
     # 10:00 on Wed 18 Nov in Melbourne: Mon 16 was missed, Tue 17 she skipped as too busy.
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))

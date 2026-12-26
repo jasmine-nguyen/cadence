@@ -491,6 +491,8 @@ export interface PlanReplyDay {
   extras: PlanReplyExtra[];
   /** Her strength day; null (or missing) on a day without one. */
   strength?: StrengthDay | null;
+  /** Today's week strip dot, by `GET /today`'s rule; missing from older servers. */
+  dot?: "done" | "today" | "scheduled" | null;
 }
 
 /** A run outside the plan on a Plan day. */
@@ -546,6 +548,9 @@ export interface PlanReply {
     phase: string | null;
     deload: boolean;
     days: PlanReplyDay[];
+    /** Plan runs done and planned that Mon–Sun week, as `GET /today`'s `week`; missing from older servers. */
+    workoutsDone?: number;
+    workoutsTotal?: number;
   }[];
 }
 

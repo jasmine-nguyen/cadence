@@ -129,6 +129,29 @@ def pause_day(plan_status: str, paused_on: str | None) -> date | None:
     return date.fromisoformat(paused_on) if plan_status == "paused" and paused_on else None
 
 
+def _rows_dot(rows: list[dict], day: date, today: date) -> str | None:
+    statuses = {row["status"] for row in rows}
+    if "done" in statuses:
+        return "done"
+    if day == today:
+        return "today" if statuses - {"skipped"} else None
+    if day > today and "planned" in statuses:
+        return "scheduled"
+    return None
+
+
+def day_dot(run_rows: list[dict], strength_rows: list[dict], day: date, today: date, paused: bool) -> str | None:
+    """The day's dot on Today's week strip: its runs (the plan's and her own) decide before its strength day;
+    None on a rest or skipped day, and on every day while paused (nothing is scheduled)."""
+    return None if paused else (_rows_dot(run_rows, day, today) or _rows_dot(strength_rows, day, today))
+
+
+def week_run_counts(rows: list[dict]) -> dict:
+    """A week's ring: its plan runs done and planned. Runs outside the plan stay out; two runs on one date
+    count twice."""
+    return {"workoutsDone": sum(row["status"] == "done" for row in rows), "workoutsTotal": len(rows)}
+
+
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     """A run's or strength day's status on the Plan screen."""
     if row["status"] == "done":
@@ -207,6 +230,12 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     strength_rows = read_strength_days(database, user_id, plan["id"], start.isoformat(), last_day.isoformat(),
                                        ("planned", "done", "skipped"))
 
+    paused = plan["status"] == "paused"
+    rows_by_date, extras_by_date, strength_by_date = {}, {}, {}
+    for by_date, source in ((rows_by_date, rows), (extras_by_date, extras), (strength_by_date, strength_rows)):
+        for row in source:
+            by_date.setdefault(row["scheduled_date"], []).append(row)
+
     weeks = []
     for number in range(1, weeks_count + 1):
         saved = saved_weeks.get(number, {})
@@ -216,20 +245,25 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             day = first_day + timedelta(days=offset)
             if day < first:  # a mid-week start: week 1 lists only her days
                 continue
-            day_rows = [row for row in rows if row["scheduled_date"] == day.isoformat()]
-            strength = pick_day_workout([row for row in strength_rows if row["scheduled_date"] == day.isoformat()],
-                                        _DAY_PREFERENCE)
+            day_rows = rows_by_date.get(day.isoformat(), [])
+            day_extras = extras_by_date.get(day.isoformat(), [])
+            day_strength = strength_by_date.get(day.isoformat(), [])
+            strength = pick_day_workout(day_strength, _DAY_PREFERENCE)
             days.append({
                 **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
-                "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
+                "extras": [_extra(row, today) for row in day_extras],
                 "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"]),
+                "dot": day_dot(day_rows + day_extras, day_strength, day, today, paused),
             })
+        week_start, week_end = first_day.isoformat(), (first_day + timedelta(days=6)).isoformat()
         weeks.append({
             "number": number,
             "title": saved.get("title") or _PHASE_LABELS.get(saved.get("phase")),
             "phase": saved.get("phase"),
             "deload": bool(saved.get("deload")),
             "days": days,
+            # The week's ring on Today's strip, counted over the whole Mon–Sun week as GET /today counts it.
+            **week_run_counts([row for row in rows if week_start <= row["scheduled_date"] <= week_end]),
         })
 
     done = [row for row in rows if row["status"] == "done"]
