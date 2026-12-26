@@ -1,4 +1,4 @@
-import type { PlanReply, PlanReplyDay } from '@/api/server';
+import type { PlanReply } from '@/api/server';
 import { addIsoDays, isoDaysBetween, mondayOf, weekdayAndDate } from '@/state/dates';
 import { WeekDay } from '@/state/types';
 import { TodayView, weekFill } from './todayView';
@@ -16,18 +16,10 @@ export interface StripWeek {
   days: WeekDay[];
 }
 
-/** Another week's dot, by `GET /today`'s rule: done, or still to come; none on a rest, missed or skipped day. */
-function dot(day: PlanReplyDay, today: string): WeekDay['dot'] {
-  const statuses: string[] = day.extras.map((extra) => extra.status);
-  if (day.kind !== 'rest') statuses.push(day.status);
-  if (day.strength) statuses.push(day.strength.status);
-  if (statuses.includes('done')) return 'done';
-  return day.date > today && statuses.includes('upcoming') ? 'scheduled' : undefined;
-}
-
 /**
  * The weeks the strip swipes through, oldest first: every plan week, with this week as `GET /today` sent it (`view`),
- * even when it's outside the plan (before its first week).
+ * even when it's outside the plan (before its first week). Other weeks show `GET /plan`'s dots and run counts, made
+ * by the server's one rule; an older server without them gives no dots and an empty ring.
  */
 export function stripWeeks(
   view: Pick<TodayView, 'strip' | 'weekNumber' | 'weekLabel' | 'progress'>,
@@ -41,19 +33,15 @@ export function stripWeeks(
     .filter(({ monday }) => monday !== thisMonday)
     .map(({ week, monday }) => {
       const byDate = new Map(week.days.map((day) => [day.date, day]));
-      const runs = week.days.filter((day) => day.kind !== 'rest');
       return {
         monday,
         number: week.number,
         label: `Week ${week.number}/${plan.weeks.length}`,
-        progress: weekFill({
-          workoutsDone: runs.filter((day) => day.status === 'done').length,
-          workoutsTotal: runs.length,
-        }),
-        days: isoDaysBetween(monday, addIsoDays(monday, 6)).map((iso) => {
-          const day = byDate.get(iso);
-          return { ...weekdayAndDate(iso), dot: day && dot(day, today) };
-        }),
+        progress: weekFill({ workoutsDone: week.workoutsDone ?? 0, workoutsTotal: week.workoutsTotal ?? 0 }),
+        days: isoDaysBetween(monday, addIsoDays(monday, 6)).map((iso) => ({
+          ...weekdayAndDate(iso),
+          dot: byDate.get(iso)?.dot ?? undefined,
+        })),
       };
     });
   const thisWeek = {

@@ -20,8 +20,9 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
+    rows_by_day,
 )
-from backend.plan_overview import last_day_of_weeks, plan_week_and_count
+from backend.plan_overview import day_dot, last_day_of_weeks, plan_week_and_count, week_run_counts
 from backend.post_run_message import post_run_message
 from backend.strength_days import read_strength_days, strength_reply
 from backend.workout_feedback import next_planned_workout
@@ -29,18 +30,6 @@ from backend.workout_feedback import next_planned_workout
 
 def _minutes(value: float | None) -> int | None:
     return round(value) if value is not None else None
-
-
-def _dot(rows: list[dict], day: date, today: date) -> str | None:
-    """The day's dot from its runs, or from its strength days; None on a rest day (a skipped day is one too)."""
-    statuses = {row["status"] for row in rows}
-    if "done" in statuses:
-        return "done"
-    if day == today:
-        return "today" if statuses - {"skipped"} else None
-    if day > today and "planned" in statuses:
-        return "scheduled"
-    return None
 
 
 def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | None:
@@ -119,10 +108,10 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     first_day = today - timedelta(days=today.weekday())
     days = [first_day + timedelta(days=offset) for offset in range(7)]
     rows = read_plan_workouts(database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
-    by_day = {day: [row for row in rows if row["scheduled_date"] == day.isoformat()] for day in days}
+    by_day = rows_by_day(rows)
     # Runs outside the plan (added ones, done one-offs) show on their day; the week totals stay plan-only.
     ad_hoc_rows = read_ad_hoc_workouts(database, user_id, days[0].isoformat(), days[-1].isoformat())
-    ad_hoc_by_day = {day: [row for row in ad_hoc_rows if row["scheduled_date"] == day.isoformat()] for day in days}
+    ad_hoc_by_day = rows_by_day(ad_hoc_rows)
 
     # Each row's saved steps, read once for its minutes and today's watch steps.
     steps = {row["id"]: parse_steps(row["steps_json"]) for row in rows + ad_hoc_rows}
@@ -134,7 +123,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     # one_live_strength_workout_per_day index.
     strength_rows = [] if paused else read_strength_days(
         database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
-    strength_by_day = {day: [row for row in strength_rows if row["scheduled_date"] == day.isoformat()] for day in days}
+    strength_by_day = rows_by_day(strength_rows)
     strength = strength_by_day[today]
     week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], today)
     reply = {
@@ -142,16 +131,13 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         "week": {
             "number": week,
             "total": weeks,
-            "workoutsDone": len(done),
-            "workoutsTotal": len(rows),
+            **week_run_counts(rows),
             "minutesDone": _minutes(sum((row["actual_duration_s"] or 0) for row in done) / 60),
             "minutesPlanned": _minutes(sum(planned_minutes(row, steps[row["id"]]) or 0 for row in rows)),
         },
         "strip": [
-            # No dots while paused: nothing is scheduled. A day's runs decide its dot before its strength day does.
             {"date": day.isoformat(), "isToday": day == today,
-             "dot": None if paused else (_dot(by_day[day] + ad_hoc_by_day[day], day, today)
-                                         or _dot(strength_by_day[day], day, today))}
+             "dot": day_dot(by_day[day] + ad_hoc_by_day[day], strength_by_day[day], day, today, paused)}
             for day in days
         ],
         "workout": workout,

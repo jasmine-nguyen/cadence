@@ -1417,6 +1417,72 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
     assert paused["totals"]["sessionsTotal"] == 7
 
 
+def _plan_strip(database, sub):
+    """Plan's strip fields: each day's dot by date (days without one left out) and each week's ring counts. This
+    week (Mon 23 Nov) must have the same dots and ring in the Today reply."""
+    today, weeks = _today(database, sub), _plan(database, sub)["weeks"]
+    [week] = [week for week in weeks if week["days"][0]["date"] == "2026-11-23"]
+    assert [(day["date"], day["dot"]) for day in week["days"]] == [(day["date"], day["dot"]) for day in today["strip"]]
+    rings = [(week["workoutsDone"], week["workoutsTotal"]) for week in weeks]
+    assert (today["week"]["workoutsDone"], today["week"]["workoutsTotal"]) == rings[weeks.index(week)]
+    dots = {day["date"]: day["dot"] for week in weeks for day in week["days"]}
+    assert list(dots) == [(date(2026, 11, 16) + timedelta(days=n)).isoformat() for n in range(21)]  # every date
+    return {day: dot for day, dot in dots.items() if dot}, rings
+
+
+@pytest.mark.parametrize("workouts, dots, rings", [
+    pytest.param(
+        lambda sub, plan_id: [
+            # Last week: only a done run outside the plan.
+            workout_row(sub, None, day="2026-11-19", status="done", title="Run", actual_duration_s=900),
+            workout_row(sub, plan_id, day="2026-11-23", status="done", planned_duration_s=1800,
+                        actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-24", status="missed", planned_duration_s=1800),
+            strength_workout_row(sub, plan_id, day="2026-11-24", status="skipped"),
+            # Two plan runs on today's date: one missed (moved on), one done.
+            workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-25", status="done", planned_duration_s=1200,
+                        actual_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
+            strength_workout_row(sub, plan_id, day="2026-11-27"),  # strength only
+            workout_row(sub, None, day="2026-11-28", title="Added run", planned_duration_s=1500),  # added run
+            # Sun 29 Nov: rest. Next week: one plan run on Tuesday.
+            workout_row(sub, plan_id, day="2026-12-01", planned_duration_s=1800),
+        ],
+        {"2026-11-19": "done", "2026-11-23": "done", "2026-11-25": "done", "2026-11-27": "scheduled",
+         "2026-11-28": "scheduled", "2026-12-01": "scheduled"},
+        [(0, 0), (2, 5), (0, 1)],
+        id="today's run done",
+    ),
+    pytest.param(
+        lambda sub, plan_id: [
+            strength_workout_row(sub, plan_id, day="2026-11-23", status="done"),  # done strength only
+            workout_row(sub, None, day="2026-11-24", status="done", title="Run", actual_duration_s=900),  # one-off
+            workout_row(sub, plan_id, day="2026-11-25", planned_duration_s=1800),
+            # A skipped run gives no dot, so the day's planned strength decides it.
+            workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
+            strength_workout_row(sub, plan_id, day="2026-11-26", focus="upper_core", title="Upper body and core"),
+        ],
+        {"2026-11-23": "done", "2026-11-24": "done", "2026-11-25": "today", "2026-11-26": "scheduled"},
+        [(0, 0), (0, 2), (0, 0)],
+        id="today's run still to do",
+    ),
+])
+def test_today_and_plan_give_the_same_week_strip_dots_and_ring_for_every_kind_of_day_and_none_while_paused(
+    backend_db, monkeypatch, workouts, dots, rings
+):
+    # 14:30 UTC on Tue 24 Nov is Wed 25 Nov in Melbourne. A 3-week plan from Mon 16 Nov: this is week 2.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, weeks_total=3), *workouts(sub, plan_id)])
+    # Plan runs only, every one counted (two on one date count twice); outside-the-plan runs stay out.
+    assert _plan_strip(database, sub) == (dots, rings)
+
+    database.execute("UPDATE plans SET status = 'paused', paused_on = '2026-11-25' WHERE id = ?", (plan_id,))
+    assert _plan_strip(database, sub) == ({}, rings)
+
+
 def test_the_plan_reply_keeps_a_skipped_run_skipped_and_a_missed_run_missed(backend_db, monkeypatch):
     # 10:00 on Wed 18 Nov in Melbourne: Mon 16 was missed, Tue 17 she skipped as too busy.
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 17, 23, 0, tzinfo=timezone.utc)))

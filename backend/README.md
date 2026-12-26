@@ -1025,7 +1025,7 @@ writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
   `last_plan_day`, the last day she can add a run). `targetDate` is the goal date (null without one); `pastTarget` is true when
   a run that isn't skipped falls after it (e.g. after a resume, which leaves the date alone). `weeks` are
   Mon–Sun from the start date up to the latest run that isn't replaced, so a resumed plan can
-  have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days}`; `title` is
+  have more weeks than `weeks_total`. Each is `{number, title, phase, deload, days, workoutsDone, workoutsTotal}`; `title` is
   the saved week name (`plan_weeks`), else a label of its phase, else null (and null past `weeks_total`).
 - `days`: 7 × `{id, date, kind, title, minutes, distanceKm, status}` (`id`: the workout's, null on a rest day). `kind` is the run's type or
   `rest`. `status`: `done`, else `onhold` (paused, from `pausedOn` on), else `skipped` (missed
@@ -1037,6 +1037,10 @@ writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
   (to do or done; null once skipped and while paused). The totals stay runs only.
   `extras`: runs outside the plan that day (added ones still planned or done, stray runs saved done) as
   `{id, title, minutes, distanceKm, status: done | today | upcoming}`; skipped and missed ones are left out.
+  `dot` is the day's dot on Today's week strip by `GET /today`'s rule (`plan_overview.day_dot`: `done`, `today`,
+  `scheduled` or null; null on every day while paused); a mid-week week 1 has dots only on the days it lists
+  (from `firstPlanDay`). Each week also has `workoutsDone/workoutsTotal`, its plan runs done and planned that
+  Mon–Sun (`week_run_counts`, as `GET /today`'s `week`; two runs on one date count twice, `extras` never).
 - `totals` cover the whole plan, never `extras`: `weeksDone/weeksTotal`, `sessionsDone/sessionsTotal` and
   `minutesDone/minutesPlanned` over runs that aren't replaced (done minutes are the actuals).
 

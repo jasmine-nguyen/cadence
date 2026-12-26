@@ -22,6 +22,7 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
+    rows_by_day,
 )
 from backend.strength_days import can_mark_strength_done, read_strength_days, strength_reply
 from backend.user_time_zone import local_today
@@ -129,6 +130,29 @@ def pause_day(plan_status: str, paused_on: str | None) -> date | None:
     return date.fromisoformat(paused_on) if plan_status == "paused" and paused_on else None
 
 
+def _rows_dot(rows: list[dict], day: date, today: date) -> str | None:
+    statuses = {row["status"] for row in rows}
+    if "done" in statuses:
+        return "done"
+    if day == today:
+        return "today" if statuses - {"skipped"} else None
+    if day > today and "planned" in statuses:
+        return "scheduled"
+    return None
+
+
+def day_dot(run_rows: list[dict], strength_rows: list[dict], day: date, today: date, paused: bool) -> str | None:
+    """The day's dot on Today's week strip: its runs (the plan's and her own) decide before its strength day;
+    None on a rest or skipped day, and on every day while paused (nothing is scheduled)."""
+    return None if paused else (_rows_dot(run_rows, day, today) or _rows_dot(strength_rows, day, today))
+
+
+def week_run_counts(rows: list[dict]) -> dict:
+    """A week's ring: its plan runs done and planned. Runs outside the plan stay out; two runs on one date
+    count twice."""
+    return {"workoutsDone": sum(row["status"] == "done" for row in rows), "workoutsTotal": len(rows)}
+
+
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     """A run's or strength day's status on the Plan screen."""
     if row["status"] == "done":
@@ -207,22 +231,24 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     strength_rows = read_strength_days(database, user_id, plan["id"], start.isoformat(), last_day.isoformat(),
                                        ("planned", "done", "skipped"))
 
+    paused = plan["status"] == "paused"
+    runs_by_day, extras_by_day, strength_by_day = rows_by_day(rows), rows_by_day(extras), rows_by_day(strength_rows)
+
     weeks = []
     for number in range(1, weeks_count + 1):
         saved = saved_weeks.get(number, {})
         first_day = start + timedelta(days=7 * (number - 1))
+        week_days = [first_day + timedelta(days=offset) for offset in range(7)]
         days = []
-        for offset in range(7):
-            day = first_day + timedelta(days=offset)
+        for day in week_days:
             if day < first:  # a mid-week start: week 1 lists only her days
                 continue
-            day_rows = [row for row in rows if row["scheduled_date"] == day.isoformat()]
-            strength = pick_day_workout([row for row in strength_rows if row["scheduled_date"] == day.isoformat()],
-                                        _DAY_PREFERENCE)
+            strength = pick_day_workout(strength_by_day[day], _DAY_PREFERENCE)
             days.append({
-                **_day(day, pick_day_workout(day_rows, _DAY_PREFERENCE), today, paused_on),
-                "extras": [_extra(row, today) for row in extras if row["scheduled_date"] == day.isoformat()],
+                **_day(day, pick_day_workout(runs_by_day[day], _DAY_PREFERENCE), today, paused_on),
+                "extras": [_extra(row, today) for row in extras_by_day[day]],
                 "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"]),
+                "dot": day_dot(runs_by_day[day] + extras_by_day[day], strength_by_day[day], day, today, paused),
             })
         weeks.append({
             "number": number,
@@ -230,6 +256,8 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             "phase": saved.get("phase"),
             "deload": bool(saved.get("deload")),
             "days": days,
+            # The week's ring on Today's strip, counted over the whole Mon–Sun week as GET /today counts it.
+            **week_run_counts([row for day in week_days for row in runs_by_day[day]]),
         })
 
     done = [row for row in rows if row["status"] == "done"]

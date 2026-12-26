@@ -10,6 +10,7 @@ each skip's reason) is for the nightly check and its planner only.
 import json
 import sqlite3
 import uuid
+from collections import defaultdict
 from datetime import date, timedelta
 from typing import NamedTuple
 
@@ -367,6 +368,14 @@ def read_done_runs(database: Database, user_id: str, first_day: str, last_day: s
 
 
 DAY_PREFERENCE = ("done", "planned", "missed")
+
+
+def rows_by_day(rows: list[dict]) -> dict[date, list[dict]]:
+    """Runs' or strength days' rows grouped by their scheduled day, in the same order; a day without any gives []."""
+    by_day = defaultdict(list)
+    for row in rows:
+        by_day[date.fromisoformat(row["scheduled_date"])].append(row)
+    return by_day
 
 
 def pick_day_workout(rows: list[dict], preference: tuple[str, ...] = DAY_PREFERENCE) -> dict | None:
