@@ -8,11 +8,12 @@ import type { WeekBrowse } from './useWeekBrowse';
 
 export type StripVariant = 'planned' | 'paused' | 'completed';
 
-const dotColor: Record<NonNullable<WeekDay['dot']>, string> = {
-  done: colors.accentGreen,
-  scheduled: colors.accentGreen,
-  today: colors.accentCyan,
-};
+/** Done is green whatever it was; still to do is cyan for a run, gold for strength. */
+function dotColor({ dot, dotFor }: WeekDay): string | undefined {
+  if (!dot) return undefined;
+  if (dot === 'done') return colors.accentGreen;
+  return dotFor === 'strength' ? colors.gold : colors.accentCyan;
+}
 
 /** Mon–Sun with a dot under each day. With `browse` it swipes a week at a time and a tap picks a day; else `week` only. */
 export function WeekStrip({
@@ -136,7 +137,7 @@ function Day({ day, variant, selected: picked, onSelect, canSelect }: { day: Wee
           {day.date}
         </Text>
       </View>
-      <View style={[styles.dot, day.dot && !paused ? { backgroundColor: dotColor[day.dot] } : null]} />
+      <View style={[styles.dot, !paused && { backgroundColor: dotColor(day) }]} />
     </Pressable>
   );
 }

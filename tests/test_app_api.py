@@ -1422,14 +1422,15 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
 
 
 def _plan_strip(database, sub):
-    """Plan's strip fields: each day's dot by date (days without one left out) and each week's ring counts. This
+    """Plan's strip fields: each day's dot and what it stands for by date (days without one left out) and each week's ring counts. This
     week (Mon 23 Nov) must have the same dots and ring in the Today reply."""
     today, weeks = _today(database, sub), _plan(database, sub)["weeks"]
     [week] = [week for week in weeks if week["days"][0]["date"] == "2026-11-23"]
-    assert [(day["date"], day["dot"]) for day in week["days"]] == [(day["date"], day["dot"]) for day in today["strip"]]
+    fields = ("date", "dot", "dotFor")
+    assert [[day[f] for f in fields] for day in week["days"]] == [[day[f] for f in fields] for day in today["strip"]]
     rings = [(week["workoutsDone"], week["workoutsTotal"]) for week in weeks]
     assert (today["week"]["workoutsDone"], today["week"]["workoutsTotal"]) == rings[weeks.index(week)]
-    dots = {day["date"]: day["dot"] for week in weeks for day in week["days"]}
+    dots = {day["date"]: day["dot"] and (day["dot"], day["dotFor"]) for week in weeks for day in week["days"]}
     assert list(dots) == [(date(2026, 11, 16) + timedelta(days=n)).isoformat() for n in range(21)]  # every date
     return {day: dot for day, dot in dots.items() if dot}, rings
 
@@ -1453,8 +1454,9 @@ def _plan_strip(database, sub):
             # Sun 29 Nov: rest. Next week: one plan run on Tuesday.
             workout_row(sub, plan_id, day="2026-12-01", planned_duration_s=1800),
         ],
-        {"2026-11-19": "done", "2026-11-23": "done", "2026-11-25": "done", "2026-11-27": "scheduled",
-         "2026-11-28": "scheduled", "2026-12-01": "scheduled"},
+        {"2026-11-19": ("done", "run"), "2026-11-23": ("done", "run"), "2026-11-25": ("done", "run"),
+         "2026-11-27": ("scheduled", "strength"), "2026-11-28": ("scheduled", "run"),
+         "2026-12-01": ("scheduled", "run")},
         [(0, 0), (2, 5), (0, 1)],
         id="today's run done",
     ),
@@ -1467,7 +1469,8 @@ def _plan_strip(database, sub):
             workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
             strength_workout_row(sub, plan_id, day="2026-11-26", focus="upper_core", title="Upper body and core"),
         ],
-        {"2026-11-23": "done", "2026-11-24": "done", "2026-11-25": "today", "2026-11-26": "scheduled"},
+        {"2026-11-23": ("done", "strength"), "2026-11-24": ("done", "run"), "2026-11-25": ("today", "run"),
+         "2026-11-26": ("scheduled", "strength")},
         [(0, 0), (0, 2), (0, 0)],
         id="today's run still to do",
     ),

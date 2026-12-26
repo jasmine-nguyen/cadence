@@ -39,11 +39,16 @@ export interface AuthState {
 /** The designed Today variants. `finished` = the plan's final session is done. */
 export type TodayState = 'planned' | 'paused' | 'completed' | 'empty' | 'error' | 'finished';
 
+/** What a day's strip dot stands for. */
+export type DotFor = 'run' | 'strength';
+
 export interface WeekDay {
   weekday: string;
   date: number;
   /** status dot under the day, if any */
   dot?: 'scheduled' | 'today' | 'done';
+  /** The session behind the dot; unset without a dot, on seeded data and from older servers (shown as a run). */
+  dotFor?: DotFor;
   isToday?: boolean;
   /** ISO date; unset on seeded data. */
   isoDate?: string;

@@ -844,10 +844,11 @@ user row. "Today" is her date in `users.timezone` (Melbourne when unset or unkno
   week holding today. `week` = `{number, total}` (the plan week, clamped to the plan) plus
   `workoutsDone/workoutsTotal` and `minutesDone/minutesPlanned` over that week's runs that
   aren't replaced (missed and skipped count in the totals). Done minutes are the actuals.
-- `strip`: 7 × `{date, isToday, dot}`; `dot` is `done`, `today`, `scheduled` (a run or
+- `strip`: 7 × `{date, isToday, dot, dotFor}`; `dot` is `done`, `today`, `scheduled` (a run or
   strength day planned after today) or null. `today` only when today has a run or a strength
   day (null on a rest or skipped day), and one done today shows `done`, so mark today by
-  `isToday`. On a day with both, the run decides the dot.
+  `isToday`. On a day with both, the run decides the dot. `dotFor` is what the dot stands for (`run`, `strength`,
+  null without a dot): the app shows done green, a run to do cyan and strength to do gold.
 - `workout`: today's run as `{id, title, sessionType, date, minutes, why, status}`: the plan's
   done or planned one, else a done run outside the plan (added, or a stray run saved done) with
   `adHoc: true` (so a run she did without starting the plan's watch entry shows done, not that
@@ -1045,7 +1046,7 @@ writes them in metres or yards. `shoe` (needs a current pair, see Shoes):
   (to do or done; null once skipped and while paused). The totals stay runs only.
   `extras`: runs outside the plan that day (added ones still planned or done, stray runs saved done) as
   `{id, title, minutes, distanceKm, status: done | today | upcoming}`; skipped and missed ones are left out.
-  `dot` is the day's dot on Today's week strip by `GET /today`'s rule (`plan_overview.day_dot`: `done`, `today`,
+  `dot` (with `dotFor`) is the day's dot on Today's week strip by `GET /today`'s rule (`plan_overview.day_dot`: `done`, `today`,
   `scheduled` or null; null on every day while paused); a mid-week week 1 has dots only on the days it lists
   (from `firstPlanDay`). Each week also has `workoutsDone/workoutsTotal`, its plan runs done and planned that
   Mon–Sun (`week_run_counts`, as `GET /today`'s `week`; two runs on one date count twice, `extras` never).

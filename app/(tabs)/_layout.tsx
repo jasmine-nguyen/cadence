@@ -1,5 +1,6 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
+import { PlatformPressable } from 'expo-router/react-navigation';
 import { Sun, ClipboardList, BarChart3, AlignLeft, Settings } from '@/components/icons';
 import { colors } from '@/theme';
 
@@ -18,7 +19,11 @@ export default function TabsLayout() {
           backgroundColor: colors.bgElevated,
           borderTopColor: colors.stroke,
           borderTopWidth: 1,
+          // The navigator keeps the buttons above the bottom inset, high in the bar: let them fill it, centred below.
+          paddingBottom: 0,
         },
+        // The navigator's own button, with its icon and label centred instead of at the top.
+        tabBarButton: (props) => <PlatformPressable {...props} style={[props.style, { justifyContent: 'center' }]} />,
         tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
         sceneStyle: { backgroundColor: colors.bg },
         // Tabs don't animate by default; cross-fade so switching doesn't snap.

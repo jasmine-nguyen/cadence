@@ -10,6 +10,7 @@ import type {
   ActivityDetail,
   ActivityHistory,
   CheckinReason,
+  DotFor,
   FeltRating,
   GoalType,
   Injury,
@@ -341,6 +342,8 @@ interface TodayWeekReply {
     date: string;
     isToday: boolean;
     dot: "done" | "today" | "scheduled" | null;
+    /** What the dot stands for; null without one, missing on older servers. */
+    dotFor?: DotFor | null;
   }[];
   /** The plan's goal date, ISO; null for a plan without one. */
   targetDate: string | null;
@@ -495,6 +498,8 @@ export interface PlanReplyDay {
   strength?: StrengthDay | null;
   /** Today's week strip dot, by `GET /today`'s rule; missing from older servers. */
   dot?: "done" | "today" | "scheduled" | null;
+  /** What the dot stands for; null without one, missing from older servers. */
+  dotFor?: DotFor | null;
 }
 
 /** A run outside the plan on a Plan day. */
