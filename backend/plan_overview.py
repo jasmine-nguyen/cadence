@@ -223,7 +223,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
 
     rows = read_plan_workouts(database, user_id, plan["id"], start.isoformat(), "9999-12-31")
     current_week, weeks_count = plan_week_and_count(database, plan["id"], plan["start_date"], weeks_total, today)
-    last_day = last_plan_day(database, plan)
+    last_day = last_day_of_weeks(plan["start_date"], weeks_count)
     week_rows = database.execute("SELECT week, title, phase, deload FROM plan_weeks WHERE plan_id = ?", (plan["id"],))
     # Weeks past the plan's end (after a resume) have no name.
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
