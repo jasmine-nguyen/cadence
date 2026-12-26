@@ -7,6 +7,8 @@ import { User, CalendarPlus } from '@/components/icons';
 import { type WeatherCondition } from '@/api/server';
 import { TabHeader } from '@/features/TabHeader';
 import { TodayHeader } from '@/features/today/TodayHeader';
+import { PickedDay } from '@/features/today/PickedDay';
+import { useWeekBrowse } from '@/features/today/useWeekBrowse';
 import { useEaseOfferDismiss } from '@/features/today/useEaseOfferDismiss';
 import { useFocusOrForegroundEffect } from '@/features/useFocusOrForegroundEffect';
 import { usePolling } from '@/features/usePolling';
@@ -158,6 +160,11 @@ export default function Today() {
     () => (real && hasPlan ? todayViewFromReply(today, settings.units) : todayViewFromSeed(todayState)),
     [real, hasPlan, today, settings.units, todayState],
   );
+  const { browse, day, backToToday } = useWeekBrowse(
+    view,
+    settings.units,
+    real && (todayState === 'planned' || todayState === 'completed'),
+  );
   // The real run opens by its id; the seed preview opens the sample run.
   const workoutId = view.workout?.id;
   const openWorkout = () =>
@@ -182,6 +189,17 @@ export default function Today() {
       />
     ) : null;
 
+  // Below the week strip: the day she tapped in it, else today's cards.
+  const body = (cards: React.ReactNode) =>
+    day ? (
+      <PickedDay day={day} bottomPadding={bodyPad.paddingBottom} onBack={backToToday} />
+    ) : (
+      <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
+        {staleSync}
+        {cards}
+      </ScreenScroll>
+    );
+
   if (today === null && !todayLoadFailed) {
     return (
       <View style={styles.root}>
@@ -202,10 +220,10 @@ export default function Today() {
             weekLabel={view.weekLabel}
             progress={view.progress}
             badge={view.checkInDue}
+            browse={browse}
             onBell={() => router.push('/checkin')}
           />
-          <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-            {staleSync}
+          {body(
             <Columns
               sideOffset={SIDE_UNDER_HEADER}
               main={
@@ -239,8 +257,8 @@ export default function Today() {
                   onOpen={() => router.navigate({ pathname: '/plan', params: { week: String(view.weekNumber) } })}
                 />
               }
-            />
-          </ScreenScroll>
+            />,
+          )}
         </>
       );
       break;
@@ -291,9 +309,14 @@ export default function Today() {
     case 'completed':
       content = (
         <>
-          <TodayHeader variant="completed" week={view.strip} weekLabel={view.weekLabel} progress={view.progress} />
-          <ScreenScroll contentContainerStyle={[styles.body, bodyPad]}>
-            {staleSync}
+          <TodayHeader
+            variant="completed"
+            week={view.strip}
+            weekLabel={view.weekLabel}
+            progress={view.progress}
+            browse={browse}
+          />
+          {body(
             <Columns
               sideOffset={SIDE_UNDER_HEADER}
               main={
@@ -331,8 +354,8 @@ export default function Today() {
                   />
                 </>
               }
-            />
-          </ScreenScroll>
+            />,
+          )}
         </>
       );
       break;

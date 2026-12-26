@@ -493,3 +493,11 @@ On Jas's phone, the Duo outer screen included (not checked in the Simulator).
 1. [ ] **The sheet fits.** The switch row sits between the ratings and the note; Save feedback and Skip can be reached, with the keyboard open too.
 2. [ ] **From an older run.** Activities → a done run → How did it feel? → turn on Something hurts → save: the page says to take it easy; Done returns to the run, which now shows its rating and Change how it felt. Opening it again shows the same rating, note and switch.
 3. [ ] **That night.** The next morning, Plan shows any hard run in the next 3 days as an Easy run, and the watch agrees.
+
+## Swiping Today's week strip
+
+On Jas's phone, the Duo outer and inner screens included (not checked in the Simulator).
+
+1. [ ] **Swipe.** On an active plan, Today opens on this week and the days swipe smoothly a week at a time, both ways; the icons above stay put, the week number and ring follow, and the days stay clear of the time badge.
+2. [ ] **Tap a day.** Next Monday shows its run, strength day or rest below; tapping the card opens its page, and Back returns to that Monday. Back to today returns to this week.
+3. [ ] **Fold.** Folding or unfolding on another week stays on that week.

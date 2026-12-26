@@ -1,3 +1,4 @@
+import type { useRouter } from 'expo-router';
 import { PlanDay } from '@/state/types';
 
 /** What a tap on a day in Plan's week list opens: a run's page, once done its activity page (what she actually ran, as
@@ -16,4 +17,11 @@ export function dayTap(day: PlanDay | undefined): DayTap | null {
   if (day.doneExtraId) return { kind: 'activity', id: day.doneExtraId };
   if (day.type !== 'rest' && day.id) return { kind: day.status === 'done' ? 'activity' : 'run', id: day.id };
   return day.strength ? { kind: 'strength', id: day.strength.id } : null;
+}
+
+/** Opens the page a day's tap leads to. */
+export function openDayTap(router: Pick<ReturnType<typeof useRouter>, 'push'>, tap: DayTap): void {
+  if (tap.kind === 'activity') router.push(`/activity/${tap.id}`);
+  else if (tap.kind === 'strength') router.push({ pathname: '/workout/strength', params: { id: tap.id } });
+  else router.push({ pathname: '/workout', params: { id: tap.id } });
 }
