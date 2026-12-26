@@ -1,4 +1,5 @@
 import type { Progression } from './planProgression';
+import type { StrengthGoal } from './strengthGoal';
 
 export type Sex = 'female' | 'male' | 'na';
 export type Ability = 'getting-back' | 'new' | 'occasional';
@@ -19,6 +20,8 @@ export interface OnboardingState {
     strengthDaysPerWeek?: number;
     /** Each strength session's length in minutes (20, 30 or 45). */
     strengthSessionMinutes?: number;
+    /** What she wants from strength; only used with strength days. */
+    strengthGoal?: StrengthGoal;
     /** "What matters most right now?": how fast the plan ramps. */
     progression?: Progression;
     /** The longest any run may be, in minutes; null: no cap. */

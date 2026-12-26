@@ -22,7 +22,7 @@ from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
 from backend.user_time_zone import utc_stamp
 from backend.weekly_split import (
-    WeeklySplit, WeeklySplitError, check_weekly_split, first_week_split, is_session_minutes,
+    STRENGTH_GOALS, WeeklySplit, WeeklySplitError, check_weekly_split, first_week_split, is_session_minutes,
 )
 
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
@@ -134,14 +134,18 @@ def added_weeks_strength_statements(database: Database, user_id: str, plan: dict
 
 
 def change_strength_days(database: Database, user_id: str, strength_days: int, now: datetime,
-                         session_minutes: int | None = None, *, limits_exempt: bool) -> dict:
-    """Set her active plan's strength days a week (and, when given, its session length) and place or remove days to
+                         session_minutes: int | None = None, strength_goal: str | None = None, *,
+                         limits_exempt: bool) -> dict:
+    """Set her active plan's strength days a week (and, when given, its session length and strength goal) and place or remove days to
     match, saved in one batch.
 
     Raises StrengthDaysError (nothing saved): `no_active_plan` (none, or paused), `bad_count` (outside 0 up to what
-    leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `gym_not_connected` (strength
+    leaves a rest day), `bad_minutes` (a length not in `STRENGTH_SESSION_MINUTES`), `bad_goal` (not in
+    `STRENGTH_GOALS`), `gym_not_connected` (strength
     days without a Speediance login; 0 is always allowed), `plan_building`,
     `check_in_running`, `pace_change_running`, or `plan_changed` (a run landed on a new day meanwhile).
+    A new goal shapes only workouts written from now on: days that have one keep it (the app sets it with the plan's
+    first strength days, when there are none).
     New days copy the plan's newest live workout of their focus at the plan's (new) length. Three database calls: the
     plan with her time zone and its refusals, its runs and strength days, and the save (which also reads
     `fillNeeded`). Returns {planId, added, removed, weeksShort, firstDay, fillNeeded, sessionMinutes, lengthChanged}:
@@ -161,6 +165,8 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
         raise StrengthDaysError("bad_count") from None
     if session_minutes is not None and not is_session_minutes(session_minutes):
         raise StrengthDaysError("bad_minutes")
+    if strength_goal is not None and strength_goal not in STRENGTH_GOALS:
+        raise StrengthDaysError("bad_goal")
     if gym_login_missing(plan["connected_services"], strength_days):
         raise StrengthDaysError("gym_not_connected")
     if code := busy_plan_refusal(plan):
@@ -186,8 +192,9 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     created_at = utc_stamp(now)
     # First, so the new days below copy only a workout written for the new length.
     saved_minutes = plan["strength_session_minutes"] if session_minutes is None else session_minutes
-    statements = [("UPDATE plans SET strength_days_per_week = ?, strength_session_minutes = ? WHERE id = ?",
-                   (strength_days, saved_minutes, plan["id"]))]
+    statements = [("UPDATE plans SET strength_days_per_week = ?, strength_session_minutes = ?,"
+                   " strength_goal = COALESCE(?, strength_goal) WHERE id = ?",
+                   (strength_days, saved_minutes, strength_goal, plan["id"]))]
     statements += [("UPDATE strength_workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (row_id,))
                    for row_id in change["replaced_ids"]]
     statements += [_strength_insert(user_id, plan["id"], item["date"], item["focus"], created_at)

@@ -138,6 +138,7 @@ const planGenerationBody = {
     targetDate: '2027-03-07',
     startDate: '2026-12-23',
     strengthSessionMinutes: 30,
+    strengthGoal: 'tone' as const,
   },
 };
 
@@ -157,9 +158,9 @@ test.each([
   // Plan's pace change and its progress.
   ['changePlanPace', () => changePlanPace('habit', null), '/plan/pace', 'POST', { progression: 'habit', maxRunMin: null }],
   ['fetchPaceChange', () => fetchPaceChange(), '/plan/pace', undefined, undefined],
-  // Plan's Add strength sheet saves the days a week and the session length together.
-  ['setStrengthDays', () => setStrengthDays(2, 20), '/plan/strength-days', 'POST',
-    { strengthDays: 2, sessionMinutes: 20 }],
+  // Plan's Add strength sheet saves the days a week, the session length and her goal together.
+  ['setStrengthDays', () => setStrengthDays(2, 20, 'tone'), '/plan/strength-days', 'POST',
+    { strengthDays: 2, sessionMinutes: 20, strengthGoal: 'tone' }],
 ])('%s calls the plan with her login and returns the reply', async (_name, call, path, method, body) => {
   const reply = { status: 'active', today: '2026-11-30', resumedFrom: '2026-12-01' };
   const fake = replyWith(200, reply);

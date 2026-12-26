@@ -2535,7 +2535,8 @@ def test_plan_says_how_long_her_strength_sessions_are(backend_db, monkeypatch, c
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
     database.batch([plan_row(new_id(), sub, start_date="2026-12-07", **columns)])
 
-    assert _plan(database, sub)["strengthSessionMinutes"] == minutes
+    plan = _plan(database, sub)
+    assert (plan["strengthSessionMinutes"], plan["strengthGoal"]) == (minutes, "running")
 
 
 def test_she_cant_add_a_run_before_a_new_plans_first_day_and_one_added_earlier_still_shows_on_today(
@@ -3891,8 +3892,8 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     assert started == []
 
     counting = CountingDatabase(database)
-    saved = handle_request(counting, "POST", STRENGTH_DAYS, _claims(sub), {"strengthDays": 1}, INVITED,
-                           start_strength_fill=started.append)
+    saved = handle_request(counting, "POST", STRENGTH_DAYS, _claims(sub),
+                           {"strengthDays": 1, "strengthGoal": "tone"}, INVITED, start_strength_fill=started.append)
 
     assert saved.status == 200
     assert counting.calls == 3  # change_strength_days' 3: the route reads nothing more
@@ -3909,6 +3910,8 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     shorter = call({"strengthDays": 1, "sessionMinutes": 20})
     assert (shorter.body["strengthSessionMinutes"], shorter.body["strengthChange"]["lengthChanged"],
             shorter.body["strengthChange"]["exercisesPending"]) == (20, True, True)
+    assert call({"strengthDays": 1, "strengthGoal": "bulk"}).status == 400
+    assert _plan(database, sub)["strengthGoal"] == "tone"  # the goal she picked stays when a change doesn't name one
     assert started == [plan_id, plan_id]  # its upcoming days were written for 30 min: the job rewrites them
 
     database.execute("UPDATE strength_workouts SET plan_json = NULL")

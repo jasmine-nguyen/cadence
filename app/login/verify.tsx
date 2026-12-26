@@ -70,7 +70,7 @@ export default function Verify() {
         // login counts: one left by someone else on this phone must not open their account.
         if (!isOffline(e) || (await restoreSession())?.email !== email) throw e;
         setAuth({ status: 'signedIn', email });
-        // Her first /me creates her account on the server, which saving her logins in step 4 needs.
+        // Her first /me creates her account on the server, which saving her logins in step 5 needs.
         void checkAccount({ untilOnline: true });
       }
       setReplacePlan(false); // a new sign-up's first plan never replaces one

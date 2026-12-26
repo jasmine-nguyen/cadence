@@ -11,10 +11,10 @@ import {
 } from '@/components';
 import { screenPadding, spacing } from '@/theme';
 
-const STEPS = 4;
+const STEPS = 5;
 
 interface OnboardingChromeProps {
-  step: 1 | 2 | 3 | 4;
+  step: 1 | 2 | 3 | 4 | 5;
   title: string;
   subtitle: string;
   ctaLabel: string;
@@ -25,8 +25,8 @@ interface OnboardingChromeProps {
 }
 
 /**
- * Shared onboarding chrome: back chevron + 4-segment progress bar, overline,
- * title/subtitle, scrollable body, and a bottom primary CTA kept above the keyboard.
+ * Shared onboarding chrome: back chevron + 5-segment progress bar, overline,
+ * title/subtitle, scrollable body (with a "More below" button while there's more to see), and a bottom primary CTA kept above the keyboard.
  */
 export function OnboardingChrome({
   step,
@@ -42,6 +42,7 @@ export function OnboardingChrome({
   return (
     <Screen edges={['top', 'bottom']}>
       <FooterScreen
+        moreBelowHint
         header={
           <View style={[styles.header, clearance]}>
             <BackButton onPress={onBack} />

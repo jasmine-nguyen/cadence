@@ -56,7 +56,7 @@ def first_day_sql(table: str = "") -> str:
 
 
 ACTIVE_PLAN_COLUMNS = ("id, start_date, weeks_total, target_date, days_per_week, strength_days_per_week,"
-                       f" strength_session_minutes, progression, max_run_min, {first_day_sql()}")
+                       f" strength_session_minutes, strength_goal, progression, max_run_min, {first_day_sql()}")
 ACTIVE_PLAN_WHERE = "user_id = ? AND status = 'active'"
 
 
@@ -101,11 +101,11 @@ def finish_past_plan(database: Database, user_id: str, today: date, dry_run: boo
 def read_current_plan(database: Database, user_id: str) -> dict | None:
     """The user's active or paused plan (id, goal_type, status, start_date (week 1's Monday), first_day (the first day
     she trains), weeks_total, paused_on, target_date,
-    days_per_week, strength_days_per_week, strength_session_minutes, progression, max_run_min), or None. Use it where
+    days_per_week, strength_days_per_week, strength_session_minutes, strength_goal, progression, max_run_min), or None. Use it where
     a paused plan still counts (screens, a new plan's clash check); `read_active_plan` where it doesn't."""
     rows = database.execute(
         "SELECT id, goal_type, status, start_date, weeks_total, paused_on, target_date, days_per_week,"
-        f" strength_days_per_week, strength_session_minutes, progression, max_run_min, {first_day_sql()} FROM plans"
+        f" strength_days_per_week, strength_session_minutes, strength_goal, progression, max_run_min, {first_day_sql()} FROM plans"
         " WHERE user_id = ? AND status IN ('active', 'paused')",
         (user_id,),
     )

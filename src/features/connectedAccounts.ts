@@ -28,7 +28,7 @@ export function connectionLabel(account: AccountConnection): string {
 }
 
 /**
- * Onboarding step 4's rule: COROS alone is enough to build a plan; without Speediance (no Gym Monster) the plan is
+ * Onboarding step 5's rule: COROS alone is enough to build a plan; without Speediance (no Gym Monster) the plan is
  * runs only (the build is sent 0 strength days, as the server refuses strength days without a Speediance login).
  */
 export function onboardingAccountsState(accounts: AccountsReply | null): { canBuild: boolean; runsOnly: boolean } {

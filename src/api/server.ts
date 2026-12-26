@@ -5,6 +5,7 @@ import {
   SOMETHING_WENT_WRONG,
 } from "@/auth/cognito";
 import { getIdToken } from "@/auth/session";
+import type { StrengthGoal } from "@/state/strengthGoal";
 import type {
   Ability,
   ActivityDetail,
@@ -536,6 +537,8 @@ export interface PlanReply {
   strengthDaysPerWeek: number;
   /** Each strength session's length: 20, 30 or 45 minutes. */
   strengthSessionMinutes: number;
+  /** What she wants from strength; plans made before it was asked are 'running'. */
+  strengthGoal: StrengthGoal;
   /** How fast the plan ramps; plans made before it was asked are 'balanced'. */
   progression: Progression;
   /** The longest any run may be, in minutes; null: no cap. */
@@ -639,16 +642,17 @@ export interface StrengthDaysReply {
 }
 
 /**
- * `POST /plan/strength-days`: sets the active plan's strength days a week and session length; replies with what
+ * `POST /plan/strength-days`: sets the active plan's strength days a week, session length and goal; replies with what
  * changed. A 409's `code` says why it was refused (nothing saved).
  */
 export function setStrengthDays(
   strengthDays: number,
   sessionMinutes: number,
+  strengthGoal: StrengthGoal,
 ): Promise<StrengthDaysReply> {
   return serverFetch<StrengthDaysReply>("/plan/strength-days", {
     method: "POST",
-    body: JSON.stringify({ strengthDays, sessionMinutes }),
+    body: JSON.stringify({ strengthDays, sessionMinutes, strengthGoal }),
   });
 }
 
@@ -855,6 +859,7 @@ export interface PlanGenerationStart {
     /** Her first day (ISO; the server moves one that's become too early up to the earliest); null: the first Monday. */
     startDate: string | null;
     strengthSessionMinutes: number;
+    strengthGoal: StrengthGoal;
     /** Only true from Plan's New plan: replace her current plan once the new one is saved (else a current plan is 409). */
     replacePlan?: boolean;
   };

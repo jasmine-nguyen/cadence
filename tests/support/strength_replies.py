@@ -40,7 +40,7 @@ OWNED = frozenset({"barbell", "single_handle", "dual_handles", "bodyweight"})
 
 
 def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle=None,
-                     session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES) -> dict:
+                     session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES, max_sets_per_muscle=None) -> dict:
     """A strength request for her shortlist above, shaped like `build_strength_request`'s."""
     return {
         "focus": focus,
@@ -52,6 +52,8 @@ def strength_request(focus="legs", ease_off=False, recovery=CALM_RECOVERY, cycle
         "ease_off": ease_off,
         "session_minutes": session_minutes,
         "session_estimate": dict(STRENGTH_SESSION_ESTIMATE),
+        "strength_goal": "running" if max_sets_per_muscle is None else "tone",
+        "max_sets_per_muscle": max_sets_per_muscle,
     }
 
 

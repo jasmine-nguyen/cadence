@@ -83,6 +83,7 @@ function newPlanReply(): PlanReply {
     runDaysPerWeek: 3,
     strengthDaysPerWeek: 0,
     strengthSessionMinutes: 30,
+    strengthGoal: 'running',
     progression: 'balanced',
     maxRunMin: null,
     totals: { weeksDone: 0, weeksTotal: 8, sessionsDone: 0, sessionsTotal: 24, minutesDone: 0, minutesPlanned: 720 },
@@ -455,7 +456,7 @@ describe('Add strength', () => {
     expect(sheet.props.visible).toBe(true);
     expect(sheet.findAllByType(SegmentedControl)[0].props.options[0].value).toBe('1'); // no 0
     act(() => buttonsLabelled(tree, 'Add strength')[0].props.onPress());
-    expect(mockAddStrength).toHaveBeenCalledWith(1, 30);
+    expect(mockAddStrength).toHaveBeenCalledWith(1, 30, 'running');
     act(() => tree.unmount());
   });
 });

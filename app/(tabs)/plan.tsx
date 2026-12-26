@@ -314,8 +314,9 @@ export default function Plan() {
             visible={strengthOpen}
             runDays={plan.runDaysPerWeek}
             sessionMinutes={plan.strengthSessionMinutes}
+            goal={plan.strengthGoal}
             onDismiss={() => setStrengthOpen(false)}
-            onSave={(count, minutes) => void strengthDays.change(count, minutes)}
+            onSave={(count, minutes, goal) => void strengthDays.change(count, minutes, goal)}
           />
           <PlanPaceSheet
             visible={paceOpen}

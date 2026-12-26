@@ -2,7 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { buttonsLabelled, textIn } from '@/test-support/rendered';
 import { CONNECTED as on, NOT_CONNECTED as off } from '@/test-support/server';
-// Onboarding step 4 (Expo Router owns app/, so its test lives here with the onboarding features).
+// Onboarding step 5 (Expo Router owns app/, so its test lives here with the onboarding features).
 import OnboardingAccounts from '../../../app/onboarding/accounts';
 
 jest.mock('@/components/icons', () => require('@/test-support/nativeMocks').iconsMock);

@@ -20,6 +20,7 @@ import {
 import { buildJourneySummary } from './journey';
 import { DEFAULT_STRENGTH_SESSION_MINUTES } from './weeklySplit';
 import { DEFAULT_PROGRESSION } from './planProgression';
+import { DEFAULT_STRENGTH_GOAL } from './strengthGoal';
 import { isOffline, signIn } from '@/auth/cognito';
 import { clearSession, saveSession } from '@/auth/session';
 import { fetchMe, fetchToday, loginRefused, Me, TodayReply, updateMe } from '@/api/server';
@@ -39,6 +40,7 @@ const initialOnboarding: OnboardingState = {
     runDaysPerWeek: 4,
     strengthDaysPerWeek: 0,
     strengthSessionMinutes: DEFAULT_STRENGTH_SESSION_MINUTES,
+    strengthGoal: DEFAULT_STRENGTH_GOAL,
     progression: DEFAULT_PROGRESSION,
     maxRunMin: null,
   },

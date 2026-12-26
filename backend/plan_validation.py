@@ -65,6 +65,9 @@ STRENGTH_MIN_FILL = 0.75
 # The same figures for the strength coach (its request's `session_estimate`), so its sums match the check's.
 STRENGTH_SESSION_ESTIMATE = {"setup_seconds_per_exercise": STRENGTH_SETUP_S_PER_EXERCISE,
                              "seconds_per_rep": STRENGTH_SECONDS_PER_REP, "min_share_unless_eased": STRENGTH_MIN_FILL}
+# Sets a muscle in one session when her strength goal is tone. Muscle growth follows weekly sets (ACSM's 2026 guidance
+# aims for about 10 a muscle to grow), so two such sessions a week stay under that.
+TONE_SETS_PER_MUSCLE = 4
 # The catalogue's muscles an upper-body-and-core day may use: the upper-body and core names in her saved shortlist
 # (checked on the live database, 4 Dec 2026). Every other one (Quads, Hamstrings, Glutes, Calves, Adductors,
 # Full Body, or one Speediance adds later) counts as legs: cautious.
@@ -984,7 +987,7 @@ def estimate_strength_seconds(exercises: list[dict]) -> int:
 def check_strength_workout(reply, request: dict) -> list[str]:
     """Problems with a GM2 strength workout for `request` (`backend.strength_generation.build_strength_request`):
     its shape, then her shortlist's ids, each attachment's starting weight (0 for bodyweight), the limits, the
-    focus (title, and no leg exercises on an upper-body-and-core day), the eased-day caps and the session length (at
+    focus (title, and no leg exercises on an upper-body-and-core day), the sets a muscle on a tone goal, the eased-day caps and the session length (at
     most `session_minutes`, and at least `STRENGTH_MIN_FILL` of it unless eased). Problems never say why a day is
     eased."""
     problems = check_shape(reply, STRENGTH_WORKOUT_JSON_SCHEMA)
@@ -1021,6 +1024,13 @@ def check_strength_workout(reply, request: dict) -> list[str]:
                 problems.append(f"{where}: a bodyweight exercise takes weight 0")
             elif ceiling and not 0 < one_set["weight"] <= ceiling:
                 problems.append(f"{where}: weight {one_set['weight']} kg; above 0 and at most {ceiling} kg")
+    if (most := request["max_sets_per_muscle"]) is not None:
+        sets = Counter()
+        for exercise in exercises:
+            if row := shortlist.get(exercise["id"]):
+                sets[row["muscle"]] += len(exercise["sets"])
+        problems += [f"{muscle}: {count} sets in all; at most {most} a muscle"
+                     for muscle, count in sorted(sets.items()) if count > most]
     if request["ease_off"]:
         if any(len(exercise["sets"]) > EASED_SETS_PER_EXERCISE for exercise in exercises):
             problems.append(f"an eased day: at most {EASED_SETS_PER_EXERCISE} sets per exercise")

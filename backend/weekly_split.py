@@ -17,6 +17,10 @@ MAX_RUN_DAYS = 4
 # weeklySplit.ts too). Plans made before the choice count as the default (the migration's column default).
 STRENGTH_SESSION_MINUTES = (20, 30, 45)
 DEFAULT_STRENGTH_SESSION_MINUTES = 30
+# What she wants from strength (`plans.strength_goal`; `STRENGTH_GOALS` in the app's strengthGoal.ts too): support her
+# running, or tone (some muscle, no bulk: fewer sets a muscle). Plans made before the choice count as the default.
+STRENGTH_GOALS = ("running", "tone")
+DEFAULT_STRENGTH_GOAL = "running"
 
 
 class WeeklySplitError(ValueError):

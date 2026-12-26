@@ -394,7 +394,7 @@ def _start_worker(database: Database, start: Callable[[str], None], table: str, 
 
 def post_plan_strength_days(database: Database, request: Request) -> Response:
     """Set her active plan's strength days a week and, optionally, its session length (`{"strengthDays": n,
-    "sessionMinutes"?: 20|30|45}`), and reply with the saved `strengthDaysPerWeek`, `strengthSessionMinutes` and
+    "sessionMinutes"?: 20|30|45, "strengthGoal"?: "running"|"tone"}`), and reply with the saved `strengthDaysPerWeek`, `strengthSessionMinutes` and
     `strengthChange` {added, removed, weeksShort, firstDay, lengthChanged, exercisesPending}.
 
     New days copy the plan's workout of their kind at its length; a kind the plan has none for, and upcoming unsent
@@ -410,9 +410,10 @@ def post_plan_strength_days(database: Database, request: Request) -> Response:
     try:
         change = strength_schedule.change_strength_days(database, user_id, count, now,
                                                         session_minutes=body.get("sessionMinutes"),
+                                                        strength_goal=body.get("strengthGoal"),
                                                         limits_exempt=request.limits_exempt)
     except strength_schedule.StrengthDaysError as error:
-        if error.code in ("bad_count", "bad_minutes"):
+        if error.code in ("bad_count", "bad_minutes", "bad_goal"):
             return Response(400, {"error": "bad strength days"})
         return Response(409, {"error": "can't change strength days", "code": error.code})
     plan_id, claim_id = change.pop("planId"), change.pop("claimId")

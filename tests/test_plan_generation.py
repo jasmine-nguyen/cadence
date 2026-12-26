@@ -173,6 +173,9 @@ def _midday(day: date) -> datetime:
                                                           strength_session_minutes=20, **HEALTH)),
     (TODAY, {"strength_session_minutes": None}, sample_goal(start_date="2026-11-30", target_date="2027-02-07",
                                                             **HEALTH)),  # blank: 30
+    (TODAY, {"strength_goal": "tone"}, sample_goal(start_date="2026-11-30", target_date="2027-02-07",
+                                                   strength_goal="tone", **HEALTH)),
+    (TODAY, {"strength_goal": "bulk"}, "strength_goal"),
     (TODAY, {"strength_session_minutes": 25}, "strength_session_minutes"),
     (TODAY, {"strength_session_minutes": "30"}, "strength_session_minutes"),
     (TODAY, {"target_date": date(2026, 11, 29)}, "target_date"),  # before the start Monday
@@ -203,7 +206,7 @@ def _midday(day: date) -> datetime:
     (TODAY, {"max_run_min": "45"}, "max_run_min"),
 ], ids=["5k_default", "habit_default", "10k_default", "target_date_given", "sunday", "monday", "target_is_start",
         "target_26_weeks", "age_10", "age_100", "runs_now_0", "strength_days", "session_20_min",
-        "session_blank_is_30", "session_25_min", "session_minutes_text",
+        "session_blank_is_30", "strength_goal_tone", "bad_strength_goal", "session_25_min", "session_minutes_text",
         "target_before_start",
         "target_27th_week", "target_not_a_date", "bad_background", "bad_runs_now", "runs_now_yes",
         "runs_now_fraction", "runs_now_blank", "bad_age", "age_9", "age_fraction", "conditions_not_a_list",
@@ -879,7 +882,7 @@ def test_goal_from_onboarding_maps_the_app_answers_onto_the_planner_goal(
         "target_date": (date(2026, 11, 23) + timedelta(weeks=weeks, days=-1)).isoformat(), "weeks_total": weeks,
         "run_days": 3, "strength_days": 0, "ability": "new", "runs_per_week_now": 0,
         "injuries": expected_injuries, "age": None, "health_conditions": [],
-        "strength_session_minutes": session_minutes, "progression": "balanced", "max_run_min": None}
+        "strength_session_minutes": session_minutes, "strength_goal": "running", "progression": "balanced", "max_run_min": None}
 
 
 # Her answers to "What matters most right now?" and "My runs should never be longer than __ min" go into the build's
@@ -1216,7 +1219,7 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     user_id = _seed_user(database)
     _seed_shortlist(database, user_id)
     plan_id, _, _ = plan_generation.save_plan(
-        database, user_id, sample_goal(strength_days=1, strength_session_minutes=20),
+        database, user_id, sample_goal(strength_days=1, strength_session_minutes=20, strength_goal="tone"),
         plan_with_strength("2026-11-24", "Legs and glutes"), datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
     thirty_min_workout = LEG_WORKOUT
     database.execute("UPDATE strength_workouts SET plan_json = ?, session_minutes = 30", (thirty_min_workout,))
@@ -1228,7 +1231,9 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
     assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_session_minutes": 20}], backend_name
     [call] = client.calls
-    assert sent_strength_request(call)["session_minutes"] == 20
+    sent = sent_strength_request(call)
+    assert sent["session_minutes"] == 20
+    assert (sent["strength_goal"], sent["max_sets_per_muscle"]) == ("tone", 4), "her goal reaches the strength coach"
     rows = _strength_lengths(database, plan_id)
     assert rows["2026-11-24"] == (thirty_min_workout, 30)
     assert len(json.loads(rows["2026-11-28"][0])["exercises"][1]["sets"]) == 2

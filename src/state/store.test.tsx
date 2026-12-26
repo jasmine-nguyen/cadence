@@ -211,6 +211,7 @@ test("a fresh onboarding sends no profile numbers, no target date, 0 strength da
     targetDate: null,
     startDate: isoDate(new Date()),
     strengthSessionMinutes: 30,
+    strengthGoal: "running",
   });
 });
 
