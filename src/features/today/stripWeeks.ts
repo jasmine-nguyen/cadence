@@ -7,6 +7,8 @@ import { TodayView, weekFill } from './todayView';
 export interface StripWeek {
   /** ISO date of its Monday: the page's key. */
   monday: string;
+  /** The plan week's number, to open it in Plan. */
+  number: number;
   /** "Week 2/10". */
   label: string;
   /** Week ring fill, 0–1. */
@@ -28,7 +30,7 @@ function dot(day: PlanReplyDay, today: string): WeekDay['dot'] {
  * even when it's outside the plan (before its first week).
  */
 export function stripWeeks(
-  view: Pick<TodayView, 'strip' | 'weekLabel' | 'progress'>,
+  view: Pick<TodayView, 'strip' | 'weekNumber' | 'weekLabel' | 'progress'>,
   plan: PlanReply,
   today: string,
 ): StripWeek[] {
@@ -42,6 +44,7 @@ export function stripWeeks(
       const runs = week.days.filter((day) => day.kind !== 'rest');
       return {
         monday,
+        number: week.number,
         label: `Week ${week.number}/${plan.weeks.length}`,
         progress: weekFill({
           workoutsDone: runs.filter((day) => day.status === 'done').length,
@@ -53,6 +56,12 @@ export function stripWeeks(
         }),
       };
     });
-  const thisWeek = { monday: thisMonday, label: view.weekLabel, progress: view.progress, days: view.strip };
+  const thisWeek = {
+    monday: thisMonday,
+    number: view.weekNumber,
+    label: view.weekLabel,
+    progress: view.progress,
+    days: view.strip,
+  };
   return [...others, thisWeek].sort((a, b) => (a.monday < b.monday ? -1 : 1));
 }

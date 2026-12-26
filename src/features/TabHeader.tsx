@@ -5,8 +5,8 @@ import { centredColumn, colors, screenPadding } from '@/theme';
 
 interface TabHeaderProps {
   title: string;
-  /** Right-hand text (e.g. "This week") or a custom node (filter icon). */
-  right?: React.ReactNode;
+  /** Right-hand text, e.g. "This week". */
+  right?: string;
   children?: React.ReactNode;
   /** The body's column cap (`contentWidth`), so the title lines up with it on a wide screen. */
   columnWidth?: number;
@@ -26,13 +26,11 @@ export function TabHeader({ title, right, children, columnWidth }: TabHeaderProp
             <Text variant="cardTitle" weight="700" style={styles.title}>
               {title}
             </Text>
-            {typeof right === 'string' ? (
+            {right ? (
               <Text variant="meta" weight="500" color="textSecondary">
                 {right}
               </Text>
-            ) : (
-              right
-            )}
+            ) : null}
           </View>
           {children}
         </View>

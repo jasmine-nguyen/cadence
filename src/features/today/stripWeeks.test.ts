@@ -7,7 +7,7 @@ const strength = (date: string, status: 'done' | 'past' | 'upcoming'): ReplyDay 
 });
 const plan = (...weeks: ReplyDay[][]) =>
   ({ weeks: weeks.map((days, i) => ({ number: i + 1, days })) }) as unknown as PlanReply;
-const view = { strip: [], weekLabel: 'Week 1/2', progress: 0 };
+const view = { strip: [], weekNumber: 1, weekLabel: 'Week 1/2', progress: 0 };
 
 test("dots another week's days as this week's: done, still to come, else none", () => {
   const past = plan([
