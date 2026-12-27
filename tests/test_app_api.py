@@ -2733,10 +2733,13 @@ def test_today_shows_her_added_run_done_with_its_result_and_a_plan_run_ahead_of_
     assert (body["state"], body["workout"]["id"], "adHoc" in body["workout"]) == ("planned", "plan-today", False)
 
 
-def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_missed_that_day(backend_db, monkeypatch):
+@pytest.mark.parametrize("watch_walk", [False, True], ids=["run", "watch_walk"])
+def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_missed_that_day(backend_db, monkeypatch,
+                                                                                           watch_walk):
     # Wed 25 Nov, 22:30 Melbourne: she ran without starting the plan's watch entry, so the 22:00 check saved the
     # plan run missed and her run as a done one-off. Today shows her run as done (as the strip's dot says), not the
-    # missed card; the week's totals stay plan-only.
+    # missed card; the week's totals stay plan-only. [A4] A walk from the watch isn't a run: Today and Plan look as
+    # they would with nothing saved, the plan run missed.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 11, 30, tzinfo=timezone.utc))
     plan_id = new_id()
@@ -2744,12 +2747,22 @@ def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_misse
         plan_row(plan_id, sub),
         workout_row(sub, plan_id, day="2026-11-25", workout_id="plan-today", status="missed",
                     planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
-        workout_row(sub, None, day="2026-11-25", workout_id="one-off", status="done", title="Outdoor Run",
-                    coros_activity_id="act-1", actual_duration_s=1500, actual_distance_km=3.0),
     ])
+
+    def plan_screen():
+        return handle_request(database, "GET", "/" + "plan", _claims(sub), None, INVITED).body
+
+    without_it = (_today(database, sub), plan_screen())
+    database.execute(*workout_row(sub, None, day="2026-11-25", workout_id="one-off", status="done", title="Outdoor Run",
+                                  coros_activity_id="act-1", actual_duration_s=1500, actual_distance_km=3.0,
+                                  type="walk" if watch_walk else "run", watch_walk=int(watch_walk)))
 
     body = _today(database, sub)
 
+    if watch_walk:
+        assert (body, plan_screen()) == without_it
+        assert (body["workout"]["id"], body["workout"]["status"]) == ("plan-today", "missed")
+        return
     assert (body["state"], body["workout"]["id"], body["workout"]["adHoc"], body["workout"]["status"]) == (
         "completed", "one-off", True, "done")
     assert body["result"] == {"distanceKm": 3.0, "durationS": 1500, "avgPaceSPerKm": 500}

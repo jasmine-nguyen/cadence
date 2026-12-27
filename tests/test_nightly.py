@@ -15,7 +15,7 @@ import pytest
 from backend.nightly_failure_reasons import FailureReport, Reason
 from backend.secrets import SecretsError
 from tests.support.core_rows import new_id, pause_state, plan_row, planned_dates, save_adjustment, seed_user_with_plan
-from tests.support.core_rows import freeze_plan_read, new_user, paired_sends, user_row, workout_row
+from tests.support.core_rows import freeze_plan_read, new_user, paired_sends, user_row, watch_walk_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, tagged_block
 from tests.support.plan_replies import change, sample_adjustment
 from tests.support.fake_coros_api import (
@@ -1244,6 +1244,32 @@ def test_a_missed_or_skipped_plan_run_is_handled_in_plain_code_without_the_coach
     assert client.calls == []
     assert len(database.execute("SELECT id FROM workouts WHERE user_id = ?", (user_id,))) == rows
     assert len(database.execute("SELECT id FROM adjustments WHERE user_id = ?", (user_id,))) == len(adjustments)
+
+
+def test_a_walk_linked_to_todays_key_run_leaves_it_missed_and_the_night_still_moves_it(backend_db, monkeypatch):
+    # [A2] She started the intervals' watch entry but recorded a walk (COROS links it). The walk is saved as a watch
+    # walk, never as the run: the run is missed and, as she didn't run, the missed-run rule moves it, not lets it go.
+    database, backend_name, _, _ = backend_db
+    _without_the_sunday_review(monkeypatch)
+    name = "Cadence · Intervals · 30 min"
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(INTERVALS_30, day=melbourne_day(0), workout_id="today", coros_name=name),
+        dict(EASY_45, day=melbourne_day(3), workout_id="long"), start_date=melbourne_day(-7))
+    coros = FakeCorosCalendar()
+    walk = coros.add_activity(0, sport_type=900, minutes=30, distance_km=2.5, hour=7)
+    coros.add_existing(0, name, 1800, activity_id=walk)
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    run_nightly(database, CREDS, user_id, melbourne_today(), client=_no_change_coach(), limits_exempt=True)
+
+    [today_row] = database.execute("SELECT status, coros_activity_id FROM workouts WHERE id = 'today'")
+    assert today_row == {"status": "missed", "coros_activity_id": None}, backend_name
+    [saved_walk] = database.execute("SELECT plan_id, watch_walk FROM workouts WHERE coros_activity_id = ?", (walk,))
+    assert saved_walk == {"plan_id": None, "watch_walk": 1}
+    [copy] = database.execute("SELECT scheduled_date FROM workouts WHERE plan_id = ? AND adjustment_id IS NOT NULL",
+                              (plan_id,))
+    assert copy["scheduled_date"] == melbourne_day(1)
 
 
 def test_a_practice_run_on_a_done_run_night_reports_would_save_one_done_and_reads_no_splits(backend_db, monkeypatch, capsys):
@@ -2718,14 +2744,16 @@ def test_a_resume_night_eases_the_resumed_plan_and_a_paused_night_eases_nothing(
 
 
 OFF_PLAN_NIGHTS = {
-    "an_unplanned_run_inside_the_missed_runs_minutes_changes_nothing": (30, 20, False),  # 30 + 60 + 20 = 110
-    "an_unplanned_run_taking_the_week_over_its_level_holds_the_rest": (30, 40, True),  # 30 + 60 + 40 = 130
+    "an_unplanned_run_inside_the_missed_runs_minutes_changes_nothing": (30, 20, 0, False),  # 30 + 60 + 20 = 110
+    "an_unplanned_run_taking_the_week_over_its_level_holds_the_rest": (30, 40, 0, True),  # 30 + 60 + 40 = 130
+    # [A3] Yesterday's 40-min walk from the watch is never running time: still 110, nothing held.
+    "a_watch_walk_earlier_in_the_week_isnt_running": (30, 20, 40, False),
 }
 
 
-@pytest.mark.parametrize("done_min, unplanned_min, held", OFF_PLAN_NIGHTS.values(), ids=OFF_PLAN_NIGHTS)
+@pytest.mark.parametrize("done_min, unplanned_min, earlier_walk_min, held", OFF_PLAN_NIGHTS.values(), ids=OFF_PLAN_NIGHTS)
 def test_a_partly_done_or_unplanned_run_never_asks_the_coach_and_a_week_over_its_level_holds_the_rest_of_it(
-    backend_db, monkeypatch, done_min, unplanned_min, held
+    backend_db, monkeypatch, done_min, unplanned_min, earlier_walk_min, held
 ):
     # Only Sundays ask the coach at night. A run done partly changes nothing; an unplanned run changes nothing unless
     # the plan week's running goes over its planned level: then the plan's still-planned runs from tomorrow are held
@@ -2743,6 +2771,8 @@ def test_a_partly_done_or_unplanned_run_never_asks_the_coach_and_a_week_over_its
         dict(EASY_30, day=melbourne_day(2), workout_id="later"),
         dict(EASY_30, day=melbourne_day(4), workout_id="last"),
         start_date=melbourne_day(-9))
+    if earlier_walk_min:
+        database.execute(*watch_walk_row(user_id, day=melbourne_day(-1), actual_duration_s=earlier_walk_min * 60))
     coros = FakeCorosCalendar()
     done = coros.add_activity(0, minutes=done_min, hour=7)
     coros.add_existing(0, "Cadence · Easy run · 30 min", 1800, activity_id=done)
