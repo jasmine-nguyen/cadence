@@ -21,12 +21,21 @@ from backend.workout_steps import block_seconds, coros_steps, round_minutes, run
 # "completed" vs "partial", and the Today line's "as planned" vs "shorter".
 COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
 
+
+def runs_only_sql(table: str = "") -> str:
+    """A WHERE condition that leaves out the walks and hikes the nightly check saves from the watch (`watch_walk`):
+    every read of saved runs that could include a one-off must use it, or a walk counts as running. `table`: the
+    workouts alias."""
+    prefix = f"{table}." if table else ""
+    return f"{prefix}watch_walk = 0"
+
+
 _LIVE_SELECT_SQL = (
     "SELECT w.id, w.plan_id, w.scheduled_date, w.type, w.title, w.steps_json, w.coros_name,"
     " w.planned_duration_s, w.planned_distance_km, w.session_type{extra_columns}"
     " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.user_id = ? AND w.status IN ({statuses}) AND w.scheduled_date BETWEEN ? AND ?"
-    " AND (w.plan_id IS NULL OR p.status = 'active')"
+    f" AND (w.plan_id IS NULL OR p.status = 'active') AND {runs_only_sql('w')}"
     "{one_offs}"
     " ORDER BY {order}"
 )
@@ -268,7 +277,7 @@ def fail_batch_unless_exists(user_id: str, plan_id: str, exists_sql: str, params
 # A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped run of her
 # current plan (active or paused; a replaced plan's leftovers hold nothing): no run may be moved there. The
 # one-live-workout-per-day index covers only planned and done plan rows.
-_TAKEN_DAY_WHERE = ("user_id = ? AND scheduled_date BETWEEN ? AND ?"
+_TAKEN_DAY_WHERE = (f"user_id = ? AND scheduled_date BETWEEN ? AND ? AND {runs_only_sql()}"
                     " AND (status IN ('planned', 'done') OR (status IN ('missed', 'skipped')"
                     " AND plan_id IN (SELECT id FROM plans WHERE user_id = ? AND status IN ('active', 'paused'))))")
 
@@ -333,6 +342,7 @@ _SCREEN_ROWS_SQL = (
     "{moved_copy}"
     " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
+    f" AND {runs_only_sql('w')}"
     " ORDER BY w.scheduled_date, w.created_at, w.id"
 )
 _PLAN_STATUSES = "'planned', 'done', 'missed', 'skipped'"
@@ -358,11 +368,12 @@ def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_
 
 
 def read_done_runs(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
-    """Every done run from first_day to last_day (ISO dates), plan runs and one-offs alike, by date: its
+    """Every done run (never a walk from the watch) from first_day to last_day (ISO dates), plan runs and one-offs alike, by date: its
     `scheduled_date`, actuals (`actual_distance_km`, `actual_duration_s`, `actual_avg_hr`) and `session_type`."""
     return database.execute(
         "SELECT scheduled_date, actual_distance_km, actual_duration_s, actual_avg_hr, session_type FROM workouts"
-        " WHERE user_id = ? AND status = 'done' AND scheduled_date BETWEEN ? AND ? ORDER BY scheduled_date",
+        f" WHERE user_id = ? AND status = 'done' AND {runs_only_sql()} AND scheduled_date BETWEEN ? AND ?"
+        " ORDER BY scheduled_date",
         (user_id, first_day, last_day),
     )
 

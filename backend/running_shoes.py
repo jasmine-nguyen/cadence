@@ -2,7 +2,7 @@
 
 COROS has no shoe data (coros-mcp exposes no gear), so Cadence keeps its own: one current pair per user, with a
 name, the day it started and the km it had already run. Its distance is that starting km plus her saved `done`
-runs from the start day on (plan runs and one-offs), so a run counts once the nightly check has saved it.
+runs from the start day on (plan runs and one-offs, never a walk from the watch), so a run counts once the nightly check has saved it.
 The name is her own text: never log it or put it in errors.
 """
 
@@ -10,6 +10,7 @@ import uuid
 from datetime import date, datetime
 
 from backend.db import Database
+from backend.planned_workouts import runs_only_sql
 
 SHOE_NAME_MAX_CHARS = 40
 SHOE_STARTING_KM_MAX = 2000
@@ -39,7 +40,7 @@ def shoe_km(database: Database, user_id: str, shoe: dict) -> float:
     """The pair's starting km plus her done runs from its start day (a run with no distance adds 0), to 1 dp."""
     rows = database.execute(
         "SELECT COALESCE(SUM(actual_distance_km), 0) AS km FROM workouts"
-        " WHERE user_id = ? AND status = 'done' AND scheduled_date >= ?",
+        f" WHERE user_id = ? AND status = 'done' AND {runs_only_sql()} AND scheduled_date >= ?",
         (user_id, shoe["start_date"]),
     )
     return round(shoe["starting_km"] + rows[0]["km"], 1)

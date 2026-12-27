@@ -17,7 +17,7 @@ from backend.account_logins import gym_login_missing
 from backend.db import Database, TursoSqlError
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
-from backend.planned_workouts import plan_week_start
+from backend.planned_workouts import plan_week_start, runs_only_sql
 from backend.plan_validation import strength_run_gap_days
 from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
 from backend.user_time_zone import utc_stamp
@@ -91,7 +91,7 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
     return strength_day_insert(
         user_id, plan_id, day, focus, STRENGTH_TITLES[focus], why_today, created_at,
         status_sql="CASE WHEN NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ? AND status IN ('planned', 'done')"
-                   " AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
+                   f" AND {runs_only_sql()} AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
         status_args=(user_id, (around - timedelta(days=reach)).isoformat(),
                      (around + timedelta(days=reach)).isoformat()))
 
@@ -103,7 +103,7 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
     rows = database.execute(
         "SELECT 'run' AS kind, NULL AS id, scheduled_date, NULL AS focus, NULL AS status, NULL AS created_at"
         " FROM workouts WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
-        f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?"
+        f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND {runs_only_sql()} AND scheduled_date BETWEEN ? AND ?"
         " UNION ALL SELECT 'strength', id, scheduled_date, focus, status, created_at FROM strength_workouts"
         " WHERE user_id = ? AND plan_id = ? AND status != 'replaced' AND scheduled_date BETWEEN ? AND ?"
         " ORDER BY scheduled_date, created_at, id",

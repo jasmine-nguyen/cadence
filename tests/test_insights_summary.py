@@ -10,7 +10,7 @@ import pytest
 
 from backend.insights_summary import build_insights
 from backend.recovery_signals import save_daily_signals
-from tests.support.core_rows import new_id, seed_user_with_plan, set_heart_rate, user_row, workout_row
+from tests.support.core_rows import new_id, seed_user_with_plan, set_heart_rate, user_row, watch_walk_row, workout_row
 
 TODAY = date(2026, 12, 3)  # a Thursday: this week is Mon 30 Nov to Sun 6 Dec
 
@@ -141,7 +141,7 @@ def test_weekly_volume_puts_runs_in_monday_to_sunday_weeks_and_skips_missing_dis
 
 
 def test_weekly_volume_leaves_out_runs_that_were_not_done(backend_db):
-    # [A9] Missed, skipped and still-planned runs neither unlock the card nor add distance.
+    # [A9] Missed, skipped and still-planned runs, and walks from the watch, neither unlock the card nor add distance.
     database = backend_db[0]
     user_id, _ = seed_user_with_plan(
         database,
@@ -150,6 +150,8 @@ def test_weekly_volume_leaves_out_runs_that_were_not_done(backend_db):
         dict(day="2026-12-01", status="done", actual_distance_km=2.0),
         dict(day="2026-12-02", status="missed", actual_distance_km=5.0),
     )
+    database.batch([watch_walk_row(user_id, day="2026-11-23", actual_distance_km=5.0),
+                    watch_walk_row(user_id, day="2026-12-02", actual_distance_km=4.0)])
     assert build_insights(database, user_id, TODAY)["weeklyVolume"] == {"dataReady": False}
 
     database.execute(*workout_row(user_id, None, day="2026-11-26", status="done", title="Added run",

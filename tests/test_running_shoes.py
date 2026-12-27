@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone
 
 from backend.running_shoes import replace_shoe, shoe_km
-from tests.support.core_rows import new_user, workout_row
+from tests.support.core_rows import new_user, watch_walk_row, workout_row
 
 NOW = datetime(2026, 12, 3, 0, 0, tzinfo=timezone.utc)
 
@@ -13,6 +13,7 @@ def test_shoe_km_adds_only_done_runs_from_its_first_day_to_the_starting_km_round
     shoe = replace_shoe(database, user_id, "Cloudsurfer", 0.1, date(2026, 12, 3), NOW)
     database.batch([
         workout_row(user_id, None, day="2026-12-03", status="done", actual_distance_km=0.2),
+        watch_walk_row(user_id, day="2026-12-04", actual_distance_km=5.0),  # walks don't wear running shoes
         *[
             workout_row(user_id, None, day="2026-12-04", status=status, actual_distance_km=7.0)
             for status in ("planned", "skipped", "missed", "replaced")

@@ -146,6 +146,13 @@ def workout_row(
     )
 
 
+def watch_walk_row(user_id, day=DAY, **actuals):
+    """A walk or hike the nightly check saved from the watch: a done one-off marked `watch_walk = 1` (never a planned
+    walk-run, which is `type = 'walk'` with the mark 0). `actuals` as `workout_row` (e.g. actual_distance_km)."""
+    return workout_row(user_id, None, day=day, status="done", type="walk", title="Walking", watch_walk=1,
+                       coros_activity_id=actuals.pop("coros_activity_id", new_id()), **actuals)
+
+
 def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs and glutes", plan_json=None,
                          status="planned", strength_id=None, session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES):
     """A strength_workouts row (`plan_json`: the GM2 workout in speediance-cli's plan format, or None, written for

@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from backend.db import Database
 from backend.plan_easing import SKIP_EASE_DAYS
 from backend.plan_pause import resume_first_day
-from backend.planned_workouts import planned_minutes, read_planned_workouts
+from backend.planned_workouts import planned_minutes, read_planned_workouts, runs_only_sql
 from backend.user_time_zone import utc_stamp
 
 FELT_VALUES = ("easy", "just_right", "hard")
@@ -21,11 +21,12 @@ def save_feedback(database: Database, user_id: str, workout_id: str, felt: str, 
                   now: datetime, hurts: bool | None = None) -> str:
     """Save (or overwrite) the feedback for one of her done workouts.
 
-    Returns "saved", "not_found" (no such workout for this user) or "not_done". A blank note is
+    Returns "saved", "not_found" (no such workout for this user, or a walk from the watch) or "not_done". A blank note is
     stored as NULL; overwriting keeps the first save's `created_at`. `hurts`: True saves `now` as when she
     said something hurts (again: the later time), False clears it, None leaves it as it was.
     """
-    rows = database.execute("SELECT status FROM workouts WHERE id = ? AND user_id = ?", (workout_id, user_id))
+    rows = database.execute(f"SELECT status FROM workouts WHERE id = ? AND user_id = ? AND {runs_only_sql()}",
+                            (workout_id, user_id))
     if not rows:
         return "not_found"
     if rows[0]["status"] != "done":

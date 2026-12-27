@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 from backend.db import Database
 from backend.plan_validation import EASY_ONLY_REFUSED_TYPES
-from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts
+from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts, runs_only_sql
 from backend.recovery_signals import read_daily_signals, summarise_recovery
 from backend.running_shoes import read_current_shoe, shoe_km
 from backend.workout_steps import heart_rate_bands, read_heart_rate
@@ -50,7 +50,8 @@ def _consistency(database: Database, user_id: str, today: date, monday: date) ->
 
 def _weekly_volume(database: Database, user_id: str, today: date, monday: date) -> dict:
     earlier = database.execute(
-        "SELECT 1 FROM workouts WHERE user_id = ? AND status = 'done' AND scheduled_date < ? LIMIT 1",
+        f"SELECT 1 FROM workouts WHERE user_id = ? AND status = 'done' AND {runs_only_sql()} AND scheduled_date < ?"
+        " LIMIT 1",
         (user_id, monday.isoformat()))
     if not earlier:
         return _LOCKED

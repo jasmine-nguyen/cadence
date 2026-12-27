@@ -19,11 +19,12 @@ from backend.cli_errors import cli_failures, resolve_user_id, stored_coros_crede
 from backend.coros_client import CorosSession
 from backend.db import Database, backend_name, connect
 from backend.nightly import read_run_splits
+from backend.planned_workouts import runs_only_sql
 from backend.secrets import get_secrets
 
 _INCOMPLETE_SQL = (
     "SELECT id, scheduled_date, coros_activity_id, actual_started_at, actual_splits_json FROM workouts"
-    " WHERE user_id = ? AND status = 'done' AND coros_activity_id IS NOT NULL"
+    f" WHERE user_id = ? AND status = 'done' AND {runs_only_sql()} AND coros_activity_id IS NOT NULL"
     " AND (actual_started_at IS NULL OR actual_splits_json IS NULL) ORDER BY scheduled_date, id"
 )
 _FILL_SQL = (
