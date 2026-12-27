@@ -19,6 +19,7 @@ from backend.planned_workouts import (
     display_blocks,
     parse_steps,
     planned_minutes,
+    reply_status,
 )
 from backend.strength_days import (
     can_mark_strength_done,
@@ -65,7 +66,7 @@ def build_workout(database: Database, user_id: str, workout_id: str, today: date
         "title": row["title"],
         "date": row["scheduled_date"],
         "sessionType": row["session_type"],
-        "status": row["status"],
+        "status": reply_status(row["status"]),
         "skipReason": row["skip_reason"],
         "minutes": round(minutes) if minutes is not None else None,
         "distanceKm": row["planned_distance_km"],

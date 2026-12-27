@@ -15,6 +15,9 @@ from backend.planned_workouts import (
     ACTIVE_PLAN_COLUMNS,
     ACTIVE_PLAN_WHERE,
     DAY_PREFERENCE,
+    DONE_STATUS,
+    MISSED_STATUS,
+    SKIPPED_STATUS,
     pick_day_workout,
     plan_week,
     plan_week_number,
@@ -22,6 +25,8 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
+    reply_kind,
+    reply_status,
     rows_by_day,
 )
 from backend.strength_days import can_mark_strength_done, read_strength_days, strength_reply
@@ -161,12 +166,12 @@ def week_run_counts(rows: list[dict]) -> dict:
 
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     """A run's or strength day's status on the Plan screen."""
-    if row["status"] == "done":
-        return "done"
+    if row["status"] == DONE_STATUS:
+        return reply_status(DONE_STATUS)
     if paused_on is not None and day >= paused_on:
         return "onhold"
-    if row["status"] in ("missed", "skipped"):
-        return row["status"]
+    if row["status"] in (MISSED_STATUS, SKIPPED_STATUS):
+        return reply_status(row["status"])
     return "today" if day == today else "upcoming"
 
 
@@ -195,17 +200,17 @@ def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> di
     return {
         "id": row["id"],
         "date": day.isoformat(),
-        "kind": row["type"],
+        "kind": reply_kind(row),
         "title": row["title"],
         "minutes": round(minutes) if minutes is not None else None,
-        "distanceKm": row["actual_distance_km"] if status == "done" else None,
+        "distanceKm": row["actual_distance_km"] if row["status"] == DONE_STATUS else None,
         "status": status,
     }
 
 
 def _extra(row: dict, today: date) -> dict:
     """A run outside the plan: its planned minutes (a stray run has none: its actual minutes) and done distance."""
-    done = row["status"] == "done"
+    done = row["status"] == DONE_STATUS
     minutes = planned_minutes(row)
     if minutes is None and done and row["actual_duration_s"]:
         minutes = row["actual_duration_s"] / 60
@@ -214,7 +219,7 @@ def _extra(row: dict, today: date) -> dict:
         "title": row["title"],
         "minutes": round(minutes) if minutes is not None else None,
         "distanceKm": row["actual_distance_km"] if done else row["planned_distance_km"],
-        "status": "done" if done else "today" if row["scheduled_date"] == today.isoformat() else "upcoming",
+        "status": reply_status(DONE_STATUS) if done else "today" if row["scheduled_date"] == today.isoformat() else "upcoming",
     }
 
 

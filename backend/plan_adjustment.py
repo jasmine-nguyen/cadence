@@ -25,11 +25,12 @@ from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
 from backend.planned_workouts import (
-    PLAIN_MOVE_KINDS, WEEK_BASELINE_KEYS, adjustment_insert, copied_workout_insert, guarded_adjustment_insert,
+    DONE_STATUS, MISSED_STATUS, PLAIN_MOVE_KINDS, SKIPPED_STATUS, WEEK_BASELINE_KEYS, adjustment_insert,
+    copied_workout_insert, guarded_adjustment_insert,
     next_plan_week_start, plan_week, plan_week_start, planner_workout_insert,
     read_active_plan, read_day_workouts, read_held_workouts, read_planned_workouts,
-    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, sql_values,
-    whole_minutes,
+    read_skipped_workouts, read_week_baseline, read_workout_for_copy, replace_workout_update, reply_status,
+    sql_values, whole_minutes,
 )
 from backend.plan_validation import NON_RUN_SESSION_TYPES, RULE_REACH_DAYS
 from backend.recovery_signals import RECOVERY_WINDOW_DAYS, read_daily_signals, summarise_recovery
@@ -208,8 +209,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         plan_id = rows.get(outcome.workout_id, {"plan_id": ""}).get("plan_id")
         return plan_id == plan["id"] or (plan_id is None and outcome.status != "missed")
 
-    today_outcomes = [dict(item(rows[o.workout_id]), status="missed" if o.status == "missed" else "done",
-                           actual_min=o.actual_min)
+    today_outcomes = [dict(item(rows[o.workout_id]), actual_min=o.actual_min,
+                           status=reply_status(MISSED_STATUS if o.status == "missed" else DONE_STATUS))
                       for o in comparison.outcomes if today_counts(o)]
     tomorrow, yesterday, window_end = today + timedelta(days=1), today - timedelta(days=1), today + timedelta(days=7)
     if eased_until is not None:  # the coach sees the whole eased span, even past the coming 7 days
@@ -222,7 +223,8 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         # Only the nightly coach may move today's skip: a move leaves this row skipped, so a check-in moving it too
         # would make that night's coach or missed-run rule offer it again and make it up twice.
         if row["scheduled_date"] == today.isoformat() and check_in is None:
-            today_outcomes.append(dict(item(row), status="skipped", actual_min=None, skip_reason=row["skip_reason"]))
+            today_outcomes.append(dict(item(row), status=reply_status(SKIPPED_STATUS), actual_min=None,
+                                       skip_reason=row["skip_reason"]))
         else:
             skipped_runs.append({"date": row["scheduled_date"], "week": week(row["scheduled_date"]),
                                  "session_type": row["session_type"] or row["type"], "reason": row["skip_reason"]})

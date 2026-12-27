@@ -1263,7 +1263,7 @@ def test_a_run_she_added_and_did_today_is_a_run_day_so_moving_a_missed_run_to_to
                      " WHERE id = ?", (ids["added"],))
     comparison = DayComparison(outcomes=[
         WorkoutOutcome(ids["today"], "Easy run", "missed", None, 30.0, None, None),
-        WorkoutOutcome(ids["added"], "Added run", "completed", "a", 30.0, 30, None, ad_hoc=True)], extras=[])
+        WorkoutOutcome(ids["added"], "Added run", "full", "a", 30.0, 30, None, ad_hoc=True)], extras=[])
     client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-23", "2026-11-24"))))
 
     outcome = _adjust(database, user_id, comparison, client, today=date(2026, 11, 23),

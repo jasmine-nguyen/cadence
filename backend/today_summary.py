@@ -12,6 +12,7 @@ from backend.check_in import check_in_state
 from backend.db import Database
 from backend.ease_offer import ease_offer_due
 from backend.planned_workouts import (
+    DONE_STATUS,
     EASY_SESSION_TYPES,
     display_blocks,
     parse_steps,
@@ -20,6 +21,7 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
+    reply_status,
     rows_by_day,
 )
 from backend.plan_overview import day_dot, last_day_of_weeks, plan_week_and_count, week_run_counts
@@ -142,7 +144,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
         ],
         "workout": workout,
         "targetDate": plan["target_date"],  # the goal date, None for a plan without one
-        "strength": strength_reply(strength[0], "done" if strength[0]["status"] == "done" else "today")
+        "strength": strength_reply(strength[0], reply_status(DONE_STATUS) if strength[0]["status"] == DONE_STATUS else "today")
                     if strength else None,
     }
     if completed:

@@ -110,7 +110,7 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
     monkeypatch.setattr(nightly, "connect", lambda secrets: database)
     comparison = DayComparison(
         [
-            WorkoutOutcome("w1", "Tempo sandwich", "completed", "a1", 40, 41, None),
+            WorkoutOutcome("w1", "Tempo sandwich", "full", "a1", 40, 41, None),
             WorkoutOutcome("w2", "Hill repeats", "partial", "a2", 50, 22, None),
             WorkoutOutcome("w3", "Long slow run", "missed", None, 75, None, None),
         ],
@@ -129,7 +129,7 @@ def test_a_successful_run_logs_one_ok_line_with_counts_and_the_planner_decision(
 
     out, err = capsys.readouterr()
     last_line = out.strip().splitlines()[-1]
-    assert last_line == "nightly run: ok · 1 completed, 1 partial, 1 missed, 1 extra; planner needed"
+    assert last_line == "nightly run: ok · 1 full, 1 partial, 1 missed, 1 extra; planner needed"
     for leaked in ("Tempo sandwich", "Hill repeats", "Long slow run", "Walk", "41", "22", "75", "17"):
         assert leaked not in last_line
 
@@ -277,7 +277,7 @@ def test_only_a_manual_practice_event_runs_a_practice_night_and_its_log_line_say
 
     assert seen == [argv]  # always an explicit argv, never Lambda's sys.argv
     out = capsys.readouterr().out
-    assert out.strip().splitlines()[-1] == f"{label}: ok · 0 completed, 0 partial, 0 missed, 0 extra; planner not needed"
+    assert out.strip().splitlines()[-1] == f"{label}: ok · 0 full, 0 partial, 0 missed, 0 extra; planner not needed"
     assert "ab12cd34-5678-person" not in out  # only the 8-character code names a person
 
 
@@ -323,7 +323,7 @@ def test_each_scheduled_night_runs_for_its_own_person_with_their_logins_and_a_mi
         out, err = capsys.readouterr()
         shown += out + err
         assert out.strip().splitlines()[-1] == (
-            f"nightly run [{uid[:8]}]: ok · 0 completed, 0 partial, 0 missed, 0 extra; planner not needed")
+            f"nightly run [{uid[:8]}]: ok · 0 full, 0 partial, 0 missed, 0 extra; planner not needed")
     assert runs == [(first, STORED_LOGIN_KEYS["COROS_EMAIL"]), (second, COROS_CREDS["COROS_EMAIL"])]
 
     monkeypatch.setenv("CADENCE_SNS_ALERT_TOPIC_ARN", "arn:aws:sns:ap-southeast-2:123456789012:cadence-alerts")

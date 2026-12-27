@@ -89,7 +89,7 @@ class NightlyResult:
     def summary(self) -> str:
         """Counts and the planner decision only: no titles, minutes or health data (it goes to the logs)."""
         statuses = [o.status for o in self.comparison.outcomes]
-        counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("completed", "partial", "missed"))
+        counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("full", "partial", "missed"))
         planner = "planner needed" if self.needs_planner else "planner not needed"
         changes = "" if self.changes is None else f", {self.changes} changes"
         return f"{counts}, {len(self.comparison.extras)} extra; {planner}{changes}"

@@ -12,7 +12,7 @@ from tests.support.core_rows import seed_user_with_plan, workout_row
 
 
 def _outcome(workout_id, activity=None):
-    status = "completed" if activity else "missed"
+    status = "full" if activity else "missed"
     return WorkoutOutcome(workout_id, "Easy run", status, activity and activity["activity_id"], 30, None, activity)
 
 

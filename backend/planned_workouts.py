@@ -17,9 +17,30 @@ from typing import NamedTuple
 from backend.db import Database, TursoError, TursoSqlError
 from backend.workout_steps import block_seconds, coros_steps, round_minutes, run_step_minutes, step_blocks
 
+RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type and the reply's kind; any other run: 'run'
+
 # The share of its planned minutes that makes a run count as done in full: the nightly check's
-# "completed" vs "partial", and the Today line's "as planned" vs "shorter".
+# "full" vs "partial", and the Today line's "as planned" vs "shorter".
 COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a run cut in half
+
+# The words a session's saved status is stored as (runs and strength days). Replies and the coach never pass a saved
+# status through: `reply_status` turns it into the word they use, so the stored words can change without them.
+PLANNED_STATUS, DONE_STATUS, SKIPPED_STATUS, MISSED_STATUS, REPLACED_STATUS = (
+    "planned", "done", "skipped", "missed", "replaced")
+_REPLY_STATUSES = {DONE_STATUS: "done"}
+
+
+def reply_status(status: str) -> str:
+    """A saved session status as replies and the coach say it (`done` for a done session)."""
+    return _REPLY_STATUSES.get(status, status)
+
+
+def reply_kind(row: dict) -> str:
+    """A run's kind as the Plan reply says it, from its `session_type`: `walk` (walk-run), `long` or `run`. A row with
+    no session type (from before session types) keeps its saved `type`."""
+    if row["session_type"] is None:
+        return row["type"]
+    return RUN_TYPES.get(row["session_type"], "run")
 
 
 def runs_only_sql(table: str = "") -> str:
@@ -157,7 +178,6 @@ def read_skipped_workouts(database: Database, user_id: str, first_day: str, last
 # change's adjustment. Each helper returns one (sql, params) for `database.batch`; replace old rows before
 # inserting new ones, or the one-live-workout-per-day index refuses a new row on a still-planned day.
 
-RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type; every other run session is 'run'
 # What a copy of a workout keeps: everything but its date, status, results and COROS name.
 COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_s", "planned_distance_km", "session_type", "why_today")
 _INSERT_INTO = (

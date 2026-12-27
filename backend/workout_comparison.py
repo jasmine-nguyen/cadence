@@ -8,7 +8,7 @@ saved on a workout stays with it. Each activity pairs with at most one workout (
 when COROS linked it: it's always an extra, saved apart as a watch walk (`walks`). A
 workout never synced to the watch (no `coros_name`) can't be linked, so it reads missed.
 
-A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
+A workout is `full` (done in full) when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
 
 A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other.
@@ -28,7 +28,7 @@ WALK_SPORT_TYPES = frozenset({104, 900})  # Hiking, Walking
 class WorkoutOutcome:
     workout_id: str
     title: str
-    status: str  # "completed" | "partial" | "missed"
+    status: str  # "full" | "partial" | "missed"
     activity_id: str | None
     planned_min: float | None
     actual_min: int | None
@@ -94,7 +94,7 @@ def compare_day(
                 done = (activity[key] or 0) >= COMPLETE_SHARE * goal
             else:
                 done = True
-            outcome.status = "completed" if done else "partial"
+            outcome.status = "full" if done else "partial"
             outcome.activity_id, outcome.actual_min = activity["activity_id"], activity["minutes"]
             outcome.activity = activity
         outcomes.append(outcome)

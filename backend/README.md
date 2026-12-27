@@ -459,7 +459,7 @@ night reports one, in this order: that error, the watch sync, then the planner, 
 unexpected push error after an earlier failure prints `run_nightly: strength push failed (<error type>)`
 and the night still reports the earlier one.
 
-- **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
+- **Saved results** (`workout_results.py`): full and partial workouts become `done` with
   `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),
   `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
   = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
@@ -502,7 +502,7 @@ and the night still reports the earlier one.
   (`planned_workouts.runs_only_sql`) and it takes no feedback.
   If a run is saved as a one-off and is linked to its calendar entry only later the same day, the
   planned workout stays missed. The one-off keeps the run.
-- **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
+- **Outcomes:** `full` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
 - **Easing** (`plan_easing.py`, `nightly_plan_changes.py`; plain code, no Claude): on an active plan (a resume

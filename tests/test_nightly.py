@@ -90,8 +90,8 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     out = capsys.readouterr().out
     assert result.needs_planner is False, backend_name
     assert {o.workout_id: (o.status, o.activity_id) for o in result.comparison.outcomes} == {
-        easy_run: ("completed", evening),
-        shakeout: ("completed", morning),
+        easy_run: ("full",evening),
+        shakeout: ("full",morning),
     }
     assert [a["activity_id"] for a in result.comparison.extras] == [walk]
     assert "run_nightly: everything matches, no planner call" in out
@@ -110,8 +110,8 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     assert result.needs_planner is False
     assert len(coros.login_calls) == 1
     assert {o.workout_id: o.status for o in result.comparison.outcomes} == {
-        easy_run: "completed",
-        shakeout: "completed",
+        easy_run: "full",
+        shakeout: "full",
         strides: "missed",
     }
     assert any(line.startswith("missed Strides") for line in out.splitlines())
@@ -315,7 +315,7 @@ def test_an_unplanned_run_and_watch_walks_are_saved_once_and_a_rerun_decides_the
 
     assert _saved_results(database, user_id) == saved
     assert second.needs_planner == first.needs_planner
-    assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "completed")]
+    assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "full")]
     assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk, hike])
     assert second.summary() == first.summary()
 
@@ -1595,7 +1595,7 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
 
     result = run_nightly(database, CREDS, user_id, sunday, client=_no_change_coach(), limits_exempt=True)
 
-    assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "completed", run)]
+    assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "full", run)]
     assert result.needs_planner is True
     assert "run_nightly: planner needed" in capsys.readouterr().out.splitlines()
 
@@ -2011,7 +2011,7 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
     assert lines[:3] == [
         f"database: {backend_name}",
         "weekly split: 4 run, 0 strength, 3 rest",
-        "completed Easy run (30 → 31 min)",
+        "full Easy run (30 → 31 min)",
     ]
     assert "run_nightly: everything matches, no planner call" in lines
 
