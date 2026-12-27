@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend.workout_feedback import next_planned_workout, read_pain_ease_until, read_recent_feedback, save_feedback
 from tests.support.core_rows import feedback_row, new_id, new_user, plan_row, user_row, watch_walk_row, workout_row
+from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 
 FIRST_SAVE = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
 LATER_SAVE = datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
@@ -17,14 +18,17 @@ def _feedback(database):
 def test_a_blank_note_is_stored_as_null_and_a_resave_keeps_the_first_saved_time(backend_db):
     # [A5] [A6]
     database = backend_db[0]
-    user_id = new_user(database)
-    database.execute(*workout_row(user_id, None, day="2026-11-25", status="done", workout_id="one-off",
+    user_id, plan_id = seed_user_with_plan(database)
+    database.execute(*workout_row(user_id, None, day="2026-11-25", status="completed", workout_id="one-off",
                                   coros_activity_id="act-1"))
 
     database.execute(*watch_walk_row(user_id, day="2026-11-25", workout_id="walk"))
+    database.execute(*strength_workout_row(user_id, plan_id, day="2026-11-25", status="completed", strength_id="gym"))
 
-    # A done one-off (no plan) still takes feedback; a walk from the watch reads as no such workout.
+    # A done one-off (no plan) still takes feedback; a walk from the watch or a done strength day reads as no such
+    # workout.
     assert save_feedback(database, user_id, "walk", "easy", None, FIRST_SAVE) == "not_found"
+    assert save_feedback(database, user_id, "gym", "easy", None, FIRST_SAVE) == "not_found"
     assert save_feedback(database, user_id, "one-off", "easy", "   \n ", FIRST_SAVE) == "saved"
     assert _feedback(database) == [
         {"workout_id": "one-off", "felt": "easy", "note": None, "created_at": FIRST_SAVE.isoformat()}]
@@ -42,11 +46,11 @@ def test_the_next_run_is_the_first_live_planned_run_of_her_active_plan_after_tod
     database.batch([
         plan_row(active, user_id),
         # Today's own planned run is not "next".
-        workout_row(user_id, active, day="2026-11-25", title="Today run", planned_duration_s=1200),
-        workout_row(user_id, None, day="2026-11-26", title="No plan run", planned_duration_s=1200),
+        workout_row(user_id, active, day="2026-11-25", title="Today run", planned_duration_seconds=1200),
+        workout_row(user_id, None, day="2026-11-26", title="No plan run", planned_duration_seconds=1200),
         workout_row(user_id, active, day="2026-11-27", status="replaced", title="Replaced run"),
-        workout_row(user_id, active, day="2026-11-27", title="Tempo run", planned_duration_s=1530),
-        workout_row(user_id, active, day="2026-11-29", title="Long run", planned_duration_s=3600),
+        workout_row(user_id, active, day="2026-11-27", title="Tempo run", planned_duration_seconds=1530),
+        workout_row(user_id, active, day="2026-11-29", title="Long run", planned_duration_seconds=3600),
     ])
 
     # 1530 s is 25.5 min: rounded to a whole number for the card.
@@ -63,8 +67,8 @@ def test_recent_feedback_leaves_out_another_users_ratings(backend_db):
     user_id, other_id = new_user(database), new_id()
     database.batch([
         user_row(other_id),
-        workout_row(user_id, None, day="2026-11-24", status="done", workout_id="hers"),
-        workout_row(other_id, None, day="2026-11-24", status="done", workout_id="theirs"),
+        workout_row(user_id, None, day="2026-11-24", status="completed", workout_id="hers"),
+        workout_row(other_id, None, day="2026-11-24", status="completed", workout_id="theirs"),
         feedback_row(user_id, "hers", "just_right"),
         feedback_row(other_id, "theirs", "hard", note="Not hers."),
     ])
@@ -78,8 +82,8 @@ def test_something_hurts_eases_3_days_from_the_report_not_the_run_until_she_clea
     user_id, other_id = new_user(database), new_id()
     database.batch([
         user_row(other_id),
-        workout_row(user_id, None, day="2026-11-20", status="done", workout_id="hers"),
-        workout_row(other_id, None, day="2026-11-20", status="done", workout_id="theirs"),
+        workout_row(user_id, None, day="2026-11-20", status="completed", workout_id="hers"),
+        workout_row(other_id, None, day="2026-11-20", status="completed", workout_id="theirs"),
         feedback_row(other_id, "theirs", "hard", hurts_at="2026-12-20T00:00:00+00:00"),
     ])
     # 21:59 and 22:00 on Wed 25 Nov in Melbourne: from 22:00 tonight's check has run, so the days start a day later.

@@ -63,10 +63,10 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     easy_run, shakeout = new_id(), new_id()
     database.batch([
         workout_row(user_id, plan_id, day=day, workout_id=easy_run, title="Easy run",
-                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
+                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800,
                     coros_name="Cadence · Easy run · 30 min"),
         workout_row(user_id, None, day=day, workout_id=shakeout, title="Shakeout",
-                    steps_json=json.dumps(easy_run_steps(20)), planned_duration_s=1200,
+                    steps_json=json.dumps(easy_run_steps(20)), planned_duration_seconds=1200,
                     coros_name="Cadence · Shakeout · 20 min"),  # ad-hoc
     ])
 
@@ -90,8 +90,8 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     out = capsys.readouterr().out
     assert result.needs_planner is False, backend_name
     assert {o.workout_id: (o.status, o.activity_id) for o in result.comparison.outcomes} == {
-        easy_run: ("completed", evening),
-        shakeout: ("completed", morning),
+        easy_run: ("full",evening),
+        shakeout: ("full",morning),
     }
     assert [a["activity_id"] for a in result.comparison.extras] == [walk]
     assert "run_nightly: everything matches, no planner call" in out
@@ -101,7 +101,7 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     # Strides she added herself that COROS never linked to a run: saved missed, but a one-off, so no planner.
     strides = new_id()
     database.execute(*workout_row(user_id, None, day=day, workout_id=strides, title="Strides",
-                                  steps_json=json.dumps(easy_run_steps(10)), planned_duration_s=600,
+                                  steps_json=json.dumps(easy_run_steps(10)), planned_duration_seconds=600,
                                   coros_name="Cadence · Strides · 10 min"))
 
     result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
@@ -110,8 +110,8 @@ def test_runs_pair_with_the_workout_coros_linked_and_a_missed_added_run_is_saved
     assert result.needs_planner is False
     assert len(coros.login_calls) == 1
     assert {o.workout_id: o.status for o in result.comparison.outcomes} == {
-        easy_run: "completed",
-        shakeout: "completed",
+        easy_run: "full",
+        shakeout: "full",
         strides: "missed",
     }
     assert any(line.startswith("missed Strides") for line in out.splitlines())
@@ -170,8 +170,8 @@ def test_a_paused_plans_run_and_a_replaced_row_are_not_missed(backend_db, monkey
     day = today.isoformat()
     user_id, plan_id = seed_user_with_plan(
         database,
-        dict(day=day, status="replaced", title="Old", planned_duration_s=1800),
-        dict(day=day, workout_id="run", planned_duration_s=1800),
+        dict(day=day, status="replaced", title="Old", planned_duration_seconds=1800),
+        dict(day=day, workout_id="run", planned_duration_seconds=1800),
     )
     paused_until = (today + timedelta(days=paused_until_offset)).isoformat()
     database.execute("UPDATE plans SET status = 'paused', paused_until = ? WHERE id = ?", (paused_until, plan_id))
@@ -187,14 +187,14 @@ def test_a_paused_plans_run_and_a_replaced_row_are_not_missed(backend_db, monkey
 
 
 def _saved_results(database, user_id):
-    """workout id → (status, coros_activity_id, actual_duration_s, actual_distance_km, actual_avg_hr)."""
+    """workout id → (status, coros_activity_id, actual_duration_seconds, actual_distance_km, actual_avg_hr)."""
     rows = database.execute(
-        "SELECT id, status, coros_activity_id, actual_duration_s, actual_distance_km, actual_avg_hr"
+        "SELECT id, status, coros_activity_id, actual_duration_seconds, actual_distance_km, actual_avg_hr"
         " FROM workouts WHERE user_id = ?",
         (user_id,),
     )
     return {
-        r["id"]: (r["status"], r["coros_activity_id"], r["actual_duration_s"], r["actual_distance_km"],
+        r["id"]: (r["status"], r["coros_activity_id"], r["actual_duration_seconds"], r["actual_distance_km"],
                   r["actual_avg_hr"])
         for r in rows
     }
@@ -208,15 +208,15 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     day = today.isoformat()
     user_id, _ = seed_user_with_plan(
         database,
-        dict(day=day, workout_id="easy", steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
+        dict(day=day, workout_id="easy", steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800,
              coros_name="Cadence · Easy run · 30 min"),
         # Not up to it: plain code lets it go, so no moved copy joins the saved results.
-        dict(day=day, workout_id="skipped", status="skipped", skip_reason="not-up-to-it", planned_duration_s=2400),
+        dict(day=day, workout_id="skipped", status="skipped", skip_reason="not-up-to-it", planned_duration_seconds=2400),
     )
     database.batch([  # ad-hoc rows: one plan workout per day is live at a time
-        workout_row(user_id, None, day=day, workout_id="tempo", planned_duration_s=2400,
+        workout_row(user_id, None, day=day, workout_id="tempo", planned_duration_seconds=2400,
                     coros_name="Cadence · Tempo · 40 min"),
-        workout_row(user_id, None, day=day, workout_id="strides", planned_duration_s=600,
+        workout_row(user_id, None, day=day, workout_id="strides", planned_duration_seconds=600,
                     coros_name="Cadence · Strides · 10 min"),
     ])
     coros = FakeCorosCalendar()
@@ -232,8 +232,8 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
 
     saved = _saved_results(database, user_id)
     assert saved == {
-        "easy": ("done", easy, 1860, 5.2, 135),
-        "tempo": ("done", tempo, 900, 2.5, 135),
+        "easy": ("completed", easy, 1860, 5.2, 135),
+        "tempo": ("completed", tempo, 900, 2.5, 135),
         "strides": ("missed", None, None, None, None),
         "skipped": ("skipped", None, None, None, None),
     }, backend_name
@@ -249,7 +249,7 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     coros.entries = [e for e in coros.entries if e["name"] != "Cadence · Strides · 10 min"]
     coros.add_existing(base, "Cadence · Strides · 10 min", 600, activity_id=strides)
     run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
-    assert _saved_results(database, user_id)["strides"] == ("done", strides, 600, 1.5, 135)
+    assert _saved_results(database, user_id)["strides"] == ("completed", strides, 600, 1.5, 135)
     done = _saved_results(database, user_id)
 
     # COROS then returns nothing for today: done rows never go back to missed.
@@ -270,7 +270,7 @@ def test_an_unplanned_run_and_watch_walks_are_saved_once_and_a_rerun_decides_the
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
-             planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
+             planned_duration_seconds=1800, coros_name="Cadence · Easy run · 30 min"),
     )
     coros = FakeCorosCalendar()
     easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
@@ -296,26 +296,26 @@ def test_an_unplanned_run_and_watch_walks_are_saved_once_and_a_rerun_decides_the
     saved = _saved_results(database, user_id)
     one_off_ids = {row[1]: i for i, row in saved.items() if i != "easy"}
     assert saved == {
-        "easy": ("done", easy, 1860, 5.2, 135),
-        one_off_ids[extra_run]: ("done", extra_run, 1200, 3.1, 135),
-        one_off_ids[walk]: ("done", walk, 900, 1.2, 135),
-        one_off_ids[hike]: ("done", hike, 3000, 4.0, 135),
+        "easy": ("completed", easy, 1860, 5.2, 135),
+        one_off_ids[extra_run]: ("completed", extra_run, 1200, 3.1, 135),
+        one_off_ids[walk]: ("completed", walk, 900, 1.2, 135),
+        one_off_ids[hike]: ("completed", hike, 3000, 4.0, 135),
     }
     one_offs = database.execute(
-        "SELECT coros_activity_id, plan_id, scheduled_date, type, title, coros_name, watch_walk FROM workouts"
+        "SELECT coros_activity_id, plan_id, scheduled_date, type, title, coros_name FROM workouts"
         " WHERE user_id = ? AND id <> 'easy'", (user_id,)
     )
     assert {r["coros_activity_id"]: tuple(r.values())[1:] for r in one_offs} == {
-        extra_run: (None, today.isoformat(), "run", "Running", None, 0),
-        walk: (None, today.isoformat(), "walk", "Walking", None, 1),
-        hike: (None, today.isoformat(), "walk", "Hiking", None, 1),
+        extra_run: (None, today.isoformat(), "run", "Running", None),
+        walk: (None, today.isoformat(), "walk", "Walking", None),
+        hike: (None, today.isoformat(), "walk", "Hiking", None),
     }
 
     second = run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
 
     assert _saved_results(database, user_id) == saved
     assert second.needs_planner == first.needs_planner
-    assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "completed")]
+    assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "full")]
     assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk, hike])
     assert second.summary() == first.summary()
 
@@ -330,7 +330,7 @@ def _a_planned_and_an_unplanned_run_today(database, monkeypatch):
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
-             planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
+             planned_duration_seconds=1800, coros_name="Cadence · Easy run · 30 min"),
     )
     coros = FakeCorosCalendar()
     easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
@@ -384,7 +384,7 @@ def test_done_and_unplanned_runs_get_their_per_km_splits_and_a_failed_lap_read_n
     coros.activity_detail_error = RuntimeError("lap read failed: 845.95")
     run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
     assert splits() == {easy: None, extra_run: None}, backend_name
-    assert _saved_by_activity(database, user_id, "status") == {easy: "done", extra_run: "done"}
+    assert _saved_by_activity(database, user_id, "status") == {easy: "completed", extra_run: "completed"}
     out = capsys.readouterr().out
     assert out.count("splits: not available for one run") == 2
     assert "845.95" not in out
@@ -439,10 +439,10 @@ def test_a_done_benchmark_gets_its_5_minute_distance_saved_once_and_a_failed_lap
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=today.isoformat(), workout_id="benchmark", title="5-min benchmark", session_type="benchmark",
-             steps_json=BENCHMARK_STEPS_JSON, planned_duration_s=1260, coros_name="Cadence · 5-min benchmark · 21 min"),
+             steps_json=BENCHMARK_STEPS_JSON, planned_duration_seconds=1260, coros_name="Cadence · 5-min benchmark · 21 min"),
     )
     database.execute(*workout_row(user_id, None, day=today.isoformat(), workout_id="easy",
-                                  steps_json=json.dumps(easy_run_steps(20)), planned_duration_s=1200,
+                                  steps_json=json.dumps(easy_run_steps(20)), planned_duration_seconds=1200,
                                   coros_name="Cadence · Easy run · 20 min"))
     coros = FakeCorosCalendar()
     benchmark = coros.add_activity(base, minutes=21, distance_km=2.4, hour=7)
@@ -454,7 +454,7 @@ def test_a_done_benchmark_gets_its_5_minute_distance_saved_once_and_a_failed_lap
     from backend.nightly import run_nightly
 
     def saved():
-        return _saved_by_activity(database, user_id, "benchmark_distance_m")
+        return _saved_by_activity(database, user_id, "benchmark_distance_metres")
 
     def assert_no_distance_in(out):
         for digits in (str(BENCHMARK_EFFORT_M), str(BENCHMARK_EFFORT_CM), "812.6"):
@@ -463,7 +463,7 @@ def test_a_done_benchmark_gets_its_5_minute_distance_saved_once_and_a_failed_lap
     run_nightly(database, CREDS, user_id, today, practice=True, limits_exempt=True)
     out = capsys.readouterr().out
     assert "benchmark: would save" in out.splitlines(), backend_name
-    assert database.execute("SELECT COUNT(*) AS n FROM workouts WHERE user_id = ? AND benchmark_distance_m IS NOT NULL",
+    assert database.execute("SELECT COUNT(*) AS n FROM workouts WHERE user_id = ? AND benchmark_distance_metres IS NOT NULL",
                             (user_id,)) == [{"n": 0}]  # practice saves no activity ids either, so count directly
 
     run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
@@ -506,9 +506,9 @@ def test_a_benchmark_night_without_a_5_minute_lap_saves_no_distance_and_still_sy
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=today.isoformat(), workout_id="benchmark", title="5-min benchmark", session_type="benchmark",
-             steps_json=BENCHMARK_STEPS_JSON, planned_duration_s=1260, coros_name="Cadence · 5-min benchmark · 21 min"),
+             steps_json=BENCHMARK_STEPS_JSON, planned_duration_seconds=1260, coros_name="Cadence · 5-min benchmark · 21 min"),
         dict(day=(today + timedelta(days=1)).isoformat(), workout_id="tomorrow", title="Easy run",
-             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800),
     )
     coros = FakeCorosCalendar()
     coros.add_existing(base, "Cadence · 5-min benchmark · 21 min", 1260,
@@ -525,8 +525,8 @@ def test_a_benchmark_night_without_a_5_minute_lap_saves_no_distance_and_still_sy
     benchmark_lines = [line for line in out if line.startswith("benchmark: ")]
     assert benchmark_lines == expected_lines, backend_name
     assert "benchmark: saved" not in out
-    assert database.execute("SELECT status, benchmark_distance_m AS m FROM workouts WHERE id = 'benchmark'") == [
-        {"status": "missed" if lap_detail is None else "done", "m": None}]
+    assert database.execute("SELECT status, benchmark_distance_metres AS m FROM workouts WHERE id = 'benchmark'") == [
+        {"status": "missed" if lap_detail is None else "completed", "m": None}]
     assert "Cadence · Easy run · 30 min" in [e["name"] for e in coros.entries]
 
 
@@ -540,11 +540,11 @@ def test_a_normal_night_puts_the_coming_week_on_coros_with_one_sign_in_and_a_rer
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=melbourne_day(1), workout_id="tomorrow", title="Easy run",
-             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800),
         dict(day=melbourne_day(7), workout_id="seventh", title="Long run",
-             steps_json=json.dumps(easy_run_steps(45)), planned_duration_s=2700),
+             steps_json=json.dumps(easy_run_steps(45)), planned_duration_seconds=2700),
         dict(day=melbourne_day(8), workout_id="eighth", title="Tempo",
-             steps_json=json.dumps(easy_run_steps(40)), planned_duration_s=2400),
+             steps_json=json.dumps(easy_run_steps(40)), planned_duration_seconds=2400),
     )
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
@@ -698,7 +698,7 @@ def test_cli_a_failed_strength_push_still_updates_the_watch_then_fails_the_night
 def _a_run_in_two_days(database):
     return seed_user_with_plan(
         database,
-        dict(day=melbourne_day(2), workout_id="later", title="Easy run", planned_duration_s=1800,
+        dict(day=melbourne_day(2), workout_id="later", title="Easy run", planned_duration_seconds=1800,
              steps_json=json.dumps(easy_run_steps(30))),
     )
 
@@ -746,7 +746,7 @@ def test_cli_a_strength_day_tomorrow_without_exercises_still_updates_the_watch_t
 
     database = backend_db[0]
     user_id, plan_id = _a_run_in_two_days(database)
-    save_shortlist_and_strength_day(database, user_id, plan_id, melbourne_day(1), plan_json=None)
+    save_shortlist_and_strength_day(database, user_id, plan_id, melbourne_day(1), steps_json=None)
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     nightly = _install_cli(monkeypatch, database)
@@ -849,7 +849,7 @@ def test_a_failed_night_reports_every_reason_in_order_and_a_strength_send_that_c
 
 
 @pytest.mark.parametrize("machine_script, expected", [
-    ("echo '[{\"title\": \"%s\", \"date\": \"2026-01-01\"}]'\n", "done"),
+    ("echo '[{\"title\": \"%s\", \"date\": \"2026-01-01\"}]'\n", "completed"),
 ], ids=["her session is on the machine"])
 def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_and_a_failed_read_never_fails_it(
     backend_db, monkeypatch, capsys, tmp_path, machine_script, expected
@@ -872,9 +872,9 @@ def test_cli_the_night_marks_yesterdays_sent_strength_day_done_from_the_machine_
     nightly.main([])  # never exits non-zero for the machine read
 
     out = capsys.readouterr().out
-    [row] = database.execute("SELECT status FROM strength_workouts WHERE id = 'yesterday'")
+    [row] = database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = 'yesterday'")
     assert row["status"] == expected
-    assert ("strength: 1 marked done from the machine" in out.splitlines()) == (expected == "done")
+    assert ("strength: 1 marked done from the machine" in out.splitlines()) == (expected == "completed")
     assert name not in out
 
 
@@ -1186,14 +1186,14 @@ def test_a_missed_or_skipped_plan_run_is_handled_in_plain_code_without_the_coach
     today = melbourne_today()
     # The plan started a week ago, so today begins a plan week: today + 1 … today + 6 are this week.
     runs = [dict(today_run, day=melbourne_day(0), workout_id="today",
-                 coros_name=f"Cadence · {today_run['title']} · {today_run['planned_duration_s'] // 60} min"),
+                 coros_name=f"Cadence · {today_run['title']} · {today_run['planned_duration_seconds'] // 60} min"),
             dict(EASY_45, day=melbourne_day(3), workout_id="long")]
     runs += [dict(run, day=melbourne_day(offset)) for offset, run in extra_runs.items()]
     if earlier_skip is not None:
         runs.append(dict(EASY_30, day=melbourne_day(-3), status="skipped", skip_reason=earlier_skip))
     user_id, plan_id = seed_user_with_plan(database, *runs, start_date=melbourne_day(-7))
     coros = FakeCorosCalendar()
-    coros.add_existing(0, runs[0]["coros_name"], today_run["planned_duration_s"])
+    coros.add_existing(0, runs[0]["coros_name"], today_run["planned_duration_seconds"])
     if poor_recovery:  # only easy runs in the next 3 days, so poor recovery alone doesn't ask the coach
         coros.daily_records = _week_of_daily_records(today, _POOR_HRV_WEEK)
     coros.install(monkeypatch)
@@ -1265,8 +1265,8 @@ def test_a_walk_linked_to_todays_key_run_leaves_it_missed_and_the_night_still_mo
 
     [today_row] = database.execute("SELECT status, coros_activity_id FROM workouts WHERE id = 'today'")
     assert today_row == {"status": "missed", "coros_activity_id": None}, backend_name
-    [saved_walk] = database.execute("SELECT plan_id, watch_walk FROM workouts WHERE coros_activity_id = ?", (walk,))
-    assert saved_walk == {"plan_id": None, "watch_walk": 1}
+    [saved_walk] = database.execute("SELECT plan_id, type FROM workouts WHERE coros_activity_id = ?", (walk,))
+    assert saved_walk == {"plan_id": None, "type": "walk"}
     [copy] = database.execute("SELECT scheduled_date FROM workouts WHERE plan_id = ? AND adjustment_id IS NOT NULL",
                               (plan_id,))
     assert copy["scheduled_date"] == melbourne_day(1)
@@ -1463,7 +1463,7 @@ def test_a_sunday_review_with_the_monthly_cap_reached_is_skipped_as_a_normal_nig
     _with_the_sunday_review(monkeypatch)
     fill_the_month(database, datetime.now(MELBOURNE))
     coros = FakeCorosCalendar()
-    coros.add_existing(0, "Cadence · Intervals · 30 min", INTERVALS_30["planned_duration_s"])
+    coros.add_existing(0, "Cadence · Intervals · 30 min", INTERVALS_30["planned_duration_seconds"])
     coros.install(monkeypatch)
     client = _no_change_coach()
     report = FailureReport(user_id=user_id)
@@ -1595,7 +1595,7 @@ def test_sunday_asks_the_planner_even_when_the_day_went_to_plan(backend_db, monk
 
     result = run_nightly(database, CREDS, user_id, sunday, client=_no_change_coach(), limits_exempt=True)
 
-    assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "completed", run)]
+    assert [(o.workout_id, o.status, o.activity_id) for o in result.comparison.outcomes] == [("sun", "full", run)]
     assert result.needs_planner is True
     assert "run_nightly: planner needed" in capsys.readouterr().out.splitlines()
 
@@ -1649,9 +1649,9 @@ def test_the_night_before_the_return_date_resumes_the_plan_and_puts_the_moved_ru
     user_id, plan_id = seed_user_with_plan(
         database,
         dict(day=melbourne_day(-2), workout_id="holiday", title="Easy run",
-             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800),
         dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run",
-             steps_json=json.dumps(easy_run_steps(45)), planned_duration_s=2700),
+             steps_json=json.dumps(easy_run_steps(45)), planned_duration_seconds=2700),
         start_date=melbourne_day(-7),  # a short break: 9 days from the plan's start to the first run back
     )
     database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
@@ -1707,9 +1707,9 @@ def test_pausing_today_back_tomorrow_resumes_tonight_once_and_a_rerun_adds_nothi
     user_id, plan_id = seed_user_with_plan(
         database,
         dict(day=melbourne_day(0), workout_id="today", title="Easy run",
-             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800),
         dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run",
-             steps_json=json.dumps(easy_run_steps(45)), planned_duration_s=2700),
+             steps_json=json.dumps(easy_run_steps(45)), planned_duration_seconds=2700),
         start_date=melbourne_day(-7),  # a short break: 8 days from the plan's start to the first run back
     )
     pause_plan(database, user_id, today, today + timedelta(days=1))
@@ -1749,9 +1749,9 @@ def test_a_return_date_night_after_the_apps_resume_ends_normally_with_the_runs_m
     user_id, plan_id = seed_user_with_plan(
         database,
         dict(day=melbourne_day(-2), workout_id="holiday", title="Easy run",
-             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800),
         dict(day=melbourne_day(1), workout_id="tomorrow", title="Long run",
-             steps_json=json.dumps(easy_run_steps(45)), planned_duration_s=2700),
+             steps_json=json.dumps(easy_run_steps(45)), planned_duration_seconds=2700),
         start_date=melbourne_day(-7),
     )
     database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
@@ -1808,9 +1808,9 @@ def test_the_first_week_back_after_a_long_break_is_eased_in_plain_code_once_and_
 
     user_id, plan_id = seed_user_with_plan(
         database,
-        run(15, 25, "easy_run", status="done"),  # week 3: the week before the break, longest 25 min
+        run(15, 25, "easy_run", status="completed"),  # week 3: the week before the break, longest 25 min
         run(17, 20, "intervals", status="missed"),
-        run(23, 40, "long_easy_run", status="done"),  # week 4: her last run, the break starts the next day
+        run(23, 40, "long_easy_run", status="completed"),  # week 4: her last run, the break starts the next day
         # After the pause: each moves days_paused + 1 days later on the resume.
         run(28 + 1, 30, "intervals", workout_id="first back"),  # → first_back
         run(28 + 5, 45, "long_easy_run", workout_id="long"),  # → first_back + 4
@@ -1838,7 +1838,7 @@ def test_the_first_week_back_after_a_long_break_is_eased_in_plain_code_once_and_
     assert pause_state(database, plan_id)[0] == "active", backend_name
     assert (result.needs_planner, client.calls) == (False, [])
     live = {row["scheduled_date"]: row for row in database.execute(
-        "SELECT scheduled_date, session_type, planned_duration_s, steps_json, adjustment_id FROM workouts"
+        "SELECT scheduled_date, session_type, planned_duration_seconds, steps_json, adjustment_id FROM workouts"
         " WHERE plan_id = ? AND status = 'planned'", (plan_id,))}
     week_back = {first_back: 30, first_back + timedelta(days=4): 45}
     unchanged = {first_back + timedelta(days=6): ("easy_run", 20), first_back + timedelta(days=7): ("long_easy_run", 45)}
@@ -1847,7 +1847,7 @@ def test_the_first_week_back_after_a_long_break_is_eased_in_plain_code_once_and_
     if not eased:
         assert adjustments == []
         assert live[first_back.isoformat()]["session_type"] == "intervals"
-        assert live[(first_back + timedelta(days=4)).isoformat()]["planned_duration_s"] == 45 * 60
+        assert live[(first_back + timedelta(days=4)).isoformat()]["planned_duration_seconds"] == 45 * 60
         return
     [adjustment] = adjustments
     assert adjustment["used_ai"] == 0
@@ -1855,11 +1855,11 @@ def test_the_first_week_back_after_a_long_break_is_eased_in_plain_code_once_and_
         row = live[day.isoformat()]
         assert row["session_type"] in ("easy_run", "long_easy_run"), day
         assert row["adjustment_id"] == adjustment["id"], day
-        assert row["planned_duration_s"] == 25 * 60, day  # capped by week 3's longest run, never week 4's 40 min
+        assert row["planned_duration_seconds"] == 25 * 60, day  # capped by week 3's longest run, never week 4's 40 min
         assert [step["name"] for step in json.loads(row["steps_json"])] == ["Easy run"]
     for day, (session_type, minutes) in unchanged.items():
         row = live[day.isoformat()]
-        assert (row["session_type"], row["planned_duration_s"]) == (session_type, minutes * 60), day
+        assert (row["session_type"], row["planned_duration_seconds"]) == (session_type, minutes * 60), day
         assert row["adjustment_id"] != adjustment["id"], day  # still the resume's copy
     # Saved before the sync: the first run back is already the eased run on the watch.
     assert (first_back.strftime("%Y%m%d"), "Cadence · Easy run · 25 min") in [
@@ -1888,7 +1888,7 @@ def test_the_sunday_coach_cant_turn_a_first_week_back_eased_tonight_into_interva
     start = paused_on - timedelta(days=28)
     user_id, plan_id = seed_user_with_plan(
         database, dict(timed_run("Easy run", "easy_run", 25), day=(paused_on - timedelta(days=5)).isoformat(),
-                       status="done"),
+                       status="completed"),
         dict(timed_run("Intervals", "intervals", 30), day=(paused_on + timedelta(days=1)).isoformat()),
         start_date=start.isoformat(), weeks_total=16, status="paused", paused_on=paused_on.isoformat())
     resume_plan(database, user_id, today, today + timedelta(days=1))
@@ -1997,7 +1997,7 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
     # `python -m backend.nightly`: the only user, Melbourne's today.
     database, backend_name, _, _ = backend_db
     today = datetime.now(MELBOURNE).date()
-    seed_user_with_plan(database, dict(day=today.isoformat(), title="Easy run", planned_duration_s=1800,
+    seed_user_with_plan(database, dict(day=today.isoformat(), title="Easy run", planned_duration_seconds=1800,
                                        coros_name="Cadence · Easy run · 30 min"))
     coros = FakeCorosCalendar()
     run = coros.add_activity(0, minutes=31)
@@ -2011,7 +2011,7 @@ def test_cli_prints_the_back_end_then_each_outcome_for_melbournes_today(backend_
     assert lines[:3] == [
         f"database: {backend_name}",
         "weekly split: 4 run, 0 strength, 3 rest",
-        "completed Easy run (30 → 31 min)",
+        "full Easy run (30 → 31 min)",
     ]
     assert "run_nightly: everything matches, no planner call" in lines
 
@@ -2245,12 +2245,12 @@ def test_a_night_whose_only_run_she_skipped_lets_it_go_in_plain_code_and_never_l
     reason = "injury"
     today = _weekday_today()
     added = [dict(plan_id=None, day=today.isoformat(), workout_id="added", status="skipped",
-                  skip_reason="too-busy", planned_duration_s=1800, title="Added run",
+                  skip_reason="too-busy", planned_duration_seconds=1800, title="Added run",
                   coros_name="Cadence · Added run · 30 min")] if added_run_skipped_too else []
     user_id, _ = seed_user_with_plan(
         database,
         dict(day=today.isoformat(), workout_id="skipped", status="skipped", skip_reason=reason,
-             steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800),
+             steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800),
         *added,
     )
     FakeCorosCalendar().install(monkeypatch)
@@ -2285,12 +2285,12 @@ def test_a_skip_made_ahead_of_a_finished_plan_or_of_an_added_run_is_left_alone_t
         database.batch([plan_row(plan_id, user_id, status="finished")])
     if case == "added run":
         database.batch([workout_row(user_id, None, day=today.isoformat(), status="skipped", skip_reason="too-busy",
-                                    planned_duration_s=1800, title="Added run",
+                                    planned_duration_seconds=1800, title="Added run",
                                     coros_name="Cadence · Added run · 30 min")])
     else:
         day_offset = 1 if case == "ahead" else 0
         database.batch([workout_row(user_id, plan_id, day=(today + timedelta(days=day_offset)).isoformat(),
-                                    status="skipped", skip_reason="injury", planned_duration_s=1800)])
+                                    status="skipped", skip_reason="injury", planned_duration_seconds=1800)])
     FakeCorosCalendar().install(monkeypatch)
     client = _no_change_coach()
     from backend.nightly import run_nightly
@@ -2343,7 +2343,7 @@ def _poor_recovery_night(database, monkeypatch, nights, ahead):
     days_ahead, session_type, in_plan = ahead
     hard_day = (today + timedelta(days=days_ahead)).isoformat()
     user_id, plan_id = seed_user_with_plan(database, dict(
-        day=hard_day, workout_id="hard", title="Hard run", session_type=session_type, planned_duration_s=1800,
+        day=hard_day, workout_id="hard", title="Hard run", session_type=session_type, planned_duration_seconds=1800,
         steps_json=json.dumps(easy_run_steps(30)), **({} if in_plan else {"plan_id": None})))
     coros = FakeCorosCalendar()
     coros.daily_records = _week_of_daily_records(today, nights)
@@ -2396,7 +2396,7 @@ def test_a_failed_daily_read_judges_recovery_from_the_days_saved_on_earlier_nigh
     today = _weekday_today()
     tomorrow = (today + timedelta(days=1)).isoformat()
     user_id, _ = seed_user_with_plan(database, dict(
-        day=tomorrow, workout_id="hard", title="Intervals", session_type="intervals", planned_duration_s=1800,
+        day=tomorrow, workout_id="hard", title="Intervals", session_type="intervals", planned_duration_seconds=1800,
         steps_json=json.dumps(easy_run_steps(30))))
     _save_poor_hrv_nights(database, user_id, today)
     FakeCorosCalendar().install(monkeypatch)
@@ -2425,7 +2425,7 @@ def _period_night(database, monkeypatch, days_since_start, ahead):
     hard_day = today + timedelta(days=days_ahead)
     user_id, _ = seed_user_with_plan(database, dict(
         day=hard_day.isoformat(), workout_id="hard", title="Hard run", session_type=session_type,
-        planned_duration_s=1800, steps_json=json.dumps(easy_run_steps(30))), start_date=monday.isoformat())
+        planned_duration_seconds=1800, steps_json=json.dumps(easy_run_steps(30))), start_date=monday.isoformat())
     start = None if days_since_start is None else today - timedelta(days=days_since_start)
     if start is not None:
         add_period_start(database, user_id, start, datetime.now(MELBOURNE))
@@ -2552,7 +2552,7 @@ def test_recovery_cycle_and_not_up_to_it_nights_ease_the_next_3_days_in_plain_co
     adjustments = database.execute(
         "SELECT id, plan_id, source, kind, reason, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
     live = {row["scheduled_date"]: row for row in database.execute(
-        "SELECT scheduled_date, title, session_type, steps_json, planned_duration_s, why_today, adjustment_id"
+        "SELECT scheduled_date, title, session_type, steps_json, planned_duration_seconds, why_today, adjustment_id"
         " FROM workouts WHERE user_id = ? AND status = 'planned'", (user_id,))}
     # Today's run is never moved: it keeps its own row, missed or skipped.
     [original] = database.execute("SELECT status FROM workouts WHERE id = 'today'")
@@ -2572,7 +2572,7 @@ def test_recovery_cycle_and_not_up_to_it_nights_ease_the_next_3_days_in_plain_co
             assert (row["session_type"], row["adjustment_id"]) == ("long_easy_run", None)
             continue
         assert (row["session_type"], row["title"], row["adjustment_id"]) == ("easy_run", "Easy run", adjustment["id"])
-        assert 0 < row["planned_duration_s"] <= 30 * 60  # no longer than planned, nor than the week's 30-min easy run
+        assert 0 < row["planned_duration_seconds"] <= 30 * 60  # no longer than planned, nor than the week's 30-min easy run
         steps = json.loads(row["steps_json"])
         assert [step["name"] for step in steps] == ["Easy run"]
         # Her heart-rate values aren't saved, so the eased steps carry no heart-rate target.
@@ -2631,7 +2631,7 @@ def test_the_night_after_the_last_run_of_a_plan_past_its_target_marks_it_finishe
     today = _weekday_today()
     base = (today - datetime.now(MELBOURNE).date()).days
     user_id, plan_id = seed_user_with_plan(
-        database, dict(day=today.isoformat(), steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800,
+        database, dict(day=today.isoformat(), steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800,
                        coros_name="Cadence · Easy run · 30 min"),
         target_date=(today - timedelta(days=1)).isoformat())
     coros = FakeCorosCalendar()
@@ -2722,7 +2722,7 @@ def test_a_resume_night_eases_the_resumed_plan_and_a_paused_night_eases_nothing(
     _without_the_sunday_review(monkeypatch)
     today = melbourne_today()
     user_id, plan_id = seed_user_with_plan(
-        database, dict(EASY_30, day=melbourne_day(-3), workout_id="before", status="done"),
+        database, dict(EASY_30, day=melbourne_day(-3), workout_id="before", status="completed"),
         dict(_INTERVALS_TOMORROW, day=melbourne_day(1)), start_date=melbourne_day(-14))
     database.execute("UPDATE plans SET status = 'paused', paused_on = ?, paused_until = ? WHERE id = ?",
                      (melbourne_day(-1), melbourne_day(last_day_off), plan_id))
@@ -2772,7 +2772,7 @@ def test_a_partly_done_or_unplanned_run_never_asks_the_coach_and_a_week_over_its
         dict(EASY_30, day=melbourne_day(4), workout_id="last"),
         start_date=melbourne_day(-9))
     if earlier_walk_min:
-        database.execute(*watch_walk_row(user_id, day=melbourne_day(-1), actual_duration_s=earlier_walk_min * 60))
+        database.execute(*watch_walk_row(user_id, day=melbourne_day(-1), actual_duration_seconds=earlier_walk_min * 60))
     coros = FakeCorosCalendar()
     done = coros.add_activity(0, minutes=done_min, hour=7)
     coros.add_existing(0, "Cadence · Easy run · 30 min", 1800, activity_id=done)

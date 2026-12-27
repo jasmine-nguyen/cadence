@@ -101,11 +101,11 @@ def test_a_missed_key_run_on_a_day_she_ran_outside_the_plan_is_let_go_never_move
 
 
 def _her_added_run_on_the_chosen_day(database, user_id, plan_id):
-    database.batch([workout_row(user_id, None, day="2026-11-24", title="Added run", planned_duration_s=1200)])
+    database.batch([workout_row(user_id, None, day="2026-11-24", title="Added run", planned_duration_seconds=1200)])
 
 
 def _todays_run_saved_done(database, user_id, plan_id):  # e.g. a second night saving a late upload
-    database.execute("UPDATE workouts SET status = 'done' WHERE id = 'today'")
+    database.execute("UPDATE workouts SET status = 'completed' WHERE id = 'today'")
 
 
 def _adjustment_saved(source, created_at, used_ai):
@@ -269,8 +269,8 @@ def test_a_missed_key_run_in_a_short_week_1_is_held_to_its_share_of_run_days(bac
     database, backend_name, _, _ = backend_db
     friday = date(2026, 11, 20)
     user_id, _ = seed_user_with_plan(
-        database, dict(EASY_30, day="2026-11-18", status="done"),
-        dict(EASY_30, day="2026-11-19", status="done", title="Added run", plan_id=None),
+        database, dict(EASY_30, day="2026-11-18", status="completed"),
+        dict(EASY_30, day="2026-11-19", status="completed", title="Added run", plan_id=None),
         dict(INTERVALS_30, day=friday.isoformat(), workout_id="today", status="missed"),
         dict(LONG_RUN, day="2026-11-22"), start_date=start_date, first_day=first_day)
     comparison = DayComparison([WorkoutOutcome("today", "Intervals", "missed", None, 30, None, None)], [])

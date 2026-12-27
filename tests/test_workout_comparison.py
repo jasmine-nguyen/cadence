@@ -32,7 +32,7 @@ def _planned(workout_id, minutes=None, steps=None, distance_km=None, workout_typ
         "type": workout_type,
         "title": title,
         "steps_json": json.dumps(steps) if steps is not None else None,
-        "planned_duration_s": minutes * 60 if minutes is not None else None,
+        "planned_duration_seconds": minutes * 60 if minutes is not None else None,
         "planned_distance_km": distance_km,
         "coros_name": coros_name,
     }
@@ -58,7 +58,7 @@ A1 = {EASY: "a1"}  # COROS tied the easy run's calendar entry to activity a1
 # (case, planned, activities, linked, {workout_id: (status, paired activity_id)}, extra activity ids)
 CASES = [
     ("exactly 80% counts as done", [_planned("w1", minutes=30)],
-     [_activity("a1", minutes=24)], A1, {"w1": ("completed", "a1")}, []),
+     [_activity("a1", minutes=24)], A1, {"w1": ("full","a1")}, []),
     ("an unlinked run is an extra and the workout is missed", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=30)], {}, {"w1": ("missed", None)}, ["a1"]),
     ("an unlinked indoor run is an unplanned run", [],
@@ -72,7 +72,7 @@ CASES = [
      [_planned("w1", steps=easy_distance_steps(5.0, None), distance_km=5.0, plan_id=None, coros_name=EASY)],
      [_activity("a1", minutes=40, distance_km=3.0)], A1, {"w1": ("partial", "a1")}, []),
     ("no target at all: the linked activity is done", [_planned("w1")],
-     [_activity("a1", minutes=10)], A1, {"w1": ("completed", "a1")}, []),
+     [_activity("a1", minutes=10)], A1, {"w1": ("full","a1")}, []),
     # COROS left out the activity's time or distance: not proof it was done, so partial (cautious).
     ("linked activity with no minutes is partial", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=None)], A1, {"w1": ("partial", "a1")}, []),
@@ -80,25 +80,25 @@ CASES = [
      [_activity("a1", minutes=40, distance_km=None)], A1, {"w1": ("partial", "a1")}, []),
     ("two rows share one calendar name: the first gets the link, the other is missed",
      [_planned("first", minutes=30), _planned("second", minutes=30)],
-     [_activity("a1", minutes=30)], A1, {"first": ("completed", "a1"), "second": ("missed", None)}, []),
+     [_activity("a1", minutes=30)], A1, {"first": ("full","a1"), "second": ("missed", None)}, []),
     ("a link to an activity not in today's list is missed, nothing borrowed", [_planned("w1", minutes=30)],
      [_activity("a2", minutes=30)], A1, {"w1": ("missed", None)}, ["a2"]),
     ("a row never synced to the watch is missed, the run is an extra", [_planned("w1", minutes=30, coros_name=None)],
      [_activity("a1", minutes=30)], A1, {"w1": ("missed", None)}, ["a1"]),
     # The link arrives as text; an activity id that comes back as a number still pairs, and isn't an extra.
     ("a numeric activity id pairs with its text link", [_planned("w1", minutes=30)],
-     [_activity(476193820551, minutes=30)], {EASY: "476193820551"}, {"w1": ("completed", 476193820551)}, []),
+     [_activity(476193820551, minutes=30)], {EASY: "476193820551"}, {"w1": ("full",476193820551)}, []),
     ("rest day, nothing done", [], [], {}, {}, []),
     ("unplanned walk and strength are listed", [_planned("w1", minutes=30)],
      [_activity("a1", minutes=30), _activity("a2", sport_type=WALK, minutes=20),
       _activity("a3", sport_type=STRENGTH, minutes=45)], A1,
-     {"w1": ("completed", "a1")}, ["a2", "a3"]),
+     {"w1": ("full","a1")}, ["a2", "a3"]),
     ("unplanned run on a rest day is an extra", [],
      [_activity("a1", minutes=20)], {}, {}, ["a1"]),
     # A run she added is a one-off: its outcome is saved like any other.
     ("a missed added run beside a done plan run",
      [_planned("run", minutes=30), _planned("added", minutes=20, title="Added run", coros_name=ADDED, plan_id=None)],
-     [_activity("a1", minutes=30)], A1, {"run": ("completed", "a1"), "added": ("missed", None)}, []),
+     [_activity("a1", minutes=30)], A1, {"run": ("full","a1"), "added": ("missed", None)}, []),
     ("an added run cut short pairs with its watch entry, no unplanned run",
      [_planned("added", minutes=20, title="Added run", coros_name=ADDED, plan_id=None)],
      [_activity("a1", minutes=10)], {ADDED: "a1"}, {"added": ("partial", "a1")}, []),
@@ -110,7 +110,7 @@ CASES = [
     [case[1:] for case in CASES],
     ids=[case[0] for case in CASES],
 )
-def test_each_planned_workout_is_completed_partial_or_missed_and_unpaired_activities_are_extras(
+def test_each_planned_workout_is_full_partial_or_missed_and_unpaired_activities_are_extras(
     planned, activities, linked, expected, extras
 ):
     comparison = compare_day(planned, activities, linked)
@@ -149,7 +149,7 @@ def test_an_activity_already_saved_on_a_workout_stays_with_it_and_the_outcome_ca
     assert {o.workout_id: o.activity_id for o in comparison.outcomes} == expected
     for o in comparison.outcomes:
         assert o.activity == (by_id[str(o.activity_id)] if o.activity_id is not None else None)
-        assert o.status == ("missed" if o.activity_id is None else "completed")
+        assert o.status == ("missed" if o.activity_id is None else "full")
     assert sorted(a["activity_id"] for a in comparison.extras) == extras
 
 

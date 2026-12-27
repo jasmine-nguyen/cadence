@@ -28,7 +28,7 @@ def plan_with_history_rows(user_id, plan_id, status="active", done=True, start_d
         plan_week_row(plan_id, 1, title="Week 1 build"),
         plan_week_row(plan_id, 2, title="Week 2 build"),
         adjustment_row(adjustment_id, user_id, plan_id),
-        workout_row(user_id, plan_id, day=tuesday, status="done" if done else "missed", workout_id=first_run,
+        workout_row(user_id, plan_id, day=tuesday, status="completed" if done else "missed", workout_id=first_run,
                     **({"coros_activity_id": f"activity-{plan_id}"} if done else {})),
         feedback_row(user_id, first_run, "hard", note="Felt heavy."),
         workout_row(user_id, plan_id, day=thursday, status="skipped"),
@@ -47,7 +47,7 @@ def plan_with_history_rows(user_id, plan_id, status="active", done=True, start_d
 def day_statuses(database) -> dict:
     """Every run's and strength day's status, by id."""
     return {row["id"]: row["status"] for row in database.execute(
-        "SELECT id, status FROM workouts UNION ALL SELECT id, status FROM strength_workouts")}
+        "SELECT id, status FROM workouts")}
 
 
 def rows_of_plan(database, plan_id) -> dict:
@@ -67,8 +67,7 @@ def rows_of_plan(database, plan_id) -> dict:
             found[table] = sorted(row.get("status") or "-" for row in rows)
     linked = {
         "feedback": "SELECT f.id FROM feedback f JOIN workouts w ON w.id = f.workout_id WHERE w.plan_id = ?",
-        "strength_pushes": "SELECT p.id FROM strength_pushes p JOIN strength_workouts s"
-                           " ON s.id = p.strength_workout_id WHERE s.plan_id = ?",
+        "strength_pushes": "SELECT p.id FROM strength_pushes p JOIN workouts s ON s.id = p.workout_id WHERE s.plan_id = ?",
         "rows linked to its adjustments": "SELECT w.id FROM workouts w JOIN adjustments a ON a.id = w.adjustment_id"
                                           " WHERE a.plan_id = ? UNION ALL SELECT p.id FROM pace_changes p"
                                           " JOIN adjustments a ON a.id = p.adjustment_id WHERE a.plan_id = ?",

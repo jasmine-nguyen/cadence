@@ -12,7 +12,7 @@ from tests.support.core_rows import seed_user_with_plan, workout_row
 
 
 def _outcome(workout_id, activity=None):
-    status = "completed" if activity else "missed"
+    status = "full" if activity else "missed"
     return WorkoutOutcome(workout_id, "Easy run", status, activity and activity["activity_id"], 30, None, activity)
 
 
@@ -40,8 +40,8 @@ def test_skipped_replaced_and_already_saved_activities_are_left_alone(backend_db
         [_outcome("new", _activity("a1")), _outcome("skipped", _activity("a2")), _outcome("replaced")], [],
     ), DAY)
 
-    rows = database.execute("SELECT id, status, coros_activity_id, actual_duration_s FROM workouts")
-    assert {r["id"]: (r["status"], r["coros_activity_id"], r["actual_duration_s"]) for r in rows} == {
+    rows = database.execute("SELECT id, status, coros_activity_id, actual_duration_seconds FROM workouts")
+    assert {r["id"]: (r["status"], r["coros_activity_id"], r["actual_duration_seconds"]) for r in rows} == {
         "old": ("replaced", "a1", None),
         "new": ("planned", None, None),
         "skipped": ("skipped", None, None),
@@ -50,7 +50,7 @@ def test_skipped_replaced_and_already_saved_activities_are_left_alone(backend_db
 
 
 def test_unplanned_runs_are_saved_once_as_done_one_off_workouts(backend_db):
-    # Runs among the extras become done workouts with no plan; a walk too, marked watch_walk. An activity
+    # Runs among the extras become completed run workouts with no plan; a walk too, as type walk. An activity
     # already on another row (UNIQUE coros_activity_id) isn't saved again and doesn't fail the batch.
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database)
@@ -70,17 +70,17 @@ def test_unplanned_runs_are_saved_once_as_done_one_off_workouts(backend_db):
 
     rows = database.execute(
         "SELECT plan_id, scheduled_date, type, title, status, coros_name, coros_activity_id,"
-        " actual_duration_s, actual_distance_km, actual_avg_hr, watch_walk FROM workouts"
+        " actual_duration_seconds, actual_distance_km, actual_avg_hr FROM workouts"
         " WHERE id NOT IN ('old', 'planned')"
         " ORDER BY coros_activity_id"
     )
     assert [tuple(r.values()) for r in rows] == [
-        (None, "2026-11-20", "run", "Indoor run", "done", None, "a-indoor", 1800, 5.0, 135, 0),
-        (None, "2026-11-20", "run", "Run", "done", None, "a-run", 1800, 5.0, 135, 0),
-        (None, "2026-11-20", "walk", "Walk", "done", None, "a-walk", 1800, 5.0, 135, 1),
+        (None, "2026-11-20", "run", "Indoor run", "completed", None, "a-indoor", 1800, 5.0, 135),
+        (None, "2026-11-20", "run", "Run", "completed", None, "a-run", 1800, 5.0, 135),
+        (None, "2026-11-20", "walk", "Walk", "completed", None, "a-walk", 1800, 5.0, 135),
     ]
     statuses = database.execute("SELECT id, status, coros_activity_id FROM workouts WHERE id IN ('old', 'planned')")
     assert {r["id"]: (r["status"], r["coros_activity_id"]) for r in statuses} == {
         "old": ("replaced", "a-old"),
-        "planned": ("done", "a-planned"),
+        "planned": ("completed", "a-planned"),
     }

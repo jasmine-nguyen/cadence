@@ -74,7 +74,7 @@ def easy_run_steps(minutes=30):
 
 def timed_run(title, session_type, minutes):
     """A plan run's columns (for `workout_row` / `seed_user_with_plan`): `minutes` of one easy-run step."""
-    return dict(title=title, session_type=session_type, planned_duration_s=minutes * 60,
+    return dict(title=title, session_type=session_type, planned_duration_seconds=minutes * 60,
                 steps_json=json.dumps(easy_run_steps(minutes)))
 
 

@@ -21,7 +21,7 @@ _FELT_LEAD_INS = {
 
 
 def _how_it_went(run: dict, units: str) -> str:
-    seconds, km = run["actual_duration_s"], run["actual_distance_km"]
+    seconds, km = run["actual_duration_seconds"], run["actual_distance_km"]
     if not seconds:  # nothing to compare with the plan
         return f"{format_distance(km, units) if km else run['title']} saved from your watch."
     if km:

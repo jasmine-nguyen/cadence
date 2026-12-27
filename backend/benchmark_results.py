@@ -1,7 +1,7 @@
 """The 5-min benchmark's result: how far she got in its 5-minute steady effort, saved on the done workout.
 
 The rule is strict, because COROS doesn't document a structured workout's laps and her first real benchmark
-hasn't been checked yet (`benchmark_distance_m`): the planned steps must hold exactly one 5-minute steady step,
+hasn't been checked yet (`benchmark_distance_metres`): the planned steps must hold exactly one 5-minute steady step,
 the run must have exactly one per-step lap group (not the 1 km auto-laps, not the whole run) with one lap per
 planned step, and the lap at the steady step's place must last 5 minutes (±2 s). Anything else saves nothing.
 A benchmark stopped before its last step has fewer laps than steps, so it saves nothing too.
@@ -24,7 +24,7 @@ from datetime import date
 from backend.cli_errors import cli_failures, resolve_user_id, stored_coros_credentials
 from backend.coros_client import COROS_KM_LAP_CM, COROS_WHOLE_RUN_LAP_TYPE, CorosSession
 from backend.db import Database, backend_name, connect
-from backend.planned_workouts import parse_steps
+from backend.planned_workouts import RUNS_TABLE, parse_steps
 from backend.secrets import get_secrets
 from backend.workout_comparison import DayComparison
 from backend.workout_steps import BENCHMARK_EFFORT_S, BENCHMARK_SESSION_TYPE, benchmark_effort_index, flat_steps
@@ -32,12 +32,12 @@ from backend.workout_steps import BENCHMARK_EFFORT_S, BENCHMARK_SESSION_TYPE, be
 LAP_TOLERANCE_S = 2  # a watch lap closes a second or two either side of the step's end
 
 _SAVE_SQL = (
-    "UPDATE workouts SET benchmark_distance_m = ?"
-    " WHERE id = ? AND user_id = ? AND status = 'done' AND session_type = 'benchmark'"
+    "UPDATE workouts SET benchmark_distance_metres = ?"
+    " WHERE id = ? AND user_id = ? AND status = 'completed' AND type = 'run' AND session_type = 'benchmark'"
 )
 _DAY_RUNS_SQL = (
-    "SELECT id, title, session_type, steps_json, coros_activity_id FROM workouts"
-    " WHERE user_id = ? AND scheduled_date = ? AND status = 'done' AND coros_activity_id IS NOT NULL"
+    f"SELECT id, title, session_type, steps_json, coros_activity_id FROM {RUNS_TABLE}"
+    " WHERE user_id = ? AND scheduled_date = ? AND status = 'completed' AND coros_activity_id IS NOT NULL"
     " ORDER BY created_at, id"
 )
 
@@ -66,7 +66,7 @@ def _effort_index(steps_json) -> tuple[int, int] | None:
     return None if index is None else (index, len(flat_steps(parsed[0])))
 
 
-def benchmark_distance_m(lap_groups: list[dict], steps_json) -> int | None:
+def benchmark_distance_metres(lap_groups: list[dict], steps_json) -> int | None:
     """The 5-minute effort's distance in whole metres, or None unless the laps match the planned steps exactly."""
     effort = _effort_index(steps_json)
     groups = _step_groups(lap_groups)
@@ -119,7 +119,7 @@ def _read_benchmark(coros: CorosSession, activity: dict, steps_json,
     try:
         laps = coros.read_activity_laps(str(activity["activity_id"]), activity["sport_type"])
         lines = describe_lap_shape(laps, steps_json) if describe else []
-        return lines, None if steps_json is None else benchmark_distance_m(laps, steps_json), None
+        return lines, None if steps_json is None else benchmark_distance_metres(laps, steps_json), None
     except Exception as error:  # never fails the night
         return [], None, f"not available ({type(error).__name__})"
 

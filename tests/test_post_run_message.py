@@ -8,13 +8,13 @@ from backend.post_run_message import post_run_message
 TODAY = date(2026, 11, 25)  # a Wednesday
 
 
-def _run(actual_duration_s, actual_distance_km, planned_duration_s=2400):
+def _run(actual_duration_seconds, actual_distance_km, planned_duration_seconds=2400):
     """A done row as `read_plan_workouts` returns it."""
     return {
         "id": "run-1", "scheduled_date": TODAY.isoformat(), "type": "run", "title": "Easy run",
-        "steps_json": None, "planned_duration_s": planned_duration_s, "status": "done",
+        "steps_json": None, "planned_duration_seconds": planned_duration_seconds, "status": "done",
         "session_type": "easy_run", "why_today": None, "adjustment_reason": None,
-        "actual_duration_s": actual_duration_s, "actual_distance_km": actual_distance_km,
+        "actual_duration_seconds": actual_duration_seconds, "actual_distance_km": actual_distance_km,
     }
 
 
@@ -76,12 +76,12 @@ def test_a_run_short_of_its_plan_but_counted_done_never_claims_the_full_planned_
 
 
 def test_planned_minutes_come_from_the_steps_and_a_run_without_them_or_a_time_gets_no_minutes_claim():
-    # [A3] Steps win over planned_duration_s (30 min of steps vs 40); no planned minutes → no minutes clause;
+    # [A3] Steps win over planned_duration_seconds (30 min of steps vs 40); no planned minutes → no minutes clause;
     # no recorded time → nothing compared with the plan.
     steps = '[{"duration_minutes": 30}]'
     cases = [
         ("steps say 30 minutes", _run(1800, 4.0) | {"steps_json": steps}, ["30 minutes as planned"], ["40"]),
-        ("no planned minutes", _run(2400, 5.0, planned_duration_s=None), ["done as planned"], ["minutes"]),
+        ("no planned minutes", _run(2400, 5.0, planned_duration_seconds=None), ["done as planned"], ["minutes"]),
         ("no recorded time", _run(None, 3.0), ["3.00 km saved from your watch."], ["as planned", "minutes", "/km"]),
         ("no time or distance", _run(None, None), ["Easy run saved from your watch."], ["as planned", "km"]),
     ]

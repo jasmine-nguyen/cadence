@@ -12,7 +12,7 @@ def test_shoe_km_adds_only_done_runs_from_its_first_day_to_the_starting_km_round
     user_id = new_user(database)
     shoe = replace_shoe(database, user_id, "Cloudsurfer", 0.1, date(2026, 12, 3), NOW)
     database.batch([
-        workout_row(user_id, None, day="2026-12-03", status="done", actual_distance_km=0.2),
+        workout_row(user_id, None, day="2026-12-03", status="completed", actual_distance_km=0.2),
         watch_walk_row(user_id, day="2026-12-04", actual_distance_km=5.0),  # walks don't wear running shoes
         *[
             workout_row(user_id, None, day="2026-12-04", status=status, actual_distance_km=7.0)
@@ -27,5 +27,5 @@ def test_shoe_km_rounds_the_total_to_one_decimal(backend_db):
     database = backend_db[0]
     user_id = new_user(database)
     shoe = replace_shoe(database, user_id, "Pegasus", 10.04, date(2026, 12, 3), NOW)
-    database.batch([workout_row(user_id, None, day="2026-12-03", status="done", actual_distance_km=2.33)])
+    database.batch([workout_row(user_id, None, day="2026-12-03", status="completed", actual_distance_km=2.33)])
     assert shoe_km(database, user_id, shoe) == 12.4  # 12.37

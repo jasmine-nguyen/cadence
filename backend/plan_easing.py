@@ -25,7 +25,7 @@ from backend.planned_workouts import (
 )
 from backend.workout_steps import easy_steps, run_step_trims
 
-_LONG_RUN_TYPES = ("long_easy_run", "long")  # `long`: the database type of older rows with no session type
+_LONG_RUN_TYPES = ("long_easy_run",)
 # What a window eases: hard sessions and the best-effort benchmark (her cycle, a skip, a long break: what the coach's
 # easy-only check refuses too), plus long runs on poor recovery or when something hurts.
 HARD_EASED_SESSION_TYPES = EASY_ONLY_REFUSED_TYPES
@@ -37,7 +37,7 @@ EASED_TITLE = "Easy run"
 EASED_SESSION_TYPE = "easy_run"
 EASED_WHY_TODAY = "Eased to an easy run tonight."  # neutral: never the reason (health data)
 SHORTENED_WHY_TODAY = "Shortened tonight."  # an easy run only trimmed to a cap; neutral likewise
-_EASY_RUN_TYPES = (*EASY_SESSION_TYPES, "long", "walk")
+_EASY_RUN_TYPES = EASY_SESSION_TYPES
 
 
 def ease_windows(today: date, recovery: dict | None, cycle: dict | None, skip_reasons: list[str | None],
@@ -70,7 +70,7 @@ def break_window(first_run_back: date, level: dict) -> dict:
 
 
 def _kind(row: dict) -> str | None:
-    return row.get("session_type") or row.get("type")
+    return row.get("session_type")
 
 
 def ease_rule(row: dict, today: date, windows: dict) -> tuple[bool, WholeMinutes | None] | None:
@@ -120,7 +120,7 @@ def eased_run(row: dict, week_rows: list[dict], bands: dict | None, convert: boo
         total, running = _seconds(row, (shorter, step_minutes(shorter)))
         if total <= cap_total and running <= cap_running:
             break
-    changed = ({"why_today": EASED_WHY_TODAY, "type": "run", "title": EASED_TITLE, "session_type": EASED_SESSION_TYPE}
+    changed = ({"why_today": EASED_WHY_TODAY, "title": EASED_TITLE, "session_type": EASED_SESSION_TYPE}
                if convert else  # trimmed only: a plain title, as the old one may name its rounds
                {"why_today": SHORTENED_WHY_TODAY, "title": "Walk-run" if _kind(row) == "walk_run" else EASED_TITLE})
     return {**with_steps(row, chosen), **changed}

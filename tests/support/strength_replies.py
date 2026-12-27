@@ -90,17 +90,17 @@ def sample_upper_core_reply() -> dict:
 
 
 def sample_strength_workout(sets_per_exercise=3) -> dict:
-    """`sample_strength_reply` in speediance-cli's plan format, as a strength day's `plan_json` holds it."""
+    """`sample_strength_reply` in speediance-cli's plan format, as a strength day's `steps_json` holds it."""
     return to_speediance_plan(sample_strength_reply(sets_per_exercise))
 
 
 _SAMPLE = object()
 
 
-def save_shortlist_and_strength_day(database, user_id, plan_id, day, plan_json=_SAMPLE, **row_kwargs) -> None:
-    """Save her shortlist, then a strength day on `day` holding `plan_json` (by default `sample_strength_workout()`,
+def save_shortlist_and_strength_day(database, user_id, plan_id, day, steps_json=_SAMPLE, **row_kwargs) -> None:
+    """Save her shortlist, then a strength day on `day` holding `steps_json` (by default `sample_strength_workout()`,
     whose ids are all on the shortlist; None = no exercises yet). `row_kwargs` go to `strength_workout_row`."""
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, datetime(2026, 12, 1, tzinfo=timezone.utc))
-    if plan_json is _SAMPLE:
-        plan_json = json.dumps(sample_strength_workout())
-    database.execute(*strength_workout_row(user_id, plan_id, day=day, plan_json=plan_json, **row_kwargs))
+    if steps_json is _SAMPLE:
+        steps_json = json.dumps(sample_strength_workout())
+    database.execute(*strength_workout_row(user_id, plan_id, day=day, steps_json=steps_json, **row_kwargs))

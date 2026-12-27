@@ -62,7 +62,7 @@ def test_pain_eases_hard_and_long_runs_to_its_last_day(days_ahead, session_type,
 
 def _run(session_type, steps, day="2026-12-04"):
     return {"id": session_type, "scheduled_date": day, "status": "planned", "type": "run", "title": "Planned",
-            "session_type": session_type, "steps_json": json.dumps(steps), "planned_duration_s": 0,
+            "session_type": session_type, "steps_json": json.dumps(steps), "planned_duration_seconds": 0,
             "planned_distance_km": None, "why_today": "As planned."}
 
 
@@ -85,7 +85,7 @@ def test_intervals_become_an_easy_run_of_the_same_shape_with_her_easy_band_or_no
                                  "intensity_high": 120}]},
         walk,
     ]
-    assert (eased["session_type"], eased["type"], eased["title"], eased["planned_duration_s"], eased["why_today"]) == (
+    assert (eased["session_type"], eased["type"], eased["title"], eased["planned_duration_seconds"], eased["why_today"]) == (
         "easy_run", "run", "Easy run", 22 * 60, "Eased to an easy run tonight.")
 
 
@@ -111,7 +111,7 @@ def test_an_eased_run_is_never_longer_than_planned_nor_than_the_weeks_longest_ea
                                                                                        seconds):
     eased = eased_run(_run(session_type, steps), week, None)
 
-    assert eased["planned_duration_s"] == seconds
+    assert eased["planned_duration_seconds"] == seconds
     assert "Steady run" not in eased["steps_json"]
 
 
@@ -145,7 +145,7 @@ def test_the_first_week_back_is_made_easy_and_held_to_the_longest_run_of_the_wee
         return
     assert ease_rule(row, TODAY, windows) is not None
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
-    assert (eased["session_type"], eased["title"], eased["planned_duration_s"], eased["why_today"]) == expected
+    assert (eased["session_type"], eased["title"], eased["planned_duration_seconds"], eased["why_today"]) == expected
 
 
 def test_a_walk_run_in_the_first_week_back_is_never_left_longer_than_the_week_before_the_breaks_longest_run():
@@ -160,4 +160,4 @@ def test_a_walk_run_in_the_first_week_back_is_never_left_longer_than_the_week_be
 
     eased = eased_run(row, [], None, *ease_rule(row, TODAY, windows))
 
-    assert eased["planned_duration_s"] <= 25 * 60
+    assert eased["planned_duration_seconds"] <= 25 * 60

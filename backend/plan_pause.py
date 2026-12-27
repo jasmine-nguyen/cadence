@@ -31,7 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_overview import plan_week_and_count
 from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
-from backend.planned_workouts import first_day_sql, is_short_week_1, read_active_plan, runs_only_sql
+from backend.planned_workouts import RUNS_TABLE, first_day_sql, is_short_week_1, read_active_plan
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
 from backend.user_time_zone import user_zone, utc_stamp
@@ -111,7 +111,8 @@ def _plan(database: Database, user_id: str, status: str) -> dict:
 
 def _left_off(database: Database, plan: dict, day: date) -> LeftOff:
     week, weeks = plan_week_and_count(database, plan["id"], plan["start_date"], plan["weeks_total"], day)
-    [row] = database.execute("SELECT COUNT(*) AS done FROM workouts WHERE plan_id = ? AND status = 'done'", (plan["id"],))
+    [row] = database.execute(f"SELECT COUNT(*) AS done FROM {RUNS_TABLE} WHERE plan_id = ? AND status = 'completed'",
+                             (plan["id"],))
     return LeftOff(week, weeks, row["done"])
 
 
@@ -249,12 +250,12 @@ def read_return_from_break(database: Database, user_id: str, today: date, plan: 
     if not resume or resume["coach_asked_at"]:
         return None
     # Any status: the resume's first day stays put after the coach or a skip replaces its rows.
-    [start] = database.execute("SELECT MIN(scheduled_date) AS day FROM workouts WHERE adjustment_id = ?",
+    [start] = database.execute(f"SELECT MIN(scheduled_date) AS day FROM {RUNS_TABLE} WHERE adjustment_id = ?",
                                (resume["id"],))
     if start["day"] is None:
         return None
     [first] = database.execute(
-        "SELECT MIN(scheduled_date) AS day FROM workouts WHERE plan_id = ? AND status = 'planned'"
+        f"SELECT MIN(scheduled_date) AS day FROM {RUNS_TABLE} WHERE plan_id = ? AND status = 'planned'"
         f" AND scheduled_date >= ? AND COALESCE(session_type, '') NOT IN ({', '.join('?' * len(NON_RUN_SESSION_TYPES))})",
         (plan["id"], start["day"], *NON_RUN_SESSION_TYPES))
     if first["day"] is None or today.isoformat() >= first["day"]:
@@ -264,7 +265,7 @@ def read_return_from_break(database: Database, user_id: str, today: date, plan: 
             " AND created_at > ? LIMIT 1", (plan["id"], resume["created_at"])):
         return None  # the coach has already acted (a plain-code move of a missed run isn't the coach)
     [last] = database.execute(
-        f"SELECT MAX(scheduled_date) AS day FROM workouts WHERE user_id = ? AND status = 'done' AND {runs_only_sql()}"
+        f"SELECT MAX(scheduled_date) AS day FROM {RUNS_TABLE} WHERE user_id = ? AND status = 'completed'"
         " AND scheduled_date < ?",
         (user_id, first["day"]))
     days_off = (date.fromisoformat(first["day"]) - date.fromisoformat(last["day"] or plan["start_date"])).days

@@ -9,7 +9,9 @@ from datetime import date, timedelta
 
 from backend.db import Database
 from backend.plan_validation import EASY_ONLY_REFUSED_TYPES
-from backend.planned_workouts import read_current_plan, read_done_runs, read_plan_workouts, runs_only_sql
+from backend.planned_workouts import (
+    DONE_STATUS, MISSED_STATUS, RUNS_TABLE, read_current_plan, read_done_runs, read_plan_workouts,
+)
 from backend.recovery_signals import read_daily_signals, summarise_recovery
 from backend.running_shoes import read_current_shoe, shoe_km
 from backend.workout_steps import heart_rate_bands, read_heart_rate
@@ -24,9 +26,9 @@ def _streak(rows: list[dict]) -> int:
     `rows` must be oldest first, as `read_plan_workouts` returns them: the walk goes backwards from the newest."""
     streak = 0
     for row in reversed(rows):
-        if row["status"] == "missed":
+        if row["status"] == MISSED_STATUS:
             break
-        if row["status"] == "done":
+        if row["status"] == DONE_STATUS:
             streak += 1
     return streak
 
@@ -40,17 +42,17 @@ def _consistency(database: Database, user_id: str, today: date, monday: date) ->
     to_today = read_plan_workouts(database, user_id, plan["id"], plan["start_date"], today.isoformat())
     return {
         "dataReady": True,
-        "done": sum(row["status"] == "done" for row in counted),
+        "done": sum(row["status"] == DONE_STATUS for row in counted),
         "total": len(counted),
         "streak": _streak(to_today),
         # 1 means her first plan run is done: the app shows "first session logged".
-        "doneInPlan": sum(row["status"] == "done" for row in to_today),
+        "doneInPlan": sum(row["status"] == DONE_STATUS for row in to_today),
     }
 
 
 def _weekly_volume(database: Database, user_id: str, today: date, monday: date) -> dict:
     earlier = database.execute(
-        f"SELECT 1 FROM workouts WHERE user_id = ? AND status = 'done' AND {runs_only_sql()} AND scheduled_date < ?"
+        f"SELECT 1 FROM {RUNS_TABLE} WHERE user_id = ? AND status = 'completed' AND scheduled_date < ?"
         " LIMIT 1",
         (user_id, monday.isoformat()))
     if not earlier:
@@ -81,11 +83,11 @@ def _easy_effort(database: Database, user_id: str, today: date, monday: date) ->
         return {**_LOCKED, "reason": "no_heart_rate"}
     runs = [row for row in read_done_runs(database, user_id, monday.isoformat(), today.isoformat())
             if row["session_type"] not in _NOT_EASY_INTENT
-            and row["actual_avg_hr"] is not None and row["actual_duration_s"]]
+            and row["actual_avg_hr"] is not None and row["actual_duration_seconds"]]
     if not runs:
         return {**_LOCKED, "reason": "no_runs"}
-    total = sum(row["actual_duration_s"] for row in runs)
-    easy = sum(row["actual_duration_s"] for row in runs if row["actual_avg_hr"] <= bands["easy"][1])
+    total = sum(row["actual_duration_seconds"] for row in runs)
+    easy = sum(row["actual_duration_seconds"] for row in runs if row["actual_avg_hr"] <= bands["easy"][1])
     return {"dataReady": True, "pct": round(100 * easy / total)}
 
 
@@ -123,14 +125,14 @@ def _benchmark(database: Database, user_id: str, today: date) -> dict:
     """Her latest saved 5-minute benchmark distance (whole metres) and the one before it (None with one result);
     locked before the first. Done benchmarks without a saved distance (the lap layout didn't match) are passed over."""
     rows = database.execute(
-        "SELECT benchmark_distance_m FROM workouts WHERE user_id = ? AND status = 'done'"
-        " AND benchmark_distance_m IS NOT NULL AND scheduled_date <= ?"
+        f"SELECT benchmark_distance_metres FROM {RUNS_TABLE} WHERE user_id = ? AND status = 'completed'"
+        " AND benchmark_distance_metres IS NOT NULL AND scheduled_date <= ?"
         " ORDER BY scheduled_date DESC, actual_started_at DESC, id LIMIT 2",
         (user_id, today.isoformat()))
     if not rows:
         return _LOCKED
-    return {"dataReady": True, "metres": rows[0]["benchmark_distance_m"],
-            "previousMetres": rows[1]["benchmark_distance_m"] if len(rows) > 1 else None}
+    return {"dataReady": True, "metres": rows[0]["benchmark_distance_metres"],
+            "previousMetres": rows[1]["benchmark_distance_metres"] if len(rows) > 1 else None}
 
 
 def build_insights(database: Database, user_id: str, today: date) -> dict:

@@ -10,6 +10,7 @@ from datetime import date, datetime
 
 from backend.db import Database
 from backend.hold_week import hold_refusal
+from backend.planned_workouts import RUNS_TABLE
 
 RATINGS_LOOKED_AT = 3
 HARD_TO_OFFER = 2  # 2 of 2 counts too: coaching leans towards holding back
@@ -28,8 +29,8 @@ def ease_offer_due(database: Database, user_id: str, plan: dict, today: date, la
     if hold_refusal(date.fromisoformat(plan["start_date"]), today, last_day):
         return False
     [row] = database.execute(
-        "SELECT (SELECT COUNT(*) FROM (SELECT f.felt FROM feedback f JOIN workouts w ON w.id = f.workout_id"
-        " WHERE f.user_id = ? AND w.status = 'done' AND w.scheduled_date BETWEEN ? AND ?"
+        f"SELECT (SELECT COUNT(*) FROM (SELECT f.felt FROM feedback f JOIN {RUNS_TABLE} w ON w.id = f.workout_id"
+        " WHERE f.user_id = ? AND w.status = 'completed' AND w.scheduled_date BETWEEN ? AND ?"
         " ORDER BY w.scheduled_date DESC, w.actual_started_at DESC, w.id DESC LIMIT ?) WHERE felt = 'hard')"
         " AS recent_hard,"
         " (SELECT hard_ratings FROM ease_offer_dismissals WHERE user_id = ?) AS dismissed_hard,"

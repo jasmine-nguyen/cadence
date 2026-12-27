@@ -22,7 +22,8 @@ from backend.db import Database
 from backend.plan_generation_runs import STALE_AFTER, fail_stale_runs
 from backend.plan_overview import coach_job_refusal, last_plan_day, read_coach_state
 from backend.planned_workouts import (
-    EASY_SESSION_TYPES, adjustment_insert, move_goal_date_statement, plan_week, planner_workout_insert,
+    DONE_STATUS, EASY_SESSION_TYPES, MISSED_STATUS, adjustment_insert, move_goal_date_statement, plan_week,
+    planner_workout_insert,
     read_active_plan, read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
 from backend.strength_schedule import added_weeks_strength_statements
@@ -45,14 +46,14 @@ def _missed_runs(database: Database, user_id: str, plan_id: str, before: date, n
     last_day = (before - timedelta(days=1)).isoformat()
     first = (date.fromisoformat(last["through"]) + timedelta(days=1)).isoformat() if last["through"] else "0001-01-01"
     done_outside = [row["scheduled_date"] for row in read_ad_hoc_workouts(database, user_id, first, last_day)
-                    if row["status"] == "done"]
+                    if row["status"] == DONE_STATUS]
     if done_outside:
         first = (date.fromisoformat(max(done_outside)) + timedelta(days=1)).isoformat()
     missed = []
     for row in reversed(read_plan_workouts(database, user_id, plan_id, first, last_day)):
-        if row["status"] == "done":
+        if row["status"] == DONE_STATUS:
             break
-        if row["status"] == "missed":
+        if row["status"] == MISSED_STATUS:
             missed.append(row)
     return missed
 
@@ -215,7 +216,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             "reason": row["reason"],
             "missed_in_a_row": len(missed),
             "missed_runs": [{"date": run["scheduled_date"], "week": plan_week(start, date.fromisoformat(run["scheduled_date"])),
-                             "session_type": run["session_type"] or run["type"]} for run in missed],
+                             "session_type": run["session_type"] or "run"} for run in missed],
         })
         return situation, coros
 

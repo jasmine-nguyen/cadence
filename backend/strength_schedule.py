@@ -17,9 +17,9 @@ from backend.account_logins import gym_login_missing
 from backend.db import Database, TursoSqlError
 from backend.plan_overview import PlanChangeError, busy_plan_refusal, plan_last_day, read_plan_state
 from backend.plan_pause import BUILD_ALLOWANCE, earliest_change_day
-from backend.planned_workouts import plan_week_start, runs_only_sql
+from backend.planned_workouts import RUNS_TABLE, plan_week_start
 from backend.plan_validation import strength_run_gap_days
-from backend.strength_days import copy_workouts_statement, needs_workout_where, strength_day_insert
+from backend.strength_days import STRENGTH_SQL, copy_workouts_statement, needs_workout_where, strength_day_insert
 from backend.user_time_zone import utc_stamp
 from backend.weekly_split import (
     STRENGTH_GOALS, WeeklySplit, WeeklySplitError, check_weekly_split, first_week_split, is_session_minutes,
@@ -28,7 +28,7 @@ from backend.weekly_split import (
 STRENGTH_TITLES = {"legs": "Leg strength", "upper_core": "Upper body & core strength"}
 WHY_TODAY = "Added when you changed your strength days."
 ADDED_WEEK_WHY_TODAY = "Added with the weeks your goal date moved back."
-_RUN_STATUSES = ("planned", "done", "missed", "skipped")  # a skipped run day is a rest she chose: never a candidate
+_RUN_STATUSES = ("planned", "completed", "missed", "skipped")  # a skipped run day is a rest she chose: never a candidate
 
 
 class StrengthDaysError(PlanChangeError):
@@ -90,8 +90,8 @@ def _strength_insert(user_id: str, plan_id: str, day: str, focus: str, created_a
     around = date.fromisoformat(day)
     return strength_day_insert(
         user_id, plan_id, day, focus, STRENGTH_TITLES[focus], why_today, created_at,
-        status_sql="CASE WHEN NOT EXISTS (SELECT 1 FROM workouts WHERE user_id = ? AND status IN ('planned', 'done')"
-                   f" AND {runs_only_sql()} AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
+        status_sql=f"CASE WHEN NOT EXISTS (SELECT 1 FROM {RUNS_TABLE} WHERE user_id = ?"
+                   " AND status IN ('planned', 'completed') AND scheduled_date BETWEEN ? AND ?) THEN 'planned' END",
         status_args=(user_id, (around - timedelta(days=reach)).isoformat(),
                      (around + timedelta(days=reach)).isoformat()))
 
@@ -102,10 +102,10 @@ def _read_runs_and_strength_days(database: Database, user_id: str, plan_id: str,
     replaced) strength days {id, scheduled_date, focus, status} from strength_from to reach_to, by date."""
     rows = database.execute(
         "SELECT 'run' AS kind, NULL AS id, scheduled_date, NULL AS focus, NULL AS status, NULL AS created_at"
-        " FROM workouts WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
-        f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND {runs_only_sql()} AND scheduled_date BETWEEN ? AND ?"
-        " UNION ALL SELECT 'strength', id, scheduled_date, focus, status, created_at FROM strength_workouts"
-        " WHERE user_id = ? AND plan_id = ? AND status != 'replaced' AND scheduled_date BETWEEN ? AND ?"
+        f" FROM {RUNS_TABLE} WHERE user_id = ? AND (plan_id = ? OR plan_id IS NULL)"
+        f" AND status IN ({', '.join('?' * len(_RUN_STATUSES))}) AND scheduled_date BETWEEN ? AND ?"
+        " UNION ALL SELECT 'strength', id, scheduled_date, session_type, status, created_at FROM workouts"
+        f" WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND status != 'replaced' AND scheduled_date BETWEEN ? AND ?"
         " ORDER BY scheduled_date, created_at, id",
         (user_id, plan_id, *_RUN_STATUSES, reach_from, reach_to, user_id, plan_id, strength_from, reach_to))
     runs = {date.fromisoformat(row["scheduled_date"]) for row in rows if row["kind"] == "run"}
@@ -194,7 +194,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     statements = [("UPDATE plans SET strength_days_per_week = ?, strength_session_minutes = ?,"
                    " strength_goal = COALESCE(?, strength_goal) WHERE id = ?",
                    (strength_days, saved_minutes, strength_goal, plan["id"]))]
-    statements += [("UPDATE strength_workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (row_id,))
+    statements += [("UPDATE workouts SET status = 'replaced' WHERE id = ? AND status = 'planned'", (row_id,))
                    for row_id in change["replaced_ids"]]
     statements += [_strength_insert(user_id, plan["id"], item["date"], item["focus"], created_at)
                    for item in change["inserts"]]
@@ -203,7 +203,7 @@ def change_strength_days(database: Database, user_id: str, strength_days: int, n
     # exercises, or an unsent one from first_day on was written for another length: only those start the fill job.
     statements.append(copy_workouts_statement(plan["id"], first_day.isoformat()))
     needs_sql, needs_args = needs_workout_where(plan["id"], first_day.isoformat())
-    needed_sql = f"EXISTS (SELECT 1 FROM strength_workouts WHERE {needs_sql})"
+    needed_sql = f"EXISTS (SELECT 1 FROM workouts WHERE {needs_sql})"
     claim_id = str(uuid.uuid4())
     try:  # one transaction: a failure saves nothing; only a change that will ask the coach claims a place
         [saved] = coach_limits.save_with_claim(

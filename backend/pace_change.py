@@ -24,7 +24,7 @@ from backend.db import Database
 from backend.plan_generation_runs import fail_stale_runs
 from backend.plan_overview import coach_job_refusal, last_plan_day, plan_last_day, read_coach_state
 from backend.planned_workouts import (
-    fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_start, plan_week_upsert,
+    RUNS_TABLE, fail_batch_if_exists, move_goal_date_statement, next_plan_week_start, plan_week, plan_week_start, plan_week_upsert,
     planner_workout_insert, read_ad_hoc_workouts, read_plan_workouts, read_skipped_workouts,
     WEEK_BASELINE_KEYS, read_week_baseline, replace_all_or_fail,
 )
@@ -91,7 +91,7 @@ def start_pace_change(database: Database, user_id: str, progression: str, max_ru
         return None, code
     replan_from = _replan_from(plan, state["today"])
     if replan_from > _last_day(database, plan) or not database.execute(
-            "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
+            f"SELECT 1 FROM {RUNS_TABLE} WHERE user_id = ? AND plan_id = ? AND status = 'planned' AND scheduled_date >= ?"
             " LIMIT 1", (user_id, plan["id"], replan_from.isoformat())):
         return None, "no_weeks_ahead"
     stamp, pace_change_id = utc_stamp(now), str(uuid.uuid4())
@@ -252,7 +252,7 @@ def _added_run_guard(user_id: str, plan_id: str, run_days: list[str], seen: list
     near = sorted({(date.fromisoformat(day) + timedelta(days=offset)).isoformat()
                    for day in run_days for offset in (-1, 0, 1)} - set(seen))
     return fail_batch_if_exists(
-        user_id, plan_id, "SELECT 1 FROM workouts WHERE user_id = ? AND plan_id IS NULL AND status = 'planned'"
+        user_id, plan_id, f"SELECT 1 FROM {RUNS_TABLE} WHERE user_id = ? AND plan_id IS NULL AND status = 'planned'"
         f" AND scheduled_date IN ({', '.join('?' * len(near))})", (user_id, *near))
 
 

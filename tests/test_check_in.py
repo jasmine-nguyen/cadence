@@ -38,12 +38,12 @@ def _seeded(backend_db, **plan):
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, **plan)
     store_login(database, user_id, "coros", STORED_COROS)
-    days = {"sat_done": ("2026-11-21", "done"), "mon": ("2026-11-23", "missed"), "tue": ("2026-11-24", "missed"),
+    days = {"sat_done": ("2026-11-21", "completed"), "mon": ("2026-11-23", "missed"), "tue": ("2026-11-24", "missed"),
             "thu": ("2026-11-26", "planned"), "sat": ("2026-11-28", "planned")}
     ids = {key: new_id() for key in days}
     database.batch([
         workout_row(user_id, plan_id, day=day, status=status, workout_id=ids[key], steps_json=EASY_STEPS,
-                    planned_duration_s=1800, session_type="easy_run", coros_name="Cadence · Easy run · 30 min")
+                    planned_duration_seconds=1800, session_type="easy_run", coros_name="Cadence · Easy run · 30 min")
         for key, (day, status) in days.items()
     ])
     return database, user_id, plan_id, ids
@@ -76,7 +76,7 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
     rows = database.execute(
         "SELECT scheduled_date, status FROM workouts WHERE plan_id = ? ORDER BY scheduled_date", (plan_id,))
     assert [(r["scheduled_date"], r["status"]) for r in rows] == [
-        ("2026-11-21", "done"), ("2026-11-23", "missed"), ("2026-11-24", "missed"),
+        ("2026-11-21", "completed"), ("2026-11-23", "missed"), ("2026-11-24", "missed"),
         ("2026-11-26", "replaced"), ("2026-11-28", "planned")]
     adjustments = database.execute("SELECT source, kind, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
     assert [(a["source"], a["kind"], a["used_ai"]) for a in adjustments] == [("check_in", "missed", 1)]
@@ -95,7 +95,7 @@ def test_a_check_in_asks_the_coach_with_her_reason_saves_its_change_as_a_check_i
 
 @pytest.mark.parametrize("days, plan_status, expected", [
     # A done run ends the count.
-    ([("2026-11-21", "missed"), ("2026-11-23", "done"), ("2026-11-24", "missed")], "active",
+    ([("2026-11-21", "missed"), ("2026-11-23", "completed"), ("2026-11-24", "missed")], "active",
      {"due": False, "missedInARow": 1}),
     # A skipped run, and a past run still planned (a failed night), are passed over.
     ([("2026-11-21", "missed"), ("2026-11-23", "skipped"), ("2026-11-24", "planned")], "active",
@@ -114,7 +114,7 @@ def test_missed_runs_in_a_row_count_from_saved_results_before_today(backend_db, 
 
 
 @pytest.mark.parametrize("outside, expected", [
-    (lambda user_id: workout_row(user_id, None, day="2026-11-22", status="done"), {"due": False, "missedInARow": 1}),
+    (lambda user_id: workout_row(user_id, None, day="2026-11-22", status="completed"), {"due": False, "missedInARow": 1}),
     # A walk from the watch isn't a run: the count goes on.
     (lambda user_id: watch_walk_row(user_id, day="2026-11-22"), {"due": True, "missedInARow": 2}),
 ], ids=["run", "walk"])
@@ -409,7 +409,7 @@ def test_the_before_and_after_shows_a_change_the_coach_made_past_this_plan_week(
     database, user_id, plan_id, _ = _seeded(backend_db)
     next_monday = new_id()
     database.batch([workout_row(user_id, plan_id, day="2026-11-30", workout_id=next_monday, steps_json=EASY_STEPS,
-                                planned_duration_s=1800, session_type="easy_run")])
+                                planned_duration_seconds=1800, session_type="easy_run")])
     FakeCorosCalendar().install(monkeypatch)
     check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
 
@@ -439,7 +439,7 @@ START_REFUSALS = {
     "running": lambda database, user_id, plan_id, ids: check_in.start_check_in(
         database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True),
     "not_due": lambda database, user_id, plan_id, ids: database.execute(
-        "UPDATE workouts SET status = 'done' WHERE id = ?", (ids["tue"],)),
+        "UPDATE workouts SET status = 'completed' WHERE id = ?", (ids["tue"],)),
     "adjusted_tonight": lambda database, user_id, plan_id, ids: save_adjustment(
         database, user_id, plan_id, "nightly", WEDNESDAY_NOON - timedelta(hours=1)),
     "plan_building": lambda database, user_id, plan_id, ids: plan_generation_runs.start_run(
@@ -469,7 +469,7 @@ def test_when_two_refusals_hold_a_check_in_gets_the_same_one_as_before(backend_d
 def test_a_check_in_claims_her_place_only_once_it_starts_and_her_fifth_coach_job_in_30_days_is_refused(backend_db):
     database, user_id, _, ids = _seeded(backend_db)
     # A refusal for another reason claims nothing.
-    database.execute("UPDATE workouts SET status = 'done' WHERE id = ?", (ids["tue"],))
+    database.execute("UPDATE workouts SET status = 'completed' WHERE id = ?", (ids["tue"],))
     assert check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=False) == (None, "not_due")
     assert usage_kinds(database, user_id) == []
     database.execute("UPDATE workouts SET status = 'missed' WHERE id = ?", (ids["tue"],))
@@ -589,7 +589,7 @@ def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_
     later = {"2026-11-30": new_id(), "2026-12-02": new_id(), "2026-12-07": new_id()}
     database.batch([
         *(workout_row(user_id, plan_id, day=day, workout_id=workout_id, steps_json=EASY_STEPS,
-                      planned_duration_s=1800, session_type="easy_run") for day, workout_id in later.items()),
+                      planned_duration_seconds=1800, session_type="easy_run") for day, workout_id in later.items()),
         plan_week_row(plan_id, 2, title="Build"), plan_week_row(plan_id, 3, title="Steady"),
         plan_week_row(plan_id, 4, title="Race week"),
     ])
@@ -626,7 +626,7 @@ def test_a_check_in_that_adds_a_restart_week_moves_the_rest_of_the_plan_and_the_
     # No gap weeks: every week from this one to the last has at least one run and no more than her 4 run days.
     runs_per_week = {week: 0 for week in range(2, 6)}
     for row in database.execute(
-            "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status IN ('planned', 'done', 'missed')"
+            "SELECT scheduled_date FROM workouts WHERE plan_id = ? AND status IN ('planned', 'completed', 'missed')"
             " AND scheduled_date >= '2026-11-23'", (plan_id,)):
         runs_per_week[plan_week(date(2026, 11, 16), date.fromisoformat(row["scheduled_date"]))] += 1
     assert all(1 <= runs <= 4 for runs in runs_per_week.values()), runs_per_week
@@ -648,7 +648,7 @@ def _later_runs(database, user_id, plan_id, *days):
     """Easy 30-min runs still planned on `days`; returns {day: id}."""
     ids = {day: new_id() for day in days}
     database.batch([workout_row(user_id, plan_id, day=day, workout_id=workout_id, steps_json=EASY_STEPS,
-                                planned_duration_s=1800, session_type="easy_run") for day, workout_id in ids.items()])
+                                planned_duration_seconds=1800, session_type="easy_run") for day, workout_id in ids.items()])
     return ids
 
 
@@ -696,9 +696,9 @@ def test_restart_runs_are_capped_at_her_shortest_planned_run_when_this_week_has_
     database.batch([
         workout_row(user_id, plan_id, day="2026-11-23", status="missed"),
         workout_row(user_id, plan_id, day="2026-11-24", status="missed"),
-        workout_row(user_id, plan_id, day="2026-12-01", steps_json=json.dumps(easy_run_steps(25)), planned_duration_s=1500,
+        workout_row(user_id, plan_id, day="2026-12-01", steps_json=json.dumps(easy_run_steps(25)), planned_duration_seconds=1500,
                     session_type="easy_run"),
-        workout_row(user_id, plan_id, day="2026-12-03", steps_json=json.dumps(easy_run_steps(40)), planned_duration_s=2400,
+        workout_row(user_id, plan_id, day="2026-12-03", steps_json=json.dumps(easy_run_steps(40)), planned_duration_seconds=2400,
                     session_type="easy_run"),
     ])
     FakeCorosCalendar().install(monkeypatch)
@@ -726,7 +726,7 @@ def test_restart_weeks_rise_from_a_short_week_1_counted_as_a_full_week(backend_d
                                            target_date="2026-12-27")
     store_login(database, user_id, "coros", STORED_COROS)
     database.batch([workout_row(user_id, plan_id, day=day, status=status, steps_json=EASY_STEPS,
-                                planned_duration_s=1800, session_type="easy_run")
+                                planned_duration_seconds=1800, session_type="easy_run")
                     for day, status in (("2026-11-25", "missed"), ("2026-11-26", "missed"),
                                         ("2026-11-28", "planned"))])
     FakeCorosCalendar().install(monkeypatch)
@@ -786,7 +786,7 @@ def test_the_week_a_restart_week_adds_at_the_end_gets_her_strength_day_off_the_r
                                             strength_days_per_week=1)
     _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-02", "2026-12-07")
     database.batch([strength_workout_row(user_id, plan_id, day="2026-11-17", focus="upper_core",
-                                         title="Upper body & core strength", plan_json="upper saved", status="done")])
+                                         title="Upper body & core strength", steps_json="upper saved", status="completed")])
     FakeCorosCalendar().install(monkeypatch)
     client = FakeClient(text=_shift_reply(7, easy_run_workout(date(2026, 11, 30), 3, 15),
                                           easy_run_workout(date(2026, 12, 3), 3, 15)))
@@ -795,8 +795,8 @@ def test_the_week_a_restart_week_adds_at_the_end_gets_her_strength_day_off_the_r
     check_in.run_check_in(database, CREDS, check_in_id, WEDNESDAY, client=client)
 
     assert job_status(database, "check_ins", check_in_id) == "done"
-    added = database.execute("SELECT scheduled_date, focus, status, plan_json FROM strength_workouts"
-                             " WHERE plan_id = ? AND scheduled_date >= '2026-12-14'", (plan_id,))
+    added = database.execute("SELECT scheduled_date, session_type, status, steps_json FROM workouts"
+                             " WHERE type = 'strength' AND plan_id = ? AND scheduled_date >= '2026-12-14'", (plan_id,))
     assert [tuple(row.values()) for row in added] == [("2026-12-15", "upper_core", "planned", "upper saved")]
     assert len(client.calls) == 1
 
@@ -827,9 +827,9 @@ def test_an_added_week_strength_day_with_no_workout_to_copy_starts_the_fill_job_
 
     assert job_status(database, "check_ins", check_in_id) == "done"
     assert read_active_plan(database, user_id)["target_date"] == "2026-12-20"
-    added = database.execute("SELECT scheduled_date, plan_json FROM strength_workouts WHERE plan_id = ?"
+    added = database.execute("SELECT scheduled_date, steps_json FROM workouts WHERE type = 'strength' AND plan_id = ?"
                              " AND scheduled_date >= '2026-12-14'", (plan_id,))
-    assert [(row["scheduled_date"], row["plan_json"]) for row in added] == [("2026-12-15", None)]
+    assert [(row["scheduled_date"], row["steps_json"]) for row in added] == [("2026-12-15", None)]
     assert len(client.calls) == 1  # the check-in's coach only
     assert fills == ([plan_id] if fill_starts else [])
     err = capsys.readouterr().err
@@ -844,7 +844,7 @@ def test_a_restart_week_never_moves_a_run_onto_a_day_she_already_skipped(backend
     database, user_id, plan_id, _ = _seeded(backend_db, target_date="2026-12-20")
     _later_runs(database, user_id, plan_id, "2026-11-30", "2026-12-03")
     database.batch([workout_row(user_id, plan_id, day="2026-12-07", status="skipped", skip_reason="too-busy",
-                                steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run")])
+                                steps_json=EASY_STEPS, planned_duration_seconds=1800, session_type="easy_run")])
     FakeCorosCalendar().install(monkeypatch)
     restart = [easy_run_workout(date(2026, 12, 1), 3, 15), easy_run_workout(date(2026, 12, 3), 3, 15)]
     check_in_id, _ = check_in.start_check_in(database, user_id, "busy", WEDNESDAY_NOON, limits_exempt=True)
@@ -869,7 +869,7 @@ def test_a_run_she_skipped_today_is_made_up_once_by_that_nights_coach_never_by_t
     database, user_id, plan_id, _ = _seeded(backend_db)
     skipped_today = new_id()
     database.batch([workout_row(user_id, plan_id, day="2026-11-25", status="skipped", skip_reason="too-busy",
-                                workout_id=skipped_today, steps_json=EASY_STEPS, planned_duration_s=1800,
+                                workout_id=skipped_today, steps_json=EASY_STEPS, planned_duration_seconds=1800,
                                 session_type="easy_run")])
     FakeCorosCalendar().install(monkeypatch)
     monkeypatch.setattr(check_in, "datetime", frozen_datetime(WEDNESDAY_NOON))

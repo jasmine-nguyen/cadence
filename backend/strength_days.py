@@ -1,4 +1,4 @@
-"""Her saved strength days (`strength_workouts`) on the Plan and Today replies, skipping one from the app, and the
+"""Her saved strength days (`workouts` rows of type `strength`, `STRENGTH_SQL`) on the Plan and Today replies, skipping one from the app, and the
 items the week's rules count them as, so a run never lands next to a leg day.
 
 Imports only the database, the plan readers and `plan_validation`'s strength rules (plain code), so the app server's
@@ -11,14 +11,26 @@ from datetime import date, timedelta
 
 from backend.db import Database
 from backend.plan_validation import strength_focus, strength_run_gap_days
-from backend.planned_workouts import can_skip, fail_batch_if_exists, plan_week
+from backend.planned_workouts import (
+    DONE_STATUS, PLANNED_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week, reply_status,
+)
+
+# Strength days are `workouts` rows of type 'strength': `session_type` is the focus (legs or upper_core),
+# `steps_json` the GM2 workout (speediance-cli's plan format, NULL until the coach has written it) and
+# `planned_duration_seconds` the session length it was written for.
+def strength_sql(alias: str = "") -> str:
+    """The WHERE condition that picks strength days out of `workouts`; `alias`: the workouts alias, if any."""
+    return f"{alias}.type = 'strength'" if alias else "type = 'strength'"
+
+
+STRENGTH_SQL = strength_sql()
 
 _STRENGTH_SQL = (
-    "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
-    " WHERE user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({statuses})"
+    "SELECT id, scheduled_date, session_type, title, steps_json, status FROM workouts"
+    f" WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({{statuses}})"
     " ORDER BY scheduled_date, created_at, id"
 )
-_LIVE = ("planned", "done")
+_LIVE = (PLANNED_STATUS, DONE_STATUS)
 
 
 def read_strength_days(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str,
@@ -28,19 +40,19 @@ def read_strength_days(database: Database, user_id: str, plan_id: str, first_day
     return database.execute(sql, (user_id, plan_id, first_day, last_day, *statuses))
 
 
-def plan_session_minutes_sql(plan_sql: str) -> str:
-    """The plan's strength session length (`plans.strength_session_minutes`) as a subquery."""
-    return f"(SELECT strength_session_minutes FROM plans WHERE id = {plan_sql})"
+def plan_session_seconds_sql(plan_sql: str) -> str:
+    """The plan's strength session length (`plans.strength_session_minutes`) in seconds, as a subquery."""
+    return f"(SELECT strength_session_minutes * 60 FROM plans WHERE id = {plan_sql})"
 
 
 def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
-    """The plan_json of the plan's newest live strength day of a focus with exercises written for the plan's session
-    length (NULL with none): a replaced day's workout, or one for another length, is never reused. `plan_sql` is
-    used twice, so a `?` there takes the plan id twice."""
-    return ("(SELECT newest.plan_json FROM strength_workouts newest"
-            f" WHERE newest.plan_id = {plan_sql} AND newest.focus = {focus_sql}"
-            " AND newest.plan_json IS NOT NULL AND newest.status != 'replaced'"
-            f" AND newest.session_minutes = {plan_session_minutes_sql(plan_sql)}"
+    """The GM2 workout (`steps_json`) of the plan's newest live strength day of a focus with exercises written for the
+    plan's session length (NULL with none): a replaced day's workout, or one for another length, is never reused.
+    `plan_sql` is used twice, so a `?` there takes the plan id twice."""
+    return ("(SELECT newest.steps_json FROM workouts newest"
+            f" WHERE {strength_sql('newest')} AND newest.plan_id = {plan_sql} AND newest.session_type = {focus_sql}"
+            " AND newest.steps_json IS NOT NULL AND newest.status != 'replaced'"
+            f" AND newest.planned_duration_seconds = {plan_session_seconds_sql(plan_sql)}"
             " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)")
 
 
@@ -50,16 +62,16 @@ def strength_day_insert(user_id: str, plan_id: str, day: str, focus: str, title:
     length (none yet: no exercises, as on a new plan's days). `status_sql` (with `status_args`) may be a guard
     expression that is NULL, failing its batch, when the day can't be saved."""
     return (
-        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, status,"
-        f" created_at, session_minutes, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, {status_sql}, ?,"
-        f" {plan_session_minutes_sql('?')}, {newest_focus_workout_sql('?', '?')})",
+        "INSERT INTO workouts (id, user_id, plan_id, type, scheduled_date, session_type, title, why_today, status,"
+        f" created_at, planned_duration_seconds, steps_json) VALUES (?, ?, ?, 'strength', ?, ?, ?, ?, {status_sql}, ?,"
+        f" {plan_session_seconds_sql('?')}, {newest_focus_workout_sql('?', '?')})",
         (str(uuid.uuid4()), user_id, plan_id, day, focus, title, why_today, *status_args, created_at, plan_id,
          plan_id, focus, plan_id),
     )
 
 
 def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: list[dict]) -> tuple[str, tuple]:
-    """A WHERE condition over `strength_workouts` matching the plan's live strength days a run on `run_days` (ISO)
+    """A WHERE condition over `workouts` matching the plan's live strength days a run on `run_days` (ISO)
     would break the week's rules with: on a run's day, or a leg day next to one. Strength days in `seen` (the week
     rules' items the coach read) are left out: its reply was already checked against them, and only new problems
     are refused."""
@@ -67,31 +79,31 @@ def strength_clash_where(user_id: str, plan_id: str, run_days: list[str], seen: 
     near = sorted({(date.fromisoformat(day) + timedelta(days=offset)).isoformat()
                    for day in run_days for offset in range(-reach, reach + 1)})
     seen_keys = sorted({f"{item['date']}|{strength_focus(item['title'])}" for item in seen})
-    seen_sql = f" AND scheduled_date || '|' || focus NOT IN ({', '.join('?' * len(seen_keys))})" if seen_keys else ""
-    return (f"user_id = ? AND plan_id = ? AND status IN ('planned', 'done')"
+    seen_sql = f" AND scheduled_date || '|' || session_type NOT IN ({', '.join('?' * len(seen_keys))})" if seen_keys else ""
+    return (f"{STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND status IN ('planned', 'completed')"
             f" AND (scheduled_date IN ({', '.join('?' * len(run_days))})"
-            f" OR (focus = 'legs' AND scheduled_date IN ({', '.join('?' * len(near))}))){seen_sql}",
+            f" OR (session_type = 'legs' AND scheduled_date IN ({', '.join('?' * len(near))}))){seen_sql}",
             (user_id, plan_id, *run_days, *near, *seen_keys))
 
 
 def needs_workout_where(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
-    """A WHERE condition over `strength_workouts` matching the plan's planned days that need a GM2 workout: no
+    """A WHERE condition over `workouts` matching the plan's planned strength days that need a GM2 workout: no
     exercises yet, or, from `rewrite_from` (ISO), exercises written for another session length than the plan's, on a
     date nothing was sent to the GM2 for yet. Until a workout is stored a day keeps its old one. Done, past and sent
     days are never rewritten."""
-    return ("plan_id = ? AND status = 'planned' AND (plan_json IS NULL OR (session_minutes !="
-            f" {plan_session_minutes_sql('strength_workouts.plan_id')} AND scheduled_date >= ?"
-            " AND NOT EXISTS (SELECT 1 FROM strength_push_history sent WHERE sent.user_id = strength_workouts.user_id"
-            " AND sent.scheduled_date = strength_workouts.scheduled_date)))", (plan_id, rewrite_from))
+    return (f"{STRENGTH_SQL} AND plan_id = ? AND status = 'planned' AND (steps_json IS NULL"
+            f" OR (planned_duration_seconds != {plan_session_seconds_sql('workouts.plan_id')} AND scheduled_date >= ?"
+            " AND NOT EXISTS (SELECT 1 FROM strength_push_history sent WHERE sent.user_id = workouts.user_id"
+            " AND sent.scheduled_date = workouts.scheduled_date)))", (plan_id, rewrite_from))
 
 
 def copy_workouts_statement(plan_id: str, rewrite_from: str) -> tuple[str, tuple]:
     """An UPDATE giving each day `needs_workout_where` matches a copy of the plan's newest live workout of its focus at
     the plan's session length, when there is one (no paid call); a day with no copy keeps what it has."""
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
-    copy_sql = newest_focus_workout_sql("strength_workouts.plan_id", "strength_workouts.focus")
-    return ("UPDATE strength_workouts SET"
-            f" session_minutes = {plan_session_minutes_sql('strength_workouts.plan_id')}, plan_json = {copy_sql}"
+    copy_sql = newest_focus_workout_sql("workouts.plan_id", "workouts.session_type")
+    return ("UPDATE workouts SET"
+            f" planned_duration_seconds = {plan_session_seconds_sql('workouts.plan_id')}, steps_json = {copy_sql}"
             f" WHERE {needs_sql} AND {copy_sql} IS NOT NULL", needs_args)
 
 
@@ -103,7 +115,7 @@ def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
     if not run_days:
         return None
     where, params = strength_clash_where(user_id, plan_id, run_days, seen_strength_days)
-    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM strength_workouts WHERE {where}", params)
+    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM workouts WHERE {where}", params)
 
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
@@ -118,7 +130,7 @@ def strength_rule_items(database: Database, user_id: str, plan_id: str, start: d
 def strength_reply(row: dict, status: str) -> dict:
     """One strength day for the app: its title, `status` (the Plan's day status) and the coach's exercises
     (speediance-cli's `{id, title, sets}`; empty until the coach has written them)."""
-    plan = json.loads(row["plan_json"]) if row["plan_json"] else {}
+    plan = json.loads(row["steps_json"]) if row["steps_json"] else {}
     return {"id": row["id"], "title": row["title"], "status": status, "exercises": plan.get("exercises", [])}
 
 
@@ -128,17 +140,18 @@ MARK_DONE_DAYS = 7  # she can mark a strength day done from today back this many
 def can_mark_strength_done(row: dict, plan_status: str, today: date) -> bool:
     """Only a planned strength day, today or up to `MARK_DONE_DAYS` back, of an active plan can be marked done."""
     first_day = (today - timedelta(days=MARK_DONE_DAYS)).isoformat()
-    return (row["status"] == "planned" and first_day <= row["scheduled_date"] <= today.isoformat()
+    return (row["status"] == PLANNED_STATUS and first_day <= row["scheduled_date"] <= today.isoformat()
             and plan_status == "active")
 
 
 def read_her_strength_day(database: Database, user_id: str, strength_id: str) -> dict | None:
     """Her live (not replaced) strength day with its plan's id, status, weeks and pause day, or None."""
     rows = database.execute(
-        "SELECT s.id, s.plan_id, s.scheduled_date, s.title, s.why_today, s.plan_json, s.session_minutes, s.status,"
-        " p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
-        " FROM strength_workouts s JOIN plans p ON p.id = s.plan_id"
-        " WHERE s.id = ? AND s.user_id = ? AND s.status != 'replaced'", (strength_id, user_id))
+        "SELECT s.id, s.plan_id, s.scheduled_date, s.title, s.why_today, s.steps_json, s.planned_duration_seconds,"
+        " s.status, p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
+        " FROM workouts s JOIN plans p ON p.id = s.plan_id"
+        f" WHERE s.id = ? AND s.user_id = ? AND {strength_sql('s')} AND s.status != 'replaced'",
+        (strength_id, user_id))
     return rows[0] if rows else None
 
 
@@ -148,14 +161,14 @@ def skip_strength_day(database: Database, user_id: str, strength_id: str, today:
     row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
-    if row["status"] != "skipped":
+    if row["status"] != SKIPPED_STATUS:
         if not can_skip(row, today):
             return 409, {"error": "can't skip this strength day"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
-                "UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status IN ('planned', 'skipped')"
+                "UPDATE workouts SET status = 'skipped' WHERE id = ? AND status IN ('planned', 'skipped')"
                 " RETURNING id", (strength_id,)):
             return 409, {"error": "can't skip this strength day"}
-    return 200, strength_reply(dict(row, status="skipped"), "skipped")
+    return 200, strength_reply(dict(row, status=SKIPPED_STATUS), reply_status(SKIPPED_STATUS))
 
 
 def mark_strength_done(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
@@ -164,11 +177,11 @@ def mark_strength_done(database: Database, user_id: str, strength_id: str, today
     row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
-    if row["status"] != "done":
+    if row["status"] != DONE_STATUS:
         if not can_mark_strength_done(row, row["plan_status"], today):
             return 409, {"error": "can't mark this strength day done"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
-                "UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status IN ('planned', 'done')"
+                "UPDATE workouts SET status = 'completed' WHERE id = ? AND status IN ('planned', 'completed')"
                 " RETURNING id", (strength_id,)):
             return 409, {"error": "can't mark this strength day done"}
-    return 200, strength_reply(dict(row, status="done"), "done")
+    return 200, strength_reply(dict(row, status=DONE_STATUS), reply_status(DONE_STATUS))

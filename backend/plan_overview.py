@@ -15,6 +15,11 @@ from backend.planned_workouts import (
     ACTIVE_PLAN_COLUMNS,
     ACTIVE_PLAN_WHERE,
     DAY_PREFERENCE,
+    DONE_STATUS,
+    MISSED_STATUS,
+    PLANNED_STATUS,
+    RUNS_TABLE,
+    SKIPPED_STATUS,
     pick_day_workout,
     plan_week,
     plan_week_number,
@@ -22,6 +27,8 @@ from backend.planned_workouts import (
     read_ad_hoc_workouts,
     read_current_plan,
     read_plan_workouts,
+    reply_kind,
+    reply_status,
     rows_by_day,
 )
 from backend.strength_days import can_mark_strength_done, read_strength_days, strength_reply
@@ -34,8 +41,8 @@ _DAY_PREFERENCE = (*DAY_PREFERENCE, "skipped")
 
 def last_run_day_sql(plan_sql: str) -> str:
     """The plan's latest run day (ISO, NULL with none), for the plan id expression `plan_sql`."""
-    return (f"(SELECT MAX(scheduled_date) FROM workouts WHERE plan_id = {plan_sql}"
-            " AND status IN ('planned', 'done', 'missed', 'skipped'))")
+    return (f"(SELECT MAX(scheduled_date) FROM {RUNS_TABLE} WHERE plan_id = {plan_sql}"
+            " AND status IN ('planned', 'completed', 'missed', 'skipped'))")
 
 
 class PlanChangeError(ValueError):
@@ -132,7 +139,7 @@ def pause_day(plan_status: str, paused_on: str | None) -> date | None:
 
 def _rows_dot(rows: list[dict], day: date, today: date) -> str | None:
     statuses = {row["status"] for row in rows}
-    if "done" in statuses:
+    if DONE_STATUS in statuses:
         return "done"
     if day == today:
         return "today" if statuses - {"skipped"} else None
@@ -156,17 +163,17 @@ def day_dot(run_rows: list[dict], strength_rows: list[dict], day: date, today: d
 def week_run_counts(rows: list[dict]) -> dict:
     """A week's ring: its plan runs done and planned. Runs outside the plan stay out; two runs on one date
     count twice."""
-    return {"workoutsDone": sum(row["status"] == "done" for row in rows), "workoutsTotal": len(rows)}
+    return {"workoutsDone": sum(row["status"] == DONE_STATUS for row in rows), "workoutsTotal": len(rows)}
 
 
 def _status(row: dict, day: date, today: date, paused_on: date | None) -> str:
     """A run's or strength day's status on the Plan screen."""
-    if row["status"] == "done":
-        return "done"
+    if row["status"] == DONE_STATUS:
+        return reply_status(DONE_STATUS)
     if paused_on is not None and day >= paused_on:
         return "onhold"
-    if row["status"] in ("missed", "skipped"):
-        return row["status"]
+    if row["status"] in (MISSED_STATUS, SKIPPED_STATUS):
+        return reply_status(row["status"])
     return "today" if day == today else "upcoming"
 
 
@@ -195,26 +202,26 @@ def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> di
     return {
         "id": row["id"],
         "date": day.isoformat(),
-        "kind": row["type"],
+        "kind": reply_kind(row),
         "title": row["title"],
         "minutes": round(minutes) if minutes is not None else None,
-        "distanceKm": row["actual_distance_km"] if status == "done" else None,
+        "distanceKm": row["actual_distance_km"] if row["status"] == DONE_STATUS else None,
         "status": status,
     }
 
 
 def _extra(row: dict, today: date) -> dict:
     """A run outside the plan: its planned minutes (a stray run has none: its actual minutes) and done distance."""
-    done = row["status"] == "done"
+    done = row["status"] == DONE_STATUS
     minutes = planned_minutes(row)
-    if minutes is None and done and row["actual_duration_s"]:
-        minutes = row["actual_duration_s"] / 60
+    if minutes is None and done and row["actual_duration_seconds"]:
+        minutes = row["actual_duration_seconds"] / 60
     return {
         "id": row["id"],
         "title": row["title"],
         "minutes": round(minutes) if minutes is not None else None,
         "distanceKm": row["actual_distance_km"] if done else row["planned_distance_km"],
-        "status": "done" if done else "today" if row["scheduled_date"] == today.isoformat() else "upcoming",
+        "status": reply_status(DONE_STATUS) if done else "today" if row["scheduled_date"] == today.isoformat() else "upcoming",
     }
 
 
@@ -235,7 +242,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
     extras = read_ad_hoc_workouts(database, user_id, start.isoformat(), last_day.isoformat())
     strength_rows = read_strength_days(database, user_id, plan["id"], start.isoformat(), last_day.isoformat(),
-                                       ("planned", "done", "skipped"))
+                                       (PLANNED_STATUS, DONE_STATUS, SKIPPED_STATUS))
 
     paused = plan["status"] == "paused"
     runs_by_day, extras_by_day, strength_by_day = rows_by_day(rows), rows_by_day(extras), rows_by_day(strength_rows)
@@ -266,7 +273,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             **week_run_counts([row for day in week_days for row in runs_by_day[day]]),
         })
 
-    done = [row for row in rows if row["status"] == "done"]
+    done = [row for row in rows if row["status"] == DONE_STATUS]
     elapsed_weeks = (today - start).days // 7
     return {
         "goalType": plan["goal_type"],
@@ -291,7 +298,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             "weeksTotal": weeks_total,
             "sessionsDone": len(done),
             "sessionsTotal": len(rows),
-            "minutesDone": round(sum(row["actual_duration_s"] or 0 for row in done) / 60),
+            "minutesDone": round(sum(row["actual_duration_seconds"] or 0 for row in done) / 60),
             "minutesPlanned": round(sum(planned_minutes(row) or 0 for row in rows)),
         },
         "weeks": weeks,

@@ -17,6 +17,8 @@ from tests.support.core_rows import seed_user_with_plan
 from tests.support.core_rows import user_row as _user
 from tests.support.core_rows import workout_row as _workout
 from tests.support.database import TOKEN
+from tests.support.old_session_layout import MOVE_MIGRATION, old_strength_row, seed_old_session_layout
+from tests.support.old_session_layout import apply_migrations_before as _apply_migrations_before
 
 MIGRATION_0001 = """
 -- the first table
@@ -131,7 +133,7 @@ def test_cli_reports_backend_and_migrations_and_refuses_insecure_url_without_lea
         " 0029_create_ease_offer_dismissals.sql, 0030_create_watch_entries.sql, 0031_add_plan_first_day.sql,"
         " 0032_create_strength_push_history.sql, 0033_create_coach_usage.sql, 0034_remove_slashes_from_saved_titles.sql,"
         " 0035_add_pain_report_to_feedback.sql, 0036_add_strength_goal_to_plans.sql,"
-        " 0037_add_watch_walk_to_workouts.sql",
+        " 0037_add_watch_walk_to_workouts.sql, 0038_move_sessions_into_one_workouts_table.sql",
     ]
     code, out, err = _run_cli(monkeypatch, capsys, {"TURSO_DATABASE_URL": url, "TURSO_AUTH_TOKEN": TOKEN})
     assert code == 0, err
@@ -454,6 +456,7 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         "0035_add_pain_report_to_feedback.sql",
         "0036_add_strength_goal_to_plans.sql",
         "0037_add_watch_walk_to_workouts.sql",
+        MOVE_MIGRATION,
     ]
     assert db.apply_migrations(database) == []
     tables = {row["name"] for row in database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
@@ -468,7 +471,8 @@ def test_core_tables_apply_once_and_refuse_broken_links_duplicate_live_workouts_
         _plan(plan_id, user_id),
         _workout(user_id, plan_id, workout_id=first_id),
         # A done run on another day, carrying its COROS activity id.
-        _workout(user_id, plan_id, day="2026-11-18", status="done", coros_activity_id="coros-act-1", workout_id=done_id),
+        _workout(user_id, plan_id, day="2026-11-18", status="completed", coros_activity_id="coros-act-1",
+                 workout_id=done_id),
         # Ad-hoc runs (no plan) on the same day as a planned one are exempt from one-per-day,
         # and many workouts may have no COROS activity yet.
         _workout(user_id, None),
@@ -593,8 +597,8 @@ def test_adjustments_refuse_a_missing_life_event_and_accept_a_real_one(both_back
 @pytest.mark.parametrize(
     "first_status, second_status, accepted",
     [
-        ("done", "planned", False),  # a done run is still the day's live workout
-        ("planned", "done", False),
+        ("completed", "planned", False),  # a completed run is still the day's live workout
+        ("planned", "completed", False),
         ("skipped", "planned", True),  # skipped, missed and replaced days can be planned again
         ("missed", "planned", True),
         ("replaced", "planned", True),
@@ -747,7 +751,7 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
         "0029_create_ease_offer_dismissals.sql", "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql",
         "0032_create_strength_push_history.sql", "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
         "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql"]
+        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION]
 
     # Plans saved before the strength session length was a choice count as 30 min.
     rows = database.execute("SELECT id, days_per_week, strength_days_per_week, strength_session_minutes FROM plans"
@@ -756,16 +760,6 @@ def test_adding_strength_days_keeps_existing_plans_with_none(both_backends_db, t
         {"id": active_id, "days_per_week": 4, "strength_days_per_week": 0, "strength_session_minutes": 30},
         {"id": seven_id, "days_per_week": 7, "strength_days_per_week": 0, "strength_session_minutes": 30},
     ]
-
-
-def _apply_migrations_before(database, tmp_path, name):
-    """Apply every real migration numbered before `name`, as a database that hasn't had it yet."""
-    before = tmp_path / "migrations"
-    before.mkdir()
-    for path in db.MIGRATIONS_DIR.glob("*.sql"):
-        if path.name < name:
-            (before / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-    db.apply_migrations(database, before)
 
 
 def test_adding_heart_rate_sets_only_jas_row_and_refuses_a_max_not_above_lthr(both_backends_db, tmp_path):
@@ -799,7 +793,7 @@ def test_creating_push_tokens_copies_each_saved_phone_and_a_deleted_person_takes
         "0030_create_watch_entries.sql", "0031_add_plan_first_day.sql", "0032_create_strength_push_history.sql",
         "0033_create_coach_usage.sql", "0034_remove_slashes_from_saved_titles.sql",
         "0035_add_pain_report_to_feedback.sql", "0036_add_strength_goal_to_plans.sql",
-        "0037_add_watch_walk_to_workouts.sql"]
+        "0037_add_watch_walk_to_workouts.sql", MOVE_MIGRATION]
 
     rows = database.execute("SELECT token, user_id FROM push_tokens ORDER BY token")
     assert [(row["token"], row["user_id"]) for row in rows] == [
@@ -824,14 +818,14 @@ def test_adding_progression_makes_existing_plans_balanced_with_no_cap_and_refuse
 
 
 def test_creating_the_strength_push_history_copies_every_send(both_backends_db, tmp_path):
-    from tests.support.core_rows import strength_push_rows, strength_workout_row
-
     database = both_backends_db[0]
     _apply_migrations_before(database, tmp_path, "0032_create_strength_push_history.sql")
     user_id, plan_id, day_id = _new_id(), _new_id(), _new_id()
-    push, _ = strength_push_rows(user_id, day_id, "2026-11-20")  # the pushes row alone, as before the history
+    push = ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+            " status, created_at) VALUES (?, ?, ?, '2026-11-20', 'Cadence · 2026-11-20 · Legs', 'hash', 1, 'sent', ?)",
+            (_new_id(), user_id, day_id, CREATED_AT))  # the pushes row alone, as before the history
     database.batch([_user(user_id), _plan(plan_id, user_id),
-                    strength_workout_row(user_id, plan_id, day="2026-11-20", strength_id=day_id), push])
+                    old_strength_row(day_id, user_id, plan_id, "2026-11-20", "legs", "planned", None, 30), push])
 
     assert db.apply_migrations(database)[0] == "0032_create_strength_push_history.sql"
 
@@ -841,21 +835,90 @@ def test_creating_the_strength_push_history_copies_every_send(both_backends_db, 
 
 
 def test_saved_titles_lose_their_slash_and_the_watch_name_stays(both_backends_db, tmp_path):
-    from tests.support.core_rows import strength_workout_row
-
     database = both_backends_db[0]
     _apply_migrations_before(database, tmp_path, "0034_remove_slashes_from_saved_titles.sql")
     user_id, plan_id = _new_id(), _new_id()
     watch_name = "Cadence · Walk/run 5 × 3 min · 34 min"
     database.batch([_user(user_id), _plan(plan_id, user_id),
-                    _workout(user_id, plan_id, title="Walk/run 5 × 3 min", coros_name=watch_name),
-                    strength_workout_row(user_id, plan_id, focus="upper_core", title="Upper-body/core strength")])
+                    ("INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, coros_name, status,"
+                     " created_at) VALUES (?, ?, ?, ?, 'walk', 'Walk/run 5 × 3 min', ?, 'planned', ?)",
+                     (_new_id(), user_id, plan_id, DAY, watch_name, CREATED_AT)),
+                    old_strength_row(_new_id(), user_id, plan_id, DAY, "upper_core", "planned", None, 30,
+                                     title="Upper-body/core strength")])
 
     assert db.apply_migrations(database)[0] == "0034_remove_slashes_from_saved_titles.sql"
 
-    assert database.execute("SELECT title, coros_name FROM workouts") == [
+    assert database.execute("SELECT title, coros_name FROM workouts WHERE type = 'run'") == [
         {"title": "Walk-run 5 × 3 min", "coros_name": watch_name}]
-    assert database.execute("SELECT title FROM strength_workouts") == [{"title": "Upper-body and core strength"}]
+    assert database.execute("SELECT title FROM workouts WHERE type = 'strength'") == [
+        {"title": "Upper-body and core strength"}]
+
+
+SESSION_COLUMNS = [
+    "id", "user_id", "plan_id", "adjustment_id", "created_at", "type", "session_type", "scheduled_date", "title",
+    "why_today", "status", "skip_reason", "steps_json", "planned_duration_seconds", "planned_distance_km",
+    "actual_started_at", "actual_duration_seconds", "actual_distance_km", "actual_avg_hr", "actual_splits_json",
+    "benchmark_distance_metres", "coros_name", "coros_activity_id"]
+
+
+def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_table_keeping_ids_and_links(
+        backend_db, tmp_path):
+    database = backend_db[0]
+    _apply_migrations_before(database, tmp_path, MOVE_MIGRATION)
+    user_id, plan_id, expected, links = seed_old_session_layout(database)
+    feedback_before = database.execute("SELECT * FROM feedback ORDER BY id")
+    pushes_before = database.execute("SELECT * FROM strength_pushes ORDER BY id")
+
+    assert db.apply_migrations(database)[:1] == [MOVE_MIGRATION]
+
+    # One table with exactly the agreed columns, every session in it under its old id, mapped by the move's rules.
+    assert [row["name"] for row in database.execute("PRAGMA table_info(workouts)")] == SESSION_COLUMNS
+    checked = list(next(iter(expected.values())))
+    moved = {row["id"]: {column: row[column] for column in checked}
+             for row in database.execute(f"SELECT id, {', '.join(checked)} FROM workouts")}
+    assert moved == expected
+
+    # Every other value comes across unchanged, under its new name where it has one (results, heart rate, splits,
+    # the watch's name and link, WHY TODAY, the plan and adjustment links, when it was saved).
+    saved = {row["id"]: row for row in database.execute("SELECT * FROM workouts")}
+    new_names = {"planned_duration_s": "planned_duration_seconds", "actual_duration_s": "actual_duration_seconds",
+                 "benchmark_distance_m": "benchmark_distance_metres", "focus": "session_type",
+                 "plan_json": "steps_json"}
+    mapped = {"type", "session_type", "status", "watch_walk", "focus", "session_minutes"}  # the rules above
+    for table in ("legacy_workouts", "legacy_strength_workouts"):
+        for old in database.execute(f"SELECT * FROM {table}"):
+            carried = {new_names.get(column, column): value for column, value in old.items() if column not in mapped}
+            assert {column: saved[old["id"]][column] for column in carried} == carried, table
+
+    # Feedback (her note and pain report too) and the GM2 sends keep every value and still point at the same
+    # sessions, through links to the new table.
+    assert database.execute("SELECT * FROM feedback ORDER BY id") == feedback_before
+    assert [row["workout_id"] for row in feedback_before] == [links["feedback"]]
+    assert database.execute("SELECT * FROM strength_pushes ORDER BY id") == [
+        {("workout_id" if column == "strength_workout_id" else column): value for column, value in row.items()}
+        for row in pushes_before]
+    assert {row["strength_workout_id"] for row in pushes_before} == {links["push"]}
+    for table in ("feedback", "strength_pushes"):
+        [schema] = database.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,))
+        assert "REFERENCES workouts(id)" in schema["sql"] and "legacy" not in schema["sql"]
+    assert database.execute("PRAGMA foreign_key_check") == []
+    assert database.execute("PRAGMA integrity_check") == [{"integrity_check": "ok"}]
+
+    # The safety copy keeps the old rows; the runs-only list holds runs, never a walk or a strength day.
+    assert _count(database, "legacy_workouts") == 8 and _count(database, "legacy_strength_workouts") == 4
+    runs = {row["id"] for row in database.execute("SELECT id FROM run_workouts")}
+    assert runs == {session_id for session_id, row in expected.items() if row["type"] == "run"}
+
+    # One live plan session per type a day (a run and a strength day share 20 Nov), and only the known types.
+    def new_session(day, type, session_type=None):
+        return ("INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, session_type, title, status,"
+                " created_at) VALUES (?, ?, ?, ?, ?, ?, 'Extra', 'planned', ?)",
+                (_new_id(), user_id, plan_id, day, type, session_type, CREATED_AT))
+    for refused in (new_session("2026-11-20", "run", "easy_run"), new_session("2026-11-29", "yoga")):
+        with pytest.raises((sqlite3.IntegrityError, db.TursoSqlError)):
+            database.execute(*refused)
+    database.execute("INSERT INTO workout_types (type) VALUES ('yoga')")
+    database.execute(*new_session("2026-11-29", "yoga"))
 
 
 def test_turso_refusing_the_foreign_keys_pragma_raises_instead_of_writing_unchecked(fake_turso, monkeypatch):

@@ -26,7 +26,7 @@ def _steps(run_minutes):
 
 
 def _week(days, minutes, status="planned"):
-    return [{"day": day, "status": status, "steps_json": _steps(run), "planned_duration_s": (run + 10) * 60,
+    return [{"day": day, "status": status, "steps_json": _steps(run), "planned_duration_seconds": (run + 10) * 60,
              "session_type": "long_easy_run" if run == max(minutes) else "easy_run",
              "title": "Long run" if run == max(minutes) else "Easy run"}
             for day, run in zip(days, minutes)]
@@ -169,7 +169,7 @@ def _row(row_id, run_minutes, session_type="easy_run", status="planned"):
 
 
 DISTANCE_ONLY = {"id": "km", "steps_json": json.dumps([{"name": "Easy run", "duration_meters": 3000}]),
-                 "planned_duration_s": None, "session_type": "easy_run", "status": "done"}
+                 "planned_duration_seconds": None, "session_type": "easy_run", "status": "completed"}
 
 
 @pytest.mark.parametrize("this_week, next_week, changeable, expected", [

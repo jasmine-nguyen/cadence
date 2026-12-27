@@ -22,6 +22,7 @@ from backend.db import Database
 from backend.iso_dates import parse_iso_date
 from backend.plan_pause import earliest_change_day, still_on_watch
 from backend.planned_workouts import (
+    RUNS_TABLE,
     first_day_sql,
     guarded_copy_insert,
     plan_week,
@@ -38,8 +39,8 @@ _RUN_CHANGED = {"error": "run changed"}
 _SOURCE_SQL = (
     "SELECT w.id, w.plan_id, w.scheduled_date, w.status, w.coros_name, p.status AS plan_status, p.start_date,"
     f" {first_day_sql('p')}"
-    " FROM workouts w JOIN plans p ON p.id = w.plan_id"
-    " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'done', 'missed', 'skipped')"
+    f" FROM {RUNS_TABLE} w JOIN plans p ON p.id = w.plan_id"
+    " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'completed', 'missed', 'skipped')"
 )
 
 

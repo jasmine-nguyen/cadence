@@ -247,12 +247,12 @@ back once. The session must fit the plan's length (`plans.strength_session_minut
 picked in onboarding; older plans 30), estimated in plain code (`estimate_strength_seconds`: 45 s
 set-up per exercise, plus 4 s a rep and each set's rest): at most the length, and at least
 three-quarters of it unless eased. Each strength day records the length its workout was written for
-(`strength_workouts.session_minutes`), and a new day copies only a workout of the plan's length. Her
+(`workouts.planned_duration_seconds` on the strength day), and a new day copies only a workout of the plan's length. Her
 strength goal (`plans.strength_goal`: `running` or `tone`, migration 0036; older plans `running`) shapes the session:
 `tone` asks for 10–15 reps over several muscles and holds each muscle to 4 sets a session (`TONE_SETS_PER_MUSCLE`,
 checked). The plan coach gets it too and fits a weekly leg day when the week's rules leave room. The workout is named
 `Cadence · <title>`. A new plan asks it once per focus its strength days use and stores the workout
-on those days (`strength_workouts.plan_json`, see plan generation); the nightly check sends it to
+on those days (the strength day's `workouts.steps_json`, see plan generation); the nightly check sends it to
 the machine the night before (see "Nightly push to the GM2"). Print a sample to review (one paid Claude call, two on a retry):
 
 ```sh
@@ -400,8 +400,8 @@ both back ends.
 
 - **Replace, don't edit:** a plan change never edits a workout. The old row becomes
   `replaced` and the new rows carry the `adjustment_id` that made them. Only one live
-  (`planned` or `done`) planned workout per user per day; ad-hoc runs (`plan_id` NULL)
-  are exempt.
+  (`planned` or `completed`) plan session per user, type and day (`one_live_workout_per_day`); ad-hoc runs
+  (`plan_id` NULL) are exempt.
 - Workouts keep `coros_name` and `coros_activity_id` so writes can be matched and rerun
   safely.
 - Health readings (HRV, resting HR, training load) aren't stored: they're re-read from
@@ -459,12 +459,12 @@ night reports one, in this order: that error, the watch sync, then the planner, 
 unexpected push error after an earlier failure prints `run_nightly: strength push failed (<error type>)`
 and the night still reports the earlier one.
 
-- **Saved results** (`workout_results.py`): completed and partial workouts become `done` with
+- **Saved results** (`workout_results.py`): full and partial workouts become `completed` with
   `coros_activity_id`, `actual_started_at` (Melbourne time with its UTC offset),
-  `actual_duration_s`, `actual_distance_km` and `actual_avg_hr` (partly done
-  = done with fewer minutes than planned); missed ones become `missed`. Done never goes back to
+  `actual_duration_seconds`, `actual_distance_km` and `actual_avg_hr` (partly done
+  = completed with fewer minutes than planned); missed ones become `missed`. Completed never goes back to
   missed; skipped and replaced rows are never touched. A rerun writes the same values, and turns
-  missed into done if the activity has turned up.
+  missed into completed if the activity has turned up. Replies and the coach still say `done`.
 - **Splits:** each done or unplanned run's per-km splits are saved in `actual_splits_json`
   (`[{"km", "seconds"}]`), read from the watch's automatic 1 km laps (COROS sends cm and
   hundredths of a second, pauses left out). A run without them (e.g. a structured workout's
@@ -494,15 +494,15 @@ and the night still reports the earlier one.
   it's always an extra, and a planned run it was linked to stays missed. Until Runna is disconnected, a run started from Runna's entry (or a
   workout never synced) is saved `missed` and stays missed; the run is saved as a one-off, and
   the night lets the missed run go (**Planner** below) rather than move it.
-- **Unplanned runs:** each extra that's a run is saved once as a `done` one-off workout
+- **Unplanned runs:** each extra that's a run is saved once as a `completed` one-off `run`
   (`plan_id` NULL, no `coros_name`) with its activity and actuals. The day read leaves these out,
   so a rerun sees the run as an extra again and decides the same. Strength isn't saved.
-- **Watch walks:** each walk or hike extra is saved once the same way, as `type = 'walk'` with
-  `watch_walk = 1` (title from the sport name, no splits). Activities lists it as a walk; no running read counts it
-  (`planned_workouts.runs_only_sql`) and it takes no feedback.
+- **Watch walks:** each walk or hike extra is saved once the same way, as `type = 'walk'` (title from the sport
+  name, no splits; a walk-run session is a `run` with `session_type = 'walk_run'`). Activities lists it as a walk; no
+  running read counts it (every run read goes through the `run_workouts` view) and it takes no feedback.
   If a run is saved as a one-off and is linked to its calendar entry only later the same day, the
   planned workout stays missed. The one-off keeps the run.
-- **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
+- **Outcomes:** `full` at 80% or more of the planned minutes (or distance, if
   there are no minutes), `partial` below that, `missed` with no activity. Leftover
   activities are listed as `extra`.
 - **Easing** (`plan_easing.py`, `nightly_plan_changes.py`; plain code, no Claude): on an active plan (a resume
@@ -693,7 +693,7 @@ the same database, and `app_api.handle_request` runs the route.
   nothing is saved. An account another person already stored (either service) is 409 `account in use`, nothing
   saved. Logs carry the service and the failure kind only.
 - **Activities** (`activity_history.py`): `GET /activities` returns totals (runs, km,
-  moving h:mm) and the user's `done` workouts grouped by month, newest first;
+  moving h:mm) and the user's `completed` runs and walks grouped by month, newest first;
   `GET /activities/{id}` returns one with her feedback's `note` and `hurts` (to reopen it), or 404 for another user's, a not-done or an unknown id.
   Both read saved workouts only, never COROS: a run shows the morning after the nightly
   check saved it, and runs it never saved (after 22:00, failed nights, walks outside the
@@ -729,8 +729,9 @@ weekly review skipped (monthly limit reached)`). Exempt people get no rows and a
 
 #### Removing someone
 
-Their rows stay (runs, plans, period starts, `coach_usage`); this stops their logins and everything that runs for
-them. The exempt list no longer keeps anyone out: take them off it too if they were on it.
+Their rows stay (runs, plans, period starts, `coach_usage`), in `workouts` and in the old tables' safety copy
+(`legacy_workouts`, `legacy_strength_workouts`, migration 0038) alike; the later card that removes the copy clears
+them there. This stops their logins and everything that runs for them. The exempt list no longer keeps anyone out: take them off it too if they were on it.
 
 1. Sign them out everywhere and disable their Cognito user:
 
@@ -1127,14 +1128,14 @@ Without `--dry-run` it saves the checked plan and its runs in one transaction
 (`plans.rationale`; each run's `why_today`, `session_type` and watch steps from
 `workout_steps.py`, with her own heart-rate bands: see "Heart-rate values"), then the calendar sync puts tomorrow plus 6 days
 on COROS; the nightly check adds the rest night by night. Strength days are saved
-in the same transaction in `strength_workouts` (migration 0019), each with its
-focus (`plan_validation.strength_focus`: `upper_core` when the title says upper or
+in the same transaction as `workouts` rows of type `strength`, each with its
+focus in `session_type` (`plan_validation.strength_focus`: `upper_core` when the title says upper or
 core, else `legs`). Then the strength coach is asked once per focus the plan uses
 (one paid call each, two on a retry) and its GM2 workout, in speediance-cli's plan
-format, goes in `plan_json` on every day of that focus. In the app's build the
+format, goes in `steps_json` on every day of that focus. In the app's build the
 strength calls get what's left of the plan call's 540 s (`CLIENT_TIMEOUT_S`; none
 starts with under 90 s left), so the build stays inside its 900 s Lambda. A failed
-strength call leaves those days with `plan_json` NULL and doesn't fail the plan (the
+strength call leaves those days with `steps_json` NULL and doesn't fail the plan (the
 nightly check fails the night before such a day; refill with `--strength-only`, see
 "Strength day without exercises"); it needs her exercise shortlist
 (`python -m backend.exercise_catalog --user-id <user id>`). Plan and Today show them, and the nightly
@@ -1438,7 +1439,7 @@ person's sync now, run the dry run above with their `--user-id` against Turso an
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.activity_details_backfill --user-id <user id> [--dry-run]
 ```
 
-A one-off for runs saved before the nightly check saved start times and splits. For every `done`
+A one-off for runs saved before the nightly check saved start times and splits. For every `completed`
 run with a COROS activity id it reads COROS (web login, reads only) and fills an empty
 `actual_started_at`, and `actual_splits_json` where COROS has lap data. Saved values are never
 overwritten, so it's safe to rerun: a second run writes nothing. A run COROS doesn't list on its
@@ -1450,9 +1451,9 @@ saved date stays empty and is counted. It prints counts only; `--dry-run` prints
 PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.benchmark_results --date YYYY-MM-DD --user-id <user id> [--dry-run]
 ```
 
-The nightly check saves a done benchmark's 5-minute distance in `workouts.benchmark_distance_m`
+The nightly check saves a completed benchmark's 5-minute distance in `workouts.benchmark_distance_metres`
 (whole metres) when its laps match the planned steps exactly; otherwise nothing is saved, and a
-value saved before is kept. This command does the same for one date: for every `done` run with a
+value saved before is kept. This command does the same for one date: for every `completed` run with a
 COROS activity id it prints the lap layout (each lap group's type, lap count, field names, and
 which laps last 5 minutes; never distances, heart rates or paces), then saves a benchmark's result
 (`--dry-run`: prints only). Other runs end with `not a benchmark: nothing saved`. COROS is only
@@ -1498,4 +1499,4 @@ PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend
   `target_date`, it prints `warning: the plan now ends after its target date`.
 - **COROS write failed** after a pause or resume: the database is already right; rerun
   `python -m backend.calendar_sync --user-id <user id>`.
-- The streak isn't stored here: completed runs stay as `done` rows for the app to count.
+- The streak isn't stored here: completed runs stay as `completed` rows for the app to count.

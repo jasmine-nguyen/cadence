@@ -4,7 +4,7 @@ Reads saved workouts only (the nightly check writes them), never COROS. Rows mat
 `Activity` type (`src/state/types.ts`). Moving time is COROS's total duration. Distances and
 paces are in her units ('km' or 'mi'); `totalKm` stays km for older app builds. A missing start
 time shows the date alone; a missing distance, pace or heart rate shows "–". A walk or hike saved from the watch
-(`watch_walk`) is listed as a walk and left out of the totals; a walk-run plan session is a run. Only a run's page
+(type `walk`) is listed as a walk and left out of the totals; a walk-run plan session is a run. Only a run's page
 carries her note, whether she said something hurts (both to reopen her feedback) and its splits: per km as saved, or re-cut per mile (even pace assumed inside each saved km).
 Each shows that split's pace per unit, with a bar as wide as its pace over the slowest split's
 pace; a split under one unit (the last one) is labelled by its distance (".04").
@@ -15,15 +15,16 @@ from datetime import date, datetime
 
 from backend.db import Database
 from backend.distance_units import in_units
+from backend.planned_workouts import RUNS_AND_WALKS_SQL
 from backend.run_splits import KM_PER_MILE, cut_into_splits
 
 MISSING = "–"
 
 _DONE_SQL = (
-    "SELECT w.id, w.title, w.watch_walk, w.scheduled_date, w.actual_started_at, w.actual_duration_s,"
+    "SELECT w.id, w.title, w.type, w.scheduled_date, w.actual_started_at, w.actual_duration_seconds,"
     " w.actual_distance_km, w.actual_avg_hr, w.actual_splits_json, f.felt, f.note, f.hurts_at"
     " FROM workouts w LEFT JOIN feedback f ON f.workout_id = w.id"
-    " WHERE w.user_id = ? AND w.status = 'done'"
+    f" WHERE w.user_id = ? AND w.status = 'completed' AND w.{RUNS_AND_WALKS_SQL}"
 )
 
 
@@ -86,11 +87,11 @@ def _splits(splits_json, units: str) -> list[dict]:
 
 
 def _activity(row, units: str, with_splits: bool = False) -> dict:
-    seconds, km, hr = row["actual_duration_s"], row["actual_distance_km"], row["actual_avg_hr"]
+    seconds, km, hr = row["actual_duration_seconds"], row["actual_distance_km"], row["actual_avg_hr"]
     activity = {
         "id": row["id"],
         "title": row["title"],
-        "type": "walk" if row["watch_walk"] else "run",  # a walk-run plan session is a run
+        "type": row["type"],  # `run` or `walk`: a walk-run plan session is a run
         "dateLabel": _date_label(_when(row)),
         "distance": format_distance(km, units),
         "movingTime": format_clock(seconds) if seconds is not None else MISSING,
@@ -114,9 +115,9 @@ def list_activities(database: Database, user_id: str, units: str) -> dict:
         if not months or months[-1]["label"] != label:
             months.append({"label": label, "activities": []})
         months[-1]["activities"].append(_activity(row, units))
-    runs = [r for r in rows if not r["watch_walk"]]
+    runs = [r for r in rows if r["type"] == "run"]
     total_km = sum(r["actual_distance_km"] or 0 for r in runs)
-    total_s = sum(r["actual_duration_s"] or 0 for r in runs)
+    total_s = sum(r["actual_duration_seconds"] or 0 for r in runs)
     return {
         "units": units,
         "summary": {

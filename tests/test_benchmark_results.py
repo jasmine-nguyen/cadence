@@ -51,9 +51,9 @@ def _set_effort(**fields):
 def test_the_5_minute_distance_is_read_from_the_effort_lap_only_when_the_layout_matches_the_plan_exactly(
     lap_groups, steps_json, expected
 ):
-    from backend.benchmark_results import benchmark_distance_m
+    from backend.benchmark_results import benchmark_distance_metres
 
-    assert benchmark_distance_m(lap_groups, steps_json) == expected
+    assert benchmark_distance_metres(lap_groups, steps_json) == expected
 
 
 def _by_run(lines):
@@ -84,8 +84,8 @@ def test_the_command_prints_a_days_lap_layout_without_distances_and_saves_only_a
     coros.install(monkeypatch)
     user_id, _ = seed_user_with_plan(
         database,
-        dict(workout_id="easy", day=day, status="done", coros_activity_id="easy", plan_id=None),
-        dict(workout_id="bench", day=day, status="done", coros_activity_id="bench", title="5-min benchmark",
+        dict(workout_id="easy", day=day, status="completed", coros_activity_id="easy", plan_id=None),
+        dict(workout_id="bench", day=day, status="completed", coros_activity_id="bench", title="5-min benchmark",
              session_type="benchmark", steps_json=BENCHMARK_STEPS_JSON),
     )
     monkeypatch.setattr(benchmark_results, "connect", lambda secrets: database)
@@ -100,7 +100,7 @@ def test_the_command_prints_a_days_lap_layout_without_distances_and_saves_only_a
         return out.splitlines()
 
     def saved():
-        rows = database.execute("SELECT id, benchmark_distance_m AS m FROM workouts WHERE user_id = ?", (user_id,))
+        rows = database.execute("SELECT id, benchmark_distance_metres AS m FROM workouts WHERE user_id = ?", (user_id,))
         return {r["id"]: r["m"] for r in rows}
 
     out = _by_run(run("--dry-run"))
