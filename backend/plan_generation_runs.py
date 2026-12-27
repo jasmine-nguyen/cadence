@@ -199,7 +199,7 @@ def _start_fill_if_needed(database: Database, plan_id: str, today: date, label: 
     """Start the exercise-writing job for `plan_id` when a planned strength day still needs a workout; a failed or
     missing start leaves them for `--strength-only` (one fixed line)."""
     needs_sql, needs_args = needs_workout_where(plan_id, today.isoformat())
-    [row] = database.execute(f"SELECT EXISTS (SELECT 1 FROM strength_workouts WHERE {needs_sql}) AS needed", needs_args)
+    [row] = database.execute(f"SELECT EXISTS (SELECT 1 FROM workouts WHERE {needs_sql}) AS needed", needs_args)
     if not row["needed"]:
         return
     try:

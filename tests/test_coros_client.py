@@ -316,7 +316,7 @@ def test_listed_activities_name_indoor_runs_and_fall_back_to_workout_for_unnamed
 def test_listed_activities_carry_whole_seconds_or_none_when_coros_sends_no_number(
     monkeypatch, duration_seconds, duration_s
 ):
-    # [A1] The nightly check saves these seconds as actual_duration_s; a bad value must not fail the read.
+    # [A1] The nightly check saves these seconds as actual_duration_seconds; a bad value must not fail the read.
     coros = FakeCorosCalendar()
     coros.add_activity(0)
     coros.activities[0].duration_seconds = duration_seconds

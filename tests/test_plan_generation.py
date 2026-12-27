@@ -413,8 +413,8 @@ def _seed_user(database):
 
 def _saved_workouts(database, user_id):
     return database.execute(
-        "SELECT plan_id, scheduled_date, type, title, steps_json, planned_duration_s, session_type, why_today, status,"
-        " adjustment_id FROM workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))
+        "SELECT plan_id, scheduled_date, type, title, steps_json, planned_duration_seconds, session_type, why_today, status,"
+        " adjustment_id FROM run_workouts WHERE user_id = ? ORDER BY scheduled_date", (user_id,))
 
 
 PLAN_RESULT = {"ok": True, "status": "ok", "plan": sample_plan(), "usage": {}, "duration_ms": 1}
@@ -470,21 +470,21 @@ def test_save_plan_saves_an_active_plan_and_its_runs_as_watch_steps_and_strength
     first = by_day["2026-11-23"]  # week 1, Monday: walk 5, easy run 10, walk 5
     assert (first["type"], first["title"], first["session_type"]) == ("run", "Easy run", "easy_run")
     assert first["why_today"] == "Builds the habit gently."
-    assert first["planned_duration_s"] == 1200
+    assert first["planned_duration_seconds"] == 1200
     assert json.loads(first["steps_json"]) == [
         easy_walk, {"name": "Easy run", "duration_minutes": 10, "intensity_low": 100, "intensity_high": 135},
         easy_walk]
     assert parse_steps(first["steps_json"])[1] == 20
 
     long_run = by_day["2026-11-29"]  # week 1, Sunday
-    assert (long_run["type"], long_run["session_type"]) == ("long", "long_easy_run")
+    assert (long_run["type"], long_run["session_type"]) == ("run", "long_easy_run")
 
     intervals = by_day["2027-01-13"]  # week 8, Wednesday: walk 5, 4 × (hard 4.75 min, walk 2), walk 5
     assert (intervals["type"], intervals["session_type"]) == ("run", "intervals")
     assert json.loads(intervals["steps_json"])[1] == {"repeat": 4, "steps": [
         {"name": "Hard run", "duration_minutes": 4.75, "intensity_low": 148, "intensity_high": 162},
         {"name": "Easy walk", "duration_minutes": 2, "intensity_low": 90, "intensity_high": 120}]}
-    assert intervals["planned_duration_s"] == 2220
+    assert intervals["planned_duration_seconds"] == 2220
     assert parse_steps(intervals["steps_json"])[1] == 37
 
 
@@ -569,7 +569,7 @@ def test_main_saves_a_new_plan_when_an_old_plans_planned_run_is_before_the_start
     old_plan = new_id()
     database.batch([plan_row(old_plan, user_id, status="finished"),
                     workout_row(user_id, old_plan, day="2026-11-22"),  # the Sunday before the start
-                    workout_row(user_id, None, day="2026-11-21", status="done")])  # a run she did, two days before
+                    workout_row(user_id, None, day="2026-11-21", status="completed")])  # a run she did, two days before
     set_heart_rate(database, user_id)
     config, asked, synced = _wire_main(database, tmp_path, monkeypatch, PLAN_RESULT)
 
@@ -920,7 +920,7 @@ def test_the_onboarding_pace_and_run_cap_are_saved_on_the_plan_and_shown_on_the_
 def test_a_plan_saves_its_first_day_and_holds_her_runs_just_before_it(backend_db, goal, first_day, held):
     database = backend_db[0]
     user_id = _seed_user(database)
-    database.batch([*[workout_row(user_id, None, day=day, status="done")
+    database.batch([*[workout_row(user_id, None, day=day, status="completed")
                       for day in ("2026-11-20", "2026-11-21", "2026-11-23", "2026-11-24")],
                     watch_walk_row(user_id, day="2026-11-22")])  # a walk from the watch holds no day
 
@@ -1040,16 +1040,16 @@ def test_run_generation_saves_each_strength_day_with_its_focus_and_one_coach_wor
     assert plan == {"strength_days_per_week": 1}
     assert len(_saved_workouts(database, user_id)) == 40  # the runs, as before
     rows = database.execute(
-        "SELECT plan_id, scheduled_date, focus, title, status, plan_json FROM strength_workouts WHERE user_id = ?"
+        "SELECT plan_id, scheduled_date, session_type, title, status, steps_json FROM workouts WHERE type = 'strength' AND user_id = ?"
         " ORDER BY scheduled_date", (user_id,))
-    assert [(r["plan_id"], r["scheduled_date"], r["focus"], r["title"], r["status"]) for r in rows] == [
+    assert [(r["plan_id"], r["scheduled_date"], r["session_type"], r["title"], r["status"]) for r in rows] == [
         (run["plan_id"], "2026-11-24", "upper_core", "Upper body and core", "planned"),
         (run["plan_id"], "2026-12-03", "upper_core", "Core strength", "planned")]
     for row in rows:
         if workout_ids is None:
-            assert row["plan_json"] is None
+            assert row["steps_json"] is None
             continue
-        gm2_workout = json.loads(row["plan_json"])
+        gm2_workout = json.loads(row["steps_json"])
         assert gm2_workout["name"] == "Cadence · Upper body and core"
         assert [exercise["id"] for exercise in gm2_workout["exercises"]] == workout_ids
     output = capsys.readouterr()
@@ -1066,15 +1066,16 @@ def _seed_shortlist(database, user_id):
 
 
 def _strength_lengths(database, plan_id):
-    """The plan's live strength days by date: (plan_json, the session length it was written for)."""
-    return {row["scheduled_date"]: (row["plan_json"], row["session_minutes"]) for row in database.execute(
-        "SELECT scheduled_date, plan_json, session_minutes FROM strength_workouts WHERE plan_id = ?"
+    """The plan's live strength days by date: (steps_json, the session length in minutes it was written for)."""
+    return {row["scheduled_date"]: (row["steps_json"], row["minutes"]) for row in database.execute(
+        "SELECT scheduled_date, steps_json, planned_duration_seconds / 60 AS minutes FROM workouts"
+        " WHERE type = 'strength' AND plan_id = ?"
         " AND status != 'replaced'", (plan_id,))}
 
 
 def _strength_rows(database, user_id):
     return {row["scheduled_date"]: row for row in database.execute(
-        "SELECT scheduled_date, focus, plan_json FROM strength_workouts WHERE user_id = ?", (user_id,))}
+        "SELECT scheduled_date, session_type, steps_json FROM workouts WHERE type = 'strength' AND user_id = ?", (user_id,))}
 
 
 def _plan_with_a_leg_and_an_upper_core_day() -> dict:
@@ -1112,8 +1113,8 @@ def test_write_strength_workouts_stores_each_focus_workout_only_on_that_focus_da
 
     assert len(client.calls) == calls, backend_name
     rows = _strength_rows(database, user_id)
-    assert {day: row["focus"] for day, row in rows.items()} == {"2026-11-24": "legs", "2026-11-26": "upper_core"}
-    assert {day: row["plan_json"] and json.loads(row["plan_json"])["name"] for day, row in rows.items()} == \
+    assert {day: row["session_type"] for day, row in rows.items()} == {"2026-11-24": "legs", "2026-11-26": "upper_core"}
+    assert {day: row["steps_json"] and json.loads(row["steps_json"])["name"] for day, row in rows.items()} == \
         expected_names
     err = capsys.readouterr().err
     assert ("legs strength workout failed" in err) == (expected_names["2026-11-24"] is None)
@@ -1173,7 +1174,7 @@ def test_write_strength_workouts_asks_for_each_focus_at_the_same_time(backend_db
     assert all_written is written, backend_name
     assert len(client.calls) == (2 if written else 0)
     rows = _strength_rows(database, user_id)
-    assert {day: row["plan_json"] and json.loads(row["plan_json"])["name"] for day, row in rows.items()} == (
+    assert {day: row["steps_json"] and json.loads(row["steps_json"])["name"] for day, row in rows.items()} == (
         {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"} if written
         else {"2026-11-24": None, "2026-11-26": None})
 
@@ -1202,7 +1203,7 @@ def test_fill_strength_days_copies_a_focus_existing_workout_and_asks_only_for_a_
     _seed_shortlist(database, user_id)
     plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
     leg_workout = LEG_WORKOUT
-    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE focus = 'legs'", (leg_workout,))
+    database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND session_type = 'legs'", (leg_workout,))
     database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")])  # a leg day added in the app
     client = FakeClient(texts=[json.dumps(sample_upper_core_reply())])
 
@@ -1210,8 +1211,8 @@ def test_fill_strength_days_copies_a_focus_existing_workout_and_asks_only_for_a_
 
     assert len(client.calls) == 1, backend_name  # upper/core only
     rows = _strength_rows(database, user_id)
-    assert rows["2026-11-28"]["plan_json"] == leg_workout
-    assert json.loads(rows["2026-11-26"]["plan_json"])["name"] == "Cadence · Upper body and core"
+    assert rows["2026-11-28"]["steps_json"] == leg_workout
+    assert json.loads(rows["2026-11-26"]["steps_json"])["name"] == "Cadence · Upper body and core"
 
 
 # The plan keeps the session length she picked, and its strength days get workouts written for it: a new day never
@@ -1224,7 +1225,8 @@ def test_a_plan_keeps_her_session_length_and_a_new_strength_day_gets_a_workout_w
         database, user_id, sample_goal(strength_days=1, strength_session_minutes=20, strength_goal="tone"),
         plan_with_strength("2026-11-24", "Legs and glutes"), datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc))
     thirty_min_workout = LEG_WORKOUT
-    database.execute("UPDATE strength_workouts SET plan_json = ?, session_minutes = 30", (thirty_min_workout,))
+    database.execute("UPDATE workouts SET steps_json = ?, planned_duration_seconds = 1800 WHERE type = 'strength'",
+                     (thirty_min_workout,))
     database.batch([strength_workout_row(user_id, plan_id, day="2026-11-28")])  # a leg day added in the app
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])  # about 17 min
 
@@ -1259,10 +1261,10 @@ def test_fill_strength_days_rewrites_upcoming_unsent_days_written_for_another_le
     sent_id = new_id()
     database.batch([
         plan_row(plan_id, user_id, strength_session_minutes=20),
-        strength_workout_row(user_id, plan_id, day="2026-11-24", plan_json=old),  # today
-        strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, strength_id=sent_id),
-        strength_workout_row(user_id, plan_id, day="2026-11-27", plan_json=old, status="done"),
-        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
+        strength_workout_row(user_id, plan_id, day="2026-11-24", steps_json=old),  # today
+        strength_workout_row(user_id, plan_id, day="2026-11-26", steps_json=old, strength_id=sent_id),
+        strength_workout_row(user_id, plan_id, day="2026-11-27", steps_json=old, status="completed"),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", steps_json=old),
         *strength_push_rows(user_id, sent_id, "2026-11-26"),
     ])
     client = FakeClient(texts=texts)
@@ -1298,11 +1300,11 @@ def test_fill_strength_days_rewrites_from_the_day_a_change_can_still_reach_and_n
     _seed_shortlist(database, user_id)
     old = LEG_WORKOUT  # written for 30 min
     statements = [plan_row(plan_id, user_id, strength_session_minutes=20),
-                  *[strength_workout_row(user_id, plan_id, day=day, plan_json=old)
+                  *[strength_workout_row(user_id, plan_id, day=day, steps_json=old)
                     for day in ("2026-11-25", "2026-11-26", "2026-11-28")]]
     if sent_from == "replaced_row":
         statements += [
-            strength_workout_row(user_id, plan_id, day="2026-11-26", plan_json=old, status="replaced",
+            strength_workout_row(user_id, plan_id, day="2026-11-26", steps_json=old, status="replaced",
                                  strength_id=replaced_id),
             *strength_push_rows(user_id, replaced_id, "2026-11-26"),
         ]
@@ -1328,7 +1330,7 @@ def test_fill_strength_days_drops_a_reply_for_a_length_she_changed_while_the_coa
     _seed_shortlist(database, user_id)
     old = LEG_WORKOUT  # written for 30 min
     database.batch([plan_row(plan_id, user_id, strength_session_minutes=20),
-                    strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old)])
+                    strength_workout_row(user_id, plan_id, day="2026-11-28", steps_json=old)])
 
     def change_length_from_the_app():
         database.execute("UPDATE plans SET strength_session_minutes = 45 WHERE id = ?", (plan_id,))
@@ -1353,7 +1355,7 @@ def test_fill_strength_days_on_a_plan_no_longer_active_asks_nothing(backend_db):
     plan_generation.fill_strength_days(database, CREDS, plan_id, date(2026, 11, 18), client)
 
     assert client.calls == []
-    assert all(row["plan_json"] is None for row in _strength_rows(database, user_id).values())
+    assert all(row["steps_json"] is None for row in _strength_rows(database, user_id).values())
 
 
 # [A2] Without her shortlist saved, a plan with strength days still builds and syncs; the strength coach isn't paid
@@ -1377,7 +1379,7 @@ def test_run_generation_without_a_shortlist_saves_strength_days_without_asking_t
         {"status": "done"}]
     assert synced == [user_id]
     rows = _strength_rows(database, user_id)
-    assert {day: (row["focus"], row["plan_json"]) for day, row in rows.items()} == {
+    assert {day: (row["session_type"], row["steps_json"]) for day, row in rows.items()} == {
         "2026-11-24": ("upper_core", None)}
     output = capsys.readouterr()
     assert "upper_core strength workout failed" in output.err
@@ -1395,14 +1397,14 @@ def test_write_strength_workouts_stores_the_normal_workout_even_when_built_on_an
     _seed_shortlist(database, user_id)
     add_period_start(database, user_id, date(2026, 11, 18), datetime.now(timezone.utc))  # today: period day 1
     plan_id = _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
-    database.execute("DELETE FROM strength_workouts WHERE focus = 'legs'")
+    database.execute("DELETE FROM workouts WHERE type = 'strength' AND session_type = 'legs'")
     client = FakeClient(texts=[json.dumps(sample_upper_core_reply())])  # 3 sets on two exercises: not eased
 
     plan_generation.write_strength_workouts(database, CREDS, user_id, plan_id, date(2026, 11, 18), "build", client)
 
     assert len(client.calls) == 1, backend_name
     [row] = _strength_rows(database, user_id).values()
-    assert row["plan_json"] is not None
+    assert row["steps_json"] is not None
 
 
 # [A4] A plan finished by hand can leave planned strength days, like planned runs: the build must refuse before the
@@ -1414,8 +1416,9 @@ def test_run_generation_refuses_before_asking_when_an_old_plan_still_has_a_plann
     user_id = _seed_user(database)
     old_plan = new_id()
     database.batch([plan_row(old_plan, user_id, status="finished"), (
-        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, status, created_at)"
-        " VALUES (?, ?, ?, '2026-11-24', 'upper_core', 'Upper body and core', 'planned', '2026-11-01T00:00:00')",
+        "INSERT INTO workouts (id, user_id, plan_id, type, scheduled_date, session_type, title, status, created_at)"
+        " VALUES (?, ?, ?, 'strength', '2026-11-24', 'upper_core', 'Upper body and core', 'planned',"
+        " '2026-11-01T00:00:00')",
         (new_id(), user_id, old_plan))])
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(strength_days=1), datetime.now(timezone.utc),
                                             limits_exempt=True)
@@ -1452,8 +1455,8 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
     monkeypatch.setattr(plan_generation_runs, "set_step",
                         lambda db_, run, step, now: (steps.append(step), set_step(db_, run, step, now)))
     monkeypatch.setattr(plan_generation, "sync_calendar", lambda *args, **kwargs: written_at_sync.append(
-        sorted(row["focus"] for row in database.execute(
-            "SELECT focus FROM strength_workouts WHERE user_id = ? AND plan_json IS NOT NULL", (user_id,)))))
+        sorted(row["session_type"] for row in database.execute(
+            "SELECT session_type FROM workouts WHERE type = 'strength' AND user_id = ? AND steps_json IS NOT NULL", (user_id,)))))
     client = _FocusClient()
     _before_strength(monkeypatch, lambda: status_at_strength.append(database.execute(
         "SELECT status FROM plan_generation_runs WHERE id = ?", (run_id,))[0]["status"]))
@@ -1466,7 +1469,7 @@ def test_run_generation_writes_both_foci_workouts_after_the_sync_and_done(backen
     assert steps == ["scheduling"]  # paces is set by the claim; done comes before the sync
     assert written_at_sync == [[]]  # nothing written yet at the sync
     assert status_at_strength == ["done"]
-    names = {day: json.loads(row["plan_json"])["name"] for day, row in _strength_rows(database, user_id).items()}
+    names = {day: json.loads(row["steps_json"])["name"] for day, row in _strength_rows(database, user_id).items()}
     assert names == {"2026-11-24": "Cadence · Legs and glutes", "2026-11-26": "Cadence · Upper body and core"}
 
 
@@ -1499,7 +1502,7 @@ def test_run_generation_gives_the_strength_calls_only_what_is_left_of_the_plan_c
     plan_generation.run_generation(database, CREDS, run_id, date(2026, 11, 18), client=client)
 
     assert [call.get("timeout") for call in client.calls] == strength_timeouts, backend_name
-    filled = [row["plan_json"] is not None for row in _strength_rows(database, user_id).values()]
+    filled = [row["steps_json"] is not None for row in _strength_rows(database, user_id).values()]
     assert filled == [bool(strength_timeouts)] * 2
     assert ("strength workout failed (no time left)" in capsys.readouterr().err) is not strength_timeouts
 
@@ -1535,7 +1538,7 @@ def test_main_strength_only_fills_only_the_strength_days_still_without_exercises
     _seed_shortlist(database, user_id)
     _saved_plan_with_a_leg_and_an_upper_core_day(database, user_id)
     kept = json.dumps({"name": "Cadence · Upper body and core", "exercises": []})
-    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE focus = 'upper_core'", (kept,))
+    database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND session_type = 'upper_core'", (kept,))
     monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
     client = FakeClient(texts=[json.dumps(sample_strength_reply())])
     monkeypatch.setattr(claude, "make_client", lambda api_key: client)
@@ -1545,8 +1548,8 @@ def test_main_strength_only_fills_only_the_strength_days_still_without_exercises
 
     assert len(client.calls) == 1  # legs, once
     rows = _strength_rows(database, user_id)
-    assert json.loads(rows["2026-11-24"]["plan_json"])["name"] == "Cadence · Legs and glutes"
-    assert rows["2026-11-26"]["plan_json"] == kept
+    assert json.loads(rows["2026-11-24"]["steps_json"])["name"] == "Cadence · Legs and glutes"
+    assert rows["2026-11-26"]["steps_json"] == kept
     assert capsys.readouterr().out.count("every planned strength day has its exercises") == 2
 
 
@@ -1561,8 +1564,8 @@ def test_main_strength_only_rewrites_upcoming_days_written_for_another_length(
     old = LEG_WORKOUT  # written for 30 min
     database.batch([
         plan_row(plan_id, user_id, strength_session_minutes=20),
-        strength_workout_row(user_id, plan_id, day="2026-11-24", plan_json=old),
-        strength_workout_row(user_id, plan_id, day="2026-11-28", plan_json=old),
+        strength_workout_row(user_id, plan_id, day="2026-11-24", steps_json=old),
+        strength_workout_row(user_id, plan_id, day="2026-11-28", steps_json=old),
     ])
     monkeypatch.setattr(plan_generation, "connect", lambda secrets: database)
     client = FakeClient(texts=[json.dumps(sample_strength_reply(sets_per_exercise=2))])
@@ -1600,13 +1603,13 @@ def test_main_writes_the_strength_workouts_after_the_coros_sync(
 # from any plan or none and runs she added count, and a done leg day the day before. A missed or skipped run, an old
 # plan's leftover planned run (never on the watch) and anything further back don't, so the plan saves.
 @pytest.mark.parametrize("held, plan, problem", [
-    ([("run", "2026-11-21", "done", "old"), ("run", "2026-11-22", "planned", None)], sample_plan(),
+    ([("run", "2026-11-21", "completed", "old"), ("run", "2026-11-22", "planned", None)], sample_plan(),
      "2026-11-21: three run days in a row"),
-    ([("strength", "2026-11-22", "done", "old")], sample_plan(), "2026-11-22: leg strength next to a run day"),
-    ([("run", "2026-11-22", "done", None)],
+    ([("strength", "2026-11-22", "completed", "old")], sample_plan(), "2026-11-22: leg strength next to a run day"),
+    ([("run", "2026-11-22", "completed", None)],
      plan_with_workout(0, session_type="strength", title="Legs and glutes", blocks=[]),
      "2026-11-23: leg strength next to a run day"),
-    ([("run", "2026-11-20", "done", None), ("run", "2026-11-21", "missed", "old"),
+    ([("run", "2026-11-20", "completed", None), ("run", "2026-11-21", "missed", "old"),
       ("run", "2026-11-22", "skipped", "old"), ("run", "2026-11-22", "planned", "old"),
       ("strength", "2026-11-22", "skipped", "old")], sample_plan(), None),
 ], ids=["three_in_a_row", "next_to_her_leg_day", "leg_day_next_to_her_run", "not_counted"])
@@ -1659,7 +1662,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
     store_login(database, user_id, "coros", STORED_COROS)
-    database.batch([workout_row(user_id, None, day="2026-11-21", status="done")])
+    database.batch([workout_row(user_id, None, day="2026-11-21", status="completed")])
     coros_fake = FakeCorosCalendar()
     coros_fake.install(monkeypatch)
     if today_activity == "read fails":
@@ -1834,7 +1837,7 @@ def test_run_generation_replacing_her_plan_keeps_or_removes_it_by_what_is_done_a
 
     def meanwhile():
         if case == "done_meanwhile":  # the 22:00 check saves today's run
-            database.execute("UPDATE workouts SET status = 'done' WHERE plan_id = ? AND scheduled_date = '2026-11-18'",
+            database.execute("UPDATE workouts SET status = 'completed' WHERE plan_id = ? AND scheduled_date = '2026-11-18'",
                              (old_plan,))
 
     plan_generation.run_generation(database, dict(CREDS, **KEY_SECRETS), run_id, date(2026, 11, 18),
@@ -1849,6 +1852,6 @@ def test_run_generation_replacing_her_plan_keeps_or_removes_it_by_what_is_done_a
     if case == "todays_run_still_planned":
         assert database.execute("SELECT id FROM workouts WHERE plan_id = ?", (old_plan,)) == []
         plan_generation.fill_strength_days(database, KEY_SECRETS, old_plan, date(2026, 11, 18), client=FakeClient())
-        assert database.execute("SELECT id FROM strength_workouts WHERE plan_id = ?", (old_plan,)) == []
+        assert database.execute("SELECT id FROM workouts WHERE type = 'strength' AND plan_id = ?", (old_plan,)) == []
 
 

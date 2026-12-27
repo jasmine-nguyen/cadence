@@ -67,7 +67,7 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | N
 
 def _result(row: dict) -> dict:
     """What COROS recorded for a done run; no pace without a distance (e.g. an indoor run)."""
-    distance_km, duration_s = row["actual_distance_km"], row["actual_duration_s"]
+    distance_km, duration_s = row["actual_distance_km"], row["actual_duration_seconds"]
     result = {"distanceKm": distance_km, "durationS": duration_s}
     if distance_km and duration_s:
         result["avgPaceSPerKm"] = round(duration_s / distance_km)
@@ -126,7 +126,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today], steps)
     completed = workout is not None and workout["status"] == reply_status(DONE_STATUS)
     # The week's strength days still to do, or done; none while paused or once skipped. At most one a day: the
-    # one_live_strength_workout_per_day index.
+    # one_live_workout_per_day index (one live plan session per type a day).
     strength_rows = [] if paused else read_strength_days(
         database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
     strength_by_day = rows_by_day(strength_rows)
@@ -138,7 +138,7 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
             "number": week,
             "total": weeks,
             **week_run_counts(rows),
-            "minutesDone": _minutes(sum((row["actual_duration_s"] or 0) for row in done) / 60),
+            "minutesDone": _minutes(sum((row["actual_duration_seconds"] or 0) for row in done) / 60),
             "minutesPlanned": _minutes(sum(planned_minutes(row, steps[row["id"]]) or 0 for row in rows)),
         },
         "strip": [

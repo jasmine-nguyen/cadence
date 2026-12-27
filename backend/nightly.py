@@ -4,7 +4,7 @@ Reads the current plan's weekly split (stopping on a week with no rest day), the
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
-without splits), and each walk or hike from the watch as a done one-off marked `watch_walk` (never paired with a
+without splits), and each walk or hike from the watch as a done one-off of type `walk` (never paired with a
 planned run, no splits), saves a done benchmark's 5-minute distance (`save_benchmark_results`: strict lap match, nothing
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain

@@ -25,6 +25,7 @@ from backend.db import Database, TursoSqlError
 from backend.menstrual_cycle import read_period_starts, summarise_cycle
 from backend.plan_generation import format_workout_lines
 from backend.planned_workouts import (
+    RUNS_TABLE,
     DONE_STATUS, MISSED_STATUS, PLAIN_MOVE_KINDS, SKIPPED_STATUS, WEEK_BASELINE_KEYS, adjustment_insert,
     copied_workout_insert, guarded_adjustment_insert,
     next_plan_week_start, plan_week, plan_week_start, planner_workout_insert,
@@ -156,7 +157,7 @@ def workout_item(row: dict, start: date) -> dict:
     duration_min, run_min}, in whole minutes."""
     return {"workout_id": row["id"], "date": row["scheduled_date"],
             "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
-            "session_type": row["session_type"] or row["type"], "title": row["title"], **_minute_fields(row)}
+            "session_type": row["session_type"] or "run", "title": row["title"], **_minute_fields(row)}
 
 
 def _minute_fields(row: dict) -> dict:
@@ -227,7 +228,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
                                        skip_reason=row["skip_reason"]))
         else:
             skipped_runs.append({"date": row["scheduled_date"], "week": week(row["scheduled_date"]),
-                                 "session_type": row["session_type"] or row["type"], "reason": row["skip_reason"]})
+                                 "session_type": row["session_type"], "reason": row["skip_reason"]})
     upcoming = [item(row) for row in read_planned_workouts(
         database, user_id, tomorrow.isoformat(), window_end.isoformat()) if row["plan_id"] == plan["id"]]
     # The rest of the plan week the coming 7 days end in, for the weekly split: a run moved into next week counts
@@ -287,7 +288,7 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
         "later_in_plan_week": later_in_plan_week,
         "strength_days": strength_days,
         "recent_feedback": [
-            {"date": row["scheduled_date"], "session_type": row["session_type"] or row["type"], "felt": row["felt"],
+            {"date": row["scheduled_date"], "session_type": row["session_type"] or "run", "felt": row["felt"],
              "note": row["note"], "hurts": row["hurts_at"] is not None}
             for row in read_recent_feedback(database, user_id, (today - timedelta(days=6)).isoformat(),
                                             today.isoformat())
@@ -328,7 +329,7 @@ def _restart_facts(database: Database, user_id: str, plan: dict, today: date, ru
         "runs_before_restart": baseline["runs_before"],
         "runs_from_restart": [{"date": row["scheduled_date"], **_minute_fields(row)}
                               for row in moving if row["plan_id"] == plan["id"]
-                              and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+                              and row["session_type"] not in NON_RUN_SESSION_TYPES],
     }
 
 
@@ -363,14 +364,14 @@ def plan_changed_meanwhile(database: Database, user_id: str, plan_id: str, chang
     days = _run_days(changes)
     known_sql = f" AND id NOT IN ({', '.join('?' * len(known))})" if known else ""
     if days and database.execute(
-            "SELECT id FROM workouts WHERE user_id = ? AND plan_id IS NOT NULL AND status IN ('planned', 'done')"
+            f"SELECT id FROM {RUNS_TABLE} WHERE user_id = ? AND plan_id IS NOT NULL AND status IN ('planned', 'completed')"
             f" AND scheduled_date IN ({', '.join('?' * len(days))}){known_sql} LIMIT 1", (user_id, *days, *known)):
         return True
     days = sorted(set(days) | set(extra_run_days))
     if not days:
         return False
     where, params = strength_clash_where(user_id, plan_id, days, situation["strength_days"])
-    return bool(database.execute(f"SELECT id FROM strength_workouts WHERE {where} LIMIT 1", params))
+    return bool(database.execute(f"SELECT id FROM workouts WHERE {where} LIMIT 1", params))
 
 
 def _run_days(changes: list[dict]) -> list[str]:

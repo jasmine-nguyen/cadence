@@ -15,7 +15,7 @@ from backend.db import Database
 from backend.iso_dates import parse_iso_date
 from backend.plan_overview import last_plan_day
 from backend.plan_pause import earliest_change_day
-from backend.planned_workouts import planned_minutes, read_current_plan
+from backend.planned_workouts import RUNS_TABLE, planned_minutes, read_current_plan
 from backend.workout_steps import coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate
 
 ADHOC_TITLE = "Added run"  # not "Easy run": a plan run's watch name could match it on the same day
@@ -33,8 +33,8 @@ _ID_USED = {"error": "id already used for another run"}
 # A day's live added run: planned, or done from its watch entry. Done one-offs the nightly check saved for stray
 # runs have no coros_name, and skipped or missed ones don't count.
 _LIVE_ADDED_SQL = (
-    "SELECT id FROM workouts WHERE user_id = ? AND scheduled_date = ? AND plan_id IS NULL AND id != ?"
-    " AND (status = 'planned' OR (status = 'done' AND coros_name IS NOT NULL))"
+    f"SELECT id FROM {RUNS_TABLE} WHERE user_id = ? AND scheduled_date = ? AND plan_id IS NULL AND id != ?"
+    " AND (status = 'planned' OR (status = 'completed' AND coros_name IS NOT NULL))"
 )
 
 
@@ -105,20 +105,20 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
         steps, seconds, km = easy_distance_steps(amount, bands), None, amount
     database.execute(
         "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
-        " planned_duration_s, planned_distance_km, session_type, status, created_at)"
+        " planned_duration_seconds, planned_distance_km, session_type, status, created_at)"
         " VALUES (?, ?, NULL, NULL, ?, 'run', ?, ?, ?, ?, ?, 'planned', ?) ON CONFLICT(id) DO NOTHING",
         (run_id, user_id, day.isoformat(), ADHOC_TITLE, json.dumps(steps), seconds, km, ADHOC_SESSION_TYPE,
          now_utc.isoformat()),
     )
     rows = database.execute(
-        "SELECT id, scheduled_date, title, steps_json, planned_duration_s, planned_distance_km FROM workouts"
-        " WHERE id = ? AND user_id = ? AND plan_id IS NULL",
+        "SELECT id, scheduled_date, title, steps_json, planned_duration_seconds, planned_distance_km"
+        f" FROM {RUNS_TABLE} WHERE id = ? AND user_id = ? AND plan_id IS NULL",
         (run_id, user_id),
     )
     if not rows:  # the id is another user's (or a plan run's)
         return 409, _CANT_ADD
     saved = rows[0]
-    if (saved["scheduled_date"], saved["planned_duration_s"], saved["planned_distance_km"]) != (day.isoformat(),
+    if (saved["scheduled_date"], saved["planned_duration_seconds"], saved["planned_distance_km"]) != (day.isoformat(),
                                                                                                  seconds, km):
         return 409, _ID_USED
     return 200, _reply(saved)

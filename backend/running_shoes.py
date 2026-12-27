@@ -10,7 +10,7 @@ import uuid
 from datetime import date, datetime
 
 from backend.db import Database
-from backend.planned_workouts import runs_only_sql
+from backend.planned_workouts import RUNS_TABLE
 
 SHOE_NAME_MAX_CHARS = 40
 SHOE_STARTING_KM_MAX = 2000
@@ -39,8 +39,8 @@ def replace_shoe(database: Database, user_id: str, name: str, starting_km: float
 def shoe_km(database: Database, user_id: str, shoe: dict) -> float:
     """The pair's starting km plus her done runs from its start day (a run with no distance adds 0), to 1 dp."""
     rows = database.execute(
-        "SELECT COALESCE(SUM(actual_distance_km), 0) AS km FROM workouts"
-        f" WHERE user_id = ? AND status = 'done' AND {runs_only_sql()} AND scheduled_date >= ?",
+        f"SELECT COALESCE(SUM(actual_distance_km), 0) AS km FROM {RUNS_TABLE}"
+        " WHERE user_id = ? AND status = 'completed' AND scheduled_date >= ?",
         (user_id, shoe["start_date"]),
     )
     return round(shoe["starting_km"] + rows[0]["km"], 1)

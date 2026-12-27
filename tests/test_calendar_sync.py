@@ -12,7 +12,7 @@ import pytest
 
 from backend import db
 from tests.support.core_rows import (
-    new_id, plan_row, seed_user_with_plan, set_heart_rate, user_row, watch_entry_row, workout_row,
+    new_id, plan_row, seed_user_with_plan, set_heart_rate, strength_workout_row, user_row, watch_entry_row, workout_row,
 )
 from tests.support.database import TOKEN
 from tests.support.login_claims import login_claims
@@ -46,13 +46,15 @@ def test_calendar_gets_the_planned_runs_once_replaced_runs_go_first_and_other_en
     user_id, plan_id = seed_user_with_plan(database)
     new_run, old_run, replacement = new_id(), new_id(), new_id()
     database.batch([
-        workout_row(user_id, plan_id, day=day1, workout_id=new_run, steps_json=_steps(30), planned_duration_s=1800),
+        workout_row(user_id, plan_id, day=day1, workout_id=new_run, steps_json=_steps(30), planned_duration_seconds=1800),
         # Day 3's 30-min run was synced earlier, then replaced by a 20-min run.
         workout_row(
             user_id, plan_id, day=day3, status="replaced", workout_id=old_run,
-            steps_json=_steps(30), planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min",
+            steps_json=_steps(30), planned_duration_seconds=1800, coros_name="Cadence · Easy run · 30 min",
         ),
-        workout_row(user_id, plan_id, day=day3, workout_id=replacement, steps_json=_steps(20), planned_duration_s=1200),
+        workout_row(user_id, plan_id, day=day3, workout_id=replacement, steps_json=_steps(20), planned_duration_seconds=1200),
+        # A strength day shares the table but goes to the GM2, never the watch (steps it could read or not).
+        strength_workout_row(user_id, plan_id, day=day1, steps_json=_steps(45)),
     ])
 
     coros = FakeCorosCalendar()
@@ -151,7 +153,7 @@ def test_a_run_whose_steps_change_under_the_same_name_is_replaced_on_the_watch_a
     old_steps = easy_run_steps(30)
     new_steps = change(old_steps)
     database, user_id, plan_id, coros = _setup(
-        backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=json.dumps(old_steps), planned_duration_s=1800)]
+        backend_db, monkeypatch, [dict(day=melbourne_day(1), steps_json=json.dumps(old_steps), planned_duration_seconds=1800)]
     )
     from backend.calendar_sync import sync_calendar
 
@@ -162,7 +164,7 @@ def test_a_run_whose_steps_change_under_the_same_name_is_replaced_on_the_watch_a
     # A plan change replaces the row (its copy carries no coros_name); the name stays the same.
     database.batch([
         ("UPDATE workouts SET status = 'replaced' WHERE id = ?", (old_row["id"],)),
-        workout_row(user_id, plan_id, day=melbourne_day(1), steps_json=json.dumps(new_steps), planned_duration_s=1800),
+        workout_row(user_id, plan_id, day=melbourne_day(1), steps_json=json.dumps(new_steps), planned_duration_seconds=1800),
     ])
     coros.calls.clear()
     coros.add_calls.clear()
@@ -630,7 +632,7 @@ def test_a_run_she_adds_in_the_app_goes_on_the_watch_beside_that_days_plan_run_a
     plan_id, added_id = new_id(), new_id()
     database.batch([
         plan_row(plan_id, user_id),
-        workout_row(user_id, plan_id, day=melbourne_day(3), steps_json=_steps(30), planned_duration_s=1800),
+        workout_row(user_id, plan_id, day=melbourne_day(3), steps_json=_steps(30), planned_duration_seconds=1800),
     ])
 
     assert app("POST", "/workouts", {"id": added_id, "date": melbourne_day(3), "minutes": 30}).status == 200
@@ -755,7 +757,7 @@ def test_a_sync_waits_for_another_one_of_hers_to_finish_so_a_run_is_added_once(b
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database)
     database.batch([workout_row(user_id, plan_id, day=melbourne_day(1), steps_json=_steps(30),
-                                planned_duration_s=1800)])
+                                planned_duration_seconds=1800)])
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     database.execute("INSERT INTO calendar_sync_locks (user_id, token, locked_at) VALUES (?, 'the-other-sync', ?)",
@@ -822,7 +824,7 @@ def _slow_session(monkeypatch, database, user_id, during_write):
 def _two_runs(database):
     user_id, plan_id = seed_user_with_plan(database)
     database.batch([workout_row(user_id, plan_id, day=melbourne_day(offset), steps_json=_steps(30),
-                                planned_duration_s=1800) for offset in (1, 2)])
+                                planned_duration_seconds=1800) for offset in (1, 2)])
     return user_id
 
 

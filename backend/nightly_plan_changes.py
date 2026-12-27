@@ -25,7 +25,8 @@ from backend.hold_week import hold_caps, hold_to_level
 from backend.plan_easing import EASED_WHY_TODAY, SHORTENED_WHY_TODAY, break_window, ease_rule, ease_windows, eased_run
 from backend.plan_pause import mark_break_eased, read_return_from_break
 from backend.planned_workouts import (
-    parse_steps, plan_week_start, read_active_plan, read_ad_hoc_workouts, read_plan_workouts, read_week_level,
+    DONE_STATUS, PLANNED_STATUS, parse_steps, plan_week_start, read_active_plan, read_ad_hoc_workouts,
+    read_plan_workouts, read_week_level,
     save_replaced_rows, whole_minutes, with_steps,
 )
 from backend.user_time_zone import utc_stamp
@@ -155,14 +156,14 @@ def _week_running(database: Database, user_id: str, rows: list[dict], first: str
     today at its time, and today's unplanned runs (`comparison`, saved or not) at theirs."""
     day = today.isoformat()
     running = sum(whole_minutes(row).running for row in rows
-                  if row["status"] in ("done", "planned") and row["scheduled_date"] <= day)
+                  if row["status"] in (DONE_STATUS, PLANNED_STATUS) and row["scheduled_date"] <= day)
     for row in read_ad_hoc_workouts(database, user_id, first, day):
-        if row["status"] != "done":
+        if row["status"] != DONE_STATUS:
             continue
         if parse_steps(row["steps_json"]) is not None:  # a run she added
             running += whole_minutes(row).running
         elif row["scheduled_date"] < day:  # a one-off: today's come from `comparison`
-            running += round_minutes((row["actual_duration_s"] or 0) / 60)
+            running += round_minutes((row["actual_duration_seconds"] or 0) / 60)
     return running + sum(round_minutes(run["minutes"] or 0) for run in comparison.unplanned_runs)
 
 

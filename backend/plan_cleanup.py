@@ -21,21 +21,24 @@ from backend.secrets import get_secrets
 
 # Whether the plan (each `{p}` is its id) has a done session. Read inside each statement, so the keep-or-remove
 # choice is made in the batch's own transaction.
-HAS_DONE_SESSION_SQL = ("(EXISTS (SELECT 1 FROM workouts WHERE plan_id = {p} AND status = 'done')"
-                        " OR EXISTS (SELECT 1 FROM strength_workouts WHERE plan_id = {p} AND status = 'done'))")
+HAS_DONE_SESSION_SQL = "EXISTS (SELECT 1 FROM workouts WHERE plan_id = {p} AND status = 'completed')"
 
 # Every row that belongs to a plan (each `{p}` is its id), in an order the foreign keys allow: rows that point at a
-# plan's workouts, strength days or adjustments go before them, the plan last.
+# plan's sessions or adjustments go before them, the plan last. The safety copy of the old session tables
+# (`legacy_workouts`, `legacy_strength_workouts`, migration 0038) still points at plans and adjustments: its rows of
+# the plan go too, so they never block the removal and no removed plan's data stays in the copy.
 _REMOVE_SQL = [
     "DELETE FROM feedback WHERE workout_id IN (SELECT id FROM workouts WHERE plan_id = {p})",
     # The send itself stays recorded in strength_push_history, which plan deletion never touches.
-    "DELETE FROM strength_pushes WHERE strength_workout_id IN (SELECT id FROM strength_workouts WHERE plan_id = {p})",
-    "DELETE FROM strength_workouts WHERE plan_id = {p}",
+    "DELETE FROM strength_pushes WHERE workout_id IN (SELECT id FROM workouts WHERE plan_id = {p})",
     "DELETE FROM pace_changes WHERE plan_id = {p}",
     # Defensive: a row outside the plan never points at its adjustments today, but one would block their delete.
-    "UPDATE workouts SET adjustment_id = NULL WHERE adjustment_id IN (SELECT id FROM adjustments WHERE plan_id = {p})"
-    " AND (plan_id IS NULL OR plan_id != {p})",
+    *[f"UPDATE {table} SET adjustment_id = NULL"
+      " WHERE adjustment_id IN (SELECT id FROM adjustments WHERE plan_id = {p}) AND (plan_id IS NULL OR plan_id != {p})"
+      for table in ("workouts", "legacy_workouts")],
     "DELETE FROM workouts WHERE plan_id = {p}",
+    "DELETE FROM legacy_strength_workouts WHERE plan_id = {p}",
+    "DELETE FROM legacy_workouts WHERE plan_id = {p}",
     "DELETE FROM check_ins WHERE plan_id = {p}",
     "DELETE FROM adjustments WHERE plan_id = {p}",
     "DELETE FROM plan_weeks WHERE plan_id = {p}",
@@ -46,8 +49,6 @@ _REMOVE_SQL = [
 # Each `{d}` is the new plan's first day: skipped days from then on are let go with the planned ones.
 _RETIRE_SQL = [
     "UPDATE workouts SET status = 'replaced' WHERE plan_id = {p}"
-    " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= {d}))",
-    "UPDATE strength_workouts SET status = 'replaced' WHERE plan_id = {p}"
     " AND (status = 'planned' OR (status = 'skipped' AND scheduled_date >= {d}))",
     "UPDATE plans SET status = 'replaced' WHERE id = {p}",
 ]
@@ -80,8 +81,8 @@ def read_unused_old_plans(database: Database, user_id: str) -> list[dict]:
     their run and strength day counts."""
     return database.execute(
         f"SELECT p.id, p.status, p.start_date, {first_day_sql('p')},"
-        " (SELECT COUNT(*) FROM workouts w WHERE w.plan_id = p.id) AS runs,"
-        " (SELECT COUNT(*) FROM strength_workouts s WHERE s.plan_id = p.id) AS strength_days"
+        " (SELECT COUNT(*) FROM workouts w WHERE w.plan_id = p.id AND w.type = 'run') AS runs,"
+        " (SELECT COUNT(*) FROM workouts s WHERE s.plan_id = p.id AND s.type = 'strength') AS strength_days"
         " FROM plans p WHERE p.user_id = ? AND p.status IN ('replaced', 'finished')"
         f" AND NOT {HAS_DONE_SESSION_SQL.format(p='p.id')} ORDER BY p.start_date, p.id",
         (user_id,))

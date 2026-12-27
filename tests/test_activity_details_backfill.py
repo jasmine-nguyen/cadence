@@ -52,7 +52,7 @@ def test_older_done_runs_get_their_start_time_and_splits_once_and_saved_values_a
     coros.activity_details["laps-fail"] = RuntimeError(f"lap read broke for {CREDS['COROS_PASSWORD']}")
 
     def done(workout_id, offset, **extra):
-        return dict(workout_id=workout_id, day=melbourne_day(offset), status="done", coros_activity_id=workout_id,
+        return dict(workout_id=workout_id, day=melbourne_day(offset), status="completed", coros_activity_id=workout_id,
                     **extra)
 
     user_id, _ = seed_user_with_plan(
@@ -64,7 +64,7 @@ def test_older_done_runs_get_their_start_time_and_splits_once_and_saved_values_a
         done("complete", -7, actual_started_at=KEPT_START, actual_splits_json=KEPT_SPLITS),
         dict(workout_id="skipped", day=melbourne_day(-7), status="skipped", coros_activity_id="skipped"),
         done("not-on-coros", -6),
-        done("walk", -6, plan_id=None, type="walk", watch_walk=1),  # a walk from the watch: never read
+        done("walk", -6, plan_id=None, type="walk"),  # a walk from the watch: never read
         done("laps-fail", -5),
         dict(workout_id="planned-later", day=melbourne_day(3)),
     )
@@ -108,7 +108,7 @@ def test_command_dry_run_saves_nothing_and_failures_exit_with_fixed_messages(bac
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     coros.add_activity(-4, activity_id="older-run", hour=7)
-    user_id, _ = seed_user_with_plan(database, dict(workout_id="older-run", day=melbourne_day(-4), status="done",
+    user_id, _ = seed_user_with_plan(database, dict(workout_id="older-run", day=melbourne_day(-4), status="completed",
                                                 coros_activity_id="older-run"))
     monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
     monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(CREDS))
@@ -159,8 +159,8 @@ def test_command_fills_only_the_chosen_users_runs_and_prints_counts(backend_db, 
     coros.install(monkeypatch)
     coros.add_activity(-4, activity_id="hers", hour=7)
     coros.add_activity(-4, activity_id="theirs", hour=8)
-    user_id, _ = seed_user_with_plan(database, dict(workout_id="hers", day=melbourne_day(-4), status="done", coros_activity_id="hers"))
-    other_id, _ = seed_user_with_plan(database, dict(workout_id="theirs", day=melbourne_day(-4), status="done",
+    user_id, _ = seed_user_with_plan(database, dict(workout_id="hers", day=melbourne_day(-4), status="completed", coros_activity_id="hers"))
+    other_id, _ = seed_user_with_plan(database, dict(workout_id="theirs", day=melbourne_day(-4), status="completed",
                                                 coros_activity_id="theirs"))
     monkeypatch.setattr(activity_details_backfill, "connect", lambda secrets: database)
     monkeypatch.setattr(activity_details_backfill, "get_secrets", lambda: dict(CREDS))
@@ -194,8 +194,8 @@ def test_coros_list_failure_keeps_dates_already_saved_and_a_rerun_finishes(backe
     coros.add_activity(-3, activity_id="late", hour=7)
     user_id, _ = seed_user_with_plan(
         database,
-        dict(workout_id="early", day=melbourne_day(-10), status="done", coros_activity_id="early"),
-        dict(workout_id="late", day=melbourne_day(-3), status="done", coros_activity_id="late"),
+        dict(workout_id="early", day=melbourne_day(-10), status="completed", coros_activity_id="early"),
+        dict(workout_id="late", day=melbourne_day(-3), status="completed", coros_activity_id="late"),
     )
     coros_api = sys.modules["coros_mcp.coros_api"]
     real_fetch = coros_api.fetch_activities

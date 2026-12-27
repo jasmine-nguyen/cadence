@@ -49,13 +49,13 @@ def _plan(database, plan_id):
 def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(backend_db, monkeypatch, capsys):
     database, backend_name, _, _ = backend_db
     easy_steps, long_steps = json.dumps(easy_run_steps(30)), json.dumps(easy_run_steps(45))
-    easy = dict(steps_json=easy_steps, planned_duration_s=1800)
+    easy = dict(steps_json=easy_steps, planned_duration_seconds=1800)
     user_id, plan_id = _seed(
         database,
-        dict(day=melbourne_day(-1), status="done", workout_id="yesterday", **easy),
+        dict(day=melbourne_day(-1), status="completed", workout_id="yesterday", **easy),
         dict(day=melbourne_day(1), workout_id="easy", title="Easy run", **easy),
         dict(day=melbourne_day(2), status="skipped", workout_id="skipped", **easy),
-        dict(day=melbourne_day(3), workout_id="long", title="Long run", steps_json=long_steps, planned_duration_s=2700),
+        dict(day=melbourne_day(3), workout_id="long", title="Long run", steps_json=long_steps, planned_duration_seconds=2700),
     )
     database.execute("UPDATE workouts SET session_type = 'long_easy_run', why_today = 'Time on feet.' WHERE id = 'long'")
     coros = FakeCorosCalendar()
@@ -89,19 +89,19 @@ def test_pause_then_resume_takes_runs_off_coros_and_puts_them_back_later_once(ba
     assert _plan(database, plan_id) == ("active", None)
 
     rows = database.execute(
-        "SELECT id, scheduled_date, status, title, steps_json, planned_duration_s, session_type, why_today, adjustment_id"
+        "SELECT id, scheduled_date, status, title, steps_json, planned_duration_seconds, session_type, why_today, adjustment_id"
         " FROM workouts WHERE plan_id = ?",
         (plan_id,),
     )
     by_id = {r["id"]: r for r in rows}
     assert {i: (by_id[i]["scheduled_date"], by_id[i]["status"]) for i in ("yesterday", "easy", "skipped", "long")} == {
-        "yesterday": (melbourne_day(-1), "done"),
+        "yesterday": (melbourne_day(-1), "completed"),
         "easy": (melbourne_day(1), "replaced"),
         "skipped": (melbourne_day(2), "skipped"),
         "long": (melbourne_day(3), "replaced"),
     }
     moved = sorted(
-        (r["scheduled_date"], r["status"], r["title"], r["steps_json"], r["planned_duration_s"], r["session_type"],
+        (r["scheduled_date"], r["status"], r["title"], r["steps_json"], r["planned_duration_seconds"], r["session_type"],
          r["why_today"])
         for i, r in by_id.items() if i not in ("yesterday", "easy", "skipped", "long")
     )
@@ -166,7 +166,7 @@ def test_pause_on_a_day_already_run_moves_that_days_run_too_and_resume_warns_pas
 
     user_id, plan_id = _seed(
         database,
-        dict(day="2026-11-29", status="done"),
+        dict(day="2026-11-29", status="completed"),
         dict(day="2026-11-30", workout_id="today"),
         dict(day="2026-12-02", workout_id="later"),
         target_date="2026-12-05",
@@ -178,7 +178,7 @@ def test_pause_on_a_day_already_run_moves_that_days_run_too_and_resume_warns_pas
     resumed = resume_plan(database, user_id, date(2026, 12, 5), date(2026, 12, 7))
 
     assert (resumed.shift_days, resumed.moved, resumed.past_target) == (7, 2, True)
-    rows = database.execute("SELECT id, scheduled_date, status FROM workouts WHERE plan_id = ? AND status != 'done'"
+    rows = database.execute("SELECT id, scheduled_date, status FROM workouts WHERE plan_id = ? AND status != 'completed'"
                             " ORDER BY scheduled_date", (plan_id,))
     assert [(r["scheduled_date"], r["status"]) for r in rows] == [
         ("2026-11-30", "replaced"), ("2026-12-02", "replaced"), ("2026-12-07", "planned"), ("2026-12-09", "planned"),
@@ -267,7 +267,7 @@ def test_a_resume_that_fails_part_way_writes_nothing_and_the_command_says_databa
     user_id, plan_id = _seed(
         database, dict(day=melbourne_day(1), workout_id="tomorrow"), status="paused", paused_on=melbourne_day(0)
     )
-    database.execute(*workout_row(user_id, plan_id, day=melbourne_day(3), status="done", workout_id="clash"))
+    database.execute(*workout_row(user_id, plan_id, day=melbourne_day(3), status="completed", workout_id="clash"))
     FakeCorosCalendar().install(monkeypatch)
 
     with pytest.raises(SystemExit) as exit_info:
@@ -502,7 +502,7 @@ def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_
     user_id, plan_id = seed_user_with_plan(database, dict(day="2026-11-02", workout_id="first back"),
                                            status="paused", paused_on="2026-11-01", start_date="2026-10-01")
     if last_run:
-        database.batch([workout_row(user_id, plan_id if plan_run else None, day=last_run, status="done")])
+        database.batch([workout_row(user_id, plan_id if plan_run else None, day=last_run, status="completed")])
     database.batch([watch_walk_row(user_id, day="2026-11-15")])  # a walk during the break doesn't end it
     resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
     if coach_source:  # a nightly or check-in change a minute after the resume (`pause` kind: never taken for it)

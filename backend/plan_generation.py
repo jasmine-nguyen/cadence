@@ -53,12 +53,12 @@ from backend.plan_validation import (
     valid_run_cap,
 )
 from backend.planned_workouts import (
-    fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan,
-    runs_only_sql,
+    RUNS_TABLE, fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert,
+    read_current_plan,
 )
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
-    copy_workouts_statement, needs_workout_where, plan_session_minutes_sql, strength_day_insert,
+    STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_session_seconds_sql, strength_day_insert,
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
@@ -284,13 +284,13 @@ def check_no_current_plan(database: Database, user_id: str, first_day: str, toda
             _raise_if_plan_changed(current, allowed)
     # A plan finished or replaced by hand can leave planned runs; the one-run-a-day index would fail the save.
     if database.execute(
-        "SELECT w.id FROM workouts w JOIN plans p ON p.id = w.plan_id WHERE w.user_id = ? AND w.status = 'planned'"
+        f"SELECT w.id FROM {RUNS_TABLE} w JOIN plans p ON p.id = w.plan_id WHERE w.user_id = ? AND w.status = 'planned'"
         " AND p.status NOT IN ('active', 'paused') AND w.scheduled_date >= ? LIMIT 1", (user_id, first_day),
     ):
         raise PlanGenerationError("an old plan still has planned runs; nothing was asked or saved")
     # Likewise its planned strength days: the one-strength-day-a-day index would fail the save.
     if database.execute(
-        "SELECT s.id FROM strength_workouts s JOIN plans p ON p.id = s.plan_id WHERE s.user_id = ?"
+        "SELECT s.id FROM workouts s JOIN plans p ON p.id = s.plan_id WHERE s.type = 'strength' AND s.user_id = ?"
         " AND s.status = 'planned' AND p.status NOT IN ('active', 'paused') AND s.scheduled_date >= ? LIMIT 1",
         (user_id, first_day),
     ):
@@ -309,14 +309,14 @@ def read_held_before_start(database: Database, user_id: str, first_day: str, tod
     mustn't fail the build (her saved days still hold the rules)."""
     start = date.fromisoformat(first_day)
     runs = database.execute(
-        "SELECT scheduled_date AS date, COALESCE(session_type, type) AS session_type FROM workouts"
+        f"SELECT scheduled_date AS date, COALESCE(session_type, type) AS session_type FROM {RUNS_TABLE}"
         " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?"
-        f" AND (status = 'done' OR (status = 'planned' AND plan_id IS NULL)) AND {runs_only_sql()}"
+        " AND (status = 'completed' OR (status = 'planned' AND plan_id IS NULL))"
         " ORDER BY scheduled_date",
         (user_id, (start - timedelta(days=RULE_REACH_DAYS)).isoformat(), (start - timedelta(days=1)).isoformat()))
     strength = database.execute(
-        "SELECT scheduled_date AS date, 'strength' AS session_type, title FROM strength_workouts"
-        " WHERE user_id = ? AND scheduled_date = ? AND status = 'done'",
+        f"SELECT scheduled_date AS date, 'strength' AS session_type, title FROM workouts WHERE {STRENGTH_SQL}"
+        " AND user_id = ? AND scheduled_date = ? AND status = 'completed'",
         (user_id, (start - timedelta(days=1)).isoformat()))
     if start - timedelta(days=RULE_REACH_DAYS) <= today < start:
         try:
@@ -335,7 +335,7 @@ def save_plan(database: Database, user_id: str, goal: dict, plan: dict, now: dat
     """Save a checked plan, its weeks, its runs and its strength days in one transaction.
     Returns (plan id, runs saved, strength days saved).
 
-    Strength days go in `strength_workouts` (workouts.type has no strength) with their focus and no exercises yet.
+    Strength days go in `workouts` as type `strength` with their focus (`session_type`) and no exercises yet.
     With `replaces` ({id, status}), the same transaction first retires or removes that plan
     (`plan_cleanup.retire_or_remove_statements`; retiring also lets go its skipped days from this plan's first day),
     and saves nothing (PlanChangedError) if it's no longer the plan with that status.
@@ -427,13 +427,13 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
     needs_sql, needs_args = needs_workout_where(plan_id, rewrite_from)
     rows = database.batch([
         copy_workouts_statement(plan_id, rewrite_from),  # one workout per focus, as a new plan stores it
-        (f"SELECT DISTINCT focus, {plan_session_minutes_sql('?')} AS session_minutes,"
-         " (SELECT strength_goal FROM plans WHERE id = ?) AS strength_goal FROM strength_workouts"
-         f" WHERE {needs_sql} ORDER BY focus", (plan_id, plan_id, *needs_args)),
+        ("SELECT DISTINCT session_type, (SELECT strength_session_minutes FROM plans WHERE id = ?) AS session_minutes,"
+         " (SELECT strength_goal FROM plans WHERE id = ?) AS strength_goal FROM workouts"
+         f" WHERE {needs_sql} ORDER BY session_type", (plan_id, plan_id, *needs_args)),
     ])
     requests, failed = {}, {}  # focus → (session minutes, its request); focus → why it got no workout
     for row in rows:
-        focus, session_minutes = row["focus"], row["session_minutes"]
+        focus, session_minutes = row["session_type"], row["session_minutes"]
         try:  # the database reads stay on this thread
             requests[focus] = (session_minutes, build_strength_request(
                 database, user_id, focus, today, for_whole_plan=True, session_minutes=session_minutes,
@@ -458,10 +458,10 @@ def write_strength_workouts(database: Database, secrets: dict, user_id: str, pla
                         failed[focus] = f"planner {result['status']}"
                         continue
                     database.execute(  # only while the plan still has the length asked for
-                        f"UPDATE strength_workouts SET plan_json = ?, session_minutes = ? WHERE {needs_sql}"
-                        f" AND focus = ? AND {plan_session_minutes_sql('strength_workouts.plan_id')} = ?",
-                        (json.dumps(to_speediance_plan(result["workout"])), session_minutes, *needs_args,
-                         focus, session_minutes))
+                        f"UPDATE workouts SET steps_json = ?, planned_duration_seconds = ? WHERE {needs_sql}"
+                        f" AND session_type = ? AND {plan_session_seconds_sql('workouts.plan_id')} = ?",
+                        (json.dumps(to_speediance_plan(result["workout"])), session_minutes * 60, *needs_args,
+                         focus, session_minutes * 60))
                 except Exception as error:  # the type only: a message could quote her data
                     failed[focus] = type(error).__name__
     for focus, reason in sorted(failed.items()):

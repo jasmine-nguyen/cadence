@@ -48,7 +48,7 @@ class CountingDatabase:
 
 def saved_done(workout_id):
     """The nightly check saving `workout_id` done: a `RacingDatabase` rival."""
-    return "UPDATE workouts SET status = 'done' WHERE id = ?", (workout_id,)
+    return "UPDATE workouts SET status = 'completed' WHERE id = ?", (workout_id,)
 
 
 class RacingDatabase:

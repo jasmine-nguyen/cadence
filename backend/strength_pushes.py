@@ -63,7 +63,7 @@ def _claim_statements(push_id: str, user_id: str, strength_id: str, day: str, na
          " created_at) VALUES (?, ?, ?, ?, ?, ?, 'sending', ?) ON CONFLICT DO NOTHING",
          (push_id, user_id, day, name, workout_hash, version, created_at)),
         # The WHERE lets SQLite parse the upsert after a SELECT.
-        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+        ("INSERT INTO strength_pushes (id, user_id, workout_id, scheduled_date, name, plan_hash, version,"
          " status, created_at) SELECT ?, ?, ?, ?, ?, ?, ?, 'sending', ? WHERE changes() = 1"
          " ON CONFLICT DO NOTHING RETURNING id",
          (push_id, user_id, strength_id, day, name, workout_hash, version, created_at)),
@@ -90,17 +90,17 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     """
     tomorrow = today + timedelta(days=1)
     rows = database.execute(
-        "SELECT s.id, s.focus, s.plan_json FROM strength_workouts s JOIN plans p ON p.id = s.plan_id"
-        " WHERE s.user_id = ? AND s.scheduled_date = ? AND s.status = 'planned' AND p.status = 'active'",
+        "SELECT s.id, s.session_type, s.steps_json FROM workouts s JOIN plans p ON p.id = s.plan_id"
+        " WHERE s.type = 'strength' AND s.user_id = ? AND s.scheduled_date = ? AND s.status = 'planned' AND p.status = 'active'",
         (user_id, tomorrow.isoformat()))
     if not rows:
         return []
-    row = rows[0]  # at most one: the one_live_strength_workout_per_day index
+    row = rows[0]  # at most one: the one_live_workout_per_day index (per type)
     unsendable = kind = None
-    if not row["plan_json"]:
+    if not row["steps_json"]:
         unsendable, kind = "no exercises for tomorrow", "no_exercises"
     else:
-        plan = json.loads(row["plan_json"])
+        plan = json.loads(row["steps_json"])
         shortlist = {r["exercise_id"] for r in database.execute(
             "SELECT exercise_id FROM exercise_catalog WHERE user_id = ?", (user_id,))}
         if any(exercise["id"] not in shortlist for exercise in plan["exercises"]):
@@ -110,7 +110,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     if unsendable:  # fails the night like a failed send, so the failure email says why
         raise StrengthPushError(f"strength push failed ({unsendable})", kind)
 
-    workout_hash = content_hash(json.loads(row["plan_json"]))
+    workout_hash = content_hash(json.loads(row["steps_json"]))
     earlier = database.execute(
         "SELECT name, plan_hash, status, version FROM strength_push_history WHERE user_id = ? AND scheduled_date = ?"
         " ORDER BY version", (user_id, tomorrow.isoformat()))
@@ -119,7 +119,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
         return [f"strength: already sent {latest['name']}" if latest["status"] == "sent"
                 else f"strength: not sent again: earlier push {latest['status']}"]
     version = latest["version"] + 1 if latest else 1
-    name = push_name(tomorrow, row["focus"], version)
+    name = push_name(tomorrow, row["session_type"], version)
     lines = []
     if latest:  # a failed or unfinished send may not be on the machine
         need = "needs" if latest["status"] == "sent" else "may need"
@@ -164,8 +164,8 @@ def mark_done_from_machine(database: Database, creds: dict, user_id: str, today:
     days = ((today - timedelta(days=1)).isoformat(), today.isoformat())
     try:
         sent = database.execute(
-            "SELECT DISTINCT s.id, p.name FROM strength_pushes p JOIN strength_workouts s"
-            " ON s.id = p.strength_workout_id JOIN plans pl ON pl.id = s.plan_id WHERE p.user_id = ?"
+            "SELECT DISTINCT s.id, p.name FROM strength_pushes p JOIN workouts s"
+            " ON s.id = p.workout_id JOIN plans pl ON pl.id = s.plan_id WHERE p.user_id = ?"
             " AND p.status = 'sent' AND p.scheduled_date IN (?, ?) AND s.status = 'planned' AND pl.status = 'active'",
             (user_id, *days))
         if not sent:
@@ -176,7 +176,7 @@ def mark_done_from_machine(database: Database, creds: dict, user_id: str, today:
         if dry_run:
             return [f"would mark {len(matched)} strength day(s) done from the machine"]
         for strength_id in matched:
-            database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status = 'planned'",
+            database.execute("UPDATE workouts SET status = 'completed' WHERE id = ? AND status = 'planned'",
                              (strength_id,))
     except Exception as error:  # a failed read never fails the night; its text may hold her details
         return [f"strength: machine read failed ({type(error).__name__})"]

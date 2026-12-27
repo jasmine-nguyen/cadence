@@ -118,12 +118,13 @@ def workout_row(
     workout_id=None,
     title="Easy run",
     steps_json=None,
-    planned_duration_s=None,
+    planned_duration_seconds=None,
     coros_name=None,
     type="run",
     **actuals,
 ):
-    """A workouts row. `actuals` (e.g. actual_duration_s, actual_started_at) are only written when given."""
+    """A workouts row (a run unless `type` says otherwise). `actuals` (e.g. actual_duration_seconds, session_type) are
+    only written when given."""
     columns = {
         "id": workout_id or new_id(),
         "user_id": user_id,
@@ -133,7 +134,7 @@ def workout_row(
         "type": type,
         "title": title,
         "steps_json": steps_json,
-        "planned_duration_s": planned_duration_s,
+        "planned_duration_seconds": planned_duration_seconds,
         "coros_name": coros_name,
         "status": status,
         "coros_activity_id": coros_activity_id,
@@ -147,22 +148,19 @@ def workout_row(
 
 
 def watch_walk_row(user_id, day=DAY, **actuals):
-    """A walk or hike the nightly check saved from the watch: a done one-off marked `watch_walk = 1` (never a planned
-    walk-run, which is `type = 'walk'` with the mark 0). `actuals` as `workout_row` (e.g. actual_distance_km)."""
-    return workout_row(user_id, None, day=day, status="done", type="walk", title="Walking", watch_walk=1,
+    """A walk or hike the nightly check saved from the watch: a completed one-off of type `walk` (never a planned
+    walk-run, which is a `run` with session type `walk_run`). `actuals` as `workout_row` (e.g. actual_distance_km)."""
+    return workout_row(user_id, None, day=day, status="completed", type="walk", title="Walking",
                        coros_activity_id=actuals.pop("coros_activity_id", new_id()), **actuals)
 
 
-def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs and glutes", plan_json=None,
+def strength_workout_row(user_id, plan_id, day=DAY, focus="legs", title="Legs and glutes", steps_json=None,
                          status="planned", strength_id=None, session_minutes=DEFAULT_STRENGTH_SESSION_MINUTES):
-    """A strength_workouts row (`plan_json`: the GM2 workout in speediance-cli's plan format, or None, written for
-    `session_minutes`)."""
-    return (
-        "INSERT INTO strength_workouts (id, user_id, plan_id, scheduled_date, focus, title, why_today, plan_json,"
-        " status, created_at, session_minutes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (strength_id or new_id(), user_id, plan_id, day, focus, title, "Keeps her legs strong for running.",
-         plan_json, status, CREATED_AT, session_minutes),
-    )
+    """A strength day: a workouts row of type `strength` with `focus` as its session type (`steps_json`: the GM2
+    workout in speediance-cli's plan format, or None, written for `session_minutes`)."""
+    return workout_row(user_id, plan_id, day=day, status=status, workout_id=strength_id, title=title,
+                       steps_json=steps_json, planned_duration_seconds=session_minutes * 60, type="strength",
+                       session_type=focus, why_today="Keeps her legs strong for running.")
 
 
 def paired_sends(database, user_id, columns):
@@ -175,14 +173,14 @@ def paired_sends(database, user_id, columns):
     return pushes
 
 
-def strength_push_rows(user_id, strength_workout_id, day, status="sent"):
+def strength_push_rows(user_id, workout_id, day, status="sent"):
     """The day's workout (version 1) sent to the GM2 the evening before, as the nightly push records it: a
     (strength_pushes row, its strength_push_history copy with the same id)."""
     push_id, name, created_at = new_id(), f"Cadence · {day} · Legs", f"{day}T00:00:00+00:00"
     return (
-        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+        ("INSERT INTO strength_pushes (id, user_id, workout_id, scheduled_date, name, plan_hash, version,"
          " status, created_at) VALUES (?, ?, ?, ?, ?, 'hash', 1, ?, ?)",
-         (push_id, user_id, strength_workout_id, day, name, status, created_at)),
+         (push_id, user_id, workout_id, day, name, status, created_at)),
         ("INSERT INTO strength_push_history (id, user_id, scheduled_date, name, plan_hash, version, status,"
          " created_at) VALUES (?, ?, ?, ?, 'hash', 1, ?, ?)", (push_id, user_id, day, name, status, created_at)),
     )
@@ -192,15 +190,15 @@ def saved_strength_workout_rows(user_id, plan_id, upper_core=True, workout=None)
     """Strength days holding saved GM2 workouts on a plan from Mon 30 Nov: a done leg day (Sun 6 Dec, workout
     "legs saved") and, with `upper_core`, an older (Tue 1) and a newer (Sat 5) done upper/core day ("upper older",
     "upper newer"); plus a replaced upper/core day on the latest date (Sun 13, "upper replaced"), never reused.
-    `workout` (a plan_json string) replaces every one of those labels, for replies that read the exercises."""
+    `workout` (a steps_json string) replaces every one of those labels, for replies that read the exercises."""
     upper_title = "Upper body & core strength"
     upper = [("2026-12-01", "upper older"), ("2026-12-05", "upper newer")] if upper_core else []
     return [
-        strength_workout_row(user_id, plan_id, day="2026-12-06", plan_json=workout or "legs saved", status="done"),
+        strength_workout_row(user_id, plan_id, day="2026-12-06", steps_json=workout or "legs saved", status="completed"),
         *[strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=upper_title,
-                               plan_json=workout or label, status="done") for day, label in upper],
+                               steps_json=workout or label, status="completed") for day, label in upper],
         strength_workout_row(user_id, plan_id, day="2026-12-13", focus="upper_core", title=upper_title,
-                             plan_json=workout or "upper replaced", status="replaced"),
+                             steps_json=workout or "upper replaced", status="replaced"),
     ]
 
 

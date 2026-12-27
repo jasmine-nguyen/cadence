@@ -43,8 +43,8 @@ def _seeded(backend_db, target_date="2026-12-13"):
     store_login(database, user_id, "coros", STORED_COROS)
     ids = {day: new_id() for day in THIS_WEEK + OLD_WEEKS_AHEAD}
     database.batch([
-        workout_row(user_id, plan_id, day=day, workout_id=ids[day], status="done" if day == THIS_WEEK[0] else "planned",
-                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800, session_type="easy_run",
+        workout_row(user_id, plan_id, day=day, workout_id=ids[day], status="completed" if day == THIS_WEEK[0] else "planned",
+                    steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800, session_type="easy_run",
                     coros_name="Cadence · Easy run · 30 min")
         for day in THIS_WEEK + OLD_WEEKS_AHEAD
     ])
@@ -84,10 +84,10 @@ def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_a
     assert (record["status"], record["adjustment_id"]) == ("done", adjustment["id"])
 
     # This week never changes; every old run from Monday is replaced (never edited) by the coach's new weeks.
-    rows = database.execute("SELECT id, scheduled_date, status, adjustment_id FROM workouts WHERE plan_id = ?",
+    rows = database.execute("SELECT id, scheduled_date, status, adjustment_id FROM run_workouts WHERE plan_id = ?",
                             (plan_id,))
     assert {(r["scheduled_date"], r["status"]) for r in rows if r["id"] in (ids[d] for d in THIS_WEEK)} == {
-        (THIS_WEEK[0], "done"), *((day, "planned") for day in THIS_WEEK[1:])}
+        (THIS_WEEK[0], "completed"), *((day, "planned") for day in THIS_WEEK[1:])}
     assert {ids[day] for day in OLD_WEEKS_AHEAD} == {r["id"] for r in rows if r["status"] == "replaced"}
     new_runs = [r for r in rows if r["id"] not in ids.values()]
     assert sorted(r["scheduled_date"] for r in new_runs) == (
@@ -103,7 +103,7 @@ def test_a_pace_change_re_plans_the_weeks_from_next_monday_moves_the_goal_date_a
         (3, "Gentle week 3"), (4, "Gentle week 4"), (5, "Gentle week 5")]
 
     # Strength days stay where they were.
-    [strength] = database.execute("SELECT scheduled_date, status FROM strength_workouts WHERE id = ?", (strength_id,))
+    [strength] = database.execute("SELECT scheduled_date, status FROM workouts WHERE type = 'strength' AND id = ?", (strength_id,))
     assert (strength["scheduled_date"], strength["status"]) == ("2026-12-01", "planned")
 
     # The watch holds the coming week's runs: this week's rest, then the new Monday and Wednesday.
@@ -126,7 +126,7 @@ def test_a_pace_change_that_moves_the_goal_date_gives_the_added_week_her_strengt
     refresh_exercise_catalog(database, user_id, LIBRARY, OWNED, WEDNESDAY_NOON)
     upper_workout = json.dumps(to_speediance_plan(sample_upper_core_reply()))
     if saved_workout:
-        database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = ?", (upper_workout, strength_id))
+        database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = ?", (upper_workout, strength_id))
     FakeCorosCalendar().install(monkeypatch)
     client = FakeClient(texts=[json.dumps(_gentler_reply())])
     fills = []
@@ -140,21 +140,21 @@ def test_a_pace_change_that_moves_the_goal_date_gives_the_added_week_her_strengt
     # The added week (Mon 14 to Sun 20 Dec) runs Mon, Wed, Fri and Sun: its one strength day goes on the first free
     # day, upper body (a leg day can't sit next to a run).
     added = database.execute(
-        "SELECT scheduled_date, focus, title, status, plan_json FROM strength_workouts"
-        " WHERE plan_id = ? AND scheduled_date BETWEEN '2026-12-14' AND '2026-12-20'", (plan_id,))
-    assert [(r["scheduled_date"], r["focus"], r["title"], r["status"]) for r in added] == [
+        "SELECT scheduled_date, session_type, title, status, steps_json FROM workouts"
+        " WHERE type = 'strength' AND plan_id = ? AND scheduled_date BETWEEN '2026-12-14' AND '2026-12-20'", (plan_id,))
+    assert [(r["scheduled_date"], r["session_type"], r["title"], r["status"]) for r in added] == [
         ("2026-12-15", "upper_core", "Upper body & core strength", "planned")]
     assert len(client.calls) == 1  # the pace change only: no strength call in this run
     if saved_workout:
-        assert (added[0]["plan_json"], fills) == (upper_workout, [])
+        assert (added[0]["steps_json"], fills) == (upper_workout, [])
     else:
-        assert (added[0]["plan_json"], fills) == (None, [plan_id])
+        assert (added[0]["steps_json"], fills) == (None, [plan_id])
 
 
 def _nothing_saved(database, plan_id, ids):
     """The plan as seeded: no adjustment, every old run still planned (or done), still balanced with no cap."""
     assert database.execute("SELECT id FROM adjustments") == []
-    rows = database.execute("SELECT id, status FROM workouts WHERE plan_id = ?", (plan_id,))
+    rows = database.execute("SELECT id, status FROM run_workouts WHERE plan_id = ?", (plan_id,))
     assert {r["id"] for r in rows} == set(ids.values())
     [plan] = database.execute("SELECT progression, max_run_min, target_date FROM plans WHERE id = ?", (plan_id,))
     assert dict(plan) == {"progression": "balanced", "max_run_min": None, "target_date": "2026-12-13"}
@@ -263,7 +263,7 @@ def _nightly_saves(database, user_id, plan_id):
 
 def _add_a_run_on_a_day_it_uses(database, user_id, plan_id):  # [A1] POST /workouts: a one-off, not the plan's
     database.execute(*workout_row(user_id, None, day="2026-12-02", title="Added run", session_type="easy_run",
-                                  steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800))
+                                  steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800))
 
 
 MEANWHILE = {"she_skips_a_run_it_replaces": _skip_a_run_ahead, "she_adds_a_leg_day_next_to_its_runs":
@@ -396,7 +396,7 @@ def test_a_pace_change_before_the_plans_first_week_re_plans_from_its_first_day_n
     # that night re-plans from its first day: the coach is never asked for runs before the plan starts.
     database = backend_db[0]
     user_id, _ = seed_user_with_plan(database, *[
-        {"day": day, "steps_json": json.dumps(easy_run_steps(30)), "planned_duration_s": 1800,
+        {"day": day, "steps_json": json.dumps(easy_run_steps(30)), "planned_duration_seconds": 1800,
          "session_type": "easy_run"} for monday in (date(2026, 12, 14), date(2026, 12, 21)) for day in run_days(monday)],
         start_date="2026-12-14", weeks_total=2, target_date="2026-12-27", progression="balanced")
 
@@ -424,7 +424,7 @@ def test_a_pace_change_on_a_plan_starting_mid_week_re_plans_from_week_2_without_
     database = backend_db[0]
     runs = ["2026-12-17", "2026-12-19", *run_days(date(2026, 12, 21))]
     user_id, _ = seed_user_with_plan(database, *[
-        {"day": day, "steps_json": json.dumps(easy_run_steps(30)), "planned_duration_s": 1800,
+        {"day": day, "steps_json": json.dumps(easy_run_steps(30)), "planned_duration_seconds": 1800,
          "session_type": "easy_run"} for day in runs],
         start_date="2026-12-14", first_day="2026-12-17", weeks_total=2, target_date="2026-12-27",
         progression="balanced")
@@ -445,7 +445,7 @@ def test_a_run_she_added_before_the_pace_change_on_the_sunday_before_it_never_bl
     # starts its weeks on Mon 30 Nov. Nothing changed while it answered, so the re-plan saves.
     database, user_id, plan_id, _, _ = _seeded(backend_db)
     database.execute(*workout_row(user_id, None, day="2026-11-29", title="Added run", session_type="easy_run",
-                                  steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800))
+                                  steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800))
     FakeCorosCalendar().install(monkeypatch)
     pace_change_id, _ = pace_change.start_pace_change(database, user_id, "habit", 40, WEDNESDAY_NOON,
                                                       limits_exempt=True)
@@ -469,7 +469,7 @@ def test_a_run_she_adds_while_the_coach_answers_on_an_empty_sunday_before_its_mo
                                                       limits_exempt=True)
     client = RunsDuringCall(lambda: database.execute(*workout_row(
         user_id, None, day="2026-11-29", title="Added run", session_type="easy_run",
-        steps_json=json.dumps(easy_run_steps(30)), planned_duration_s=1800)), json.dumps(_gentler_reply()))
+        steps_json=json.dumps(easy_run_steps(30)), planned_duration_seconds=1800)), json.dumps(_gentler_reply()))
 
     pace_change.run_pace_change(database, CREDS, pace_change_id, WEDNESDAY, client=client)
 

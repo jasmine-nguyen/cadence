@@ -239,7 +239,7 @@ Each command is one paid Claude call (two on a retry). Needs her shortlist saved
 ## Strength days in new plans (CAD-30)
 
 1. [ ] **Setup step 4.** Strength days a week offers 0–2 with 4 run days and 0–5 with 1; raising run days in step 3 lowers a strength choice that would leave no rest day.
-2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, focus, title, plan_json IS NOT NULL FROM strength_workouts WHERE user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
+2. [ ] **A plan with strength days** (paid: the plan call plus one strength call per focus). After the build, `SELECT scheduled_date, session_type, title, steps_json IS NOT NULL FROM workouts WHERE type = 'strength' AND user_id = '<her user id>'` lists each strength day with its focus, and every day has its workout.
 3. [ ] **Plan and Today.** Plan shows each strength day (dumbbell icon) with its exercise names; on a strength day Today shows the strength card with each exercise's sets instead of the rest note.
 4. [ ] **Skip a strength day.** On Today, Skip strength → pick a reason → Skip workout: the card goes and Plan shows the day skipped. A done strength day shows no Skip strength.
 5. [ ] **Runs stay off leg days.** On Plan, dragging a run onto a strength day isn't offered; dropping it the day before or after a leg day says "That would put leg strength next to a run".
@@ -460,7 +460,7 @@ Test on a new TestFlight build, with the reminder on and two phones signed in to
 ## Strength session length
 
 1. [ ] **The time estimate holds.** Do the first real 20-min GM2 session with a stopwatch, from the first exercise's set-up to the last set's rest. If it's well off 20 min, tune `STRENGTH_SECONDS_PER_REP` and `STRENGTH_SETUP_S_PER_EXERCISE` in `backend/plan_validation.py` (the coach gets the same figures).
-2. [ ] **Adding strength on Plan.** On a plan with no strength days (iPhone and the Duo outer screen), Plan's header row shows Add strength. Open it, pick the days and a length other than the plan's, Add strength: the pill goes, Plan's note says `N strength days added from <day>. Sessions are M min from <day>.`, and a few minutes later `SELECT scheduled_date, session_minutes FROM strength_workouts WHERE user_id = '<her user id>' AND status = 'planned' ORDER BY scheduled_date` shows the new days at that length. A plan that already has strength days shows no pill.
+2. [ ] **Adding strength on Plan.** On a plan with no strength days (iPhone and the Duo outer screen), Plan's header row shows Add strength. Open it, pick the days and a length other than the plan's, Add strength: the pill goes, Plan's note says `N strength days added from <day>. Sessions are M min from <day>.`, and a few minutes later `SELECT scheduled_date, planned_duration_seconds FROM workouts WHERE type = 'strength' AND user_id = '<her user id>' AND status = 'planned' ORDER BY scheduled_date` shows the new days at that length. A plan that already has strength days shows no pill.
 
 ## Dragging a run on Plan always ends
 
@@ -516,3 +516,13 @@ On Jas's phone, the Duo outer and inner screens included (not checked in the Sim
 1. [ ] **Its own screen.** Step 3 is "Your run goal", step 4 "Your strength goal", step 5 the accounts. In step 4, picking 1 or more days shows the goal cards and session length; 4 run days also shows the leg day note.
 2. [ ] **More below.** On a page longer than the screen a "More below" button floats just above Continue; a tap scrolls down and it goes near the end. Check it with large text too.
 3. [ ] **A toned leg session** (paid: one Claude call). `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring .venv/bin/python -m backend.strength_generation --user-id <her user id> --focus legs --goal tone`: glutes, hamstrings and quads, at most 4 sets a muscle, mostly 10–15 reps.
+
+## Every session in one table (migration 0038)
+
+Steps and commands: `backend/migrations/README.md`, "0038". Health data: delete every copy afterwards.
+
+1. [ ] **Before merging: rehearse on a local export.** `python -m backend.workouts_move_check rehearse --database copy.db` ends `all counts match` and prints counts and totals only.
+2. [ ] **Before merging: rehearse on a Turso copy.** `python -m backend.db --require-turso` then `python -m backend.workouts_move_check check` against `cadence-rehearsal` end `all counts match`; the copy is destroyed.
+3. [ ] **Right after the release.** On main, against prod: `python -m backend.workouts_move_check check` ends `all counts match`.
+4. [ ] **The screens.** Today, Plan (runs, walk-runs, long runs, strength days), Activities (a watch walk still says walk and stays out of the totals) and Insights look as before.
+5. [ ] **That night.** The 22:00 check saves today's run, syncs the watch and sends tomorrow's GM2 workout as before.

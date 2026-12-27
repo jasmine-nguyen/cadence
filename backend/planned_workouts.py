@@ -2,7 +2,7 @@
 
 Live means either ad-hoc (`plan_id` NULL) or of an active plan: a paused plan's runs are live
 again only once it's resumed. The calendar sync reads live 'planned' rows; the nightly check reads today's live
-'planned', 'done' and 'missed' rows, so a rerun sees the results it saved before. Neither reads the done one-offs the nightly
+'planned', 'completed' and 'missed' rows, so a rerun sees the results it saved before. Neither reads the done one-offs the nightly
 check saves for unplanned runs; the held read of past days (for the planner's weekly rules) does. The skipped read (with
 each skip's reason) is for the nightly check and its planner only.
 """
@@ -17,7 +17,7 @@ from typing import NamedTuple
 from backend.db import Database, TursoError, TursoSqlError
 from backend.workout_steps import block_seconds, coros_steps, round_minutes, run_step_minutes, step_blocks
 
-RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # workouts.type and the reply's kind; any other run: 'run'
+RUN_TYPES = {"walk_run": "walk", "long_easy_run": "long"}  # the Plan reply's kind by session type; any other run: 'run'
 
 # The share of its planned minutes that makes a run count as done in full: the nightly check's
 # "full" vs "partial", and the Today line's "as planned" vs "shorter".
@@ -26,8 +26,8 @@ COMPLETE_SHARE = 0.8  # forgives a short cool-down or an early watch stop, not a
 # The words a session's saved status is stored as (runs and strength days). Replies and the coach never pass a saved
 # status through: `reply_status` turns it into the word they use, so the stored words can change without them.
 PLANNED_STATUS, DONE_STATUS, SKIPPED_STATUS, MISSED_STATUS, REPLACED_STATUS = (
-    "planned", "done", "skipped", "missed", "replaced")
-_REPLY_STATUSES = {DONE_STATUS: "done"}
+    "planned", "completed", "skipped", "missed", "replaced")
+_REPLY_STATUSES = {DONE_STATUS: "done"}  # the app and the coach still say `done`
 
 
 def reply_status(status: str) -> str:
@@ -36,44 +36,41 @@ def reply_status(status: str) -> str:
 
 
 def reply_kind(row: dict) -> str:
-    """A run's kind as the Plan reply says it, from its `session_type`: `walk` (walk-run), `long` or `run`. A row with
-    no session type (from before session types) keeps its saved `type`."""
-    if row["session_type"] is None:
-        return row["type"]
+    """A run's kind as the Plan reply says it, from its `session_type`: `walk` (walk-run), `long` or `run` (also a
+    one-off with no session type)."""
     return RUN_TYPES.get(row["session_type"], "run")
 
 
-def runs_only_sql(table: str = "") -> str:
-    """A WHERE condition that leaves out the walks and hikes the nightly check saves from the watch (`watch_walk`):
-    every read of saved runs that could include a one-off must use it, or a walk counts as running. `table`: the
-    workouts alias."""
-    prefix = f"{table}." if table else ""
-    return f"{prefix}watch_walk = 0"
+# Where sessions are read from. `run_workouts` (a view, migration 0038) holds runs only, so walks from the watch and
+# strength days never count as running: every read of saved runs uses it. Activities and the nightly results also
+# list walks (`RUNS_AND_WALKS_SQL`); strength reads use `strength_days.STRENGTH_SQL`. Writes go to `workouts`.
+RUNS_TABLE = "run_workouts"
+RUNS_AND_WALKS_SQL = "type IN ('run', 'walk')"
 
 
 _LIVE_SELECT_SQL = (
     "SELECT w.id, w.plan_id, w.scheduled_date, w.type, w.title, w.steps_json, w.coros_name,"
-    " w.planned_duration_s, w.planned_distance_km, w.session_type{extra_columns}"
-    " FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
+    " w.planned_duration_seconds, w.planned_distance_km, w.session_type{extra_columns}"
+    f" FROM {RUNS_TABLE} w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.user_id = ? AND w.status IN ({statuses}) AND w.scheduled_date BETWEEN ? AND ?"
-    f" AND (w.plan_id IS NULL OR p.status = 'active') AND {runs_only_sql('w')}"
+    " AND (w.plan_id IS NULL OR p.status = 'active')"
     "{one_offs}"
     " ORDER BY {order}"
 )
 # One-off runs the nightly check saved: a rerun sees their activities as extras again, so its decision doesn't change.
 # Workout Detail leaves them out too: a stray run isn't a planned run.
-NO_ONE_OFFS_SQL = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'done')"
+NO_ONE_OFFS_SQL = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'completed')"
 _LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(
     extra_columns="", statuses="'planned'", one_offs=NO_ONE_OFFS_SQL, order="w.scheduled_date")
 _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.status, w.coros_activity_id",
-    statuses="'planned', 'done', 'missed'",
+    statuses="'planned', 'completed', 'missed'",
     one_offs=NO_ONE_OFFS_SQL,
     order="w.created_at, w.id",
 )
 # Past days, so it keeps the one-offs: a run she did counts for run days in a row whoever's entry it came from.
 _LIVE_HELD_SQL = _LIVE_SELECT_SQL.format(
-    extra_columns="", statuses="'planned', 'done'", one_offs="", order="w.scheduled_date")
+    extra_columns="", statuses="'planned', 'completed'", one_offs="", order="w.scheduled_date")
 _LIVE_SKIPPED_SQL = _LIVE_SELECT_SQL.format(
     extra_columns=", w.skip_reason", statuses="'skipped'", one_offs="", order="w.scheduled_date")
 
@@ -113,16 +110,15 @@ def list_users_for_nightly(database: Database) -> list[str]:
 _OVER_PLAN_WHERE = (
     " WHERE user_id = ? AND status = 'active' AND target_date < ?"
     " AND NOT EXISTS (SELECT 1 FROM workouts w WHERE (w.plan_id = plans.id"
-    " OR (w.plan_id IS NULL AND w.user_id = plans.user_id)) AND w.status = 'planned' AND w.scheduled_date >= ?)"
-    " AND NOT EXISTS (SELECT 1 FROM strength_workouts s WHERE s.plan_id = plans.id AND s.status = 'planned'"
-    " AND s.scheduled_date >= ?)"
+    " OR (w.plan_id IS NULL AND w.user_id = plans.user_id AND w.type = 'run')) AND w.status = 'planned'"
+    " AND w.scheduled_date >= ?)"
 )
 
 
 def finish_past_plan(database: Database, user_id: str, today: date, dry_run: bool = False) -> bool:
     """Mark her active plan 'finished' once it's over (`_OVER_PLAN_WHERE`), so a new plan can be built and the screens
     show no plan. A paused plan is left alone. Returns whether it was finished (with `dry_run`: would be)."""
-    params = (user_id, *[today.isoformat()] * 3)
+    params = (user_id, *[today.isoformat()] * 2)
     if dry_run:
         return bool(database.execute("SELECT id FROM plans" + _OVER_PLAN_WHERE, params))
     return bool(database.execute("UPDATE plans SET status = 'finished'" + _OVER_PLAN_WHERE + " RETURNING id", params))
@@ -179,7 +175,8 @@ def read_skipped_workouts(database: Database, user_id: str, first_day: str, last
 # inserting new ones, or the one-live-workout-per-day index refuses a new row on a still-planned day.
 
 # What a copy of a workout keeps: everything but its date, status, results and COROS name.
-COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_s", "planned_distance_km", "session_type", "why_today")
+COPY_COLUMNS = ("type", "title", "steps_json", "planned_duration_seconds", "planned_distance_km", "session_type",
+                "why_today")
 _INSERT_INTO = (
     "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, {columns}, status, created_at)"
 ).format(columns=", ".join(COPY_COLUMNS))
@@ -192,7 +189,7 @@ _GUARDED_INSERT_SQL = f"{_INSERT_INTO} SELECT {_INSERT_VALUES} WHERE EXISTS (SEL
 def read_workout_for_copy(database: Database, user_id: str, workout_id: str) -> dict | None:
     """One of the user's workouts, with only the COPY_COLUMNS, or None if it isn't theirs."""
     rows = database.execute(
-        f"SELECT {', '.join(COPY_COLUMNS)} FROM workouts WHERE id = ? AND user_id = ?", (workout_id, user_id))
+        f"SELECT {', '.join(COPY_COLUMNS)} FROM {RUNS_TABLE} WHERE id = ? AND user_id = ?", (workout_id, user_id))
     return rows[0] if rows else None
 
 
@@ -207,9 +204,9 @@ def planner_workout_insert(workout: dict, user_id: str, plan_id: str, adjustment
                            now: str, bands: dict | None) -> tuple[str, tuple]:
     """A new planned run from a checked planner workout: its blocks become coros-mcp steps with her
     `heart_rate_bands` (None: no heart-rate targets)."""
-    row = {"type": RUN_TYPES.get(workout["session_type"], "run"), "title": workout["title"],
+    row = {"type": "run", "title": workout["title"],
            "steps_json": json.dumps(coros_steps(workout["blocks"], bands)),
-           "planned_duration_s": block_seconds(workout["blocks"]),
+           "planned_duration_seconds": block_seconds(workout["blocks"]),
            "planned_distance_km": None, "session_type": workout["session_type"]}
     return copied_workout_insert(row, user_id, plan_id, adjustment_id, workout["date"], workout["why_today"], now)
 
@@ -227,7 +224,7 @@ def shift_planned_workouts_statements(database: Database, user_id: str, plan_id:
     With `keep_off_skipped_days` (check-ins), a run that would land on a day she skipped is dropped, not moved:
     that day stays free. Resume leaves it off and moves every run."""
     rows = database.execute(
-        f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM workouts"
+        f"SELECT id, scheduled_date, status, {', '.join(COPY_COLUMNS)} FROM {RUNS_TABLE}"
         " WHERE plan_id = ? AND status IN ('planned', 'skipped') AND scheduled_date >= ? ORDER BY scheduled_date",
         (plan_id, from_date),
     )
@@ -297,21 +294,21 @@ def fail_batch_unless_exists(user_id: str, plan_id: str, exists_sql: str, params
 # A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped run of her
 # current plan (active or paused; a replaced plan's leftovers hold nothing): no run may be moved there. The
 # one-live-workout-per-day index covers only planned and done plan rows.
-_TAKEN_DAY_WHERE = (f"user_id = ? AND scheduled_date BETWEEN ? AND ? AND {runs_only_sql()}"
-                    " AND (status IN ('planned', 'done') OR (status IN ('missed', 'skipped')"
+_TAKEN_DAY_WHERE = ("user_id = ? AND scheduled_date BETWEEN ? AND ?"
+                    " AND (status IN ('planned', 'completed') OR (status IN ('missed', 'skipped')"
                     " AND plan_id IN (SELECT id FROM plans WHERE user_id = ? AND status IN ('active', 'paused'))))")
 
 
 def read_taken_days(database: Database, user_id: str, first_day: str, last_day: str) -> set[str]:
     """The days (ISO) from first_day to last_day no run may be moved to (`_TAKEN_DAY_WHERE`)."""
     return {row["scheduled_date"] for row in database.execute(
-        f"SELECT scheduled_date FROM workouts WHERE {_TAKEN_DAY_WHERE}", (user_id, first_day, last_day, user_id))}
+        f"SELECT scheduled_date FROM {RUNS_TABLE} WHERE {_TAKEN_DAY_WHERE}", (user_id, first_day, last_day, user_id))}
 
 
 def fail_batch_if_day_taken(user_id: str, plan_id: str, day: str) -> tuple[str, tuple]:
     """A statement that fails its whole `database.batch` when `day` (ISO) is taken (`_TAKEN_DAY_WHERE`), through
     `fail_batch_if_exists`."""
-    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM workouts WHERE {_TAKEN_DAY_WHERE}",
+    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM {RUNS_TABLE} WHERE {_TAKEN_DAY_WHERE}",
                                 (user_id, day, day, user_id))
 
 
@@ -345,7 +342,9 @@ def sql_values(values: tuple[str, ...]) -> str:
 # (an ease or hold keeps the day), as long as no row the app or the coach put on that day after the move (saved later,
 # rowid breaking a same-second tie) was replaced there too (it may be the one the ease took over from: her real run,
 # which counts); one that left the day before the move never was. Any other row on that day still counts. A
-# copy moved to another day by the app or the coach loses it: no column links a copy to its original.
+# copy moved to another day by the app or the coach loses it: no column links a copy to its original. The table, not
+# `run_workouts`: the tie-break needs `rowid`, which a view lacks, and the adjustment joins already leave out strength
+# days (they never carry one).
 _MOVED_COPY_SQL = (
     ", w.plan_id IS NOT NULL AND EXISTS (SELECT 1 FROM workouts o JOIN adjustments oa ON oa.id = o.adjustment_id"
     " WHERE o.plan_id = w.plan_id AND o.scheduled_date = w.scheduled_date AND (o.id = w.id OR (o.status = 'replaced'"
@@ -357,18 +356,18 @@ _MOVED_COPY_SQL = (
     f" AND oa.source = 'nightly' AND oa.used_ai = 0 AND oa.kind IN ({sql_values(PLAIN_MOVE_KINDS)})) AS moved_copy"
 )
 _SCREEN_ROWS_SQL = (
-    "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_s, w.planned_distance_km,"
-    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_s, w.actual_distance_km"
+    "SELECT w.id, w.scheduled_date, w.type, w.title, w.steps_json, w.planned_duration_seconds, w.planned_distance_km,"
+    " w.status, w.session_type, w.why_today, a.reason AS adjustment_reason, w.actual_duration_seconds, w.actual_distance_km"
     "{moved_copy}"
-    " FROM workouts w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
+    f" FROM {RUNS_TABLE} w LEFT JOIN adjustments a ON a.id = w.adjustment_id"
     " WHERE w.user_id = ? AND {owner} AND w.scheduled_date BETWEEN ? AND ? AND w.status IN ({statuses})"
-    f" AND {runs_only_sql('w')}"
     " ORDER BY w.scheduled_date, w.created_at, w.id"
 )
-_PLAN_STATUSES = "'planned', 'done', 'missed', 'skipped'"
+_PLAN_STATUSES = "'planned', 'completed', 'missed', 'skipped'"
 _PLAN_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id = ?", statuses=_PLAN_STATUSES, moved_copy="")
 _LEVEL_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id = ?", statuses=_PLAN_STATUSES, moved_copy=_MOVED_COPY_SQL)
-_AD_HOC_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id IS NULL", statuses="'planned', 'done'", moved_copy="")
+_AD_HOC_ROWS_SQL = _SCREEN_ROWS_SQL.format(owner="w.plan_id IS NULL", statuses="'planned', 'completed'",
+                                           moved_copy="")
 
 
 def read_plan_workouts(database: Database, user_id: str, plan_id: str, first_day: str, last_day: str,
@@ -389,16 +388,16 @@ def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_
 
 def read_done_runs(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """Every done run (never a walk from the watch) from first_day to last_day (ISO dates), plan runs and one-offs alike, by date: its
-    `scheduled_date`, actuals (`actual_distance_km`, `actual_duration_s`, `actual_avg_hr`) and `session_type`."""
+    `scheduled_date`, actuals (`actual_distance_km`, `actual_duration_seconds`, `actual_avg_hr`) and `session_type`."""
     return database.execute(
-        "SELECT scheduled_date, actual_distance_km, actual_duration_s, actual_avg_hr, session_type FROM workouts"
-        f" WHERE user_id = ? AND status = 'done' AND {runs_only_sql()} AND scheduled_date BETWEEN ? AND ?"
+        "SELECT scheduled_date, actual_distance_km, actual_duration_seconds, actual_avg_hr, session_type"
+        f" FROM {RUNS_TABLE} WHERE user_id = ? AND status = 'completed' AND scheduled_date BETWEEN ? AND ?"
         " ORDER BY scheduled_date",
         (user_id, first_day, last_day),
     )
 
 
-DAY_PREFERENCE = ("done", "planned", "missed")
+DAY_PREFERENCE = (DONE_STATUS, PLANNED_STATUS, MISSED_STATUS)
 
 
 def rows_by_day(rows: list[dict]) -> dict[date, list[dict]]:
@@ -469,13 +468,13 @@ _NOT_PARSED = object()
 
 
 def planned_minutes(row: dict, parsed=_NOT_PARSED) -> float | None:
-    """A planned workout's minutes: its steps' total, else `planned_duration_s`, else None (a distance-only run, so
+    """A planned workout's minutes: its steps' total, else `planned_duration_seconds`, else None (a distance-only run, so
     it's measured on `planned_distance_km`). `parsed`: its `parse_steps` result, when the caller already has it."""
     if parsed is _NOT_PARSED:
         parsed = parse_steps(row.get("steps_json"))
     if parsed is not None and parsed[1] > 0:
         return parsed[1]
-    seconds = row.get("planned_duration_s")
+    seconds = row.get("planned_duration_seconds")
     return seconds / 60 if seconds else None
 
 
@@ -602,7 +601,7 @@ def save_app_change(database: Database, statements: list[tuple[str, tuple]], adj
 def with_steps(row: dict, steps: list[dict]) -> dict:
     """`row` with new watch steps and their planned seconds (its old planned seconds when the steps have no time)."""
     return {**row, "steps_json": json.dumps(steps),
-            "planned_duration_s": round(step_minutes(steps) * 60) or row.get("planned_duration_s")}
+            "planned_duration_seconds": round(step_minutes(steps) * 60) or row.get("planned_duration_seconds")}
 
 
 def save_replaced_rows(database: Database, rows: list[dict], user_id: str, plan_id: str, kind: str, reason: str,
@@ -642,7 +641,7 @@ def read_week_baseline(database: Database, user_id: str, plan: dict, measured_we
         **level,
         "runs_before": [{"workout_id": row["id"], "date": row["scheduled_date"]} for row in before
                         if row["plan_id"] in (plan["id"], None)
-                        and (row["session_type"] or row["type"]) not in NON_RUN_SESSION_TYPES],
+                        and row["session_type"] not in NON_RUN_SESSION_TYPES],
     }
 
 

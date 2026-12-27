@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from backend.db import Database
 from backend.plan_easing import SKIP_EASE_DAYS
 from backend.plan_pause import resume_first_day
-from backend.planned_workouts import planned_minutes, read_planned_workouts, runs_only_sql
+from backend.planned_workouts import DONE_STATUS, RUNS_TABLE, planned_minutes, read_planned_workouts
 from backend.user_time_zone import utc_stamp
 
 FELT_VALUES = ("easy", "just_right", "hard")
@@ -25,11 +25,10 @@ def save_feedback(database: Database, user_id: str, workout_id: str, felt: str, 
     stored as NULL; overwriting keeps the first save's `created_at`. `hurts`: True saves `now` as when she
     said something hurts (again: the later time), False clears it, None leaves it as it was.
     """
-    rows = database.execute(f"SELECT status FROM workouts WHERE id = ? AND user_id = ? AND {runs_only_sql()}",
-                            (workout_id, user_id))
+    rows = database.execute(f"SELECT status FROM {RUNS_TABLE} WHERE id = ? AND user_id = ?", (workout_id, user_id))
     if not rows:
         return "not_found"
-    if rows[0]["status"] != "done":
+    if rows[0]["status"] != DONE_STATUS:
         return "not_done"
     database.execute(
         "INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at, hurts_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -68,7 +67,7 @@ def read_recent_feedback(database: Database, user_id: str, first_day: str, last_
     """Her ratings for done runs scheduled `first_day`..`last_day` (one-offs too), in date order."""
     return database.execute(
         "SELECT w.scheduled_date, w.session_type, w.type, f.felt, f.note, f.hurts_at FROM feedback f"
-        " JOIN workouts w ON w.id = f.workout_id WHERE f.user_id = ? AND w.status = 'done'"
+        f" JOIN {RUNS_TABLE} w ON w.id = f.workout_id WHERE f.user_id = ? AND w.status = 'completed'"
         " AND w.scheduled_date BETWEEN ? AND ? ORDER BY w.scheduled_date",
         (user_id, first_day, last_day),
     )

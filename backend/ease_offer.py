@@ -29,7 +29,7 @@ def ease_offer_due(database: Database, user_id: str, plan: dict, today: date, la
         return False
     [row] = database.execute(
         "SELECT (SELECT COUNT(*) FROM (SELECT f.felt FROM feedback f JOIN workouts w ON w.id = f.workout_id"
-        " WHERE f.user_id = ? AND w.status = 'done' AND w.scheduled_date BETWEEN ? AND ?"
+        " WHERE f.user_id = ? AND w.type = 'run' AND w.status = 'completed' AND w.scheduled_date BETWEEN ? AND ?"
         " ORDER BY w.scheduled_date DESC, w.actual_started_at DESC, w.id DESC LIMIT ?) WHERE felt = 'hard')"
         " AS recent_hard,"
         " (SELECT hard_ratings FROM ease_offer_dismissals WHERE user_id = ?) AS dismissed_hard,"

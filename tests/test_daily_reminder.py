@@ -31,7 +31,7 @@ TODAY = "2026-12-03"
 
 
 def _easy_run(**columns):
-    return {"day": TODAY, "title": "Easy run", "planned_duration_s": 1800, "why_today": HEALTH_LINE, **columns}
+    return {"day": TODAY, "title": "Easy run", "planned_duration_seconds": 1800, "why_today": HEALTH_LINE, **columns}
 
 
 def _seed(database, workouts, reminder_time="18:00", tokens=(TOKEN,), reminder_on=1, **plan_overrides):
@@ -52,7 +52,7 @@ def test_a_reminder_naming_only_the_run_goes_once_at_her_time_on_run_days_and_ne
         ("planned run at 6 PM", [_easy_run()], {}, AT_6PM, "Easy run · 30 min"),
         ("last minute of the window", [_easy_run()], {}, AT_6_14PM, "Easy run · 30 min"),
         ("a run she added, no plan run that day",
-         [_easy_run(plan_id=None, title="Added run", planned_duration_s=1200)], {}, AT_6PM, "Added run · 20 min"),
+         [_easy_run(plan_id=None, title="Added run", planned_duration_seconds=1200)], {}, AT_6PM, "Added run · 20 min"),
         ("6 AM reminder uses her Melbourne date, not UTC's", [_easy_run()], {"reminder_time": "06:00"}, AT_6AM,
          "Easy run · 30 min"),
     ]
@@ -121,15 +121,15 @@ def test_the_reminder_uses_her_saved_time_zone_and_names_the_run_she_has_that_da
          "Easy run · 30 min"),
         ("unknown zone falls back to Melbourne", [_easy_run()], "Not/AZone", AT_6PM, "Easy run · 30 min"),
         # [A4] minutes come from the run's steps first, as everywhere else.
-        ("minutes from the steps", [_easy_run(title="Intervals", steps_json=intervals, planned_duration_s=None)],
+        ("minutes from the steps", [_easy_run(title="Intervals", steps_json=intervals, planned_duration_seconds=None)],
          None, AT_6PM, "Intervals · 35 min"),
         ("an added run by distance has no minutes",
-         [_easy_run(plan_id=None, title="Added run", planned_duration_s=None, planned_distance_km=3.0)], None, AT_6PM,
+         [_easy_run(plan_id=None, title="Added run", planned_duration_seconds=None, planned_distance_km=3.0)], None, AT_6PM,
          "Added run"),
         # [A5] a skipped plan run doesn't hide a run she added on that day.
         ("added run on a skipped day",
          [_easy_run(status="skipped", skip_reason="too-busy"),
-          _easy_run(plan_id=None, title="Added run", planned_duration_s=1200)], None, AT_6PM, "Added run · 20 min"),
+          _easy_run(plan_id=None, title="Added run", planned_duration_seconds=1200)], None, AT_6PM, "Added run · 20 min"),
     ]
     for case, workouts, zone, now, title in cases:
         user_id = _seed(database, workouts)
@@ -141,12 +141,14 @@ def test_the_reminder_uses_her_saved_time_zone_and_names_the_run_she_has_that_da
 
 
 def test_a_run_today_already_saved_done_missed_or_replaced_isnt_reminded(backend_db):
-    # [A6] Only a still-planned run today is reminded (a run saved done/missed, e.g. by a late nightly rerun, isn't).
+    # [A6] Only a still-planned run today is reminded (a run saved done/missed, e.g. by a late nightly rerun, isn't;
+    # a strength day, saved in the same table, is no run).
     database = backend_db[0]
     for case, workouts in [
-        ("done", [_easy_run(status="done", coros_activity_id="act-1", actual_duration_s=1700)]),
+        ("done", [_easy_run(status="completed", coros_activity_id="act-1", actual_duration_seconds=1700)]),
         ("missed", [_easy_run(status="missed")]),
         ("replaced", [_easy_run(status="replaced")]),
+        ("a strength day only", [_easy_run(type="strength", session_type="legs", title="Leg strength")]),
     ]:
         user_id = _seed(database, workouts)
         sent = []
@@ -205,7 +207,7 @@ def test_each_tick_reminds_every_person_at_their_own_time_and_one_failed_push_do
     monkeypatch.setattr(db, "connect", lambda secrets, *args, **kwargs: database)
     morning_token, evening_token = "ExponentPushToken[morning]", "ExponentPushToken[evening]"
     morning = _seed(database, [_easy_run()], reminder_time="07:00", tokens=(morning_token,))
-    evening = _seed(database, [_easy_run(title="Tempo run", planned_duration_s=2400)], reminder_time="18:00",
+    evening = _seed(database, [_easy_run(title="Tempo run", planned_duration_seconds=2400)], reminder_time="18:00",
                     tokens=(evening_token,))
     at_7_05am = datetime(2026, 12, 2, 20, 5, tzinfo=timezone.utc)  # 07:05 Thu 3 Dec in Melbourne
 

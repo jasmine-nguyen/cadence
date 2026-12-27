@@ -22,26 +22,26 @@ def test_consistency_counts_this_weeks_plan_runs_and_the_run_streak_and_volume_s
     user_id, plan_id = seed_user_with_plan(
         database,
         # Two weeks ago (16–22 Nov): 5.0 km. The missed run ends the streak.
-        dict(day="2026-11-17", status="done", actual_distance_km=3.0),
+        dict(day="2026-11-17", status="completed", actual_distance_km=3.0),
         dict(day="2026-11-19", status="missed"),
-        dict(day="2026-11-21", status="done", actual_distance_km=2.0),
+        dict(day="2026-11-21", status="completed", actual_distance_km=2.0),
         # Last week (23–29 Nov): 10.0 km, a one-off included. Skipped runs don't break the streak.
-        dict(day="2026-11-24", status="done", actual_distance_km=4.0),
+        dict(day="2026-11-24", status="completed", actual_distance_km=4.0),
         dict(day="2026-11-26", status="skipped"),
-        dict(plan_id=None, day="2026-11-28", status="done", title="Added run", actual_distance_km=2.0),
-        dict(day="2026-11-29", status="done", actual_distance_km=4.0),  # Sunday: still last week
+        dict(plan_id=None, day="2026-11-28", status="completed", title="Added run", actual_distance_km=2.0),
+        dict(day="2026-11-29", status="completed", actual_distance_km=4.0),  # Sunday: still last week
         # This week: 7.0 km. Plan runs: 2 done of 4 (the skipped one is a rest day, the one-off is outside).
-        dict(day="2026-11-30", status="done", actual_distance_km=3.0),  # Monday: this week
+        dict(day="2026-11-30", status="completed", actual_distance_km=3.0),  # Monday: this week
         dict(day="2026-12-01", status="skipped"),
-        dict(plan_id=None, day="2026-12-01", status="done", title="Added run", actual_distance_km=1.5),
-        dict(day="2026-12-02", status="done", actual_distance_km=2.5),
+        dict(plan_id=None, day="2026-12-01", status="completed", title="Added run", actual_distance_km=1.5),
+        dict(day="2026-12-02", status="completed", actual_distance_km=2.5),
         dict(day="2026-12-03"),  # today, still planned: passed over by the streak
         dict(day="2026-12-05"),
     )
     stranger = new_id()
     database.batch([
         user_row(stranger),
-        workout_row(stranger, None, day="2026-12-02", status="done", actual_distance_km=9.0),
+        workout_row(stranger, None, day="2026-12-02", status="completed", actual_distance_km=9.0),
     ])
 
     insights = build_insights(database, user_id, TODAY)
@@ -66,7 +66,7 @@ def test_consistency_counts_this_weeks_plan_runs_and_the_run_streak_and_volume_s
     newcomer = new_id()
     database.batch([
         user_row(newcomer),
-        workout_row(newcomer, None, day="2026-12-01", status="done", title="Added run", actual_distance_km=2.0),
+        workout_row(newcomer, None, day="2026-12-01", status="completed", title="Added run", actual_distance_km=2.0),
     ])
     locked = build_insights(database, newcomer, TODAY)
     assert locked["consistency"] == {"dataReady": False}
@@ -86,7 +86,7 @@ def test_weekly_volume_has_no_change_when_either_week_has_no_runs_and_unlocks_on
 ):
     database = backend_db[0]
     user_id, _ = seed_user_with_plan(
-        database, *[dict(day=day, status="done", actual_distance_km=km) for day, km in runs])
+        database, *[dict(day=day, status="completed", actual_distance_km=km) for day, km in runs])
 
     volume = build_insights(database, user_id, TODAY)["weeklyVolume"]
 
@@ -95,13 +95,13 @@ def test_weekly_volume_has_no_change_when_either_week_has_no_runs_and_unlocks_on
 
 @pytest.mark.parametrize("plan_status, rows, expected", [
     # [A1] A past run still planned (never saved) is passed over like a skip, not a break.
-    ("active", [dict(day="2026-11-24", status="done"), dict(day="2026-11-26"),
-                dict(day="2026-12-01", status="done")], {"done": 1, "total": 1, "streak": 2, "doneInPlan": 2}),
+    ("active", [dict(day="2026-11-24", status="completed"), dict(day="2026-11-26"),
+                dict(day="2026-12-01", status="completed")], {"done": 1, "total": 1, "streak": 2, "doneInPlan": 2}),
     # [A2] A replaced row (a plan change) is neither counted in the week nor breaks the streak.
-    ("active", [dict(day="2026-11-30", status="done"), dict(day="2026-12-01", status="replaced"),
-                dict(day="2026-12-02", status="done")], {"done": 2, "total": 2, "streak": 2, "doneInPlan": 2}),
+    ("active", [dict(day="2026-11-30", status="completed"), dict(day="2026-12-01", status="replaced"),
+                dict(day="2026-12-02", status="completed")], {"done": 2, "total": 2, "streak": 2, "doneInPlan": 2}),
     # [A3] A missed run as the newest past row: streak 0, still counted in the week's total.
-    ("active", [dict(day="2026-11-30", status="done"), dict(day="2026-12-02", status="missed")],
+    ("active", [dict(day="2026-11-30", status="completed"), dict(day="2026-12-02", status="missed")],
      {"done": 1, "total": 2, "streak": 0, "doneInPlan": 1}),
 ])
 def test_consistency_passes_over_unsaved_and_replaced_runs_and_shows_a_paused_plan(
@@ -116,7 +116,7 @@ def test_consistency_passes_over_unsaved_and_replaced_runs_and_shows_a_paused_pl
 def test_consistency_stays_locked_after_the_plan_is_finished(backend_db):
     # [A5] Only an active or paused plan counts: a finished plan's runs show no consistency.
     database = backend_db[0]
-    user_id, _ = seed_user_with_plan(database, dict(day="2026-11-30", status="done"), status="finished")
+    user_id, _ = seed_user_with_plan(database, dict(day="2026-11-30", status="completed"), status="finished")
 
     assert build_insights(database, user_id, TODAY)["consistency"] == {"dataReady": False}
 
@@ -132,7 +132,7 @@ def test_weekly_volume_puts_runs_in_monday_to_sunday_weeks_and_skips_missing_dis
 ):
     database = backend_db[0]
     user_id, _ = seed_user_with_plan(
-        database, *[dict(day=day, status="done", actual_distance_km=km) for day, km in runs])
+        database, *[dict(day=day, status="completed", actual_distance_km=km) for day, km in runs])
 
     volume = build_insights(database, user_id, today)["weeklyVolume"]
 
@@ -147,14 +147,14 @@ def test_weekly_volume_leaves_out_runs_that_were_not_done(backend_db):
         database,
         dict(day="2026-11-24", status="missed", actual_distance_km=5.0),
         dict(day="2026-11-25", status="skipped", actual_distance_km=5.0),
-        dict(day="2026-12-01", status="done", actual_distance_km=2.0),
+        dict(day="2026-12-01", status="completed", actual_distance_km=2.0),
         dict(day="2026-12-02", status="missed", actual_distance_km=5.0),
     )
     database.batch([watch_walk_row(user_id, day="2026-11-23", actual_distance_km=5.0),
                     watch_walk_row(user_id, day="2026-12-02", actual_distance_km=4.0)])
     assert build_insights(database, user_id, TODAY)["weeklyVolume"] == {"dataReady": False}
 
-    database.execute(*workout_row(user_id, None, day="2026-11-26", status="done", title="Added run",
+    database.execute(*workout_row(user_id, None, day="2026-11-26", status="completed", title="Added run",
                                   actual_distance_km=3.0))
     volume = build_insights(database, user_id, TODAY)["weeklyVolume"]
     assert (volume["km"], volume["lastWeekKm"], volume["deltaPct"]) == (2.0, 3.0, -33)
@@ -165,19 +165,19 @@ def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_he
     user_id, _ = seed_user_with_plan(
         database,
         # This week. Easy: 1800 s at 135 bpm (the band's top) and a one-off's 1200 s at 130 bpm.
-        dict(day="2026-11-30", status="done", session_type="easy_run", actual_avg_hr=135, actual_duration_s=1800),
-        dict(plan_id=None, day="2026-12-01", status="done", title="Added run", actual_avg_hr=130,
-             actual_duration_s=1200),
+        dict(day="2026-11-30", status="completed", session_type="easy_run", actual_avg_hr=135, actual_duration_seconds=1800),
+        dict(plan_id=None, day="2026-12-01", status="completed", title="Added run", actual_avg_hr=130,
+             actual_duration_seconds=1200),
         # Not easy: 1000 s at 136 bpm.
-        dict(day="2026-12-02", status="done", session_type="easy_run", actual_avg_hr=136, actual_duration_s=1000),
+        dict(day="2026-12-02", status="completed", session_type="easy_run", actual_avg_hr=136, actual_duration_seconds=1000),
         # Left out: hard sessions and the benchmark (meant to be hard), and a run with no heart rate.
         # (One live plan run a day, so the no-HR run is an added run sharing the benchmark's day.)
-        dict(day="2026-12-01", status="done", session_type="intervals", actual_avg_hr=150, actual_duration_s=2000),
-        dict(day="2026-12-03", status="done", session_type="benchmark", actual_avg_hr=160, actual_duration_s=300),
-        dict(plan_id=None, day="2026-12-03", status="done", title="Added run", actual_avg_hr=None,
-             actual_duration_s=900),
+        dict(day="2026-12-01", status="completed", session_type="intervals", actual_avg_hr=150, actual_duration_seconds=2000),
+        dict(day="2026-12-03", status="completed", session_type="benchmark", actual_avg_hr=160, actual_duration_seconds=300),
+        dict(plan_id=None, day="2026-12-03", status="completed", title="Added run", actual_avg_hr=None,
+             actual_duration_seconds=900),
         # Last week: not counted.
-        dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=170, actual_duration_s=5000),
+        dict(day="2026-11-26", status="completed", session_type="easy_run", actual_avg_hr=170, actual_duration_seconds=5000),
     )
     set_heart_rate(database, user_id)  # Jas's values: an easy band up to 135 bpm
 
@@ -195,8 +195,8 @@ def test_easy_effort_is_the_share_of_easy_intent_running_time_with_an_average_he
     # Only a hard session this week and an easy run last week: nothing easy-intent this week to judge yet.
     hard_only, _ = seed_user_with_plan(
         database,
-        dict(day="2026-12-01", status="done", session_type="intervals", actual_avg_hr=150, actual_duration_s=2000),
-        dict(day="2026-11-26", status="done", session_type="easy_run", actual_avg_hr=130, actual_duration_s=1800),
+        dict(day="2026-12-01", status="completed", session_type="intervals", actual_avg_hr=150, actual_duration_seconds=2000),
+        dict(day="2026-11-26", status="completed", session_type="easy_run", actual_avg_hr=130, actual_duration_seconds=1800),
     )
     set_heart_rate(database, hard_only)
     assert build_insights(database, hard_only, TODAY)["easyEffort"] == {"dataReady": False, "reason": "no_runs"}
@@ -232,19 +232,19 @@ def test_recovery_unlocks_after_three_nights_and_reads_readiness_from_the_coachs
 
 @pytest.mark.parametrize("runs, expected", [
     # Long runs and walk-run sessions are easy-intent; 90 bpm sits under the band.
-    ([dict(session_type="long_easy_run", actual_avg_hr=140, actual_duration_s=3000),
-      dict(session_type="walk_run", actual_avg_hr=90, actual_duration_s=1000)],
+    ([dict(session_type="long_easy_run", actual_avg_hr=140, actual_duration_seconds=3000),
+      dict(session_type="walk_run", actual_avg_hr=90, actual_duration_seconds=1000)],
      {"dataReady": True, "pct": 25}),
     # A run with no duration says nothing about time kept easy.
-    ([dict(session_type="easy_run", actual_avg_hr=170, actual_duration_s=None),
-      dict(session_type="easy_run", actual_avg_hr=120, actual_duration_s=1200)],
+    ([dict(session_type="easy_run", actual_avg_hr=170, actual_duration_seconds=None),
+      dict(session_type="easy_run", actual_avg_hr=120, actual_duration_seconds=1200)],
      {"dataReady": True, "pct": 100}),
 ])
 def test_easy_effort_counts_only_easy_intent_runs_with_a_heart_rate_and_a_duration(backend_db, runs, expected):
     database = backend_db[0]
     days = ["2026-11-30", "2026-12-01", "2026-12-02"]
     user_id, _ = seed_user_with_plan(
-        database, *[dict(run, day=day, status="done") for run, day in zip(runs, days)])
+        database, *[dict(run, day=day, status="completed") for run, day in zip(runs, days)])
     set_heart_rate(database, user_id)
 
     assert build_insights(database, user_id, TODAY)["easyEffort"] == expected
@@ -284,20 +284,20 @@ def test_benchmark_shows_her_latest_saved_result_and_the_one_before_it_and_stays
     user_id, plan_id = seed_user_with_plan(
         database,
         # Oldest result: only the newest two count.
-        dict(day="2026-11-05", status="done", session_type="benchmark", benchmark_distance_m=700),
-        dict(day="2026-11-19", status="done", session_type="benchmark", benchmark_distance_m=740),
+        dict(day="2026-11-05", status="completed", session_type="benchmark", benchmark_distance_metres=700),
+        dict(day="2026-11-19", status="completed", session_type="benchmark", benchmark_distance_metres=740),
         # A benchmark with no saved result (layout didn't match) is passed over.
-        dict(day="2026-11-26", status="done", session_type="benchmark"),
-        dict(day="2026-12-03", status="done", session_type="benchmark", benchmark_distance_m=780),
+        dict(day="2026-11-26", status="completed", session_type="benchmark"),
+        dict(day="2026-12-03", status="completed", session_type="benchmark", benchmark_distance_metres=780),
     )
     stranger = new_id()
     database.batch([
         user_row(stranger),
-        workout_row(stranger, None, day="2026-12-02", status="done", session_type="benchmark",
-                    benchmark_distance_m=999),
+        workout_row(stranger, None, day="2026-12-02", status="completed", session_type="benchmark",
+                    benchmark_distance_metres=999),
         # A row dated after `today` never counts.
-        workout_row(user_id, plan_id, day="2026-12-17", status="done", session_type="benchmark",
-                    benchmark_distance_m=900),
+        workout_row(user_id, plan_id, day="2026-12-17", status="completed", session_type="benchmark",
+                    benchmark_distance_metres=900),
     ])
 
     assert build_insights(database, user_id, TODAY)["benchmark"] == {
@@ -305,10 +305,10 @@ def test_benchmark_shows_her_latest_saved_result_and_the_one_before_it_and_stays
 
     # Her first result only: no previous one to compare with.
     first, _ = seed_user_with_plan(
-        database, dict(day="2026-12-01", status="done", session_type="benchmark", benchmark_distance_m=650))
+        database, dict(day="2026-12-01", status="completed", session_type="benchmark", benchmark_distance_metres=650))
     assert build_insights(database, first, TODAY)["benchmark"] == {
         "dataReady": True, "metres": 650, "previousMetres": None}
 
     # A done benchmark with nothing saved keeps the card locked.
-    none_yet, _ = seed_user_with_plan(database, dict(day="2026-12-01", status="done", session_type="benchmark"))
+    none_yet, _ = seed_user_with_plan(database, dict(day="2026-12-01", status="completed", session_type="benchmark"))
     assert build_insights(database, none_yet, TODAY)["benchmark"] == {"dataReady": False}

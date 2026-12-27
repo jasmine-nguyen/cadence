@@ -170,18 +170,18 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     stranger = new_id()
     database.batch([
         user_row(stranger),
-        workout_row(sub, plan_id, day="2026-08-03", status="done", workout_id="aug-easy", title="Easy run",
+        workout_row(sub, plan_id, day="2026-08-03", status="completed", workout_id="aug-easy", title="Easy run",
                     coros_activity_id="act-1", actual_started_at="2026-08-03T06:05:00+10:00",
-                    actual_duration_s=1950, actual_distance_km=3.0, actual_avg_hr=141),
-        workout_row(sub, None, day="2026-07-15", status="done", workout_id="jul-long", title="Long run",
-                    type="long", coros_activity_id="act-2", actual_started_at="2026-07-15T18:12:00+10:00",
-                    actual_duration_s=3900, actual_distance_km=6.5, actual_avg_hr=150),
+                    actual_duration_seconds=1950, actual_distance_km=3.0, actual_avg_hr=141),
+        workout_row(sub, None, day="2026-07-15", status="completed", workout_id="jul-long", title="Long run",
+                    session_type="long_easy_run", coros_activity_id="act-2", actual_started_at="2026-07-15T18:12:00+10:00",
+                    actual_duration_seconds=3900, actual_distance_km=6.5, actual_avg_hr=150),
         watch_walk_row(sub, day="2026-07-13", workout_id="jul-walk", coros_activity_id="act-3",
-                       actual_duration_s=930),  # saved before start times
+                       actual_duration_seconds=930),  # saved before start times
         workout_row(sub, plan_id, day="2026-08-05", workout_id="planned"),
         workout_row(sub, plan_id, day="2026-08-04", status="missed", workout_id="missed"),
-        workout_row(stranger, None, day="2026-08-02", status="done", workout_id="theirs", coros_activity_id="act-9",
-                    actual_started_at="2026-08-02T07:00:00+10:00", actual_duration_s=1800,
+        workout_row(stranger, None, day="2026-08-02", status="completed", workout_id="theirs", coros_activity_id="act-9",
+                    actual_started_at="2026-08-02T07:00:00+10:00", actual_duration_seconds=1800,
                     actual_distance_km=4.0, actual_avg_hr=140),
         feedback_row(sub, "aug-easy", "easy"),
         feedback_row(sub, "jul-long", "hard"),
@@ -224,15 +224,15 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
 
 
 def test_activities_label_a_watch_walk_as_a_walk_out_of_the_totals_and_a_done_walk_run_session_as_a_run(backend_db):
-    # A walk saved from the watch shows in her units but isn't running; a walk-run plan session (type 'walk') is.
+    # A walk saved from the watch shows in her units but isn't running; a walk-run plan session is.
     database = backend_db[0]
     sub, plan_id = seed_user_with_plan(database)
     database.batch([
-        workout_row(sub, plan_id, day="2026-08-04", status="done", workout_id="walk-run", title="Walk-run",
-                    type="walk", coros_activity_id="act-1", actual_started_at="2026-08-04T06:00:00+10:00",
-                    actual_duration_s=1800, actual_distance_km=3.0, actual_avg_hr=135),
+        workout_row(sub, plan_id, day="2026-08-04", status="completed", workout_id="walk-run", title="Walk-run",
+                    session_type="walk_run", coros_activity_id="act-1", actual_started_at="2026-08-04T06:00:00+10:00",
+                    actual_duration_seconds=1800, actual_distance_km=3.0, actual_avg_hr=135),
         watch_walk_row(sub, day="2026-08-05", workout_id="watch-walk", coros_activity_id="act-2",
-                       actual_started_at="2026-08-05T17:30:00+10:00", actual_duration_s=2400,
+                       actual_started_at="2026-08-05T17:30:00+10:00", actual_duration_seconds=2400,
                        actual_distance_km=4.0, actual_avg_hr=110),
     ])
 
@@ -284,8 +284,8 @@ def test_activity_times_paces_and_months_are_right_at_their_boundaries(backend_d
          ("Wed 30 Dec · 6:00pm", "0.00 km", "10:00", "–", "120")),
     ]
     database.batch([user_row(sub)] + [
-        workout_row(sub, None, day=started[:10], status="done", workout_id=wid, coros_activity_id=f"act-{wid}",
-                    actual_started_at=started, actual_duration_s=seconds, actual_distance_km=km, actual_avg_hr=hr)
+        workout_row(sub, None, day=started[:10], status="completed", workout_id=wid, coros_activity_id=f"act-{wid}",
+                    actual_started_at=started, actual_duration_seconds=seconds, actual_distance_km=km, actual_avg_hr=hr)
         for wid, started, seconds, km, hr, _ in rows
     ])
 
@@ -309,8 +309,8 @@ def test_a_runs_page_shows_its_saved_per_km_splits_with_a_short_last_split_marke
     saved_splits = [{"km": 1.0, "seconds": 620}, {"km": 1.0, "seconds": 650}, {"km": 0.04, "seconds": 24}]
     database.batch([
         user_row(sub),
-        workout_row(sub, None, day="2026-07-15", status="done", workout_id="split-run", coros_activity_id="act-1",
-                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_s=1294,
+        workout_row(sub, None, day="2026-07-15", status="completed", workout_id="split-run", coros_activity_id="act-1",
+                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_seconds=1294,
                     actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(saved_splits)),
     ])
 
@@ -339,14 +339,14 @@ def test_with_units_set_to_miles_activities_show_miles_and_a_runs_page_is_re_cut
     database.batch([
         user_row(sub),
         ("UPDATE users SET units = 'mi' WHERE id = ?", (sub,)),
-        workout_row(sub, None, day="2026-07-15", status="done", workout_id="long", coros_activity_id="act-1",
-                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_s=1294,
+        workout_row(sub, None, day="2026-07-15", status="completed", workout_id="long", coros_activity_id="act-1",
+                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_seconds=1294,
                     actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(long_splits)),
-        workout_row(sub, None, day="2026-07-14", status="done", workout_id="short", coros_activity_id="act-2",
-                    actual_started_at="2026-07-14T18:12:00+10:00", actual_duration_s=750,
+        workout_row(sub, None, day="2026-07-14", status="completed", workout_id="short", coros_activity_id="act-2",
+                    actual_started_at="2026-07-14T18:12:00+10:00", actual_duration_seconds=750,
                     actual_distance_km=1.2, actual_avg_hr=138, actual_splits_json=json.dumps(short_splits)),
-        workout_row(sub, None, day="2026-07-13", status="done", workout_id="no-splits", coros_activity_id="act-3",
-                    actual_started_at="2026-07-13T18:12:00+10:00", actual_duration_s=600,
+        workout_row(sub, None, day="2026-07-13", status="completed", workout_id="no-splits", coros_activity_id="act-3",
+                    actual_started_at="2026-07-13T18:12:00+10:00", actual_duration_seconds=600,
                     actual_distance_km=1.0, actual_avg_hr=130),
     ])
 
@@ -384,8 +384,8 @@ def test_activities_follow_the_units_saved_through_patch_me_and_switching_back_r
     database.batch([user_row(stranger)])
     splits = [{"km": 1.0, "seconds": 620}, {"km": 1.0, "seconds": 650}, {"km": 0.04, "seconds": 24}]
     database.batch([
-        workout_row(user, None, day="2026-07-15", status="done", workout_id=f"run-{user}", coros_activity_id=f"a-{user}",
-                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_s=1294,
+        workout_row(user, None, day="2026-07-15", status="completed", workout_id=f"run-{user}", coros_activity_id=f"a-{user}",
+                    actual_started_at="2026-07-15T18:12:00+10:00", actual_duration_seconds=1294,
                     actual_distance_km=2.04, actual_avg_hr=142, actual_splits_json=json.dumps(splits))
         for user in (sub, stranger)
     ])
@@ -424,8 +424,8 @@ def test_a_mile_split_near_a_whole_mile_never_reads_dot_zero_zero_or_one_point_z
     database.batch([
         user_row(sub),
         ("UPDATE users SET units = 'mi' WHERE id = ?", (sub,)),
-        workout_row(sub, None, day="2026-07-15", status="done", workout_id="run", coros_activity_id="act-1",
-                    actual_duration_s=round(sum(saved_km) * 600), actual_distance_km=sum(saved_km),
+        workout_row(sub, None, day="2026-07-15", status="completed", workout_id="run", coros_activity_id="act-1",
+                    actual_duration_seconds=round(sum(saved_km) * 600), actual_distance_km=sum(saved_km),
                     actual_splits_json=json.dumps(splits)),
     ])
 
@@ -501,17 +501,17 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
         [
             plan_row(plan_id, sub),
             adjustment_row(adjustment_id, sub, plan_id),
-            workout_row(sub, plan_id, day="2026-11-23", workout_id=done_id, status="done", planned_duration_s=1800,
-                        actual_duration_s=1800, actual_distance_km=2.5),
-            workout_row(sub, plan_id, day="2026-11-24", status="missed", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-25", status="replaced", planned_duration_s=3600),
+            workout_row(sub, plan_id, day="2026-11-23", workout_id=done_id, status="completed", planned_duration_seconds=1800,
+                        actual_duration_seconds=1800, actual_distance_km=2.5),
+            workout_row(sub, plan_id, day="2026-11-24", status="missed", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-25", status="replaced", planned_duration_seconds=3600),
             workout_row(sub, plan_id, day="2026-11-25", workout_id=easy_id, title="Easy run",
-                        session_type="easy_run", planned_duration_s=2400,
+                        session_type="easy_run", planned_duration_seconds=2400,
                         why_today="Easy aerobic minutes to build your base."),
             # Moved here by an adjustment: no why_today of its own, so the adjustment's reason is shown.
             workout_row(sub, plan_id, day="2026-11-27", workout_id=tempo_id, title="Tempo run",
-                        session_type="tempo", planned_duration_s=1500, adjustment_id=adjustment_id),
-            workout_row(sub, plan_id, day="2026-11-28", status="skipped", planned_duration_s=1200),
+                        session_type="tempo", planned_duration_seconds=1500, adjustment_id=adjustment_id),
+            workout_row(sub, plan_id, day="2026-11-28", status="skipped", planned_duration_seconds=1200),
         ]
     )
     # Replaced rows are left out; done, missed, planned and skipped runs all count in the week.
@@ -589,12 +589,12 @@ def test_today_counts_only_her_plans_runs_and_shows_a_planned_run_over_a_missed_
         [
             user_row("someone-else"),
             plan_row(other_plan, "someone-else"),
-            workout_row("someone-else", other_plan, day="2026-11-26", planned_duration_s=600),
-            workout_row("someone-else", other_plan, day="2026-11-23", status="done", actual_duration_s=600),
+            workout_row("someone-else", other_plan, day="2026-11-26", planned_duration_seconds=600),
+            workout_row("someone-else", other_plan, day="2026-11-23", status="completed", actual_duration_seconds=600),
             plan_row(plan_id, sub),
-            workout_row(sub, None, day="2026-11-23", status="done", title="Run", actual_duration_s=900),
+            workout_row(sub, None, day="2026-11-23", status="completed", title="Run", actual_duration_seconds=900),
             # Wed 25 Nov (today): the missed run was moved on to a fresh planned row the same day.
-            workout_row(sub, plan_id, day="2026-11-25", status="missed", title="Old run", planned_duration_s=600),
+            workout_row(sub, plan_id, day="2026-11-25", status="missed", title="Old run", planned_duration_seconds=600),
             workout_row(sub, plan_id, day="2026-11-25", workout_id=planned_id, title="Easy run",
                         steps_json='[{"duration_minutes": 20}, {"repeat": 2, "steps": [{"duration_minutes": 5}]}]'),
         ]
@@ -619,11 +619,11 @@ def test_today_with_a_run_done_today_is_completed_with_the_distance_time_and_pac
     database.batch(
         [
             plan_row(plan_id, sub),
-            workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
-                        planned_duration_s=1800, actual_duration_s=1530, actual_distance_km=2.55),
+            workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="completed",
+                        planned_duration_seconds=1800, actual_duration_seconds=1530, actual_distance_km=2.55),
             # Done without actuals saved: counts as done, adds no minutes.
-            workout_row(sub, plan_id, day="2026-11-24", status="done", planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-24", status="completed", planned_duration_seconds=1200),
         ]
     )
 
@@ -656,10 +656,10 @@ def test_today_completed_carries_the_coachs_line_in_her_units_with_her_rating_an
         [
             ("UPDATE users SET units = 'mi' WHERE id = ?", (sub,)),
             plan_row(plan_id, sub),
-            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
-                        planned_duration_s=1800, actual_duration_s=1530, actual_distance_km=2.55),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="completed",
+                        planned_duration_seconds=1800, actual_duration_seconds=1530, actual_distance_km=2.55),
             feedback_row(sub, done_id, "easy", note="left knee a bit sore"),
-            workout_row(sub, plan_id, day="2026-11-27", title="Long run", planned_duration_s=3000),
+            workout_row(sub, plan_id, day="2026-11-27", title="Long run", planned_duration_seconds=3000),
         ]
     )
     planned_before = planned_dates(database, plan_id)
@@ -699,11 +699,11 @@ def test_today_completed_line_names_the_next_live_session_and_follows_a_changed_
     database.batch(
         [
             plan_row(plan_id, sub),
-            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="done",
-                        planned_duration_s=1800, actual_duration_s=1800, actual_distance_km=3.0),
+            workout_row(sub, plan_id, day="2026-11-25", workout_id=done_id, status="completed",
+                        planned_duration_seconds=1800, actual_duration_seconds=1800, actual_distance_km=3.0),
             workout_row(sub, plan_id, day="2026-11-26", status="replaced", title="Tempo run"),
-            workout_row(sub, plan_id, day="2026-11-27", title="Long run", type="long",
-                        planned_duration_s=2400),
+            workout_row(sub, plan_id, day="2026-11-27", title="Long run", session_type="long_easy_run",
+                        planned_duration_seconds=2400),
         ]
     )
 
@@ -744,16 +744,16 @@ def test_today_with_a_paused_plan_shows_where_she_left_off_with_her_streak_of_ru
         [
             plan_row(plan_id, sub, status="paused"),
             ("UPDATE plans SET paused_on = '2026-11-20' WHERE id = ?", (plan_id,)),
-            workout_row(sub, plan_id, day="2026-11-16", status="done", actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-16", status="completed", actual_duration_seconds=1800),
             # A missed run ends the streak before it.
-            workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-18", status="done", actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-18", status="completed", actual_duration_seconds=1800),
             # A replaced row isn't a run: it neither counts nor breaks the streak.
-            workout_row(sub, plan_id, day="2026-11-19", status="replaced", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-19", status="done", actual_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-19", status="replaced", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-19", status="completed", actual_duration_seconds=1800),
             # The runs left once the plan resumes.
-            workout_row(sub, plan_id, day="2026-11-23", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-25", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-23", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-25", planned_duration_seconds=1800),
         ]
     )
 
@@ -781,11 +781,11 @@ def test_today_paused_after_the_pause_command_agrees_on_the_week_and_runs_done_a
     database.batch(
         [
             plan_row(plan_id, sub),
-            workout_row(sub, plan_id, day="2026-11-16", status="done", actual_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-18", status="done", actual_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-24", status="done", actual_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-26", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-28", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-16", status="completed", actual_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-18", status="completed", actual_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-24", status="completed", actual_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-26", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-28", planned_duration_seconds=1800),
         ]
     )
     left_off = pause_plan(database, sub, date(2026, 11, 24)).left_off
@@ -812,12 +812,14 @@ def test_today_paused_streak_counts_done_runs_in_a_row_before_today(backend_db, 
     cases = [
         # (case, [(day, status)], expected streak)
         ("nothing done", [("2026-11-16", "planned")], 0),
-        ("a skipped run ends it", [("2026-11-16", "done"), ("2026-11-17", "skipped"),
-                                   ("2026-11-18", "done")], 1),
-        ("the newest run missed", [("2026-11-16", "done"), ("2026-11-18", "done"), ("2026-11-20", "missed")], 0),
+        ("a skipped run ends it", [("2026-11-16", "completed"), ("2026-11-17", "skipped"),
+                                   ("2026-11-18", "completed")], 1),
+        ("the newest run missed", [("2026-11-16", "completed"), ("2026-11-18", "completed"),
+                                   ("2026-11-20", "missed")], 0),
         ("planned runs while paused are passed over",
-         [("2026-11-16", "done"), ("2026-11-18", "done"), ("2026-11-21", "planned"), ("2026-11-23", "planned")], 2),
-        ("today and later rows don't count", [("2026-11-18", "done"), ("2026-11-25", "done"),
+         [("2026-11-16", "completed"), ("2026-11-18", "completed"), ("2026-11-21", "planned"),
+          ("2026-11-23", "planned")], 2),
+        ("today and later rows don't count", [("2026-11-18", "completed"), ("2026-11-25", "completed"),
                                               ("2026-11-26", "missed")], 1),
     ]
     for case, runs, streak in cases:
@@ -826,7 +828,7 @@ def test_today_paused_streak_counts_done_runs_in_a_row_before_today(backend_db, 
         database.execute("DELETE FROM plans")
         database.batch(
             [plan_row(plan_id, sub, status="paused")]
-            + [workout_row(sub, plan_id, day=day, status=status, planned_duration_s=1800) for day, status in runs]
+            + [workout_row(sub, plan_id, day=day, status=status, planned_duration_seconds=1800) for day, status in runs]
         )
 
         assert _today(database, sub)["paused"]["streak"] == streak, case
@@ -839,7 +841,7 @@ def test_today_completed_without_a_recorded_duration_has_no_pace(backend_db, mon
     plan_id = new_id()
     database.batch(
         [plan_row(plan_id, sub),
-         workout_row(sub, plan_id, day="2026-11-25", status="done", planned_duration_s=1800, actual_distance_km=3.0)]
+         workout_row(sub, plan_id, day="2026-11-25", status="completed", planned_duration_seconds=1800, actual_distance_km=3.0)]
     )
 
     body = _today(database, sub)
@@ -878,7 +880,7 @@ def test_today_gives_todays_run_its_watch_steps_as_blocks_with_heart_rate_bands(
         workout_row(sub, None, day="2026-11-26", title="Added run", session_type="easy_run",
                     steps_json=json.dumps(easy_distance_steps(2.5, JAS_BANDS)), planned_distance_km=2.5),
         workout_row(sub, plan_id, day="2026-11-27", session_type="easy_run", steps_json="not json",
-                    planned_duration_s=1800),
+                    planned_duration_seconds=1800),
     ])
 
     cases = [
@@ -915,13 +917,13 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
         workout_row(sub, plan_id, day="2026-12-02", workout_id="run-to-open", title="Easy run",
                     session_type="easy_run", steps_json=json.dumps(coros_steps(_WALK_RUN, JAS_BANDS)),
                     planned_distance_km=2.0),
-        workout_row(sub, plan_id, day="2026-11-25", workout_id="done-today", status="done", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-11-24", workout_id="past-planned", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="done-today", status="completed", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-11-24", workout_id="past-planned", planned_duration_seconds=1800),
         workout_row(sub, plan_id, day="2026-11-27", workout_id="skipped", status="skipped", skip_reason="too-busy",
-                    planned_duration_s=1200),
+                    planned_duration_seconds=1200),
         workout_row(sub, plan_id, day="2026-11-29", workout_id="replaced", status="replaced"),
-        workout_row(sub, None, day="2026-11-23", workout_id="ad-hoc", status="done", actual_duration_s=900),
-        workout_row("someone-else", stranger_plan, day="2026-11-26", workout_id="theirs", planned_duration_s=600),
+        workout_row(sub, None, day="2026-11-23", workout_id="ad-hoc", status="completed", actual_duration_seconds=900),
+        workout_row("someone-else", stranger_plan, day="2026-11-26", workout_id="theirs", planned_duration_seconds=600),
     ])
 
     response = _workout(database, sub, "run-to-open")
@@ -969,8 +971,8 @@ def test_workout_detail_says_a_synced_run_stays_on_the_watch_today_and_tomorrow_
     synced = "Cadence · Easy run · 30 min"
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800, coros_name=synced),
-        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800,
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_seconds=1800, coros_name=synced),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_seconds=1800,
                     coros_name=synced),
     ])
 
@@ -994,7 +996,7 @@ def test_workout_detail_says_a_synced_run_stays_on_the_watch_today_and_tomorrow_
     # From 22:00 (Wed 22:30 Melbourne) tonight's sync has run: tomorrow's synced run, planned or added, stays too.
     database.execute(
         *workout_row(sub, None, day="2026-11-26", workout_id="added-tomorrow", title="Added run",
-                     planned_duration_s=1800, coros_name="Cadence · Added run · 30 min"))
+                     planned_duration_seconds=1800, coros_name="Cadence · Added run · 30 min"))
     monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 11, 25, 11, 30, tzinfo=timezone.utc)))
     assert (on_watch_today("tomorrow"), on_watch_today("added-tomorrow")) == (True, True)
 
@@ -1017,12 +1019,12 @@ def test_she_can_skip_a_planned_run_with_a_reason_and_a_retry_is_safe_but_other_
         user_row("someone-else"),
         plan_row(stranger_plan, "someone-else"),
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-11-24", workout_id="past", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-11-23", workout_id="done", status="done", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-11-22", workout_id="missed", status="missed", planned_duration_s=1800),
-        workout_row("someone-else", stranger_plan, day="2026-11-25", workout_id="theirs", planned_duration_s=600),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-11-24", workout_id="past", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-11-23", workout_id="done", status="completed", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-11-22", workout_id="missed", status="missed", planned_duration_seconds=1800),
+        workout_row("someone-else", stranger_plan, day="2026-11-25", workout_id="theirs", planned_duration_seconds=600),
     ])
     jas = _claims(sub)
 
@@ -1075,7 +1077,7 @@ def test_a_skip_racing_the_nightly_job_saving_the_run_missed_is_refused_and_keep
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="today", planned_duration_seconds=1800),
     ])
 
     def nightly_saves_missed_first(row, today):
@@ -1100,11 +1102,11 @@ def test_a_skip_of_a_replaced_unplanned_or_finished_plan_run_or_with_no_body_is_
     database.batch([
         plan_row(plan_id, sub),
         plan_row(finished, sub, status="finished"),
-        workout_row(sub, plan_id, day="2026-11-26", workout_id="replaced", status="replaced", planned_duration_s=600),
-        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="replaced", status="replaced", planned_duration_seconds=600),
+        workout_row(sub, plan_id, day="2026-11-26", workout_id="tomorrow", planned_duration_seconds=1800),
         # A stray run the nightly check saved as a done one-off (a planned run she added can be skipped).
-        workout_row(sub, None, day="2026-11-24", workout_id="ad-hoc", status="done", actual_duration_s=1200),
-        workout_row(sub, finished, day="2026-11-28", workout_id="finished", planned_duration_s=1200),
+        workout_row(sub, None, day="2026-11-24", workout_id="ad-hoc", status="completed", actual_duration_seconds=1200),
+        workout_row(sub, finished, day="2026-11-28", workout_id="finished", planned_duration_seconds=1200),
     ])
     jas = _claims(sub)
     seeded = ("replaced", "tomorrow", "ad-hoc", "finished")
@@ -1384,18 +1386,18 @@ def test_the_plan_reply_shows_every_day_of_the_plan_with_its_status_and_the_whol
             plan_row(plan_id, sub, weeks_total=2),
             plan_week_row(plan_id, 1, title="Ease back in", phase="walk_run"),
             plan_week_row(plan_id, 2, phase="build"),
-            workout_row(sub, plan_id, day="2026-11-16", status="done", title="Walk-run", planned_duration_s=1500,
-                        actual_duration_s=1500, actual_distance_km=2.1, coros_activity_id="a-16"),
-            workout_row(sub, plan_id, day="2026-11-16", status="replaced", title="Old run", planned_duration_s=900),
-            workout_row(sub, plan_id, day="2026-11-17", status="missed", type="walk", title="Brisk walk",
-                        planned_duration_s=1200),
-            workout_row(sub, plan_id, day="2026-11-18", title="Walk-run", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-20", status="replaced", title="Moved run", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-21", type="long", title="Long walk-run",
-                        planned_duration_s=2400),
-            workout_row(sub, plan_id, day="2026-11-23", title="Easy run", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-26", title="Easy run", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-29", type="long", title="Long run", planned_duration_s=2700),
+            workout_row(sub, plan_id, day="2026-11-16", status="completed", title="Walk-run", planned_duration_seconds=1500,
+                        actual_duration_seconds=1500, actual_distance_km=2.1, coros_activity_id="a-16"),
+            workout_row(sub, plan_id, day="2026-11-16", status="replaced", title="Old run", planned_duration_seconds=900),
+            workout_row(sub, plan_id, day="2026-11-17", status="missed", session_type="walk_run", title="Brisk walk",
+                        planned_duration_seconds=1200),
+            workout_row(sub, plan_id, day="2026-11-18", title="Walk-run", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-20", status="replaced", title="Moved run", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-21", session_type="long_easy_run", title="Long walk-run",
+                        planned_duration_seconds=2400),
+            workout_row(sub, plan_id, day="2026-11-23", title="Easy run", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-26", title="Easy run", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-29", session_type="long_easy_run", title="Long run", planned_duration_seconds=2700),
         ]
     )
 
@@ -1467,20 +1469,20 @@ def _plan_strip(database, sub):
     pytest.param(
         lambda sub, plan_id: [
             # Last week: only a done run outside the plan.
-            workout_row(sub, None, day="2026-11-19", status="done", title="Run", actual_duration_s=900),
-            workout_row(sub, plan_id, day="2026-11-23", status="done", planned_duration_s=1800,
-                        actual_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-24", status="missed", planned_duration_s=1800),
+            workout_row(sub, None, day="2026-11-19", status="completed", title="Run", actual_duration_seconds=900),
+            workout_row(sub, plan_id, day="2026-11-23", status="completed", planned_duration_seconds=1800,
+                        actual_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-24", status="missed", planned_duration_seconds=1800),
             strength_workout_row(sub, plan_id, day="2026-11-24", status="skipped"),
             # Two plan runs on today's date: one missed (moved on), one done.
-            workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_s=1200),
-            workout_row(sub, plan_id, day="2026-11-25", status="done", planned_duration_s=1200,
-                        actual_duration_s=1200),
-            workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-25", status="missed", planned_duration_seconds=1200),
+            workout_row(sub, plan_id, day="2026-11-25", status="completed", planned_duration_seconds=1200,
+                        actual_duration_seconds=1200),
+            workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_seconds=1800),
             strength_workout_row(sub, plan_id, day="2026-11-27"),  # strength only
-            workout_row(sub, None, day="2026-11-28", title="Added run", planned_duration_s=1500),  # added run
+            workout_row(sub, None, day="2026-11-28", title="Added run", planned_duration_seconds=1500),  # added run
             # Sun 29 Nov: rest. Next week: one plan run on Tuesday.
-            workout_row(sub, plan_id, day="2026-12-01", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-12-01", planned_duration_seconds=1800),
         ],
         {"2026-11-19": ("done", "run"), "2026-11-23": ("done", "run"), "2026-11-25": ("done", "run"),
          "2026-11-27": ("scheduled", "strength"), "2026-11-28": ("scheduled", "run"),
@@ -1490,11 +1492,11 @@ def _plan_strip(database, sub):
     ),
     pytest.param(
         lambda sub, plan_id: [
-            strength_workout_row(sub, plan_id, day="2026-11-23", status="done"),  # done strength only
-            workout_row(sub, None, day="2026-11-24", status="done", title="Run", actual_duration_s=900),  # one-off
-            workout_row(sub, plan_id, day="2026-11-25", planned_duration_s=1800),
+            strength_workout_row(sub, plan_id, day="2026-11-23", status="completed"),  # done strength only
+            workout_row(sub, None, day="2026-11-24", status="completed", title="Run", actual_duration_seconds=900),  # one-off
+            workout_row(sub, plan_id, day="2026-11-25", planned_duration_seconds=1800),
             # A skipped run gives no dot, so the day's planned strength decides it.
-            workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-26", status="skipped", planned_duration_seconds=1800),
             strength_workout_row(sub, plan_id, day="2026-11-26", focus="upper_core", title="Upper body and core"),
         ],
         {"2026-11-23": ("done", "strength"), "2026-11-24": ("done", "run"), "2026-11-25": ("today", "run"),
@@ -1528,9 +1530,9 @@ def test_the_plan_reply_keeps_a_skipped_run_skipped_and_a_missed_run_missed(back
         [
             user_row(sub),
             plan_row(plan_id, sub, weeks_total=1),
-            workout_row(sub, plan_id, day="2026-11-16", status="missed", title="Easy run", planned_duration_s=1800),
+            workout_row(sub, plan_id, day="2026-11-16", status="missed", title="Easy run", planned_duration_seconds=1800),
             workout_row(sub, plan_id, day="2026-11-17", status="skipped", skip_reason="too-busy", title="Easy run",
-                        planned_duration_s=1800),
+                        planned_duration_seconds=1800),
         ]
     )
 
@@ -1550,12 +1552,12 @@ def test_a_resumed_plan_that_runs_past_its_planned_weeks_shows_every_moved_run_i
         [
             plan_week_row(plan_id, 1, title="Ease back in"),
             plan_week_row(plan_id, 2, title="Build the base"),
-            workout_row(sub, plan_id, day="2026-11-16", status="done", planned_duration_s=1500, actual_duration_s=1500),
-            workout_row(sub, plan_id, day="2026-11-18", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-23", status="replaced", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-29", status="replaced", planned_duration_s=2700),
-            workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-12-09", planned_duration_s=2700, workout_id=(last_run := new_id())),
+            workout_row(sub, plan_id, day="2026-11-16", status="completed", planned_duration_seconds=1500, actual_duration_seconds=1500),
+            workout_row(sub, plan_id, day="2026-11-18", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-23", status="replaced", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-29", status="replaced", planned_duration_seconds=2700),
+            workout_row(sub, plan_id, day="2026-12-03", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-12-09", planned_duration_seconds=2700, workout_id=(last_run := new_id())),
         ]
     )
 
@@ -1584,9 +1586,9 @@ def test_plan_and_today_show_the_goal_date_and_the_plan_says_when_her_runs_go_pa
     sub, plan_id = seed_user_with_plan(database, weeks_total=2, target_date="2026-11-29")
     late_run = new_id()
     database.batch([
-        workout_row(sub, plan_id, day="2026-11-18", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-11-26", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800, status="replaced", workout_id=late_run),
+        workout_row(sub, plan_id, day="2026-11-18", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-11-26", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-12-03", planned_duration_seconds=1800, status="replaced", workout_id=late_run),
     ])
 
     plan = _plan(database, sub)
@@ -1613,10 +1615,10 @@ def test_the_plan_reply_clamps_the_current_week_and_weeks_done_to_the_plans_span
     database.batch(
         [
             plan_week_row(plan_id, 3, title="Stray week"),
-            workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_s=1800),
-            workout_row(sub, plan_id, day="2026-11-17", status="done", planned_duration_s=1800,
-                        actual_duration_s=1740, actual_distance_km=2.6),
-            workout_row(sub, plan_id, day="2026-12-02", planned_duration_s=1800),  # week 3, after a resume
+            workout_row(sub, plan_id, day="2026-11-17", status="missed", planned_duration_seconds=1800),
+            workout_row(sub, plan_id, day="2026-11-17", status="completed", planned_duration_seconds=1800,
+                        actual_duration_seconds=1740, actual_distance_km=2.6),
+            workout_row(sub, plan_id, day="2026-12-02", planned_duration_seconds=1800),  # week 3, after a resume
         ]
     )
 
@@ -1662,9 +1664,9 @@ def test_she_can_pause_the_real_plan_and_resume_it_from_tomorrow_or_after_10pm_f
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-30", status="done", actual_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-12-01", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-30", status="completed", actual_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-12-01", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-12-03", planned_duration_seconds=1800),
     ])
 
     # Nothing to resume yet, and a bad pause request changes nothing.
@@ -1733,8 +1735,8 @@ def test_an_app_resume_that_loses_the_race_to_the_nightly_resume_is_refused_and_
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub, status="paused", paused_on="2026-11-28", paused_until="2026-12-01"),
-        workout_row(sub, plan_id, day="2026-11-29", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-12-03", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-29", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-12-03", planned_duration_seconds=1800),
     ])
     freeze_plan_read(database, monkeypatch, plan_id)
     plan_pause.resume_plan(database, sub, date(2026, 12, 1), date(2026, 12, 2))  # the nightly resume wins
@@ -1779,15 +1781,15 @@ def test_saving_how_her_done_run_felt_stores_it_once_shows_her_next_run_and_tags
         [
             user_row(stranger),
             plan_row(plan_id, sub),
-            workout_row(sub, plan_id, day="2026-11-25", status="done", workout_id="done-today",
-                        coros_activity_id="act-1", actual_duration_s=1800, actual_distance_km=2.5),
+            workout_row(sub, plan_id, day="2026-11-25", status="completed", workout_id="done-today",
+                        coros_activity_id="act-1", actual_duration_seconds=1800, actual_distance_km=2.5),
             workout_row(sub, plan_id, day="2026-11-24", status="missed", workout_id="missed"),
-            workout_row(sub, plan_id, day="2026-11-26", status="replaced", planned_duration_s=3600),
-            workout_row(sub, None, day="2026-11-26", workout_id="no-plan", planned_duration_s=1200),
+            workout_row(sub, plan_id, day="2026-11-26", status="replaced", planned_duration_seconds=3600),
+            workout_row(sub, None, day="2026-11-26", workout_id="no-plan", planned_duration_seconds=1200),
             workout_row(sub, plan_id, day="2026-11-27", workout_id="friday", title="Tempo run",
-                        planned_duration_s=1500),
-            workout_row(sub, plan_id, day="2026-11-28", title="Long run", planned_duration_s=2400),
-            workout_row(stranger, None, day="2026-11-25", status="done", workout_id="theirs",
+                        planned_duration_seconds=1500),
+            workout_row(sub, plan_id, day="2026-11-28", title="Long run", planned_duration_seconds=2400),
+            workout_row(stranger, None, day="2026-11-25", status="completed", workout_id="theirs",
                         coros_activity_id="act-9"),
         ]
     )
@@ -1846,7 +1848,7 @@ def _live_runs(database, plan_id):
     """The plan's planned and done runs as {date: (id, title, status, adjustment_id)}."""
     rows = database.execute(
         "SELECT id, scheduled_date, title, status, adjustment_id FROM workouts"
-        " WHERE plan_id = ? AND status IN ('planned', 'done')", (plan_id,))
+        " WHERE plan_id = ? AND status IN ('planned', 'completed')", (plan_id,))
     return {r["scheduled_date"]: (r["id"], r["title"], r["status"], r["adjustment_id"]) for r in rows}
 
 
@@ -1867,14 +1869,14 @@ def test_she_can_move_or_swap_a_planned_run_within_its_week_from_the_earliest_mo
     synced = "Cadence · Easy run · 30 min"
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-30", workout_id="mon", status="done", session_type="easy_run",
-                    planned_duration_s=1800, actual_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-30", workout_id="mon", status="completed", session_type="easy_run",
+                    planned_duration_seconds=1800, actual_duration_seconds=1800),
         workout_row(sub, plan_id, day="2026-12-01", workout_id="tue", title="Easy run", session_type="easy_run",
-                    planned_duration_s=1800, coros_name=synced),
+                    planned_duration_seconds=1800, coros_name=synced),
         workout_row(sub, plan_id, day="2026-12-03", workout_id="thu", title="Easy run", session_type="easy_run",
-                    planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-12-05", workout_id="sat", type="long", title="Long run",
-                    session_type="long_easy_run", planned_duration_s=2700),
+                    planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-12-05", workout_id="sat", title="Long run",
+                    session_type="long_easy_run", planned_duration_seconds=2700),
     ])
 
     # A move to a rest day: the old row is replaced by a planned copy on the new date, under one app adjustment.
@@ -1970,7 +1972,7 @@ def test_a_move_whose_run_the_nightly_check_saves_meanwhile_saves_nothing_and_a_
         before = saved()
 
         def batch_after_the_nightly_save(statements, flipped=flipped):
-            real_batch([("UPDATE workouts SET status = 'done' WHERE id = ?", (flipped,))])
+            real_batch([("UPDATE workouts SET status = 'completed' WHERE id = ?", (flipped,))])
             real_batch(statements)
 
         monkeypatch.setattr(database, "batch", batch_after_the_nightly_save)
@@ -2099,9 +2101,9 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
     leg_workout = sample_strength_workout()
     database.batch([
         plan_row(plan_id, sub, strength_days_per_week=2),
-        workout_row(sub, plan_id, day="2026-11-23", workout_id="mon", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-23", workout_id="mon", planned_duration_seconds=1800),
         strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="legs-today",
-                             plan_json=json.dumps(leg_workout)),
+                             steps_json=json.dumps(leg_workout)),
         strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="upper-fri", focus="upper_core",
                              title="Upper body and core"),
     ])
@@ -2127,7 +2129,7 @@ def test_plan_and_today_show_a_strength_days_title_and_exercises_and_she_can_ski
 
     # Skipping works like a run's skip: saved with its reason, Plan shows it skipped and Today no longer shows it.
     assert _skip(database, "legs-today", {"reason": "too-busy"}, _claims(sub)).status == 200
-    [row] = database.execute("SELECT status FROM strength_workouts WHERE id = 'legs-today'")
+    [row] = database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = 'legs-today'")
     assert row["status"] == "skipped"
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "skipped"
     today = _today(database, sub)
@@ -2143,12 +2145,12 @@ def test_a_strength_day_opens_with_its_exercises_and_says_what_she_can_still_do(
     leg_workout = sample_strength_workout()
     database.batch([
         plan_row(plan_id, sub, strength_days_per_week=2),
-        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="today", plan_json=json.dumps(leg_workout),
+        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="today", steps_json=json.dumps(leg_workout),
                              session_minutes=45),
         strength_workout_row(sub, plan_id, day="2026-11-24", strength_id="yesterday"),
         strength_workout_row(sub, plan_id, day="2026-11-17", strength_id="too-old"),
         strength_workout_row(sub, plan_id, day="2026-12-02", strength_id="next-week"),
-        strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="done", status="done"),
+        strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="done", status="completed"),
         strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="skipped", status="skipped"),
         strength_workout_row(sub, plan_id, day="2026-11-28", strength_id="replaced", status="replaced"),
         user_row("someone-else"),
@@ -2191,7 +2193,7 @@ def _mark_done(database, sub, workout_id):
 
 
 def _strength_status(database, strength_id):
-    [row] = database.execute("SELECT status FROM strength_workouts WHERE id = ?", (strength_id,))
+    [row] = database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = ?", (strength_id,))
     return row["status"]
 
 
@@ -2208,9 +2210,9 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
         user_row("someone-else"),
         plan_row(stranger_plan, "someone-else"),
         plan_row(plan_id, sub, strength_days_per_week=3),
-        workout_row(sub, plan_id, day="2026-11-25", workout_id="run-today", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-11-25", workout_id="run-today", planned_duration_seconds=1800),
         strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="legs-today",
-                             plan_json=json.dumps(sample_strength_workout())),
+                             steps_json=json.dumps(sample_strength_workout())),
         strength_workout_row(sub, plan_id, day="2026-11-20", strength_id="upper-last-week", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-11-17", strength_id="too-old"),
@@ -2225,14 +2227,15 @@ def test_she_can_mark_a_strength_day_done_today_or_in_the_past_week_and_other_da
     response = _mark_done(database, sub, "legs-today")
     assert response.status == 200
     assert (response.body["id"], response.body["status"]) == ("legs-today", "done")
-    assert _strength_status(database, "legs-today") == "done"
+    assert _strength_status(database, "legs-today") == "completed"
     today = _today(database, sub)
     assert today["strength"]["status"] == "done"
     assert today["strip"][2]["dot"] == "today"  # her run is still to do
     assert _reply_day(_plan(database, sub), "2026-11-25")["strength"]["status"] == "done"
 
     # The same tap again (a retry) is fine.
-    assert (_mark_done(database, sub, "legs-today").status, _strength_status(database, "legs-today")) == (200, "done")
+    assert (_mark_done(database, sub, "legs-today").status, _strength_status(database, "legs-today")) == (
+        200, "completed")
 
     # A day from the past week shows done on Plan; an unmarked older one stays greyed out as past.
     assert _mark_done(database, sub, "upper-last-week").status == 200
@@ -2277,7 +2280,7 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
     database.batch([
         plan_row(plan_id, sub, strength_days_per_week=1),
         workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", session_type="easy_run",
-                    planned_duration_s=1800),
+                    planned_duration_seconds=1800),
         strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="legs-fri"),
     ])
     before = _live_runs(database, plan_id)
@@ -2292,7 +2295,7 @@ def test_a_run_moved_next_to_a_saved_leg_strength_day_is_refused_and_saves_nothi
 
 
 def _strength_statuses(database):
-    return {r["id"]: r["status"] for r in database.execute("SELECT id, status FROM strength_workouts")}
+    return {r["id"]: r["status"] for r in database.execute("SELECT id, status FROM workouts WHERE type = 'strength'")}
 
 
 def test_only_her_planned_strength_day_from_today_on_an_active_plan_can_be_skipped_and_refusals_save_nothing(
@@ -2310,7 +2313,7 @@ def test_only_her_planned_strength_day_from_today_on_an_active_plan_can_be_skipp
         strength_workout_row(sub, plan_id, day="2026-11-29", strength_id="sun", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-11-24", strength_id="past"),
-        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="done", status="done"),
+        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="done", status="completed"),
         strength_workout_row(sub, plan_id, day="2026-11-26", strength_id="replaced", status="replaced"),
         strength_workout_row("someone-else", stranger_plan, day="2026-11-27", strength_id="theirs"),
     ])
@@ -2351,11 +2354,11 @@ def test_a_strength_day_done_between_the_read_and_the_save_refuses_a_skip_or_mar
     planned_row = strength_days.read_her_strength_day(database, sub, "legs-today")
     monkeypatch.setattr(strength_days, "read_her_strength_day", lambda *args: planned_row)
 
-    database.execute("UPDATE strength_workouts SET status = 'done' WHERE id = 'legs-today'")
+    database.execute("UPDATE workouts SET status = 'completed' WHERE type = 'strength' AND id = 'legs-today'")
     assert _skip(database, "legs-today", {"reason": "too-busy"}, _claims(sub)).status == 409
-    assert _strength_status(database, "legs-today") == "done"
+    assert _strength_status(database, "legs-today") == "completed"
 
-    database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE id = 'legs-today'")
+    database.execute("UPDATE workouts SET status = 'skipped' WHERE type = 'strength' AND id = 'legs-today'")
     assert _mark_done(database, sub, "legs-today").status == 409
     assert _strength_status(database, "legs-today") == "skipped"
 
@@ -2369,7 +2372,7 @@ def test_a_paused_plans_strength_days_are_on_hold_on_plan_and_off_today_and_a_do
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub, strength_days_per_week=2),
-        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="today", status="done"),
+        strength_workout_row(sub, plan_id, day="2026-11-25", strength_id="today", status="completed"),
         strength_workout_row(sub, plan_id, day="2026-11-27", strength_id="fri", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-11-23", strength_id="gone"),
@@ -2399,7 +2402,7 @@ def test_a_run_moved_onto_any_saved_strength_day_is_refused_but_a_skipped_leg_da
     database.batch([
         plan_row(plan_id, sub, strength_days_per_week=2),
         workout_row(sub, plan_id, day="2026-12-02", workout_id="wed", session_type="easy_run",
-                    planned_duration_s=1800),
+                    planned_duration_seconds=1800),
         strength_workout_row(sub, plan_id, day="2026-12-04", strength_id="upper-fri", focus="upper_core",
                              title="Upper body and core"),
         strength_workout_row(sub, plan_id, day="2026-12-06", strength_id="legs-sun", status="skipped"),
@@ -2441,14 +2444,14 @@ def test_she_can_add_a_timed_run_from_the_watchs_first_day_to_a_week_ahead_see_i
     database.batch([
         user_row("someone-else"),
         workout_row("someone-else", None, day="2026-12-04", workout_id=theirs, title="Their run",
-                    planned_duration_s=1200),
+                    planned_duration_seconds=1200),
         # A 2-week plan from Mon 30 Nov: Thu 3 Dec and Tue 8 Dec are rest days.
         plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
-        workout_row(sub, plan_id, day="2026-12-02", workout_id=plan_run, title="Easy run", planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-12-05", type="long", title="Long run", planned_duration_s=2700),
+        workout_row(sub, plan_id, day="2026-12-02", workout_id=plan_run, title="Easy run", planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-12-05", session_type="long_easy_run", title="Long run", planned_duration_seconds=2700),
         # A stray run she did on Mon 30 Nov, saved by the nightly check as a done one-off.
-        workout_row(sub, None, day="2026-11-30", workout_id=one_off, status="done", title="Outdoor run",
-                    coros_activity_id="act-1", actual_duration_s=1500, actual_distance_km=2.0),
+        workout_row(sub, None, day="2026-11-30", workout_id=one_off, status="completed", title="Outdoor run",
+                    coros_activity_id="act-1", actual_duration_seconds=1500, actual_distance_km=2.0),
     ])
     before = _plan(database, sub)
     assert before["earliestChangeDate"] == "2026-12-03"
@@ -2541,14 +2544,14 @@ def test_she_can_add_a_run_up_to_the_plans_last_day_which_moves_with_runs_a_resu
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc))
     plan_id = new_id()
     database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
-                    workout_row(sub, plan_id, day="2026-12-10", title="Easy run", planned_duration_s=1800)])
+                    workout_row(sub, plan_id, day="2026-12-10", title="Easy run", planned_duration_seconds=1800)])
     assert _plan(database, sub)["lastPlanDay"] == "2026-12-13"
     assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-14", "minutes": 30}).body == {
         "error": "can't add a run that day"}
     assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-13", "minutes": 30}).status == 200
 
     # A resume (or a check-in's restart weeks) moved a run into a third week: the plan now ends Sun 20 Dec.
-    database.batch([workout_row(sub, plan_id, day="2026-12-15", title="Easy run", planned_duration_s=1800)])
+    database.batch([workout_row(sub, plan_id, day="2026-12-15", title="Easy run", planned_duration_seconds=1800)])
     plan = _plan(database, sub)
     assert (plan["lastPlanDay"], plan["weeks"][-1]["days"][-1]["date"]) == ("2026-12-20", "2026-12-20")
     late_run = new_id()
@@ -2577,9 +2580,9 @@ def test_she_cant_add_a_run_before_a_new_plans_first_day_and_one_added_earlier_s
     plan_id, early_run = new_id(), new_id()
     database.batch([
         plan_row(plan_id, sub, start_date="2026-12-14", weeks_total=2),
-        workout_row(sub, plan_id, day="2026-12-15", title="Easy run", planned_duration_s=1800),
+        workout_row(sub, plan_id, day="2026-12-15", title="Easy run", planned_duration_seconds=1800),
         # Added before this rule, on a day before the plan's start.
-        workout_row(sub, None, day="2026-12-08", workout_id=early_run, title="Added run", planned_duration_s=1800),
+        workout_row(sub, None, day="2026-12-08", workout_id=early_run, title="Added run", planned_duration_seconds=1800),
     ])
     assert _plan(database, sub)["firstPlanDay"] == "2026-12-14"
     assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-10", "minutes": 30}).body == {
@@ -2605,10 +2608,10 @@ def test_a_plan_starting_mid_week_shows_a_short_first_week_and_keeps_runs_off_th
     database.batch([
         plan_row(plan_id, sub, start_date="2026-12-14", first_day="2026-12-16", weeks_total=2),
         workout_row(sub, plan_id, day="2026-12-17", workout_id="thu", title="Easy run", session_type="easy_run",
-                    planned_duration_s=1800),
-        workout_row(sub, plan_id, day="2026-12-19", workout_id="sat", type="long", title="Long run",
-                    session_type="long_easy_run", planned_duration_s=2700),
-        workout_row(sub, plan_id, day="2026-12-22", title="Easy run", planned_duration_s=1800),
+                    planned_duration_seconds=1800),
+        workout_row(sub, plan_id, day="2026-12-19", workout_id="sat", title="Long run",
+                    session_type="long_easy_run", planned_duration_seconds=2700),
+        workout_row(sub, plan_id, day="2026-12-22", title="Easy run", planned_duration_seconds=1800),
     ])
 
     plan = _plan(database, sub)
@@ -2641,8 +2644,8 @@ def test_a_changed_retry_of_an_added_run_after_a_lost_reply_is_refused_and_keeps
         response = _add_run(database, sub, {"id": run_id, **changed})
         assert (response.status, response.body) == (409, {"error": "id already used for another run"}), case
     assert _add_run(database, sub, {"id": run_id, "date": "2026-12-03", "minutes": 30}).body == first.body
-    assert database.execute("SELECT scheduled_date, planned_duration_s FROM workouts WHERE id = ?", (run_id,)) == [
-        {"scheduled_date": "2026-12-03", "planned_duration_s": 1800}]
+    assert database.execute("SELECT scheduled_date, planned_duration_seconds FROM workouts WHERE id = ?", (run_id,)) == [
+        {"scheduled_date": "2026-12-03", "planned_duration_seconds": 1800}]
 
 
 def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_plan_today_and_the_run_page(
@@ -2716,10 +2719,10 @@ def test_today_shows_her_added_run_done_with_its_result_and_a_plan_run_ahead_of_
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-23", status="done", planned_duration_s=1800, actual_duration_s=1800),
-        workout_row(sub, None, day="2026-11-25", workout_id="added", status="done", title="Added run",
-                    planned_duration_s=1800, coros_name="Cadence · Added run · 30 min", coros_activity_id="act-1",
-                    actual_duration_s=1500, actual_distance_km=3.0),
+        workout_row(sub, plan_id, day="2026-11-23", status="completed", planned_duration_seconds=1800, actual_duration_seconds=1800),
+        workout_row(sub, None, day="2026-11-25", workout_id="added", status="completed", title="Added run",
+                    planned_duration_seconds=1800, coros_name="Cadence · Added run · 30 min", coros_activity_id="act-1",
+                    actual_duration_seconds=1500, actual_distance_km=3.0),
     ])
 
     body = _today(database, sub)
@@ -2728,7 +2731,7 @@ def test_today_shows_her_added_run_done_with_its_result_and_a_plan_run_ahead_of_
         "completed", "added", True, {"distanceKm": 3.0, "durationS": 1500, "avgPaceSPerKm": 500})
     assert (body["week"]["workoutsDone"], body["week"]["workoutsTotal"], body["week"]["minutesDone"]) == (1, 1, 30)
 
-    database.execute(*workout_row(sub, plan_id, day="2026-11-25", workout_id="plan-today", planned_duration_s=1200))
+    database.execute(*workout_row(sub, plan_id, day="2026-11-25", workout_id="plan-today", planned_duration_seconds=1200))
     body = _today(database, sub)
     assert (body["state"], body["workout"]["id"], "adHoc" in body["workout"]) == ("planned", "plan-today", False)
 
@@ -2746,16 +2749,16 @@ def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_misse
     database.batch([
         plan_row(plan_id, sub),
         workout_row(sub, plan_id, day="2026-11-25", workout_id="plan-today", status="missed",
-                    planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
+                    planned_duration_seconds=1800, coros_name="Cadence · Easy run · 30 min"),
     ])
 
     def plan_screen():
         return handle_request(database, "GET", "/" + "plan", _claims(sub), None, INVITED).body
 
     without_it = (_today(database, sub), plan_screen())
-    database.execute(*workout_row(sub, None, day="2026-11-25", workout_id="one-off", status="done", title="Outdoor Run",
-                                  coros_activity_id="act-1", actual_duration_s=1500, actual_distance_km=3.0,
-                                  type="walk" if watch_walk else "run", watch_walk=int(watch_walk)))
+    database.execute(*workout_row(sub, None, day="2026-11-25", workout_id="one-off", status="completed", title="Outdoor Run",
+                                  coros_activity_id="act-1", actual_duration_seconds=1500, actual_distance_km=3.0,
+                                  type="walk" if watch_walk else "run"))
 
     body = _today(database, sub)
 
@@ -3182,7 +3185,7 @@ def test_two_missed_runs_in_a_row_bring_up_the_check_in_which_she_can_dismiss_or
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-21", status="done"),
+        workout_row(sub, plan_id, day="2026-11-21", status="completed"),
         workout_row(sub, plan_id, day="2026-11-23", status="missed"),
         workout_row(sub, plan_id, day="2026-11-24", status="missed"),
         workout_row(sub, plan_id, day="2026-11-26", workout_id="thu"),
@@ -3353,8 +3356,8 @@ def test_insights_are_served_only_to_the_allowed_login_for_this_week_in_her_time
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-11-29", status="done", actual_distance_km=4.0),
-        workout_row(sub, plan_id, day="2026-11-30", status="done", actual_distance_km=3.0),
+        workout_row(sub, plan_id, day="2026-11-29", status="completed", actual_distance_km=4.0),
+        workout_row(sub, plan_id, day="2026-11-30", status="completed", actual_distance_km=3.0),
         workout_row(sub, plan_id, day="2026-12-02"),
     ])
 
@@ -3488,7 +3491,7 @@ def test_she_can_add_and_replace_her_shoes_and_insights_counts_done_runs_from_th
     stranger = new_id()
     database.batch([
         user_row(stranger),
-        workout_row(sub, None, day="2026-12-02", status="done", title="Added run", actual_distance_km=9.0),
+        workout_row(sub, None, day="2026-12-02", status="completed", title="Added run", actual_distance_km=9.0),
     ])
 
     # No shoes yet: Settings shows none and the Insights card stays locked.
@@ -3509,11 +3512,11 @@ def test_she_can_add_and_replace_her_shoes_and_insights_counts_done_runs_from_th
     plan_id = new_id()
     database.batch([
         plan_row(plan_id, sub),
-        workout_row(sub, plan_id, day="2026-12-03", status="done", actual_distance_km=5.0),
-        workout_row(sub, None, day="2026-12-03", status="done", title="Added run", actual_distance_km=3.0),
-        workout_row(sub, None, day="2026-12-03", status="done", title="Added run"),
+        workout_row(sub, plan_id, day="2026-12-03", status="completed", actual_distance_km=5.0),
+        workout_row(sub, None, day="2026-12-03", status="completed", title="Added run", actual_distance_km=3.0),
+        workout_row(sub, None, day="2026-12-03", status="completed", title="Added run"),
         workout_row(sub, plan_id, day="2026-12-03", status="missed", actual_distance_km=7.0),
-        workout_row(stranger, None, day="2026-12-03", status="done", actual_distance_km=11.0),
+        workout_row(stranger, None, day="2026-12-03", status="completed", actual_distance_km=11.0),
     ])
     assert _shoes(database, sub).body["shoe"]["km"] == 68.0
     assert _insights_shoe(database, sub) == {
@@ -3887,7 +3890,7 @@ def _four_week_plan_from_30_nov(sub, minutes=(30, 30, 30)):
     plan_id = new_id()
     steps = [json.dumps([{"name": "Easy run", "duration_minutes": length}]) for length in minutes]
     rows = [plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=4)] + [
-        workout_row(sub, plan_id, day=day, steps_json=run_steps, planned_duration_s=length * 60)
+        workout_row(sub, plan_id, day=day, steps_json=run_steps, planned_duration_seconds=length * 60)
         for day, run_steps, length in zip(("2026-12-08", "2026-12-15", "2026-12-22"), steps, minutes)]
     return plan_id, steps[0], rows
 
@@ -3919,7 +3922,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     no_gym = call({"strengthDays": 1})
     assert (no_gym.status, no_gym.body) == (409, {"error": "can't change strength days",
                                                   "code": "gym_not_connected"})
-    assert database.execute("SELECT id FROM strength_workouts") == []
+    assert database.execute("SELECT id FROM workouts WHERE type = 'strength'") == []
     assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_days_per_week": 0}]
     assert call({"strengthDays": 0}).status == 200
@@ -3943,7 +3946,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
         "exercisesPending": True}}
     assert started == [plan_id]
 
-    database.execute("UPDATE strength_workouts SET plan_json = ?", (json.dumps(sample_strength_workout()),))
+    database.execute("UPDATE workouts SET steps_json = ? WHERE type = \'strength\'", (json.dumps(sample_strength_workout()),))
     unchanged = call({"strengthDays": 1})
     assert unchanged.status == 200 and unchanged.body["strengthChange"]["exercisesPending"] is False
     assert started == [plan_id]  # every day already has its exercises: no job
@@ -3955,7 +3958,7 @@ def test_post_plan_strength_days_maps_a_refusal_and_starts_the_exercises_job_onl
     assert _plan(database, sub)["strengthGoal"] == "tone"  # the goal she picked stays when a change doesn't name one
     assert started == [plan_id, plan_id]  # its upcoming days were written for 30 min: the job rewrites them
 
-    database.execute("UPDATE strength_workouts SET plan_json = NULL")
+    database.execute("UPDATE workouts SET steps_json = NULL WHERE type = \'strength\'")
     tried = []
     # The days are saved; --strength-only fills them.
     still_saved = call({"strengthDays": 1}, starter=_failing_starter(tried))
@@ -4059,7 +4062,7 @@ def test_the_pace_sheet_estimate_says_whether_a_picked_pace_still_makes_her_goal
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc))
     plan_id = new_id()
     database.batch([plan_row(plan_id, sub, progression="balanced")] + [
-        workout_row(sub, plan_id, day=day, planned_duration_s=1800,
+        workout_row(sub, plan_id, day=day, planned_duration_seconds=1800,
                     steps_json=json.dumps([{"name": "Easy run", "duration_minutes": 30}]))
         for day in ("2026-11-23", "2026-11-25", "2026-11-27", "2026-11-30", "2026-12-02", "2026-12-04")])
 
@@ -4130,7 +4133,7 @@ def _four_week_plan_with_2_hard_runs(sub, note=None):
     plan_id, steps, rows = _four_week_plan_from_30_nov(sub)
     for day in ("2026-12-03", "2026-12-05"):
         workout_id = new_id()
-        rows += [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="done", steps_json=steps),
+        rows += [workout_row(sub, plan_id, day=day, workout_id=workout_id, status="completed", steps_json=steps),
                  feedback_row(sub, workout_id, "hard", note=note)]
     return plan_id, rows
 
@@ -4294,42 +4297,39 @@ def test_a_strength_change_whose_fill_never_started_gives_its_place_back_and_one
     assert [kind for kind, _ in usage_kinds(database, sub)] == ["strength_fill"]
 
     take_places(database, sub, ("check_in", "pace_change", "check_in"), monday_10am)
-    days_before = database.execute("SELECT id, status FROM strength_workouts ORDER BY id")
+    days_before = database.execute("SELECT id, status FROM workouts WHERE type = 'strength' ORDER BY id")
     refused = call({"strengthDays": 2})
     assert (refused.status, refused.body) == (409, {
         "error": "limit reached", "code": "coach_job_limit", "limit": 4, "windowDays": 30, "availableFrom": "2027-01-03"})
     assert started == [plan_id]
     assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_days_per_week": 1}]
-    assert database.execute("SELECT id, status FROM strength_workouts ORDER BY id") == days_before
+    assert database.execute("SELECT id, status FROM workouts WHERE type = 'strength' ORDER BY id") == days_before
 
 
-def test_plan_days_take_their_kind_from_the_session_type_and_keep_the_saved_type_when_there_is_none(
-    backend_db, monkeypatch
-):
+def test_plan_days_take_their_kind_from_the_session_type(backend_db, monkeypatch):
     # [A1] Tue 1 Dec, plan week Mon 30 Nov - Sun 6 Dec. The Plan reply's `kind` reads the run's session type (a
-    # walk-run is `walk`, a long easy run `long`, any other run `run`), whatever its saved type says; a row from before
-    # session types keeps its saved type. A done run reads `done` with its km.
+    # walk-run is `walk`, a long easy run `long`, any other run `run`, also one with none). A completed run reads
+    # `done` with its km.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc))
     plan_id = new_id()
-    days = {  # day: (saved type, session type, expected kind)
-        "2026-11-30": ("run", "easy_run", "run"),
-        "2026-12-01": ("run", "walk_run", "walk"),
-        "2026-12-02": ("run", "long_easy_run", "long"),
-        "2026-12-03": ("long", None, "long"),
-        "2026-12-04": ("walk", None, "walk"),
-        "2026-12-05": ("long", "intervals", "run"),
+    days = {  # day: (session type, expected kind)
+        "2026-11-30": ("easy_run", "run"),
+        "2026-12-01": ("walk_run", "walk"),
+        "2026-12-02": ("long_easy_run", "long"),
+        "2026-12-03": (None, "run"),
+        "2026-12-05": ("intervals", "run"),
     }
     database.batch([plan_row(plan_id, sub, start_date="2026-11-30")] + [
-        workout_row(sub, plan_id, day=day, type=saved, session_type=session_type, planned_duration_s=1800,
-                    **({"status": "done", "actual_distance_km": 5.2, "actual_duration_s": 1800}
+        workout_row(sub, plan_id, day=day, session_type=session_type, planned_duration_seconds=1800,
+                    **({"status": "completed", "actual_distance_km": 5.2, "actual_duration_seconds": 1800}
                        if day == "2026-11-30" else {}))
-        for day, (saved, session_type, _) in days.items()])
+        for day, (session_type, _) in days.items()])
 
     plan = _plan(database, sub)
 
-    assert {day: _reply_day(plan, day)["kind"] for day in days} == {day: kind for day, (_, _, kind) in days.items()}
+    assert {day: _reply_day(plan, day)["kind"] for day in days} == {day: kind for day, (_, kind) in days.items()}
     done = _reply_day(plan, "2026-11-30")
     assert (done["status"], done["distanceKm"]) == ("done", 5.2)
     assert (_reply_day(plan, "2026-12-01")["status"], _reply_day(plan, "2026-12-01")["distanceKm"]) == ("today", None)

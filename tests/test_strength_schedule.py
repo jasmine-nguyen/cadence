@@ -38,14 +38,14 @@ def _run_days():
 
 def _runs():
     """A run on each of `_run_days`: week 1 done, the rest planned."""
-    return [{"day": day, "status": "done" if day < "2026-12-07" else "planned"} for day in _run_days()]
+    return [{"day": day, "status": "completed" if day < "2026-12-07" else "planned"} for day in _run_days()]
 
 
 def _seed(database):
     user_id, plan_id = _seed_gym_owner(database, *_runs(), start_date="2026-11-30", weeks_total=4,
                                        strength_days_per_week=1)
     database.batch([
-        strength_workout_row(user_id, plan_id, day="2026-12-05", focus="upper_core", title=UPPER, status="done"),
+        strength_workout_row(user_id, plan_id, day="2026-12-05", focus="upper_core", title=UPPER, status="completed"),
         strength_workout_row(user_id, plan_id, day="2026-12-07", focus="upper_core", title=UPPER),  # before Tue 8
         strength_workout_row(user_id, plan_id, day="2026-12-14", focus="upper_core", title=UPPER),
         strength_workout_row(user_id, plan_id, day="2026-12-21", focus="upper_core", title=UPPER),
@@ -55,7 +55,7 @@ def _seed(database):
 
 def _strength(database, plan_id):
     return [dict(row) for row in database.execute(
-        "SELECT scheduled_date, focus, title, status, plan_json FROM strength_workouts WHERE plan_id = ?"
+        "SELECT scheduled_date, session_type, title, status, steps_json FROM workouts WHERE type = 'strength' AND plan_id = ?"
         " ORDER BY scheduled_date, status", (plan_id,))]
 
 
@@ -68,12 +68,12 @@ def _assert_week_rules_hold(live, n):
     """Each week from the earliest change day has n live days, none on a run day or past the plan's end, and no
     leg day sits next to a run or another leg day."""
     runs = {date.fromisoformat(day) for day in _run_days()}
-    legs = {date.fromisoformat(row["scheduled_date"]) for row in live if row["focus"] == "legs"}
+    legs = {date.fromisoformat(row["scheduled_date"]) for row in live if row["session_type"] == "legs"}
     for row in live:
         day = date.fromisoformat(row["scheduled_date"])
         assert day not in runs and row["scheduled_date"] <= LAST_DAY, row
-        assert strength_focus(row["title"]) == row["focus"], row
-        if row["focus"] == "legs":
+        assert strength_focus(row["title"]) == row["session_type"], row
+        if row["session_type"] == "legs":
             neighbours = {day - timedelta(days=1), day + timedelta(days=1)}
             assert not neighbours & (runs | legs), row
     for start in WEEK_STARTS[1:]:
@@ -94,11 +94,11 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
     assert counting.calls == 3  # the plan with her time zone and its refusals, its runs and strength days, the save
     assert _saved_count(database, plan_id) == 2
     rows = _strength(database, plan_id)
-    live = [row for row in rows if row["status"] in ("planned", "done")]
+    live = [row for row in rows if row["status"] in ("planned", "completed")]
     _assert_week_rules_hold(live, 2)
     added = [row for row in live if row["scheduled_date"] >= FIRST_DAY and row["scheduled_date"] not in
              ("2026-12-14", "2026-12-21")]
-    assert len(added) == 3 and all(row["plan_json"] is None and row["status"] == "planned" for row in added)
+    assert len(added) == 3 and all(row["steps_json"] is None and row["status"] == "planned" for row in added)
     assert [row["scheduled_date"] for row in live if row["scheduled_date"] < FIRST_DAY] == ["2026-12-05", "2026-12-07"]
 
     again = change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
@@ -110,7 +110,7 @@ def test_strength_days_are_added_on_free_days_then_removed_from_the_earliest_cha
     assert (fewer["added"], fewer["removed"]) == (0, 5)
     assert _saved_count(database, plan_id) == 0
     assert [(row["scheduled_date"], row["status"]) for row in _strength(database, plan_id)
-            if row["status"] != "replaced"] == [("2026-12-05", "done"), ("2026-12-07", "planned")]
+            if row["status"] != "replaced"] == [("2026-12-05", "completed"), ("2026-12-07", "planned")]
 
     before = (_strength(database, plan_id), _saved_count(database, plan_id))
     refusals = [(3, "bad_count", lambda: None)]  # 4 run days leave room for 2 strength days at most
@@ -223,7 +223,7 @@ def _row(day, focus, status="planned", row_id=None):
 
 # [A3] A new day is legs only with no run either side and no more leg days than upper/core in its week.
 @pytest.mark.parametrize("rows, strength_days, focus", [
-    ((_row(13, "legs", "done"),), 2, "upper_core"),  # the week already has more leg days than upper/core
+    ((_row(13, "legs", "completed"),), 2, "upper_core"),  # the week already has more leg days than upper/core
 ])
 def test_a_new_strength_days_focus_follows_the_leg_day_rules(rows, strength_days, focus):
     # Runs Fri 11 and Sat 12: Monday 7 is the earliest free day, away from every run.
@@ -244,7 +244,7 @@ def test_a_new_strength_day_next_to_a_run_or_a_leg_day_is_upper_core(run_days, r
 @pytest.mark.parametrize("strength_days, replaced", [(3, ["s11"]), (2, ["s11", "s09"]), (0, ["s11", "s09"])])
 def test_fewer_strength_days_replace_the_weeks_latest_planned_days_from_the_earliest_change_day(strength_days,
                                                                                                replaced):
-    rows = (_row(7, "upper_core"), _row(8, "legs", "done"), _row(9, "legs"), _row(11, "upper_core"))
+    rows = (_row(7, "upper_core"), _row(8, "legs", "completed"), _row(9, "legs"), _row(11, "upper_core"))
     change = _placed(set(), rows, strength_days, first_day="2026-12-09")
     assert (change["replaced_ids"], change["inserts"]) == (replaced, [])
 
@@ -275,7 +275,7 @@ def test_missed_skipped_and_added_run_days_are_never_given_a_strength_day(backen
 
 
 def _skip_monday_14(database):
-    database.execute("UPDATE strength_workouts SET status = 'skipped' WHERE scheduled_date = '2026-12-14'")
+    database.execute("UPDATE workouts SET status = 'skipped' WHERE type = 'strength' AND scheduled_date = '2026-12-14'")
 
 
 # A week already holding its count changes nothing: a skipped day counts for its week (and its date stays free), and
@@ -321,8 +321,8 @@ def test_new_strength_days_copy_the_plans_newest_live_workout_of_their_focus_in_
 
     added = _added(database, plan_id)
     assert change["added"] == len(added) == 2
-    assert {row["focus"] for row in added} == {"legs", "upper_core"}, added
-    assert {row["focus"]: row["plan_json"] for row in added} == expected
+    assert {row["session_type"] for row in added} == {"legs", "upper_core"}, added
+    assert {row["session_type"]: row["steps_json"] for row in added} == expected
     assert change["fillNeeded"] is fill_needed
 
 
@@ -334,12 +334,12 @@ def test_new_strength_days_never_copy_a_workout_from_her_other_plans(backend_db)
     database.batch([
         plan_row(old_plan_id, user_id, status="finished", start_date="2026-10-05", weeks_total=4),
         strength_workout_row(user_id, old_plan_id, day="2026-10-06", focus="upper_core", title=UPPER,
-                             plan_json="old plan upper", status="done"),
+                             steps_json="old plan upper", status="completed"),
     ])
 
     change = change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
-    assert {row["focus"]: row["plan_json"] for row in _added(database, plan_id)} == {
+    assert {row["session_type"]: row["steps_json"] for row in _added(database, plan_id)} == {
         "legs": "legs saved", "upper_core": None}
     assert change["fillNeeded"] is True
 
@@ -355,17 +355,18 @@ def test_new_strength_days_copy_only_a_workout_written_for_the_plans_session_len
     user_id, plan_id = _seed_with_workouts(database)
     database.batch([
         ("UPDATE plans SET strength_session_minutes = 20 WHERE id = ?", (plan_id,)),
-        ("UPDATE strength_workouts SET session_minutes = ? WHERE plan_id = ?", (saved_minutes, plan_id)),
+        ("UPDATE workouts SET planned_duration_seconds = ? WHERE type = 'strength' AND plan_id = ?",
+         (saved_minutes * 60, plan_id)),
     ])
 
     change = change_strength_days(database, user_id, 2, MONDAY_10AM, limits_exempt=True)
 
     added = _added(database, plan_id)
-    assert {row["focus"]: row["plan_json"] for row in added} == expected
+    assert {row["session_type"]: row["steps_json"] for row in added} == expected
     assert change["fillNeeded"] is fill_needed
-    assert {row["session_minutes"] for row in database.execute(
-        "SELECT session_minutes FROM strength_workouts WHERE plan_id = ? AND status = 'planned'"
-        " AND scheduled_date >= ?", (plan_id, FIRST_DAY))} == {20}
+    assert {row["planned_duration_seconds"] for row in database.execute(
+        "SELECT planned_duration_seconds FROM workouts WHERE type = 'strength' AND plan_id = ? AND status = 'planned'"
+        " AND scheduled_date >= ?", (plan_id, FIRST_DAY))} == {20 * 60}
 
 
 # A new session length is saved on the plan; each upcoming day keeps its old workout until the fill job rewrites
@@ -379,7 +380,7 @@ def test_a_new_session_length_is_saved_and_asks_for_upcoming_days_written_for_an
     database = backend_db[0]
     user_id, plan_id = _seed_with_workouts(database)
     database.batch([strength_workout_row(user_id, plan_id, day=day, focus="upper_core", title=UPPER,
-                                         plan_json="upper 30 min")])  # written for the default 30
+                                         steps_json="upper 30 min")])  # written for the default 30
 
     change = change_strength_days(database, user_id, 1, MONDAY_10AM, session_minutes=session_minutes,
                                   limits_exempt=True)
@@ -388,8 +389,8 @@ def test_a_new_session_length_is_saved_and_asks_for_upcoming_days_written_for_an
         session_minutes, length_changed, fill_needed)
     assert database.execute("SELECT strength_session_minutes FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_session_minutes": session_minutes}]
-    assert database.execute("SELECT plan_json FROM strength_workouts WHERE plan_id = ? AND scheduled_date = ?"
-                            " AND status = 'planned'", (plan_id, day)) == [{"plan_json": "upper 30 min"}]
+    assert database.execute("SELECT steps_json FROM workouts WHERE type = 'strength' AND plan_id = ? AND scheduled_date = ?"
+                            " AND status = 'planned'", (plan_id, day)) == [{"steps_json": "upper 30 min"}]
 
 
 # [A4] More days and a new length in one save: the new days are for the new length, so they never copy the plan's
@@ -402,16 +403,16 @@ def test_days_added_with_a_new_session_length_never_copy_a_workout_written_for_t
 
     added = _added(database, plan_id)
     assert change["added"] == len(added) == 2
-    assert [row["plan_json"] for row in added] == [None, None]
-    assert {row["session_minutes"] for row in database.execute(
-        "SELECT session_minutes FROM strength_workouts WHERE plan_id = ? AND status = 'planned' AND plan_json IS NULL",
-        (plan_id,))} == {20}
+    assert [row["steps_json"] for row in added] == [None, None]
+    assert {row["planned_duration_seconds"] for row in database.execute(
+        "SELECT planned_duration_seconds FROM workouts WHERE type = 'strength' AND plan_id = ? AND status = 'planned'"
+        " AND steps_json IS NULL", (plan_id,))} == {20 * 60}
     assert (change["lengthChanged"], change["fillNeeded"]) == (True, True)
 
 
 def _days_without_exercises(database, plan_id):
-    return bool(database.execute("SELECT id FROM strength_workouts WHERE plan_id = ? AND status = 'planned'"
-                                 " AND plan_json IS NULL", (plan_id,)))
+    return bool(database.execute("SELECT id FROM workouts WHERE type = 'strength' AND plan_id = ?"
+                                 " AND status = 'planned' AND steps_json IS NULL", (plan_id,)))
 
 
 def _empty_upper_core_on_wednesday(database):
@@ -496,8 +497,8 @@ def test_weeks_a_goal_date_move_adds_get_her_strength_days_away_from_its_runs_wi
         database.batch(statements)
 
     added = [row for row in _strength(database, plan_id) if row["scheduled_date"] >= "2026-12-28"]
-    assert [(row["scheduled_date"], row["focus"], row["plan_json"]) for row in added] == expected
-    assert {(row["status"], strength_focus(row["title"]) == row["focus"]) for row in added} <= {("planned", True)}
+    assert [(row["scheduled_date"], row["session_type"], row["steps_json"]) for row in added] == expected
+    assert {(row["status"], strength_focus(row["title"]) == row["session_type"]) for row in added} <= {("planned", True)}
 
 
 def test_strength_days_without_her_own_speediance_login_are_refused_but_none_is_always_allowed(backend_db):
@@ -521,8 +522,8 @@ def test_strength_days_without_her_own_speediance_login_are_refused_but_none_is_
 def test_a_strength_change_claims_a_place_only_when_it_needs_the_coach_and_at_her_limit_saves_nothing(backend_db):
     database = backend_db[0]
     user_id, plan_id = _seed(database)
-    database.execute("UPDATE strength_workouts SET plan_json = 'upper', session_minutes = 30 WHERE plan_id = ?",
-                     (plan_id,))
+    database.execute("UPDATE workouts SET steps_json = 'upper', planned_duration_seconds = 1800"
+                     " WHERE type = 'strength' AND plan_id = ?", (plan_id,))
     # Nothing for the coach to write: no place used.
     unchanged = change_strength_days(database, user_id, 1, MONDAY_10AM, limits_exempt=False)
     assert (unchanged["fillNeeded"], usage_kinds(database, user_id)) == (False, [])

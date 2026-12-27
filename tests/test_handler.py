@@ -990,7 +990,7 @@ def _seed_due_reminder(database, token):
     """A person with an easy run on 2026-12-03 and an 18:00 reminder on, to `token`; returns their user id."""
     from tests.support.core_rows import seed_user_with_plan
 
-    user_id, _ = seed_user_with_plan(database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_s": 1800})
+    user_id, _ = seed_user_with_plan(database, {"day": "2026-12-03", "title": "Easy run", "planned_duration_seconds": 1800})
     database.execute("UPDATE users SET reminder_on = 1, reminder_time = '18:00' WHERE id = ?", (user_id,))
     register_push_tokens(database, user_id, token)
     return user_id

@@ -88,7 +88,7 @@ def test_a_missed_key_run_moves_unless_something_hurts_even_with_nothing_to_ease
     database, backend_name, _, _ = backend_db
     night, now = date(2026, 11, 18), datetime(2026, 11, 18, 22, tzinfo=MELBOURNE)  # a Wednesday
     user_id, _ = seed_user_with_plan(
-        database, dict(timed_run("Easy run", "easy_run", 30), day="2026-11-10", workout_id="rated", status="done"),
+        database, dict(timed_run("Easy run", "easy_run", 30), day="2026-11-10", workout_id="rated", status="completed"),
         dict(INTERVALS_30, day=night.isoformat(), workout_id="today", status="missed"), start_date="2026-11-02")
     if hurts:
         database.batch([feedback_row(user_id, "rated", "easy", hurts_at="2026-11-18T00:00:00+00:00")])
@@ -113,7 +113,7 @@ def test_something_hurts_eases_hard_and_long_runs_and_lets_a_missed_key_run_go(b
         return (night + timedelta(days=offset)).isoformat()
 
     user_id, plan_id = seed_user_with_plan(
-        database, dict(timed_run("Easy run", "easy_run", 30), day=day(-9), workout_id="rated", status="done"),
+        database, dict(timed_run("Easy run", "easy_run", 30), day=day(-9), workout_id="rated", status="completed"),
         dict(INTERVALS_30, day=day(0), workout_id="today", status="missed"),
         dict(INTERVALS_30, day=day(2), workout_id="hard"),
         dict(timed_run("Long run", "long_easy_run", 45), day=day(3), workout_id="long"),
@@ -158,9 +158,9 @@ def _resumed_after_a_break(database, *before_pause):
 
 def _week_back(database, plan_id):
     """The first week back's planned runs: {date: (session_type, planned minutes)}."""
-    return {row["scheduled_date"]: (row["session_type"], round(row["planned_duration_s"] / 60))
+    return {row["scheduled_date"]: (row["session_type"], round(row["planned_duration_seconds"] / 60))
             for row in database.execute(
-                "SELECT scheduled_date, session_type, planned_duration_s FROM workouts WHERE plan_id = ?"
+                "SELECT scheduled_date, session_type, planned_duration_seconds FROM workouts WHERE plan_id = ?"
                 " AND status = 'planned' AND scheduled_date BETWEEN '2026-11-22' AND '2026-11-28'", (plan_id,))}
 
 
@@ -170,8 +170,8 @@ def test_a_break_ease_beaten_by_her_skip_isnt_marked_handled_so_the_next_night_e
     database, backend_name, _, _ = backend_db
     from backend.plan_pause import read_return_from_break
 
-    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "done"),
-                                              ("2026-10-28", 30, "easy_run", "done"))
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "completed"),
+                                              ("2026-10-28", 30, "easy_run", "completed"))
     _skip_intervals_meanwhile(monkeypatch, database, "scheduled_date = '2026-11-24'")
     now = datetime.now(MELBOURNE)
 
@@ -197,8 +197,8 @@ def test_a_practice_run_on_a_break_night_says_it_would_ease_and_saves_and_marks_
     database, backend_name, _, _ = backend_db
     from backend.plan_pause import read_return_from_break
 
-    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "done"),
-                                              ("2026-10-28", 30, "easy_run", "done"))
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "completed"),
+                                              ("2026-10-28", 30, "easy_run", "completed"))
 
     outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None, None,
                                          datetime.now(MELBOURNE), dry_run=True, missed_run=False)
@@ -217,8 +217,8 @@ def test_a_week_back_already_within_the_cap_saves_nothing_and_is_marked_handled(
     database, backend_name, _, _ = backend_db
     from backend.plan_pause import read_return_from_break
 
-    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 50, "long_easy_run", "done"),
-                                              ("2026-10-28", 30, "easy_run", "done"))
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 50, "long_easy_run", "completed"),
+                                              ("2026-10-28", 30, "easy_run", "completed"))
     database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE plan_id = ?"
                      " AND scheduled_date = '2026-11-22' AND status = 'planned'", (plan_id,))
     assert read_return_from_break(database, user_id, BREAK_NIGHT) is not None  # 24 Nov is now the first run back
@@ -237,8 +237,8 @@ def test_a_break_night_in_her_cycle_window_saves_one_fatigue_change_held_easy_to
     # adjustment, and the coach is held easy to the week back's last day (28 Nov), the later window's end.
     database, backend_name, _, _ = backend_db
 
-    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "done"),
-                                              ("2026-10-28", 30, "easy_run", "done"))
+    user_id, plan_id = _resumed_after_a_break(database, ("2026-10-21", 25, "easy_run", "completed"),
+                                              ("2026-10-28", 30, "easy_run", "completed"))
 
     outcome = apply_nightly_plan_changes(database, user_id, BREAK_NIGHT, DayComparison([], []), [], None,
                                          LUTEAL_CYCLE, datetime.now(MELBOURNE),
@@ -257,11 +257,11 @@ def test_an_unplanned_run_is_weighed_by_the_weeks_planned_running_minutes_never_
     # running minutes, never its 28 on the watch (28 + 8 + 10 = 46 would be over): 8 + 8 + 10 = 26 fits,
     # 8 + 8 + 21 = 37 doesn't.
     database, backend_name, _, _ = backend_db
-    walk_run = dict(title="Walk-run", session_type="walk_run", planned_duration_s=28 * 60,
+    walk_run = dict(title="Walk-run", session_type="walk_run", planned_duration_seconds=28 * 60,
                     steps_json=json.dumps(walk_then_run_steps(20, 8)))
     user_id, plan_id = seed_user_with_plan(
         database, dict(timed_run("Easy run", "easy_run", 20), day=melbourne_day(-2), status="missed"),
-        dict(walk_run, day=melbourne_day(0), status="done", actual_duration_s=28 * 60),
+        dict(walk_run, day=melbourne_day(0), status="completed", actual_duration_seconds=28 * 60),
         dict(walk_run, day=melbourne_day(2), workout_id="ahead"), start_date=melbourne_day(-9))
     unplanned = unplanned_run(unplanned_min)
 
@@ -282,7 +282,7 @@ def _week_with_an_unplanned_run(database):
 
     return seed_user_with_plan(
         database, dict(EASY_30, day=melbourne_day(-2), status="missed"),
-        dict(EASY_30, day=melbourne_day(0), status="done", actual_duration_s=1800),
+        dict(EASY_30, day=melbourne_day(0), status="completed", actual_duration_seconds=1800),
         dict(EASY_30, day=melbourne_day(2), workout_id="later"), dict(EASY_30, day=melbourne_day(4), workout_id="last"),
         start_date=melbourne_day(-9))
 
@@ -344,7 +344,7 @@ def test_an_unplanned_run_past_the_whole_weeks_level_keeps_every_run_ahead_at_it
                                          None, None, datetime.now(MELBOURNE), missed_run=False)
 
     assert outcome.changes == 2, backend_name
-    live = database.execute("SELECT scheduled_date, steps_json, planned_duration_s FROM workouts"
+    live = database.execute("SELECT scheduled_date, steps_json, planned_duration_seconds FROM workouts"
                             " WHERE plan_id = ? AND status = 'planned' ORDER BY scheduled_date", (plan_id,))
     assert [row["scheduled_date"] for row in live] == [melbourne_day(2), melbourne_day(4)]
     assert all(0 < whole_minutes(row).running < 30 for row in live)

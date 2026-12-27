@@ -32,7 +32,7 @@ def _planned(workout_id, minutes=None, steps=None, distance_km=None, workout_typ
         "type": workout_type,
         "title": title,
         "steps_json": json.dumps(steps) if steps is not None else None,
-        "planned_duration_s": minutes * 60 if minutes is not None else None,
+        "planned_duration_seconds": minutes * 60 if minutes is not None else None,
         "planned_distance_km": distance_km,
         "coros_name": coros_name,
     }

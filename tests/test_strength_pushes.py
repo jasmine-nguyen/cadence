@@ -52,7 +52,7 @@ def test_tomorrows_workout_is_sent_once_with_its_date_and_focus_and_a_changed_wo
     workout = sample_strength_workout()
     save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06", strength_id="tomorrow")
     database.execute(*strength_workout_row(user_id, plan_id, day="2026-12-08",  # not tomorrow
-                                           plan_json=json.dumps(workout)))
+                                           steps_json=json.dumps(workout)))
 
     # A practice run builds it through the tool's dry run and records nothing.
     practice = FakeSpeedianceCli(stdout="{}", read_cwd=True)
@@ -76,7 +76,7 @@ def test_tomorrows_workout_is_sent_once_with_its_date_and_focus_and_a_changed_wo
 
     # The coach's workout for that day changed: the new one goes as v2 and the old one is named for removal.
     changed = sample_strength_workout(sets_per_exercise=2)
-    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'tomorrow'", (json.dumps(changed),))
+    database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'tomorrow'", (json.dumps(changed),))
     lines = push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
     assert len(cli.calls) == 2
     assert _sent_plan(cli)[1] == {"name": f"{NAME} · v2", "exercises": changed["exercises"]}
@@ -119,7 +119,7 @@ def test_tomorrows_workout_with_no_exercises_or_one_off_her_shortlist_fails_the_
     database = backend_db[0]
     install_fake_tool(monkeypatch, tmp_path)
     user_id, plan_id = seed_user_with_plan(database, start_date="2026-11-30")
-    save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06", plan_json=plan_json)
+    save_shortlist_and_strength_day(database, user_id, plan_id, "2026-12-06", steps_json=plan_json)
     cli = FakeSpeedianceCli(stdout="null")
 
     assert push_strength_workouts(database, CREDS, user_id, TODAY, dry_run=True, run=cli) == [
@@ -150,7 +150,7 @@ def _her_plan_with_a_strength_day(database, **kwargs):
     ("2026-12-07", "planned", "active"),
     ("2026-12-06", "skipped", "active"),
     ("2026-12-06", "replaced", "active"),
-    ("2026-12-06", "done", "active"),
+    ("2026-12-06", "completed", "active"),
     ("2026-12-06", "planned", "paused"),
     ("2026-12-06", "planned", "replaced"),
 ], ids=["today", "the day after tomorrow", "skipped", "replaced", "done", "plan paused", "old plan"])
@@ -195,7 +195,7 @@ def test_the_same_workout_saved_with_other_spacing_or_key_order_is_not_sent_agai
     push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
 
     reordered = {key: value for key, value in reversed(sample_strength_workout().items())}
-    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'day'",
+    database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'day'",
                      (json.dumps(reordered, indent=2, sort_keys=False),))
     assert push_strength_workouts(database, CREDS, user_id, TODAY, run=cli) == [f"strength: already sent {NAME}"]
     assert len(cli.calls) == 1
@@ -219,8 +219,8 @@ def _machine_sessions(*titles):
 
 
 @pytest.mark.parametrize("day, status, title, dry_run, returncode, expected", [
-    ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs", False, 0, "done"),
-    ("2026-12-05", "planned", "Cadence · 2026-12-05 · Legs", False, 0, "done"),
+    ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs", False, 0, "completed"),
+    ("2026-12-05", "planned", "Cadence · 2026-12-05 · Legs", False, 0, "completed"),
     ("2026-12-04", "planned", "Cadence · 2026-12-04 · Legs · v2", False, 0, "planned"),
     ("2026-12-04", "planned", "cadence · 2026-12-04 · legs", False, 0, "planned"),
     ("2026-12-03", "planned", "Cadence · 2026-12-03 · Legs", False, 0, "planned"),
@@ -237,12 +237,12 @@ def test_a_sent_strength_day_is_marked_done_only_when_the_machine_has_a_session_
     user_id = _her_plan_with_a_strength_day(database, day=day)
     push_strength_workouts(database, CREDS, user_id, date.fromisoformat(day) - timedelta(days=1),
                            run=FakeSpeedianceCli(stdout="null"))  # sent the night before her strength day
-    database.execute("UPDATE strength_workouts SET status = ? WHERE id = 'day'", (status,))
+    database.execute("UPDATE workouts SET status = ? WHERE type = 'strength' AND id = 'day'", (status,))
 
     machine = FakeSpeedianceCli(returncode=returncode, stdout=_machine_sessions("Morning walk", title))
     lines = mark_done_from_machine(database, CREDS, user_id, TODAY, dry_run=dry_run, run=machine)
 
-    [row] = database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")
+    [row] = database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = 'day'")
     assert row["status"] == expected
     assert not any(title in line or "Morning walk" in line for line in lines)  # session titles are never printed
 
@@ -280,14 +280,14 @@ def test_a_day_sent_twice_is_marked_done_once_by_either_name_and_the_count_says_
     user_id = _her_plan_with_a_strength_day(database, day="2026-12-05")
     the_night_before = date(2026, 12, 4)
     push_strength_workouts(database, CREDS, user_id, the_night_before, run=FakeSpeedianceCli(stdout="null"))
-    database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'day'",
+    database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'day'",
                      (json.dumps(sample_strength_workout(sets_per_exercise=2)),))
     push_strength_workouts(database, CREDS, user_id, the_night_before, run=FakeSpeedianceCli(stdout="null"))
     machine = FakeSpeedianceCli(stdout=_machine_sessions("Cadence · 2026-12-05 · Legs", "Cadence · 2026-12-05 · Legs · v2"))
 
     assert mark_done_from_machine(database, CREDS, user_id, TODAY, run=machine) == [
         "strength: 1 marked done from the machine"]
-    assert database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")[0]["status"] == "done"
+    assert database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = 'day'")[0]["status"] == "completed"
     # Once done, the next read has nothing to look for and skips the login.
     assert mark_done_from_machine(database, CREDS, user_id, TODAY, run=machine) == []
     assert len(machine.calls) == 1
@@ -305,7 +305,7 @@ def test_an_unreadable_machine_reply_marks_nothing_and_never_raises(backend_db, 
     lines = mark_done_from_machine(database, CREDS, user_id, TODAY, run=FakeSpeedianceCli(stdout=stdout))
 
     assert len(lines) == 1 and lines[0].startswith("strength: machine read failed (")
-    assert database.execute("SELECT status FROM strength_workouts WHERE id = 'day'")[0]["status"] == "planned"
+    assert database.execute("SELECT status FROM workouts WHERE type = 'strength' AND id = 'day'")[0]["status"] == "planned"
 
 
 def test_the_send_is_recorded_before_speediance_is_called_so_a_crash_mid_send_never_sends_it_twice(
@@ -423,7 +423,7 @@ def test_a_workout_changed_back_is_sent_again_and_a_failed_old_send_may_need_rem
     first, second = sample_strength_workout(), sample_strength_workout(sets_per_exercise=2)
 
     def push_with(workout, cli):
-        database.execute("UPDATE strength_workouts SET plan_json = ? WHERE id = 'day'", (json.dumps(workout),))
+        database.execute("UPDATE workouts SET steps_json = ? WHERE type = 'strength' AND id = 'day'", (json.dumps(workout),))
         return push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
 
     cli = FakeSpeedianceCli(stdout="null")
@@ -470,7 +470,7 @@ def test_a_send_from_a_removed_plan_still_counts_for_a_new_plans_day_on_that_dat
     workout = sample_strength_workout(sets_per_exercise=2) if changed else sample_strength_workout()
     database.batch([
         plan_row(new_plan, user_id, start_date="2026-11-30"),
-        strength_workout_row(user_id, new_plan, day="2026-12-06", plan_json=json.dumps(workout), strength_id="new-day"),
+        strength_workout_row(user_id, new_plan, day="2026-12-06", steps_json=json.dumps(workout), strength_id="new-day"),
     ])
     lines = push_strength_workouts(database, CREDS, user_id, TODAY, run=cli)
 

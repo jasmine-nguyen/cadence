@@ -295,10 +295,10 @@ def test_adjust_tonight_asks_the_coach_with_tonights_data_and_saves_each_change_
     steps = json.dumps(easy_run_steps(30))
     database.batch([
         workout_row(user_id, plan_id, day="2026-11-24", status="missed", workout_id=today_run, title="Easy run",
-                    steps_json=steps, planned_duration_s=1800, session_type="easy_run",
+                    steps_json=steps, planned_duration_seconds=1800, session_type="easy_run",
                     coros_name="Cadence · Easy run · 30 min"),
         workout_row(user_id, plan_id, day="2026-11-26", workout_id=thursday_run, title="Easy run",
-                    steps_json=steps, planned_duration_s=1800, session_type="easy_run",
+                    steps_json=steps, planned_duration_seconds=1800, session_type="easy_run",
                     coros_name="Cadence · Easy run · 30 min"),
     ])
     # Saved nights: two low-HRV nights in the window, and one from before it that's left out.
@@ -383,7 +383,7 @@ def _seeded(backend_db, *workouts, plan_status="active"):
         in_plan = rest[1] if len(rest) > 1 else True
         ids[key] = new_id()
         rows.append(workout_row(user_id, plan_id if in_plan else None, day=day, status=status, workout_id=ids[key],
-                                steps_json=EASY_STEPS, planned_duration_s=1800, session_type=session_type,
+                                steps_json=EASY_STEPS, planned_duration_seconds=1800, session_type=session_type,
                                 coros_name="Cadence · Easy run · 30 min" if in_plan else None))
     if rows:
         database.batch(rows)
@@ -396,7 +396,7 @@ def _missed(workout_id):
 
 def _workouts(database, user_id):
     return [(r["scheduled_date"], r["status"]) for r in database.execute(
-        "SELECT scheduled_date, status FROM workouts WHERE user_id = ? ORDER BY scheduled_date, status", (user_id,))]
+        "SELECT scheduled_date, status FROM run_workouts WHERE user_id = ? ORDER BY scheduled_date, status", (user_id,))]
 
 
 def _adjust(database, user_id, comparison, client, today=TUESDAY, now=TUESDAY_NIGHT, limits_exempt=True):
@@ -430,15 +430,15 @@ def test_adjust_tonight_saves_a_remove_a_modify_and_an_add_replacing_never_editi
         ("2026-11-24", "missed"), ("2026-11-25", "planned"), ("2026-11-26", "replaced"),
         ("2026-11-28", "planned"), ("2026-11-28", "replaced")]
     new = {r["scheduled_date"]: r for r in database.execute(
-        "SELECT scheduled_date, type, title, steps_json, planned_duration_s, session_type, why_today, adjustment_id"
+        "SELECT scheduled_date, type, title, steps_json, planned_duration_seconds, session_type, why_today, adjustment_id"
         " FROM workouts WHERE user_id = ? AND adjustment_id IS NOT NULL", (user_id,))}
     saturday = new["2026-11-28"]
     # The modified run's watch steps and length come from its blocks (bands from her values, which the coach got
-    # too); its type from the session.
+    # too); its kind from the session.
     assert _nightly_data(client.calls[0])["heart_rate"] == JAS_HEART_RATE
-    assert (saturday["type"], saturday["session_type"], saturday["title"]) == ("long", "long_easy_run", "Long easy run")
+    assert (saturday["type"], saturday["session_type"], saturday["title"]) == ("run", "long_easy_run", "Long easy run")
     assert json.loads(saturday["steps_json"]) == coros_steps(long_run["blocks"], JAS_BANDS)
-    assert saturday["planned_duration_s"] == block_seconds(long_run["blocks"]) == 1200
+    assert saturday["planned_duration_seconds"] == block_seconds(long_run["blocks"]) == 1200
     assert (new["2026-11-25"]["type"], new["2026-11-25"]["why_today"]) == ("run", change("add")["reason"])
     adjustments = database.execute("SELECT id, kind, source, used_ai FROM adjustments WHERE user_id = ?", (user_id,))
     assert len(adjustments) == 3 and {(a["kind"], a["source"], a["used_ai"]) for a in adjustments} == {
@@ -491,7 +491,7 @@ def test_adjust_tonight_tells_the_coach_each_skip_and_its_reason_and_saves_a_mov
 
     def run(key, day, status, plan=plan_id, **extra):
         return workout_row(user_id, plan, day=day, status=status, workout_id=ids[key], steps_json=EASY_STEPS,
-                           planned_duration_s=1800, session_type="easy_run",
+                           planned_duration_seconds=1800, session_type="easy_run",
                            coros_name="Cadence · Easy run · 30 min", **extra)
 
     database.batch([
@@ -802,7 +802,7 @@ def test_adjust_tonight_saves_nothing_when_she_moved_a_run_the_coach_changes_whi
         database.batch([
             ("UPDATE workouts SET status = 'replaced' WHERE id = ?", (ids["thu"],)),
             workout_row(user_id, plan_id, day="2026-11-28", status="planned", workout_id=new_id(),
-                        steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run",
+                        steps_json=EASY_STEPS, planned_duration_seconds=1800, session_type="easy_run",
                         coros_name="Cadence · Easy run · 30 min"),
         ])
 
@@ -874,7 +874,7 @@ def test_adjust_tonight_saves_nothing_when_she_moved_a_run_onto_the_day_the_coac
         database.batch([
             ("UPDATE workouts SET status = 'replaced' WHERE id = ?", (ids["wed"],)),
             workout_row(user_id, plan_id, day="2026-11-27", status="planned", workout_id=new_id(),
-                        steps_json=EASY_STEPS, planned_duration_s=1800, session_type="easy_run",
+                        steps_json=EASY_STEPS, planned_duration_seconds=1800, session_type="easy_run",
                         coros_name="Cadence · Easy run · 30 min"),
         ])
 
@@ -943,9 +943,9 @@ def test_tonights_data_holds_only_this_plans_runs_this_plan_week_todays_life_eve
 
     database, user_id, plan_id, ids = _seeded(
         backend_db,
-        ("last_week", "2026-11-22", "done"), ("monday", "2026-11-23", "done", "intervals"),
+        ("last_week", "2026-11-22", "completed"), ("monday", "2026-11-23", "completed", "intervals"),
         ("monday_missed", "2026-11-23", "missed", "fartlek"),
-        ("adhoc_today", "2026-11-24", "done", "easy_run", False), ("today", "2026-11-24", "done"),
+        ("adhoc_today", "2026-11-24", "completed", "easy_run", False), ("today", "2026-11-24", "completed"),
         ("thu", "2026-11-26", "planned", None), ("adhoc", "2026-11-27", "planned", "easy_run", False),
         ("last_day", "2026-12-01", "planned"), ("too_far", "2026-12-02", "planned"))
     database.batch([(
@@ -979,7 +979,7 @@ def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_i
     # [A9] Monday 23 Nov is day 1 of plan week 2. She ran Sunday (week 1) and Monday (cut short), so moving
     # Thursday's run to Tuesday makes Sun, Mon, Tue: three run days in a row. Nothing may be saved.
     database, user_id, _, ids = _seeded(
-        backend_db, ("sunday", "2026-11-22", "done"), ("today", "2026-11-23", "done"), ("thu", "2026-11-26", "planned"))
+        backend_db, ("sunday", "2026-11-22", "completed"), ("today", "2026-11-23", "completed"), ("thu", "2026-11-26", "planned"))
     comparison = DayComparison(outcomes=[WorkoutOutcome(ids["today"], "Easy run", "partial", "a", 30.0, 15, None)],
                                extras=[])
     reply = json.dumps(sample_adjustment(change("move", ids["thu"], "2026-11-26", "2026-11-24")))
@@ -989,7 +989,7 @@ def test_a_move_that_makes_three_run_days_in_a_row_across_a_plan_week_boundary_i
                       now=datetime(2026, 11, 23, 11, 0, tzinfo=timezone.utc))
 
     assert (outcome.ok, outcome.status) == (False, "invalid"), outcome
-    assert _workouts(database, user_id) == [("2026-11-22", "done"), ("2026-11-23", "done"), ("2026-11-26", "planned")]
+    assert _workouts(database, user_id) == [("2026-11-22", "completed"), ("2026-11-23", "completed"), ("2026-11-26", "planned")]
 
 
 def test_a_sunday_move_onto_the_windows_last_day_next_to_next_weeks_monday_run_is_refused(backend_db):
@@ -1047,7 +1047,7 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
         problem = f"{outside[0]}: leg strength next to a run day"
 
     def status(run_day):  # today's run is a result at night, still planned during a check-in
-        return "done" if run_day < today or (run_day == today and not is_check_in) else "planned"
+        return "completed" if run_day < today or (run_day == today and not is_check_in) else "planned"
 
     runs = [("mover", mover.isoformat(), "planned")]
     if rule == "three_in_a_row":
@@ -1056,7 +1056,7 @@ def test_a_run_moved_onto_either_edge_of_the_coachs_days_is_held_to_the_days_jus
     if rule == "leg_day":
         database.batch([strength_workout_row(user_id, plan_id, day=outside[0].isoformat())])
     done_today = [WorkoutOutcome(ids[key], "Easy run", "completed", "a", 30.0, 30, None)
-                  for key, run_day, run_status in runs if run_day == today.isoformat() and run_status == "done"]
+                  for key, run_day, run_status in runs if run_day == today.isoformat() and run_status == "completed"]
     move = change("move", ids["mover"], mover.isoformat(), day.isoformat())
 
     if is_check_in:  # check_in.py passes no results: it runs during the day
@@ -1115,7 +1115,7 @@ def test_yesterdays_hard_session_from_last_plan_week_doesnt_count_in_this_weeks_
     # [A11] Monday 23 Nov is day 1 of plan week 2; Sunday's intervals were week 1. Swapping Friday's easy run for
     # intervals is this week's first hard session, so it's saved.
     database, user_id, _, ids = _seeded(
-        backend_db, ("sunday", "2026-11-22", "done", "intervals"), ("today", "2026-11-23", "missed"),
+        backend_db, ("sunday", "2026-11-22", "completed", "intervals"), ("today", "2026-11-23", "missed"),
         ("fri", "2026-11-27", "planned"))
     intervals = dict(_new_run("2026-11-27", "intervals", "Intervals"), week=2)
     reply = json.dumps(sample_adjustment(change("modify", ids["fri"], "2026-11-27", "2026-11-27", workout=intervals)))
@@ -1133,9 +1133,9 @@ def test_tonights_data_carries_her_ratings_and_notes_for_done_runs_in_the_last_7
     # Tuesday 24 Nov: the last 7 days are Wed 18 to Tue 24 Nov. A done one-off counts (a hard unplanned run still
     # matters); a rating older than the window or on a run that isn't done stays out.
     database, user_id, _, ids = _seeded(
-        backend_db, ("too_old", "2026-11-17", "done"), ("first_day", "2026-11-18", "done", "intervals"),
-        ("missed", "2026-11-20", "missed"), ("one_off", "2026-11-22", "done", None, False),
-        ("today", "2026-11-24", "done"))
+        backend_db, ("too_old", "2026-11-17", "completed"), ("first_day", "2026-11-18", "completed", "intervals"),
+        ("missed", "2026-11-20", "missed"), ("one_off", "2026-11-22", "completed", None, False),
+        ("today", "2026-11-24", "completed"))
     database.batch([
         feedback_row(user_id, ids["too_old"], "hard"),
         feedback_row(user_id, ids["first_day"], "hard", note="Legs felt heavy from the start."),
@@ -1225,7 +1225,7 @@ def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_
     # Plan week 2 holds Mon (done), Thu, Sat and Sun: the plan's 4 run days. Today's missed run moved to
     # Wednesday makes 5, on the first reply and the retry.
     database, user_id, _, ids = _seeded(
-        backend_db, ("monday", "2026-11-23", "done"), ("today", "2026-11-24", "missed"),
+        backend_db, ("monday", "2026-11-23", "completed"), ("today", "2026-11-24", "missed"),
         ("thu", "2026-11-26", "planned"), ("sat", "2026-11-28", "planned"), ("sun", "2026-11-29", "planned"))
     client = FakeClient(text=json.dumps(sample_adjustment(change("move", ids["today"], "2026-11-24", "2026-11-25"))))
 
@@ -1233,7 +1233,7 @@ def test_a_move_that_puts_a_plan_week_over_its_run_days_twice_is_a_failed_night_
 
     assert (outcome.ok, outcome.status, len(client.calls)) == (False, "invalid", 2), outcome
     assert "week 2: 5 run days; the plan has 4" in json.dumps(client.calls[1]["messages"])
-    assert _workouts(database, user_id) == [("2026-11-23", "done"), ("2026-11-24", "missed"),
+    assert _workouts(database, user_id) == [("2026-11-23", "completed"), ("2026-11-24", "missed"),
                                             ("2026-11-26", "planned"), ("2026-11-28", "planned"),
                                             ("2026-11-29", "planned")]
     assert database.execute("SELECT id FROM adjustments") == []
@@ -1257,8 +1257,8 @@ def test_a_run_she_added_and_did_today_is_a_run_day_so_moving_a_missed_run_to_to
     # from its watch entry. Moving today's missed run to tomorrow makes Sun, Mon, Tue three run days in a row: a done
     # added run counts like any run she did, so nothing may be saved.
     database, user_id, _, ids = _seeded(
-        backend_db, ("sunday", "2026-11-22", "done"), ("today", "2026-11-23", "missed"),
-        ("added", "2026-11-23", "done", "easy_run", False))
+        backend_db, ("sunday", "2026-11-22", "completed"), ("today", "2026-11-23", "missed"),
+        ("added", "2026-11-23", "completed", "easy_run", False))
     database.execute("UPDATE workouts SET coros_name = 'Cadence · Added run · 30 min', title = 'Added run'"
                      " WHERE id = ?", (ids["added"],))
     comparison = DayComparison(outcomes=[
@@ -1308,7 +1308,7 @@ def test_the_coachs_data_carries_the_plans_progression_and_run_cap(backend_db, c
 def test_the_coach_is_told_a_full_or_partly_done_run_today_is_done(backend_db, comparison_word):
     # [A2] The nightly comparison says `full` or `partial`; the coach's instructions say `done`, so tonight's data
     # must too (sign-off: the coach keeps `done`), alongside her actual minutes.
-    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "done"))
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "completed"))
     comparison = DayComparison(outcomes=[
         WorkoutOutcome(ids["today"], "Easy run", comparison_word, "a1", 30.0, 20, None)], extras=[])
 
