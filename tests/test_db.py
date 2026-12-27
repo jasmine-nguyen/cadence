@@ -866,6 +866,8 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
     database = backend_db[0]
     _apply_migrations_before(database, tmp_path, MOVE_MIGRATION)
     user_id, plan_id, expected, links = seed_old_session_layout(database)
+    feedback_before = database.execute("SELECT * FROM feedback ORDER BY id")
+    pushes_before = database.execute("SELECT * FROM strength_pushes ORDER BY id")
 
     assert db.apply_migrations(database)[:1] == [MOVE_MIGRATION]
 
@@ -876,9 +878,26 @@ def test_moving_sessions_puts_every_run_walk_and_strength_day_in_one_workouts_ta
              for row in database.execute(f"SELECT id, {', '.join(checked)} FROM workouts")}
     assert moved == expected
 
-    # Feedback and the GM2 push still point at the same sessions, through links to the new table.
-    assert database.execute("SELECT workout_id FROM feedback") == [{"workout_id": links["feedback"]}]
-    assert database.execute("SELECT workout_id FROM strength_pushes") == [{"workout_id": links["push"]}]
+    # Every other value comes across unchanged, under its new name where it has one (results, heart rate, splits,
+    # the watch's name and link, WHY TODAY, the plan and adjustment links, when it was saved).
+    saved = {row["id"]: row for row in database.execute("SELECT * FROM workouts")}
+    new_names = {"planned_duration_s": "planned_duration_seconds", "actual_duration_s": "actual_duration_seconds",
+                 "benchmark_distance_m": "benchmark_distance_metres", "focus": "session_type",
+                 "plan_json": "steps_json"}
+    mapped = {"type", "session_type", "status", "watch_walk", "focus", "session_minutes"}  # the rules above
+    for table in ("legacy_workouts", "legacy_strength_workouts"):
+        for old in database.execute(f"SELECT * FROM {table}"):
+            carried = {new_names.get(column, column): value for column, value in old.items() if column not in mapped}
+            assert {column: saved[old["id"]][column] for column in carried} == carried, table
+
+    # Feedback (her note and pain report too) and the GM2 sends keep every value and still point at the same
+    # sessions, through links to the new table.
+    assert database.execute("SELECT * FROM feedback ORDER BY id") == feedback_before
+    assert [row["workout_id"] for row in feedback_before] == [links["feedback"]]
+    assert database.execute("SELECT * FROM strength_pushes ORDER BY id") == [
+        {("workout_id" if column == "strength_workout_id" else column): value for column, value in row.items()}
+        for row in pushes_before]
+    assert {row["strength_workout_id"] for row in pushes_before} == {links["push"]}
     for table in ("feedback", "strength_pushes"):
         [schema] = database.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,))
         assert "REFERENCES workouts(id)" in schema["sql"] and "legacy" not in schema["sql"]

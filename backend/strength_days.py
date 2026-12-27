@@ -18,7 +18,12 @@ from backend.planned_workouts import (
 # Strength days are `workouts` rows of type 'strength': `session_type` is the focus (legs or upper_core),
 # `steps_json` the GM2 workout (speediance-cli's plan format, NULL until the coach has written it) and
 # `planned_duration_seconds` the session length it was written for.
-STRENGTH_SQL = "type = 'strength'"
+def strength_sql(alias: str = "") -> str:
+    """The WHERE condition that picks strength days out of `workouts`; `alias`: the workouts alias, if any."""
+    return f"{alias}.type = 'strength'" if alias else "type = 'strength'"
+
+
+STRENGTH_SQL = strength_sql()
 
 _STRENGTH_SQL = (
     "SELECT id, scheduled_date, session_type, title, steps_json, status FROM workouts"
@@ -45,7 +50,7 @@ def newest_focus_workout_sql(plan_sql: str, focus_sql: str) -> str:
     plan's session length (NULL with none): a replaced day's workout, or one for another length, is never reused.
     `plan_sql` is used twice, so a `?` there takes the plan id twice."""
     return ("(SELECT newest.steps_json FROM workouts newest"
-            f" WHERE newest.type = 'strength' AND newest.plan_id = {plan_sql} AND newest.session_type = {focus_sql}"
+            f" WHERE {strength_sql('newest')} AND newest.plan_id = {plan_sql} AND newest.session_type = {focus_sql}"
             " AND newest.steps_json IS NOT NULL AND newest.status != 'replaced'"
             f" AND newest.planned_duration_seconds = {plan_session_seconds_sql(plan_sql)}"
             " ORDER BY newest.created_at DESC, newest.scheduled_date DESC LIMIT 1)")
@@ -145,7 +150,8 @@ def read_her_strength_day(database: Database, user_id: str, strength_id: str) ->
         "SELECT s.id, s.plan_id, s.scheduled_date, s.title, s.why_today, s.steps_json, s.planned_duration_seconds,"
         " s.status, p.status AS plan_status, p.start_date, p.weeks_total, p.paused_on"
         " FROM workouts s JOIN plans p ON p.id = s.plan_id"
-        " WHERE s.id = ? AND s.user_id = ? AND s.type = 'strength' AND s.status != 'replaced'", (strength_id, user_id))
+        f" WHERE s.id = ? AND s.user_id = ? AND {strength_sql('s')} AND s.status != 'replaced'",
+        (strength_id, user_id))
     return rows[0] if rows else None
 
 

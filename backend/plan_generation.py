@@ -59,6 +59,7 @@ from backend.planned_workouts import (
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
     STRENGTH_SQL, copy_workouts_statement, needs_workout_where, plan_session_seconds_sql, strength_day_insert,
+    strength_sql,
 )
 from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
@@ -290,7 +291,7 @@ def check_no_current_plan(database: Database, user_id: str, first_day: str, toda
         raise PlanGenerationError("an old plan still has planned runs; nothing was asked or saved")
     # Likewise its planned strength days: the one-strength-day-a-day index would fail the save.
     if database.execute(
-        "SELECT s.id FROM workouts s JOIN plans p ON p.id = s.plan_id WHERE s.type = 'strength' AND s.user_id = ?"
+        f"SELECT s.id FROM workouts s JOIN plans p ON p.id = s.plan_id WHERE {strength_sql('s')} AND s.user_id = ?"
         " AND s.status = 'planned' AND p.status NOT IN ('active', 'paused') AND s.scheduled_date >= ? LIMIT 1",
         (user_id, first_day),
     ):

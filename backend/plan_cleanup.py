@@ -16,8 +16,9 @@ import argparse
 import re
 
 from backend.db import Database, backend_name, connect
-from backend.planned_workouts import first_day_sql
+from backend.planned_workouts import RUNS_TABLE, first_day_sql
 from backend.secrets import get_secrets
+from backend.strength_days import strength_sql
 
 # Whether the plan (each `{p}` is its id) has a done session. Read inside each statement, so the keep-or-remove
 # choice is made in the batch's own transaction.
@@ -81,8 +82,8 @@ def read_unused_old_plans(database: Database, user_id: str) -> list[dict]:
     their run and strength day counts."""
     return database.execute(
         f"SELECT p.id, p.status, p.start_date, {first_day_sql('p')},"
-        " (SELECT COUNT(*) FROM workouts w WHERE w.plan_id = p.id AND w.type = 'run') AS runs,"
-        " (SELECT COUNT(*) FROM workouts s WHERE s.plan_id = p.id AND s.type = 'strength') AS strength_days"
+        f" (SELECT COUNT(*) FROM {RUNS_TABLE} w WHERE w.plan_id = p.id) AS runs,"
+        f" (SELECT COUNT(*) FROM workouts s WHERE s.plan_id = p.id AND {strength_sql('s')}) AS strength_days"
         " FROM plans p WHERE p.user_id = ? AND p.status IN ('replaced', 'finished')"
         f" AND NOT {HAS_DONE_SESSION_SQL.format(p='p.id')} ORDER BY p.start_date, p.id",
         (user_id,))

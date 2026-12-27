@@ -109,16 +109,17 @@ def list_users_for_nightly(database: Database) -> list[str]:
 # Her own added runs still planned hold it open too: a finished plan hides them in the app, so she couldn't skip them.
 _OVER_PLAN_WHERE = (
     " WHERE user_id = ? AND status = 'active' AND target_date < ?"
-    " AND NOT EXISTS (SELECT 1 FROM workouts w WHERE (w.plan_id = plans.id"
-    " OR (w.plan_id IS NULL AND w.user_id = plans.user_id AND w.type = 'run')) AND w.status = 'planned'"
-    " AND w.scheduled_date >= ?)"
+    " AND NOT EXISTS (SELECT 1 FROM workouts w WHERE w.plan_id = plans.id"
+    " AND w.status = 'planned' AND w.scheduled_date >= ?)"
+    f" AND NOT EXISTS (SELECT 1 FROM {RUNS_TABLE} r WHERE r.plan_id IS NULL AND r.user_id = plans.user_id"
+    " AND r.status = 'planned' AND r.scheduled_date >= ?)"
 )
 
 
 def finish_past_plan(database: Database, user_id: str, today: date, dry_run: bool = False) -> bool:
     """Mark her active plan 'finished' once it's over (`_OVER_PLAN_WHERE`), so a new plan can be built and the screens
     show no plan. A paused plan is left alone. Returns whether it was finished (with `dry_run`: would be)."""
-    params = (user_id, *[today.isoformat()] * 2)
+    params = (user_id, *[today.isoformat()] * 3)
     if dry_run:
         return bool(database.execute("SELECT id FROM plans" + _OVER_PLAN_WHERE, params))
     return bool(database.execute("UPDATE plans SET status = 'finished'" + _OVER_PLAN_WHERE + " RETURNING id", params))

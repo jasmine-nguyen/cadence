@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from backend.workout_feedback import next_planned_workout, read_pain_ease_until, read_recent_feedback, save_feedback
 from tests.support.core_rows import feedback_row, new_id, new_user, plan_row, user_row, watch_walk_row, workout_row
+from tests.support.core_rows import seed_user_with_plan, strength_workout_row
 
 FIRST_SAVE = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
 LATER_SAVE = datetime(2026, 11, 26, 9, 0, tzinfo=timezone.utc)
@@ -17,14 +18,17 @@ def _feedback(database):
 def test_a_blank_note_is_stored_as_null_and_a_resave_keeps_the_first_saved_time(backend_db):
     # [A5] [A6]
     database = backend_db[0]
-    user_id = new_user(database)
+    user_id, plan_id = seed_user_with_plan(database)
     database.execute(*workout_row(user_id, None, day="2026-11-25", status="completed", workout_id="one-off",
                                   coros_activity_id="act-1"))
 
     database.execute(*watch_walk_row(user_id, day="2026-11-25", workout_id="walk"))
+    database.execute(*strength_workout_row(user_id, plan_id, day="2026-11-25", status="completed", strength_id="gym"))
 
-    # A done one-off (no plan) still takes feedback; a walk from the watch reads as no such workout.
+    # A done one-off (no plan) still takes feedback; a walk from the watch or a done strength day reads as no such
+    # workout.
     assert save_feedback(database, user_id, "walk", "easy", None, FIRST_SAVE) == "not_found"
+    assert save_feedback(database, user_id, "gym", "easy", None, FIRST_SAVE) == "not_found"
     assert save_feedback(database, user_id, "one-off", "easy", "   \n ", FIRST_SAVE) == "saved"
     assert _feedback(database) == [
         {"workout_id": "one-off", "felt": "easy", "note": None, "created_at": FIRST_SAVE.isoformat()}]

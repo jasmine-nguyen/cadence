@@ -30,10 +30,12 @@ _RUN_COLUMNS = ("id, user_id, plan_id, adjustment_id, scheduled_date, type, sess
 
 def _old_run(workout_id, user_id, plan_id, day, type, session_type, status, adjustment_id=None, skip_reason=None,
              planned_duration_s=None, actual_distance_km=None, actual_duration_s=None, benchmark_distance_m=None,
-             watch_walk=0, coros_activity_id=None):
+             watch_walk=0, coros_activity_id=None, planned_distance_km=None, coros_name=None, actual_started_at=None,
+             actual_avg_hr=None, actual_splits_json=None):
     values = (workout_id, user_id, plan_id, adjustment_id, day, type, session_type, "Some run", "Why this run.",
-              '[{"kind": "run"}]', planned_duration_s, None, status, skip_reason, None, coros_activity_id,
-              None, actual_distance_km, actual_duration_s, None, None, benchmark_distance_m, watch_walk, CREATED_AT)
+              '[{"kind": "run"}]', planned_duration_s, planned_distance_km, status, skip_reason, coros_name,
+              coros_activity_id, actual_started_at, actual_distance_km, actual_duration_s, actual_avg_hr,
+              actual_splits_json, benchmark_distance_m, watch_walk, CREATED_AT)
     return (f"INSERT INTO workouts ({_RUN_COLUMNS}) VALUES ({', '.join('?' for _ in values)})", values)
 
 
@@ -58,9 +60,11 @@ def seed_old_session_layout(database):
     rows = [
         user_row(user_id), plan_row(plan_id, user_id), adjustment_row(adjustment_id, user_id, plan_id),
         _old_run(ids["planned_run"], user_id, plan_id, "2026-11-20", "run", "easy_run", "planned",
-                 planned_duration_s=1800),
+                 planned_duration_s=1800, planned_distance_km=5.0, coros_name="Cadence · Some run · 30 min"),
         _old_run(ids["done_long"], user_id, plan_id, "2026-11-21", "long", None, "done", planned_duration_s=3600,
-                 actual_distance_km=6.5, actual_duration_s=3550, coros_activity_id="a-long"),
+                 actual_distance_km=6.5, actual_duration_s=3550, coros_activity_id="a-long",
+                 coros_name="Cadence · Some run · 60 min", actual_started_at="2026-11-21T07:05:00+11:00",
+                 actual_avg_hr=141, actual_splits_json='[{"km": 1, "seconds": 540}]'),
         _old_run(ids["skipped_walk_run"], user_id, plan_id, "2026-11-22", "walk", None, "skipped",
                  skip_reason="too-busy", planned_duration_s=1500),
         _old_run(ids["missed_walk_run"], user_id, plan_id, "2026-11-23", "walk", "walk_run", "missed",
@@ -79,11 +83,14 @@ def seed_old_session_layout(database):
         old_strength_row(ids["done_upper"], user_id, plan_id, "2026-11-27", "upper_core", "done", '{"upper": 1}', 45),
         old_strength_row(ids["skipped_legs"], user_id, plan_id, "2026-11-28", "legs", "skipped", None, 30),
         old_strength_row(ids["replaced_upper"], user_id, plan_id, "2026-11-28", "upper_core", "replaced", None, 30),
-        ("INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at) VALUES (?, ?, ?, 'hard', NULL, ?)",
-         (new_id(), user_id, ids["done_long"], CREATED_AT)),
+        ("INSERT INTO feedback (id, user_id, workout_id, felt, note, created_at, hurts_at)"
+         " VALUES (?, ?, ?, 'hard', 'Calves tight', ?, ?)", (new_id(), user_id, ids["done_long"], CREATED_AT, CREATED_AT)),
         ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
          " status, created_at) VALUES (?, ?, ?, '2026-11-27', 'Cadence · 2026-11-27 · Upper-Core', 'hash', 1, 'sent',"
          " ?)", (new_id(), user_id, ids["done_upper"], CREATED_AT)),
+        ("INSERT INTO strength_pushes (id, user_id, strength_workout_id, scheduled_date, name, plan_hash, version,"
+         " status, created_at, error) VALUES (?, ?, ?, '2026-11-27', 'Cadence · 2026-11-27 · Upper-Core · v2',"
+         " 'hash-2', 2, 'failed', ?, 'exit 2')", (new_id(), user_id, ids["done_upper"], CREATED_AT)),
     ]
     database.batch(rows)
 

@@ -24,6 +24,7 @@ from backend.coros_client import CADENCE_WORKOUT_PREFIX
 from backend.db import Database
 from backend.fingerprints import content_hash
 from backend.speediance_client import Runner, SpeedianceCliError, get_workouts, push_plan
+from backend.strength_days import strength_sql
 
 FOCUS_NAMES = {"legs": "Legs", "upper_core": "Upper-Core"}
 # Refused login, usage, bad plan, config: the tool stops before pushing. Not found or couldn't start (127): it never
@@ -91,7 +92,7 @@ def push_strength_workouts(database: Database, creds: dict, user_id: str, today:
     tomorrow = today + timedelta(days=1)
     rows = database.execute(
         "SELECT s.id, s.session_type, s.steps_json FROM workouts s JOIN plans p ON p.id = s.plan_id"
-        " WHERE s.type = 'strength' AND s.user_id = ? AND s.scheduled_date = ? AND s.status = 'planned' AND p.status = 'active'",
+        f" WHERE {strength_sql('s')} AND s.user_id = ? AND s.scheduled_date = ? AND s.status = 'planned' AND p.status = 'active'",
         (user_id, tomorrow.isoformat()))
     if not rows:
         return []

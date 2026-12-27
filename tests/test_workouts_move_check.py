@@ -4,6 +4,7 @@ moved `workouts` table. Both print counts and totals only, and exit 1 on any mis
 
 from backend import db, workouts_move_check
 from tests.support.commands import command_exit_code
+from tests.support.core_rows import strength_workout_row, watch_walk_row, workout_row
 from tests.support.old_session_layout import MOVE_MIGRATION, apply_migrations_before, seed_old_session_layout
 
 
@@ -35,6 +36,14 @@ def test_rehearsal_and_check_print_only_counts_and_exit_1_once_a_moved_session_i
     monkeypatch.setattr(workouts_move_check, "connect", lambda *args, **kwargs: old)
     assert command_exit_code(workouts_move_check.main, ["check"]) == 0
     matching = capsys.readouterr().out
+
+    # Sessions saved after the release (a new run, a strength day, a walk) aren't part of the move: still no difference.
+    old.batch([workout_row(user_id, plan_id, day="2026-12-01", status="completed", actual_distance_km=4.0,
+                           actual_duration_seconds=1500),
+               strength_workout_row(user_id, plan_id, day="2026-12-02"),
+               watch_walk_row(user_id, day="2026-12-03")])
+    assert command_exit_code(workouts_move_check.main, ["check"]) == 0
+    capsys.readouterr()
 
     old.batch([("DELETE FROM feedback WHERE workout_id = ?", (links["feedback"],)),
                ("DELETE FROM workouts WHERE id = ?", (links["feedback"],))])

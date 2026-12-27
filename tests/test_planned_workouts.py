@@ -14,13 +14,13 @@ import pytest
 
 from backend import db
 from backend.planned_workouts import (
-    guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_ad_hoc_workouts, read_done_runs,
-    read_held_workouts, read_plan_workouts, read_skipped_workouts, read_taken_days, read_week_baseline, WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail,
+    guarded_copy_insert, parse_steps, plan_week, planned_minutes, read_ad_hoc_workouts, read_day_workouts,
+    read_done_runs, read_held_workouts, read_planned_workouts, read_plan_workouts, read_skipped_workouts, read_taken_days, read_week_baseline, WEEK_BASELINE_KEYS, read_workout_for_copy, replace_all_or_fail,
     save_app_change, week_level,
 )
 from tests.support.database import CountingDatabase
 from tests.support.core_rows import adjustment_row, new_id, plan_row, seed_user_with_plan, user_row, watch_walk_row
-from tests.support.core_rows import workout_row
+from tests.support.core_rows import strength_workout_row, workout_row
 from tests.support.fake_coros_api import walk_then_run_steps
 
 START = date(2026, 11, 23)  # a Monday
@@ -449,21 +449,30 @@ def test_only_the_current_plans_skipped_and_missed_days_are_taken(backend_db):
     assert read_taken_days(database, user_id, "2026-11-23", "2026-11-29") == {"2026-11-25", "2026-11-26"}
 
 
-# A walk or hike saved from the watch is a done one-off like a stray run, but no running read may see it: not the
-# rules' held days, not Today's and Plan's runs outside the plan, not a taken day, not Insights' done runs.
-@pytest.mark.parametrize("read", [read_held_workouts, read_ad_hoc_workouts, read_taken_days, read_done_runs],
+# A walk or hike saved from the watch is a done one-off like a stray run, and a strength day sits in the same table,
+# but no running read may see either: not the rules' held days, not Today's and Plan's runs outside the plan, not a
+# taken day, not Insights' done runs, not the nightly check's day, the watch's planned runs or the skipped runs.
+def _day_read(database, user_id, first_day, last_day):
+    return read_day_workouts(database, user_id, "2026-11-21")
+
+
+@pytest.mark.parametrize("read", [read_held_workouts, read_ad_hoc_workouts, read_taken_days, read_done_runs,
+                                  _day_read, read_planned_workouts, read_skipped_workouts],
                          ids=lambda read: read.__name__)
-def test_a_walk_from_the_watch_leaves_every_read_of_saved_runs_unchanged(backend_db, read):
+def test_a_walk_from_the_watch_or_a_strength_day_leaves_every_read_of_saved_runs_unchanged(backend_db, read):
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(
         database, {"day": "2026-11-18", "status": "completed", "coros_activity_id": "plan-run", "actual_duration_seconds": 1800},
-        {"day": "2026-11-21"})
+        {"day": "2026-11-21"}, {"day": "2026-11-17", "status": "skipped", "skip_reason": "too-busy"})
     database.batch([workout_row(user_id, None, day="2026-11-19", status="completed", coros_activity_id="stray-run",
                                 actual_duration_seconds=1500, actual_distance_km=3.0)])
     without_walks = read(database, user_id, "2026-11-16", "2026-11-22")
     assert without_walks
 
     database.batch([watch_walk_row(user_id, day="2026-11-20", actual_duration_seconds=2400, actual_distance_km=3.2),
-                    watch_walk_row(user_id, day="2026-11-19", actual_duration_seconds=900, actual_distance_km=1.1)])
+                    watch_walk_row(user_id, day="2026-11-19", actual_duration_seconds=900, actual_distance_km=1.1),
+                    *[strength_workout_row(user_id, plan_id, day=day, status=status)
+                      for day, status in (("2026-11-21", "planned"), ("2026-11-18", "completed"),
+                                          ("2026-11-16", "skipped"), ("2026-11-22", "planned"))]])
 
     assert read(database, user_id, "2026-11-16", "2026-11-22") == without_walks
