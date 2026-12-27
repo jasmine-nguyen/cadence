@@ -104,23 +104,26 @@ export default function ActivityDetail() {
             </View>
           ) : null}
 
-          {/* Today offers this only on the run's own evening; pain often shows up the next day. */}
-          <Button
-            label={activity.felt ? 'Change how it felt' : 'How did it feel?'}
-            variant="secondary"
-            onPress={() =>
-              router.push({
-                pathname: '/feedback',
-                params: {
-                  workoutId: activity.id,
-                  ...(activity.felt ? { felt: activity.felt } : {}),
-                  ...(activity.note ? { note: activity.note } : {}),
-                  ...(activity.hurts ? { hurts: '1' } : {}),
-                },
-              })
-            }
-            style={styles.feedbackButton}
-          />
+          {/* Today offers this only on the run's own evening; pain often shows up the next day. A walk from the
+              watch gets no feedback (the server refuses it). */}
+          {activity.type === 'walk' ? null : (
+            <Button
+              label={activity.felt ? 'Change how it felt' : 'How did it feel?'}
+              variant="secondary"
+              onPress={() =>
+                router.push({
+                  pathname: '/feedback',
+                  params: {
+                    workoutId: activity.id,
+                    ...(activity.felt ? { felt: activity.felt } : {}),
+                    ...(activity.note ? { note: activity.note } : {}),
+                    ...(activity.hurts ? { hurts: '1' } : {}),
+                  },
+                })
+              }
+              style={styles.feedbackButton}
+            />
+          )}
         </View>
       </ScreenScroll>
     </View>

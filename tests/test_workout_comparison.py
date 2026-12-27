@@ -63,9 +63,10 @@ CASES = [
      [_activity("a1", minutes=30)], {}, {"w1": ("missed", None)}, ["a1"]),
     ("an unlinked indoor run is an unplanned run", [],
      [_activity("a1", sport_type=INDOOR, minutes=20)], {}, {}, ["a1"]),
-    ("planned walk done as a linked hike",
+    # A walk or hike from the watch never pairs, even linked: a walk-run session is done as a run sport.
+    ("a planned walk-run linked to a hike stays missed, the hike is an extra",
      [_planned("w1", minutes=40, workout_type="walk", title="Walk", coros_name=WALKING)],
-     [_activity("a1", sport_type=HIKE, minutes=45)], {WALKING: "a1"}, {"w1": ("completed", "a1")}, []),
+     [_activity("a1", sport_type=HIKE, minutes=45)], {WALKING: "a1"}, {"w1": ("missed", None)}, ["a1"]),
     # A run she added by distance: watch steps in metres, no minutes, so it's scored on distance.
     ("added distance run, 60% of it done",
      [_planned("w1", steps=easy_distance_steps(5.0, None), distance_km=5.0, plan_id=None, coros_name=EASY)],
@@ -150,3 +151,17 @@ def test_an_activity_already_saved_on_a_workout_stays_with_it_and_the_outcome_ca
         assert o.activity == (by_id[str(o.activity_id)] if o.activity_id is not None else None)
         assert o.status == ("missed" if o.activity_id is None else "completed")
     assert sorted(a["activity_id"] for a in comparison.extras) == extras
+
+
+def test_watch_walks_and_hikes_are_walks_never_unplanned_runs_and_never_mark_a_planned_run_done():
+    # COROS linked the walk to the easy run's entry; the walk still leaves the run missed.
+    planned = [_planned("w1", minutes=30)]
+    activities = [_activity("walk", sport_type=WALK, minutes=30), _activity("hike", sport_type=HIKE, minutes=60),
+                  _activity("run", sport_type=INDOOR, minutes=20), _activity("gym", sport_type=STRENGTH, minutes=45)]
+
+    comparison = compare_day(planned, activities, {EASY: "walk"})
+
+    assert [(o.workout_id, o.status, o.activity_id) for o in comparison.outcomes] == [("w1", "missed", None)]
+    assert sorted(a["activity_id"] for a in comparison.walks) == ["hike", "walk"]
+    assert [a["activity_id"] for a in comparison.unplanned_runs] == ["run"]
+    assert sorted(a["activity_id"] for a in comparison.extras) == ["gym", "hike", "run", "walk"]  # still reported

@@ -4,7 +4,8 @@ Reads the current plan's weekly split (stopping on a week with no rest day), the
 today's (Melbourne) planned workouts with the activities COROS recorded today and the calendar
 links it made between them, saves each workout's result (done with its actuals, start time and per-km
 splits, or missed) and each unplanned run as a done one-off workout (a failed lap read saves the run
-without splits), saves a done benchmark's 5-minute distance (`save_benchmark_results`: strict lap match, nothing
+without splits), and each walk or hike from the watch as a done one-off marked `watch_walk` (never paired with a
+planned run, no splits), saves a done benchmark's 5-minute distance (`save_benchmark_results`: strict lap match, nothing
 saved on a mismatch or a failed read, never printed), saves the last 7 days' COROS recovery signals (one row a day, a rerun overwrites; a failed
 read is noted by its error type, the days saved before are used and the night carries on), summarises them in plain
 code (`summarise_recovery`, never printed), summarises her logged period starts the same way (`summarise_cycle`,
@@ -139,10 +140,10 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
             print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
         missed = sum(o.status == "missed" for o in comparison.outcomes)
-        runs = len(comparison.unplanned_runs)
+        runs, walks = len(comparison.unplanned_runs), len(comparison.walks)
         saved = "would save" if practice else "saved"
         skips = f", {len(skipped)} skipped" if skipped else ""
-        print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s)")
+        print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s), {walks} walk(s)")
         if finish_past_plan(database, user_id, today, dry_run=practice):  # after today's results: none left planned
             print(f"run_nightly: {'would mark' if practice else 'marked'} the plan finished (past its target date)")
         for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):

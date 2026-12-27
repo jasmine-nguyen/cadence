@@ -490,12 +490,16 @@ and the night still reports the earlier one.
 - **Matching** (`workout_comparison.py`): an activity already saved on a workout stays with it;
   otherwise by COROS's own link between the calendar entry and the run started from it on the
   watch, never by length or name. Unpaired activities are extras (printed).
-  Indoor runs count as runs. Until Runna is disconnected, a run started from Runna's entry (or a
+  Indoor runs count as runs. A walk or hike (COROS Walking 900, Hiking 104) never pairs, even linked:
+  it's always an extra, and a planned run it was linked to stays missed. Until Runna is disconnected, a run started from Runna's entry (or a
   workout never synced) is saved `missed` and stays missed; the run is saved as a one-off, and
   the night lets the missed run go (**Planner** below) rather than move it.
 - **Unplanned runs:** each extra that's a run is saved once as a `done` one-off workout
   (`plan_id` NULL, no `coros_name`) with its activity and actuals. The day read leaves these out,
-  so a rerun sees the run as an extra again and decides the same. Walks and strength aren't saved.
+  so a rerun sees the run as an extra again and decides the same. Strength isn't saved.
+- **Watch walks:** each walk or hike extra is saved once the same way, as `type = 'walk'` with
+  `watch_walk = 1` (title from the sport name, no splits). Activities lists it as a walk; no running read counts it
+  (`planned_workouts.runs_only_sql`) and it takes no feedback.
   If a run is saved as a one-off and is linked to its calendar entry only later the same day, the
   planned workout stays missed. The one-off keeps the run.
 - **Outcomes:** `completed` at 80% or more of the planned minutes (or distance, if
@@ -631,7 +635,7 @@ AWS_MAX_ATTEMPTS=1 aws lambda invoke --region ap-southeast-2 --cli-read-timeout 
   --payload '{"practice_run": true, "user_id": "<user id>"}' /tmp/out.json && cat /tmp/out.json
 ```
 
-- `would save: N done, M missed, K unplanned run(s)` replaces `saved: …` (no splits are read).
+- `would save: N done, M missed, K unplanned run(s), W walk(s)` replaces `saved: …` (no splits are read).
 - A plan past its target date with nothing left planned prints `run_nightly: would mark the plan finished …`.
 - Claude is never asked: a Sunday prints `would ask the planner …` (or the same skip
   line a real run would print), and the calendar preview after it is the week before any change.

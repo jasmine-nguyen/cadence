@@ -259,8 +259,9 @@ def test_results_are_saved_on_todays_workouts_and_a_rerun_only_ever_upgrades_mis
     assert _saved_results(database, user_id) == done
 
 
-def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db, monkeypatch):
-    # The unplanned run is saved as a done one-off (no plan); the walk isn't. A rerun adds no row and
+def test_an_unplanned_run_and_watch_walks_are_saved_once_and_a_rerun_decides_the_same(backend_db, monkeypatch, capsys):
+    # The unplanned run is saved as a done one-off (no plan); a walk and a hike are saved as done one-offs marked
+    # watch_walk, never as runs. A practice run first only counts them and writes nothing. A rerun adds no row and
     # still sees the run as an unplanned extra, so the planner decision (no coach on a weekday) and the log line don't
     # change.
     database, backend_name, _, _ = backend_db
@@ -275,30 +276,47 @@ def test_an_unplanned_run_is_saved_once_and_a_rerun_decides_the_same(backend_db,
     easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
     extra_run = coros.add_activity(base, sport_type=100, minutes=20, distance_km=3.1, hour=17)
     walk = coros.add_activity(base, sport_type=900, minutes=15, distance_km=1.2, hour=12)
+    hike = coros.add_activity(base, sport_type=104, minutes=50, distance_km=4.0, hour=9)
     coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 
+    before = _saved_results(database, user_id)
+    run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), practice=True, limits_exempt=True)
+
+    [counts] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("would save:")]
+    assert counts.endswith(", 1 unplanned run(s), 2 walk(s)"), backend_name
+    assert _saved_results(database, user_id) == before  # practice writes nothing
+
     first = run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
 
     assert first.needs_planner is False, backend_name
+    [counts] = [line for line in capsys.readouterr().out.splitlines() if line.startswith("saved:")]
+    assert counts.endswith(", 1 unplanned run(s), 2 walk(s)")
     saved = _saved_results(database, user_id)
-    [one_off_id] = [i for i in saved if i != "easy"]
+    one_off_ids = {row[1]: i for i, row in saved.items() if i != "easy"}
     assert saved == {
         "easy": ("done", easy, 1860, 5.2, 135),
-        one_off_id: ("done", extra_run, 1200, 3.1, 135),
+        one_off_ids[extra_run]: ("done", extra_run, 1200, 3.1, 135),
+        one_off_ids[walk]: ("done", walk, 900, 1.2, 135),
+        one_off_ids[hike]: ("done", hike, 3000, 4.0, 135),
     }
-    [one_off] = database.execute(
-        "SELECT plan_id, scheduled_date, type, coros_name FROM workouts WHERE id = ?", (one_off_id,)
+    one_offs = database.execute(
+        "SELECT coros_activity_id, plan_id, scheduled_date, type, title, coros_name, watch_walk FROM workouts"
+        " WHERE user_id = ? AND id <> 'easy'", (user_id,)
     )
-    assert one_off == {"plan_id": None, "scheduled_date": today.isoformat(), "type": "run", "coros_name": None}
+    assert {r["coros_activity_id"]: tuple(r.values())[1:] for r in one_offs} == {
+        extra_run: (None, today.isoformat(), "run", "Running", None, 0),
+        walk: (None, today.isoformat(), "walk", "Walking", None, 1),
+        hike: (None, today.isoformat(), "walk", "Hiking", None, 1),
+    }
 
     second = run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
 
     assert _saved_results(database, user_id) == saved
     assert second.needs_planner == first.needs_planner
     assert [(o.workout_id, o.status) for o in second.comparison.outcomes] == [("easy", "completed")]
-    assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk])
+    assert sorted(a["activity_id"] for a in second.comparison.extras) == sorted([extra_run, walk, hike])
     assert second.summary() == first.summary()
 
 
@@ -1236,7 +1254,7 @@ def test_a_practice_run_on_a_done_run_night_reports_would_save_one_done_and_read
 
     run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), practice=True, limits_exempt=True)
 
-    assert "would save: 1 done, 0 missed, 1 unplanned run(s)" in capsys.readouterr().out.splitlines(), backend_name
+    assert "would save: 1 done, 0 missed, 1 unplanned run(s), 0 walk(s)" in capsys.readouterr().out.splitlines(), backend_name
     assert _all_rows(database) == before  # the planned run is still planned, no one-off row
     assert coros.detail_calls == []
 
