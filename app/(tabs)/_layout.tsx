@@ -1,16 +1,27 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
 import { PlatformPressable } from 'expo-router/react-navigation';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWideScreen } from '@/components/Screen';
 import { Sun, ClipboardList, BarChart3, AlignLeft, Settings } from '@/components/icons';
 import { colors } from '@/theme';
 
+// How much of the bottom inset (34 pt on Face ID iPhones) the bar gives up. Any more and the
+// centred labels would sit on the home indicator.
+const BOTTOM_INSET_TRIM = 16;
+
 /** Main tab navigator: Today · Plan · Activities · Insights · Settings. */
 export default function TabsLayout() {
+  const { bottom } = useSafeAreaInsets();
+  // The wide screen's bar is already short (labels beside icons), so it keeps the whole inset.
+  const wide = useWideScreen();
+  const barBottomInset = wide ? bottom : Math.max(bottom - BOTTOM_INSET_TRIM, 0);
+
   return (
     <Tabs
       // The iPhone Duo's outer screen reports side insets (its clock badge's column, at the top),
       // which squeezed the tab labels ("Activiti…"). The bar sits at the bottom, clear of the badge.
-      safeAreaInsets={{ left: 0, right: 0 }}
+      safeAreaInsets={{ left: 0, right: 0, bottom: barBottomInset }}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.accentCyan,
