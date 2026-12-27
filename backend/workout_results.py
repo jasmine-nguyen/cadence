@@ -5,7 +5,7 @@ actual seconds, km, average heart rate and per-km splits (partly done is done wi
 planned). A rerun that couldn't read a start time or splits keeps the saved ones. A missed one is saved
 `missed`. Done never goes back to missed, and a row the app skipped or replaced in the meantime
 is never touched. Each unplanned run is saved once per activity as a done one-off workout (no
-plan, no calendar entry). Saving the same comparison twice writes the same values.
+plan, no calendar entry), and so is each walk or hike from the watch, marked `watch_walk` (type 'walk', no splits). Saving the same comparison twice writes the same values.
 """
 
 import json
@@ -26,11 +26,11 @@ _SAVE_DONE_SQL = (
 )
 _SAVE_MISSED_SQL = "UPDATE workouts SET status = 'missed' WHERE id = ? AND user_id = ? AND status = 'planned'"
 # No conflict target: any row already holding the UNIQUE coros_activity_id (even skipped or
-# replaced) means the run is saved, so the insert is skipped.
-_SAVE_UNPLANNED_RUN_SQL = (
-    "INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, title, status, coros_activity_id,"
+# replaced) means the activity is saved, so the insert is skipped.
+_SAVE_ONE_OFF_SQL = (
+    "INSERT INTO workouts (id, user_id, plan_id, scheduled_date, type, watch_walk, title, status, coros_activity_id,"
     " actual_duration_s, actual_distance_km, actual_avg_hr, actual_started_at, created_at)"
-    " VALUES (?, ?, NULL, ?, 'run', ?, 'done', ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
+    " VALUES (?, ?, NULL, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING"
 )
 # Splits for an unplanned run, on its first save or a rerun after a night that couldn't read them;
 # saved splits are never overwritten.
@@ -43,7 +43,7 @@ _FILL_UNPLANNED_SPLITS_SQL = (
 def save_day_results(
     database: Database, user_id: str, comparison: DayComparison, day: date, splits: dict | None = None
 ) -> None:
-    """Save each outcome on its workout and each unplanned run on `day`, all in one transaction.
+    """Save each outcome on its workout and each unplanned run and watch walk on `day`, all in one transaction.
 
     `splits` maps an activity id to its per-km splits ([{"km", "seconds"}]). An activity without
     them keeps whatever splits were saved before (NULL on a first save).
@@ -64,14 +64,19 @@ def save_day_results(
             activity_id, *actuals, splits_json(activity_id), o.workout_id, user_id, activity_id,
         )))
     created_at = datetime.now(timezone.utc).isoformat()
+
+    def save_one_off(a, workout_type: str, watch_walk: int):
+        return (_SAVE_ONE_OFF_SQL, (
+            str(uuid.uuid4()), user_id, day.isoformat(), workout_type, watch_walk, a["sport_name"],
+            str(a["activity_id"]), a["duration_s"], a["distance_km"], a["avg_hr"], a["started_at"], created_at,
+        ))
+
     for a in comparison.unplanned_runs:
         activity_id = str(a["activity_id"])
-        statements.append((_SAVE_UNPLANNED_RUN_SQL, (
-            str(uuid.uuid4()), user_id, day.isoformat(), a["sport_name"], activity_id,
-            a["duration_s"], a["distance_km"], a["avg_hr"], a["started_at"], created_at,
-        )))
+        statements.append(save_one_off(a, "run", 0))
         run_splits = splits_json(activity_id)
         if run_splits:
             statements.append((_FILL_UNPLANNED_SPLITS_SQL, (run_splits, activity_id, user_id)))
+    statements += [save_one_off(a, "walk", 1) for a in comparison.walks]  # no splits for walks
     if statements:
         database.batch(statements)

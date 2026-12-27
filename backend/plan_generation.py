@@ -54,6 +54,7 @@ from backend.plan_validation import (
 )
 from backend.planned_workouts import (
     fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert, read_current_plan,
+    runs_only_sql,
 )
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
@@ -310,7 +311,8 @@ def read_held_before_start(database: Database, user_id: str, first_day: str, tod
     runs = database.execute(
         "SELECT scheduled_date AS date, COALESCE(session_type, type) AS session_type FROM workouts"
         " WHERE user_id = ? AND scheduled_date BETWEEN ? AND ?"
-        " AND (status = 'done' OR (status = 'planned' AND plan_id IS NULL)) ORDER BY scheduled_date",
+        f" AND (status = 'done' OR (status = 'planned' AND plan_id IS NULL)) AND {runs_only_sql()}"
+        " ORDER BY scheduled_date",
         (user_id, (start - timedelta(days=RULE_REACH_DAYS)).isoformat(), (start - timedelta(days=1)).isoformat()))
     strength = database.execute(
         "SELECT scheduled_date AS date, 'strength' AS session_type, title FROM strength_workouts"

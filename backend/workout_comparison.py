@@ -4,7 +4,8 @@ Each planned workout gets the activity COROS linked to it: when a run is started
 entry on the watch, COROS stores the finished activity's id on that entry (`labelId`). The entry is
 joined to the database row by `coros_name`. Never by length or activity name. An activity already
 saved on a workout stays with it. Each activity pairs with at most one workout (first row in
-`planned` order wins); unpaired activities are extras. A
+`planned` order wins); unpaired activities are extras. A walk or hike (WALK_SPORT_TYPES) never pairs, even
+when COROS linked it: it's always an extra, saved apart as a watch walk (`walks`). A
 workout never synced to the watch (no `coros_name`) can't be linked, so it reads missed.
 
 A workout is `completed` when the activity reaches COMPLETE_SHARE of its planned minutes (or,
@@ -20,6 +21,7 @@ from backend.coros_client import CompletedActivity
 from backend.planned_workouts import COMPLETE_SHARE, planned_minutes
 
 RUN_SPORT_TYPES = frozenset({100, 101, 102, 103})  # Running, Indoor, Trail, Track
+WALK_SPORT_TYPES = frozenset({104, 900})  # Hiking, Walking
 
 
 @dataclass
@@ -44,6 +46,11 @@ class DayComparison:
         """Extras that are runs (any RUN_SPORT_TYPES). Walks and strength aren't."""
         return [a for a in self.extras if a["sport_type"] in RUN_SPORT_TYPES]
 
+    @property
+    def walks(self) -> list[CompletedActivity]:
+        """Extras that are walks or hikes (WALK_SPORT_TYPES), saved as watch walks, never as runs."""
+        return [a for a in self.extras if a["sport_type"] in WALK_SPORT_TYPES]
+
 
 def _target(row: dict) -> tuple[str, float] | None:
     """What a workout is measured on: ("minutes", n), ("distance_km", n), or None."""
@@ -64,7 +71,7 @@ def compare_day(
     already saved on a workout (`coros_activity_id`, from an earlier run) stays with it, ahead of
     any link; the other workouts then pair by link.
     """
-    by_id = {str(a["activity_id"]): a for a in activities}
+    by_id = {str(a["activity_id"]): a for a in activities if a["sport_type"] not in WALK_SPORT_TYPES}
     paired: dict[str, str] = {}  # workout id → activity id
     for row in planned:
         saved = row.get("coros_activity_id")  # TEXT UNIQUE: a string or None, never on two rows

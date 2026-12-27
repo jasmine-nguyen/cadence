@@ -12,7 +12,7 @@ from backend.strength_schedule import StrengthDaysError, change_strength_days
 from tests.support.account_logins import STORED_SPEEDIANCE, store_login
 from tests.support.core_rows import (WEEK_2_MONDAY_10AM, busy_plan_refusals, new_id, new_user, plan_row,
                                      running_check_in_row, saved_strength_workout_rows, seed_user_with_plan,
-                                     set_timezone, strength_workout_row, workout_row)
+                                     set_timezone, strength_workout_row, watch_walk_row, workout_row)
 from tests.support.coach_usage import refused_at_limit, take_places, usage_kinds
 from tests.support.database import CountingDatabase
 from tests.support.fake_coros_api import MELBOURNE
@@ -255,15 +255,17 @@ def test_a_week_without_enough_free_days_counts_as_short():
     assert (change["inserts"], change["weeks_short"]) == ([{"date": "2026-12-13", "focus": "upper_core"}], 1)
 
 
-# [A6] Missed, skipped and added runs take their day too: none is ever a strength day.
+# [A6] Missed, skipped and added runs take their day too: none is ever a strength day. A walk from the watch isn't a run.
 def test_missed_skipped_and_added_run_days_are_never_given_a_strength_day(backend_db):
     database = backend_db[0]
-    # Mon 7 an added run, Tue 8 missed, Wed 9 skipped, Thu to Sat planned: Sunday 13 is the only free day.
+    # Mon 7 an added run, Tue 8 missed, Wed 9 skipped, Thu to Sat planned: Sunday 13, with only a walk, is the only
+    # free day.
     week = {"2026-12-08": "missed", "2026-12-09": "skipped", "2026-12-10": "planned", "2026-12-11": "planned",
             "2026-12-12": "planned"}
     user_id, plan_id = _seed_gym_owner(
         database, {"day": "2026-12-07", "plan_id": None},
         *[{"day": day, "status": status} for day, status in week.items()], start_date="2026-12-07", weeks_total=1)
+    database.batch([watch_walk_row(user_id, day="2026-12-13")])
     sunday_10am = datetime(2026, 12, 5, 23, 0, tzinfo=timezone.utc)  # Sun 6 Dec, 10:00 Melbourne
 
     change = change_strength_days(database, user_id, 1, sunday_10am, limits_exempt=True)

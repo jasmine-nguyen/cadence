@@ -46,7 +46,7 @@ def test_older_done_runs_get_their_start_time_and_splits_once_and_saved_values_a
     coros = FakeCorosCalendar()
     coros.install(monkeypatch)
     for offset, activity_id in [(-10, "planned"), (-10, "one-off"), (-9, "no-laps"), (-8, "has-start"),
-                                (-7, "complete"), (-7, "skipped"), (-5, "laps-fail")]:
+                                (-7, "complete"), (-7, "skipped"), (-6, "walk"), (-5, "laps-fail")]:
         coros.add_activity(offset, activity_id=activity_id, hour=7)
     coros.activity_details["no-laps"] = {"lapList": []}
     coros.activity_details["laps-fail"] = RuntimeError(f"lap read broke for {CREDS['COROS_PASSWORD']}")
@@ -64,6 +64,7 @@ def test_older_done_runs_get_their_start_time_and_splits_once_and_saved_values_a
         done("complete", -7, actual_started_at=KEPT_START, actual_splits_json=KEPT_SPLITS),
         dict(workout_id="skipped", day=melbourne_day(-7), status="skipped", coros_activity_id="skipped"),
         done("not-on-coros", -6),
+        done("walk", -6, plan_id=None, type="walk", watch_walk=1),  # a walk from the watch: never read
         done("laps-fail", -5),
         dict(workout_id="planned-later", day=melbourne_day(3)),
     )
@@ -75,6 +76,7 @@ def test_older_done_runs_get_their_start_time_and_splits_once_and_saved_values_a
         "complete": (KEPT_START, json.loads(KEPT_SPLITS)),
         "skipped": (None, None),
         "not-on-coros": (None, None),
+        "walk": (None, None),
         "laps-fail": (_melbourne_7am(-5), None),
         "planned-later": (None, None),
     }

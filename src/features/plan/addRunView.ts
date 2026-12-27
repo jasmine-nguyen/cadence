@@ -13,7 +13,7 @@ export const DISTANCE_CHOICES = [2, 3, 5, 8, 10];
 const LATEST_DAYS_AHEAD = 7;
 
 /** Shown in the sheet: today's run can't reach the watch, and the nightly check saves it anyway. */
-export const TODAY_NOTE = "Today's run? Just go: your run is saved tonight.";
+export const TODAY_NOTE = "Today's run? Just go: your run is saved tonight. A walk started on the watch is too.";
 
 export interface AddableDay {
   /** ISO date, sent to the server. */

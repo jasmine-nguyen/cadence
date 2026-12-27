@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from tests.support.core_rows import freeze_plan_read, new_id, plan_row, planned_dates, seed_user_with_plan, user_row
-from tests.support.core_rows import workout_row
+from tests.support.core_rows import watch_walk_row, workout_row
 from tests.support.account_logins import SECRET_WITH_OLD_LOGINS, STORED_COROS, STORED_LOGIN_KEYS, store_logins_from
 from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_day, melbourne_today, unreadable_secret
 from tests.support.fake_coros_api import MELBOURNE
@@ -503,6 +503,7 @@ def test_a_long_break_is_14_or_more_days_without_a_run_up_to_the_first_run_back_
                                            status="paused", paused_on="2026-11-01", start_date="2026-10-01")
     if last_run:
         database.batch([workout_row(user_id, plan_id if plan_run else None, day=last_run, status="done")])
+    database.batch([watch_walk_row(user_id, day="2026-11-15")])  # a walk during the break doesn't end it
     resume_plan(database, user_id, date(2026, 11, 20), date(2026, 11, 21))
     if coach_source:  # a nightly or check-in change a minute after the resume (`pause` kind: never taken for it)
         source, used_ai = coach_source

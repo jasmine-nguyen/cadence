@@ -25,7 +25,7 @@ from tests.support.coach_usage import take_places, usage_kinds
 from tests.support.core_rows import adjustment_row, feedback_row, freeze_plan_read, new_id, pause_state, plan_row
 from tests.support.core_rows import plan_week_row, push_tokens
 from tests.support.core_rows import planned_dates, save_adjustment, seed_user_with_plan, strength_workout_row
-from tests.support.core_rows import JAS_BANDS, set_heart_rate, set_timezone, user_row, workout_row
+from tests.support.core_rows import JAS_BANDS, set_heart_rate, set_timezone, user_row, watch_walk_row, workout_row
 from tests.support.database import CountingDatabase
 from tests.support.fake_open_meteo import open_meteo_hours
 from tests.support.frozen_clock import frozen_datetime
@@ -176,8 +176,8 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
         workout_row(sub, None, day="2026-07-15", status="done", workout_id="jul-long", title="Long run",
                     type="long", coros_activity_id="act-2", actual_started_at="2026-07-15T18:12:00+10:00",
                     actual_duration_s=3900, actual_distance_km=6.5, actual_avg_hr=150),
-        workout_row(sub, None, day="2026-07-13", status="done", workout_id="jul-walk", title="Easy walk",
-                    type="walk", coros_activity_id="act-3", actual_duration_s=930),  # saved before start times
+        watch_walk_row(sub, day="2026-07-13", workout_id="jul-walk", coros_activity_id="act-3",
+                       actual_duration_s=930),  # saved before start times
         workout_row(sub, plan_id, day="2026-08-05", workout_id="planned"),
         workout_row(sub, plan_id, day="2026-08-04", status="missed", workout_id="missed"),
         workout_row(stranger, None, day="2026-08-02", status="done", workout_id="theirs", coros_activity_id="act-9",
@@ -201,7 +201,8 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
 
     assert listed.status == 200, backend_name
     assert listed.body["units"] == "km"
-    assert listed.body["summary"] == {"runs": 3, "totalKm": "9.5", "totalDistance": "9.5", "movingTime": "1:53"}
+    # The walk is listed but left out of the totals.
+    assert listed.body["summary"] == {"runs": 2, "totalKm": "9.5", "totalDistance": "9.5", "movingTime": "1:38"}
     assert [m["label"] for m in listed.body["months"]] == ["August 2026", "July 2026"]
     august, july = (m["activities"] for m in listed.body["months"])
     assert august == [aug_easy]
@@ -210,7 +211,7 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     walk = july[1]
     assert "felt" not in walk
     assert {k: walk[k] for k in ("title", "type", "dateLabel", "movingTime", "avgPace", "avgHr", "splits")} == {
-        "title": "Easy walk", "type": "walk", "dateLabel": "Mon 13 Jul", "movingTime": "15:30",
+        "title": "Walking", "type": "walk", "dateLabel": "Mon 13 Jul", "movingTime": "15:30",
         "avgPace": "–", "avgHr": "–", "splits": [],
     }
 
@@ -220,6 +221,33 @@ def test_the_activities_list_and_a_runs_page_show_the_users_saved_done_runs_by_m
     for workout_id in ("theirs", "missed", "planned", "nope"):
         refused = handle_request(database, "GET", f"/activities/{workout_id}", _claims(sub), None, INVITED)
         assert (refused.status, refused.body) == (404, {"error": "not found"}), workout_id
+
+
+def test_activities_label_a_watch_walk_as_a_walk_out_of_the_totals_and_a_done_walk_run_session_as_a_run(backend_db):
+    # A walk saved from the watch shows in her units but isn't running; a walk-run plan session (type 'walk') is.
+    database = backend_db[0]
+    sub, plan_id = seed_user_with_plan(database)
+    database.batch([
+        workout_row(sub, plan_id, day="2026-08-04", status="done", workout_id="walk-run", title="Walk-run",
+                    type="walk", coros_activity_id="act-1", actual_started_at="2026-08-04T06:00:00+10:00",
+                    actual_duration_s=1800, actual_distance_km=3.0, actual_avg_hr=135),
+        watch_walk_row(sub, day="2026-08-05", workout_id="watch-walk", coros_activity_id="act-2",
+                       actual_started_at="2026-08-05T17:30:00+10:00", actual_duration_s=2400,
+                       actual_distance_km=4.0, actual_avg_hr=110),
+    ])
+
+    listed = handle_request(database, "GET", "/activities", _claims(sub), None, INVITED)
+
+    assert listed.status == 200
+    assert listed.body["summary"] == {"runs": 1, "totalKm": "3.0", "totalDistance": "3.0", "movingTime": "0:30"}
+    [august] = listed.body["months"]
+    assert [(a["id"], a["type"]) for a in august["activities"]] == [("watch-walk", "walk"), ("walk-run", "run")]
+    walk = august["activities"][0]
+    assert {k: walk[k] for k in ("title", "dateLabel", "distance", "movingTime", "avgPace", "avgHr")} == {
+        "title": "Walking", "dateLabel": "Wed 5 Aug · 5:30pm", "distance": "4.00 km", "movingTime": "40:00",
+        "avgPace": "10:00", "avgHr": "110"}
+    detail = handle_request(database, "GET", "/activities/watch-walk", _claims(sub), None, INVITED)
+    assert (detail.status, detail.body["type"], detail.body["splits"]) == (200, "walk", [])
 
 
 def test_a_user_with_no_done_runs_or_no_profile_row_gets_zero_totals_in_km_and_no_months(backend_db):
@@ -2705,10 +2733,13 @@ def test_today_shows_her_added_run_done_with_its_result_and_a_plan_run_ahead_of_
     assert (body["state"], body["workout"]["id"], "adHoc" in body["workout"]) == ("planned", "plan-today", False)
 
 
-def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_missed_that_day(backend_db, monkeypatch):
+@pytest.mark.parametrize("watch_walk", [False, True], ids=["run", "watch_walk"])
+def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_missed_that_day(backend_db, monkeypatch,
+                                                                                           watch_walk):
     # Wed 25 Nov, 22:30 Melbourne: she ran without starting the plan's watch entry, so the 22:00 check saved the
     # plan run missed and her run as a done one-off. Today shows her run as done (as the strip's dot says), not the
-    # missed card; the week's totals stay plan-only.
+    # missed card; the week's totals stay plan-only. [A4] A walk from the watch isn't a run: Today and Plan look as
+    # they would with nothing saved, the plan run missed.
     database = backend_db[0]
     sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 11, 25, 11, 30, tzinfo=timezone.utc))
     plan_id = new_id()
@@ -2716,12 +2747,22 @@ def test_today_shows_her_run_done_outside_the_plan_over_the_plan_run_saved_misse
         plan_row(plan_id, sub),
         workout_row(sub, plan_id, day="2026-11-25", workout_id="plan-today", status="missed",
                     planned_duration_s=1800, coros_name="Cadence · Easy run · 30 min"),
-        workout_row(sub, None, day="2026-11-25", workout_id="one-off", status="done", title="Outdoor Run",
-                    coros_activity_id="act-1", actual_duration_s=1500, actual_distance_km=3.0),
     ])
+
+    def plan_screen():
+        return handle_request(database, "GET", "/" + "plan", _claims(sub), None, INVITED).body
+
+    without_it = (_today(database, sub), plan_screen())
+    database.execute(*workout_row(sub, None, day="2026-11-25", workout_id="one-off", status="done", title="Outdoor Run",
+                                  coros_activity_id="act-1", actual_duration_s=1500, actual_distance_km=3.0,
+                                  type="walk" if watch_walk else "run", watch_walk=int(watch_walk)))
 
     body = _today(database, sub)
 
+    if watch_walk:
+        assert (body, plan_screen()) == without_it
+        assert (body["workout"]["id"], body["workout"]["status"]) == ("plan-today", "missed")
+        return
     assert (body["state"], body["workout"]["id"], body["workout"]["adHoc"], body["workout"]["status"]) == (
         "completed", "one-off", True, "done")
     assert body["result"] == {"distanceKm": 3.0, "durationS": 1500, "avgPaceSPerKm": 500}

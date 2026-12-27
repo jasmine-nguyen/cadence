@@ -15,7 +15,7 @@ from backend.exercise_catalog import refresh_exercise_catalog
 from backend.planned_workouts import plan_week, read_active_plan
 from backend.user_time_zone import utc_stamp
 from tests.support.core_rows import (
-    new_id, plan_week_row, save_adjustment, save_pace_change, seed_user_with_plan, workout_row,
+    new_id, plan_week_row, save_adjustment, save_pace_change, seed_user_with_plan, watch_walk_row, workout_row,
 )
 from tests.support.core_rows import strength_workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, SavesAdjustmentDuringCall, tagged_block
@@ -113,14 +113,19 @@ def test_missed_runs_in_a_row_count_from_saved_results_before_today(backend_db, 
     assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON) == expected
 
 
-def test_a_run_she_did_outside_the_plan_ends_the_missed_runs_count(backend_db):
+@pytest.mark.parametrize("outside, expected", [
+    (lambda user_id: workout_row(user_id, None, day="2026-11-22", status="done"), {"due": False, "missedInARow": 1}),
+    # A walk from the watch isn't a run: the count goes on.
+    (lambda user_id: watch_walk_row(user_id, day="2026-11-22"), {"due": True, "missedInARow": 2}),
+], ids=["run", "walk"])
+def test_a_run_she_did_outside_the_plan_ends_the_missed_runs_count(backend_db, outside, expected):
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database)
     database.batch([workout_row(user_id, plan_id, day="2026-11-20", status="missed"),
-                    workout_row(user_id, None, day="2026-11-22", status="done"),
+                    outside(user_id),
                     workout_row(user_id, plan_id, day="2026-11-23", status="missed")])
 
-    assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON) == {"due": False, "missedInARow": 1}
+    assert check_in.check_in_state(database, user_id, WEDNESDAY, WEDNESDAY_NOON) == expected
 
 
 def test_a_check_in_asks_nothing_after_a_change_tonight_or_a_new_plan_and_a_failed_reply_saves_nothing(

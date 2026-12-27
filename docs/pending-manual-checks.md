@@ -22,7 +22,7 @@ https://github.com/jasmine-nguyen/cadence/pull/36
 
 1. [ ] **A planned run is saved as done.** On a day you finish a run you started from Cadence's calendar entry on the watch, run the command.
    - The output starts with `database: turso`.
-   - It ends with `saved: 1 done, 0 missed, 0 unplanned run(s)`, before the planner line.
+   - It ends with `saved: 1 done, 0 missed, 0 unplanned run(s), 0 walk(s)`, before the planner line.
    - That day's workout reads `done` in the database, with the same time, distance and average heart rate as the COROS app.
 2. [ ] **Running it twice changes nothing.** Run the command again the same evening.
    - No error.
@@ -96,9 +96,15 @@ Needs a saved plan with upcoming runs. Commands from the main checkout:
 Don't need a saved plan.
 
 1. [ ] **An unplanned run is saved once.** On a day you do a run that isn't on the plan, run the command twice.
-   - Both runs end with `saved: … 1 unplanned run(s)` and the same planner line.
+   - Both runs end with `saved: … 1 unplanned run(s), 0 walk(s)` and the same planner line.
    - The database has exactly one `workouts` row for that run: `plan_id` empty, `status` done, with the same time, distance and average heart rate as the COROS app.
-   - A walk that day isn't saved.
+
+## Walks from the watch saved and shown in Activities (CAD-154)
+
+Don't need a saved plan.
+
+1. [ ] **COROS's sport type for a walk.** Record a short walk on the watch and sync before 22:00. After the nightly check, its line ends with `1 walk(s)`, and Activities lists it as a walk with no "How did it feel?" button. If it ends with `0 walk(s)`, COROS sent another sport type than Walking (900) or Hiking (104): add it to `WALK_SPORT_TYPES` (`backend/workout_comparison.py`).
+2. [ ] **A walk-run session is a run.** Start a walk-run session from a Cadence entry and confirm that COROS records it as a run sport type (100), not Walking (900). If it's 900, the walk rule would leave that planned run missed.
 
 ## Indoor runs named properly (CAD-66, PR #40)
 

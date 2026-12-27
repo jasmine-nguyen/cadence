@@ -21,7 +21,7 @@ from backend.workout_planners import claude
 from tests.support.account_logins import KEY_SECRETS, STORED_COROS, store_login
 from tests.support.commands import command_exit_code
 from tests.support.core_rows import JAS_HEART_RATE, new_id, plan_row, set_heart_rate, strength_workout_row, user_row
-from tests.support.core_rows import strength_push_rows, workout_row
+from tests.support.core_rows import strength_push_rows, watch_walk_row, workout_row
 from tests.support.fake_claude_client import FakeClient, RunsDuringCall, sent_strength_request
 from tests.support.fake_coros_api import unreadable_secret
 from tests.support.frozen_clock import frozen_datetime
@@ -920,8 +920,9 @@ def test_the_onboarding_pace_and_run_cap_are_saved_on_the_plan_and_shown_on_the_
 def test_a_plan_saves_its_first_day_and_holds_her_runs_just_before_it(backend_db, goal, first_day, held):
     database = backend_db[0]
     user_id = _seed_user(database)
-    database.batch([workout_row(user_id, None, day=day, status="done")
-                    for day in ("2026-11-20", "2026-11-21", "2026-11-23", "2026-11-24")])
+    database.batch([*[workout_row(user_id, None, day=day, status="done")
+                      for day in ("2026-11-20", "2026-11-21", "2026-11-23", "2026-11-24")],
+                    watch_walk_row(user_id, day="2026-11-22")])  # a walk from the watch holds no day
 
     plan_id, _, _ = plan_generation.save_plan(database, user_id, goal, sample_plan(), _midday(date(2026, 11, 18)))
 

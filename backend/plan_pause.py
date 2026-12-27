@@ -31,7 +31,7 @@ from datetime import date, datetime, timedelta, timezone
 from backend.db import Database, TursoSqlError, backend_name, connect
 from backend.plan_overview import plan_week_and_count
 from backend.planned_workouts import guarded_adjustment_insert, shift_planned_workouts_statements
-from backend.planned_workouts import first_day_sql, is_short_week_1, read_active_plan
+from backend.planned_workouts import first_day_sql, is_short_week_1, read_active_plan, runs_only_sql
 from backend.plan_validation import NON_RUN_SESSION_TYPES
 from backend.secrets import get_secrets
 from backend.user_time_zone import user_zone, utc_stamp
@@ -264,7 +264,8 @@ def read_return_from_break(database: Database, user_id: str, today: date, plan: 
             " AND created_at > ? LIMIT 1", (plan["id"], resume["created_at"])):
         return None  # the coach has already acted (a plain-code move of a missed run isn't the coach)
     [last] = database.execute(
-        "SELECT MAX(scheduled_date) AS day FROM workouts WHERE user_id = ? AND status = 'done' AND scheduled_date < ?",
+        f"SELECT MAX(scheduled_date) AS day FROM workouts WHERE user_id = ? AND status = 'done' AND {runs_only_sql()}"
+        " AND scheduled_date < ?",
         (user_id, first["day"]))
     days_off = (date.fromisoformat(first["day"]) - date.fromisoformat(last["day"] or plan["start_date"])).days
     if days_off < LONG_BREAK_DAYS:
