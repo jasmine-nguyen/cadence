@@ -16,8 +16,7 @@ The main Terraform stack:
 - The IAM read of the one SSM SecureString parameter `/cadence/prod` that holds every key. Jas
   creates and fills it by hand; Terraform only builds its ARN from the name (never a
   resource or data source), so values stay out of code and state, and plans work with the
-  preview role's `ssm:GetParameter*` deny. The old Secrets Manager secret `cadence/prod`
-  stays as a rollback copy until a later change removes it: change any key in both.
+  preview role's `ssm:GetParameter*` deny.
 - CloudWatch logs.
 - The app's server (`api.tf`): a Cognito user pool (email + password, self
   sign-up open to any email; emailed code for sign-up and password reset; deletion-protected) and its app client (no secret), an HTTP API whose
@@ -262,7 +261,7 @@ Store). A VPC would need a NAT gateway, about US$45/month.
 Pennies a month: six Lambdas (each person's night and its starter at 22:00, the
 reminder every 15 minutes, the app's server, plan builds and check-ins, the
 sign-up trigger), two schedules, 30 days of logs.
-The secret is about US$0.40/month; the alarm about US$0.10/month. SNS email
+The parameter is free (standard tier); the alarm is about US$0.10/month. SNS email
 and the first two budgets are free.
 
 ## State
