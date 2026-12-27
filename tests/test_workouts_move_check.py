@@ -45,10 +45,17 @@ def test_rehearsal_and_check_print_only_counts_and_exit_1_once_a_moved_session_i
     assert command_exit_code(workouts_move_check.main, ["check"]) == 0
     capsys.readouterr()
 
+    # A run moved under the wrong kind is a difference, though its type and status still match.
+    [walk_run] = old.execute("SELECT id FROM workouts WHERE session_type = 'walk_run' LIMIT 1")
+    old.execute("UPDATE workouts SET session_type = 'easy_run' WHERE id = ?", (walk_run["id"],))
+    assert command_exit_code(workouts_move_check.main, ["check"]) == 1
+    wrong_kind = capsys.readouterr().out
+    old.execute("UPDATE workouts SET session_type = 'walk_run' WHERE id = ?", (walk_run["id"],))
+
     old.batch([("DELETE FROM feedback WHERE workout_id = ?", (links["feedback"],)),
                ("DELETE FROM workouts WHERE id = ?", (links["feedback"],))])
     assert command_exit_code(workouts_move_check.main, ["check"]) == 1
     mismatch = capsys.readouterr()
 
-    for output in (rehearsal, matching, mismatch.out, mismatch.err):
+    for output in (rehearsal, matching, wrong_kind, mismatch.out, mismatch.err):
         assert not [text for text in never_printed if text in output]

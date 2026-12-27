@@ -216,7 +216,7 @@ def run_check_in(database: Database, secrets: dict, check_in_id: str, today: dat
             "reason": row["reason"],
             "missed_in_a_row": len(missed),
             "missed_runs": [{"date": run["scheduled_date"], "week": plan_week(start, date.fromisoformat(run["scheduled_date"])),
-                             "session_type": run["session_type"]} for run in missed],
+                             "session_type": run["session_type"] or "run"} for run in missed],
         })
         return situation, coros
 

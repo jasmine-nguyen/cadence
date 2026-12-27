@@ -10,10 +10,10 @@ release, read-only; run it straight after, as later changes to a session (a run 
 Like `python -m backend.db`, Turso keys missing from `.env` are taken from the environment (a rehearsal on a Turso
 copy).
 
-Counted per session type and status after the move (`run`, `walk`, `strength`; `completed` for `done`), plus running
-totals (km and seconds per type and status; `--counts-only` leaves them out) and, when rehearsing, the feedback and
-GM2 push rows. Prints counts and totals only: never an id, title, note, date or health value. Exits 1 on any
-difference.
+Counted per session type, kind and status after the move (`run walk_run completed`; kind `other` when none is saved,
+as for walks; `completed` for `done`), plus running totals (km and seconds for each; `--counts-only` leaves them out)
+and, when rehearsing, the feedback and GM2 push rows. Prints counts and totals only: never an id, title, note, date
+or health value. Exits 1 on any difference.
 """
 
 import argparse
@@ -30,26 +30,29 @@ _NEW_STATUS = "CASE status WHEN 'done' THEN 'completed' ELSE status END"
 
 
 def _old_sessions_sql(runs_table: str, strength_table: str) -> str:
-    """The old layout's sessions as (type, status, km, seconds), in the move's words."""
-    return (f"SELECT CASE WHEN watch_walk = 1 THEN 'walk' ELSE 'run' END AS type, {_NEW_STATUS} AS status,"
+    """The old layout's sessions as (type, kind, status, km, seconds), in the move's words."""
+    return ("SELECT CASE WHEN watch_walk = 1 THEN 'walk' ELSE 'run' END AS type,"
+            " CASE WHEN watch_walk = 1 OR session_type IS NOT NULL THEN session_type WHEN type = 'walk' THEN 'walk_run'"
+            f" WHEN type = 'long' THEN 'long_easy_run' END AS kind, {_NEW_STATUS} AS status,"
             f" actual_distance_km AS km, actual_duration_s AS seconds FROM {runs_table}"
-            f" UNION ALL SELECT 'strength', {_NEW_STATUS}, NULL, NULL FROM {strength_table}")
+            f" UNION ALL SELECT 'strength', focus, {_NEW_STATUS}, NULL, NULL FROM {strength_table}")
 
 
 # The moved rows of the safety copy's sessions only: rows saved after the move aren't part of it.
 _MOVED_SESSIONS_SQL = (
-    "SELECT type, status, actual_distance_km AS km, actual_duration_seconds AS seconds FROM workouts"
+    "SELECT type, session_type AS kind, status, actual_distance_km AS km, actual_duration_seconds AS seconds"
+    " FROM workouts"
     " WHERE id IN (SELECT id FROM legacy_workouts UNION ALL SELECT id FROM legacy_strength_workouts)")
 
 
 def _session_counts(database: Database, sessions_sql: str, counts_only: bool) -> dict[str, float]:
-    """Rows per `type status`, and (unless `counts_only`) their km (1 dp) and seconds."""
+    """Rows per `type kind status`, and (unless `counts_only`) their km (1 dp) and seconds."""
     rows = database.execute(
-        "SELECT type, status, COUNT(*) AS n, ROUND(COALESCE(SUM(km), 0), 1) AS km,"
-        f" COALESCE(SUM(seconds), 0) AS seconds FROM ({sessions_sql}) GROUP BY type, status ORDER BY type, status")
+        "SELECT type, COALESCE(kind, 'other') AS kind, status, COUNT(*) AS n, ROUND(COALESCE(SUM(km), 0), 1) AS km,"
+        f" COALESCE(SUM(seconds), 0) AS seconds FROM ({sessions_sql}) GROUP BY 1, 2, 3 ORDER BY 1, 2, 3")
     counts = {}
     for row in rows:
-        key = f"{row['type']} {row['status']}"
+        key = f"{row['type']} {row['kind']} {row['status']}"
         counts[key] = row["n"]
         if not counts_only and row["type"] != "strength":
             counts[f"{key} km"], counts[f"{key} seconds"] = row["km"], row["seconds"]
