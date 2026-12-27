@@ -1302,3 +1302,17 @@ def test_the_coachs_data_carries_the_plans_progression_and_run_cap(backend_db, c
     situation = plan_adjustment.build_situation(database, user_id, TUESDAY, DayComparison(outcomes=[], extras=[]))
 
     assert situation["progression"] == expected
+
+
+@pytest.mark.parametrize("comparison_word", ["full", "partial"])
+def test_the_coach_is_told_a_full_or_partly_done_run_today_is_done(backend_db, comparison_word):
+    # [A2] The nightly comparison says `full` or `partial`; the coach's instructions say `done`, so tonight's data
+    # must too (sign-off: the coach keeps `done`), alongside her actual minutes.
+    database, user_id, _, ids = _seeded(backend_db, ("today", "2026-11-24", "done"))
+    comparison = DayComparison(outcomes=[
+        WorkoutOutcome(ids["today"], "Easy run", comparison_word, "a1", 30.0, 20, None)], extras=[])
+
+    situation = plan_adjustment.build_situation(database, user_id, TUESDAY, comparison)
+
+    assert [(o["workout_id"], o["status"], o["actual_min"]) for o in situation["today_outcomes"]] == [
+        (ids["today"], "done", 20)]

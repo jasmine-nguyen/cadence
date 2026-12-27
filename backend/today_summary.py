@@ -14,6 +14,9 @@ from backend.ease_offer import ease_offer_due
 from backend.planned_workouts import (
     DONE_STATUS,
     EASY_SESSION_TYPES,
+    MISSED_STATUS,
+    PLANNED_STATUS,
+    SKIPPED_STATUS,
     display_blocks,
     parse_steps,
     pick_day_workout,
@@ -39,8 +42,9 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | N
     without starting the plan's watch entry beats that entry saved missed), then the plan's missed one, then
     an added run still planned; None on a rest day. `steps`: each row's `parse_steps` result by id. Its watch
     steps (`blocks`) only while it's still to run: the app shows them on a planned run only."""
-    for day_rows, statuses, ad_hoc in ((rows, ("done", "planned"), False), (ad_hoc_rows, ("done",), True),
-                                       (rows, ("missed",), False), (ad_hoc_rows, ("planned",), True)):
+    for day_rows, statuses, ad_hoc in ((rows, (DONE_STATUS, PLANNED_STATUS), False),
+                                       (ad_hoc_rows, (DONE_STATUS,), True), (rows, (MISSED_STATUS,), False),
+                                       (ad_hoc_rows, (PLANNED_STATUS,), True)):
         row = pick_day_workout(day_rows, statuses)
         if row is not None:
             break
@@ -54,8 +58,8 @@ def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | N
         "minutes": _minutes(planned_minutes(row, steps[row["id"]])),
         "distanceKm": row["planned_distance_km"],
         "why": row["why_today"] or row["adjustment_reason"],
-        "status": row["status"],
-        "blocks": display_blocks(steps[row["id"]]) if row["status"] == "planned" else [],
+        "status": reply_status(row["status"]),
+        "blocks": display_blocks(steps[row["id"]]) if row["status"] == PLANNED_STATUS else [],
         "easySession": row["session_type"] in EASY_SESSION_TYPES,
     }
     return {**workout, "adHoc": True} if ad_hoc else workout
@@ -75,9 +79,9 @@ def _streak(rows: list[dict], today: date) -> int:
     planned (e.g. while paused) neither count nor end it."""
     streak = 0
     for row in reversed([row for row in rows if row["scheduled_date"] < today.isoformat()]):
-        if row["status"] in ("missed", "skipped"):
+        if row["status"] in (MISSED_STATUS, SKIPPED_STATUS):
             break
-        if row["status"] == "done":
+        if row["status"] == DONE_STATUS:
             streak += 1
     return streak
 
@@ -92,7 +96,7 @@ def _paused(database: Database, user_id: str, plan: dict, today: date) -> dict:
         "pausedOn": plan["paused_on"],
         "week": week,
         "weeksTotal": weeks,
-        "planWorkoutsDone": sum(row["status"] == "done" for row in rows),
+        "planWorkoutsDone": sum(row["status"] == DONE_STATUS for row in rows),
         "planWorkoutsTotal": len(rows),
         "streak": _streak(rows, today),
     }
@@ -118,9 +122,9 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     # Each row's saved steps, read once for its minutes and today's watch steps.
     steps = {row["id"]: parse_steps(row["steps_json"]) for row in rows + ad_hoc_rows}
 
-    done = [row for row in rows if row["status"] == "done"]
+    done = [row for row in rows if row["status"] == DONE_STATUS]
     workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today], steps)
-    completed = workout is not None and workout["status"] == "done"
+    completed = workout is not None and workout["status"] == reply_status(DONE_STATUS)
     # The week's strength days still to do, or done; none while paused or once skipped. At most one a day: the
     # one_live_strength_workout_per_day index.
     strength_rows = [] if paused else read_strength_days(

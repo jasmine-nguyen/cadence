@@ -4302,3 +4302,34 @@ def test_a_strength_change_whose_fill_never_started_gives_its_place_back_and_one
     assert database.execute("SELECT strength_days_per_week FROM plans WHERE id = ?", (plan_id,)) == [
         {"strength_days_per_week": 1}]
     assert database.execute("SELECT id, status FROM strength_workouts ORDER BY id") == days_before
+
+
+def test_plan_days_take_their_kind_from_the_session_type_and_keep_the_saved_type_when_there_is_none(
+    backend_db, monkeypatch
+):
+    # [A1] Tue 1 Dec, plan week Mon 30 Nov - Sun 6 Dec. The Plan reply's `kind` reads the run's session type (a
+    # walk-run is `walk`, a long easy run `long`, any other run `run`), whatever its saved type says; a row from before
+    # session types keeps its saved type. A done run reads `done` with its km.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    days = {  # day: (saved type, session type, expected kind)
+        "2026-11-30": ("run", "easy_run", "run"),
+        "2026-12-01": ("run", "walk_run", "walk"),
+        "2026-12-02": ("run", "long_easy_run", "long"),
+        "2026-12-03": ("long", None, "long"),
+        "2026-12-04": ("walk", None, "walk"),
+        "2026-12-05": ("long", "intervals", "run"),
+    }
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30")] + [
+        workout_row(sub, plan_id, day=day, type=saved, session_type=session_type, planned_duration_s=1800,
+                    **({"status": "done", "actual_distance_km": 5.2, "actual_duration_s": 1800}
+                       if day == "2026-11-30" else {}))
+        for day, (saved, session_type, _) in days.items()])
+
+    plan = _plan(database, sub)
+
+    assert {day: _reply_day(plan, day)["kind"] for day in days} == {day: kind for day, (_, _, kind) in days.items()}
+    done = _reply_day(plan, "2026-11-30")
+    assert (done["status"], done["distanceKm"]) == ("done", 5.2)
+    assert (_reply_day(plan, "2026-12-01")["status"], _reply_day(plan, "2026-12-01")["distanceKm"]) == ("today", None)

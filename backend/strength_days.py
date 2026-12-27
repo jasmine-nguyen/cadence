@@ -11,7 +11,9 @@ from datetime import date, timedelta
 
 from backend.db import Database
 from backend.plan_validation import strength_focus, strength_run_gap_days
-from backend.planned_workouts import can_skip, fail_batch_if_exists, plan_week
+from backend.planned_workouts import (
+    DONE_STATUS, SKIPPED_STATUS, can_skip, fail_batch_if_exists, plan_week, reply_status,
+)
 
 _STRENGTH_SQL = (
     "SELECT id, scheduled_date, focus, title, plan_json, status FROM strength_workouts"
@@ -148,14 +150,14 @@ def skip_strength_day(database: Database, user_id: str, strength_id: str, today:
     row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
-    if row["status"] != "skipped":
+    if row["status"] != SKIPPED_STATUS:
         if not can_skip(row, today):
             return 409, {"error": "can't skip this strength day"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
                 "UPDATE strength_workouts SET status = 'skipped' WHERE id = ? AND status IN ('planned', 'skipped')"
                 " RETURNING id", (strength_id,)):
             return 409, {"error": "can't skip this strength day"}
-    return 200, strength_reply(dict(row, status="skipped"), "skipped")
+    return 200, strength_reply(dict(row, status=SKIPPED_STATUS), reply_status(SKIPPED_STATUS))
 
 
 def mark_strength_done(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
@@ -164,11 +166,11 @@ def mark_strength_done(database: Database, user_id: str, strength_id: str, today
     row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
-    if row["status"] != "done":
+    if row["status"] != DONE_STATUS:
         if not can_mark_strength_done(row, row["plan_status"], today):
             return 409, {"error": "can't mark this strength day done"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
                 "UPDATE strength_workouts SET status = 'done' WHERE id = ? AND status IN ('planned', 'done')"
                 " RETURNING id", (strength_id,)):
             return 409, {"error": "can't mark this strength day done"}
-    return 200, strength_reply(dict(row, status="done"), "done")
+    return 200, strength_reply(dict(row, status=DONE_STATUS), reply_status(DONE_STATUS))
