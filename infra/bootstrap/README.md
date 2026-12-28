@@ -36,7 +36,7 @@ so no AWS key is stored in GitHub. Two roles:
 
 - **`cadence-github-plan`**, the preview role. Only a PR run can assume it. It
   reads only Cadence's own pieces (the `cadence-*` Lambdas, schedule, roles and
-  log groups, the `cadence/` secret's metadata, the `cadence-*` alert topic,
+  log groups, the `cadence-*` alert topic,
   alarm and budget, the HTTP APIs, and user pools tagged `project = cadence`)
   and the current state file. An
   explicit deny blocks secret values, log lines, table rows, old state versions,
@@ -46,16 +46,15 @@ so no AWS key is stored in GitHub. Two roles:
   is shared with Abundo.
 - **`cadence-github-apply`**, the release role. Only a push to `main` can assume
   it. It gets whole services on every resource (`lambda`, `iam`, `scheduler`,
-  `logs`, `secretsmanager`, `s3`, `tag`, `sns`, `cloudwatch`, `budgets`,
+  `logs`, `s3`, `tag`, `sns`, `cloudwatch`, `budgets`,
   `apigateway`, `cognito-idp`), like Abundo (decision B), so it needs widening
   only when `infra/main` uses a new AWS service. **In practice it is admin of the whole AWS account:**
-  with `iam:*` it can give itself any permission, and with `s3:*` and
-  `secretsmanager:*` it can read every bucket and secret, including Abundo's
-  Terraform state (its Google and Apple keys), one step from Abundo's bank data.
-  Its deny on reading secret values only stops mistakes, since `iam:*` can
-  remove it. One secret is left readable: `cadence/prod` (it holds the Turso keys),
-  and its only SSM access is `ssm:GetParameter` on the `/cadence/prod` parameter (the same keys, which
-  the release now reads), so each release can apply database migrations before the new code goes live. It adds no real exposure, since the role could lift the deny anyway.
+  with `iam:*` it can give itself any permission, so it can reach every bucket and
+  secret, including Abundo's Terraform state (its Google and Apple keys), one step
+  from Abundo's bank data. It may read no Secrets Manager value; that deny only
+  stops mistakes, since `iam:*` can remove it. Its only key read is
+  `ssm:GetParameter` on the `/cadence/prod` parameter, so each release can apply
+  database migrations before the new code goes live.
 
 Anything that runs in the preview or release job of a `main` run holds that
 token. So review a change to any of these as carefully as the preview comment:
@@ -83,7 +82,10 @@ Other notes:
 - **Apply a change here by hand before merging the PR that needs it.** From
   `~/src/cadence` with that branch checked out: `cd infra/bootstrap`,
   `terraform plan`, `terraform apply`. Until then the PR's preview is red, and
-  merging it would fail its release.
+  merging it would fail its release. That order is for adding rights: when a
+  change removes rights the release still needs (e.g. to delete what it
+  manages), merge and let the release pass first, then apply bootstrap from
+  `~/src/cadence` on updated `main`.
 
 ### Setting it up
 

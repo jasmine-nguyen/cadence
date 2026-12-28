@@ -16,16 +16,6 @@ locals {
   secret_parameter_arn  = "arn:aws:ssm:ap-southeast-2:${data.aws_caller_identity.current.account_id}:parameter/cadence/prod"
 }
 
-# The old secret: nothing reads it now. Kept as a rollback copy until a later change removes it.
-resource "aws_secretsmanager_secret" "cadence" {
-  name                    = "cadence/prod"
-  recovery_window_in_days = 7
-
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-
 resource "aws_cloudwatch_log_group" "nightly" {
   name              = "/aws/lambda/${local.name}"
   retention_in_days = 30

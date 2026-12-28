@@ -146,13 +146,10 @@ locals {
   cadence_schedule_arn  = "arn:aws:scheduler:${local.region}:${local.account_id}:schedule/default/cadence-*"
   cadence_role_arn      = "arn:aws:iam::${local.account_id}:role/cadence-*"
   cadence_log_group_arn = "arn:aws:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/cadence-*"
-  cadence_secret_arn    = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/*"
-  # Only the app server's secret (Turso keys + limits-exempt list `CADENCE_INVITED_EMAILS`); the release reads it to apply migrations.
-  cadence_prod_secret_arn = "arn:aws:secretsmanager:${local.region}:${local.account_id}:secret:cadence/prod-*"
-  cadence_topic_arn       = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
-  cadence_alarm_arn       = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"
-  cadence_budget_arn      = "arn:aws:budgets::${local.account_id}:budget/cadence-*"
-  # The same keys in Parameter Store (created by hand, never by Terraform), which the Lambdas and the release now read.
+  cadence_topic_arn     = "arn:aws:sns:${local.region}:${local.account_id}:cadence-*" # topic and its subscriptions
+  cadence_alarm_arn     = "arn:aws:cloudwatch:${local.region}:${local.account_id}:alarm:cadence-*"
+  cadence_budget_arn    = "arn:aws:budgets::${local.account_id}:budget/cadence-*"
+  # Every key in Parameter Store (created by hand, never by Terraform), which the Lambdas and the release read.
   cadence_prod_parameter_arn = "arn:aws:ssm:${local.region}:${local.account_id}:parameter/cadence/prod"
 }
 
@@ -232,12 +229,6 @@ resource "aws_iam_role_policy" "github_plan_read" {
         Effect   = "Allow"
         Action   = ["logs:ListTagsForResource", "logs:ListTagsLogGroup"]
         Resource = [local.cadence_log_group_arn, "${local.cadence_log_group_arn}:*"]
-      },
-      {
-        Sid      = "DescribeSecret"
-        Effect   = "Allow"
-        Action   = ["secretsmanager:DescribeSecret", "secretsmanager:GetResourcePolicy"]
-        Resource = local.cadence_secret_arn
       },
       {
         Sid      = "ReadHttpApis"
@@ -383,15 +374,15 @@ resource "aws_iam_role" "github_apply" {
 # Whole services on every resource, like Abundo's apply_scoped (decision B).
 #
 # In practice this role is admin of the whole AWS account. With iam:* it can attach
-# AdministratorAccess to itself. With s3:* and secretsmanager:* it can read every
-# bucket and secret, including Abundo's Terraform state (its Google and Apple keys),
+# AdministratorAccess to itself, so it can reach every bucket and secret. With s3:* it
+# reads every bucket, including Abundo's Terraform state (its Google and Apple keys),
 # and it is one step from Abundo's bank data. Anything that runs in the plan or apply
 # jobs of a main-branch run holds it. Chosen for zero upkeep (decision B); the build
 # job has no login for this reason.
 #
-# It may read one secret value, cadence/prod (the Turso keys among them), so the release can apply database
-# migrations to Turso before the new code goes live. Every other secret value stays denied.
-# The release now reads those keys from the one SSM parameter /cadence/prod: its only SSM access.
+# It reads the keys (Turso's among them) from the SSM parameter /cadence/prod only, its
+# only SSM access, so each release can apply database migrations before the new code
+# goes live. It may read no Secrets Manager value: Abundo shares the account.
 resource "aws_iam_role_policy" "github_apply" {
   name = "cadence-github-apply"
   role = aws_iam_role.github_apply.id
@@ -406,7 +397,6 @@ resource "aws_iam_role_policy" "github_apply" {
           "iam:*",
           "scheduler:*",
           "logs:*",
-          "secretsmanager:*",
           "s3:*",
           "tag:*",
           "sns:*",
@@ -426,10 +416,10 @@ resource "aws_iam_role_policy" "github_apply" {
       },
       {
         # Stops mistakes only: iam:* above can remove this Deny.
-        Sid         = "DenySecretValues"
-        Effect      = "Deny"
-        Action      = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]
-        NotResource = [local.cadence_prod_secret_arn]
+        Sid      = "DenySecretValues"
+        Effect   = "Deny"
+        Action   = ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]
+        Resource = "*"
       },
       {
         # Stops mistakes only, like the statement above.

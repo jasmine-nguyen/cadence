@@ -294,15 +294,11 @@ value yourself:
 
 ```sh
 aws ssm put-parameter --region ap-southeast-2 --name /cadence/prod --type SecureString --overwrite --value file://creds.json > /dev/null
-aws secretsmanager put-secret-value --region ap-southeast-2 --secret-id cadence/prod --secret-string file://creds.json > /dev/null   # the rollback copy, until it's deleted
 rm creds.json   # creds.json is gitignored, but don't keep it around
 ```
 
 `infra/main` sets `CADENCE_AWS_SECRET_ID` on each Lambda to `/cadence/prod` and allows
 `ssm:GetParameter` on that parameter only.
-
-Until the old Secrets Manager secret `cadence/prod` is deleted (it stays as a rollback copy for
-now), change any key in both places: the parameter and the secret.
 
 Never log or print the dict. Errors (`SecretsError`) carry no values. Command-line tools read the
 secret inside `with cli_failures(...)`, which turns any `SecretsError` into `error: could not read secret`.
