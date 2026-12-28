@@ -36,11 +36,11 @@ _BAD_RUN = {"error": "bad run"}  # fixed texts: never echo the input
 _CANT_ADD = {"error": "can't add a run that day"}
 _ID_USED = {"error": "id already used for another run"}
 
-# A day's live added session of one kind (so a run and a walk can share a day): planned, or done from its watch
-# entry. Done one-offs the nightly check saved for stray runs and watch walks have no coros_name, and skipped or
-# missed ones don't count.
+# A day's live added run or walk (one a day: Plan's day row shows only one): planned, or done from its watch entry.
+# Done one-offs the nightly check saved for stray runs and watch walks have no coros_name, and skipped or missed ones
+# don't count.
 _LIVE_ADDED_SQL = (
-    "SELECT id FROM workouts WHERE user_id = ? AND scheduled_date = ? AND type = ? AND plan_id IS NULL"
+    f"SELECT id FROM workouts WHERE user_id = ? AND scheduled_date = ? AND {RUNS_AND_WALKS_SQL} AND plan_id IS NULL"
     " AND (status = 'planned' OR (status = 'completed' AND coros_name IS NOT NULL))"
 )
 
@@ -97,7 +97,7 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     """Save `{"id": uuid, "date": ISO, "minutes": n}` or `{..., "distanceKm": n}`, with an optional `"type"` (`run`,
     the default, or `walk`), as a planned easy run or walk: (status code, reply). A distance one is measured on
     `planned_distance_km`, with no minutes. With a plan, the day is within its weeks: from its start day to its last
-    day (`last_plan_day`). One live added run and one live added walk a day.
+    day (`last_plan_day`). One live added session a day, a run or a walk.
 
     The app makes the id, so a retry with the same id is a safe repeat with the same reply; the same id with another
     day, length or kind (a changed retry after a lost reply) is 409, since the first one is already saved.
@@ -119,7 +119,7 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     unit, amount = length
     seconds, km = (amount * 60, None) if unit == "minutes" else (None, amount)
     read_added = (_READ_ADDED_SQL, (run_id, user_id))
-    rows, same_day = database.read_many([read_added, (_LIVE_ADDED_SQL, (user_id, day.isoformat(), kind))])
+    rows, same_day = database.read_many([read_added, (_LIVE_ADDED_SQL, (user_id, day.isoformat()))])
     if not rows:  # not a retry: a retry is answered from what's saved, never checked again
         # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
         if same_day:

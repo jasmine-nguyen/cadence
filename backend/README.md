@@ -1006,7 +1006,7 @@ makes the id (a UUID), so a retry is a safe 200 with the same reply `{id, date, 
 the same id with another day, length or kind is 409 `id already used for another run`. Minutes 10–120 in steps of
 5, else 400. The day runs from `earliestChangeDate` (on `GET /plan`: tomorrow, or the day after from 22:00
 Melbourne) to today + 7, and with a plan (active or paused) within its weeks (`firstPlanDay` to `lastPlanDay`),
-one live added run and one live added walk a day, else 409.
+one live added session a day (a run or a walk), else 409.
 Another user's id is 409. A run added before a plan's first day (before this rule) isn't on Plan, but Today
 still shows it on its day and it can still be skipped.
 
