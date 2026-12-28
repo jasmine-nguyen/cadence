@@ -206,7 +206,10 @@ def build_situation(database: Database, user_id: str, today: date, comparison: D
     rows = {row["id"]: row for row in read_day_workouts(database, user_id, today.isoformat())}
 
     def today_counts(outcome) -> bool:
-        # The plan's runs, and a run she added once done (a run day like any other); a missed added run stays out.
+        # The plan's runs, and a run she added once done (a run day like any other); a missed added run stays out,
+        # and so does a walk she added (never running).
+        if outcome.walk:
+            return False
         plan_id = rows.get(outcome.workout_id, {"plan_id": ""}).get("plan_id")
         return plan_id == plan["id"] or (plan_id is None and outcome.status != "missed")
 

@@ -25,6 +25,7 @@ from backend.planned_workouts import (
     plan_week_number,
     planned_minutes,
     read_ad_hoc_workouts,
+    read_added_walks_for_screens,
     read_current_plan,
     read_plan_workouts,
     reply_kind,
@@ -211,13 +212,15 @@ def _day(day: date, row: dict | None, today: date, paused_on: date | None) -> di
 
 
 def _extra(row: dict, today: date) -> dict:
-    """A run outside the plan: its planned minutes (a stray run has none: its actual minutes) and done distance."""
+    """A run or added walk outside the plan (`type`): its planned minutes (a stray run has none: its actual minutes)
+    and done distance."""
     done = row["status"] == DONE_STATUS
     minutes = planned_minutes(row)
     if minutes is None and done and row["actual_duration_seconds"]:
         minutes = row["actual_duration_seconds"] / 60
     return {
         "id": row["id"],
+        "type": row["type"],
         "title": row["title"],
         "minutes": round(minutes) if minutes is not None else None,
         "distanceKm": row["actual_distance_km"] if done else row["planned_distance_km"],
@@ -241,11 +244,14 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     # Weeks past the plan's end (after a resume) have no name.
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
     extras = read_ad_hoc_workouts(database, user_id, start.isoformat(), last_day.isoformat())
+    # Walks she added list beside them, never in a dot, ring or total (a walk is never running).
+    walks = read_added_walks_for_screens(database, user_id, start.isoformat(), last_day.isoformat())
     strength_rows = read_strength_days(database, user_id, plan["id"], start.isoformat(), last_day.isoformat(),
                                        (PLANNED_STATUS, DONE_STATUS, SKIPPED_STATUS))
 
     paused = plan["status"] == "paused"
     runs_by_day, extras_by_day, strength_by_day = rows_by_day(rows), rows_by_day(extras), rows_by_day(strength_rows)
+    walks_by_day = rows_by_day(walks)
 
     weeks = []
     for number in range(1, weeks_count + 1):
@@ -259,7 +265,7 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
             strength = pick_day_workout(strength_by_day[day], _DAY_PREFERENCE)
             days.append({
                 **_day(day, pick_day_workout(runs_by_day[day], _DAY_PREFERENCE), today, paused_on),
-                "extras": [_extra(row, today) for row in extras_by_day[day]],
+                "extras": [_extra(row, today) for row in extras_by_day[day] + walks_by_day[day]],
                 "strength": strength and _strength_day(strength, day, today, paused_on, plan["status"]),
                 **day_dot(runs_by_day[day] + extras_by_day[day], strength_by_day[day], day, today, paused),
             })

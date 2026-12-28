@@ -494,6 +494,12 @@ and the night still reports the earlier one.
   it's always an extra, and a planned run it was linked to stays missed. Until Runna is disconnected, a run started from Runna's entry (or a
   workout never synced) is saved `missed` and stays missed; the run is saved as a one-off, and
   the night lets the missed run go (**Planner** below) rather than move it.
+- **Added walks:** a walk she added (`POST /workouts` with `"type": "walk"`) goes to the watch as a run workout
+  with one walk step and no target, as COROS can't plan walks. It pairs only with the activity saved on it or
+  linked to its entry, a run or a walk sport (she may change the recording's type in COROS), never by day or
+  length; it's saved `completed` with actuals and no splits, stays `type = 'walk'`, and its activity is never an
+  unplanned run. Unlinked, it's missed and a watch walk or run she did is saved as usual. The comparison reads
+  `read_day_comparison_workouts` (the day's runs plus her added walks); every other day read stays runs-only.
 - **Unplanned runs:** each extra that's a run is saved once as a `completed` one-off `run`
   (`plan_id` NULL, no `coros_name`) with its activity and actuals. The day read leaves these out,
   so a rerun sees the run as an extra again and decides the same. Strength isn't saved.
@@ -994,10 +1000,13 @@ timeout). The app hides the weather on any non-200.
   cached; each screen load calls Open-Meteo once. Temperatures are °C whatever her Units.
 
 **`POST /workouts`** (`backend/ad_hoc_runs.py`) adds her own easy run `{"id", "date", "minutes"}` (`plan_id`
-NULL, title `Added run`, one easy heart-rate step). The app makes the id (a UUID), so a retry is a safe 200
-with the same reply `{id, date, title, minutes, distanceKm}`. Minutes 10–120 in steps of 5, else 400. The day
-runs from `earliestChangeDate` (on `GET /plan`: tomorrow, or the day after from 22:00 Melbourne) to today + 7, and
-with a plan (active or paused) within its weeks (`firstPlanDay` to `lastPlanDay`), one live added run a day, else 409.
+NULL, title `Added run`, one easy heart-rate step), or with `"type": "walk"` a walk (title `Added walk`, one
+`Easy walk` step with no heart-rate target, no session type; `type` other than `run` or `walk` is 400). The app
+makes the id (a UUID), so a retry is a safe 200 with the same reply `{id, date, title, minutes, distanceKm, type}`;
+the same id with another day, length or kind is 409 `id already used for another run`. Minutes 10–120 in steps of
+5, else 400. The day runs from `earliestChangeDate` (on `GET /plan`: tomorrow, or the day after from 22:00
+Melbourne) to today + 7, and with a plan (active or paused) within its weeks (`firstPlanDay` to `lastPlanDay`),
+one live added run and one live added walk a day, else 409.
 Another user's id is 409. A run added before a plan's first day (before this rule) isn't on Plan, but Today
 still shows it on its day and it can still be skipped.
 

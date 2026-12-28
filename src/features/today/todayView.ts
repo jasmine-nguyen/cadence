@@ -5,6 +5,7 @@ import { TodayState, Units, WeekDay } from '@/state/types';
 import { formatClock, formatDistance, formatPace } from '@/state/units';
 import { RunGuidance, runGuidance, runTargetLine } from '@/features/workout/runTarget';
 import { exerciseDetail } from '@/features/workout/strengthView';
+import { WALK_WATCH_NOTE } from '@/features/workout/workoutView';
 
 /** What the Today components show, from the server's reply or from the seed data (dev preview). */
 export interface TodayView {
@@ -62,6 +63,8 @@ export interface TodayCard {
   target: string | null;
   /** How it should feel: a planned easy session only. */
   guidance: RunGuidance | null;
+  /** Under the watch hint: a walk she added shows on COROS as a run. */
+  watchNote: string | null;
 }
 
 export interface StrengthCard {
@@ -113,6 +116,7 @@ function cardFromReply(workout: TodayWorkout, units: Units): TodayCard {
     why: workout.why,
     target: workout.status === 'planned' ? runTargetLine(workout.blocks ?? [], units) : null, // older servers: none
     guidance: runGuidance(workout),
+    watchNote: workout.type === 'walk' ? WALK_WATCH_NOTE : null,
   };
 }
 
@@ -175,6 +179,7 @@ export function todayViewFromSeed(state: TodayState): TodayView {
       why: seedWorkout.why,
       target: runTargetLine(seedWorkoutSteps, 'km'),
       guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
+      watchNote: null,
     },
     strength: null,
     result: { distance: seedResult.distance, time: seedResult.time, pace: seedResult.pace },

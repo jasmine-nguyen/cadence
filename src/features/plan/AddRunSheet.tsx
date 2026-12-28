@@ -5,6 +5,7 @@ import { BottomSheet, Button, Chip, SegmentedControl, SheetDismiss, SheetHeader,
 import { Plus } from '@/components/icons';
 import { addRun, AddRunBody, ServerError } from '@/api/server';
 import {
+  AddedKind,
   addableDays,
   addRunBody,
   addRunRefusedMessage,
@@ -14,6 +15,7 @@ import {
   retryOrNewRun,
   RunLength,
   TODAY_NOTE,
+  WALK_NOTE,
 } from '@/features/plan/addRunView';
 import { useServerChange } from '@/features/useServerChange';
 import { Units } from '@/state/types';
@@ -33,14 +35,19 @@ interface AddRunSheetProps {
   onChanged: () => void;
 }
 
+const KINDS = [
+  { value: 'run', label: 'Run' },
+  { value: 'walk', label: 'Walk' },
+] as const;
+
 const LENGTHS = [
   { value: 'time', label: 'Time' },
   { value: 'distance', label: 'Distance' },
 ] as const;
 
 /**
- * Add-a-run bottom sheet: pick a day and minutes or a distance; it's saved as an easy run and reaches the watch
- * that night.
+ * Add-a-run bottom sheet: pick a run or a walk, a day and minutes or a distance; it's saved as an easy run or a walk
+ * and reaches the watch that night (a walk as a run workout: COROS can't plan walks).
  */
 export function AddRunSheet({
   visible,
@@ -53,6 +60,7 @@ export function AddRunSheet({
   onChanged,
 }: AddRunSheetProps) {
   const days = addableDays(earliestChangeDate, today, firstPlanDay, lastPlanDay);
+  const [kind, setKind] = useState<AddedKind>('run');
   const [date, setDate] = useState<string | null>(null);
   const [length, setLength] = useState<RunLength>('time');
   const [minutes, setMinutes] = useState(30);
@@ -66,7 +74,7 @@ export function AddRunSheet({
     if (!chosen) return;
     const body = retryOrNewRun(
       failedTry.current,
-      addRunBody(randomUUID(), chosen, length, length === 'time' ? minutes : distance, units),
+      addRunBody(randomUUID(), chosen, kind, length, length === 'time' ? minutes : distance, units),
     );
     failedTry.current = body;
     const ok = await run(
@@ -80,7 +88,7 @@ export function AddRunSheet({
         }
       },
       (refusal) => addRunRefusedMessage(refusal.code),
-      "Couldn't add your run. Try again.",
+      kind === 'walk' ? "Couldn't add your walk. Try again." : "Couldn't add your run. Try again.",
     );
     if (ok) {
       failedTry.current = null;
@@ -94,8 +102,8 @@ export function AddRunSheet({
       <SheetHeader
         icon={<Plus size={24} color={colors.accentCyan} strokeWidth={2.2} />}
         tileColor={alpha.cyanTile}
-        title="Add a run"
-        copy="An easy run, on your watch after the 10pm check. It doesn't change your plan."
+        title="Add a run or walk"
+        copy={`An easy ${kind}, on your watch after the 10pm check. It doesn't change your plan.`}
       />
 
       {days.length === 0 ? (
@@ -104,6 +112,15 @@ export function AddRunSheet({
         </Text>
       ) : (
         <>
+          <View style={styles.toggle}>
+            <SegmentedControl options={KINDS} value={kind} onChange={setKind} />
+          </View>
+          {kind === 'walk' ? (
+            <Text variant="meta" color="textSecondary" style={styles.note}>
+              {WALK_NOTE}
+            </Text>
+          ) : null}
+
           <Text variant="overline" color="textMuted" style={styles.label}>
             Which day?
           </Text>
@@ -132,7 +149,7 @@ export function AddRunSheet({
                 ))}
           </View>
 
-          <Button label="Add run" onPress={add} loading={busy} disabled={!chosen} style={styles.cta} />
+          <Button label={kind === 'walk' ? 'Add walk' : 'Add run'} onPress={add} loading={busy} disabled={!chosen} style={styles.cta} />
         </>
       )}
       <SheetDismiss onPress={onDismiss} />

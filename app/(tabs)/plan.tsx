@@ -430,7 +430,7 @@ function PausedPlan({
       {view.addedRunsAhead.length ? (
         <View style={styles.addedRuns}>
           <Text variant="overline" color="textMuted">
-            Runs you added · still on your watch
+            Runs and walks you added · still on your watch
           </Text>
           {view.addedRunsAhead.map((r) => (
             <PausedRow

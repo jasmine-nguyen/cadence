@@ -90,7 +90,7 @@ function WorkoutScreen({
         </View>
       ) : null}
 
-      {view.watchHint ? <WatchGuidance style={styles.watchHint} /> : null}
+      {view.watchHint ? <WatchGuidance style={styles.watchHint} note={view.watchNote} /> : null}
 
       {view.canSkip ? <ActionRow onSkip={skip.show} /> : null}
 

@@ -320,6 +320,44 @@ def test_an_unplanned_run_and_watch_walks_are_saved_once_and_a_rerun_decides_the
     assert second.summary() == first.summary()
 
 
+def test_a_walk_she_added_and_started_from_its_entry_is_saved_done_as_a_walk_never_as_a_run(
+    backend_db, monkeypatch, capsys
+):
+    # COROS records the walk as a run (it went as a run workout) and links it to the entry. It's no unplanned run, so
+    # nothing holds the week back, and the log counts it as an added walk, never a done run. A rerun saves no one-off.
+    database, backend_name, _, _ = backend_db
+    today = _weekday_today()
+    base = (today - datetime.now(MELBOURNE).date()).days
+    user_id, _ = seed_user_with_plan(
+        database,
+        dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
+             planned_duration_seconds=1800, coros_name="Cadence · Easy run · 30 min"),
+    )
+    database.execute(*workout_row(user_id, None, day=today.isoformat(), workout_id="walk", type="walk",
+                                  title="Added walk", planned_duration_seconds=1800,
+                                  coros_name="Cadence · Added walk · 30 min"))
+    coros = FakeCorosCalendar()
+    easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
+    walked = coros.add_activity(base, sport_type=100, minutes=40, distance_km=3.0, hour=17)
+    coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
+    coros.add_existing(base, "Cadence · Added walk · 30 min", 1800, activity_id=walked)
+    coros.install(monkeypatch)
+    from backend.nightly import run_nightly
+
+    for night in ("first", "rerun"):
+        result = run_nightly(database, CREDS, user_id, today, client=_no_change_coach(), limits_exempt=True)
+
+        out = capsys.readouterr().out.splitlines()
+        assert "saved: 1 done, 0 missed, 1 added walk(s), 0 unplanned run(s), 0 walk(s)" in out, (night, backend_name)
+        assert result.summary() == "1 full, 0 partial, 0 missed, 1 added walk(s), 0 extra; planner not needed", night
+        assert result.comparison.unplanned_runs == []
+        assert "run_nightly: everything matches, no planner call" in out
+        rows = database.execute("SELECT id, type, status, coros_activity_id FROM workouts WHERE user_id = ?"
+                                " ORDER BY id", (user_id,))
+        assert [tuple(r.values()) for r in rows] == [
+            ("easy", "run", "completed", easy), ("walk", "walk", "completed", walked)], night
+
+
 def _a_planned_and_an_unplanned_run_today(database, monkeypatch):
     """Today's planned easy run done at 07:00 Melbourne (yesterday in UTC) and an unplanned run at 17:00.
 

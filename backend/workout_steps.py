@@ -72,6 +72,14 @@ def easy_distance_steps(km: float, bands: dict | None) -> list[dict]:
     return [_easy_run_step({"duration_meters": round(km * 1000)}, bands)]
 
 
+def walk_steps(minutes: int | None = None, km: float | None = None) -> list[dict]:
+    """One "Easy walk" step over `minutes` or `km` (in metres on the watch) with no heart-rate target: the walk she
+    adds. COROS can't plan walks, so it goes as a run workout; a walk's band would nag her on the watch."""
+    if minutes is not None:
+        return [_coros_step({"kind": "walk", "effort": "easy", "duration_s": minutes * 60}, None)]
+    return [{"name": "Easy walk", "duration_meters": round(km * 1000)}]
+
+
 def easy_steps(steps: list[dict], bands: dict | None) -> list[dict]:
     """Saved coros-mcp steps with every run step Cadence wrote (timed or distance) made an "Easy run" with the easy
     band from `heart_rate_bands` (None: no heart-rate keys); walks, names it didn't write, lengths and repeat groups

@@ -50,7 +50,7 @@ from backend.plan_adjustment import (
     MONTHLY_LIMIT_REASON, PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason,
 )
 from backend.plan_pause import read_pause_state, resume_due, resume_if_due
-from backend.planned_workouts import finish_past_plan, read_day_workouts, read_skipped_workouts
+from backend.planned_workouts import finish_past_plan, read_day_comparison_workouts, read_skipped_workouts
 from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
 )
@@ -88,11 +88,13 @@ class NightlyResult:
 
     def summary(self) -> str:
         """Counts and the planner decision only: no titles, minutes or health data (it goes to the logs)."""
-        statuses = [o.status for o in self.comparison.outcomes]
+        statuses = [o.status for o in self.comparison.outcomes if not o.walk]
         counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("full", "partial", "missed"))
+        walks = sum(o.walk for o in self.comparison.outcomes)
+        added_walks = f", {walks} added walk(s)" if walks else ""
         planner = "planner needed" if self.needs_planner else "planner not needed"
         changes = "" if self.changes is None else f", {self.changes} changes"
-        return f"{counts}, {len(self.comparison.extras)} extra; {planner}{changes}"
+        return f"{counts}{added_walks}, {len(self.comparison.extras)} extra; {planner}{changes}"
 
 
 PRACTICE_BANNER = "PRACTICE RUN: nothing is saved and COROS isn't changed"
@@ -124,7 +126,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     else:
         print(f"weekly split: {split.describe()}")
     pause = read_pause_state(database, user_id)
-    planned = read_day_workouts(database, user_id, today.isoformat())
+    planned = read_day_comparison_workouts(database, user_id, today.isoformat())  # runs, then her added walks
     skipped = read_skipped_workouts(database, user_id, today.isoformat(), today.isoformat())  # reasons never printed
     planner_failure = None
     first_failure = None  # a COROS read, planner or save error: raised after the GM2 push
@@ -139,11 +141,15 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
             save_day_results(database, user_id, comparison, today, _read_splits(coros, comparison))
         for line in mark_done_from_machine(database, creds, user_id, today, dry_run=practice):
             print(line)  # counts only; reads the GM2 only after a sent workout for today or yesterday
-        missed = sum(o.status == "missed" for o in comparison.outcomes)
+        run_outcomes = [o for o in comparison.outcomes if not o.walk]
+        missed = sum(o.status == "missed" for o in run_outcomes)
+        added_walks = len(comparison.outcomes) - len(run_outcomes)
         runs, walks = len(comparison.unplanned_runs), len(comparison.walks)
         saved = "would save" if practice else "saved"
         skips = f", {len(skipped)} skipped" if skipped else ""
-        print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s), {walks} walk(s)")
+        walk_count = f", {added_walks} added walk(s)" if added_walks else ""
+        print(f"{saved}: {len(run_outcomes) - missed} done, {missed} missed{skips}{walk_count},"
+              f" {runs} unplanned run(s), {walks} walk(s)")
         if finish_past_plan(database, user_id, today, dry_run=practice):  # after today's results: none left planned
             print(f"run_nightly: {'would mark' if practice else 'marked'} the plan finished (past its target date)")
         for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):
@@ -281,7 +287,7 @@ def _adjust_tonight(database: Database, creds: dict, user_id: str, today: date, 
 
 def _read_splits(coros: CorosSession, comparison: DayComparison) -> dict[str, list[dict]]:
     """Per-km splits for each done and unplanned run: activity id → splits. A failed read is left out."""
-    runs = [o.activity for o in comparison.outcomes if o.activity] + list(comparison.unplanned_runs)
+    runs = [o.activity for o in comparison.outcomes if o.activity and not o.walk] + list(comparison.unplanned_runs)
     splits = {}
     for activity in runs:
         run_splits = read_run_splits(coros, activity)

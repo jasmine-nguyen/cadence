@@ -347,8 +347,9 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
 
 @pytest.mark.parametrize("today_activity, saved", [
     (100, False),  # a run from Runna's entry this morning: Wed, Thu, Fri would be three run days in a row
+    ("added walk", True),  # a walk she added, started from its entry: COROS records a run, but it's no run day
     ("read fails", True),  # a COROS blip doesn't fail the check-in: asked with her saved days only
-], ids=["run_today", "coros_read_fails"])
+], ids=["run_today", "added_walk_today", "coros_read_fails"])
 def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_run_day(
         backend_db, monkeypatch, capsys, today_activity, saved):
     # The 22:00 check hasn't saved today's run yet, so the check-in reads it from COROS.
@@ -362,6 +363,11 @@ def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_ru
             raise ConnectionError("COROS is down")
 
         monkeypatch.setattr(CorosSession, "list_activities", coros_down)
+    elif today_activity == "added walk":
+        offset, entry = (WEDNESDAY - melbourne_today()).days, "Cadence · Added walk · 30 min"
+        database.execute(*workout_row(user_id, None, day=WEDNESDAY.isoformat(), type="walk", title="Added walk",
+                                      planned_duration_seconds=1800, coros_name=entry))
+        coros_fake.add_existing(offset, entry, 1800, activity_id=coros_fake.add_activity(offset, sport_type=100))
     else:
         coros_fake.add_activity((WEDNESDAY - melbourne_today()).days, sport_type=today_activity)
     # The coach moves Saturday's run to Friday, next to Thursday's.

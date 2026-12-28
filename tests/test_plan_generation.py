@@ -1645,14 +1645,17 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
 
 
 # Her run today isn't saved until the 22:00 check, so a build whose held days include today reads today's COROS runs
-# (any run, Cadence entry or not) with the session the sync then reuses. A walk isn't a run day; a failed read
-# builds with her saved days only; a build further out doesn't read COROS at all.
+# (any run, Cadence entry or not) with the session the sync then reuses. A walk isn't a run day, nor is a walk she
+# added and started from its entry (COROS records it as a run); a failed read builds with her saved days only; a
+# build further out doesn't read COROS at all.
 @pytest.mark.parametrize("built_on, today_activity, problem", [
     (date(2026, 11, 22), 100, "2026-11-21: three run days in a row"),  # Sat saved, Sun on COROS, Mon in the plan
     (date(2026, 11, 22), 900, None),
+    (date(2026, 11, 22), "added walk", None),
     (date(2026, 11, 22), "read fails", None),
     (date(2026, 11, 18), 100, None),
-], ids=["run_the_day_before", "walk_the_day_before", "coros_read_fails", "days_before_the_reach"])
+], ids=["run_the_day_before", "walk_the_day_before", "added_walk_the_day_before", "coros_read_fails",
+        "days_before_the_reach"])
 def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
         backend_db, monkeypatch, capsys, built_on, today_activity, problem):
     from backend import plan_generation_runs
@@ -1670,6 +1673,11 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
             raise ConnectionError("COROS is down")
 
         monkeypatch.setattr(CorosSession, "list_activities", coros_down)
+    elif today_activity == "added walk":
+        offset, entry = (built_on - melbourne_today()).days, "Cadence · Added walk · 30 min"
+        database.execute(*workout_row(user_id, None, day=built_on.isoformat(), type="walk", title="Added walk",
+                                      planned_duration_seconds=1800, coros_name=entry))
+        coros_fake.add_existing(offset, entry, 1800, activity_id=coros_fake.add_activity(offset, sport_type=100))
     else:
         coros_fake.add_activity((built_on - melbourne_today()).days, sport_type=today_activity)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),

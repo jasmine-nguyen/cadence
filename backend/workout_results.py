@@ -4,7 +4,7 @@ A full or partial workout is saved `completed` with its COROS activity, Melbourn
 actual seconds, km, average heart rate and per-km splits (partly done is done with fewer minutes than
 planned). A rerun that couldn't read a start time or splits keeps the saved ones. A missed one is saved
 `missed`. Completed never goes back to missed, and a row the app skipped or replaced in the meantime
-is never touched. Each unplanned run is saved once per activity as a completed one-off workout (type 'run', no
+is never touched. A walk she added is saved the same way and stays a walk, with no splits. Each unplanned run is saved once per activity as a completed one-off workout (type 'run', no
 plan, no calendar entry), and so is each walk or hike from the watch (type 'walk', no splits). Saving the same comparison twice writes the same values.
 """
 
@@ -61,7 +61,7 @@ def save_day_results(
         activity_id = str(o.activity["activity_id"])
         actuals = (o.activity["duration_s"], o.activity["distance_km"], o.activity["avg_hr"], o.activity["started_at"])
         statements.append((_SAVE_DONE_SQL, (
-            activity_id, *actuals, splits_json(activity_id), o.workout_id, user_id, activity_id,
+            activity_id, *actuals, None if o.walk else splits_json(activity_id), o.workout_id, user_id, activity_id,
         )))
     created_at = datetime.now(timezone.utc).isoformat()
 

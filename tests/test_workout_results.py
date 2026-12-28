@@ -84,3 +84,18 @@ def test_unplanned_runs_are_saved_once_as_done_one_off_workouts(backend_db):
         "old": ("replaced", "a-old"),
         "planned": ("completed", "a-planned"),
     }
+
+
+def test_a_walk_she_added_is_saved_done_as_a_walk_with_its_actuals_and_no_splits_or_one_off(backend_db):
+    # COROS recorded it as a run (it went to the watch as a run workout); splits read for it are never saved.
+    database = backend_db[0]
+    user_id, _ = seed_user_with_plan(database)
+    database.batch([workout_row(user_id, None, workout_id="walk", type="walk", title="Added walk",
+                                coros_name="Cadence · Added walk · 30 min")])
+    walk = WorkoutOutcome("walk", "Added walk", "full", "a1", 30, 30, _activity("a1"), ad_hoc=True, walk=True)
+
+    save_day_results(database, user_id, DayComparison([walk], []), DAY, {"a1": [{"km": 1, "seconds": 600}]})
+
+    rows = database.execute("SELECT id, type, status, coros_activity_id, actual_duration_seconds, actual_distance_km,"
+                            " actual_splits_json FROM workouts")
+    assert [tuple(r.values()) for r in rows] == [("walk", "walk", "completed", "a1", 1800, 5.0, None)]

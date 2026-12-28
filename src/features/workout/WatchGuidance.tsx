@@ -11,9 +11,9 @@ const DETAIL = "It's already synced to your COROS.";
  * Calm, non-interactive hint: workouts are started and recorded on the COROS
  * watch, not in Cadence (CAD-92). Deliberately not a button — no press state.
  */
-export function WatchGuidance({ style }: { style?: StyleProp<ViewStyle> }) {
+export function WatchGuidance({ style, note }: { style?: StyleProp<ViewStyle>; note?: string | null }) {
   return (
-    <View accessible accessibilityLabel={`${TITLE}. ${DETAIL}`} style={style}>
+    <View accessible accessibilityLabel={[TITLE, DETAIL, note].filter(Boolean).join('. ')} style={style}>
       <Card surface="cardInset" radius={radii.card} style={styles.card}>
         <View style={styles.tile}>
           <Watch size={20} color={colors.textSecondary} strokeWidth={1.8} />
@@ -25,6 +25,11 @@ export function WatchGuidance({ style }: { style?: StyleProp<ViewStyle> }) {
           <Text variant="meta" color="textSecondary" style={styles.detail}>
             {DETAIL}
           </Text>
+          {note ? (
+            <Text variant="meta" color="textSecondary" style={styles.detail}>
+              {note}
+            </Text>
+          ) : null}
         </View>
       </Card>
     </View>

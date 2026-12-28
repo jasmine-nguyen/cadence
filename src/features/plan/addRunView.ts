@@ -9,7 +9,7 @@ export const MINUTE_CHOICES = [15, 20, 30, 45, 60];
 /** The sheet's distance choices, in her units (km or mi); the server takes 1–30 km. */
 export const DISTANCE_CHOICES = [2, 3, 5, 8, 10];
 
-/** The latest day a run can be added: the nightly watch update covers tomorrow to a week ahead. */
+/** The latest day a run or walk can be added: the nightly watch update covers tomorrow to a week ahead. */
 const LATEST_DAYS_AHEAD = 7;
 
 /** Shown in the sheet: today's run can't reach the watch, and the nightly check saves it anyway. */
@@ -44,9 +44,27 @@ export function noDayNote(addFrom: string, firstPlanDay: string): string {
 
 export type RunLength = 'time' | 'distance';
 
-/** The `POST /workouts` body: minutes, or a distance picked in her units and sent as km. */
-export function addRunBody(id: string, date: string, length: RunLength, amount: number, units: Units): AddRunBody {
-  return length === 'time' ? { id, date, minutes: amount } : { id, date, distanceKm: kmFromUnits(amount, units) };
+/** What she adds: an easy run or a walk. */
+export type AddedKind = 'run' | 'walk';
+
+/** Shown in the sheet with Walk picked: COROS can't plan walks, so it goes to the watch as a run workout. */
+export const WALK_NOTE =
+  "It goes to your watch as a run workout, as COROS can't plan walks. Start it from the watch's calendar entry so " +
+  "Cadence can match it. COROS will show it as a run; Cadence keeps it as a walk. A walk started on its own isn't " +
+  'matched.';
+
+/** The `POST /workouts` body: its kind, and minutes or a distance picked in her units and sent as km. */
+export function addRunBody(
+  id: string,
+  date: string,
+  kind: AddedKind,
+  length: RunLength,
+  amount: number,
+  units: Units,
+): AddRunBody {
+  return length === 'time'
+    ? { id, date, type: kind, minutes: amount }
+    : { id, date, type: kind, distanceKm: kmFromUnits(amount, units) };
 }
 
 /**
@@ -62,5 +80,5 @@ export function retryOrNewRun(failed: AddRunBody | null, next: AddRunBody): AddR
 export function addRunRefusedMessage(code?: string): string {
   return code === 'id already used for another run'
     ? "Your earlier try was saved, so this one wasn't. It's on your plan now."
-    : "That day can't take another run. Pick another day.";
+    : "That day can't take it. Pick another day.";
 }

@@ -679,6 +679,34 @@ def test_a_run_she_adds_by_distance_goes_on_the_watch_as_an_easy_distance_run_na
     assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
 
 
+def test_a_walk_she_adds_goes_on_the_watch_once_as_a_run_workout_with_one_walk_step_and_no_target_until_skipped(
+    backend_db, monkeypatch
+):
+    # Added through the app's server (its real clock: days 2 and 3 are always addable), by her saved heart-rate
+    # values: a walk still gets no band, so the watch never nags her to speed up.
+    from backend.calendar_sync import sync_calendar
+
+    database, user_id, coros, app = _jas_through_the_app_server(backend_db, monkeypatch)
+    timed, by_distance = new_id(), new_id()
+    assert app("POST", "/workouts", {"id": timed, "date": melbourne_day(2), "minutes": 30, "type": "walk"}).status == 200
+    assert app("POST", "/workouts", {"id": by_distance, "date": melbourne_day(3), "distanceKm": 3.0,
+                                     "type": "walk"}).status == 200
+
+    changes = sync_calendar(database, CREDS, user_id, melbourne_today())
+
+    expected = [(melbourne_day(2), "Cadence · Added walk · 30 min"), (melbourne_day(3), "Cadence · Added walk · 3 km")]
+    assert sorted(changes.add) == expected
+    assert sorted((call["name"], call["intensity_type"], json.dumps(call["steps"])) for call in coros.add_calls) == [
+        ("Cadence · Added walk · 3 km", 0, json.dumps([{"name": "Easy walk", "duration_meters": 3000}])),
+        ("Cadence · Added walk · 30 min", 0, json.dumps([{"name": "Easy walk", "duration_minutes": 30.0}]))]
+    assert _coros_names(database, timed, by_distance) == [name for _, name in expected]
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).add == []
+
+    assert app("POST", f"/workouts/{timed}/skip", {"reason": "too-busy"}).status == 200
+    assert sync_calendar(database, CREDS, user_id, melbourne_today()).remove == [expected[0]]
+    assert coros.names() == [expected[1][1]]
+
+
 def test_a_run_added_by_someone_without_heart_rate_values_goes_on_the_watch_with_no_heart_rate_target(
     backend_db, monkeypatch
 ):

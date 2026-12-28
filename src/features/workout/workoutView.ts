@@ -18,11 +18,16 @@ export const REASONS: { value: SkipReason; label: string }[] = [
  * it off. */
 export const SKIP_WATCH_NOTE = 'This run stays on your watch. Just ignore it.';
 
+/** Under the watch hint for a walk she added: it goes to the watch as a run workout, as COROS can't plan walks. */
+export const WALK_WATCH_NOTE = 'COROS will show this as a run.';
+
 /** What Workout Detail shows, from the server's reply or from the seed (dev preview). */
 export interface WorkoutView extends WorkoutHeader {
   canSkip: boolean;
   /** "Start this on your watch": only for a run still planned. */
   watchHint: boolean;
+  /** Under the watch hint: a walk she added shows on COROS as a run. */
+  watchNote: string | null;
   /** Shown in the skip sheet; null unless today's run is already on the watch. */
   skipWatchNote: string | null;
   blocks: WorkoutBlock[];
@@ -52,8 +57,8 @@ function blockFromReply(block: WorkoutStepBlock, i: number, units: Units): Worko
 export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): WorkoutView {
   const reason = REASONS.find((r) => r.value === reply.skipReason);
   return {
-    // A run she added has no plan week.
-    weekLabel: reply.week ? `Week ${reply.week.number}` : 'Added run',
+    // A run or walk she added has no plan week.
+    weekLabel: reply.week ? `Week ${reply.week.number}` : reply.type === 'walk' ? 'Added walk' : 'Added run',
     ...dayLabels(reply.date),
     title: reply.title,
     meta: [
@@ -67,6 +72,7 @@ export function workoutViewFromReply(reply: WorkoutDetailReply, units: Units): W
     statusNote:
       reply.status === 'skipped' ? `Skipped${reason ? ` · ${reason.label}` : ''}` : reply.status === 'missed' ? 'Missed' : null,
     watchHint: reply.status === 'planned',
+    watchNote: reply.type === 'walk' ? WALK_WATCH_NOTE : null,
     skipWatchNote: reply.canSkip && reply.onWatchToday ? SKIP_WATCH_NOTE : null,
     blocks: reply.blocks.map((block, i) => blockFromReply(block, i, units)),
     guidance: runGuidance(reply),
@@ -85,6 +91,7 @@ export function workoutViewFromSeed(): WorkoutView {
     canSkip: true,
     statusNote: null,
     watchHint: true,
+    watchNote: null,
     skipWatchNote: null,
     blocks: seedWorkoutSteps.map((block, i) => blockFromReply(block, i, 'km')),
     guidance: runGuidance({ status: 'planned', easySession: true, blocks: seedWorkoutSteps }),
