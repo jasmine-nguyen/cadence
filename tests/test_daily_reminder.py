@@ -73,6 +73,8 @@ def test_a_reminder_naming_only_the_run_goes_once_at_her_time_on_run_days_and_ne
         ("a minute early", [_easy_run()], {}, AT_5_59PM),
         ("15 minutes late", [_easy_run()], {}, AT_6_15PM),
         ("rest day", [_easy_run(day="2026-12-04")], {}, AT_6PM),
+        # [A3] a walk she added is no run day: no reminder
+        ("only a walk she added", [_easy_run(plan_id=None, type="walk", title="Added walk")], {}, AT_6PM),
         ("skipped day", [_easy_run(status="skipped", skip_reason="too-busy")], {}, AT_6PM),
         ("plan paused", [_easy_run()], {"status": "paused", "paused_on": "2026-12-01"}, AT_6PM),
         ("reminder switched off, time kept", [_easy_run()], {"reminder_on": 0}, AT_6PM),

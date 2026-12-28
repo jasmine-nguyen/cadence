@@ -526,3 +526,12 @@ Steps and commands: `backend/migrations/README.md`, "0038". Health data: delete 
 3. [ ] **Right after the release.** On main, against prod: `python -m backend.workouts_move_check check` ends `all counts match`.
 4. [ ] **The screens.** Today, Plan (runs, walk-runs, long runs, strength days), Activities (a watch walk still says walk and stays out of the totals) and Insights look as before.
 5. [ ] **That night.** The 22:00 check saves today's run, syncs the watch and sends tomorrow's GM2 workout as before.
+
+## Adding a walk
+
+On Jas's phone and watch. COROS keeping the link after a type change is unconfirmed.
+
+1. [ ] **The sheet.** Plan → Add → Walk shows the note about the run workout; a walk for tomorrow shows on Plan with the walk styling, and its page says COROS will show it as a run.
+2. [ ] **On the watch.** After the 22:00 check the watch has `Cadence · Added walk · N min` as a run workout with no heart-rate or pace target, so it never nags.
+3. [ ] **Started from its entry.** Start the walk from its calendar entry without changing its type. That night's log has `1 added walk(s)` and `0 unplanned run(s)`, and Activities lists it as a walk outside the totals.
+4. [ ] **Type changed to Walk.** Another day: start it from its entry, then change the recording's type to Walk in the COROS app before 22:00. It's saved done as a walk. If it's saved missed with a separate walk instead, COROS dropped the link: note it on the card.

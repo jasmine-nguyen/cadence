@@ -4,9 +4,14 @@ Each planned workout gets the activity COROS linked to it: when a run is started
 entry on the watch, COROS stores the finished activity's id on that entry (`labelId`). The entry is
 joined to the database row by `coros_name`. Never by length or activity name. An activity already
 saved on a workout stays with it. Each activity pairs with at most one workout (first row in
-`planned` order wins); unpaired activities are extras. A walk or hike (WALK_SPORT_TYPES) never pairs, even
-when COROS linked it: it's always an extra, saved apart as a watch walk (`walks`). A
+`planned` order wins); unpaired activities are extras. A walk or hike (WALK_SPORT_TYPES) never pairs with a run
+row, even when COROS linked it: it's an extra, saved apart as a watch walk (`walks`). A
 workout never synced to the watch (no `coros_name`) can't be linked, so it reads missed.
+
+A walk she added (a `walk` row) goes to the watch as a run workout, as COROS can't plan walks, so its recording
+comes back as a run (or a walk, if she changed it in COROS): it pairs with an activity of either sport, but only
+the one saved on it or linked to its entry, never by day or length. Once paired it isn't an extra, so it's never
+an unplanned run.
 
 A workout is `full` (done in full) when the activity reaches COMPLETE_SHARE of its planned minutes (or,
 with no minutes, its planned distance), `partial` below that, `missed` with no activity.
@@ -14,7 +19,7 @@ with no minutes, its planned distance), `partial` below that, `missed` with no a
 A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from backend.coros_client import CompletedActivity
@@ -33,13 +38,14 @@ class WorkoutOutcome:
     planned_min: float | None
     actual_min: int | None
     activity: CompletedActivity | None  # the paired activity, for its saved actuals
-    ad_hoc: bool = False  # a run she added, outside the plan
+    ad_hoc: bool = False  # a run or walk she added, outside the plan
 
 
 @dataclass
 class DayComparison:
-    outcomes: list[WorkoutOutcome]
+    outcomes: list[WorkoutOutcome]  # runs only
     extras: list[CompletedActivity]  # every unmatched activity, for reporting
+    added_walks: list[WorkoutOutcome] = field(default_factory=list)  # walks she added: never running, no splits
 
     @property
     def unplanned_runs(self) -> list[CompletedActivity]:
@@ -65,24 +71,34 @@ def _target(row: dict) -> tuple[str, float] | None:
 def compare_day(
     planned: list[dict], activities: list[CompletedActivity], linked: dict[str, str]
 ) -> DayComparison:
-    """One outcome per planned workout (same order as `planned`), plus the unpaired activities.
+    """One outcome per planned workout (same order as `planned`; her added walks apart, in `added_walks`), plus the
+    unpaired activities.
 
     `linked` maps a Cadence calendar entry name to the activity id COROS tied to it. An activity
     already saved on a workout (`coros_activity_id`, from an earlier run) stays with it, ahead of
     any link; the other workouts then pair by link.
     """
-    by_id = {str(a["activity_id"]): a for a in activities if a["sport_type"] not in WALK_SPORT_TYPES}
+    by_id = {str(a["activity_id"]): a for a in activities}
+
+    def can_pair(row: dict, activity_id) -> bool:
+        activity = by_id.get(activity_id)
+        if activity is None:
+            return False
+        if row.get("type") == "walk":
+            return activity["sport_type"] in RUN_SPORT_TYPES | WALK_SPORT_TYPES
+        return activity["sport_type"] not in WALK_SPORT_TYPES
+
     paired: dict[str, str] = {}  # workout id → activity id
     for row in planned:
         saved = row.get("coros_activity_id")  # TEXT UNIQUE: a string or None, never on two rows
-        if saved in by_id:
+        if can_pair(row, saved):
             paired[row["id"]] = saved
     for row in planned:
         activity_id = linked.get(row.get("coros_name") or "")
-        if row["id"] not in paired and activity_id in by_id and activity_id not in paired.values():
+        if row["id"] not in paired and can_pair(row, activity_id) and activity_id not in paired.values():
             paired[row["id"]] = activity_id
 
-    outcomes = []
+    outcomes, added_walks = [], []
     for row in planned:
         outcome = WorkoutOutcome(row["id"], row["title"], "missed", None, planned_minutes(row), None, None,
                                  ad_hoc=row.get("plan_id") is None)
@@ -97,9 +113,9 @@ def compare_day(
             outcome.status = "full" if done else "partial"
             outcome.activity_id, outcome.actual_min = activity["activity_id"], activity["minutes"]
             outcome.activity = activity
-        outcomes.append(outcome)
+        (added_walks if row.get("type") == "walk" else outcomes).append(outcome)
     used = set(paired.values())
-    return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used])
+    return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used], added_walks)
 
 
 def compare_day_with_coros(coros, planned: list[dict], day: date) -> DayComparison:

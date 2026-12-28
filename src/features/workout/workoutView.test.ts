@@ -1,5 +1,5 @@
 import type { WorkoutDetailReply } from '@/api/server';
-import { workoutViewFromReply } from '@/features/workout/workoutView';
+import { WALK_WATCH_NOTE, workoutViewFromReply } from '@/features/workout/workoutView';
 
 const walk = (durationS: number) => ({ kind: 'walk' as const, effort: 'easy', durationS, hrLow: 90, hrHigh: 120 });
 
@@ -65,8 +65,13 @@ describe('workoutViewFromReply', () => {
     });
   });
 
-  it('labels a run she added, which has no plan week', () => {
-    expect(workoutViewFromReply({ ...reply, title: 'Added run', week: null }, 'km').weekLabel).toBe('Added run');
+  it.each([
+    // [case, kind, expected label, expected note under the watch hint]
+    ['a run she added', 'run', 'Added run', null],
+    ['a walk she added, which COROS shows as a run', 'walk', 'Added walk', WALK_WATCH_NOTE],
+  ] as const)('labels %s, which has no plan week', (_case, type, weekLabel, watchNote) => {
+    const view = workoutViewFromReply({ ...reply, type, week: null }, 'km');
+    expect({ weekLabel: view.weekLabel, watchNote: view.watchNote }).toEqual({ weekLabel, watchNote });
   });
 
   it.each([

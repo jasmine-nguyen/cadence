@@ -24,7 +24,7 @@ from backend.plan_overview import coach_job_refusal, last_plan_day, read_coach_s
 from backend.planned_workouts import (
     DONE_STATUS, EASY_SESSION_TYPES, MISSED_STATUS, adjustment_insert, move_goal_date_statement, plan_week,
     planner_workout_insert,
-    read_active_plan, read_ad_hoc_workouts, read_day_workouts, read_plan_workouts, shift_planned_workouts_statements,
+    read_active_plan, read_ad_hoc_workouts, read_day_comparison_workouts, read_plan_workouts, shift_planned_workouts_statements,
 )
 from backend.strength_schedule import added_weeks_strength_statements
 from backend.user_time_zone import utc_stamp
@@ -183,12 +183,14 @@ def _goal_shift_statements(database: Database, user_id: str, plan: dict, restart
 def _todays_unplanned_runs(database: Database, coros, user_id: str, today: date, label: str):
     """Today's runs from outside a Cadence entry (Runna, the bare watch), as a comparison with no outcomes: tonight's
     22:00 check saves them, so until then only COROS knows them, and they count as run days. Today's own planned or
-    done runs are held already (`week_so_far` runs through today). A failed read gives none and prints one line:
+    done runs are held already (`week_so_far` runs through today); the activity linked to a walk she added
+    pairs with it, so it's never one. A failed read gives none and prints one line:
     a COROS blip mustn't fail the check-in she asked for (her saved days still hold the rules)."""
     from backend.workout_comparison import DayComparison, compare_day_with_coros
 
     try:
-        extras = compare_day_with_coros(coros, read_day_workouts(database, user_id, today.isoformat()), today).extras
+        extras = compare_day_with_coros(coros, read_day_comparison_workouts(database, user_id, today.isoformat()),
+                                        today).extras
     except Exception as error:  # the type only: a message could hold account details
         print(f"{label}: today's COROS runs unread ({type(error).__name__}); asked without them", file=sys.stderr)
         extras = []

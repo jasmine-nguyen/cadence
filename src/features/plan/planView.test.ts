@@ -154,8 +154,11 @@ describe('toPlanView', () => {
     };
     // Added by distance: 2 mi, saved as 3.22 km.
     week3.days[4] = { ...rest('2026-12-04'), extras: [{ ...added, id: 'added-3', minutes: null, distanceKm: 3.22 }] };
+    // [A6] A walk she added on a rest day: the walk kind's row, still tappable, and no pip.
+    week3.days[6] = { ...rest('2026-12-06'), extras: [{ ...added, id: 'walk-1', type: 'walk', title: 'Added walk' }] };
     const view = toPlanView(reply({ weeks: [base.weeks[0], base.weeks[1], week3] }), 'mi');
 
+    expect(view.weeks[2].days[6]).toMatchObject({ type: 'walk', title: 'Added walk', addedRunId: 'walk-1' });
     expect(view.weeks[2].days.slice(1, 5)).toMatchObject([
       { type: 'run', title: 'Added run', meta: 'added · 45 min', status: 'upcoming', addedRunId: 'added-1' },
       { type: 'run', title: 'Easy run', meta: '30 min · + extra run', addedRunId: 'added-2' },

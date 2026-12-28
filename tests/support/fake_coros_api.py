@@ -379,3 +379,20 @@ class FakeCorosCalendar:
         pkg.coros_api = api
         monkeypatch.setitem(sys.modules, "coros_mcp", pkg)
         monkeypatch.setitem(sys.modules, "coros_mcp.coros_api", api)
+
+
+ADDED_WALK_ENTRY = "Cadence · Added walk · 30 min"
+
+
+def add_linked_added_walk(database, coros_fake, user_id, day, workout_id=None, **activity):
+    """A 30-minute walk she added on `day` (a date), synced to the watch, and the Running activity COROS linked to its
+    entry (it went as a run workout): that activity is the walk, never a run. `activity`: its minutes, distance or
+    hour. Returns the activity's id."""
+    from tests.support.core_rows import workout_row
+
+    offset = (day - melbourne_today()).days
+    database.execute(*workout_row(user_id, None, day=day.isoformat(), workout_id=workout_id, type="walk", title="Added walk",
+                                  planned_duration_seconds=1800, coros_name=ADDED_WALK_ENTRY))
+    activity_id = coros_fake.add_activity(offset, sport_type=100, **activity)
+    coros_fake.add_existing(offset, ADDED_WALK_ENTRY, 1800, activity_id=activity_id)
+    return activity_id

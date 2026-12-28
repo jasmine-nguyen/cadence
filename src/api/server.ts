@@ -18,6 +18,7 @@ import type {
   PauseDuration,
   Sex,
   SkipReason,
+  WorkoutType,
 } from "@/state/types";
 import type { Progression } from "@/state/planProgression";
 
@@ -263,6 +264,8 @@ export function fetchInsights(): Promise<InsightsReply> {
 
 export interface TodayWorkout {
   id: string;
+  /** "walk" for a walk she added (never running); missing on older servers: a run. */
+  type?: WorkoutType;
   title: string;
   sessionType: string | null;
   /** ISO date. */
@@ -394,9 +397,11 @@ export interface WorkoutStepBlock {
   }[];
 }
 
-/** `GET /workouts/{id}`: one of her plan's runs, or a run she added. */
+/** `GET /workouts/{id}`: one of her plan's runs, or a run or walk she added. */
 export interface WorkoutDetailReply {
   id: string;
+  /** "walk" for a walk she added (never running); missing on older servers: a run. */
+  type?: WorkoutType;
   title: string;
   /** ISO date. */
   date: string;
@@ -506,6 +511,8 @@ export interface PlanReplyDay {
 /** A run outside the plan on a Plan day. */
 export interface PlanReplyExtra {
   id: string;
+  /** "walk" for a walk she added (never running); missing on older servers: a run. */
+  type?: WorkoutType;
   title: string;
   minutes: number | null;
   /** Planned, or what COROS recorded once done. */
@@ -678,22 +685,23 @@ export function holdNextWeek(): Promise<HoldWeekReply> {
   return serverFetch<HoldWeekReply>("/plan/hold-week", { method: "POST" });
 }
 
-/** A run she added, as saved. */
+/** A run or walk she added, as saved. */
 export interface AddedRun {
   id: string;
   /** ISO date. */
   date: string;
+  type: WorkoutType;
   title: string;
   minutes: number | null;
   distanceKm: number | null;
 }
 
-/** `POST /workouts` body: the run's day and either its minutes or its km. */
-export type AddRunBody = { id: string; date: string } & (
+/** `POST /workouts` body: the session's day, its kind (none: a run) and either its minutes or its km. */
+export type AddRunBody = { id: string; date: string; type?: WorkoutType } & (
   { minutes: number } | { distanceKm: number }
 );
 
-/** `POST /workouts`: adds her own easy run. The app makes the id, so a retry with the same body is a safe repeat. */
+/** `POST /workouts`: adds her own easy run or walk. The app makes the id, so a retry with the same body is a safe repeat. */
 export function addRun(body: AddRunBody): Promise<AddedRun> {
   return serverFetch<AddedRun>("/workouts", {
     method: "POST",

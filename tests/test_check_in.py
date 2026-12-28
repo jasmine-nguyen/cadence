@@ -25,7 +25,7 @@ from tests.support.database import CountingDatabase
 from tests.support.coach_jobs import (
     COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
 )
-from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
+from tests.support.fake_coros_api import FakeCorosCalendar, add_linked_added_walk, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
 from tests.support.strength_replies import LIBRARY, OWNED
 
@@ -347,8 +347,9 @@ def test_a_check_in_saves_nothing_when_she_paused_while_the_coach_was_answering(
 
 @pytest.mark.parametrize("today_activity, saved", [
     (100, False),  # a run from Runna's entry this morning: Wed, Thu, Fri would be three run days in a row
+    ("added walk", True),  # a walk she added, started from its entry: COROS records a run, but it's no run day
     ("read fails", True),  # a COROS blip doesn't fail the check-in: asked with her saved days only
-], ids=["run_today", "coros_read_fails"])
+], ids=["run_today", "added_walk_today", "coros_read_fails"])
 def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_run_day(
         backend_db, monkeypatch, capsys, today_activity, saved):
     # The 22:00 check hasn't saved today's run yet, so the check-in reads it from COROS.
@@ -362,6 +363,8 @@ def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_ru
             raise ConnectionError("COROS is down")
 
         monkeypatch.setattr(CorosSession, "list_activities", coros_down)
+    elif today_activity == "added walk":
+        add_linked_added_walk(database, coros_fake, user_id, WEDNESDAY)
     else:
         coros_fake.add_activity((WEDNESDAY - melbourne_today()).days, sport_type=today_activity)
     # The coach moves Saturday's run to Friday, next to Thursday's.

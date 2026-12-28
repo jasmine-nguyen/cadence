@@ -54,7 +54,7 @@ from backend.plan_validation import (
 )
 from backend.planned_workouts import (
     RUNS_TABLE, fail_batch_unless_exists, finish_past_plan, plan_week_upsert, planner_workout_insert,
-    read_current_plan,
+    read_current_plan, read_day_added_walks,
 )
 from backend.secrets import fill_from_env, get_secrets
 from backend.strength_days import (
@@ -65,7 +65,7 @@ from backend.weekly_split import (
     DEFAULT_STRENGTH_GOAL, DEFAULT_STRENGTH_SESSION_MINUTES, STRENGTH_GOALS, STRENGTH_SESSION_MINUTES,
     WeeklySplitError, check_weekly_split, first_week_split, is_session_minutes, plan_monday,
 )
-from backend.workout_comparison import DayComparison
+from backend.workout_comparison import compare_day
 from backend.workout_planner import format_failure
 from backend.workout_planners.claude import CLIENT_TIMEOUT_S, MIN_RETRY_S, ask_claude
 from backend.workout_steps import heart_rate_bands, read_heart_rate
@@ -321,7 +321,10 @@ def read_held_before_start(database: Database, user_id: str, first_day: str, tod
         (user_id, (start - timedelta(days=1)).isoformat()))
     if start - timedelta(days=RULE_REACH_DAYS) <= today < start:
         try:
-            ran_today = bool(DayComparison([], coros.list_activities(today)).unplanned_runs)  # run sport types only
+            # Run sport types only, and not the activity linked to a walk she added (it goes as a run workout).
+            walks = read_day_added_walks(database, user_id, today.isoformat())
+            linked = coros.list_linked_activity_ids(today) if walks else {}
+            ran_today = bool(compare_day(walks, coros.list_activities(today), linked).unplanned_runs)
         except Exception as error:  # the type only: a message could hold account details
             print(f"today's COROS runs unread ({type(error).__name__}); the plan is held to her saved days only",
                   file=sys.stderr)

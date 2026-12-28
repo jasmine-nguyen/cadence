@@ -50,7 +50,7 @@ from backend.plan_adjustment import (
     MONTHLY_LIMIT_REASON, PAUSED_MEANWHILE_REASON, SAVE_CONFLICT_REASON, adjust_tonight, planner_skip_reason,
 )
 from backend.plan_pause import read_pause_state, resume_due, resume_if_due
-from backend.planned_workouts import finish_past_plan, read_day_workouts, read_skipped_workouts
+from backend.planned_workouts import finish_past_plan, read_day_comparison_workouts, read_skipped_workouts
 from backend.recovery_signals import (
     RECOVERY_WINDOW_DAYS, dated_days, read_daily_signals, save_daily_signals, summarise_recovery,
 )
@@ -92,7 +92,11 @@ class NightlyResult:
         counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("full", "partial", "missed"))
         planner = "planner needed" if self.needs_planner else "planner not needed"
         changes = "" if self.changes is None else f", {self.changes} changes"
-        return f"{counts}, {len(self.comparison.extras)} extra; {planner}{changes}"
+        return f"{counts}{_added_walk_count(self.comparison)}, {len(self.comparison.extras)} extra; {planner}{changes}"
+
+
+def _added_walk_count(comparison: DayComparison) -> str:
+    return f", {len(comparison.added_walks)} added walk(s)" if comparison.added_walks else ""
 
 
 PRACTICE_BANNER = "PRACTICE RUN: nothing is saved and COROS isn't changed"
@@ -124,14 +128,14 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     else:
         print(f"weekly split: {split.describe()}")
     pause = read_pause_state(database, user_id)
-    planned = read_day_workouts(database, user_id, today.isoformat())
+    planned = read_day_comparison_workouts(database, user_id, today.isoformat())  # runs and her added walks
     skipped = read_skipped_workouts(database, user_id, today.isoformat(), today.isoformat())  # reasons never printed
     planner_failure = None
     first_failure = None  # a COROS read, planner or save error: raised after the GM2 push
     try:
         coros = CorosSession(creds)  # one sign-in for both reads
         comparison = compare_day_with_coros(coros, planned, today)
-        for o in comparison.outcomes:
+        for o in comparison.outcomes + comparison.added_walks:
             print(f"{o.status} {o.title} ({_minutes(o.planned_min)} → {_minutes(o.actual_min)} min)")
         for a in comparison.extras:
             print(f"extra {a['sport_name']} {_minutes(a['minutes'])} min")
@@ -143,7 +147,8 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
         runs, walks = len(comparison.unplanned_runs), len(comparison.walks)
         saved = "would save" if practice else "saved"
         skips = f", {len(skipped)} skipped" if skipped else ""
-        print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}, {runs} unplanned run(s), {walks} walk(s)")
+        print(f"{saved}: {len(comparison.outcomes) - missed} done, {missed} missed{skips}{_added_walk_count(comparison)},"
+              f" {runs} unplanned run(s), {walks} walk(s)")
         if finish_past_plan(database, user_id, today, dry_run=practice):  # after today's results: none left planned
             print(f"run_nightly: {'would mark' if practice else 'marked'} the plan finished (past its target date)")
         for status in save_benchmark_results(database, coros, user_id, planned, comparison, dry_run=practice):

@@ -1645,19 +1645,22 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_days_just_before_t
 
 
 # Her run today isn't saved until the 22:00 check, so a build whose held days include today reads today's COROS runs
-# (any run, Cadence entry or not) with the session the sync then reuses. A walk isn't a run day; a failed read
-# builds with her saved days only; a build further out doesn't read COROS at all.
+# (any run, Cadence entry or not) with the session the sync then reuses. A walk isn't a run day, nor is a walk she
+# added and started from its entry (COROS records it as a run); a failed read builds with her saved days only; a
+# build further out doesn't read COROS at all.
 @pytest.mark.parametrize("built_on, today_activity, problem", [
     (date(2026, 11, 22), 100, "2026-11-21: three run days in a row"),  # Sat saved, Sun on COROS, Mon in the plan
     (date(2026, 11, 22), 900, None),
+    (date(2026, 11, 22), "added walk", None),
     (date(2026, 11, 22), "read fails", None),
     (date(2026, 11, 18), 100, None),
-], ids=["run_the_day_before", "walk_the_day_before", "coros_read_fails", "days_before_the_reach"])
+], ids=["run_the_day_before", "walk_the_day_before", "added_walk_the_day_before", "coros_read_fails",
+        "days_before_the_reach"])
 def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
         backend_db, monkeypatch, capsys, built_on, today_activity, problem):
     from backend import plan_generation_runs
     from backend.coros_client import CorosSession
-    from tests.support.fake_coros_api import FakeCorosCalendar, melbourne_today
+    from tests.support.fake_coros_api import FakeCorosCalendar, add_linked_added_walk, melbourne_today
 
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
@@ -1670,6 +1673,8 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
             raise ConnectionError("COROS is down")
 
         monkeypatch.setattr(CorosSession, "list_activities", coros_down)
+    elif today_activity == "added walk":
+        add_linked_added_walk(database, coros_fake, user_id, built_on)
     else:
         coros_fake.add_activity((built_on - melbourne_today()).days, sport_type=today_activity)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),

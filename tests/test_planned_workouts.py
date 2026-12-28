@@ -291,7 +291,9 @@ FINISH_CASES = {
     "a_run_still_planned_today": ({}, [("2027-02-01", "planned")], [], False),
     "a_resumed_run_past_the_target": ({}, [("2027-02-05", "planned")], [], False),
     "a_strength_day_still_planned": ({}, [], [("2027-02-03", "planned")], False),
-    "a_run_she_added_still_planned": ({}, [("2027-02-03", "planned", "added")], [], False),
+    "a_run_she_added_still_planned": ({}, [("2027-02-03", "planned", "run")], [], False),
+    "a_walk_she_added_still_planned": ({}, [("2027-02-03", "planned", "walk")], [], False),
+    "her_added_walk_was_missed": ({}, [("2027-01-31", "missed", "walk")], [], True),
     "its_target_is_today": ({"target_date": "2027-02-01"}, [], [], False),
     "no_target_date": ({"target_date": None}, [], [], False),
     "paused": ({"status": "paused"}, [], [], False),
@@ -306,7 +308,7 @@ def test_an_active_plan_past_its_target_with_nothing_left_planned_is_marked_fini
 
     database = backend_db[0]
     user_id, plan_id = seed_user_with_plan(database, **{"target_date": "2027-01-31", **plan})
-    database.batch([workout_row(user_id, None if added else plan_id, day=day, status=status)
+    database.batch([workout_row(user_id, None if added else plan_id, day=day, status=status, type=added[0] if added else "run")
                     for day, status, *added in runs]
                    + [strength_workout_row(user_id, plan_id, day=day, status=status) for day, status in strength_days])
     before = database.execute("SELECT status FROM plans WHERE id = ?", (plan_id,))

@@ -1,8 +1,9 @@
 """Sync the plan to COROS: make Cadence's calendar entries match the planned runs.
 
 For tomorrow plus 6 days (Melbourne), the `workouts` rows with status 'planned' (of an active
-plan, or ad-hoc) are the desired calendar. Only entries named `Cadence · …` are listed or
-removed, so Runna's and her own entries are never touched. Removals go first, then adds,
+plan, or ad-hoc, her added walks included) are the desired calendar. COROS can't plan walks, so an added walk
+goes as a run workout with one walk step and no target (`Cadence · Added walk · …`). Only entries named
+`Cadence · …` are listed or removed, so Runna's and her own entries are never touched. Removals go first, then adds,
 and a second run right after writes nothing.
 
 An entry's name is `Cadence · <title> · <N> min` (N = total step minutes, rounded as the app shows them), or
@@ -32,7 +33,7 @@ from backend.coros_client import MELBOURNE, CorosSession, cadence_name
 from backend.db import Database, backend_name, connect
 from backend.distance_units import in_units, read_units
 from backend.fingerprints import content_hash
-from backend.planned_workouts import parse_steps, read_planned_workouts
+from backend.planned_workouts import parse_steps, read_planned_for_watch
 from backend.secrets import get_secrets
 from backend.user_time_zone import utc_stamp
 
@@ -64,7 +65,7 @@ class _Desired:
 def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
     desired = _Desired()
     units = read_units(database, user_id)
-    for row in read_planned_workouts(database, user_id, dates[0], dates[-1]):
+    for row in read_planned_for_watch(database, user_id, dates[0], dates[-1]):
         day, parsed = row["scheduled_date"], parse_steps(row["steps_json"])
         if parsed is None:
             desired.skipped.append(day)

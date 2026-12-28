@@ -2,12 +2,13 @@ import { addableDays, addRunBody, addRunRefusedMessage, noDayNote, retryOrNewRun
 
 describe('addRunBody', () => {
   it.each([
-    // [case, length, amount, units, expected length fields]
-    ['minutes go as they are', 'time', 30, 'mi', { minutes: 30 }],
-    ['a distance in km goes as km', 'distance', 5, 'km', { distanceKm: 5 }],
-    ['a distance in miles goes as km, 2 dp', 'distance', 2, 'mi', { distanceKm: 3.22 }],
-  ] as const)('%s', (_case, length, amount, units, expected) => {
-    expect(addRunBody('id-1', '2026-12-03', length, amount, units)).toEqual({
+    // [case, kind, length, amount, units, expected kind and length fields]
+    ['minutes go as they are', 'run', 'time', 30, 'mi', { type: 'run', minutes: 30 }],
+    ['a distance in km goes as km', 'run', 'distance', 5, 'km', { type: 'run', distanceKm: 5 }],
+    ['a distance in miles goes as km, 2 dp', 'run', 'distance', 2, 'mi', { type: 'run', distanceKm: 3.22 }],
+    ['a walk says so', 'walk', 'time', 45, 'km', { type: 'walk', minutes: 45 }],
+  ] as const)('%s', (_case, kind, length, amount, units, expected) => {
+    expect(addRunBody('id-1', '2026-12-03', kind, length, amount, units)).toEqual({
       id: 'id-1',
       date: '2026-12-03',
       ...expected,
@@ -17,13 +18,14 @@ describe('addRunBody', () => {
 
 describe('retryOrNewRun', () => {
   // The failed try may have saved with its reply lost: any retry keeps its id, so the server can't save a second run.
-  const failed = addRunBody('id-1', '2026-12-03', 'time', 30, 'km');
+  const failed = addRunBody('id-1', '2026-12-03', 'run', 'time', 30, 'km');
   it.each([
     // [case, the next try (made with a new id)]
-    ['an identical retry', addRunBody('id-2', '2026-12-03', 'time', 30, 'km')],
-    ['another day', addRunBody('id-2', '2026-12-04', 'time', 30, 'km')],
-    ['other minutes', addRunBody('id-2', '2026-12-03', 'time', 45, 'km')],
-    ['a distance instead', addRunBody('id-2', '2026-12-03', 'distance', 30, 'km')],
+    ['an identical retry', addRunBody('id-2', '2026-12-03', 'run', 'time', 30, 'km')],
+    ['another day', addRunBody('id-2', '2026-12-04', 'run', 'time', 30, 'km')],
+    ['other minutes', addRunBody('id-2', '2026-12-03', 'run', 'time', 45, 'km')],
+    ['a distance instead', addRunBody('id-2', '2026-12-03', 'run', 'distance', 30, 'km')],
+    ['a walk instead', addRunBody('id-2', '2026-12-03', 'walk', 'time', 30, 'km')],
   ] as const)('%s keeps the failed id', (_case, next) => {
     expect(retryOrNewRun(failed, next)).toEqual({ ...next, id: 'id-1' });
   });
@@ -35,7 +37,7 @@ describe('retryOrNewRun', () => {
   it.each([
     // [case, the 409's code, the message]
     ['the earlier try saved', 'id already used for another run', "Your earlier try was saved, so this one wasn't. It's on your plan now."],
-    ['the day is refused', "can't add a run that day", "That day can't take another run. Pick another day."],
+    ['the day is refused', "can't add a run that day", "That day can't take it. Pick another day."],
   ])('a refusal when %s says so', (_case, code, message) => {
     expect(addRunRefusedMessage(code)).toBe(message);
   });

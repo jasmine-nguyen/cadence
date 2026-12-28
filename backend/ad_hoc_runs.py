@@ -1,8 +1,11 @@
-"""Runs she adds herself from the app (`POST /workouts`): one-off easy runs outside the plan (`plan_id` NULL).
+"""Runs and walks she adds herself from the app (`POST /workouts`): one-off easy runs or walks outside the plan
+(`plan_id` NULL).
 
 They're one-offs: the planner never sees upcoming ones, a missed one changes nothing, and skip is how she takes
-one back. Once done, it counts like any run she did. The calendar sync puts a planned one on the watch like a plan
-run, paused plan or not.
+one back. Once done, a run counts like any run she did. The calendar sync puts a planned one on the watch like a
+plan run, paused plan or not. COROS can't plan walks, so an added walk goes as a run workout with one walk step and
+no target; the nightly check pairs it only with the activity COROS linked to its entry, and it stays a `walk` row,
+never counted as running.
 
 Imports only the database, plan and step helpers, so the app server's cold start stays free of COROS and Claude.
 """
@@ -15,11 +18,14 @@ from backend.db import Database
 from backend.iso_dates import parse_iso_date
 from backend.plan_overview import last_plan_day
 from backend.plan_pause import earliest_change_day
-from backend.planned_workouts import RUNS_TABLE, planned_minutes, read_current_plan
+from backend.planned_workouts import RUNS_AND_WALKS_SQL, planned_minutes, read_current_plan
 from backend.workout_steps import coros_steps, easy_distance_steps, heart_rate_bands, read_heart_rate
 
 ADHOC_TITLE = "Added run"  # not "Easy run": a plan run's watch name could match it on the same day
+ADHOC_WALK_TITLE = "Added walk"  # likewise: no plan session is called that, so its watch name is its own
 ADHOC_SESSION_TYPE = "easy_run"
+# What `type` may be (none: a run) → its title and session type.
+_KINDS = {"run": (ADHOC_TITLE, ADHOC_SESSION_TYPE), "walk": (ADHOC_WALK_TITLE, None)}
 MIN_MINUTES, MAX_MINUTES, MINUTES_STEP = 10, 120, 5  # the Add-a-run sheet's choices
 # The sheet's distances are half-unit steps in her units, sent as km, so miles arrive as e.g. 3.22: only the range
 # is checked here.
@@ -30,11 +36,18 @@ _BAD_RUN = {"error": "bad run"}  # fixed texts: never echo the input
 _CANT_ADD = {"error": "can't add a run that day"}
 _ID_USED = {"error": "id already used for another run"}
 
-# A day's live added run: planned, or done from its watch entry. Done one-offs the nightly check saved for stray
-# runs have no coros_name, and skipped or missed ones don't count.
+# A day's live added run or walk (one a day: Plan's day row shows only one): planned, or done from its watch entry.
+# Done one-offs the nightly check saved for stray runs and watch walks have no coros_name, and skipped or missed ones
+# don't count.
 _LIVE_ADDED_SQL = (
-    f"SELECT id FROM {RUNS_TABLE} WHERE user_id = ? AND scheduled_date = ? AND plan_id IS NULL AND id != ?"
+    f"SELECT id FROM workouts WHERE user_id = ? AND scheduled_date = ? AND {RUNS_AND_WALKS_SQL} AND plan_id IS NULL"
     " AND (status = 'planned' OR (status = 'completed' AND coros_name IS NOT NULL))"
+)
+
+# Her added run or walk with an id, if it's saved.
+_READ_ADDED_SQL = (
+    "SELECT id, scheduled_date, type, title, steps_json, planned_duration_seconds, planned_distance_km"
+    f" FROM workouts WHERE id = ? AND user_id = ? AND plan_id IS NULL AND {RUNS_AND_WALKS_SQL}"
 )
 
 
@@ -68,20 +81,31 @@ def _valid_uuid(value: object) -> bool:
 def _reply(row: dict) -> dict:
     minutes = planned_minutes(row)
     return {"id": row["id"], "date": row["scheduled_date"], "title": row["title"],
-            "minutes": round(minutes) if minutes is not None else None, "distanceKm": row["planned_distance_km"]}
+            "minutes": round(minutes) if minutes is not None else None, "distanceKm": row["planned_distance_km"],
+            "type": row["type"]}
+
+
+def _steps(kind: str, unit: str, amount: float, bands: dict | None) -> list[dict]:
+    """Its watch steps: one easy run or walk step, on `bands` when given."""
+    if unit == "minutes":
+        return coros_steps([{"repeat": 1, "steps": [{"kind": kind, "effort": "easy", "duration_s": amount * 60}]}],
+                           bands)
+    return easy_distance_steps(amount, bands, kind)
 
 
 def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, now_utc: datetime) -> tuple[int, dict]:
-    """Save `{"id": uuid, "date": ISO, "minutes": n}` or `{..., "distanceKm": n}` as a planned easy run: (status
-    code, reply). A distance run is measured on `planned_distance_km`, with no minutes. With a plan, the day is within
-    its weeks: from its start day to its last day (`last_plan_day`).
+    """Save `{"id": uuid, "date": ISO, "minutes": n}` or `{..., "distanceKm": n}`, with an optional `"type"` (`run`,
+    the default, or `walk`), as a planned easy run or walk: (status code, reply). A distance one is measured on
+    `planned_distance_km`, with no minutes. With a plan, the day is within its weeks: from its start day to its last
+    day (`last_plan_day`). One live added session a day, a run or a walk.
 
     The app makes the id, so a retry with the same id is a safe repeat with the same reply; the same id with another
-    day or length (a changed retry after a lost reply) is 409, since the first one is already saved.
+    day, length or kind (a changed retry after a lost reply) is 409, since the first one is already saved.
     """
     length = _length(body) if isinstance(body, dict) else None
-    if length is None or not _valid_uuid(body.get("id")):
+    if length is None or not _valid_uuid(body.get("id")) or body.get("type", "run") not in _KINDS:
         return 400, _BAD_RUN
+    kind = body.get("type", "run")
     day = parse_iso_date(body["date"]) if isinstance(body.get("date"), str) else None
     if day is None:
         return 400, _BAD_RUN
@@ -92,33 +116,29 @@ def add_ad_hoc_run(database: Database, user_id: str, body: object, today: date, 
     plan = read_current_plan(database, user_id)
     if plan and not date.fromisoformat(plan["first_day"]) <= day <= last_plan_day(database, plan):
         return 409, _CANT_ADD
-    # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
-    if database.execute(_LIVE_ADDED_SQL, (user_id, day.isoformat(), run_id)):
-        return 409, _CANT_ADD
     unit, amount = length
-    bands = heart_rate_bands(read_heart_rate(database, user_id))
-    if unit == "minutes":
-        steps = coros_steps([{"repeat": 1, "steps": [{"kind": "run", "effort": "easy", "duration_s": amount * 60}]}],
-                            bands)
-        seconds, km = amount * 60, None
-    else:
-        steps, seconds, km = easy_distance_steps(amount, bands), None, amount
-    database.execute(
-        "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
-        " planned_duration_seconds, planned_distance_km, session_type, status, created_at)"
-        " VALUES (?, ?, NULL, NULL, ?, 'run', ?, ?, ?, ?, ?, 'planned', ?) ON CONFLICT(id) DO NOTHING",
-        (run_id, user_id, day.isoformat(), ADHOC_TITLE, json.dumps(steps), seconds, km, ADHOC_SESSION_TYPE,
-         now_utc.isoformat()),
-    )
-    rows = database.execute(
-        "SELECT id, scheduled_date, title, steps_json, planned_duration_seconds, planned_distance_km"
-        f" FROM {RUNS_TABLE} WHERE id = ? AND user_id = ? AND plan_id IS NULL",
-        (run_id, user_id),
-    )
-    if not rows:  # the id is another user's (or a plan run's)
+    seconds, km = (amount * 60, None) if unit == "minutes" else (None, amount)
+    read_added = (_READ_ADDED_SQL, (run_id, user_id))
+    rows, same_day = database.read_many([read_added, (_LIVE_ADDED_SQL, (user_id, day.isoformat()))])
+    if not rows:  # not a retry: a retry is answered from what's saved, never checked again
+        # shortcut: check-then-insert, so two adds for one day at the same moment could both land; one user, one phone.
+        if same_day:
+            return 409, _CANT_ADD
+        # A walk gets no target: a heart-rate band would nag her on the watch.
+        bands = heart_rate_bands(read_heart_rate(database, user_id)) if kind == "run" else None
+        steps = _steps(kind, unit, amount, bands)
+        title, session_type = _KINDS[kind]
+        rows = database.batch([(
+            "INSERT INTO workouts (id, user_id, plan_id, adjustment_id, scheduled_date, type, title, steps_json,"
+            " planned_duration_seconds, planned_distance_km, session_type, status, created_at)"
+            " VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 'planned', ?) ON CONFLICT(id) DO NOTHING",
+            (run_id, user_id, day.isoformat(), kind, title, json.dumps(steps), seconds, km, session_type,
+             now_utc.isoformat()),
+        ), read_added])
+    if not rows:  # the id is another user's (or a plan session's)
         return 409, _CANT_ADD
     saved = rows[0]
-    if (saved["scheduled_date"], saved["planned_duration_seconds"], saved["planned_distance_km"]) != (day.isoformat(),
-                                                                                                 seconds, km):
+    if (saved["scheduled_date"], saved["type"], saved["planned_duration_seconds"],
+            saved["planned_distance_km"]) != (day.isoformat(), kind, seconds, km):
         return 409, _ID_USED
     return 200, _reply(saved)

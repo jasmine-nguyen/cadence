@@ -524,12 +524,12 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
         # (her local day, UTC instant, expected state, expected workout, expected dot per strip day)
         # Done today: the dot says done, so today is marked by isToday, not the dot.
         ("Mon: today's run already done", datetime(2026, 11, 22, 14, 30, tzinfo=timezone.utc), "completed",
-         {"id": done_id, "title": "Easy run", "sessionType": None, "date": "2026-11-23", "minutes": 30,
+         {"id": done_id, "type": "run", "title": "Easy run", "sessionType": None, "date": "2026-11-23", "minutes": 30,
           "distanceKm": None, "why": None, "status": "done", "blocks": [],
           "easySession": False},
          ["done", None, "scheduled", None, "scheduled", None, None]),
         ("Wed: today's run", datetime(2026, 11, 24, 14, 30, tzinfo=timezone.utc), "planned",
-         {"id": easy_id, "title": "Easy run", "sessionType": "easy_run", "date": "2026-11-25", "minutes": 40,
+         {"id": easy_id, "type": "run", "title": "Easy run", "sessionType": "easy_run", "date": "2026-11-25", "minutes": 40,
           "distanceKm": None, "why": "Easy aerobic minutes to build your base.", "status": "planned", "blocks": [],
           "easySession": True},
          ["done", None, "today", None, "scheduled", None, None]),
@@ -537,7 +537,7 @@ def test_today_shows_todays_run_with_its_why_today_the_week_strip_and_totals_on_
          None,
          ["done", None, None, None, "scheduled", None, None]),
         ("Fri: an adjusted run", datetime(2026, 11, 26, 14, 30, tzinfo=timezone.utc), "planned",
-         {"id": tempo_id, "title": "Tempo run", "sessionType": "tempo", "date": "2026-11-27", "minutes": 25,
+         {"id": tempo_id, "type": "run", "title": "Tempo run", "sessionType": "tempo", "date": "2026-11-27", "minutes": 25,
           "distanceKm": None, "why": "Moved to rest after a short night.", "status": "planned", "blocks": [],
           "easySession": False},
          ["done", None, None, None, "today", None, None]),
@@ -930,6 +930,7 @@ def test_a_planned_run_opens_with_its_plan_week_date_minutes_and_the_watchs_own_
 
     assert (response.status, response.body) == (200, {
         "id": "run-to-open",
+        "type": "run",
         "title": "Easy run",
         "date": "2026-12-02",
         "sessionType": "easy_run",
@@ -2484,7 +2485,8 @@ def test_she_can_add_a_timed_run_from_the_watchs_first_day_to_a_week_ahead_see_i
 
     # From 22:00 the first addable day is Thu 3 Dec, a rest day; a retry with the same id is a safe repeat.
     rest_day_run = new_id()
-    expected = {"id": rest_day_run, "date": "2026-12-03", "title": "Added run", "minutes": 45, "distanceKm": None}
+    expected = {"id": rest_day_run, "date": "2026-12-03", "title": "Added run", "minutes": 45, "distanceKm": None,
+                "type": "run"}
     for attempt in ("first", "retry"):
         added = _add_run(database, sub, {"id": rest_day_run, "date": "2026-12-03", "minutes": 45})
         assert (added.status, added.body) == (200, expected), attempt
@@ -2505,7 +2507,8 @@ def test_she_can_add_a_timed_run_from_the_watchs_first_day_to_a_week_ahead_see_i
     rest_day = _plan_day(plan, "2026-12-03")
     assert rest_day["kind"] == "rest"
     assert rest_day["extras"] == [
-        {"id": rest_day_run, "title": "Added run", "minutes": 45, "distanceKm": None, "status": "upcoming"}]
+        {"id": rest_day_run, "type": "run", "title": "Added run", "minutes": 45, "distanceKm": None,
+         "status": "upcoming"}]
     plan_day = _plan_day(plan, "2026-12-02")
     assert (plan_day["kind"], plan_day["title"]) == ("run", "Easy run")
     assert [(e["id"], e["status"]) for e in plan_day["extras"]] == [(plan_day_run, "upcoming")]
@@ -2648,6 +2651,118 @@ def test_a_changed_retry_of_an_added_run_after_a_lost_reply_is_refused_and_keeps
         {"scheduled_date": "2026-12-03", "planned_duration_seconds": 1800}]
 
 
+def test_she_can_add_a_walk_by_minutes_or_distance_one_session_a_day_see_it_on_plan_today_and_its_page_and_skip_it(
+    backend_db, monkeypatch
+):
+    # Tue 1 Dec, 21:00 Melbourne (10:00Z): tomorrow is still addable. A 2-week plan from Mon 30 Nov with Thu 3 and
+    # Fri 4 Dec as rest days. One added session a day: a run and a walk can't share one.
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2)])
+    plan_before = _plan(database, sub)
+
+    timed_walk, distance_walk, added_run = new_id(), new_id(), new_id()
+    walk_body = {"id": timed_walk, "date": "2026-12-03", "minutes": 30, "type": "walk"}
+    expected = {"id": timed_walk, "date": "2026-12-03", "title": "Added walk", "minutes": 30, "distanceKm": None,
+                "type": "walk"}
+    for attempt in ("first", "retry"):
+        added = _add_run(database, sub, walk_body)
+        assert (added.status, added.body) == (200, expected), attempt
+    # No `type` still means a run.
+    run = _add_run(database, sub, {"id": added_run, "date": "2026-12-05", "minutes": 20})
+    assert (run.status, run.body["title"], run.body["type"]) == (200, "Added run", "run")
+    # A day with an added session takes no second one of either kind; an id can't change kind on a retry.
+    for case, body in [("walk beside a walk", {"date": "2026-12-03", "type": "walk"}),
+                       ("run beside a walk", {"date": "2026-12-03"}),
+                       ("walk beside a run", {"date": "2026-12-05", "type": "walk"})]:
+        response = _add_run(database, sub, {"id": new_id(), "minutes": 40, **body})
+        assert (response.status, response.body) == (409, {"error": "can't add a run that day"}), case
+    for case, body in [("walk id as a run", {"id": timed_walk, "date": "2026-12-03", "minutes": 30}),
+                       ("run id as a walk", {"id": added_run, "date": "2026-12-05", "minutes": 20, "type": "walk"})]:
+        response = _add_run(database, sub, body)
+        assert (response.status, response.body) == (409, {"error": "id already used for another run"}), case
+    assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-04", "minutes": 30, "type": "hike"}).status == 400
+
+    by_distance = _add_run(database, sub, {"id": distance_walk, "date": "2026-12-04", "distanceKm": 3.0, "type": "walk"})
+    assert (by_distance.status, by_distance.body["title"], by_distance.body["minutes"], by_distance.body["distanceKm"],
+            by_distance.body["type"]) == (200, "Added walk", None, 3.0, "walk")
+
+    # Plan lists the walk on its day, outside the plan's totals and its dots.
+    plan = _plan(database, sub)
+    assert plan["totals"] == plan_before["totals"]
+    thursday = _plan_day(plan, "2026-12-03")
+    assert [(e["id"], e["title"], e["type"], e["status"]) for e in thursday["extras"]] == [
+        (timed_walk, "Added walk", "walk", "upcoming")]
+    [walk_extra] = _plan_day(plan, "2026-12-04")["extras"]
+    assert (walk_extra["id"], walk_extra["type"], walk_extra["distanceKm"]) == (distance_walk, "walk", 3.0)
+    assert _plan_day(plan, "2026-12-04")["dot"] == _plan_day(plan_before, "2026-12-04")["dot"]
+
+    # Its page shows one easy walk step with no heart-rate target, and it can be skipped.
+    detail = _workout(database, sub, timed_walk)
+    assert (detail.status, detail.body["title"], detail.body["type"], detail.body["minutes"], detail.body["canSkip"]) == (
+        200, "Added walk", "walk", 30, True)
+    assert [step for block in detail.body["blocks"] for step in block["steps"]] == [
+        {"kind": "walk", "effort": "easy", "durationS": 1800, "hrLow": None, "hrHigh": None}]
+    skipped = _skip(database, timed_walk, {"reason": "too-busy"}, _claims(sub))
+    assert (skipped.status, skipped.body["status"]) == (200, "skipped")
+    assert _plan_day(_plan(database, sub), "2026-12-03")["extras"] == []
+    # A skipped session frees its day for another.
+    assert _add_run(database, sub, {"id": new_id(), "date": "2026-12-03", "minutes": 20}).status == 200
+
+    # On Fri 4 Dec (a rest day with only the walk) Today shows the walk as today's session.
+    monkeypatch.setattr(app_api, "datetime", frozen_datetime(datetime(2026, 12, 3, 20, 0, tzinfo=timezone.utc)))
+    workout = _today(database, sub)["workout"]
+    assert (workout["id"], workout["type"], workout["adHoc"], workout["distanceKm"]) == (
+        distance_walk, "walk", True, 3.0)
+
+
+def test_a_done_added_walk_lists_on_plan_outside_its_dots_and_totals_a_missed_one_drops_off_and_watch_walks_never_show(
+    backend_db, monkeypatch
+):
+    # [A1] [A2] Tue 1 Dec, 23:00 Melbourne (12:00Z), after the nightly check. A 2-week plan from Mon 30 Nov with Mon's
+    # run done. Today, a rest day, has her added walk done from its entry; Mon has a missed added walk; both days have
+    # a walk from the bare watch (a done one-off).
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
+                    workout_row(sub, plan_id, day="2026-11-30", status="completed", planned_duration_seconds=1800,
+                                actual_duration_seconds=1800, actual_distance_km=4.0),
+                    workout_row(sub, plan_id, day="2026-12-02", planned_duration_seconds=1800)])
+    before = _plan(database, sub)
+    today_before = _today(database, sub)
+    done_walk, missed_walk, watch_walk_mon, watch_walk_tue = new_id(), new_id(), new_id(), new_id()
+    database.batch([
+        workout_row(sub, None, day="2026-12-01", workout_id=done_walk, status="completed", type="walk",
+                    title="Added walk", planned_duration_seconds=2400, coros_name="Cadence · Added walk · 40 min",
+                    coros_activity_id="walked", actual_duration_seconds=2700, actual_distance_km=3.4),
+        workout_row(sub, None, day="2026-11-30", workout_id=missed_walk, status="missed", type="walk",
+                    title="Added walk", planned_duration_seconds=1800, coros_name="Cadence · Added walk · 30 min"),
+        watch_walk_row(sub, day="2026-11-30", workout_id=watch_walk_mon, actual_distance_km=2.0),
+        watch_walk_row(sub, day="2026-12-01", workout_id=watch_walk_tue, actual_distance_km=2.0),
+    ])
+
+    plan = _plan(database, sub)
+    assert _plan_day(plan, "2026-12-01")["extras"] == [
+        {"id": done_walk, "type": "walk", "title": "Added walk", "minutes": 40, "distanceKm": 3.4, "status": "done"}]
+    assert _plan_day(plan, "2026-11-30")["extras"] == []  # missed: off Plan; the watch walk is on Activities only
+    assert plan["totals"] == before["totals"]
+    days = lambda reply: [{k: v for k, v in d.items() if k != "extras"} for w in reply["weeks"] for d in w["days"]]
+    assert days(plan) == days(before)  # no dot, ring or kind changes for a walk
+    today = _today(database, sub)  # a done walk isn't today's card, nor a done day on the strip
+    assert (today["state"], today["workout"]) == (today_before["state"], today_before["workout"])
+    assert today["week"] == today_before["week"]
+
+    # Her done walk opens on its page; a watch walk isn't a session of hers there, so it's not found or skipped.
+    detail = _workout(database, sub, done_walk)
+    assert (detail.status, detail.body["type"], detail.body["status"], detail.body["canSkip"]) == (
+        200, "walk", "done", False)
+    for watch_walk in (watch_walk_mon, watch_walk_tue):
+        assert _workout(database, sub, watch_walk).status == 404
+        assert _skip(database, watch_walk, {"reason": "too-busy"}, _claims(sub)).status == 404
+
+
 def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_plan_today_and_the_run_page(
     backend_db, monkeypatch
 ):
@@ -2681,7 +2796,8 @@ def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_pl
     km_run, miles_run = new_id(), new_id()
     added = _add_run(database, sub, {"id": km_run, "date": "2026-12-03", "distanceKm": 5.0})
     assert (added.status, added.body) == (
-        200, {"id": km_run, "date": "2026-12-03", "title": "Added run", "minutes": None, "distanceKm": 5.0})
+        200, {"id": km_run, "date": "2026-12-03", "title": "Added run", "minutes": None, "distanceKm": 5.0,
+              "type": "run"})
     from_miles = _add_run(database, sub, {"id": miles_run, "date": "2026-12-04", "distanceKm": 3.22})
     assert (from_miles.status, from_miles.body["distanceKm"], from_miles.body["minutes"]) == (200, 3.22, None)
 
@@ -2695,7 +2811,8 @@ def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_pl
 
     # The Plan shows its distance on its day.
     assert _plan_day(_plan(database, sub), "2026-12-03")["extras"] == [
-        {"id": km_run, "title": "Added run", "minutes": None, "distanceKm": 5.0, "status": "upcoming"}]
+        {"id": km_run, "type": "run", "title": "Added run", "minutes": None, "distanceKm": 5.0,
+         "status": "upcoming"}]
 
     # The run page shows one easy heart-rate step measured in metres, not minutes.
     detail = _workout(database, sub, km_run)

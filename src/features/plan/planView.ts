@@ -62,7 +62,7 @@ function meta(day: PlanReplyDay, units: Units): string {
   }
 }
 
-/** "added · 30 min" for a run she added; a done one reads like a done plan run ("2.0 km · done"). */
+/** "added · 30 min" for a run or walk she added; a done one reads like a done plan run ("2.0 km · done"). */
 function extraMeta(extra: PlanReplyExtra, units: Units): string {
   const minutes = extra.minutes ? `${extra.minutes} min` : '';
   if (extra.status === 'done') {
@@ -101,7 +101,7 @@ function planDay(day: PlanReplyDay, units: Units): PlanDay {
     if (!first) return { ...base, type: 'rest', title: '', meta: '', status: day.status };
     return {
       ...base,
-      type: 'run',
+      type: first.type === 'walk' ? 'walk' : 'run',
       title: first.title,
       meta: extraMeta(first, units),
       status: first.status,
@@ -115,7 +115,7 @@ function planDay(day: PlanReplyDay, units: Units): PlanDay {
     type: day.kind,
     title: day.title ?? '',
     // "extra", not "added": a done extra can be a stray run the nightly check saved.
-    meta: first ? [planMeta, '+ extra run'].filter(Boolean).join(' · ') : planMeta,
+    meta: first ? [planMeta, first.type === 'walk' ? '+ added walk' : '+ extra run'].filter(Boolean).join(' · ') : planMeta,
     status: day.status,
     addedRunId,
   };
