@@ -188,6 +188,9 @@ ADDED_WALK_CASES = [
      [_activity("a1", sport_type=RUN, minutes=30)], {}, ("missed", None), ["a1"], []),
     ("a rerun pairs again by the saved activity, leaving no extra", "a1",
      [_activity("a1", sport_type=RUN, minutes=30)], {}, ("full", "a1"), [], []),
+    # [A4] Only a run or walk sport is a walk's recording: a gym session COROS linked to its entry isn't.
+    ("a strength session linked to its entry never pairs", None,
+     [_activity("a1", sport_type=STRENGTH, minutes=30)], {ADDED_WALK: "a1"}, ("missed", None), [], []),
 ]
 
 
@@ -204,3 +207,4 @@ def test_an_added_walk_pairs_only_with_the_activity_linked_to_its_entry_and_that
     assert [(o.workout_id, o.status, o.activity_id) for o in comparison.outcomes] == [("walk", *expected)]
     assert [a["activity_id"] for a in comparison.unplanned_runs] == unplanned_runs
     assert [a["activity_id"] for a in comparison.walks] == walks
+

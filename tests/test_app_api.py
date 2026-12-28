@@ -2711,6 +2711,52 @@ def test_she_can_add_a_walk_by_minutes_or_distance_beside_an_added_run_see_it_on
         distance_walk, "walk", True, 3.0)
 
 
+def test_a_done_added_walk_lists_on_plan_outside_its_dots_and_totals_a_missed_one_drops_off_and_watch_walks_never_show(
+    backend_db, monkeypatch
+):
+    # [A1] [A2] Tue 1 Dec, 23:00 Melbourne (12:00Z), after the nightly check. A 2-week plan from Mon 30 Nov with Mon's
+    # run done. Today, a rest day, has her added walk done from its entry; Mon has a missed added walk; both days have
+    # a walk from the bare watch (a done one-off).
+    database = backend_db[0]
+    sub = _jas_with_a_profile(database, monkeypatch, datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc))
+    plan_id = new_id()
+    database.batch([plan_row(plan_id, sub, start_date="2026-11-30", weeks_total=2),
+                    workout_row(sub, plan_id, day="2026-11-30", status="completed", planned_duration_seconds=1800,
+                                actual_duration_seconds=1800, actual_distance_km=4.0),
+                    workout_row(sub, plan_id, day="2026-12-02", planned_duration_seconds=1800)])
+    before = _plan(database, sub)
+    today_before = _today(database, sub)
+    done_walk, missed_walk, watch_walk_mon, watch_walk_tue = new_id(), new_id(), new_id(), new_id()
+    database.batch([
+        workout_row(sub, None, day="2026-12-01", workout_id=done_walk, status="completed", type="walk",
+                    title="Added walk", planned_duration_seconds=2400, coros_name="Cadence · Added walk · 40 min",
+                    coros_activity_id="walked", actual_duration_seconds=2700, actual_distance_km=3.4),
+        workout_row(sub, None, day="2026-11-30", workout_id=missed_walk, status="missed", type="walk",
+                    title="Added walk", planned_duration_seconds=1800, coros_name="Cadence · Added walk · 30 min"),
+        watch_walk_row(sub, day="2026-11-30", workout_id=watch_walk_mon, actual_distance_km=2.0),
+        watch_walk_row(sub, day="2026-12-01", workout_id=watch_walk_tue, actual_distance_km=2.0),
+    ])
+
+    plan = _plan(database, sub)
+    assert _plan_day(plan, "2026-12-01")["extras"] == [
+        {"id": done_walk, "type": "walk", "title": "Added walk", "minutes": 40, "distanceKm": 3.4, "status": "done"}]
+    assert _plan_day(plan, "2026-11-30")["extras"] == []  # missed: off Plan; the watch walk is on Activities only
+    assert plan["totals"] == before["totals"]
+    days = lambda reply: [{k: v for k, v in d.items() if k != "extras"} for w in reply["weeks"] for d in w["days"]]
+    assert days(plan) == days(before)  # no dot, ring or kind changes for a walk
+    today = _today(database, sub)  # a done walk isn't today's card, nor a done day on the strip
+    assert (today["state"], today["workout"]) == (today_before["state"], today_before["workout"])
+    assert today["week"] == today_before["week"]
+
+    # Her done walk opens on its page; a watch walk isn't a session of hers there, so it's not found or skipped.
+    detail = _workout(database, sub, done_walk)
+    assert (detail.status, detail.body["type"], detail.body["status"], detail.body["canSkip"]) == (
+        200, "walk", "done", False)
+    for watch_walk in (watch_walk_mon, watch_walk_tue):
+        assert _workout(database, sub, watch_walk).status == 404
+        assert _skip(database, watch_walk, {"reason": "too-busy"}, _claims(sub)).status == 404
+
+
 def test_she_can_add_a_run_by_distance_in_km_or_miles_and_see_its_distance_on_plan_today_and_the_run_page(
     backend_db, monkeypatch
 ):

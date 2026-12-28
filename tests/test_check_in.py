@@ -25,7 +25,7 @@ from tests.support.database import CountingDatabase
 from tests.support.coach_jobs import (
     COACH_JOB_SECRET as CREDS, WEDNESDAY, WEDNESDAY_NOON, coros_sync_down, job_status, no_job_seen_running, pause_plan,
 )
-from tests.support.fake_coros_api import FakeCorosCalendar, easy_run_steps, melbourne_today
+from tests.support.fake_coros_api import FakeCorosCalendar, add_linked_added_walk, easy_run_steps, melbourne_today
 from tests.support.plan_replies import change, easy_run_workout
 from tests.support.strength_replies import LIBRARY, OWNED
 
@@ -364,10 +364,7 @@ def test_a_check_in_counts_the_run_she_did_today_outside_a_cadence_entry_as_a_ru
 
         monkeypatch.setattr(CorosSession, "list_activities", coros_down)
     elif today_activity == "added walk":
-        offset, entry = (WEDNESDAY - melbourne_today()).days, "Cadence · Added walk · 30 min"
-        database.execute(*workout_row(user_id, None, day=WEDNESDAY.isoformat(), type="walk", title="Added walk",
-                                      planned_duration_seconds=1800, coros_name=entry))
-        coros_fake.add_existing(offset, entry, 1800, activity_id=coros_fake.add_activity(offset, sport_type=100))
+        add_linked_added_walk(database, coros_fake, user_id, WEDNESDAY)
     else:
         coros_fake.add_activity((WEDNESDAY - melbourne_today()).days, sport_type=today_activity)
     # The coach moves Saturday's run to Friday, next to Thursday's.

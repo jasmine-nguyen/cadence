@@ -1660,7 +1660,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
         backend_db, monkeypatch, capsys, built_on, today_activity, problem):
     from backend import plan_generation_runs
     from backend.coros_client import CorosSession
-    from tests.support.fake_coros_api import FakeCorosCalendar, melbourne_today
+    from tests.support.fake_coros_api import FakeCorosCalendar, add_linked_added_walk, melbourne_today
 
     database, backend_name, _, _ = backend_db
     user_id = _seed_user(database)
@@ -1674,10 +1674,7 @@ def test_run_generation_holds_the_new_plans_first_days_to_her_coros_run_today(
 
         monkeypatch.setattr(CorosSession, "list_activities", coros_down)
     elif today_activity == "added walk":
-        offset, entry = (built_on - melbourne_today()).days, "Cadence · Added walk · 30 min"
-        database.execute(*workout_row(user_id, None, day=built_on.isoformat(), type="walk", title="Added walk",
-                                      planned_duration_seconds=1800, coros_name=entry))
-        coros_fake.add_existing(offset, entry, 1800, activity_id=coros_fake.add_activity(offset, sport_type=100))
+        add_linked_added_walk(database, coros_fake, user_id, built_on)
     else:
         coros_fake.add_activity((built_on - melbourne_today()).days, sport_type=today_activity)
     run_id = plan_generation_runs.start_run(database, user_id, sample_goal(), datetime.now(timezone.utc),
