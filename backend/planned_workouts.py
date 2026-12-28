@@ -69,7 +69,10 @@ _DAY = {"extra_columns": ", w.status, w.coros_activity_id", "statuses": "'planne
         "order": "w.created_at, w.id"}
 _LIVE_PLANNED_SQL = _LIVE_SELECT_SQL.format(table=RUNS_TABLE, one_offs=NO_ONE_OFFS_SQL, **_PLANNED)
 _LIVE_DAY_SQL = _LIVE_SELECT_SQL.format(table=RUNS_TABLE, one_offs=NO_ONE_OFFS_SQL, **_DAY)
-_PLANNED_ADDED_WALKS_SQL = _LIVE_SELECT_SQL.format(table="workouts", one_offs=ADDED_WALKS_SQL, **_PLANNED)
+# Runs and her added walks in one read: a watch walk is a one-off, so an added walk is the only kind left.
+_RUNS_AND_ADDED_WALKS_SQL = f" AND w.{RUNS_AND_WALKS_SQL}" + NO_ONE_OFFS_SQL
+_PLANNED_FOR_WATCH_SQL = _LIVE_SELECT_SQL.format(table="workouts", one_offs=_RUNS_AND_ADDED_WALKS_SQL, **_PLANNED)
+_DAY_COMPARISON_SQL = _LIVE_SELECT_SQL.format(table="workouts", one_offs=_RUNS_AND_ADDED_WALKS_SQL, **_DAY)
 _DAY_ADDED_WALKS_SQL = _LIVE_SELECT_SQL.format(table="workouts", one_offs=ADDED_WALKS_SQL, **_DAY)
 # Past days, so it keeps the one-offs: a run she did counts for run days in a row whoever's entry it came from.
 _LIVE_HELD_SQL = _LIVE_SELECT_SQL.format(
@@ -155,9 +158,7 @@ def read_day_workouts(database: Database, user_id: str, day: str) -> list[dict]:
 
 def read_planned_for_watch(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
     """`read_planned_workouts` plus her added walks still planned: what the calendar sync puts on the watch."""
-    params = (user_id, first_day, last_day)
-    runs, walks = database.read_many([(_LIVE_PLANNED_SQL, params), (_PLANNED_ADDED_WALKS_SQL, params)])
-    return runs + walks
+    return database.execute(_PLANNED_FOR_WATCH_SQL, (user_id, first_day, last_day))
 
 
 def read_day_added_walks(database: Database, user_id: str, day: str) -> list[dict]:
@@ -169,9 +170,7 @@ def read_day_comparison_workouts(database: Database, user_id: str, day: str) -> 
     """`read_day_workouts` plus her added walks that day: what the day's COROS activities are compared with, so the
     activity linked to an added walk's entry pairs with it and is never taken for a run. Comparisons only: every
     other reader of the day's runs stays runs-only."""
-    params = (user_id, day, day)
-    runs, walks = database.read_many([(_LIVE_DAY_SQL, params), (_DAY_ADDED_WALKS_SQL, params)])
-    return runs + walks
+    return database.execute(_DAY_COMPARISON_SQL, (user_id, day, day))
 
 
 def read_held_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:

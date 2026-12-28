@@ -37,15 +37,14 @@ def _minutes(value: float | None) -> int | None:
     return round(value) if value is not None else None
 
 
-def _workout(rows: list[dict], ad_hoc_rows: list[dict], walk_rows: list[dict], steps: dict) -> dict | None:
+def _workout(rows: list[dict], ad_hoc_rows: list[dict], steps: dict) -> dict | None:
     """Today's run: the plan's done or planned one, then a done run outside the plan (`adHoc`: a run she ran
     without starting the plan's watch entry beats that entry saved missed), then the plan's missed one, then
-    an added run still planned, then a walk she added still planned (`type` walk; a done one isn't a Today card);
-    None on a rest day. `steps`: each row's `parse_steps` result by id. Its watch
+    a run or walk she added still planned; None on a rest day. `steps`: each row's `parse_steps` result by id. Its watch
     steps (`blocks`) only while it's still to run: the app shows them on a planned run only."""
     for day_rows, statuses, ad_hoc in ((rows, (DONE_STATUS, PLANNED_STATUS), False),
                                        (ad_hoc_rows, (DONE_STATUS,), True), (rows, (MISSED_STATUS,), False),
-                                       (ad_hoc_rows, (PLANNED_STATUS,), True), (walk_rows, (PLANNED_STATUS,), True)):
+                                       (ad_hoc_rows, (PLANNED_STATUS,), True)):
         row = pick_day_workout(day_rows, statuses)
         if row is not None:
             break
@@ -120,14 +119,15 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     # Runs outside the plan (added ones, done one-offs) show on their day; the week totals stay plan-only.
     ad_hoc_rows, week_walks = read_outside_plan(database, user_id, days[0].isoformat(), days[-1].isoformat())
     ad_hoc_by_day = rows_by_day(ad_hoc_rows)
-    # Today's walks she added: Today's card only, never the strip or the totals (a walk is never running).
-    walk_rows = [] if paused else [row for row in week_walks if row["scheduled_date"] == today.isoformat()]
+    # Today's added walk still to do: Today's card only, never the strip or the totals (a walk is never running).
+    walk_rows = [] if paused else [row for row in week_walks if row["scheduled_date"] == today.isoformat()
+                                   and row["status"] == PLANNED_STATUS]
 
     # Each row's saved steps, read once for its minutes and today's watch steps.
     steps = {row["id"]: parse_steps(row["steps_json"]) for row in rows + ad_hoc_rows + walk_rows}
 
     done = [row for row in rows if row["status"] == DONE_STATUS]
-    workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today], walk_rows, steps)
+    workout = None if paused else _workout(by_day[today], ad_hoc_by_day[today] + walk_rows, steps)
     completed = workout is not None and workout["status"] == reply_status(DONE_STATUS)
     # The week's strength days still to do, or done; none while paused or once skipped. At most one a day: the
     # one_live_workout_per_day index (one live plan session per type a day).

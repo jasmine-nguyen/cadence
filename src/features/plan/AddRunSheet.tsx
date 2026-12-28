@@ -87,7 +87,7 @@ export function AddRunSheet({
         }
       },
       (refusal) => addRunRefusedMessage(refusal.code),
-      kind === 'walk' ? "Couldn't add your walk. Try again." : "Couldn't add your run. Try again.",
+      `Couldn't add your ${kind}. Try again.`,
     );
     if (ok) {
       failedTry.current = null;
@@ -148,7 +148,7 @@ export function AddRunSheet({
                 ))}
           </View>
 
-          <Button label={kind === 'walk' ? 'Add walk' : 'Add run'} onPress={add} loading={busy} disabled={!chosen} style={styles.cta} />
+          <Button label={`Add ${kind}`} onPress={add} loading={busy} disabled={!chosen} style={styles.cta} />
         </>
       )}
       <SheetDismiss onPress={onDismiss} />

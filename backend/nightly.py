@@ -128,7 +128,7 @@ def run_nightly(database: Database, creds: dict, user_id: str, today: date, clie
     else:
         print(f"weekly split: {split.describe()}")
     pause = read_pause_state(database, user_id)
-    planned = read_day_comparison_workouts(database, user_id, today.isoformat())  # runs, then her added walks
+    planned = read_day_comparison_workouts(database, user_id, today.isoformat())  # runs and her added walks
     skipped = read_skipped_workouts(database, user_id, today.isoformat(), today.isoformat())  # reasons never printed
     planner_failure = None
     first_failure = None  # a COROS read, planner or save error: raised after the GM2 push
