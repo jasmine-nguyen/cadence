@@ -19,7 +19,7 @@ with no minutes, its planned distance), `partial` below that, `missed` with no a
 A run she added herself (`plan_id` NULL) is a one-off: its outcome is saved like any other.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from backend.coros_client import CompletedActivity
@@ -39,13 +39,13 @@ class WorkoutOutcome:
     actual_min: int | None
     activity: CompletedActivity | None  # the paired activity, for its saved actuals
     ad_hoc: bool = False  # a run or walk she added, outside the plan
-    walk: bool = False  # a walk she added: never running, no splits
 
 
 @dataclass
 class DayComparison:
-    outcomes: list[WorkoutOutcome]
+    outcomes: list[WorkoutOutcome]  # runs only
     extras: list[CompletedActivity]  # every unmatched activity, for reporting
+    added_walks: list[WorkoutOutcome] = field(default_factory=list)  # walks she added: never running, no splits
 
     @property
     def unplanned_runs(self) -> list[CompletedActivity]:
@@ -71,7 +71,8 @@ def _target(row: dict) -> tuple[str, float] | None:
 def compare_day(
     planned: list[dict], activities: list[CompletedActivity], linked: dict[str, str]
 ) -> DayComparison:
-    """One outcome per planned workout (same order as `planned`), plus the unpaired activities.
+    """One outcome per planned workout (same order as `planned`; her added walks apart, in `added_walks`), plus the
+    unpaired activities.
 
     `linked` maps a Cadence calendar entry name to the activity id COROS tied to it. An activity
     already saved on a workout (`coros_activity_id`, from an earlier run) stays with it, ahead of
@@ -97,10 +98,10 @@ def compare_day(
         if row["id"] not in paired and can_pair(row, activity_id) and activity_id not in paired.values():
             paired[row["id"]] = activity_id
 
-    outcomes = []
+    outcomes, added_walks = [], []
     for row in planned:
         outcome = WorkoutOutcome(row["id"], row["title"], "missed", None, planned_minutes(row), None, None,
-                                 ad_hoc=row.get("plan_id") is None, walk=row.get("type") == "walk")
+                                 ad_hoc=row.get("plan_id") is None)
         if row["id"] in paired:
             activity = by_id[paired[row["id"]]]
             target = _target(row)
@@ -112,9 +113,9 @@ def compare_day(
             outcome.status = "full" if done else "partial"
             outcome.activity_id, outcome.actual_min = activity["activity_id"], activity["minutes"]
             outcome.activity = activity
-        outcomes.append(outcome)
+        (added_walks if row.get("type") == "walk" else outcomes).append(outcome)
     used = set(paired.values())
-    return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used])
+    return DayComparison(outcomes, [a for a in activities if str(a["activity_id"]) not in used], added_walks)
 
 
 def compare_day_with_coros(coros, planned: list[dict], day: date) -> DayComparison:

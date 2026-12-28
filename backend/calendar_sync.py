@@ -33,7 +33,7 @@ from backend.coros_client import MELBOURNE, CorosSession, cadence_name
 from backend.db import Database, backend_name, connect
 from backend.distance_units import in_units, read_units
 from backend.fingerprints import content_hash
-from backend.planned_workouts import parse_steps, read_planned_added_walks, read_planned_workouts
+from backend.planned_workouts import parse_steps, read_planned_for_watch
 from backend.secrets import get_secrets
 from backend.user_time_zone import utc_stamp
 
@@ -65,9 +65,7 @@ class _Desired:
 def _desired(database: Database, user_id: str, dates: list[str]) -> _Desired:
     desired = _Desired()
     units = read_units(database, user_id)
-    rows = (read_planned_workouts(database, user_id, dates[0], dates[-1])
-            + read_planned_added_walks(database, user_id, dates[0], dates[-1]))
-    for row in rows:
+    for row in read_planned_for_watch(database, user_id, dates[0], dates[-1]):
         day, parsed = row["scheduled_date"], parse_steps(row["steps_json"])
         if parsed is None:
             desired.skipped.append(day)

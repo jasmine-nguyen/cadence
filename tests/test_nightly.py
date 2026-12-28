@@ -30,6 +30,7 @@ from tests.support.fake_coros_api import (
     RUN_LAP_DETAIL,
     RUN_LAP_SPLITS,
     FakeCorosCalendar,
+    add_linked_added_walk,
     daily_record,
     easy_run_steps,
     melbourne_day,
@@ -333,14 +334,10 @@ def test_a_walk_she_added_and_started_from_its_entry_is_saved_done_as_a_walk_nev
         dict(day=today.isoformat(), workout_id="easy", steps_json=json.dumps(easy_run_steps(30)),
              planned_duration_seconds=1800, coros_name="Cadence · Easy run · 30 min"),
     )
-    database.execute(*workout_row(user_id, None, day=today.isoformat(), workout_id="walk", type="walk",
-                                  title="Added walk", planned_duration_seconds=1800,
-                                  coros_name="Cadence · Added walk · 30 min"))
     coros = FakeCorosCalendar()
     easy = coros.add_activity(base, minutes=31, distance_km=5.2, hour=7)
-    walked = coros.add_activity(base, sport_type=100, minutes=40, distance_km=3.0, hour=17)
+    walked = add_linked_added_walk(database, coros, user_id, today, workout_id="walk", minutes=40, distance_km=3.0, hour=17)
     coros.add_existing(base, "Cadence · Easy run · 30 min", 1800, activity_id=easy)
-    coros.add_existing(base, "Cadence · Added walk · 30 min", 1800, activity_id=walked)
     coros.install(monkeypatch)
     from backend.nightly import run_nightly
 

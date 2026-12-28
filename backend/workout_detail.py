@@ -12,6 +12,7 @@ from backend.db import Database
 from backend.plan_pause import still_on_watch
 from backend.plan_overview import pause_day, plan_week_and_count, strength_status
 from backend.planned_workouts import (
+    ADDED_WALK_WHERE,
     EASY_SESSION_TYPES,
     NO_ONE_OFFS_SQL,
     SKIPPED_STATUS,
@@ -35,7 +36,7 @@ _WORKOUT_SQL = (
     " w.steps_json, w.planned_duration_seconds, w.planned_distance_km, w.coros_name, p.start_date, p.weeks_total,"
     " p.status AS plan_status FROM workouts w LEFT JOIN plans p ON p.id = w.plan_id"
     " WHERE w.id = ? AND w.user_id = ? AND w.status IN ('planned', 'completed', 'missed', 'skipped')"
-    " AND (w.type = 'run' OR (w.type = 'walk' AND w.plan_id IS NULL))"  # her runs and the walks she added
+    f" AND (w.type = 'run' OR ({ADDED_WALK_WHERE}))"  # her runs and the walks she added
 ) + NO_ONE_OFFS_SQL  # a watch walk, like a stray run, is a done one-off
 
 

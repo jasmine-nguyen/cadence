@@ -21,8 +21,7 @@ from backend.planned_workouts import (
     parse_steps,
     pick_day_workout,
     planned_minutes,
-    read_ad_hoc_workouts,
-    read_added_walks_for_screens,
+    read_outside_plan,
     read_current_plan,
     read_plan_workouts,
     reply_status,
@@ -119,10 +118,10 @@ def build_today(database: Database, user_id: str, today: date, now: datetime, un
     rows = read_plan_workouts(database, user_id, plan["id"], days[0].isoformat(), days[-1].isoformat())
     by_day = rows_by_day(rows)
     # Runs outside the plan (added ones, done one-offs) show on their day; the week totals stay plan-only.
-    ad_hoc_rows = read_ad_hoc_workouts(database, user_id, days[0].isoformat(), days[-1].isoformat())
+    ad_hoc_rows, week_walks = read_outside_plan(database, user_id, days[0].isoformat(), days[-1].isoformat())
     ad_hoc_by_day = rows_by_day(ad_hoc_rows)
     # Today's walks she added: Today's card only, never the strip or the totals (a walk is never running).
-    walk_rows = [] if paused else read_added_walks_for_screens(database, user_id, today.isoformat(), today.isoformat())
+    walk_rows = [] if paused else [row for row in week_walks if row["scheduled_date"] == today.isoformat()]
 
     # Each row's saved steps, read once for its minutes and today's watch steps.
     steps = {row["id"]: parse_steps(row["steps_json"]) for row in rows + ad_hoc_rows + walk_rows}

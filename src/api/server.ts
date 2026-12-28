@@ -18,6 +18,7 @@ import type {
   PauseDuration,
   Sex,
   SkipReason,
+  WorkoutType,
 } from "@/state/types";
 import type { Progression } from "@/state/planProgression";
 
@@ -264,7 +265,7 @@ export function fetchInsights(): Promise<InsightsReply> {
 export interface TodayWorkout {
   id: string;
   /** "walk" for a walk she added (never running); missing on older servers: a run. */
-  type?: "run" | "walk";
+  type?: WorkoutType;
   title: string;
   sessionType: string | null;
   /** ISO date. */
@@ -400,7 +401,7 @@ export interface WorkoutStepBlock {
 export interface WorkoutDetailReply {
   id: string;
   /** "walk" for a walk she added (never running); missing on older servers: a run. */
-  type?: "run" | "walk";
+  type?: WorkoutType;
   title: string;
   /** ISO date. */
   date: string;
@@ -511,7 +512,7 @@ export interface PlanReplyDay {
 export interface PlanReplyExtra {
   id: string;
   /** "walk" for a walk she added (never running); missing on older servers: a run. */
-  type?: "run" | "walk";
+  type?: WorkoutType;
   title: string;
   minutes: number | null;
   /** Planned, or what COROS recorded once done. */
@@ -689,14 +690,14 @@ export interface AddedRun {
   id: string;
   /** ISO date. */
   date: string;
-  type: "run" | "walk";
+  type: WorkoutType;
   title: string;
   minutes: number | null;
   distanceKm: number | null;
 }
 
 /** `POST /workouts` body: the session's day, its kind (none: a run) and either its minutes or its km. */
-export type AddRunBody = { id: string; date: string; type?: "run" | "walk" } & (
+export type AddRunBody = { id: string; date: string; type?: WorkoutType } & (
   { minutes: number } | { distanceKm: number }
 );
 

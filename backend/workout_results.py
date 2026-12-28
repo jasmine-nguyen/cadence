@@ -53,16 +53,15 @@ def save_day_results(
     def splits_json(activity_id: str):
         return json.dumps(splits[activity_id]) if splits.get(activity_id) else None
 
-    statements = []
-    for o in comparison.outcomes:
+    def save_outcome(o, run_splits: str | None):
         if o.activity is None:
-            statements.append((_SAVE_MISSED_SQL, (o.workout_id, user_id)))
-            continue
+            return _SAVE_MISSED_SQL, (o.workout_id, user_id)
         activity_id = str(o.activity["activity_id"])
         actuals = (o.activity["duration_s"], o.activity["distance_km"], o.activity["avg_hr"], o.activity["started_at"])
-        statements.append((_SAVE_DONE_SQL, (
-            activity_id, *actuals, None if o.walk else splits_json(activity_id), o.workout_id, user_id, activity_id,
-        )))
+        return _SAVE_DONE_SQL, (activity_id, *actuals, run_splits, o.workout_id, user_id, activity_id)
+
+    statements = [save_outcome(o, splits_json(str(o.activity_id))) for o in comparison.outcomes]
+    statements += [save_outcome(o, None) for o in comparison.added_walks]  # no splits for walks
     created_at = datetime.now(timezone.utc).isoformat()
 
     def save_one_off(a, workout_type: str):

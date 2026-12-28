@@ -181,10 +181,13 @@ export interface Split {
   partial?: boolean;
 }
 
+/** What a session outside strength is; a plan's walk-run is a run. */
+export type WorkoutType = 'run' | 'walk';
+
 export interface Activity {
   id: string;
   title: string;
-  type: 'run' | 'walk';
+  type: WorkoutType;
   dateLabel: string;
   distance: string;
   movingTime: string;

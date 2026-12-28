@@ -62,22 +62,15 @@ def _coros_step(step: dict, bands: dict | None) -> dict:
             **_heart_rate_target(bands, "walk" if step["kind"] == "walk" else step["effort"])}
 
 
-def _easy_run_step(length: dict, bands: dict | None) -> dict:
-    """An "Easy run" step of `length` ({duration_minutes} or {duration_meters}) on the easy band (none without bands)."""
-    return {"name": "Easy run", **length, **_heart_rate_target(bands, "easy")}
+def _easy_step(length: dict, bands: dict | None, kind: str = "run") -> dict:
+    """An "Easy run" (or "Easy walk") step of `length` ({duration_minutes} or {duration_meters}) on its band (none
+    without bands)."""
+    return {"name": f"Easy {kind}", **length, **_heart_rate_target(bands, "walk" if kind == "walk" else "easy")}
 
 
-def easy_distance_steps(km: float, bands: dict | None) -> list[dict]:
-    """One easy run step over `km`, measured in metres on the watch: the run she adds by distance."""
-    return [_easy_run_step({"duration_meters": round(km * 1000)}, bands)]
-
-
-def walk_steps(minutes: int | None = None, km: float | None = None) -> list[dict]:
-    """One "Easy walk" step over `minutes` or `km` (in metres on the watch) with no heart-rate target: the walk she
-    adds. COROS can't plan walks, so it goes as a run workout; a walk's band would nag her on the watch."""
-    if minutes is not None:
-        return [_coros_step({"kind": "walk", "effort": "easy", "duration_s": minutes * 60}, None)]
-    return [{"name": "Easy walk", "duration_meters": round(km * 1000)}]
+def easy_distance_steps(km: float, bands: dict | None, kind: str = "run") -> list[dict]:
+    """One easy run (or walk) step over `km`, measured in metres on the watch: what she adds by distance."""
+    return [_easy_step({"duration_meters": round(km * 1000)}, bands, kind)]
 
 
 def easy_steps(steps: list[dict], bands: dict | None) -> list[dict]:
@@ -90,7 +83,7 @@ def easy_steps(steps: list[dict], bands: dict | None) -> list[dict]:
         if "repeat" in step:
             eased.append({**step, "steps": easy_steps(step["steps"], bands)})
         elif kind == "run" and effort is not None:
-            eased.append(_easy_run_step(
+            eased.append(_easy_step(
                 {key: step[key] for key in ("duration_minutes", "duration_meters") if key in step}, bands))
         else:
             eased.append(dict(step))

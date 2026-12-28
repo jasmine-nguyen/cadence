@@ -499,7 +499,7 @@ and the night still reports the earlier one.
   linked to its entry, a run or a walk sport (she may change the recording's type in COROS), never by day or
   length; it's saved `completed` with actuals and no splits, stays `type = 'walk'`, and its activity is never an
   unplanned run. Unlinked, it's missed and a watch walk or run she did is saved as usual. The comparison reads
-  `read_day_comparison_workouts` (the day's runs plus her added walks); every other day read stays runs-only.
+  `read_day_comparison_workouts` (the day's runs plus her added walks); the walks come back apart, in `added_walks`, and every other day read stays runs-only.
 - **Unplanned runs:** each extra that's a run is saved once as a `completed` one-off `run`
   (`plan_id` NULL, no `coros_name`) with its activity and actuals. The day read leaves these out,
   so a rerun sees the run as an extra again and decides the same. Strength isn't saved.

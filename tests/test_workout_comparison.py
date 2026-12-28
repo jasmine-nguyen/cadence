@@ -12,7 +12,7 @@ import pytest
 
 from backend.workout_comparison import compare_day
 from backend.workout_steps import easy_distance_steps
-from tests.support.fake_coros_api import SPORT_NAMES
+from tests.support.fake_coros_api import ADDED_WALK_ENTRY, SPORT_NAMES
 
 DAY = "2026-11-18"
 
@@ -167,21 +167,18 @@ def test_watch_walks_and_hikes_are_walks_never_unplanned_runs_and_never_mark_a_p
     assert sorted(a["activity_id"] for a in comparison.extras) == ["gym", "hike", "run", "walk"]  # still reported
 
 
-ADDED_WALK = "Cadence · Added walk · 30 min"
-
-
 def _added_walk(coros_activity_id=None):
-    return _planned("walk", minutes=30, workout_type="walk", title="Added walk", coros_name=ADDED_WALK,
+    return _planned("walk", minutes=30, workout_type="walk", title="Added walk", coros_name=ADDED_WALK_ENTRY,
                     coros_activity_id=coros_activity_id, plan_id=None)
 
 
 # (case, saved activity id, activities, linked, (status, paired activity_id), unplanned run ids, walk ids)
 ADDED_WALK_CASES = [
     ("started from its entry, COROS records a run: done, never an unplanned run", None,
-     [_activity("a1", sport_type=RUN, minutes=30)], {ADDED_WALK: "a1"}, ("full", "a1"), [], []),
+     [_activity("a1", sport_type=RUN, minutes=30)], {ADDED_WALK_ENTRY: "a1"}, ("full", "a1"), [], []),
     ("its recording changed to Walk in COROS still pairs", None,
-     [_activity("a1", sport_type=WALK, minutes=30)], {ADDED_WALK: "a1"}, ("full", "a1"), [], []),
-    ("half of it done", None, [_activity("a1", sport_type=RUN, minutes=15)], {ADDED_WALK: "a1"}, ("partial", "a1"), [], []),
+     [_activity("a1", sport_type=WALK, minutes=30)], {ADDED_WALK_ENTRY: "a1"}, ("full", "a1"), [], []),
+    ("half of it done", None, [_activity("a1", sport_type=RUN, minutes=15)], {ADDED_WALK_ENTRY: "a1"}, ("partial", "a1"), [], []),
     ("a walk started on its own stays a watch walk and the added walk is missed", None,
      [_activity("a1", sport_type=WALK, minutes=30)], {}, ("missed", None), [], ["a1"]),
     ("an unlinked run of the same length never pairs by day or length", None,
@@ -190,7 +187,7 @@ ADDED_WALK_CASES = [
      [_activity("a1", sport_type=RUN, minutes=30)], {}, ("full", "a1"), [], []),
     # [A4] Only a run or walk sport is a walk's recording: a gym session COROS linked to its entry isn't.
     ("a strength session linked to its entry never pairs", None,
-     [_activity("a1", sport_type=STRENGTH, minutes=30)], {ADDED_WALK: "a1"}, ("missed", None), [], []),
+     [_activity("a1", sport_type=STRENGTH, minutes=30)], {ADDED_WALK_ENTRY: "a1"}, ("missed", None), [], []),
 ]
 
 
@@ -204,7 +201,7 @@ def test_an_added_walk_pairs_only_with_the_activity_linked_to_its_entry_and_that
 ):
     comparison = compare_day([_added_walk(coros_activity_id=saved)], activities, linked)
 
-    assert [(o.workout_id, o.status, o.activity_id) for o in comparison.outcomes] == [("walk", *expected)]
+    assert [(o.workout_id, o.status, o.activity_id) for o in comparison.added_walks] == [("walk", *expected)]
+    assert comparison.outcomes == []  # runs only
     assert [a["activity_id"] for a in comparison.unplanned_runs] == unplanned_runs
     assert [a["activity_id"] for a in comparison.walks] == walks
-

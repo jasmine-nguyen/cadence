@@ -1,6 +1,6 @@
 import type { AddRunBody } from '@/api/server';
 import { addIsoDays, calendarDay, dayMonth, isoDaysBetween, weekdayName } from '@/state/dates';
-import { Units } from '@/state/types';
+import { Units, WorkoutType } from '@/state/types';
 import { kmFromUnits } from '@/state/units';
 
 /** The sheet's minute choices; the server takes 10–120 in steps of 5. */
@@ -44,9 +44,6 @@ export function noDayNote(addFrom: string, firstPlanDay: string): string {
 
 export type RunLength = 'time' | 'distance';
 
-/** What she adds: an easy run or a walk. */
-export type AddedKind = 'run' | 'walk';
-
 /** Shown in the sheet with Walk picked: COROS can't plan walks, so it goes to the watch as a run workout. */
 export const WALK_NOTE =
   "It goes to your watch as a run workout, as COROS can't plan walks. Start it from the watch's calendar entry so " +
@@ -57,14 +54,13 @@ export const WALK_NOTE =
 export function addRunBody(
   id: string,
   date: string,
-  kind: AddedKind,
+  kind: WorkoutType,
   length: RunLength,
   amount: number,
   units: Units,
 ): AddRunBody {
-  return length === 'time'
-    ? { id, date, type: kind, minutes: amount }
-    : { id, date, type: kind, distanceKm: kmFromUnits(amount, units) };
+  const picked = length === 'time' ? { minutes: amount } : { distanceKm: kmFromUnits(amount, units) };
+  return { id, date, type: kind, ...picked };
 }
 
 /**

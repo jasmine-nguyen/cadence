@@ -24,8 +24,7 @@ from backend.planned_workouts import (
     plan_week,
     plan_week_number,
     planned_minutes,
-    read_ad_hoc_workouts,
-    read_added_walks_for_screens,
+    read_outside_plan,
     read_current_plan,
     read_plan_workouts,
     reply_kind,
@@ -243,9 +242,8 @@ def build_plan_overview(database: Database, user_id: str, today: date) -> dict:
     week_rows = database.execute("SELECT week, title, phase, deload FROM plan_weeks WHERE plan_id = ?", (plan["id"],))
     # Weeks past the plan's end (after a resume) have no name.
     saved_weeks = {row["week"]: row for row in week_rows if row["week"] <= weeks_total}
-    extras = read_ad_hoc_workouts(database, user_id, start.isoformat(), last_day.isoformat())
-    # Walks she added list beside them, never in a dot, ring or total (a walk is never running).
-    walks = read_added_walks_for_screens(database, user_id, start.isoformat(), last_day.isoformat())
+    # Walks she added list beside the runs outside the plan, never in a dot, ring or total (a walk is never running).
+    extras, walks = read_outside_plan(database, user_id, start.isoformat(), last_day.isoformat())
     strength_rows = read_strength_days(database, user_id, plan["id"], start.isoformat(), last_day.isoformat(),
                                        (PLANNED_STATUS, DONE_STATUS, SKIPPED_STATUS))
 

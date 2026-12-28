@@ -9,6 +9,7 @@ from datetime import date
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from backend.workout_results import save_day_results
 from tests.support.core_rows import seed_user_with_plan, workout_row
+from tests.support.fake_coros_api import ADDED_WALK_ENTRY
 
 
 def _outcome(workout_id, activity=None):
@@ -91,10 +92,10 @@ def test_a_walk_she_added_is_saved_done_as_a_walk_with_its_actuals_and_no_splits
     database = backend_db[0]
     user_id, _ = seed_user_with_plan(database)
     database.batch([workout_row(user_id, None, workout_id="walk", type="walk", title="Added walk",
-                                coros_name="Cadence · Added walk · 30 min")])
-    walk = WorkoutOutcome("walk", "Added walk", "full", "a1", 30, 30, _activity("a1"), ad_hoc=True, walk=True)
+                                coros_name=ADDED_WALK_ENTRY)])
+    walk = WorkoutOutcome("walk", "Added walk", "full", "a1", 30, 30, _activity("a1"), ad_hoc=True)
 
-    save_day_results(database, user_id, DayComparison([walk], []), DAY, {"a1": [{"km": 1, "seconds": 600}]})
+    save_day_results(database, user_id, DayComparison([], [], added_walks=[walk]), DAY, {"a1": [{"km": 1, "seconds": 600}]})
 
     rows = database.execute("SELECT id, type, status, coros_activity_id, actual_duration_seconds, actual_distance_km,"
                             " actual_splits_json FROM workouts")

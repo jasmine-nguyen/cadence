@@ -5,7 +5,6 @@ import { BottomSheet, Button, Chip, SegmentedControl, SheetDismiss, SheetHeader,
 import { Plus } from '@/components/icons';
 import { addRun, AddRunBody, ServerError } from '@/api/server';
 import {
-  AddedKind,
   addableDays,
   addRunBody,
   addRunRefusedMessage,
@@ -18,7 +17,7 @@ import {
   WALK_NOTE,
 } from '@/features/plan/addRunView';
 import { useServerChange } from '@/features/useServerChange';
-import { Units } from '@/state/types';
+import { Units, WorkoutType } from '@/state/types';
 import { colors, alpha } from '@/theme';
 
 interface AddRunSheetProps {
@@ -60,7 +59,7 @@ export function AddRunSheet({
   onChanged,
 }: AddRunSheetProps) {
   const days = addableDays(earliestChangeDate, today, firstPlanDay, lastPlanDay);
-  const [kind, setKind] = useState<AddedKind>('run');
+  const [kind, setKind] = useState<WorkoutType>('run');
   const [date, setDate] = useState<string | null>(null);
   const [length, setLength] = useState<RunLength>('time');
   const [minutes, setMinutes] = useState(30);

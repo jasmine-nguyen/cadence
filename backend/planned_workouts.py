@@ -62,7 +62,8 @@ _LIVE_SELECT_SQL = (
 NO_ONE_OFFS_SQL = " AND NOT (w.plan_id IS NULL AND w.coros_name IS NULL AND w.status = 'completed')"
 # Walks she added in the app (a watch walk is a done one-off, left out with NO_ONE_OFFS_SQL): read from `workouts`
 # beside the runs-only reads, never through them, so no running number counts them.
-ADDED_WALKS_SQL = " AND w.type = 'walk' AND w.plan_id IS NULL" + NO_ONE_OFFS_SQL
+ADDED_WALK_WHERE = "w.type = 'walk' AND w.plan_id IS NULL"
+ADDED_WALKS_SQL = f" AND {ADDED_WALK_WHERE}" + NO_ONE_OFFS_SQL
 _PLANNED = {"extra_columns": "", "statuses": "'planned'", "order": "w.scheduled_date"}
 _DAY = {"extra_columns": ", w.status, w.coros_activity_id", "statuses": "'planned', 'completed', 'missed'",
         "order": "w.created_at, w.id"}
@@ -152,10 +153,11 @@ def read_day_workouts(database: Database, user_id: str, day: str) -> list[dict]:
     return database.execute(_LIVE_DAY_SQL, (user_id, day, day))
 
 
-def read_planned_added_walks(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
-    """Her added walks still planned from first_day to last_day, with `read_planned_workouts`' columns: the calendar
-    sync puts them on the watch beside the runs."""
-    return database.execute(_PLANNED_ADDED_WALKS_SQL, (user_id, first_day, last_day))
+def read_planned_for_watch(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
+    """`read_planned_workouts` plus her added walks still planned: what the calendar sync puts on the watch."""
+    params = (user_id, first_day, last_day)
+    runs, walks = database.read_many([(_LIVE_PLANNED_SQL, params), (_PLANNED_ADDED_WALKS_SQL, params)])
+    return runs + walks
 
 
 def read_day_added_walks(database: Database, user_id: str, day: str) -> list[dict]:
@@ -167,7 +169,9 @@ def read_day_comparison_workouts(database: Database, user_id: str, day: str) -> 
     """`read_day_workouts` plus her added walks that day: what the day's COROS activities are compared with, so the
     activity linked to an added walk's entry pairs with it and is never taken for a run. Comparisons only: every
     other reader of the day's runs stays runs-only."""
-    return read_day_workouts(database, user_id, day) + read_day_added_walks(database, user_id, day)
+    params = (user_id, day, day)
+    runs, walks = database.read_many([(_LIVE_DAY_SQL, params), (_DAY_ADDED_WALKS_SQL, params)])
+    return runs + walks
 
 
 def read_held_workouts(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
@@ -412,10 +416,13 @@ def read_ad_hoc_workouts(database: Database, user_id: str, first_day: str, last_
     return database.execute(_AD_HOC_ROWS_SQL, (user_id, first_day, last_day))
 
 
-def read_added_walks_for_screens(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
-    """Her added walks from first_day to last_day still planned or done, with read_plan_workouts' columns, for Plan
-    and Today; never her watch walks (Activities shows those)."""
-    return database.execute(_ADDED_WALK_ROWS_SQL, (user_id, first_day, last_day))
+def read_outside_plan(database: Database, user_id: str, first_day: str, last_day: str) -> tuple[list[dict], list[dict]]:
+    """For Plan and Today, in one trip: `read_ad_hoc_workouts`' runs, and her added walks still planned or done with
+    the same columns. The walks come apart, as they never count as running; her watch walks aren't among them
+    (Activities shows those)."""
+    params = (user_id, first_day, last_day)
+    runs, walks = database.read_many([(_AD_HOC_ROWS_SQL, params), (_ADDED_WALK_ROWS_SQL, params)])
+    return runs, walks
 
 
 def read_done_runs(database: Database, user_id: str, first_day: str, last_day: str) -> list[dict]:
