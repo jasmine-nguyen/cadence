@@ -113,13 +113,14 @@ def list_users_for_nightly(database: Database) -> list[str]:
 
 # An active plan is over once its target date has passed and nothing of it is planned from today on (runs or strength
 # days): a resume can push runs past the target date, so the date alone isn't enough. No target date: never over.
-# Her own added runs still planned hold it open too: a finished plan hides them in the app, so she couldn't skip them.
+# Runs and walks she added still planned hold it open too: a finished plan hides them in the app, so she couldn't
+# skip them.
 _OVER_PLAN_WHERE = (
     " WHERE user_id = ? AND status = 'active' AND target_date < ?"
     " AND NOT EXISTS (SELECT 1 FROM workouts w WHERE w.plan_id = plans.id"
     " AND w.status = 'planned' AND w.scheduled_date >= ?)"
-    f" AND NOT EXISTS (SELECT 1 FROM {RUNS_TABLE} r WHERE r.plan_id IS NULL AND r.user_id = plans.user_id"
-    " AND r.status = 'planned' AND r.scheduled_date >= ?)"
+    " AND NOT EXISTS (SELECT 1 FROM workouts a WHERE a.plan_id IS NULL AND a.user_id = plans.user_id"
+    f" AND a.{RUNS_AND_WALKS_SQL} AND a.status = 'planned' AND a.scheduled_date >= ?)"
 )
 
 
