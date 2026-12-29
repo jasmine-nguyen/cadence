@@ -317,27 +317,6 @@ def fail_batch_unless_exists(user_id: str, plan_id: str, exists_sql: str, params
     return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 WHERE NOT EXISTS ({exists_sql})", params)
 
 
-# A day that holds one of her planned or done workouts (the plan's or one she added) or a missed or skipped run of her
-# current plan (active or paused; a replaced plan's leftovers hold nothing): no run may be moved there. The
-# one-live-workout-per-day index covers only planned and done plan rows.
-_TAKEN_DAY_WHERE = ("user_id = ? AND scheduled_date BETWEEN ? AND ?"
-                    " AND (status IN ('planned', 'completed') OR (status IN ('missed', 'skipped')"
-                    " AND plan_id IN (SELECT id FROM plans WHERE user_id = ? AND status IN ('active', 'paused'))))")
-
-
-def read_taken_days(database: Database, user_id: str, first_day: str, last_day: str) -> set[str]:
-    """The days (ISO) from first_day to last_day no run may be moved to (`_TAKEN_DAY_WHERE`)."""
-    return {row["scheduled_date"] for row in database.execute(
-        f"SELECT scheduled_date FROM {RUNS_TABLE} WHERE {_TAKEN_DAY_WHERE}", (user_id, first_day, last_day, user_id))}
-
-
-def fail_batch_if_day_taken(user_id: str, plan_id: str, day: str) -> tuple[str, tuple]:
-    """A statement that fails its whole `database.batch` when `day` (ISO) is taken (`_TAKEN_DAY_WHERE`), through
-    `fail_batch_if_exists`."""
-    return fail_batch_if_exists(user_id, plan_id, f"SELECT 1 FROM {RUNS_TABLE} WHERE {_TAKEN_DAY_WHERE}",
-                                (user_id, day, day, user_id))
-
-
 def plan_week_upsert(plan_id: str, week: dict) -> tuple[str, tuple]:
     """Save one of a planner reply's week names (`week`, `title`, `phase`, `deload`, `focus`), replacing the saved one."""
     return ("INSERT INTO plan_weeks (plan_id, week, title, phase, deload, focus) VALUES (?, ?, ?, ?, ?, ?)"

@@ -14,10 +14,9 @@ from backend.plan_pause import NIGHTLY_CHECK_HOUR
 from backend.workout_comparison import DayComparison, WorkoutOutcome
 from tests.support.core_rows import seed_user_with_plan, strength_workout_row, workout_row
 from tests.support.fake_coros_api import EASY_30, EASY_45, INTERVALS_30, timed_run, unplanned_run
-from tests.support.fake_speediance_cli import FakeSpeedianceCli, install_fake_tool
+from tests.support.fake_speediance_cli import SPEEDIANCE_CREDS, FakeSpeedianceCli, install_fake_tool
 from tests.support.health_summaries import CALM_RECOVERY, LUTEAL_CYCLE, POOR_RECOVERY
 
-SPEEDIANCE_CREDS = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}
 # The plan starts Mon 16 Nov, so Mon 23 Nov begins plan week 2 (to Sun 29 Nov).
 MONDAY = date(2026, 11, 23)
 
@@ -417,3 +416,92 @@ def test_a_strength_day_skipped_for_another_reason_or_just_passed_shifts_nothing
 
     assert outcome.action == action, backend_name
     assert _moved_copy_days(database) == []
+
+
+def test_a_practice_night_says_where_the_shift_would_go_and_saves_nothing(backend_db):
+    # [A1] A practice run at 22:00 hasn't saved today's run missed: it still reads planned. The rule says the shift it
+    # would make (today's run to tomorrow, tomorrow's a day later onto Thursday's rest day) and writes nothing.
+    from backend.missed_run_moves import handle_missed_run
+
+    database, backend_name, _, _ = backend_db
+    tuesday = date(2026, 11, 24)
+    user_id, _ = seed_user_with_plan(
+        database, dict(timed_run("Run 1", "easy_run", 30), day="2026-11-24", workout_id="tue"),
+        dict(timed_run("Run 2", "easy_run", 30), day="2026-11-25", workout_id="wed"),
+        dict(timed_run("Run 3", "easy_run", 30), day="2026-11-28", workout_id="sat"))
+    comparison = DayComparison([WorkoutOutcome("tue", "Run 1", "missed", None, 30, None, None)], [])
+    before = database.execute("SELECT id, scheduled_date, status FROM workouts ORDER BY id")
+
+    outcome = handle_missed_run(database, user_id, tuesday, comparison, [], CALM_RECOVERY, None, _ten_pm(tuesday),
+                                dry_run=True)
+
+    assert (outcome.action, outcome.to_date, outcome.shifted) == ("moved", date(2026, 11, 25), 1), backend_name
+    assert database.execute("SELECT id, scheduled_date, status FROM workouts ORDER BY id") == before
+    assert database.execute("SELECT id FROM adjustments") == []
+
+
+@pytest.mark.parametrize("focus, title, action, live_strength_day", [
+    ("legs", "Legs and glutes", "no_day", None),  # Wednesday's leg day would sit next to Thursday's run
+    ("upper_core", "Upper body and core", "moved", "2026-11-25"),  # only a leg day can't be next to a run
+], ids=["leg_day_next_to_a_run_is_let_go", "upper_core_day_next_to_a_run_shifts"])
+def test_a_too_busy_strength_skip_moved_onto_tomorrow_keeps_the_leg_day_rules(backend_db, focus, title, action,
+                                                                              live_strength_day):
+    # [A2] Tue's strength day skipped as too busy; Wed is a rest day and Thu holds a run. Moving the strength day to
+    # Wed puts it next to Thursday's run: fine for upper body and core, a broken week rule for a leg day.
+    from backend.missed_run_moves import handle_missed_run
+
+    database, backend_name, _, _ = backend_db
+    tuesday = date(2026, 11, 24)
+    user_id, plan_id = seed_user_with_plan(database, dict(EASY_30, day="2026-11-26"), strength_days_per_week=1)
+    database.batch([strength_workout_row(user_id, plan_id, day=tuesday.isoformat(), focus=focus, title=title,
+                                         status="skipped", strength_id="gym"),
+                    ("UPDATE workouts SET skip_reason = 'too-busy' WHERE id = 'gym'", ())])
+
+    outcome = handle_missed_run(database, user_id, tuesday, DayComparison([], []), [], CALM_RECOVERY, None,
+                                _ten_pm(tuesday))
+
+    assert outcome.action == action, backend_name
+    planned = database.execute("SELECT scheduled_date FROM workouts WHERE type = 'strength' AND status = 'planned'")
+    assert [row["scheduled_date"] for row in planned] == ([live_strength_day] if live_strength_day else [])
+
+
+def _her_added_walk_on_the_rest_day(database, user_id, plan_id):
+    database.batch([workout_row(user_id, None, day="2026-11-25", title="Added walk", type="walk",
+                                planned_duration_seconds=1800)])
+
+
+def _tomorrows_run_skipped_in_the_app(database, user_id, plan_id):
+    database.execute("UPDATE workouts SET status = 'skipped', skip_reason = 'too-busy' WHERE id = 'tue'")
+
+
+@pytest.mark.parametrize("meanwhile, tuesday_status", [
+    (_her_added_walk_on_the_rest_day, "planned"),
+    (_tomorrows_run_skipped_in_the_app, "skipped"),
+], ids=["her added walk on the rest day", "tomorrow's run skipped"])
+def test_her_edit_to_the_shifted_days_just_before_the_save_wins_and_nothing_is_saved(backend_db, monkeypatch,
+                                                                                    meanwhile, tuesday_status):
+    # [A3] Mon's run is missed; Tue's run would slide onto Wednesday's rest day. Just before the batch she adds a walk
+    # on Wednesday, or skips Tuesday's run: the shift rolls back whole and her edit stays.
+    from backend import missed_run_moves
+
+    database, backend_name, _, _ = backend_db
+    user_id, plan_id = seed_user_with_plan(
+        database, dict(INTERVALS_30, day=MONDAY.isoformat(), workout_id="today", status="missed"),
+        dict(EASY_30, day="2026-11-24", workout_id="tue"), dict(EASY_30, day="2026-11-27"))
+    comparison = DayComparison([WorkoutOutcome("today", "Intervals", "missed", None, 30, None, None)], [])
+    real_save = missed_run_moves.save_app_change
+
+    def change_first(*args, **kwargs):
+        meanwhile(database, user_id, plan_id)
+        return real_save(*args, **kwargs)
+
+    monkeypatch.setattr(missed_run_moves, "save_app_change", change_first)
+
+    outcome = missed_run_moves.handle_missed_run(database, user_id, MONDAY, comparison, [], CALM_RECOVERY, None,
+                                                 _ten_pm(MONDAY))
+
+    assert outcome.action == "changed_meanwhile", backend_name
+    assert database.execute("SELECT id FROM adjustments") == []
+    assert _moved_copy_days(database) == []
+    assert database.execute("SELECT status, scheduled_date FROM workouts WHERE id = 'tue'") == [
+        {"status": tuesday_status, "scheduled_date": "2026-11-24"}]

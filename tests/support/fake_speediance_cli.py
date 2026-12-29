@@ -6,6 +6,8 @@ from pathlib import Path
 
 from backend import speediance_client
 
+SPEEDIANCE_CREDS = {"SPEEDIANCE_EMAIL": "jas@example.com", "SPEEDIANCE_PASSWORD": "gm2-password"}  # a stored GM2 login
+
 
 class FakeSpeedianceCli:
     """Stands in for subprocess.run on speediance-cli: records the call, prints the user id like login does.
