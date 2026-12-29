@@ -352,7 +352,9 @@ def plan_week_number(start_date: str, weeks_total: int, day: date) -> int:
 
 
 # The nightly check's plain-code adjustments (source 'nightly', no AI) by kind: a move of today's missed or skipped
-# run, or an ease or hold (which keeps each run's day). Only a move saves a move kind with no AI.
+# session, or an ease or hold (which keeps each run's day). Only a move saves a move kind with no AI. The sessions the
+# same night's shift slides a day later sit under their own nightly no-AI 'reschedule' adjustment: not a moved copy,
+# so they still count in a week's level.
 PLAIN_MOVE_KINDS = ("missed", "skip")
 PLAIN_EASE_KINDS = ("fatigue", "period")
 
@@ -363,7 +365,7 @@ def sql_values(values: tuple[str, ...]) -> str:
 
 
 # `moved_copy`: the row is the planned copy of a nightly plain-code move ('nightly', no AI, kind 'missed' or 'skip',
-# which leaves the original missed or skipped; only a move saves that kind with no AI, as it never shares a night
+# which leaves the original missed or skipped; the shift's sliding sessions are 'reschedule', so never a moved copy; only a move saves that kind with no AI, as it never shares a night
 # with an ease or a hold), or a nightly no-AI ease or hold's row ('fatigue' or 'period') that replaced one on its day
 # (an ease or hold keeps the day), as long as no row the app or the coach put on that day after the move (saved later,
 # rowid breaking a same-second tie) was replaced there too (it may be the one the ease took over from: her real run,
@@ -610,19 +612,23 @@ def guarded_copy_insert(row: dict, user_id: str, plan_id: str, adjustment_id: st
 
 
 def save_app_change(database: Database, statements: list[tuple[str, tuple]], adjustment_id: str,
-                    new_days: dict[str, str], old_statuses: tuple[str, ...] = ("replaced",)) -> bool:
+                    new_days: dict[str, str], old_statuses: tuple[str, ...] = ("replaced",),
+                    more_adjustment_ids: tuple[str, ...] = ()) -> bool:
     """Run an app change's `replace_all_or_fail` batch: whether it saved. `new_days` maps each replaced workout id to
-    the day (ISO) its copy under `adjustment_id` lands on; each old row must read back in one of `old_statuses` (a
-    missed or skipped run the nightly check moves keeps its status).
+    the day (ISO) its copy under `adjustment_id` (or one of `more_adjustment_ids`, a batch saving several
+    adjustments) lands on; each old row must read back in one of `old_statuses` (a missed or skipped run the nightly
+    check moves keeps its status).
 
     False when a row changed under it (the batch rolled back) or the rows don't read back as saved. A TursoError with
     no clear answer (e.g. the reply was lost) counts as saved only if the adjustment is there; else it's raised.
     """
     marks = ", ".join("?" * len(new_days))
+    adjustment_ids = (adjustment_id, *more_adjustment_ids)
     # Read back in the same trip: the old rows by id, the copies by their adjustment.
     read_back = (f"SELECT id IN ({marks}) AS is_old, status, scheduled_date FROM workouts"
-                 f" WHERE id IN ({marks}) OR (adjustment_id = ? AND status = 'planned')",
-                 (*new_days, *new_days, adjustment_id))
+                 f" WHERE id IN ({marks}) OR (adjustment_id IN ({', '.join('?' * len(adjustment_ids))})"
+                 " AND status = 'planned')",
+                 (*new_days, *new_days, *adjustment_ids))
     try:
         rows = database.batch([*statements, read_back])
     except (sqlite3.IntegrityError, TursoSqlError):

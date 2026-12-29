@@ -12,7 +12,9 @@ import pytest
 from backend.coros_client import MELBOURNE
 from backend.nightly_plan_changes import apply_nightly_plan_changes
 from backend.workout_comparison import DayComparison, WorkoutOutcome
-from tests.support.core_rows import feedback_row, save_adjustment, seed_user_with_plan
+from tests.support.core_rows import (
+    feedback_row, save_adjustment, seed_user_with_plan, strength_push_rows, strength_workout_row,
+)
 from tests.support.health_summaries import LUTEAL_CYCLE, POOR_RECOVERY
 from tests.support.fake_coros_api import (
     INTERVALS_30, melbourne_day, melbourne_today, timed_run, unplanned_run, walk_then_run_steps,
@@ -84,7 +86,7 @@ MISSED_TODAY = DayComparison([WorkoutOutcome("today", "Intervals", "missed", Non
 
 
 @pytest.mark.parametrize("hurts, action", [(False, "moved"), (True, "let go")])
-def test_a_missed_key_run_moves_unless_something_hurts_even_with_nothing_to_ease(backend_db, hurts, action):
+def test_a_missed_run_moves_unless_something_hurts_even_with_nothing_to_ease(backend_db, hurts, action):
     database, backend_name, _, _ = backend_db
     night, now = date(2026, 11, 18), datetime(2026, 11, 18, 22, tzinfo=MELBOURNE)  # a Wednesday
     user_id, _ = seed_user_with_plan(
@@ -96,6 +98,23 @@ def test_a_missed_key_run_moves_unless_something_hurts_even_with_nothing_to_ease
     outcome = apply_nightly_plan_changes(database, user_id, night, MISSED_TODAY, [], None, None, now)
 
     assert len(outcome.lines) == 1 and action in outcome.lines[0], (backend_name, outcome.lines)
+
+
+def test_a_too_busy_strength_skip_already_sent_to_the_gm2_shifts_and_names_the_sent_workout_for_removal(backend_db):
+    # Tue 24 Nov: today's leg day went to the GM2 last night, then she skipped it as too busy. It moves to Wed (a
+    # rest day), and the night's line says to remove the one sent for today; never the reason.
+    database, backend_name, _, _ = backend_db
+    night, now = date(2026, 11, 24), datetime(2026, 11, 24, 22, tzinfo=MELBOURNE)
+    user_id, plan_id = seed_user_with_plan(database, dict(INTERVALS_30, day="2026-11-27"), strength_days_per_week=1)
+    database.batch([strength_workout_row(user_id, plan_id, day=night.isoformat(), status="skipped", strength_id="gym"),
+                    ("UPDATE workouts SET skip_reason = 'too-busy' WHERE id = 'gym'", ()),
+                    *strength_push_rows(user_id, "gym", night.isoformat())])
+
+    outcome = apply_nightly_plan_changes(database, user_id, night, DayComparison([], []), [], None, None, now)
+
+    assert outcome.lines == [
+        "run_nightly: skipped session moved 2026-11-24 → 2026-11-25, 0 after it a day later, no planner call;"
+        " strength: Cadence · 2026-11-24 · Legs needs removing in the Speediance app"], backend_name
 
 
 @pytest.mark.parametrize("reported_days_ago, eased", [

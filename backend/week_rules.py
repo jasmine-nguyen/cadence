@@ -1,5 +1,6 @@
-"""A plan week's rules for a run moved within it, checked in plain code (no AI): the app's move
-(`workout_reschedule`) and the nightly check's move of a missed key run (`missed_run_moves`).
+"""A plan week's rules for sessions moved within it, checked in plain code (no AI): the app's move of a run
+(`workout_reschedule`) and the nightly check's shift of the week back a day after a missed session, strength days
+included (`missed_run_moves`).
 
 The week's planned and done runs and the plan's strength days count, plus two days either side (`RULE_REACH_DAYS`):
 no run on a strength day or next to a leg day, no hard days back to back, no three runs in a row, a rest day kept,
@@ -31,23 +32,22 @@ class WeekRules:
     split: WeeklySplit | None
     week1_split: WeeklySplit | None
 
-    def broken_by_moves(self, moves: dict[str, date]) -> str | None:
-        """The code of the first week rule moving held runs (`moves`: workout id → new day) newly breaks, or None."""
-        return self._first_broken(moves, [])
-
-    def broken_by_added_run(self, row: dict, day: date) -> str | None:
-        """The code of the first week rule adding `row` (with `session_type` and `title`) on `day` newly breaks, or
-        None: e.g. a missed run the nightly check moves (the held runs leave out missed and skipped rows)."""
-        return self._first_broken({}, [(row, day)])
-
-    def _first_broken(self, moves: dict[str, date], added: list[tuple[dict, date]]) -> str | None:
+    def broken_by_moves(self, moves: dict[str, date],
+                        added: Collection[tuple[dict, date]] = ()) -> str | None:
+        """The code of the first week rule newly broken by moving held runs or strength days (`moves`: workout id →
+        new day) and adding each `(row, day)` in `added` (a row with `session_type` and `title`, or a strength row
+        with `type` 'strength': e.g. a missed or skipped session the nightly check moves, as the held runs and strength
+        items leave out missed and skipped rows), or None."""
         def item(row: dict, day: date) -> dict:
-            return {"date": day.isoformat(), "week": plan_week(self.start, day), "session_type": row["session_type"],
-                    "title": row["title"] or ""}
+            strength = row.get("type") == "strength"
+            return {"date": day.isoformat(), "week": plan_week(self.start, day),
+                    "session_type": "strength" if strength else row["session_type"], "title": row["title"] or ""}
 
         def items(moved: dict[str, date]) -> list[dict]:
-            return [item(row, moved.get(row["id"], date.fromisoformat(row["scheduled_date"])))
-                    for row in self.held] + self.strength
+            return ([item(row, moved.get(row["id"], date.fromisoformat(row["scheduled_date"]))) for row in self.held]
+                    + [dict(strength, date=moved[strength["id"]].isoformat(),
+                            week=plan_week(self.start, moved[strength["id"]]))
+                       if strength.get("id") in moved else strength for strength in self.strength])
 
         after = items(moves) + [item(row, day) for row, day in added]
         broken = check_reschedule(items({}), after, self.split, self.week1_split)
@@ -64,5 +64,6 @@ def read_week_rules(database: Database, user_id: str, plan_id: str, start: date,
     first = (monday - timedelta(days=RULE_REACH_DAYS)).isoformat()
     last = (monday + timedelta(days=6 + RULE_REACH_DAYS)).isoformat()
     held = [row for row in read_held_workouts(database, user_id, first, last) if row["id"] not in exclude_ids]
-    return WeekRules(start, held, strength_rule_items(database, user_id, plan_id, start, first, last), split,
+    return WeekRules(start, held, strength_rule_items(database, user_id, plan_id, start, first, last, with_ids=True),
+                     split,
                      first_week_split(split, first_day) if split else None)

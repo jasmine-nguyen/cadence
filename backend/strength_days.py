@@ -26,7 +26,8 @@ def strength_sql(alias: str = "") -> str:
 STRENGTH_SQL = strength_sql()
 
 _STRENGTH_SQL = (
-    "SELECT id, scheduled_date, session_type, title, steps_json, status FROM workouts"
+    "SELECT id, type, scheduled_date, session_type, title, steps_json, planned_duration_seconds, planned_distance_km,"
+    " why_today, status, skip_reason FROM workouts"
     f" WHERE {STRENGTH_SQL} AND user_id = ? AND plan_id = ? AND scheduled_date BETWEEN ? AND ? AND status IN ({{statuses}})"
     " ORDER BY scheduled_date, created_at, id"
 )
@@ -38,6 +39,12 @@ def read_strength_days(database: Database, user_id: str, plan_id: str, first_day
     """The plan's strength days from first_day to last_day (ISO dates) in `statuses`, by date."""
     sql = _STRENGTH_SQL.format(statuses=", ".join("?" * len(statuses)))
     return database.execute(sql, (user_id, plan_id, first_day, last_day, *statuses))
+
+
+def read_skipped_strength_day(database: Database, user_id: str, plan_id: str, day: str) -> dict | None:
+    """The plan's strength day skipped on `day` (ISO), with its `skip_reason`, or None."""
+    rows = read_strength_days(database, user_id, plan_id, day, day, statuses=(SKIPPED_STATUS,))
+    return rows[0] if rows else None
 
 
 def plan_session_seconds_sql(plan_sql: str) -> str:
@@ -119,11 +126,12 @@ def strength_clash_guard(user_id: str, plan_id: str, run_days: list[str],
 
 
 def strength_rule_items(database: Database, user_id: str, plan_id: str, start: date, first_day: str,
-                        last_day: str) -> list[dict]:
+                        last_day: str, with_ids: bool = False) -> list[dict]:
     """The plan's planned and done strength days from first_day to last_day as the week rules' items
-    (`{date, week, session_type, title}`): a leg day's title says so (`plan_validation.strength_focus`)."""
+    (`{date, week, session_type, title}`): a leg day's title says so (`plan_validation.strength_focus`).
+    `with_ids`: each item carries its workout `id` too, so a rule check can move it (never sent to the coach)."""
     return [{"date": row["scheduled_date"], "week": plan_week(start, date.fromisoformat(row["scheduled_date"])),
-             "session_type": "strength", "title": row["title"]}
+             "session_type": "strength", "title": row["title"], **({"id": row["id"]} if with_ids else {})}
             for row in read_strength_days(database, user_id, plan_id, first_day, last_day)]
 
 
@@ -155,9 +163,11 @@ def read_her_strength_day(database: Database, user_id: str, strength_id: str) ->
     return rows[0] if rows else None
 
 
-def skip_strength_day(database: Database, user_id: str, strength_id: str, today: date) -> tuple[int, dict] | None:
-    """Skip her strength day like a run (the reason is checked by the caller; strength days keep none): (status
-    code, the refreshed day), or None when `strength_id` isn't one of her strength days. A retry is a safe 200."""
+def skip_strength_day(database: Database, user_id: str, strength_id: str, today: date,
+                      reason: str) -> tuple[int, dict] | None:
+    """Skip her strength day like a run, saving `reason` (checked by the caller; the nightly check makes up a
+    too-busy one): (status code, the refreshed day), or None when `strength_id` isn't one of her strength days. A
+    retry is a safe 200."""
     row = read_her_strength_day(database, user_id, strength_id)
     if row is None:
         return None
@@ -165,8 +175,8 @@ def skip_strength_day(database: Database, user_id: str, strength_id: str, today:
         if not can_skip(row, today):
             return 409, {"error": "can't skip this strength day"}
         if not database.execute(  # changed meanwhile (e.g. done in another tap): refused; a double tap is fine
-                "UPDATE workouts SET status = 'skipped' WHERE id = ? AND status IN ('planned', 'skipped')"
-                " RETURNING id", (strength_id,)):
+                "UPDATE workouts SET status = 'skipped', skip_reason = ? WHERE id = ? AND status IN ('planned', 'skipped')"
+                " RETURNING id", (reason, strength_id)):
             return 409, {"error": "can't skip this strength day"}
     return 200, strength_reply(dict(row, status=SKIPPED_STATUS), reply_status(SKIPPED_STATUS))
 

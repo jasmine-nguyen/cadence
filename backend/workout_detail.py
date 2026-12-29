@@ -112,7 +112,7 @@ def skip_workout(
         return 400, {"error": "unknown reason"}
     rows = database.execute(_WORKOUT_SQL, (workout_id, user_id))
     if not rows:
-        return skip_strength_day(database, user_id, workout_id, today) or (404, {"error": "not found"})
+        return skip_strength_day(database, user_id, workout_id, today, reason) or (404, {"error": "not found"})
     row = rows[0]
     if not (row["status"] == SKIPPED_STATUS and row["skip_reason"] == reason):
         if not can_skip(row, today):
